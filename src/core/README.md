@@ -694,8 +694,9 @@ host's wolfCrypt by `tests/test_selftest.c`).
   secret's pages) with each boot key row's ECC recomputed from its raw bits and compared with the
   corrected alias, the failcount sector (`failcount_inspect()`), `hostkey.c`'s digest of the
   stored page against the page now (the record is never opened), and on the card `/sys/log`,
-  `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding to `sd check`,
-  a format, a card unmounted by hand and open files (`sdcard_health_state()`, `files_busy()`).
+  `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding
+  to a card job, a format, a card unmounted by hand and open files (`sdcard_health_state()`,
+  `files_busy()`).
 - **The background tier** (phase 4, docs/design/health.md §9.5), judged in `bgcheck.c`
   (`tests/test_bgcheck.c`) and read in `bgcheck_board.c` (`core1` in `core/core1.c`); none
   holds a gate:
@@ -715,8 +716,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
     (`timeconv.c` has the arithmetic).
 - **The full tier** (phase 5, docs/design/health.md §9.7), run only by `health full` or
   `health run <name>`, judged in `fullcheck.c` (`tests/test_fullcheck.c`) and run in
-  `fullcheck_board.c` (`sd-check`: judged in `files/fsck_check.c`, run in
-  `files/fsck_check_board.c`):
+  `fullcheck_board.c`:
   - `ram`: `memtest.c`'s March C- over six data backgrounds (pure, `tests/test_memtest.c` over a
     simulated memory with faults), on 4 KB heap blocks allocated under `HEAP_HEALTH` while 96 KB
     stays free (interrupts on). It never works in place: the scratch banks are core 0's stack
@@ -728,8 +728,9 @@ host's wolfCrypt by `tests/test_selftest.c`).
     flash hashed with wolfCrypt's SHA-256 through the uncached, no-allocate XIP alias, 16 KB a
     step, and compared: a changed hash item and a changed body are separate FAILs. Holds KEYS
     and CRYPTO. Every build is hashed (`pico_hash_binary`).
-  - `sd-check`: `sd check`'s job without a shell (`sdcard_check_health_begin()` and `_step()`),
-    only on a card unmounted by hand, steps aimed at 6 ms; no gate.
+  - `sd-check` (images with the card): a SKIP, `not checked: not in the ext4 build yet`, until
+    the on-board check (docs/design/ext4.md, decision §12, 48); the exFAT checker it ran went
+    in ext4.md §17's step 3. No gate.
 - **The counters** (phase 6, docs/design/health.md §9.9), background checks every 10 minutes,
   judged in `countcheck.c` (`tests/test_countcheck.c`) and read by their subsystems
   (`net/net_check.c`: `wifi`, `net-pools`; `files/card_check.c`: `sd-bus`); none

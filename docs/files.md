@@ -5,9 +5,9 @@ the device's files. Cards over 2 GB (SDHC/SDXC) formatted as exFAT work; the car
 when first used. SOS uses exFAT cards only: a FAT32 card (as most cards of 32 GB or less ship) is
 refused at mount with `sd: the card is FAT32; SOS uses exFAT cards only: 'sd format' on the
 console erases and formats it, or format it as exFAT on a computer`, and nothing is written to
-it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), `sd check` refuses it with
-the same sentence, and `sd format` formats it. The file commands work in every shell, SSH
-included, and each shell has its own working directory:
+it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), and `sd format` formats
+it. The file commands work in every shell, SSH included, and each shell has its own working
+directory:
 
 | Command | |
 |---|---|
@@ -29,9 +29,9 @@ included, and each shell has its own working directory:
 | `sd format [plain]` | root: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
-| `sd mount` | root: mount the card again after `sd unmount` or `sd check` |
-| `sd check` | root, on an unmounted card: check its exFAT file system, reporting problems without writing |
-| `sd check fix` | root, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (lost clusters, chains longer than their file, the allocation bitmap) |
+| `sd mount` | root: mount the card again after `sd unmount` or a card job |
+| `sd check` | root: report what the mount of an ext4 card found: the journal replayed or not, read-only after an error, the volume's error flag |
+| `sd check fix` | root: not implemented yet (it says so); a plain card is repaired with `e2fsck` on a computer |
 
 Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write
 to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the command before them
@@ -82,8 +82,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 - **After `sd unmount`** the card stays unmounted until `sd mount` (root, #766):
   nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
   log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' as
-  root mounts it again` (`by 'sd check'` after a check); `sd` says `unmounted by hand`. `sd format` still asks,
-  and mounts the card it formatted. `sd unmount` (and `sd format`, `sd check`) refuses while
+  root mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
+  and mounts the card it formatted. `sd unmount` (and `sd format`) refuses while
   anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
   is reading (for up to 2 s after its last read) or a file being saved through the staging
   directory (a man page, the time zone bundle, a mail file), and mail's open files: a message
@@ -271,140 +271,26 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
 ## Checking the card
 
-FatFs keeps no journal, so a power cut during a write (and the log writer writes all the time)
-can leave lost clusters, a file whose size doesn't match its clusters, or clusters two files
-share. `sd check` looks for these, as root, on an unmounted card:
+`sd check` (root) reports what the mount of an ext4 card found (design:
+[ext4.md §7](design/ext4.md#7-checking-a-card)), mounting the card first if it isn't mounted
+(not one unmounted by hand: `sd mount` first):
 
 ```
-sd unmount
 sd check
+sd check: ext4, mounted clean
+sd check: writable
 ```
 
-It refuses while the card is mounted (`the card is mounted: run 'sd unmount' first`) or a file
-is open. While it runs, nothing else reaches the card: file commands, SFTP and Lua fail as when
-there's no card, an `http` request works only if the TLS roots were already loaded (they stay
-in memory once read), the log writer keeps its lines in memory,
-and the other `sd` commands say `the card is being checked (sd check)`. It prints one line per
-problem and a summary, which also goes to the log (`sd: check: ...`). It reads only;
-`sd check fix` (below) repairs. Ctrl-C stops it. When it ends the card is left as `sd unmount` leaves it:
-unmounted until `sd mount`, which the last line says (`the card stays unmounted: 'sd mount'
-mounts it again`); no other command mounts it meanwhile. The report can't be written to a file on the card: the card is
-unmounted, so `sd check > file` is refused before the check starts.
-`sd check | more` works, as the pager keeps its lines in memory.
-
-The output looks like this (design: [docs/design/sd-check.md](design/sd-check.md)):
-
-```
-checking exFAT, 29.7 GB, 970752 clusters of 32 KB, encrypted (8 passes)
-pass 1/8
-/sys/log/syslog: 3 clusters for 70000 bytes, chain has 2
-pass 2/8
-...
-lost: clusters 81920-81935 (512 KB)
-pass 8/8
-fragments: 12 files in more than one piece; 40 files not marked contiguous; the most pieces, 5: /review/big.tar
-2 problems; 512 KB lost, 0 cross-linked
-```
-
-The lines, path first when there is one:
-
-- **Entries:** a chain that loops, breaks or reaches a free or bad cluster; a size that needs
-  more clusters than the chain has; names FatFs refuses or repeats; entry sets (their checksum,
-  name hash, counts, lengths) and NoFatChain files that run past the last cluster; directories
-  that loop or nest too deep.
-- **Clusters:** `lost: clusters <a>-<b> (<size>)`: in use in the allocation bitmap but reached
-  by no file. `reached but free: ...`: used by a file but free in the bitmap. `<path>:
-  cross-linked with an earlier entry ...`: clusters another file uses too. As a contiguous file
-  can share any part of another, a file is named when its last cluster is shared; otherwise one
-  line says `<n> clusters used by more than one entry`.
-- **The volume:** the backup boot region differing, the boot checksum, `up-case table checksum
-  ...`, and `the allocation bitmap's chain isn't contiguous ...` (FatFs won't mount such a
-  card).
-
-Lines starting `note:` are not problems: a chain longer than its file (wasted clusters), the
-volume flagged dirty or as having had a disk error (left by a PC or camera; `volume flagged
-dirty` is added to the summary), and an up-case table that maps characters unlike FatFs. A card
-that can't be checked at all ends with `not checked: <why>`: no card, no FAT32 or exFAT volume,
-or a boot sector FatFs would refuse. A FAT32 (or FAT12/16) card is refused with the same
-sentence as at mount, before any pass.
-
-Repeated names (`<path>: name repeated in the directory`) are found as FatFs compares names,
-ignoring case, in every directory, however big. A big directory costs more reads of it: about
-one more for 2,000 names, six or seven for 25,000 (a large mail folder). Past 16 more reads
-(about 65,000 names, or a damaged directory), or with more than 33 names sharing one hash, the
-directory's repeats aren't checked: a note names it, `<dir>: repeated names not checked (the
-check stopped after <n> sectors)` or `(more than 33 names share one hash)`, and the summary ends
-`; 1 directory not checked for repeated names`, starting `no problems found` when there are no
-problems, so it never reads as a bare `no problems`. The `sd-check` health check stays PASS and
-says `no problems; repeats not checked in 1 dir: sd check`.
-
-The `fragments:` line, just before the summary, isn't a problem either. A file's clusters are in
-one piece when they are consecutive. Pieces cost speed, not data: FatFs reads and writes several
-sectors in one card command only within a piece. On exFAT a file written in one go is marked
-contiguous, and FatFs then doesn't read the FAT for it; `not marked contiguous` counts the files
-it reads through the FAT, in one piece or not. Only files whose chains end properly are counted.
-
-A card has about a million clusters, too many to track at once beside Wi-Fi, TLS and SSH, so
-the clusters are checked a window at a time, one pass over the directory tree per window: 16 KB
-of memory gives 8 passes on a 32 GB card, and less memory more passes (it needs about 11 KB at
-least).
-
-## Repairing the card
-
-`sd check fix` runs the same check, under the same rules (root, unmounted card, nothing
-else reaches the card until it ends), then shows what it would repair and asks for `yes`, as
-`sd format` does. It repairs only what can't cost data a file still reaches (design:
-[§10 of the design note](design/sd-check.md#10-repair)):
-
-- **lost clusters** are freed;
-- **chains longer than their file** are cut to the file's size, and the rest freed;
-- **clusters a file uses but the allocation bitmap calls free** are marked in use.
-
-It never changes cross-linked files, broken or short chains, damaged entries or names, the boot
-sector or the partition table: each needs a choice of whose data wins, which is for a PC and a
-backup. With cross-links anywhere it cuts no chain (`trims skipped: cross-linked files, fix those
-on a PC first`), and when part of the directory tree couldn't be read (a directory chain that
-loops or breaks, one nested too deep, one longer than FatFs reads, 8,388,608 entries, or one
-whose chain is longer than its size) it frees and cuts nothing, as what that part holds would
-look lost. An empty file that still has clusters is left alone.
-The allocation bitmap is what changes: lost clusters' bits are cleared, and clusters a file uses
-but the bitmap calls free are marked in use; a chain that breaks on a free or bad FAT entry means
-nothing is freed or cut, since the cluster it breaks on would look lost.
-
-```
-sd unmount
-sd check fix
-checking exFAT, 7.5 GB, 246528 clusters of 32 KB, encrypted (2 passes)
-pass 1/2
-note: /sys/log/syslog: 2 clusters for 40000 bytes, chain has 3
-pass 2/2
-lost: clusters 9000-9003 (128 KB)
-1 problem; 128 KB lost, 0 cross-linked
-to repair:
-  free 4 lost clusters (128 KB)
-  trim 1 chain longer than its file, freeing 1 cluster (32 KB)
-Cross-links, broken or short chains and damaged entries are only reported.
-Ctrl-C stops the repair: wherever it stops, the card is no worse than before.
-Repair the card? Type 'yes': yes
-repairing (2 passes)
-pass 1/2
-pass 2/2
-checking again (2 passes)
-pass 1/2
-pass 2/2
-repaired: freed 5 clusters (160 KB), trimmed 1 chain; 2 sectors written
-after repair: no problems
-```
-
-Anything but `yes` ends it with `not repaired`; a plan with nothing to write ends with
-`nothing to repair`. Repair writes one sector at a time, in an order that keeps the card no
-worse than before wherever it stops (Ctrl-C, a write error, a power cut): files read the same
-bytes, and a check finds what it found before or less, plus at most lost clusters at the end
-of a chain being cut, which `sd check fix` frees when run again. A
-write error stops it at once: `stopped: write error at sector <n>; the card is no worse than
-before (sd check shows what is left)`. A power cut can still leave a half-written sector, which
-no order of writes prevents, so check a card again after one. The plan, what was written and
-the final summary go to the log as `sd: check fix: ...`.
+The first line says `mounted after replaying the journal (the board reset or the card came out
+while writing)` instead when the mount replayed the journal; the second says `read-only until
+the next mount: <why>` after an error; and a third, `sd check: the volume's error flag is set:
+...`, comes when the file system recorded an error. A read-only card or the error flag fails the
+command. Nothing else of the card is read: there is no check of the file system on the board yet
+(it comes as a card job on core 1, [card-jobs.md](design/card-jobs.md)). `sd check fix` says
+it isn't implemented yet; a plain card is checked and repaired with `e2fsck` on a computer
+(`man sd`, REPAIRS AND RECOVERY). The exFAT checker and its repair, which ran on an unmounted
+card, went in ext4 phase 4 ([ext4.md](design/ext4.md) §17, step 3; their design is history in
+[sd-check.md](design/sd-check.md)).
 
 ## Encrypted cards
 

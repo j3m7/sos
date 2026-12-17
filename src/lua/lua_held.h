@@ -17,7 +17,7 @@
 // little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes a handle
 // unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request opens
 // the file again and goes on from there. While open, the handle holds the files layer
-// (files_hold(), #849), so `sd unmount`, `sd format` and `sd check` refuse instead of cutting it:
+// (files_hold(), #849), so `sd unmount` and `sd format` refuse instead of cutting it:
 // for at most LUA_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)

@@ -20,7 +20,7 @@ typedef enum {
     HEAP_LUA,       // the script's state and its source
     HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers; the
                     // captures, pipe rings and glob lists are bulk (docs/design/psram.md §5)
-    HEAP_FILES,     // ls, cat, cp, format, sd check, sha256sum, gunzip's buffers
+    HEAP_FILES,     // ls, cat, cp, format, sha256sum, gunzip's buffers
     HEAP_HTTP,      // http requests
     HEAP_TIME,      // NTS time sync
     HEAP_PING,      // ping runs

@@ -141,3 +141,9 @@ size_t fullcheck_hash_bytes(const bootkey_hash_t *h) {
         n += h->load[i].storage == BOOTKEY_ZERO_FILL ? 4 : h->load[i].size;
     return n;
 }
+
+// --- sd-check ------------------------------------------------------------------------------------
+
+void fullcheck_judge_sd(health_result_t *out) {
+    set(out, HEALTH_SKIP, "not checked: not in the ext4 build yet");
+}

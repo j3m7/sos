@@ -59,8 +59,8 @@ const char *stage_dir_for(const char *target);
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
 // with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. FS_OK,
 // or why not (FS_INVAL: the target isn't in a staged tree). While
-// .new is open the stage holds the files layer (files_hold(), so `sd unmount`, `sd format` and
-// `sd check` refuse, #849): taken when it opens, given back when it closes, in stage_close(),
+// .new is open the stage holds the files layer (files_hold(), so `sd unmount` and `sd format`
+// refuse, #849): taken when it opens, given back when it closes, in stage_close(),
 // stage_abort() or a commit, whatever the outcome. A stage that is opened must end in one of
 // them (as its file handle must be closed anyway). The stage_t must not move while .new is
 // open: the layer knows a handle by its address.

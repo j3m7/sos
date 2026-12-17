@@ -19,7 +19,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   (`sdcard_log_core1_dropped()`). `tools/lint-sd-log.py` keeps the log's own calls out of the
   card's core 1 code (`sdcard.c`, `sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`).
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
-  command, SFTP, or the TLS root certificates. Not after `sd unmount` (or `sd check`): then
+  command, SFTP, or the TLS root certificates. Not after `sd unmount` (or a card job): then
   `mount()` refuses everyone until `sd mount`, a card put in (card detect) or a confirmed
   format clears `unmounted_by_hand` (#766). Tab completion never mounts it
   (`sdcard_mounted()`): it lists directories only once the card is mounted.
@@ -39,36 +39,19 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   `card_initialize()` (which
   detects the card's kind on a real initialization), then the retries for a card locked for
   lack of a key or of memory and the detection of a forgotten kind, and the refusal of a
-  locked or unsupported card. `mount()` and `sd check` both start with it; afterwards
-  `card_read()` reads the volume, decrypted on an encrypted card. These helpers
+  locked or unsupported card. `mount()` and a card job's hold in Volume mode start with it;
+  afterwards `card_read()` reads the volume, decrypted on an encrypted card. These helpers
   (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
   block hooks directly, as the library's FatFs glue does, so sdcard.c includes no `diskio.h`.
-- **`sd check`** ([design](../../docs/design/sd-check.md)): root, refused while the
-  card is mounted or files are held. It sets `checking` for the whole check: `sdcard_mount()`
-  and `sdcard_mount_retry()` then return false without touching the card, and the other `sd`
-  subcommands refuse. It unmounts the layer's volume (`fs_unmount()`: nothing left for a path
-  call to mount the card from), opens the card with `card_open()`, allocates the
-  checker's state and a 16 KB cluster window (8 KB, then 4 KB, if memory is short) from
-  `HEAP_FILES`, and runs as a shell job of about 20 ms a step, reading through
-  `card_read()`. `sdcard_owner_gone()` (`config reset`) sets `check_stop`, tested before every
-  step. Every end (finished, Ctrl-C, stopped, or refused once started) goes through
-  `check_end()`: the memory wiped and freed, `crypt_off()`, `STA_NOINIT`, `checking` cleared,
-  `unmounted_by_hand` set, and the last line printed and logged. The job's budget (sector
-  reads per `fsck_step()`) doubles or halves to keep a step near 20 ms. Report lines lose
-  their control characters on the way to the terminal (names come from the card).
-- **`sd check fix`** (design §10.3): the same command and job around `fsck_repair.h`
-  (`fsck_repair_state_size()` plus the same window). At `FSCK_PLAN` the step prints the check's
-  summary and the plan (`fsck_plan.c`), then asks `yes` with `shell_ask()` and ends the job;
-  `checking` stays set and the job's memory is kept (`fix_asking`). `on_fix_confirm()` ends it
-  through `check_end()` on anything but `yes` (or after `config reset`), else calls
-  `fsck_repair_confirm()` and runs the job again: the repair, then the final check. A question
-  the console drops unanswered (it locks itself, which ends what runs on it) is ended by
-  `check_orphaned()`, called from the `sd` commands, `sdcard_mount()` and the log writer's
-  retry. Writes go one sector at a time through `card_write()`, so through the layer and
-  `sd fault`'s hook; the first that fails stops the repair. `check_end()` syncs the driver
-  after any write. Its lines are logged as `sd: check fix: ...`.
+- **`sd check`** (`cmd_check()`, docs/design/ext4.md §7): root's. Over ext4 it mounts the card
+  if it can (not one unmounted by hand) and reports what the mount found
+  (`fs_ext4_mount_info()`: the journal replayed or not, the superblock's error flag) and
+  whether it is read-only after an error (`fs_ext4_read_only()`); a read-only card or the error
+  flag fails the command. `sd check fix` says it isn't implemented yet. The exFAT checker and
+  its repair, which ran as a shell job over the unmounted card, went in ext4.md §17's step 3; in
+  the FatFs build CI keeps until step 5 both forms say `sd check: not in the FatFs build`.
 - **A card job's hold** (`sdcard_hold_*`, [card-jobs.md](../../docs/design/card-jobs.md) §5.1,
-  §5.4): the unmounted card for a job on core 1, with `checking` set as for `sd check`. Every
+  §5.4): the unmounted card for a job on core 1, with `checking` set. Every
   begin initializes the card afresh (`forget_card()` first). Raw mode starts the card without
   refusing its kind (a locked card or another board's is read as it is) and turns the layer off
   straight after, so no key is held; Volume mode opens it with `card_open()`.
@@ -78,11 +61,11 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   refuses every later read and write, and asks the hold's task on core 1 to stop
   (`core1_stop()`, only when that task is the one running); `crypt_off()` waits for
   `sdcard_hold_end()`, since core 1 may be inside the cipher. `_end()` leaves the card as
-  `sd check` does, unmounted by hand by the job's command. Beside it, the ext4 test's
+  `sd unmount` does, unmounted by hand by the job's command. Beside it, the ext4 test's
   `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
 - **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, at the
-  end), unmounting, checking and repairing.
+  end), unmounting, and a report of the file system's state (`sd check`).
 - **File dates:** the library's `get_fattime()` and `time()` read the RP2350's always-on timer,
   which `time/timesync.c` keeps equal to the system clock.
 
@@ -168,14 +151,14 @@ file read in pieces under a block reaches the card a sector per call, in sequenc
 - **Memory:** 4 KB from HEAP_FILES (`heap_alloc_reserved`, so not the heap's reserve), taken when
   the card is mounted and given back, wiped (it holds decrypted sectors), with the layer's own
   (`crypt_off()`). Without it, every read goes to the card as before. Reads while the card is
-  unmounted (`sd check`) don't use it.
+  unmounted (a card job's hold) don't use it.
 - **Errors:** a read-ahead that fails (a bad sector further on) reads the one sector asked for
   alone, and no read-ahead is tried again until the next mount. The failed read-ahead still
   counts and logs as a failed read (`sd-bus` health), like any other.
 - **Counters:** the card's read counters (`sd info`, `health state-dump`) include the sectors read
   ahead that FatFs never asked for, and count a read-ahead as one read.
-- **`sd fault read <n>`** (test builds) fires at the layer, per read request (FatFs's or
-  `sd check`'s), before the read-ahead: the request fails whether or not its sector is held, and
+- **`sd fault read <n>`** (test builds) fires at the layer, per read request (the file
+  system's), before the read-ahead: the request fails whether or not its sector is held, and
   the read-ahead is left as it was.
 - **Tests:** `tests/test_readahead.c` against a fake card: commands per scan, the volume's end,
   failures, and random reads and writes checked against the card's contents.
@@ -251,7 +234,7 @@ next: 'sd format'".
   again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()` walks the chain to it.
 - **The directory size fix** (#1083, a FatFs fix): an exFAT directory that one new name stretches
   by two clusters (512 B clusters and a name of 211 or more characters). Unfixed FatFs, R0.16
-  included, either recorded the size one cluster short (sd check: a cut set, lost clusters) or,
+  included, either recorded the size one cluster short (a cut set, lost clusters) or,
   for a contiguous directory or the root, failed the create with `FR_INT_ERR` and lost a cluster.
   `dir_next()` now counts each stretch before the next.
   Test: `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_path_fatfs.c`.
@@ -283,7 +266,7 @@ its own working directory (`shell_t.cwd`).
   held file (`lua/lua_held.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
   `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
-  forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format`, `sd check` or
+  forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format` or
   `sd unmount` refusing, and its late release doesn't release a newer holder (#446).
 - **A card that changes under a job (#446):** after a pull and a remount, a path names a file on
   the card mounted then. Work that carries a path from one pass to the next asks
@@ -571,96 +554,6 @@ which the command reports with `shell_bigjob_busy()`; `bigjob_end()` with the ow
 its start when the job ends, however it ends. The owner is the line's, so it follows a job
 through Ctrl-Z, `bg` and `fg`.
 
-## `fsck.c`: checking the card (pure C, host tested)
-
-The checker behind `sd check` ([design](../../docs/design/sd-check.md)), which runs it only
-while the card is unmounted (see `sdcard.c` above).
-
-- **Shape:** it reads sectors through a callback and hands back report lines, so it knows
-  nothing of SPI, FatFs or the shell. All its memory is a buffer the caller gives it (about
-  7 KB plus the cluster window), and `fsck_step()` does at most a given number of sector
-  reads, so a check can run as a shell job a slice at a time.
-- **What it checks:** the volume is found as FatFs finds it. SOS uses exFAT cards only
-  ([exfat-only.md](../../docs/design/exfat-only.md)): a FAT boot sector is refused, its type
-  named (FAT12, FAT16 or FAT32), before any pass. An exFAT volume's boot sector is judged as
-  FatFs mounts it; then, with `fsck_exfat.c`'s pieces, the boot regions, every entry set, the
-  up-case table, every chain (range, loops, end mark, size against chain; NoFatChain runs as
-  well as FAT chains), the directory tree (depth, loops, names FatFs refuses, repeated names),
-  and the clusters reached against the allocation bitmap (cross-linked, lost, reached but
-  free). `fsck.h` lists the rules the design note left open. Names are hashed with the `upcase` function
-  the caller passes (FatFs's `ff_wtoupper()` on the board). One entry set reader serves the
-  whole walk: coming back from a subdirectory, a fresh one picks the parent up after the
-  directory's set.
-- **Windows:** a bit per cluster for a whole card doesn't fit beside everything else, so the
-  clusters are accounted a window at a time, one pass over the tree per window. The report is
-  the same whatever the window size; the tests check that.
-- **Tests:** `tests/test_fsck.c` builds FatFs for the host over a RAM disk and makes its images
-  with `f_mkfs` as `sd format` does (exFAT; MBR, no partition table, 128 GB GPT images held
-  sparse), then breaks one thing per case (with `tests/fuzz/exfat_damage.h`) and expects the
-  exact lines; FAT images only to see them refused. `tests/fuzz/fuzz_fsck.c` checks mutated
-  images twice with different windows and requires the same answer.
-
-## `fsck_exfat.c`: the card checker's exFAT parts (pure C, host tested)
-
-The exFAT pieces of `sd check` ([design note](../../docs/design/sd-check.md) §4, §5, §6):
-`fsck.c`'s walk calls them entry by entry and sector by sector.
-No I/O, no malloc; each piece is a small state struct in the caller's memory, and problems come
-back as bits with `*_text()` lines. `fsck_exfat.h` lists the rules decided here.
-
-- **Boot region:** `fsck_exfat_vbr()` refuses what FatFs's `mount_volume()` refuses, plus what
-  the checker can't read past; `fsck_exfat_boot_*()` take sectors 0-23 once each and check the
-  boot checksum and the backup region (reported, not refused).
-- **Entry sets:** `fsck_exfat_entry()` takes 32-byte entries and hands back finished sets
-  (name, directory flag, first cluster, length, NoFatChain, cluster count) with their problems,
-  checked as FatFs's `load_xdir()` reads them; the root's bitmap, up-case and label entries
-  too.
-- **Name hash:** computed with FatFs's `ff_wtoupper()`, passed in as a function, since FatFs
-  finds names by that hash and never reads the volume's up-case table. The table is streamed
-  (`fsck_exfat_upcase_*()`, no 128 KB copy): its checksum is checked, and mappings that differ
-  from FatFs's are a note.
-- **Cluster accounting:** `fsck_window_mark_run()` marks runs into the window and counts
-  cross-links; `fsck_bitcmp_*()` give the lost and reached-but-free runs against the bitmap,
-  a slice at a time, runs going on across slices and windows.
-- **Tests:** `tests/test_fsck_exfat.c` tests the pieces on their own, on images FatFs makes and
-  fills and on hand-made entries; `fuzz_fsck_exfat` fuzzes the parsers. The damage cases
-  (`tests/fuzz/exfat_damage.h`) run through the whole checker in `tests/test_fsck.c`.
-
-## `fsck_repair.c`: repairing the card (pure C, host tested)
-
-The repairs behind `sd check fix` ([design](../../docs/design/sd-check.md) §10), on top of
-`fsck.c`. The command (`sdcard.c`) prints its plan and results with `fsck_plan.c`, below.
-
-- **Shape:** a job of checker runs over the same memory (`fsck_repair_state_size()` plus the
-  window): a check whose findings are the plan, a wait for the caller's yes
-  (`fsck_repair_confirm()`), a repair run that writes at the checker's hook points, and a final
-  check. `fsck_repair_step()` takes the same budget as `fsck_step()`, writes counted in it.
-  The hooks reach `fsck.c` through a table, so a plain check links without this file.
-- **What it repairs:** lost clusters are freed, and chains longer than their file are ended at
-  the file's last cluster (their tail is then freed as lost). Freeing clears bits in the
-  allocation bitmap, clusters reached but clear in it get their bit set, the end mark is
-  0xFFFFFFFF, and a NoFatChain file's clusters past its run are simply lost clusters. Nothing
-  else is changed. Trims are skipped when anything is cross-linked; nothing is freed or trimmed
-  when part of the tree couldn't be walked, or when a chain breaks on a free or bad entry.
-  `fsck_repair.h` lists the rules.
-- **Writes:** one sector each, ordered so that stopping after any of them leaves every file
-  reading the same bytes and the volume no worse; a failed read or write stops it at once. A
-  bitmap sector's sets and clears go in one write.
-- **Tests:** `tests/test_fsck_repair.c` repairs FatFs-made exFAT images damaged by
-  `tests/fsck_damage.c`, one kind at a time and in seeded random mixes, and runs the fault
-  harness (`tests/fsck_faults.c`) over them: a power cut after every write, every write failing,
-  and reads failing. It checks the plan against the damage, what the volume and its files look
-  like after every fault and after a full repair, and that a tiny window gives the same result.
-  `tests/fuzz/fuzz_fsck.c` repairs mutated images on a copy-on-write disk when the selector's top
-  bit is set.
-
-## `fsck_plan.c`: the words of `sd check fix` (pure C, host tested)
-
-What `sd check fix` prints and logs about a plan of `fsck_repair.h`: `fsck_plan_show()` the
-lines before the question (what is repaired, what is left alone and why), `fsck_plan_brief()`
-the plan on one log line, `fsck_done_line()` what a repair wrote. They follow
-`fsck_plan_writes()`'s rules (frees and trims skipped when the tree wasn't all read, trims when
-anything is cross-linked). `tests/test_fsck_plan.c` checks the lines.
-
 ## `sdstat.c`: the bus's counters (pure, host tested)
 
 The `sd-bus` health check's counters (docs/design/health.md §9.9, §9.10): `sdcard.c` adds what
@@ -675,9 +568,9 @@ The log writer's quiet remount waits a minute after any mount attempt
 (`sdcard_last_mount_us()`), so a failed mount (about 4 s on a card that won't initialise) and
 the retry never fall in one main-loop pass: together they reached the 8 s watchdog on dev-1.
 
-## `card_check.c`, `fsck_check.c`, `fsck_check_board.c`: the card's health checks
+## `card_check.c`: the card's health checks
 
-The card's checks for `health` ([docs/design/health.md](../../docs/design/health.md) §9.3, §9.7,
+The card's checks for `health` ([docs/design/health.md](../../docs/design/health.md) §9.3,
 §9.9), moved here from `core/` by #287; `core/health_board.c` lists them. Each is a step function
 (`health_step_t`, `HEALTH_MORE` until it's done) that reads, and a pure judge that words the
 result.
@@ -691,21 +584,16 @@ result.
 - **`sd-bus`** (`sdbus_check_step()`, background, every 10 minutes; `core/countcheck.c`
   judges): the counters `sdcard.c` and `sdstat.c` keep in RAM since the last initialization
   (failed reads and writes, retries, timeouts, the clock). Nothing is sent to the card.
-- **`sd-check`** (`fsck_check_step()` in `fsck_check_board.c`, the full tier only: `health full`
-  or `health run sd-check`): `sd check`'s job without a shell
-  (`sdcard_check_health_begin()`, then `sdcard_check_health_step()`), started only on a card
-  unmounted by hand and never unmounting one; the first step opens the card as a mount does.
-  `fsck_check_judge()` (`fsck_check.c`, pure, host tested in `tests/test_fullcheck.c`) words it:
-  PASS with no problems; FAIL on cross-linked clusters or (exFAT) clusters reached but free,
-  since the next write can overwrite a file; WARN on other problems or a check that stopped;
-  SKIP when it didn't run, saying how to run it (`sd unmount`, then `health run sd-check`).
+- **`sd-check`** is in `core/` now (`fullcheck_sd_step()`, `fullcheck_judge_sd()`): a SKIP,
+  `not checked: not in the ext4 build yet`, until the on-board check (docs/design/ext4.md,
+  decision §12, 48). The exFAT checker's run of it went with the checker (§17, step 3).
 - **Test builds** (`SOS_TEST_COMMANDS`): `card_check_dump()` and `sdbus_check_dump()` give
   `health state-dump` the lines the two background checks read.
 
 ## `sdfault.c`: injected write and read faults (test builds only, host tested)
 
 `sd fault fail <N>`, `sd fault reboot <N>` and `sd fault read <N>`, in images built with `-DSOS_TEST_COMMANDS=ON`
-only, for testing repair on a board ([design §10.4](../../docs/design/sd-check.md#104-fault-injection),
+only, for testing how the card's writes fail on a board ([design §10.4](../../docs/design/sd-check.md#104-fault-injection),
 usage in [development.md](../../docs/development.md#test-commands-sd-card-write-faults)).
 `sdfault.c` counts writes and decides. `write_blocks_fed()` in `sdcard.c`, through which every
 card write reaches the driver (FatFs's, the layer's chunks, the header writes), asks it once per

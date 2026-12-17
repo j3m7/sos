@@ -9,7 +9,6 @@
 #include <string.h>
 
 #include "core/fullcheck.h"
-#include "files/fsck_check.h"
 #include "test.h"
 
 static health_result_t r;
@@ -196,148 +195,15 @@ TEST(hash_matches) {
 
 // --- sd-check ------------------------------------------------------------------------------------
 
-static fsck_result_t exfat(void) {
-    fsck_result_t res;
-    memset(&res, 0, sizeof(res));
-    res.kind = FSCK_KIND_EXFAT;
-    res.volume_sectors = 15728640;          // 7.5 GB
-    res.cluster_bytes = 32768;
-    res.passes = res.pass = 2;
-    return res;
-}
-
-TEST(sd_pass) {
-    fsck_result_t res = exfat();
-    fsck_check_in_t in = {FSCK_CHECK_DONE, &res, true, NULL, 512};
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("exFAT encrypted 7.5 GB: no problems, 2 passes in 0.5 s"));
-    res.passes = 1;
-    res.notes = 3;                          // notes aren't problems
-    in.encrypted = false;
-    fsck_check_judge(&in, &r);
-    CHECK(is("exFAT 7.5 GB: no problems, 1 pass in 0.5 s"));
-    res.dup_unchecked = 1;                  // a PASS, but said (#999)
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("no problems; repeats not checked in 1 dir: sd check"));
-    res.dup_unchecked = 4000000000u;
-    fsck_check_judge(&in, &r);
-    CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);
-}
-
-// fsck_check_alloc(): a heap that gives at most `alloc_limit` bytes, noting what was asked.
-static size_t alloc_limit, alloc_asked[8];
-static unsigned alloc_n;
-static uint8_t alloc_mem[65536];
-
-static void *limited_alloc(size_t n) {
-    if (alloc_n < 8)
-        alloc_asked[alloc_n++] = n;
-    return n <= alloc_limit ? alloc_mem : NULL;
-}
-
-// The window halves from 16 KB to 4 KB until the heap gives it; past 4 KB the check refuses,
-// naming what it needs: the fixed part (about 18 KB with the repeated-name check's 10 KB, #999)
-// and the 4 KB window.
-TEST(sd_memory_refused_after_the_window_halves) {
-    const size_t fixed = 18 * 1024 + 100, max = 16384, min = 4096;
-    char why[80];
-    size_t window = 0;
-    alloc_limit = fixed + 8192;                     // 16 KB refused, 8 KB given
-    alloc_n = 0;
-    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, false, why, sizeof(why))
-          == alloc_mem);
-    CHECK_EQ(window, 8192);
-    CHECK_EQ(alloc_n, 2);
-    alloc_limit = fixed + min - 1;                  // not even the smallest window
-    alloc_n = 0;
-    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, false, why, sizeof(why))
-          == NULL);
-    CHECK_EQ(alloc_n, 3);                           // 16, 8 and 4 KB asked
-    CHECK_EQ(alloc_asked[0], fixed + 16384);
-    CHECK_EQ(alloc_asked[2], fixed + 4096);
-    CHECK(!strcmp(why, "not enough memory to check the card (needs 23 KB)"));
-    alloc_n = 0;
-    CHECK(fsck_check_alloc(limited_alloc, fixed, max, min, &window, true, why, sizeof(why))
-          == NULL);
-    CHECK(!strcmp(why, "not enough memory to repair the card (needs 23 KB)"));
-}
-
-TEST(sd_warn) {
-    fsck_result_t res = exfat();
-    res.problems = 3;
-    res.lost_clusters = 16;
-    fsck_check_in_t in = {FSCK_CHECK_DONE, &res, true, NULL, 512};
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("3 problems, 512 KB lost: sd check fix repairs them"));
-    res.lost_clusters = 4000000;
-    fsck_check_judge(&in, &r);
-    CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);     // 125000 MB
-    res.problems = 1;
-    res.lost_clusters = 0;
-    fsck_check_judge(&in, &r);
-    CHECK(is("1 problem: sd check lists it, sd check fix repairs"));
-}
-
-TEST(sd_fail) {
-    fsck_result_t res = exfat();
-    res.problems = 2;
-    res.cross_linked = 4;
-    res.lost_clusters = 9;
-    fsck_check_in_t in = {FSCK_CHECK_DONE, &res, true, NULL, 512};
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(is("4 cross-linked clusters: sd check fix before writing"));
-    res.cross_linked = 0;
-    res.reached_free = 5;
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_FAIL);
-    CHECK(is("5 clusters used but free: sd check fix before writing"));
-    res.problems = res.reached_free = 4000000000u;
-    fsck_check_judge(&in, &r);
-    CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);
-}
-
-TEST(sd_stopped_and_skipped) {
-    fsck_result_t res = exfat();
-    res.why = "read error at sector 81920";
-    fsck_check_in_t in = {FSCK_CHECK_FAILED, &res, true, NULL, 0};
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("check stopped in pass 2: read error at sector 81920"));
-    res.passes = 0;
-    res.why = "no FAT32 or exFAT volume found";
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("not checked: no FAT32 or exFAT volume found"));
-    res.why = "a reason so long that it would never fit on the line the health table gives it";
-    fsck_check_judge(&in, &r);
-    CHECK(strlen(r.text) < HEALTH_TEXT_MAX - 1);
-
-    in = (fsck_check_in_t){FSCK_CHECK_MOUNTED, NULL, false, NULL, 0};
-    fsck_check_judge(&in, &r);
+// Skipped in every build until the on-board check (docs/design/ext4.md §7, decision §12, 48).
+TEST(sd_skipped) {
+    r.status = HEALTH_PASS;
+    fullcheck_judge_sd(&r);
     CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("card mounted: sd unmount, then health run sd-check"));
-    in.state = FSCK_CHECK_NOT_BY_HAND;
-    fsck_check_judge(&in, &r);
-    CHECK(is("not unmounted by hand: sd unmount, then health run sd-check"));
-    in.state = FSCK_CHECK_BUSY;
-    in.why = "card being formatted";
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("card being formatted"));
-    in.state = FSCK_CHECK_NOT_OPENED;
-    in.why = "encrypted with another board's key";
-    fsck_check_judge(&in, &r);
-    CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("not checked: encrypted with another board's key"));
+    CHECK(is("not checked: not in the ext4 build yet"));
 }
 
 TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail);
           RUN(image_pass);
           RUN(image_body_changed); RUN(image_item_changed); RUN(image_skip_and_warn);
-          RUN(hash_pieces); RUN(hash_matches); RUN(sd_pass);
-          RUN(sd_memory_refused_after_the_window_halves); RUN(sd_warn); RUN(sd_fail);
-          RUN(sd_stopped_and_skipped);)
+          RUN(hash_pieces); RUN(hash_matches); RUN(sd_skipped);)

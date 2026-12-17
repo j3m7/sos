@@ -32,7 +32,7 @@ typedef struct {
 // Opens the unmounted card for lwext4 (files/sdcard.h's test functions) and describes the
 // partition. NULL with `why` when it can't. Registered with lwext4 by the caller.
 struct ext4_blockdev *ext4_board_open(char *why, size_t why_len);
-// Closes: the card left unmounted by hand, as `sd check` leaves it.
+// Closes: the card left unmounted by hand, as `sd unmount` leaves it.
 void ext4_board_close(void);
 uint64_t ext4_board_bytes(void);        // the partition's size
 // Only the partition's first `bytes` (a multiple of 4096, at least 64 MB) until closed: a
