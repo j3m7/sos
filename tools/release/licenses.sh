@@ -4,13 +4,14 @@
 #
 # The license texts an image built from a release must ship with: SOS's LICENSE and
 # THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0, zlib and
-# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL with the source offer).
+# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL and lwext4's with the
+# source offer).
 # The Wi-Fi driver's two licenses are among them: every target with networking links it, and a
 # license text is not the driver (a release publishes no image, docs/design/build-targets.md §6).
 # Published with every release, for anyone who builds and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
 # the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library and
-# FatFs from their copies in this repository (lib/sdcard, lib/fatfs), and the C
+# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library,
+# FatFs and lwext4 from their copies in this repository (lib/sdcard, lib/fatfs, lib/lwext4), and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
 # container). OUTDIR is relative to the repository's top.
 # The list follows what the release preset's image links (its link map, 2026-12-06: the others
@@ -37,6 +38,7 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=$root/lib/sdcard
 fatfs=$root/lib/fatfs
+lwext4=$root/lib/lwext4
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 newlib=${NEWLIB_LICENSE:-/usr/share/licenses/arm-none-eabi-newlib/COPYING.NEWLIB}
@@ -74,6 +76,11 @@ take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
 take "$fatfs/LICENSE.txt" fatfs
+# lwext4 (the card's file system since ext4.md §17, step 1): BSD-3-Clause, each file under the
+# notice in its header, taken from ext4_fs.c's; ext4_extent.c is GPL-2.0-or-later, and upstream's
+# LICENSE is that text (THIRD_PARTY.md).
+header "$lwext4/src/ext4_fs.c" lwext4
+take "$lwext4/LICENSE" lwext4-gpl-2.0
 take "$zlib/LICENSE" zlib
 take src/shell/UNICODE-LICENSE.txt unicode              # the column-width table's data
 # Lua's license is the comment at the end of lua.h, from its copyright line to the comment's end.

@@ -284,8 +284,9 @@ SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`
 `lib/lwext4` holds upstream's `src/` and `include/`, without the MBR and partition code SOS
 doesn't use (`ext4_mbr.c`, `ext4_partition.c` and their headers). SOS's configuration is
 `config/lwext4/generated/ext4_config.h`, SOS's own file; with it extended attributes are compiled
-out and `ext4_xattr.c` isn't built. In phase 1 of docs/design/ext4.md only the host tests and
-an ext4 test image build lwext4: no release image links it yet. SOS's changes, with why and
+out and `ext4_xattr.c` isn't built. Every image with a card links it, the release images
+included (docs/design/ext4.md §17, step 1): the release's licence bundle has its BSD notice
+and the GPL-2.0 text. SOS's changes, with why and
 when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |

@@ -894,6 +894,7 @@ endif()
 
 # Test builds only: -DSOS_EXT4_TEST=ON adds `ext4`, phase 1's lwext4 measurements on the card
 # (docs/design/ext4.md §9; fs/ext4_test_board.h). It reformats the card: not for a board in use.
+# It holds the card the ext4 build mounts, so its image is a FatFs one: with -DSOS_FS_EXT4=OFF.
 option(SOS_EXT4_TEST "TEST ONLY: add the ext4 measurements command (reformats the card)" OFF)
 if (SOS_EXT4_TEST)
     if (NOT SOS_TEST_COMMANDS)
@@ -996,18 +997,42 @@ if (SOS_TEST_COMMANDS)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
 
-# The card as ext4 (docs/design/ext4.md §8, phase 3; #1271): -DSOS_FS_EXT4=ON gives the file layer
-# lwext4's backend (fs/fs_ext4.h) over the card layer (fs/ext4_card.h) in place of FatFs's. Off by
-# default: the FatFs build is unchanged. FatFs's code is still linked (`sd check`'s exFAT checker
-# and the commands that reach it) until phase 4 takes it out; nothing mounts the card with it.
-option(SOS_FS_EXT4 "The card as ext4 through lwext4 (phase 3; not yet for a board in use)" OFF)
+# The card's file system (docs/design/ext4.md §17, step 1; #1347): ext4, with lwext4's backend
+# (fs/fs_ext4.h) under the file layer and over the card layer (fs/ext4_card.h). On by default in
+# an image with a card. -DSOS_FS_EXT4=OFF builds the card as exFAT through FatFs, as every image
+# was before, until phase 4 deletes that backend and this option with it (step 5). FatFs's code
+# is linked either way (`sd check`'s exFAT checker and the commands that reach it) until phase 4
+# takes it out; in the ext4 image nothing mounts the card with it.
+if (SOS_HAVE_FILES)
+    set(sos_fs_ext4_default ON)
+else()
+    set(sos_fs_ext4_default OFF)
+endif()
+# A build directory configured while OFF was the default holds that OFF in its cache, and
+# option() would keep it: such a directory would go on building FatFs unasked. The first
+# configure after the change turns it on. An OFF given on this command line is told apart by its
+# type (-D leaves it UNINITIALIZED until option() runs; one carried in the cache is BOOL) and
+# kept, as is any choice made after this first configure.
+if (NOT DEFINED SOS_FS_EXT4_DEFAULT_SEEN)
+    get_property(sos_fs_ext4_type CACHE SOS_FS_EXT4 PROPERTY TYPE)
+    if (SOS_HAVE_FILES AND "${sos_fs_ext4_type}" STREQUAL "BOOL" AND NOT SOS_FS_EXT4)
+        set(SOS_FS_EXT4 ON CACHE BOOL "The card as ext4 through lwext4" FORCE)
+        message(STATUS "SOS: this build directory was configured when FatFs was the default; "
+                       "it builds ext4 from now on (-DSOS_FS_EXT4=OFF for FatFs)")
+    endif()
+    set(SOS_FS_EXT4_DEFAULT_SEEN 1 CACHE INTERNAL "SOS_FS_EXT4's default has been ON here")
+endif()
+option(SOS_FS_EXT4 "The card as ext4 through lwext4 (OFF: exFAT through FatFs, until ext4 phase 4)"
+    ${sos_fs_ext4_default})
 if (SOS_FS_EXT4)
-    if (NOT SOS_HAVE_FILES)
-        message(FATAL_ERROR "SOS_FS_EXT4 needs the card (SOS_HAVE_FILES)")
+    if (NOT SOS_HAVE_FILES)     # as MAIL and DIRTABLE (cmake/features.cmake)
+        message(FATAL_ERROR "SOS_FS_EXT4=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
+            "none: configure with -DSOS_FS_EXT4=OFF (docs/design/build-targets.md §4)")
     endif()
     if (SOS_EXT4_TEST)
         message(FATAL_ERROR "SOS_FS_EXT4 and SOS_EXT4_TEST are one or the other: the test command "
-                            "holds the card the ext4 build mounts")
+                            "holds the card the ext4 build mounts. Configure with "
+                            "-DSOS_FS_EXT4=OFF for the `ext4` command's image")
     endif()
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
     set(SOS_FS_EXT4_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
@@ -1019,6 +1044,8 @@ if (SOS_FS_EXT4)
     target_link_libraries(sos pico_rand)
     target_compile_definitions(sos PRIVATE SOS_FS_EXT4=1 CONFIG_HAVE_OWN_ASSERT=1)
     message(STATUS "SOS: the card is ext4 in this image (SOS_FS_EXT4)")
+elseif (SOS_HAVE_FILES)
+    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_FS_EXT4=OFF)")
 endif()
 # Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
 # -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an

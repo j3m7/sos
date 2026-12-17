@@ -26,7 +26,7 @@
 #
 # Each configure starts from the debug preset, or the one a combination names with --preset
 # (release, minsize and the *-release ones: the optimised builds, whose warnings and -DNDEBUG
-# differ), and clears the cached SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER choices, so a
+# differ), and clears the cached SOS_FEATURE_*, SOS_FS_EXT4, PICO_BOARD and SOS_CARRIER choices, so a
 # combination gets what its flags and the defaults say, not what an earlier run left. Extra
 # CMake arguments for every build (dependency paths without a local.cmake, say) come from
 # $SOS_CMAKE_ARGS. Exits 1 if any combination fails or warns.
@@ -73,10 +73,13 @@ combos=(
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
-    # The card as ext4 (docs/design/ext4.md §8, phase 3; SOS_FS_EXT4): the Pico 2 W's Release
-    # image, and the Plus 2 W's with the test commands (PSRAM's bounce, `mem limit`'s ext4 ones).
-    "ext4-release:--preset release -DSOS_FS_EXT4=ON"
-    "plus2w-ext4-test:--features-of plus2w -DSOS_FS_EXT4=ON -DSOS_TEST_COMMANDS=ON"
+    # The card is ext4 in every combination with one (docs/design/ext4.md §17, step 1;
+    # SOS_FS_EXT4 is on by default). The Plus 2 W's with the test commands: PSRAM's bounce and
+    # `mem limit`'s ext4 ones.
+    "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON"
+    # The card as exFAT through FatFs, the one FatFs build kept until phase 4 deletes that
+    # backend (step 5): the Release image a board would be given to go back.
+    "fatfs-release:--preset release -DSOS_FS_EXT4=OFF"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 
@@ -168,7 +171,7 @@ failed=0
 tools/build-dir.sh build-features
 
 # The refusal check: a board or carrier cmake/board.cmake doesn't list is refused at configure
-# time, and so are MAIL and DIRTABLE with no carrier (no card to keep their data on). Only
+# time, and so are MAIL, DIRTABLE and SOS_FS_EXT4 with no carrier (no card for them). Only
 # configures. Runs with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
@@ -216,7 +219,21 @@ cache_check() {
         fi
         rm -rf "$dir"
     done
-    printf '%-20s ok: unknown boards and carriers, and MAIL or DIRTABLE with none, are refused\n' \
+    # ext4 is the card's file system, so with no carrier it is off by default and refused on.
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
+            -DSOS_FS_EXT4=ON >>"$log" 2>&1; then
+        printf '%-20s SOS_FS_EXT4=ON with no carrier configured instead of failing: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS_FS_EXT4=ON needs a card" "$log"; then
+        printf '%-20s SOS_FS_EXT4=ON with no carrier failed, but not at the check: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-20s ok: unknown boards and carriers, and MAIL, DIRTABLE or ext4 with none, are refused\n' \
         cache
 }
 
@@ -247,7 +264,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U SOS_FS_EXT4 -U PICO_BOARD -U SOS_CARRIER ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

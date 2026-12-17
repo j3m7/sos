@@ -181,7 +181,7 @@ first. The FIL and DIR live in the handles' storage (decision 14).
   capacity in bytes are compiled out there, and `test_fs_fat` has their versions in clusters
   and what the shared tests don't reach.
 
-## `fs_ext4.c`: the lwext4 backend (host tested; in the firmware with `SOS_FS_EXT4`)
+## `fs_ext4.c`: the lwext4 backend (host tested; the firmware's, `SOS_FS_EXT4`, by default)
 
 The card as ext4 through lwext4 (§5, §15), `own_lock` false: lwext4 has no lock, so the layer's
 table is the referee. The card's code gives it the block device it opened, the format
@@ -257,7 +257,8 @@ every cut is mounted, checked against what a sync had promised, and given to `e2
 
 ## `ext4_card.c`, `ext4_mem_board.c`: lwext4 on the board (#1271)
 
-The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the ext4 backend.
+An image with a card gives `fs_init()` the ext4 backend (`SOS_FS_EXT4`, on by default since
+phase 4's step 1; `-DSOS_FS_EXT4=OFF` gives it FatFs's until that backend is deleted).
 
 - **`ext4_card.c`:** lwext4's block device over the card layer's volume (`sdcard_volume_*()` in
   `files/sdcard.h`), over the first partition when sector 0 has one, else the whole volume.

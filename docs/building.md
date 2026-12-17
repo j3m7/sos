@@ -10,13 +10,15 @@
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
   for the SD card driver and FatFs, copied into `lib/sdcard` and `lib/fatfs` with SOS's changes
   ([design/sd-vendor.md](design/sd-vendor.md))
+- [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
+  `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
 - [Lua](https://www.lua.org) 5.5 for scripts
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver and FatFs are
-copies in `lib/sdcard` and `lib/fatfs`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver, FatFs and
+lwext4 are copies in `lib/sdcard`, `lib/fatfs` and `lib/lwext4`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 
@@ -190,6 +192,13 @@ commands, `who`/`wall`/`chat`, the pager, the editor, `man`, `sd check`, and `gz
 Nothing needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
+The card's file system is ext4 in every image with a card, the release images included
+([design/ext4.md](design/ext4.md) §17). Configure prints `SOS: the card is ext4 in this image`.
+Until the FatFs backend is deleted, `-DSOS_FS_EXT4=OFF` still builds the card as exFAT through
+FatFs, as every image was before 2026-12-17: an image mounts only its own kind of card, and
+`sd format` makes it. A build directory configured while FatFs was the default is turned to
+ext4 by its next configure, which says so once.
+
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 
 ```sh
@@ -203,11 +212,12 @@ for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Ada
 FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
 on the card, cron, SFTP, `edit`, `man`, `tar`, `fsck` and the rest; build-targets.md §3.1), so
-MAIL and DIRTABLE are off and turning either on is a configure error. GP16-19 are free too.
+MAIL, DIRTABLE and the file system (`SOS_FS_EXT4`) are off and turning one on is a configure
+error. GP16-19 are free too.
 The presets build in their own directories. If you switch an existing build directory to
-`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON` and `SOS_FEATURE_DIRTABLE=ON`
-from the Adalogger build, and configure refuses them. Use a fresh directory, or add
-`-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF`.
+`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON`, `SOS_FEATURE_DIRTABLE=ON` and
+`SOS_FS_EXT4=ON` from the Adalogger build, and configure refuses them. Use a fresh directory, or
+add `-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF -DSOS_FS_EXT4=OFF`.
 `version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
