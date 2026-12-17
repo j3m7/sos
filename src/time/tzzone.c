@@ -45,19 +45,15 @@
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
 
-// How to install the bundle from a file, when there's none to download or none on the card: the
-// tool uploads it to the inbox over SFTP (every user writes it) and prints its SHA-256; root moves
-// it into /var/conf FIRST, where no other user can change it, then checks the hash there and only
-// then installs (users.md §8.1). The place alone excludes nothing: another user could have put a
-// file of that name in the inbox. Not one call: shell_eprintf() formats at most 255 bytes.
+// How to install the bundle from a file, when there's none to download or none on the card: root
+// puts it in /var/conf, where no other user can change it (tools/tz-install.sh root@<host> does,
+// over SFTP, and runs the install), and `--from` takes it from there (users.md §8.1). Not one
+// call: shell_eprintf() formats at most 255 bytes.
 static void from_hint(shell_t *sh) {
-    shell_eprintf(sh, "tools/tz-install.sh <host> puts the bundle on the card (in " CARD_INBOX
-                      ") and prints its SHA-256; then on the console, in this order:\n");
-    shell_eprintf(sh, "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
-                      "  sha256sum " CARD_CONF "/zones.bundle\n");
-    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/zones.bundle and "
-                      "upload again. If so:\n"
-                      "  timectl zone install --from " CARD_CONF "/zones.bundle\n");
+    shell_eprintf(sh, "from this machine, as root: tools/tz-install.sh root@<host> puts the "
+                      "bundle in " CARD_CONF " and installs it\n");
+    shell_eprintf(sh, "or put it in " CARD_CONF "/zones.bundle yourself (root over SFTP) and, as "
+                      "root: timectl zone install --from " CARD_CONF "/zones.bundle\n");
 }
 
 // A line of the file handle ctx (an fs_file_t), as f_gets() gave it (fs_gets(): the same pieces
@@ -214,8 +210,8 @@ static void set(shell_t *sh, const char *name) {
     snprintf(c->tz_name, sizeof(c->tz_name), "%s", f.name);
     snprintf(c->tz_rule, sizeof(c->tz_rule), "%s", f.rule);
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: time zone %s (%s, tzdata %s)", c->tz_name,
-            c->tz_rule, f.version);
+    shell_log_change(sh, "config: time zone %s (%s, tzdata %s)", c->tz_name,
+                     c->tz_rule, f.version);
     shell_printf(sh, "zone:   %s\nrule:   %s (tzdata %s)\n", c->tz_name, c->tz_rule, f.version);
     print_local_now(sh);
 }
@@ -228,7 +224,7 @@ static void clear(shell_t *sh) {
     c->tz_name[0] = '\0';
     c->tz_rule[0] = '\0';
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: time zone UTC");
+    shell_log_change(sh, "config: time zone UTC");
     shell_printf(sh, "zone:   UTC\n");
 }
 
@@ -416,7 +412,7 @@ static void place_report_zone(shell_t *sh, const place_t *p) {
     } else if (!strcmp(p->found.rule, c->tz_rule)) {
         shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
     } else {
-        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'timectl zone %s' on the console "
+        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'timectl zone %s' as root "
                           "takes it\n", c->tz_name, p->found.rule, c->tz_rule, c->tz_name);
     }
 }
@@ -467,6 +463,8 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
         p->phase = PLACE_REPORT;
         return PLACE_MORE;                  // the report next pass: the commit had this one
     }
+    shell_log_change(sh, "timectl zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE,
+                     p->found.version, p->found.zones);
     shell_eprintf(sh, "timectl zone install: tzdata %s, %u zones, in " TZZONE_BUNDLE "\n",
                   p->found.version, p->found.zones);
     place_report_zone(sh, p);
@@ -648,7 +646,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     place_result_t r = place_step(sh, &c->place);
     if (r == PLACE_MORE)
         return true;
-    // The file given is the person's (console only: files_cred() is FS_ROOT).
+    // The file given is the person's (root's: files_cred() is FS_ROOT).
     if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 &&
         fs_remove(files_cred(sh), c->src) == FS_OK)
         shell_eprintf(sh, "removed %s\n", c->src);
@@ -674,18 +672,15 @@ static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const
 
 // `timectl zone install --from <file>` (a root shell only: the only one that may name the source
 // of a /sys file, docs/design/fs-layout.md §3.1; and the file must be in /sys or /var/conf, where
-// only root writes, users.md §8.1): a bundle someone put on the card (tools/tz-install.sh puts it
-// in /var/inbox over SFTP, and root moves it to /var/conf and checks its hash against the one the
-// tool printed: from_hint()), plain or gzipped (zones.bundle.gz,
+// only root writes, users.md §8.1): a bundle root put on the card (tools/tz-install.sh puts it in
+// /var/conf over SFTP as root and runs this: from_hint()), plain or gzipped (zones.bundle.gz,
 // what the download is; told apart by gzip's first two bytes). It is copied (or inflated) into
 // /sys/tmp (staged), checked as a download is, and the file given is removed once the bundle is in
 // place. A --from file isn't checked against the firmware's hash: it is whatever root put there.
 // Not inlined: its path buffer would sit in tzzone_command()'s frame, under the bundle lookups.
 static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "timectl zone install --from: console only (it names the source of the "
-                          "bundle)\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "timectl zone install --from");
         return;
     }
     char src[256];
@@ -964,7 +959,7 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
     fn("install", NULL, arg);
 #endif
-    if (!shell_is_root(sh))                 // setting a zone is console only
+    if (!shell_is_root(sh))                 // setting a zone is root's
         return;
     fn("utc", NULL, arg);
 #if SOS_HAVE_FILES

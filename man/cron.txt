@@ -5,27 +5,27 @@ SYNOPSIS
     cron
     cron status
     cron stop
-    cron add <schedule> [limit=<minutes>] -- <command line>
-    cron del <n>
-    cron run <n>
-    cron enable <n> | disable <n>
-    cron on | off [--stop]
+    cron add <schedule> [limit=<minutes>] -- <command line>   (root)
+    cron del <n>                                (root)
+    cron run <n>                                (root)
+    cron enable <n> | disable <n>               (root)
+    cron on | off [--stop]                      (root)
 
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
     'man install' after a reflash, 'timectl zone install' or a shell script.
 
-        sos> cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
+        sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
         cron: entry 1 added: next run 2026-12-07 03:15 CET
-        sos> cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp/a.txt
+        sos# cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp/a.txt
         cron: entry 2 added: next run 2026-12-03 18:00 CET
-        sos> cron add every 15m -- lua /var/conf/sensors.lua
+        sos# cron add every 15m -- lua /var/conf/sensors.lua
         cron: entry 3 added: next run 2026-12-03 12:15 CET
 
     'cron' lists the entries with their next and last runs, 'cron status'
     says whether cron is on, what runs now and what runs next. 'cron stop'
     ends the running task. Those three work on any session; the others
-    only on the serial console.
+    need root.
 
 SCHEDULES
     every <n>m     every n minutes, on the clock: 'every 15m' runs at :00,
@@ -54,17 +54,17 @@ WHAT RUNS
     time limit, 10 minutes unless 'limit=<minutes>' (1 to 1440) says
     otherwise; at the limit it is stopped as Ctrl-C stops a command.
 
-    A task runs with an SSH session's rights, never the console's: 'cron
-    add' refuses a line that uses a console-only command or word (config,
-    passwd, key, ...), one that needs the screen (edit, more, man, chat)
-    or ends in '&', and a script outside /var/conf and /sys, the paths
-    only the console can write:
+    A task runs with an ordinary user's rights, never root's or the
+    console's: 'cron add' refuses a line that uses a command or word that
+    needs root or the console (config, passwd, key, ...), one that needs
+    the screen (edit, more, man, chat) or ends in '&', and a script outside
+    /var/conf and /sys, the paths only root can write:
 
         cron: config reset: only on the serial console
-        cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)
+        cron: /var/lua/x.sh: not in /var/conf or /sys, where only root writes
 
     A script's own lines are checked when it runs ('man sh'), with those
-    same rights: a console-only line refuses the whole script then. The
+    same rights: a line that needs root refuses the whole script then. The
     path rule covers the entry's own line: a script in /var/conf may still
     run other scripts, wherever they are, as its author chose.
 

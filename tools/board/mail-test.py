@@ -4,7 +4,8 @@
 #
 # A scripted board run of `mail` with a dedicated test account (docs/development.md, "Mail board
 # run"): add the account on the console (the app password typed at the hidden prompt), check
-# and list it, its folders, optionally a sync, the console-only refusals over SSH, and that the
+# and list it, its folders, optionally a sync, the refusals over SSH (what needs root, for an
+# ordinary login; what stays on the console, for root), and that the
 # password appears nowhere: not in any output, the account file, dmesg or the logs. Then the
 # account is removed again.
 #
@@ -57,7 +58,7 @@ ACCTS = "/var/conf/mail"                        # core/cardpaths.h CARD_MAIL_ACC
 DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.md §2)
 OUTS = "/var/mail/_out/" + ACCOUNT              # CARD_MAIL_OUT
 MAILROOT = "/var/mail"                          # CARD_MAIL
-PROMPT = re.escape(boardio.PROMPT) + r"$"
+PROMPT = boardio.PROMPT_RE + r"$"
 # The board refusing a mail command up front for want of memory: the sync's admission (mail_cmd.c,
 # "not enough free memory for a sync (146 KB needed, 142 KB free)"), mail send's ("... for a
 # connection (not sent)") and TLS's ("... for a TLS connection"). Not a failure of the run (#712).
@@ -647,7 +648,7 @@ def heap_steps(ch, run, a):
             if key:
                 ch.write(key)
             out = boardio.clean(ch.wait_for(PROMPT, 90))
-            fetcher.wait_for(re.escape(boardio.PROMPT) + r"$", 60)
+            fetcher.wait_for(boardio.PROMPT_RE + r"$", 60)
             after = mem_numbers(probe.run("mem"))
             rows.append((label + ", fetch running", during))
             rows.append((label + ": peaks after", after))
@@ -1069,7 +1070,7 @@ def console_steps(ch, run, a, cfg):
 
 # --- open mail files hold the card (#849) -----------------------------------------------------------
 #
-# `sd unmount` (console only) must be refused while mail has a file open: a sync's download, a
+# `sd unmount` (root) must be refused while mail has a file open: a sync's download, a
 # message being rendered (mail read, mail reply) and one a part is saved from; and work once the
 # command is done. The mail commands run over SSH while the console asks; the refusal says how
 # many holders there are. The message is the run's own, APPENDed by the host to sos-test (no
@@ -1178,7 +1179,7 @@ def holds_steps(ch, run, a, cfg):
                     time.sleep(0.3)
                     counts, worked = unmount_probe(ch, run, lambda: True, 30)
                     s.write(keys)               # (the editor open on the draft holds nothing)
-                    out = boardio.clean(s.wait_for(re.escape(boardio.PROMPT) + r"$", 90))
+                    out = boardio.clean(s.wait_for(boardio.PROMPT_RE + r"$", 90))
                 else:
                     t, box = in_thread(lambda: s.run(line, timeout=300))
                     time.sleep(0.2)
@@ -1304,16 +1305,25 @@ def ssh_steps(run, a):
         run.check("ssh: mail accounts lists it", re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
         out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
         run.check("ssh: mail check works", "and out again" in out)
-        out = cmd(ch, run, "mail add x")
-        run.check("ssh: mail add is refused", "only on the serial console" in out)
-        out = cmd(ch, run, f"mail sent {ACCOUNT} append")
-        run.check("ssh: mail sent is refused", "mail sent: only on the serial console" in out)
-        out = cmd(ch, run, f"mail remove {ACCOUNT}")
-        run.check("ssh: mail remove is refused", "mail remove: only on the serial console" in out)
-        out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
-        run.check("ssh: rm in the accounts directory is refused", "not allowed" in out)
-        out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
-        run.check("ssh: writing there is refused", "not allowed" in out)
+        if a.user == "root":
+            # Root over SSH has root's rights (users.md §8.1): mail add, sent and remove are its
+            # own to run, and `mail add` would ask for a password, so none of them is tried
+            # here. What stays on the console for root too (§8.2) is refused.
+            out = cmd(ch, run, "config reset")
+            run.check("ssh: root: config reset is console only",
+                      "only on the serial console" in out)
+        else:
+            out = cmd(ch, run, "mail add x")
+            run.check("ssh: mail add is refused", "mail add: needs root" in out)
+            out = cmd(ch, run, f"mail sent {ACCOUNT} append")
+            run.check("ssh: mail sent is refused", "mail sent: needs root" in out)
+            out = cmd(ch, run, f"mail remove {ACCOUNT}")
+            run.check("ssh: mail remove is refused", "mail remove: needs root" in out)
+        if a.user != "root":                    # root may change /var/conf
+            out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
+            run.check("ssh: rm in the accounts directory is refused", "not allowed" in out)
+            out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
+            run.check("ssh: writing there is refused", "not allowed" in out)
         out = cmd(ch, run, "mail accounts")
         run.check("ssh: ...and the account is as it was",
                   re.search(rf"^{ACCOUNT} ", out, re.M) is not None)

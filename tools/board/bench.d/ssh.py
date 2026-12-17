@@ -45,7 +45,7 @@ def run(b):
         t0 = time.monotonic()
         s = boardio.Ssh(b.host, b.a.user)
         try:
-            s.wait_for(re.escape(benchlib.PROMPT) + r"$", 20)
+            s.wait_for(benchlib.PROMPT_RE + r"$", 20)
             dt = time.monotonic() - t0
         finally:
             s.close()

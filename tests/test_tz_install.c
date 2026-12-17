@@ -134,7 +134,6 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
-bool shell_require_root(shell_t *sh) { return sh->io->console; }
 void shell_save_settings(shell_t *sh) { (void)sh; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 bool timesync_clock_set(void) { return false; }
@@ -143,12 +142,12 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-// files.c's rule: the console's shell is FS_CONSOLE, any other FS_USER. Counted: the --from
+// files.c's rule: a root shell's is FS_ROOT, any other FS_USER. Counted: the --from
 // file is the person's, read and removed as their shell.
 static int creds_asked;
 const fs_cred_t *files_cred(const shell_t *s) {
     creds_asked++;
-    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
+    return shell_is_root(s) ? &FS_ROOT : &FS_USER;
 }
 
 static int holds;                       // files_hold()s not yet given back
@@ -468,12 +467,11 @@ TEST(a_404_says_how_else) {
     answer_status = 404;
     tz("install");
     nothing_installed("no zone bundle for this firmware (0123456789ab) on GitHub");
-    CHECK(strstr(out, "prints its SHA-256; then on the console, in this order:\n"
-                      "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
-                      "  sha256sum " CARD_CONF "/zones.bundle\n"
-                      "the same hash as the tool printed? If not: rm " CARD_CONF "/zones.bundle and "
-                      "upload again. If so:\n"
-                      "  timectl zone install --from " CARD_CONF "/zones.bundle\n") != NULL);
+    CHECK(strstr(out, "from this machine, as root: tools/tz-install.sh root@<host> puts the bundle "
+                      "in " CARD_CONF " and installs it\n"
+                      "or put it in " CARD_CONF "/zones.bundle yourself (root over SFTP) and, as "
+                      "root: timectl zone install --from " CARD_CONF "/zones.bundle\n") != NULL);
+    CHECK(strstr(out, "inbox") == NULL && strstr(out, "sha256sum") == NULL);   // no interim workflow
     CHECK_EQ(http_starts, 1);
     finish();
 }
@@ -552,6 +550,35 @@ TEST(from_a_file_read_and_removed_as_the_consoles) {
     CHECK(installed());
     CHECK_EQ(creds_asked, 0);
     finish();
+}
+
+// `--from` is root's, on any channel: a root shell over SSH installs from a file in /var/conf,
+// and removes it (its credential is root's too); an ordinary user's shell, on the console's
+// channel or over SSH, is refused with what would work, and nothing is read or removed.
+TEST(from_is_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    for (int who = 0; who < 3; who++) {
+        start();
+        sh.io = who == 0 ? &io_ssh : &io_console;
+        sh.uid = who == 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, root, an ordinary user
+        if (who == 2)
+            sh.io = &io_ssh;
+        files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
+        write_file(CARD_CONF "/x/zones.bundle", bundle.data, bundle.len);
+        tz("install --from " CARD_CONF "/x/zones.bundle");
+        if (who < 2) {
+            CHECK(installed());
+            CHECK(!exists(CARD_CONF "/x/zones.bundle"));
+            CHECK_EQ(failed_calls, 0);
+        } else {
+            CHECK(!installed());
+            CHECK(exists(CARD_CONF "/x/zones.bundle"));
+            CHECK(strstr(out, "timectl zone install --from: needs root: log in as root "
+                              "(ssh root@<host>) or use the serial console\n") != NULL);
+            CHECK_EQ(failed_calls, 1);
+        }
+        finish();
+    }
 }
 
 // A path that can't be root-only, or a directory, is refused or says what it is: the root (which
@@ -898,7 +925,7 @@ TEST(the_report_on_the_saved_zone) {
     finish();
     install_with_saved("Europe/Madrid", "CET-1");
     CHECK(strstr(out, "the rule for Europe/Madrid is now CET-1CEST,M3.5.0,M10.5.0/3 (saved: "
-                      "CET-1); 'timectl zone Europe/Madrid' on the console takes it\n") != NULL);
+                      "CET-1); 'timectl zone Europe/Madrid' as root takes it\n") != NULL);
     finish();
     install_with_saved("Nowhere/Land", "UTC0");
     CHECK(strstr(out, "it has no zone Nowhere/Land; the saved rule stays in use\n") != NULL);
@@ -917,6 +944,38 @@ TEST(the_report_on_the_saved_zone) {
     finish();
 }
 
+// Setting the zone is root's on any channel, `timectl zone <name>` and `timectl zone utc`: an
+// ordinary user's shell, over SSH or on the console's channel, is refused with what would work
+// and the saved zone is as it was; root over SSH sets it, and takes it back to UTC.
+TEST(setting_the_zone_is_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    for (int who = 0; who < 4; who++) {
+        start();
+        write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+        tz("install --from " CARD_CONF "/zones.bundle");
+        CHECK(installed());
+        snprintf(config.tz_name, sizeof(config.tz_name), "Europe/Paris");
+        snprintf(config.tz_rule, sizeof(config.tz_rule), "CET-1CEST,M3.5.0,M10.5.0/3");
+        sh.io = who == 1 ? &io_console : &io_ssh;
+        sh.uid = who >= 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, the console, a user, a user
+        if (who == 3)
+            sh.io = &io_console;                        // an ordinary user on the console's channel
+        tz("Europe/Madrid");
+        bool allowed = who < 2;
+        CHECK(!strcmp(config.tz_name, allowed ? "Europe/Madrid" : "Europe/Paris"));
+        if (!allowed)
+            CHECK(strstr(out, "needs root: log in as root (ssh root@<host>) or use the serial "
+                              "console\n") != NULL);
+        out_len = 0;
+        out[0] = '\0';
+        tz("utc");
+        CHECK_EQ(config.tz_name[0] == '\0', allowed);
+        if (!allowed)
+            CHECK(strstr(out, "needs root") != NULL);
+        finish();
+    }
+}
+
 TEST_MAIN(
     bundle = read_host(TZ_BUNDLE);
     bundle_gz = read_host(TZ_BUNDLE_GZ);
@@ -932,6 +991,8 @@ TEST_MAIN(
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_file_read_and_removed_as_the_consoles);
+    RUN(from_is_roots_on_any_channel);
+    RUN(setting_the_zone_is_roots_on_any_channel);
     RUN(from_the_root_a_colon_or_a_directory_is_refused);
     RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(lines_are_read_as_f_gets_read_them);

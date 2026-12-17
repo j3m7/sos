@@ -12,8 +12,8 @@ DESCRIPTION
     SSH work step is shown too, a guide to the watchdog's margin. Shells kept
     after their connection dropped are listed under the sessions, as 'd1',
     'd2', named by user with the key's label ('alice (laptop)'),
-    with their age and state; the command is shown to the console and to the
-    same user with the same key (see 'attach').
+    with their age and state; the command is shown to root (the console, or a
+    login as root) and to the same user with the same key (see 'attach').
 
     The server starts once the board has a Wi-Fi network and at least one
     trusted key. Only public-key login is accepted, with one of the keys 'key

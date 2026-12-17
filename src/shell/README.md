@@ -9,11 +9,10 @@ is `shell_is_root()` and `shell_is_console()`).
 A `shell_t` also knows its user (`uid`, `user`; docs/design/users.md §6.1): `shell_bind()` makes
 the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no name), and an SSH
 session sets its login's user with `shell_set_user()`. cron's and Lua's shells keep no user.
-`shell_is_root()` is a root user on the console, and for now nothing else is root: a root shell
-over SSH is refused exactly what any SSH shell is refused (step 5 of the design changes that).
-The rule is one function, `shell_user_is_root(uid, console)`, which the shell's commands
+`shell_is_root()` is a root user (uid 0) on any channel: the console, and a login as root over SSH.
+The rule is one function, `shell_user_is_root(uid)`, which the shell's commands
 (`shell_is_root()`) and the file credential (`files_cred()`, `files_cred_of()`: a shell's and
-SFTP's, which has no shell) both ask, so step 5 changes that one body for both.
+SFTP's, which has no shell) both ask, so one body decides for both.
 `shell_is_console()` is the channel alone. `shell_rights()` is both as the `SHELL_ROOT` and
 `SHELL_CONSOLE` bits, which Tab and a script's check use.
 
@@ -340,8 +339,10 @@ root with `key_add_line()`.
 Commands that change the configuration first call `shell_require_root()` (`rights.c`), which
 refuses a shell that is not root; the few that stay on the console whatever the user (`setup`,
 `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) call
-`shell_require_console()`. Both say the same words, so a refusal tells a root shell over SSH
-nothing more than an ordinary user's.
+`shell_require_console()`. The words differ: a refusal for want of root says to log in as root or
+use the console; one for the console says it is only on the serial console, root or not. Root's
+changes are recorded with `shell_log_change()` (`record.c`: who, the key and the address); the
+prompt is `shell_prompt()` (`sos# ` for root, `sos> ` otherwise).
 
 ## Adding a command
 

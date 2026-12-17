@@ -622,12 +622,12 @@ TEST(card_warn_dirs) {
     c.var_log = STATECHECK_PATH_FILE;
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(says("rm it on the console"));
+    CHECK(says("rm it as root"));
     c = card();
     c.certs = STATECHECK_PATH_FILE;
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(!strcmp(r.text, "/var/conf/tls is a file: remove it with rm on the console"));
+    CHECK(!strcmp(r.text, "/var/conf/tls is a file: remove it with rm as root"));
     c = card();
     c.certs = STATECHECK_PATH_ERROR;
     statecheck_judge_card(&c, &r);

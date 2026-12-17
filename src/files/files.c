@@ -94,13 +94,54 @@ void files_release(files_hold_t hold) {
 
 // Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
 // (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
-// accounts). They are changed only with root's credential (FS_CRED_ROOT), which today is the
-// console's root alone: SSH shells, SFTP and Lua (sh NULL) may read them but not change them, so
-// a session that gets in can't erase its own traces from the log. For the roots file, TLS also
-// checks the contents against a hash approved on the console, so this is a second line.
+// accounts). They are changed only with root's credential (FS_CRED_ROOT): the console's, and a
+// login as root over SSH, in its shell and in SFTP. The shells of other users, their SFTP and Lua
+// (sh NULL) may read them but not change them, so a session that gets in as an ordinary user
+// can't erase its own traces from the log. For the roots file, TLS also checks the contents
+// against a hash approved by root, so this is a second line.
 // Whose credential is whose: files_cred() below.
 bool files_write_allowed(const shell_t *sh, const char *path) {
     return fs_may_change(files_cred(sh), path);
+}
+
+// The command word of the line the shell is running, for the record: the first word of the job's
+// line (a background job has its own, parked with it).
+static void line_command(const shell_t *sh, char *out, size_t size) {
+    const char *line = sh->job.pipe.name;
+    size_t n = strcspn(line, " ");
+    if (n)
+        snprintf(out, size, "%.*s", (int)(n < size - 1 ? n : size - 1), line);
+    else
+        snprintf(out, size, "a command");
+}
+
+void files_note_change(shell_t *sh, const char *path) {
+    if (!sh || !shell_is_root(sh) || !path_is_protected(path))
+        return;
+    uint16_t h = 5381;
+    for (const char *c = path; *c; c++)
+        h = (uint16_t)(h * 33u + (unsigned char)*c);
+    char cmd[24];
+    line_command(sh, cmd, sizeof(cmd));
+    if (sh->rec_line == sh->lines) {
+        if (sh->rec_hash == h || sh->rec_more)
+            return;                         // the same path again, or "more" was said
+        sh->rec_more = true;
+        shell_log_change(sh, "files: %s: changing more protected paths in the same line (%.100s)",
+                         cmd, path);
+        return;
+    }
+    sh->rec_line = sh->lines;
+    sh->rec_hash = h;
+    sh->rec_more = false;
+    shell_log_change(sh, "files: %s: changing %.150s", cmd, path);
+}
+
+bool files_change_allowed(shell_t *sh, const char *path) {
+    if (!files_write_allowed(sh, path))
+        return false;
+    files_note_change(sh, path);
+    return true;
 }
 
 // --- credentials (docs/design/users.md §7) --------------------------------------------------
@@ -124,8 +165,8 @@ bool files_write_allowed(const shell_t *sh, const char *path) {
 static fs_cred_t cred_table[CRED_TABLE_MAX];
 static unsigned cred_used;
 
-const fs_cred_t *files_cred_of(uint16_t uid, bool console) {
-    if (shell_user_is_root(uid, console))
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    if (shell_user_is_root(uid))
         return &FS_ROOT;
     if (uid == SHELL_UID_NOBODY)
         return &FS_USER;
@@ -140,18 +181,19 @@ const fs_cred_t *files_cred_of(uint16_t uid, bool console) {
     return c;
 }
 
-// A shell's: its user's. No shell (Lua's reads, the firmware's own jobs) is nobody, and so is a
-// shell that was never bound to a channel: a zeroed shell_t has uid 0, and it is no one's (the
-// same shells shell_is_root() refuses).
+// A shell's: its user's, on whatever channel (root's over SSH too: decision 6). No shell (Lua's
+// reads, the firmware's own jobs) is nobody, and so is a shell that was never bound to a
+// channel: a zeroed shell_t has uid 0, and it is no one's (the same shells shell_is_root()
+// refuses).
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io ? files_cred_of(sh->uid, shell_is_console(sh)) : &FS_USER;
+    return sh && sh->io ? files_cred_of(sh->uid) : &FS_USER;
 }
 
 // For the commands: say so when a write is refused.
 static bool may_write(shell_t *sh, const char *cmd, const char *path) {
-    if (files_write_allowed(sh, path))
+    if (files_change_allowed(sh, path))
         return true;
-    files_say(sh, true, cmd, ": ", path, ": not allowed to change this path", NULL);
+    files_say(sh, true, cmd, ": ", path, ": not allowed to change this path (needs root)", NULL);
     shell_job_failed(sh);
     return false;
 }
@@ -268,7 +310,7 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
 
 // Each directory on the way is made, or found there already. The layer refuses a protected one
 // to `who` before it looks (FS_ACCES), so a refusal is taken as "there already" when the
-// directory is: making /var/inbox as FS_USER passes /var, which only the console may change,
+// directory is: making /var/inbox as FS_USER passes /var, which only root may change,
 // as FatFs's FR_EXIST passed it before the layer checked.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     char dir[PATH_LEN];

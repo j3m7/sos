@@ -2,10 +2,12 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # smoke.py module: the card layout, docs/design/fs-layout.md (phase 2): the stores at their
-# paths under /sys and /var, and the protection rules as an SSH session sees them (/sys and
-# /var/conf refused, /var/inbox writable). Over SSH, in /smoke-fs. Run it on a card that has
+# paths under /sys and /var, and the protection rules as an SSH session sees them: an ordinary
+# login has /sys and /var/conf refused and /var/inbox writable; root over SSH (smoke.py --user
+# root) writes /var/conf, has the prompt "sos# ", and is still refused what is the serial
+# console's alone (docs/design/users.md §8). Over SSH, in /smoke-fs. Run it on a card that has
 # been moved to the new layout (the runbook in the phase 2 PR); it changes nothing outside
-# /smoke-fs but one file it writes and removes in /var/inbox.
+# /smoke-fs but one file it writes and removes in /var/inbox (or /var/conf, for root).
 
 import re
 
@@ -23,6 +25,41 @@ def refused(cmd):
         ok = "not allowed to change this path" in out
         return ok, "" if ok else f"{cmd!r} wasn't refused: {out[:200]!r}"
     return check
+
+
+def is_root(ssh):
+    """Whether this SSH session is root's: its login name (boardio.Ssh._login_name())."""
+    return ssh._login_name() == "root"
+
+
+def only_for(who, steps):
+    """The step `steps[who]` for an ordinary login or for root: one entry in STEPS, chosen when
+    it runs (the session's user is known only then)."""
+    def check(ssh):
+        spec = steps["root" if is_root(ssh) else "user"]
+        if callable(spec):
+            return spec(ssh)
+        cmd, patterns = spec
+        out = ssh.run(cmd)
+        missing = [p for p in patterns if not re.search(p, out, re.M)]
+        return not missing, "" if not missing else f"{cmd!r}: no {missing}: {out[:200]!r}"
+    return check
+
+
+def prompt_follows_user(ssh):
+    """"sos# " for root, "sos> " for everyone else (users.md decision 12)."""
+    ssh.run("version")
+    want = "sos# " if is_root(ssh) else "sos> "
+    got = getattr(ssh, "last_prompt", None)
+    return got == want, "" if got == want else f"the prompt was {got!r}, not {want!r}"
+
+
+def root_writes_conf(ssh):
+    """Root over SSH may change /var/conf (the file layer's cred is root's): a directory made
+    and removed."""
+    out = ssh.run("mkdir /var/conf/smoke-fs") + ssh.run("rm /var/conf/smoke-fs")
+    ok = "not allowed" not in out and "failed" not in out
+    return ok, "" if ok else f"root's change in /var/conf: {out[:200]!r}"
 
 
 def inbox_writable(ssh):
@@ -65,17 +102,30 @@ def old_paths_gone(ssh):
     return (not left), "" if not left else f"old store paths still at the top: {left}"
 
 
+def conf_step(cmd):
+    """An ordinary login is refused `cmd`; root over SSH may change /var/conf and is checked
+    separately (root_writes_conf)."""
+    return only_for("conf", {"user": refused(cmd), "root": lambda ssh: (True, "")})
+
+
 STEPS = [
     ("logs in /sys/log", ("ls /sys/log", [r"daemon\.log", r"auth\.log"])),
     ("health card: /sys/log", card_health),
     ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [r"^/var/lua/lib/\?\.lua;"])),
     ("old store paths gone", old_paths_gone),
-    ("/sys refused over SSH", refused("mkdir /sys/smoke-fs")),
-    ("/sys/log refused over SSH", refused("rm /sys/log/syslog")),
-    ("/var itself refused", refused("mv /var /var2")),
-    ("/var/conf refused", refused("mkdir /var/conf/smoke-fs")),
+    ("the prompt follows the user", prompt_follows_user),
+    ("/sys refused over SSH (not for root)", conf_step("mkdir /sys/smoke-fs")),
+    ("/sys/log refused over SSH (not for root)", conf_step("rm /sys/log/syslog")),
+    ("/var itself refused (not for root)", conf_step("mv /var /var2")),
+    ("/var/conf refused (root writes it)", only_for("conf", {
+        "user": refused("mkdir /var/conf/smoke-fs"), "root": root_writes_conf})),
     ("/var/inbox writable", inbox_writable),
-    ("man --from is console-only", ("man install --from /var/inbox/none", [r"console only"])),
-    ("tz --from is console-only", ("timectl zone install --from /var/inbox/none",
-                                   [r"console only"])),
+    # An ordinary login is told root is needed; root is told the serial console is.
+    ("man --from needs root", only_for("man", {
+        "user": ("man install --from /var/inbox/none", [r"needs root"]),
+        "root": ("man install --from /var/inbox/none", [r"where only root writes"])})),
+    ("tz --from needs root", only_for("tz", {
+        "user": ("timectl zone install --from /var/inbox/none", [r"needs root"]),
+        "root": ("timectl zone install --from /var/inbox/none", [r"where only root writes"])})),
+    ("config reset is console only, for root too", ("config reset", [r"only on the serial console"])),
 ]

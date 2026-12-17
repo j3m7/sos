@@ -271,8 +271,8 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
     CHECK_EQ(fs_open(&f, &FS_USER, "/a*b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     // The console: for FS_USER the write check refuses a path it can't read (FS_ACCES) first.
-    CHECK_EQ(fs_open(&f, &FS_CONSOLE, "/a:b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    CHECK_EQ(fs_open(&f, &FS_CONSOLE, "/a\x01b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a:b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x01b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     // exFAT drops trailing dots, which leaves no name; ext4 keeps the name as it is.
     CHECK_EQ(fs_open(&f, &FS_USER, "/...", FS_O_WRITE | FS_O_CREATE), e4 ? FS_OK : FS_INVAL);
     if (e4)
@@ -301,29 +301,29 @@ TEST(name_length_in_units) {
     fs_stat_t st;
     if (ext4_rules()) {                     // ext4: 255 bytes a name, whatever the characters
         name_of(path, "\xC3\xA9", 127, "a");                       // 255 bytes
-        CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
         CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
         CHECK_EQ(strlen(st.name), 255);
         name_of(path, "\xC3\xA9", 128, "");                        // 256 bytes
-        CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
         name_of(path, "\xF0\x9F\x98\x80", 63, "abc");              // 255 bytes
-        CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
         name_of(path, "\xF0\x9F\x98\x80", 64, "");                 // 256 bytes
-        CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
         return;
     }
     name_of(path, "\xC3\xA9", 255, "");                             // 255 units, 510 bytes
-    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
     CHECK(!strcmp(st.name, "?"));
     name_of(path, "\xC3\xA9", 256, "");
-    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
     name_of(path, "\xF0\x9F\x98\x80", 127, "a");                    // 127 * 2 + 1 = 255 units
-    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
     name_of(path, "\xF0\x9F\x98\x80", 128, "");                      // 256 units
-    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_NAMETOOLONG);
+    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
     name_of(path, "\xC3\xA9", 127, "");                             // 254 bytes: fits
-    CHECK_EQ(write_file(&FS_CONSOLE, path, "x"), FS_OK);
+    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
     CHECK_EQ(strlen(st.name), 254);
 }
@@ -939,7 +939,7 @@ TEST(mode_and_owner) {
 // --- the write check ------------------------------------------------------------------------
 
 // Each of the seven calls that change a path, on a protected path: FS_USER is refused before
-// anything happens, FS_CONSOLE and FS_SYSTEM pass. One call per cred and path, from scratch.
+// anything happens, FS_ROOT and FS_SYSTEM pass. One call per cred and path, from scratch.
 static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
     char other[96];
     snprintf(other, sizeof other, "%s.2", path);
@@ -963,7 +963,7 @@ static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
 TEST(write_check_each_call) {
     static const char *const protected[] = { "/sys/x", "/var/conf/x", "/SYS/x", "/var" };
     static const char *const open_paths[] = { "/home/x", "/var/mail/x", "/sysx" };
-    const fs_cred_t *creds[] = { &FS_USER, &FS_CONSOLE, &FS_SYSTEM };
+    const fs_cred_t *creds[] = { &FS_USER, &FS_ROOT, &FS_SYSTEM };
     for (int call = 0; call < 7; call++) {
         bool make = call == 3;
         for (size_t p = 0; p < sizeof protected / sizeof protected[0]; p++) {
@@ -1026,7 +1026,7 @@ TEST(write_check_open_flags) {
     put("/home/f", "x");
     CHECK_EQ(fs_rename(&FS_USER, "/home/f", "/sys/f2", 0), FS_ACCES);
     CHECK(exists("/home/f"));
-    CHECK_EQ(fs_rename(&FS_CONSOLE, "/home/f", "/sys/f2", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/home/f", "/sys/f2", 0), FS_OK);
 }
 
 // --- the open-file table --------------------------------------------------------------------

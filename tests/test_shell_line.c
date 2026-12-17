@@ -257,7 +257,7 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
     *card = 1;
     tee_checked[0] = '\0';
     if (tee_refuse || !path_resolve(s->cwd, name, path, size)) {
-        shell_printf(s, "tee: %s: not allowed to change this path\n", name);
+        shell_printf(s, "tee: %s: not allowed to change this path (needs root)\n", name);
         return false;
     }
     snprintf(tee_checked, sizeof(tee_checked), "%s", path);
@@ -820,13 +820,14 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_printf(sh, "cwd %s\n", sh->cwd);
         return true;
     }
-    if (!strcmp(argv[0], "needadmin")) {    // checks the channel's rights itself, as shell.c's
-        if (!sh->io->console) {               // configuration commands do (not flagged)
-            shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-            shell_job_failed(sh);
-        } else {
+    if (!strcmp(argv[0], "needadmin")) {    // checks the user's rights itself, as shell.c's
+        if (shell_require_root(sh))           // configuration commands do (not flagged)
             shell_printf(sh, "changed\n");
-        }
+        return true;
+    }
+    if (!strcmp(argv[0], "needconsole")) {  // and the console's, as setup and passwd do
+        if (shell_require_console(sh))
+            shell_printf(sh, "console's\n");
         return true;
     }
     if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 4 && !strcmp(argv[2], "/endless")) {
@@ -1092,7 +1093,7 @@ static const shell_word_t t_key[] = {{"del", SHELL_VALUES_OF(t_keys), 0}, {0}};
 static const shell_word_t t_log[] = {{"console", t_levels, 0}, {"history", t_levels, 0}, {0}};
 static const shell_cmd_t t_commands[] = {
     C("help"), C("hostname"), {"timectl", NULL, NULL, t_time, 0},
-    {"setup", NULL, NULL, NULL, SHELL_ROOT}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"setup", NULL, NULL, NULL, SHELL_CONSOLE}, {"?", NULL, NULL, NULL, SHELL_HIDDEN},
     {"web", NULL, NULL, t_http, 0},
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
@@ -1127,7 +1128,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
     H("sh"), H("say"), H("fails"), H("ask"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
-    H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("probe"), H("ctl"), H("src"),
+    H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
@@ -1647,6 +1648,43 @@ TEST(ctrl_c_cancels_question) {
     CHECK_OUT("^C\ncancelled\nsos> ");
     type("d\r");                               // echo is back on, and it's a command again
     CHECK(!strcmp(executed[0], "d"));
+}
+
+// A question taken from its shell (question.c, users.md §8.1): as Ctrl-C drops it, the callback
+// hears NULL, the shell's terminal shows the one line and the prompt, and a half-typed answer
+// (a secret too) does not become a command. One in a stopped background job is taken the same.
+TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
+    start_ask(&io_plain);
+    shell_ask(&sh, "Password: ", true, on_answer, NULL);
+    type("abc");
+    CHECK(!shell_question_cancel(&sh, NULL, "x"));
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK_EQ(n_cancelled, 1);
+    CHECK_EQ(n_answers, 0);
+    CHECK(sh.ask.fn == NULL);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
+    CHECK(strstr(fake.out, "abc") == NULL);
+    CHECK(!shell_question_cancel(&sh, on_answer, "again"));     // nothing left to take
+    int ran = n_executed;
+    type("\r");
+    CHECK_EQ(n_executed, ran);                  // the next line is a command again, not an answer
+}
+
+TEST(a_timed_line_whose_question_is_taken_prints_no_timing_line) {
+    start_ask(&io_plain);
+    sh.job.timed = true;
+    sh.job.time_from_us = 0;
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK(strstr(fake.out, "time:") == NULL);
+    CHECK(!sh.job.timed && !sh.job.time_cancel);
+    // As against Ctrl-C, which does say it: the line ends with its time and what stopped it.
+    start_ask(&io_plain);
+    sh.job.timed = true;
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("\x03");
+    CHECK(strstr(fake.out, "time: ") != NULL && strstr(fake.out, "stopped by Ctrl-C") != NULL);
 }
 
 // Ctrl-D: with shell_ask_eof it answers SHELL_EOF and nothing is logged out; with a plain
@@ -2391,7 +2429,7 @@ TEST(pipe_to_tee_refused_runs_nothing) {
     tee_refuse = true;
     type("cmd | tee /certs/x\r");
     CHECK_EQ(n_executed, 0);
-    CHECK_OUT("cmd | tee /certs/x\ntee: /certs/x: not allowed to change this path\nsos> ");
+    CHECK_OUT("cmd | tee /certs/x\ntee: /certs/x: not allowed to change this path (needs root)\nsos> ");
     clear_out();
     tee_refuse = false;
     type("cmd | tee\r");
@@ -3297,7 +3335,7 @@ TEST(redirect_refused_runs_nothing) {
     tee_refuse = true;
     type("echo a > /certs/x\r");
     CHECK_EQ(n_executed, 0);
-    CHECK_OUT("echo a > /certs/x\ntee: /certs/x: not allowed to change this path\nsos> ");
+    CHECK_OUT("echo a > /certs/x\ntee: /certs/x: not allowed to change this path (needs root)\nsos> ");
 }
 
 // A redirect target is held as typed in SHELL_PATH_MAX characters, as `tee`'s is: a longer one
@@ -4982,7 +5020,7 @@ TEST(tab_on_an_empty_line_lists_the_commands) {
     start(&io_admin);
     type("\t\t");
     CHECK_OUT("\a\nhelp      hostname  timectl   setup     web       key       ls        lua\n"
-              "log       cat       cd        echo\nsos> ");
+              "log       cat       cd        echo\nsos# ");
 }
 
 TEST(tab_list_wraps_rows_on_a_crlf_channel) {
@@ -6534,6 +6572,28 @@ TEST(question_history_recalls_its_answers) {
     CHECK(!history_has("x = 1"));
 }
 
+// The takeover goes as Ctrl-C goes, and as an asynchronous note comes (C1): a Ctrl-R search at
+// the holder ends with the question and leaves the normal prompt, what was typed is erased from
+// the screen before the note (no half-typed answer left above it), and a `time <line>` that
+// asked prints no timing line (nobody stopped it, and the wait was not its time).
+TEST(a_question_taken_over_leaves_a_search_and_hides_the_typed_line) {
+    start_repl(&io_crlf);
+    type("x = 1\r");
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    type("par\x12" "x");                        // half an answer, then a search for "x"
+    CHECK(sh.hist.search.on);
+    CHECK(shell_question_cancel(&sh, on_repl, "root/2 took over 'lua'"));
+    CHECK(!sh.hist.search.on && sh.hist.pos == -1);
+    CHECK_EQ(sh.le.len, 0u);
+    CHECK(sh.ask.fn == NULL || sh.ask.fn == on_repl);   // on_repl hears NULL and does not ask again
+    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nsos> ") != NULL ||
+          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nsos> ") != NULL);   // erased, then the note
+    CHECK(strstr(fake.out, "^C") == NULL);
+    CHECK(strstr(fake.out, "sos> ") != NULL);           // the shell's own prompt, below the note
+    CHECK(strstr(fake.out, "reverse-i-search)'x': \r\n") == NULL);
+}
+
 TEST(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c) {
     start_repl(&io_crlf);
     type("aaaaaaaaaaaaaaaaaaaa\rbbbbbbbbbbbbbbbbbbbb\rcccccccccccccccccccc\rdddd\r");
@@ -6998,6 +7058,19 @@ TEST(a_prompt_is_as_wide_as_it_is_drawn) {
     type("\x03");
     CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen(SHELL_PROMPT));
     shell_end(&sh);
+}
+
+TEST(a_stopped_jobs_question_is_taken_over_too) {
+    start(&io_plain);
+    type("ask &\r");
+    idle(2);
+    CHECK(shell_question_pending(&sh, fake_answer));
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    CHECK(!shell_question_pending(&sh, fake_answer));
+    idle(3);
+    CHECK_HAS("console took over 'ask'\n");
+    CHECK_HAS("[1] failed: ask\n");
+    CHECK_EQ(bg_used(&sh), 0);
 }
 
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
@@ -8124,15 +8197,15 @@ TEST(a_script_is_checked_before_anything_runs) {
 // with its line; a command that checks the rights itself refuses at run time and stops it.
 TEST(a_script_has_the_rights_of_its_shell) {
     script_run(&io_noterm, "say a\nadmincmd x\n");
-    CHECK_HAS("sh: x.sh:2: admincmd: only on the serial console; nothing ran");
+    CHECK_HAS("sh: x.sh:2: admincmd: needs root; nothing ran");
     CHECK_EQ(n_executed, 0);
     shell_end(&sh);
     script_run(&io_noterm, "say a\ntimectl sync sntp\n");
-    CHECK_HAS("sh: x.sh:2: timectl sync sntp: only on the serial console; nothing ran");
+    CHECK_HAS("sh: x.sh:2: timectl sync sntp: needs root; nothing ran");
     shell_end(&sh);
     script_run(&io_user, "timectl sync\nneedadmin\nsay never\n"); // not flagged: refused by
     CHECK_HAS("<timectl sync>");                                     // the command itself
-    CHECK_HAS("configuration can only be changed on the serial console\n"
+    CHECK_HAS("this needs root: log in as root (ssh root@<host>) or use the serial console\n"
               "sh: x.sh:2: needadmin failed; stopped");
     CHECK_LACKS("<say never>");
     shell_end(&sh);
@@ -8145,9 +8218,9 @@ TEST(a_script_has_the_rights_of_its_shell) {
 }
 
 // Who the shell is (docs/design/users.md §6): the console is root, and over SSH a shell is its
-// login's user. A root shell over SSH has no more rights than an ordinary user's: what a script
-// may run, what Tab offers and what the shell says it is are the same for both, and differ from
-// the console's.
+// login's user. A root shell over SSH has root's rights (step 5) except what stays on the console
+// (§8.2): what a script may run, what Tab offers, what the prompt shows and what the shell says
+// it is follow the user for root's words and the channel for the console's.
 static void start_as(const shell_io_t *io, uint16_t uid, const char *user) {
     start(io);
     shell_set_user(&sh, uid, user);
@@ -8170,66 +8243,200 @@ TEST(a_shell_knows_its_user_and_where_it_is) {
     CHECK(!strcmp(sh.user, "root"));
     CHECK(shell_is_root(&sh) && shell_is_console(&sh));
     CHECK_EQ(shell_rights(&sh), SHELL_ROOT | SHELL_CONSOLE);
+    CHECK(!strcmp(shell_prompt(&sh), "sos# "));
     shell_end(&sh);
     start(&io_noterm);                              // any other channel: nobody, until told
     CHECK_EQ(sh.uid, SHELL_UID_NOBODY);
     CHECK(sh.user[0] == '\0');
     CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
     shell_end(&sh);
-    start_as(&io_noterm, 0, "root");                // root over SSH
+    start_as(&io_noterm, 0, "root");                // root over SSH: root, not the console
+    CHECK(shell_is_root(&sh) && !shell_is_console(&sh));
+    CHECK_EQ(shell_rights(&sh), SHELL_ROOT);
+    CHECK(!strcmp(shell_prompt(&sh), "sos# "));
+    shell_end(&sh);
+    start_as(&io_noterm, 1000, "alice");            // an ordinary user over SSH
     CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
+    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
+    shell_end(&sh);
+    start_as(&io_admin, 1000, "alice");             // an ordinary user on the console's channel
+    CHECK(!shell_is_root(&sh) && shell_is_console(&sh));
+    CHECK_EQ(shell_rights(&sh), SHELL_CONSOLE);
+    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
     shell_end(&sh);
     start_as(&io_noterm, 1000, "a-name-that-is-far-too-long-for-the-field");
     CHECK_EQ(strlen(sh.user), SHELL_USER_MAX);      // cut, terminated
     shell_end(&sh);
 }
 
-TEST(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is) {
+// The prompt on the wire: `sos# ` for root on either channel, `sos> ` for everyone else, and the
+// same width, so the line editor's columns do not move.
+TEST(the_prompt_shows_root) {
     static const struct {
-        const char *line, *refusal;
+        const shell_io_t *io;
+        uint16_t uid;
+        const char *user, *prompt;
+    } cases[] = {
+        {&io_admin, 0, "root", "sos# "},       {&io_noterm, 0, "root", "sos# "},
+        {&io_noterm, 1000, "alice", "sos> "},  {&io_admin, 1000, "alice", "sos> "},
+        {&io_noterm, SHELL_UID_NOBODY, "", "sos> "},
+    };
+    CHECK_EQ(strlen(SHELL_PROMPT), strlen(SHELL_PROMPT_ROOT));
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        start_as(cases[i].io, cases[i].uid, cases[i].user);
+        clear_out();
+        type("\r");                                // an empty line: the prompt again
+        CHECK_HAS(cases[i].prompt);
+        CHECK_LACKS(cases[i].prompt[3] == '#' ? "sos> " : "sos# ");
+        CHECK_EQ(sh.shown.prompt_cols, 5u);
+        shell_end(&sh);
+    }
+}
+
+// The same script as each kind of shell. The channel's rights (the console's) and the user's
+// (root's) are separate: root over SSH runs root's words and is refused the console's.
+TEST(a_script_runs_what_the_users_rights_allow) {
+    static const struct {
+        const char *line, *root_refusal, *user_refusal;
     } gated[] = {
-        {"admincmd x", "sh: x.sh:2: admincmd: only on the serial console; nothing ran"},
-        {"consolecmd x", "sh: x.sh:2: consolecmd: only on the serial console; nothing ran"},
-        {"timectl sync sntp",
-         "sh: x.sh:2: timectl sync sntp: only on the serial console; nothing ran"},
+        {"admincmd x", NULL, "sh: x.sh:2: admincmd: needs root; nothing ran"},
+        {"timectl sync sntp", NULL, "sh: x.sh:2: timectl sync sntp: needs root; nothing ran"},
+        {"consolecmd x", "sh: x.sh:2: consolecmd: only on the serial console; nothing ran",
+         "sh: x.sh:2: consolecmd: only on the serial console; nothing ran"},
     };
     for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
         char text[96];
         snprintf(text, sizeof(text), "say a\n%s\n", gated[i].line);
         script_as(&io_noterm, 0, "root", text);             // root over SSH
-        CHECK_HAS(gated[i].refusal);
-        CHECK_EQ(n_executed, 0);
+        if (gated[i].root_refusal) {
+            CHECK_HAS(gated[i].root_refusal);
+            CHECK_EQ(n_executed, 0);
+        } else {
+            CHECK_LACKS("sh: ");
+            CHECK_HAS(gated[i].line);
+        }
         shell_end(&sh);
         script_as(&io_noterm, 1000, "alice", text);         // an ordinary user
-        CHECK_HAS(gated[i].refusal);
+        CHECK_HAS(gated[i].user_refusal);
         CHECK_EQ(n_executed, 0);
         shell_end(&sh);
         script_as(&io_admin, 0, "root", text);              // the console runs it
         CHECK_LACKS("only on the serial console");
+        CHECK_LACKS("needs root");
         CHECK_HAS(gated[i].line);
         shell_end(&sh);
+        script_as(&io_admin, 1000, "alice", text);          // a user on the console's channel
+        if (!strncmp(gated[i].line, "consolecmd", 10)) {
+            CHECK_LACKS("sh: ");
+        } else {
+            CHECK_HAS(gated[i].user_refusal);
+        }
+        shell_end(&sh);
     }
+    // What a command checks itself at run time, with the helpers the real ones use.
+    script_as(&io_noterm, 0, "root", "needadmin\nneedconsole\nsay never\n");
+    CHECK_HAS("changed");
+    CHECK_HAS("this works only on the serial console (not over SSH, root or not)");
+    shell_end(&sh);
 }
 
-TEST(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user) {
+// The dispatch's own gate (shell_dispatch(), users.md §8): a command, or a subcommand word typed
+// after it, flagged SHELL_ROOT or SHELL_CONSOLE is refused to a shell without that right before
+// its body runs. A table of the three kinds of word, run as the three actors: the console, root
+// over SSH and an ordinary user.
+static void dispatch_body(shell_t *s, int argc, char **argv) {
+    shell_printf(s, "<ran");
+    for (int i = 0; i < argc; i++)
+        shell_printf(s, " %s", argv[i]);
+    shell_printf(s, ">\n");
+}
+static const shell_word_t dispatch_sub[] = {
+    {"read", NULL, 0}, {"change", NULL, SHELL_ROOT}, {"wipe", NULL, SHELL_CONSOLE},
+    {"deep", (const shell_word_t[]){{"more", NULL, SHELL_ROOT}, {NULL, NULL, 0}}, 0},
+    {NULL, NULL, 0}};
+static const shell_cmd_t dispatch_cmds[] = {
+    {"anyc", NULL, dispatch_body, dispatch_sub, 0},
+    {"rootc", NULL, dispatch_body, NULL, SHELL_ROOT},
+    {"consolec", NULL, dispatch_body, NULL, SHELL_CONSOLE},
+    {NULL, NULL, NULL, NULL, 0}};
+static const shell_cmd_t *const dispatch_tables[] = {dispatch_cmds, NULL};
+
+TEST(the_dispatch_refuses_a_word_the_shell_has_no_right_to) {
     static const struct {
+        const char *line;
+        bool console, root_ssh, user;          // who runs it
+    } rows[] = {
+        {"anyc", true, true, true},         {"anyc read", true, true, true},
+        {"anyc change", true, true, false}, {"anyc wipe", true, false, false},
+        {"anyc deep more", true, true, false}, {"anyc deep", true, true, true},
+        {"rootc", true, true, false},       {"rootc x y", true, true, false},
+        {"consolec", true, false, false},
+    };
+    static const struct {
+        const shell_io_t *io;
         uint16_t uid;
         const char *user;
-    } over_ssh[] = {{0, "root"}, {1000, "alice"}};
-    for (unsigned i = 0; i < 2; i++) {
-        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+    } actors[] = {{&io_admin, 0, "root"}, {&io_noterm, 0, "root"}, {&io_noterm, 1000, "alice"}};
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        for (unsigned a = 0; a < 3; a++) {
+            start_as(actors[a].io, actors[a].uid, actors[a].user);
+            clear_out();
+            char text[48], *argv[8];
+            snprintf(text, sizeof(text), "%s", rows[i].line);
+            int argc = 0;
+            for (char *w = strtok(text, " "); w && argc < 7; w = strtok(NULL, " "))
+                argv[argc++] = w;
+            argv[argc] = NULL;
+            CHECK(shell_dispatch(&sh, dispatch_tables, argc, argv));
+            bool allowed = a == 0 ? rows[i].console : a == 1 ? rows[i].root_ssh : rows[i].user;
+            char ran[64];
+            snprintf(ran, sizeof(ran), "<ran %s", argv[0]);
+            if (allowed) {
+                CHECK_HAS(ran);
+                CHECK_LACKS("needs root");
+                CHECK_LACKS("only on the serial console");
+            } else {
+                CHECK_LACKS("<ran");
+                CHECK_HAS(a == 2 && strstr(rows[i].line, "wipe") == NULL &&
+                          strcmp(rows[i].line, "consolec")
+                              ? "needs root: log in as root"
+                              : "only on the serial console");
+            }
+            shell_end(&sh);
+        }
+    start_as(&io_admin, 0, "root");
+    char nosuch[] = "nosuch", *none[] = {nosuch, NULL};
+    CHECK(!shell_dispatch(&sh, dispatch_tables, 1, none));      // no such command: false
+    shell_end(&sh);
+}
+
+TEST(tab_follows_the_users_rights_and_the_channels) {
+    // setup is the console's (SHELL_CONSOLE): never offered over SSH, root or not.
+    // `timectl sync sntp` is root's (SHELL_ROOT): offered to root on either channel, to nobody else.
+    static const struct {
+        const shell_io_t *io;
+        uint16_t uid;
+        const char *user;
+        bool setup, sntp;
+    } cases[] = {
+        {&io_noterm, 0, "root", false, true},
+        {&io_noterm, 1000, "alice", false, false},
+        {&io_admin, 0, "root", true, true},
+        {&io_admin, 1000, "alice", true, false},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        start_as(cases[i].io, cases[i].uid, cases[i].user);
         type("se\t");
-        CHECK(!line_is("setup "));                  // setup is the console's
+        CHECK_EQ(line_is("setup "), cases[i].setup);
         shell_end(&sh);
-        start_as(&io_noterm, over_ssh[i].uid, over_ssh[i].user);
+        start_as(cases[i].io, cases[i].uid, cases[i].user);
         type("timectl sync \t");
-        CHECK(line_is("timectl sync "));            // sntp is root's, on the console
+        CHECK_EQ(line_is("timectl sync sntp "), cases[i].sntp);
+        if (!cases[i].sntp)
+            CHECK(line_is("timectl sync "));
         shell_end(&sh);
     }
-    start_as(&io_admin, 0, "root");
-    type("se\t");
-    CHECK(line_is("setup "));
-    shell_end(&sh);
 }
 
 // Reviewer's point 2: the file is read a line at a time (no file held between lines); a file
@@ -8631,10 +8838,10 @@ TEST(time_is_only_the_unquoted_first_word) {
 TEST(time_keeps_the_commands_rights) {
     start(&io_user);
     type("needadmin\r");
-    CHECK_HAS("configuration can only be changed on the serial console\nsos> ");
+    CHECK_HAS("(ssh root@<host>) or use the serial console\nsos> ");
     clear_out();
     type("time needadmin\r");                  // the same command runs, and refuses
-    CHECK_HAS("configuration can only be changed on the serial console\ntime: 0.000 s "
+    CHECK_HAS("(ssh root@<host>) or use the serial console\ntime: 0.000 s "
               "(failed)\nsos> ");
     CHECK_EQ(count_in_out("serial console"), 1);
     CHECK_LACKS("changed\n" "time");
@@ -9150,6 +9357,9 @@ TEST_MAIN(
     RUN(secret_answer_is_not_echoed);
     RUN(empty_answer_is_passed);
     RUN(ctrl_c_cancels_question);
+    RUN(a_question_taken_over_is_cancelled_as_ctrl_c_does);
+    RUN(a_question_taken_over_leaves_a_search_and_hides_the_typed_line);
+    RUN(a_timed_line_whose_question_is_taken_prints_no_timing_line);
     RUN(ctrl_d_ends_input_for_eof_question);
     RUN(ctrl_d_on_plain_question_still_logs_out);
     RUN(cancelled_question_gives_commands_back);
@@ -9402,6 +9612,7 @@ TEST_MAIN(
     RUN(foreground_only_commands_refuse_and_and_ctrl_z);
     RUN(a_prompt_is_as_wide_as_it_is_drawn);
     RUN(questions_and_jobs_are_found_in_background_entries);
+    RUN(a_stopped_jobs_question_is_taken_over_too);
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);
     RUN(a_full_ring_pauses_its_job_until_shown);
@@ -9432,8 +9643,10 @@ TEST_MAIN(
     RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
     RUN(a_shell_knows_its_user_and_where_it_is);
-    RUN(a_script_of_a_root_shell_over_ssh_is_refused_what_an_ordinary_users_is);
-    RUN(tab_offers_a_root_shell_over_ssh_what_it_offers_an_ordinary_user);
+    RUN(the_prompt_shows_root);
+    RUN(a_script_runs_what_the_users_rights_allow);
+    RUN(tab_follows_the_users_rights_and_the_channels);
+    RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);
     RUN(a_script_changed_while_running_stops);
     RUN(scripts_nest_four_deep_at_most);
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);

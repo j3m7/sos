@@ -5,11 +5,11 @@
 // files_cred_of() (src/files/files.c), and that nobody gained or lost a right when it took a
 // real uid (step 3). Over the real files.c, sftp_fs.c and the layer, on the card in memory.
 //
-// What it pins is today's answer to "may this session change /sys, /var itself or /var/conf":
-// only the console's root. A root shell over SSH, an SFTP session logged in as root, an ordinary
-// user's shell or SFTP, cron's runner, a Lua script and the firmware with no credential may not;
-// and a credential with uid 0 and no flag has no more rights than a user's. Step 5 changes
-// shell_user_is_root() (src/shell/shell.h) and the "root over SSH" rows below, and nothing else.
+// What it pins is the answer to "may this session change /sys, /var itself or /var/conf": root,
+// on any channel (step 5, decision 6): the console's root, a root shell over SSH and an SFTP
+// session logged in as root. An ordinary user's shell or SFTP, cron's runner, a Lua script and the
+// firmware with no credential may not; and a credential with uid 0 and no flag has no more rights
+// than a user's (privilege is the flag, never `uid == 0`).
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -68,49 +68,50 @@ static void setup(void) {
 // --- the table ------------------------------------------------------------------------------------
 
 TEST(root_and_nobody_are_the_layers_own_records) {
-    CHECK(files_cred_of(SHELL_UID_ROOT, true) == &FS_ROOT);
+    CHECK(files_cred_of(SHELL_UID_ROOT) == &FS_ROOT);
     CHECK(FS_ROOT.uid == 0 && (FS_ROOT.flags & FS_CRED_ROOT));
     CHECK(FS_USER.uid == FS_UID_NOBODY && FS_USER.gid == FS_UID_NOBODY && FS_USER.flags == 0);
     CHECK_EQ(FS_UID_NOBODY, SHELL_UID_NOBODY);
     CHECK(files_cred(NULL) == &FS_USER);
-    // Nobody's uid is nobody's, on any channel: the console's flag doesn't make it root.
-    CHECK(files_cred_of(SHELL_UID_NOBODY, true) == &FS_USER);
-    CHECK(files_cred_of(SHELL_UID_NOBODY, false) == &FS_USER);
+    // Nobody's uid is nobody's, on any channel: the console's channel doesn't make it root.
+    CHECK(files_cred_of(SHELL_UID_NOBODY) == &FS_USER);
+    shell_t console_nobody = shell_as(&io_console, SHELL_UID_NOBODY);
+    CHECK(files_cred(&console_nobody) == &FS_USER);
 }
 
-// Privilege is the flag, never `uid == 0`: root off the console has uid 0 and no flag, a record of
-// its own that is not FS_ROOT.
-TEST(root_over_ssh_has_uid_0_and_no_flag) {
-    const fs_cred_t *c = files_cred_of(SHELL_UID_ROOT, false);
-    CHECK(c != &FS_ROOT && c != &FS_USER);
-    CHECK_EQ(c->uid, 0);
-    CHECK_EQ(c->flags, 0);
-    CHECK(files_cred_of(SHELL_UID_ROOT, false) == c);       // the same record each time
+// Root is root's credential on every channel: the console's, a shell over SSH, SFTP (no shell).
+TEST(root_over_ssh_has_roots_credential_too) {
+    CHECK(files_cred_of(SHELL_UID_ROOT) == &FS_ROOT);
     shell_t ssh_root = shell_as(&io_ssh, SHELL_UID_ROOT);
-    CHECK(files_cred(&ssh_root) == c);
+    CHECK(files_cred(&ssh_root) == &FS_ROOT);
     shell_t console = shell_as(&io_console, SHELL_UID_ROOT);
     CHECK(files_cred(&console) == &FS_ROOT);
+    // A shell that was never bound to a channel is no one's, uid 0 or not (shell_is_root() too).
+    shell_t unbound;
+    memset(&unbound, 0, sizeof(unbound));
+    CHECK(files_cred(&unbound) == &FS_USER && !shell_is_root(&unbound));
 }
 
 TEST(a_user_has_a_record_of_their_own_with_no_flag) {
-    const fs_cred_t *a = files_cred_of(ALICE, false), *b = files_cred_of(BOB, false);
+    const fs_cred_t *a = files_cred_of(ALICE), *b = files_cred_of(BOB);
     CHECK(a != b && a != &FS_ROOT && a != &FS_USER && b != &FS_ROOT);
     CHECK(a->uid == ALICE && a->gid == ALICE && a->flags == 0);
     CHECK(b->uid == BOB && b->gid == BOB && b->flags == 0);
-    CHECK(files_cred_of(ALICE, false) == a);
+    CHECK(files_cred_of(ALICE) == a);
     shell_t sh = shell_as(&io_ssh, ALICE);
     CHECK(files_cred(&sh) == a);
     // Not even on the console's channel: the rule is root's alone.
-    CHECK(files_cred_of(ALICE, true)->flags == 0);
+    shell_t on_console = shell_as(&io_console, ALICE);
+    CHECK(files_cred(&on_console)->flags == 0);
 }
 
 // A job keeps the pointer: later users change no record that was handed out.
 TEST(a_record_never_moves_or_changes_meaning) {
-    const fs_cred_t *a = files_cred_of(ALICE, false);
+    const fs_cred_t *a = files_cred_of(ALICE);
     const fs_cred_t keep = *a;
     for (uint16_t uid = 2000; uid < 2008; uid++)
-        CHECK(files_cred_of(uid, false) != a);
-    CHECK(files_cred_of(ALICE, false) == a);
+        CHECK(files_cred_of(uid) != a);
+    CHECK(files_cred_of(ALICE) == a);
     CHECK(a->uid == keep.uid && a->gid == keep.gid && a->flags == keep.flags);
 }
 
@@ -122,7 +123,7 @@ TEST(a_full_table_gives_the_unprivileged_credential) {
     const fs_cred_t *first[64];
     unsigned have = 0, none = 0;
     for (uint16_t uid = 3000; uid < 3000 + 64; uid++) {
-        const fs_cred_t *c = files_cred_of(uid, false);
+        const fs_cred_t *c = files_cred_of(uid);
         CHECK(c != &FS_ROOT);
         CHECK_EQ(c->flags, 0);
         if (c == &FS_USER) {
@@ -134,15 +135,13 @@ TEST(a_full_table_gives_the_unprivileged_credential) {
     }
     CHECK(have > 0 && have < 64 && none > 0);      // it filled, and it didn't run over
     for (unsigned i = 0; i < have; i++) {           // and the ones given out are still theirs
-        CHECK(files_cred_of((uint16_t)(3000 + i), false) == first[i]);
+        CHECK(files_cred_of((uint16_t)(3000 + i)) == first[i]);
         CHECK_EQ(first[i]->uid, 3000 + i);
     }
-    // A uid with no room, asked again, still has none; and asking from the console doesn't help.
-    CHECK(files_cred_of(3000 + 63, false) == &FS_USER);
-    CHECK(files_cred_of(3000 + 63, true) == &FS_USER);
-    // Root's two records are not in that table's way.
-    CHECK(files_cred_of(0, true) == &FS_ROOT);
-    CHECK_EQ(files_cred_of(0, false)->flags, 0);
+    // A uid with no room, asked again, still has none.
+    CHECK(files_cred_of(3000 + 63) == &FS_USER);
+    // Root's record is not in that table's way.
+    CHECK(files_cred_of(0) == &FS_ROOT);
 }
 
 // --- who may change a protected path (the invariant of step 3) ---------------------------------
@@ -162,21 +161,23 @@ static bool layer_may_write(const fs_cred_t *who, const char *path) {
     return err == FS_OK;
 }
 
-TEST(only_the_consoles_root_may_change_a_protected_path) {
+TEST(only_root_may_change_a_protected_path) {
     setup();
     shell_t console = shell_as(&io_console, SHELL_UID_ROOT);
     shell_t ssh_root = shell_as(&io_ssh, SHELL_UID_ROOT);
     shell_t alice = shell_as(&io_ssh, ALICE);
+    shell_t console_user = shell_as(&io_console, ALICE);
     shell_t runner = shell_as(&io_cron, SHELL_UID_NOBODY);      // cron's runner, and Lua's shell
     const subject_t subjects[] = {
         {"the console's root", files_cred(&console), &console, true},
-        {"a root shell over SSH", files_cred(&ssh_root), &ssh_root, false},
+        {"a root shell over SSH", files_cred(&ssh_root), &ssh_root, true},
+        {"the console as an ordinary user", files_cred(&console_user), &console_user, false},
         {"an ordinary user's shell", files_cred(&alice), &alice, false},
         {"cron's runner", files_cred(&runner), &runner, false},
         {"no shell (Lua)", files_cred(NULL), NULL, false},
         // SFTP: no shell, the session's user's credential.
-        {"SFTP as root", files_cred_of(SHELL_UID_ROOT, false), NULL, false},
-        {"SFTP as a user", files_cred_of(ALICE, false), NULL, false},
+        {"SFTP as root", files_cred_of(SHELL_UID_ROOT), NULL, true},
+        {"SFTP as a user", files_cred_of(ALICE), NULL, false},
         // The firmware's own, from fixed sources.
         {"the firmware", &FS_SYSTEM, NULL, true},
     };
@@ -218,15 +219,24 @@ TEST(uid_0_alone_is_no_privilege) {
 
 // The shell's own rule is the one place the credential asks.
 TEST(the_rule_of_where_root_may_act_is_one_function) {
-    CHECK(shell_user_is_root(SHELL_UID_ROOT, true));
-    CHECK(!shell_user_is_root(SHELL_UID_ROOT, false));      // step 5 changes this line
-    CHECK(!shell_user_is_root(ALICE, true) && !shell_user_is_root(SHELL_UID_NOBODY, true));
+    CHECK(shell_user_is_root(SHELL_UID_ROOT));
+    CHECK(!shell_user_is_root(ALICE) && !shell_user_is_root(SHELL_UID_NOBODY));
     shell_t console = shell_as(&io_console, SHELL_UID_ROOT);
     shell_t ssh_root = shell_as(&io_ssh, SHELL_UID_ROOT);
-    CHECK(shell_is_root(&console) && !shell_is_root(&ssh_root));
+    shell_t alice = shell_as(&io_ssh, ALICE);
+    shell_t alice_console = shell_as(&io_console, ALICE);
+    shell_t runner = shell_as(&io_cron, SHELL_UID_NOBODY);
+    CHECK(shell_is_root(&console) && shell_is_root(&ssh_root));
+    CHECK(!shell_is_root(&alice) && !shell_is_root(&alice_console) && !shell_is_root(&runner));
+    // What stays on the console is the channel's, not the user's.
+    CHECK(shell_is_console(&console) && !shell_is_console(&ssh_root));
+    CHECK(shell_rights(&console) == (SHELL_ROOT | SHELL_CONSOLE));
+    CHECK(shell_rights(&ssh_root) == SHELL_ROOT);
+    CHECK(shell_rights(&alice) == 0 && shell_rights(&runner) == 0);
+    CHECK(shell_rights(&alice_console) == SHELL_CONSOLE);
     // The shell's and the credential's answers are the same, for every kind of shell.
-    const shell_t *all[] = {&console, &ssh_root};
-    for (size_t i = 0; i < 2; i++)
+    const shell_t *all[] = {&console, &ssh_root, &alice, &alice_console, &runner};
+    for (size_t i = 0; i < 5; i++)
         CHECK(shell_is_root(all[i]) == ((files_cred(all[i])->flags & FS_CRED_ROOT) != 0));
 }
 
@@ -241,21 +251,22 @@ TEST(sftp_takes_the_served_sessions_credential) {
     sftp_fs_serving_end();
     CHECK(sftp_fs_cred() == &FS_USER);                      // none named: unprivileged
     sftp_fs_serving(ALICE, true);
-    CHECK(sftp_fs_cred() == files_cred_of(ALICE, false));
+    CHECK(sftp_fs_cred() == files_cred_of(ALICE));
     CHECK_EQ(sftp_fs_cred()->uid, ALICE);
     sftp_fs_serving(SHELL_UID_ROOT, true);
-    CHECK(sftp_fs_cred() == files_cred_of(SHELL_UID_ROOT, false));
-    CHECK(sftp_fs_cred() != &FS_ROOT && sftp_fs_cred()->flags == 0);
+    CHECK(sftp_fs_cred() == &FS_ROOT);
+    sftp_fs_serving(SHELL_UID_ROOT, false);                 // root's key removed: nothing
+    CHECK(sftp_fs_cred() == NULL);
     sftp_fs_serving(BOB, false);                            // its login isn't valid
     CHECK(sftp_fs_cred() == NULL);
     sftp_fs_serving_end();
     CHECK(sftp_fs_cred() == &FS_USER);
 }
 
-// What a root session and a user's session over SFTP may and may not do, call by call.
-TEST(sftp_as_root_or_a_user_cannot_change_a_protected_path) {
-    static const uint16_t who[] = {SHELL_UID_ROOT, ALICE};
-    for (size_t i = 0; i < 2; i++) {
+// What a user's session over SFTP may and may not do, call by call.
+TEST(sftp_as_a_user_cannot_change_a_protected_path) {
+    static const uint16_t who[] = {ALICE, BOB, SHELL_UID_NOBODY};
+    for (size_t i = 0; i < 3; i++) {
         setup();
         sftp_fs_serving(who[i], true);
         CHECK_EQ(sftp_fs_open("/sys/y", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
@@ -284,6 +295,89 @@ TEST(sftp_as_root_or_a_user_cannot_change_a_protected_path) {
         CHECK_EQ(sftp_fs_closedir(&d, &d), 0);
     }
     sftp_fs_serving_end();
+}
+
+// An SFTP session logged in as root changes the protected paths (decision 6), call by call, and
+// leaves the rest as it was; a session whose root key was removed meanwhile does nothing.
+TEST(sftp_as_root_may_change_a_protected_path) {
+    setup();
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    int fd = sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(put_str(fd, "hi", 0), 2);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/sys/y", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_mkdir("/sys/d"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/inbox/x", "/var/conf/moved"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/conf/moved", "/var/conf/moved2"), 0);
+    CHECK_EQ(sftp_fs_settime("/var/conf/x", 1700000000), 0);
+    CHECK_EQ(sftp_fs_truncate("/sys/x", 0), 0);
+    CHECK_EQ(sftp_fs_remove("/var/conf/y"), 0);
+    CHECK_EQ(sftp_fs_rmdir("/sys/d"), 0);
+    size_t n;
+    char got[8];
+    CHECK_EQ(fs_mem_get("/var/conf/moved2", got, sizeof(got), &n), FS_OK);
+    sftp_fs_serving(SHELL_UID_ROOT, false);                 // the key was removed from root
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
+    CHECK_EQ(sftp_fs_remove("/var/conf/x"), -1);
+    sftp_fs_serving_end();
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);   // none named
+}
+
+// The record of changes (users.md §8.4): what root changes in a protected path over SFTP is
+// reported to the hook, once the change is made; nothing else is (an ordinary user's files, what
+// failed, a read, a path that is not protected).
+static char changes[1024];
+static void hook(const char *what, const char *path, const char *to) {
+    size_t n = strlen(changes);
+    snprintf(changes + n, sizeof(changes) - n, "[%s %s%s%s]", what, path, to ? " -> " : "",
+             to ? to : "");
+}
+
+TEST(what_root_changes_over_sftp_in_a_protected_path_is_reported) {
+    setup();
+    changes[0] = '\0';
+    sftp_fs_set_change_hook(hook);
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    int fd = sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fd = sftp_fs_open("/sys/x", SFTP_FS_READ);              // a read: nothing
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_mkdir("/sys/d"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/conf/y", "/var/conf/y2"), 0);
+    CHECK_EQ(sftp_fs_rmdir("/sys/d"), 0);
+    CHECK_EQ(sftp_fs_remove("/var/conf/y2"), 0);
+    CHECK_EQ(sftp_fs_remove("/var/conf/missing"), -1);      // failed: nothing
+    fd = sftp_fs_open("/var/inbox/n", SFTP_FS_WRITE | SFTP_FS_CREAT);   // not protected: nothing
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK(!strcmp(changes, "[opened to write /var/conf/y][made directory /sys/d]"
+                           "[renamed into /var/conf/y2 -> /var/conf/y][removed directory /sys/d]"
+                           "[removed /var/conf/y2]"));
+    // A rename INTO a protected path from outside is a change of it, reported with the
+    // destination first; one OUT of it names the source first; both outside, nothing.
+    changes[0] = '\0';
+    fd = sftp_fs_open("/var/inbox/n", SFTP_FS_WRITE | SFTP_FS_CREAT);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_rename("/var/inbox/n", "/var/conf/n"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/conf/n", "/var/inbox/n2"), 0);
+    CHECK_EQ(sftp_fs_rename("/var/inbox/n2", "/var/inbox/n3"), 0);
+    CHECK(!strcmp(changes, "[renamed into /var/conf/n -> /var/inbox/n][renamed /var/conf/n -> "
+                           "/var/inbox/n2]"));
+    CHECK_EQ(sftp_fs_remove("/var/inbox/n3"), 0);
+    // A user may not change a protected path, so nothing is reported for the refusal.
+    changes[0] = '\0';
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
+    CHECK_EQ(changes[0], 0);
+    // And with no session named nothing is reported.
+    sftp_fs_serving_end();
+    sftp_fs_set_change_hook(NULL);
 }
 
 // A step for a session whose login isn't valid is served nothing: not a read, not a listing, not
@@ -324,14 +418,16 @@ TEST(sftp_serves_nothing_for_a_login_that_is_not_valid) {
 
 TEST_MAIN(
     RUN(root_and_nobody_are_the_layers_own_records);
-    RUN(root_over_ssh_has_uid_0_and_no_flag);
+    RUN(root_over_ssh_has_roots_credential_too);
     RUN(a_user_has_a_record_of_their_own_with_no_flag);
     RUN(a_record_never_moves_or_changes_meaning);
     RUN(uid_0_alone_is_no_privilege);
     RUN(the_rule_of_where_root_may_act_is_one_function);
-    RUN(only_the_consoles_root_may_change_a_protected_path);
+    RUN(only_root_may_change_a_protected_path);
     RUN(sftp_takes_the_served_sessions_credential);
-    RUN(sftp_as_root_or_a_user_cannot_change_a_protected_path);
+    RUN(sftp_as_a_user_cannot_change_a_protected_path);
+    RUN(sftp_as_root_may_change_a_protected_path);
+    RUN(what_root_changes_over_sftp_in_a_protected_path_is_reported);
     RUN(sftp_serves_nothing_for_a_login_that_is_not_valid);
     RUN(a_full_table_gives_the_unprivileged_credential);    // last: it uses up the table
 )

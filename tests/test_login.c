@@ -850,7 +850,7 @@ TEST(a_running_command_goes_on_behind_the_lock) {
     CHECK(shown("SOS"));                        // the greeting, before what was held
     CHECK(strstr(out, "SOS") < strstr(out, "talk line"));
     CHECK(shown("talk done\n"));
-    CHECK_EQ(count_of("sos> "), 1);
+    CHECK_EQ(count_of("sos# "), 1);
     CHECK(!shown("bytes not shown"));
     CHECK_EQ(job_cancels, 0);
 }
@@ -1114,7 +1114,7 @@ TEST(a_command_that_ends_while_held) {
     CHECK(shown("short done\n"));
     CHECK(strstr(out, "SOS") < strstr(out, "short done"));
     size_t n = strlen(out);
-    CHECK(n >= 5 && !strcmp(out + n - 5, "sos> "));    // the prompt, last
+    CHECK(n >= 5 && !strcmp(out + n - 5, "sos# "));    // the prompt, last
     clear_out();
     type("echo hi\r");
     run_ms(20);
@@ -1721,10 +1721,10 @@ static void open_with_a_delay(void) {
     clear_out();
 }
 
-// No "sos> " on a locked console, "next try" said once, and "Password: " only after the delay.
+// No "sos# " on a locked console, "next try" said once, and "Password: " only after the delay.
 static void check_held_back(unsigned waited_ms) {
     CHECK(login_locked());
-    CHECK(!shown("sos> "));
+    CHECK(!shown("sos# "));
     CHECK(!shown("Password: "));
     const char *n = strstr(out, "next try in 1 s\n");
     CHECK(n != NULL);
@@ -1733,7 +1733,7 @@ static void check_held_back(unsigned waited_ms) {
     CHECK(!shown("Password: "));
     run_ms(200);
     CHECK(shown("Password: "));
-    CHECK(!shown("sos> "));
+    CHECK(!shown("sos# "));
     answer_and_wait("open sesame\r", 100);
     CHECK(!login_locked());
 }
@@ -1746,7 +1746,7 @@ TEST(logout_within_the_delay_holds_the_question) {
     check_held_back(50);
 }
 
-// Ctrl-D at sos> is a logout: the rest of what was typed goes to the login's job, and no prompt.
+// Ctrl-D at sos# is a logout: the rest of what was typed goes to the login's job, and no prompt.
 TEST(ctrl_d_within_the_delay_holds_the_question) {
     open_with_a_delay();
     type("\x04" "open sesame\r");               // and a password in the same chunk
@@ -1875,7 +1875,7 @@ TEST(a_dropped_question_is_put_back) {
     clear_out();
     run_ms(50);
     CHECK(shown("Password: "));
-    CHECK(!shown("sos> "));
+    CHECK(!shown("sos# "));
     type("open sesame\r");
     run_ms(100);
     CHECK(!shown("open sesame"));
