@@ -581,9 +581,14 @@ TEST(a_404_tries_nothing_else) {
     CHECK_EQ(http_starts, 1);
     CHECK(strstr(last_url, "/main/") == NULL);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab) on GitHub") != NULL);
-    CHECK(strstr(out, "  mv " "/var/inbox" "/man.tgz " CARD_CONF "/man.tgz\n"
+    // The whole hint, not cut: the move first, then the hash, only then the install.
+    CHECK(strstr(out, "prints its SHA-256; then on the console, in this order:\n"
+                      "  mv /var/inbox/man.tgz " CARD_CONF "/man.tgz\n"
+                      "  sha256sum " CARD_CONF "/man.tgz\n"
+                      "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
+                      "upload again. If so:\n"
                       "  man install --from " CARD_CONF "/man.tgz\n"
-                      "  rm " CARD_CONF "/man.tgz\n") != NULL);   // the whole hint, not cut
+                      "  rm " CARD_CONF "/man.tgz\n") != NULL);
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);

@@ -6,7 +6,8 @@ command reference, so each command is documented once. The firmware holds no pag
 there by `man install` on the board, which downloads `man/pages.tar.gz` from this repository
 on GitHub (the commit the firmware was built from, and nothing else), or by
 `tools/man-install.sh <host>`, which copies the archive over SFTP to `/var/inbox/man.tgz`; on the
-console, `mv` moves it to `/var/conf/man.tgz` for `man install --from /var/conf/man.tgz`.
+console, `mv` moves it to `/var/conf/man.tgz`, `sha256sum` checks it against the hash the tool
+printed, and then `man install --from /var/conf/man.tgz` installs it.
 
 ## Writing a page
 

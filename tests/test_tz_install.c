@@ -468,8 +468,12 @@ TEST(a_404_says_how_else) {
     answer_status = 404;
     tz("install");
     nothing_installed("no zone bundle for this firmware (0123456789ab) on GitHub");
-    CHECK(strstr(out, "mv " CARD_INBOX "/zones.bundle " CARD_CONF "/ and 'timectl zone install --from "
-                      CARD_CONF "/zones.bundle'\n") != NULL);
+    CHECK(strstr(out, "prints its SHA-256; then on the console, in this order:\n"
+                      "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
+                      "  sha256sum " CARD_CONF "/zones.bundle\n"
+                      "the same hash as the tool printed? If not: rm " CARD_CONF "/zones.bundle and "
+                      "upload again. If so:\n"
+                      "  timectl zone install --from " CARD_CONF "/zones.bundle\n") != NULL);
     CHECK_EQ(http_starts, 1);
     finish();
 }

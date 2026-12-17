@@ -157,8 +157,9 @@ be made to write something the caller chose:
   a non-console shell. Reviews check this for every new one. The console may supply one: the
   host tools' offline route (§8) uses `man install --from <file>` and
   `time zone install --from <file>`, which are console-only, and take the file only from `/sys`
-  or `/var/conf`, where only root writes (users.md §8.1): a file another user could have
-  written would otherwise be installed under root's name.
+  or `/var/conf`, where only root writes (users.md §8.1). That refuses a file left in the
+  user-writable inbox; it does not say whose file one that was moved in is, so the host tools'
+  route checks the file's SHA-256 after the move (§8).
 
 Content from anywhere else, a newer tzdata or pages for an unpushed build, comes in by the
 console's `--from` route, where the person at the console names a file in `/sys` or
@@ -358,11 +359,15 @@ The PR that lands the move says so.
     1. Upload the file over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
        `man/pages.tar.gz` → `/var/inbox/man.tgz`, `tz/zones.bundle` →
        `/var/inbox/zones.bundle`.
-    2. Print the console commands to finish: `mv /var/inbox/man.tgz /var/conf/man.tgz`, `man
-       install --from /var/conf/man.tgz` (and `rm /var/conf/man.tgz`), or `mv
-       /var/inbox/zones.bundle /var/conf/`, `timectl zone install --from
-       /var/conf/zones.bundle`. The inbox is writable by every shell, so `--from` refuses a file
-       there (users.md §8.1); the console moves it to `/var/conf` first.
+    2. Print the file's SHA-256 and the console commands to finish, in this order: `mv
+       /var/inbox/man.tgz /var/conf/man.tgz`, `sha256sum /var/conf/man.tgz` (the same hash and the
+       name as typed, else `rm` it and upload again), `man install --from /var/conf/man.tgz`, `rm
+       /var/conf/man.tgz`; or `mv /var/inbox/zones.bundle /var/conf/`, `sha256sum
+       /var/conf/zones.bundle`, `timectl zone install --from /var/conf/zones.bundle`. The inbox is
+       writable by every shell, so `--from` refuses a file there (users.md §8.1). The move comes
+       first: afterwards no other user can change the file, so the hash is of what gets
+       installed. The hash check, not the place, is what excludes a file another user put in the
+       inbox, until root can upload straight into `/var/conf` (users.md §13, step 5).
 
     The `--from` forms are console-only (§3.1). They check the file exactly as a download is
     checked, install it through `/sys/tmp`, and delete the file (the `/var/conf` one). `/var/inbox` gets a

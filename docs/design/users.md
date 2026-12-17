@@ -278,9 +278,13 @@ Two things this makes possible for the first time, and their rules:
   file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
   there over SFTP once step 5 gives SFTP root's file rights. Until then only the console writes
   there, so the host tools (`tools/man-install.sh`, `tools/tz-install.sh`) upload into
-  `/var/inbox` as before and print what the console does next: `mv` the file to `/var/conf`,
-  then `--from` it. After step 5 the tools can upload straight into `/var/conf` when the SFTP
-  session is root's, and `/var/inbox` is no longer needed for it.
+  `/var/inbox` as before, print the file's SHA-256, and print what the console does next, in
+  this order: `mv` the file to `/var/conf` FIRST (after it no other user can change it), then
+  `sha256sum` it there and compare with the printed hash (if it differs, `rm` it and upload
+  again), and only then `--from` it. The place by itself does not exclude a file another user
+  wrote: a user can put a file of the known name in the inbox before the move. The hash check
+  does, until step 5. After step 5 the tools can upload straight into `/var/conf` when the SFTP
+  session is root's, which needs no hash check, and `/var/inbox` is no longer needed for it.
 
 ### 8.2 Stays on the console
 
@@ -299,7 +303,9 @@ absolute control of a running board, the log included (decision 11).
 
 - **`sh <file>` in a root shell** runs the file only from `/sys` or `/var/conf`, where only
   root writes. From anywhere else it is refused, saying to copy it there first. Otherwise a
-  root shell would run, with root's rights, lines that any user could have written. The
+  root shell would run, with root's rights, lines that any user could have written. The rule
+  makes the copy an act of root's, after which no other user can change the file; it does not
+  say the copy is the file root meant, so root reads what it copies (or checks its hash). The
   console is a root shell, so this is a change there too.
 - **`sh <file>` in a user's shell** is as today.
 - **Lua** never has root's rights, so `lua <file>` runs any file from any shell, as today.

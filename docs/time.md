@@ -314,8 +314,9 @@ Still UTC, and saying so:
   it was: run the install again when that has finished. A `timectl zone` lookup
   or Tab still reads the bundle in one go, about 100 ms.
 - **`timectl zone install --from <file>`** (console only) installs a bundle that is already on
-  the card, in `/sys` or `/var/conf`, the places only root writes (a file another user could
-  have written would be installed under root's name): plain, or gzipped like the download (a
+  the card, in `/sys` or `/var/conf`, the places only root writes (so a file still in the
+  inbox, which every user can write, is refused; the place doesn't say whose file a moved one
+  was, which is what the hash check below is for): plain, or gzipped like the download (a
   release's `sos-<tag>-tz.bundle.gz`), told apart by its first bytes. A file anywhere else is
   refused, with `the file must be in /sys or /var/conf, where only root writes: copy it there
   first`; the name is checked as resolved (`/var/conf/../x`, a relative name and a trailing slash
@@ -324,10 +325,14 @@ Still UTC, and saying so:
   given is removed. Over SSH it says `timectl zone install --from: console only (it names the
   source of the bundle)`.
 - **`tools/tz-install.sh [user@]<host>`** copies the repository's `tz/zones.bundle` over SFTP
-  to `/var/inbox/zones.bundle` (SFTP can't write `/sys` or `/var/conf`) and prints the commands to
-  finish on the console: `mv /var/inbox/zones.bundle /var/conf/`, then `timectl zone install
-  --from /var/conf/zones.bundle`. It works on an image without ARCHIVE too: `tz/zones.bundle`
-  isn't gzipped.
+  to `/var/inbox/zones.bundle` (SFTP can't write `/sys` or `/var/conf`), prints the file's
+  SHA-256 and the commands to finish on the console, in this order: `mv /var/inbox/zones.bundle
+  /var/conf/` first (after it no other user can change the file), then `sha256sum
+  /var/conf/zones.bundle`, which must print the printed hash and the name as typed (if not, `rm`
+  it and upload again), and only then `timectl zone install --from /var/conf/zones.bundle`. The
+  hash check is what excludes a file another user put in the inbox, until root can upload
+  straight into `/var/conf` (users.md §13, step 5). It works on an image without ARCHIVE too:
+  `tz/zones.bundle` isn't gzipped.
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time
   before any card is in.

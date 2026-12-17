@@ -83,11 +83,17 @@
 
 // How to install from a file when the board can't download: the archive goes in the inbox over
 // SFTP (every user writes it), and root moves it into /var/conf, where --from takes it from
-// (users.md §8.1). Not one call: shell_eprintf() formats at most 255 bytes.
+// (users.md §8.1). The move comes first: after it no other user can change the file, so its hash
+// is checked there, against what the tool printed on the host; the place alone excludes nothing,
+// since another user could have put a file of that name in the inbox. Not one call:
+// shell_eprintf() formats at most 255 bytes.
 static void from_hint(shell_t *sh) {
     shell_eprintf(sh, "tools/man-install.sh <host> puts the archive on the card (in " CARD_INBOX
-                      "), then on the console:\n");
+                      ") and prints its SHA-256; then on the console, in this order:\n");
     shell_eprintf(sh, "  mv " CARD_INBOX "/man.tgz " CARD_CONF "/man.tgz\n"
+                      "  sha256sum " CARD_CONF "/man.tgz\n");
+    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
+                      "upload again. If so:\n"
                       "  man install --from " CARD_CONF "/man.tgz\n"
                       "  rm " CARD_CONF "/man.tgz\n");
 }

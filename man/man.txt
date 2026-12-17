@@ -75,15 +75,30 @@ DESCRIPTION
     the card into /sys/man; the file stays. Console only: it names the
     source of the pages, and takes it only from /sys or /var/conf, where only
     root writes (a file anywhere else is refused: 'the file must be in /sys
-    or /var/conf ... copy it there first'). The way to get the archive there
-    is tools/man-install.sh <host> on the development machine, which copies
-    man/pages.tar.gz over SFTP to /var/inbox/man.tgz; then, on the console:
+    or /var/conf ... copy it there first'). That place alone doesn't say
+    whose file it is. The way to get the archive there is
+    tools/man-install.sh <host> on the development machine, which copies
+    man/pages.tar.gz over SFTP to /var/inbox/man.tgz (every user can write
+    the inbox) and prints the archive's SHA-256. Then, on the console, in
+    this order:
 
         mv /var/inbox/man.tgz /var/conf/man.tgz
+        sha256sum /var/conf/man.tgz
+
+    The move comes first: afterwards no other user can change the file. The
+    second command prints the hash and the name as typed, two spaces apart:
+
+        <the hash the tool printed>  /var/conf/man.tgz
+
+    If it differs, 'rm /var/conf/man.tgz' and upload again. If it is the
+    same:
+
         man install --from /var/conf/man.tgz
         rm /var/conf/man.tgz
 
-    (mv replaces nothing, so the copy is removed when done.)
+    (mv replaces nothing, so the copy is removed when done.) The hash check,
+    not the place, is what excludes a file another user put in the inbox,
+    until root can upload straight into /var/conf.
 
     An archive of your own is made the same way, from a directory of pages:
     tar czf my.tgz -C <dir> ls.txt cat.txt ... (names, not '.').

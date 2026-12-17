@@ -39,16 +39,26 @@
 #define TZZONE_PATH     "tz/zones.bundle.gz"        // in the repository, at the firmware's
                                                     // commit (core/repo_url.h, #498): the bundle
                                                     // gzipped (#994), inflated onto the card
-// How to install the bundle when there's none to download for this firmware (one eprintf: at
-// most 255 bytes).
-#define TZZONE_FROM_HINT                                                                       \
-    "put the bundle on the card (tools/tz-install.sh), then on the console: mv " CARD_INBOX     \
-    "/zones.bundle " CARD_CONF "/ and 'timectl zone install --from " CARD_CONF "/zones.bundle'\n"
 #define TZZONE_SIZE_MAX (64 * 1024)                 // the bundle is about 17 KB
 #define TZZONE_SIZE_TEXT "64 KB"                    // TZZONE_SIZE_MAX, in messages
 #define TZZONE_GZ_MAX   (16 * 1024)                 // gzipped, it is about 5 KB
 #define TZZONE_STEP_US  20000                       // most of a main-loop pass a job takes
 #define TZZONE_LIST_LINE (TZBUNDLE_LINE_MAX + 8)    // a listing line: "  name  rule\r\n"
+
+// How to install the bundle from a file, when there's none to download or none on the card: the
+// tool uploads it to the inbox over SFTP (every user writes it) and prints its SHA-256; root moves
+// it into /var/conf FIRST, where no other user can change it, then checks the hash there and only
+// then installs (users.md §8.1). The place alone excludes nothing: another user could have put a
+// file of that name in the inbox. Not one call: shell_eprintf() formats at most 255 bytes.
+static void from_hint(shell_t *sh) {
+    shell_eprintf(sh, "tools/tz-install.sh <host> puts the bundle on the card (in " CARD_INBOX
+                      ") and prints its SHA-256; then on the console, in this order:\n");
+    shell_eprintf(sh, "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
+                      "  sha256sum " CARD_CONF "/zones.bundle\n");
+    shell_eprintf(sh, "the same hash as the tool printed? If not: rm " CARD_CONF "/zones.bundle and "
+                      "upload again. If so:\n"
+                      "  timectl zone install --from " CARD_CONF "/zones.bundle\n");
+}
 
 // A line of the file handle ctx (an fs_file_t), as f_gets() gave it (fs_gets(): the same pieces
 // of a long line): false when nothing was read, at the end or after an error, which f_gets()
@@ -175,9 +185,8 @@ static void set(shell_t *sh, const char *name) {
     tzbundle_result_t res = TZBUNDLE_NOT_A_BUNDLE;
     if (look_up(TZZONE_BUNDLE, name, &res, &f) != FS_OK) {
         shell_eprintf(sh, "not changed: no zone bundle on the card ('timectl zone install' downloads "
-                          "it; or tools/tz-install.sh <host>, then on the console:\n");
-        shell_eprintf(sh, "  mv " CARD_INBOX "/zones.bundle " CARD_CONF "/\n"
-                          "  timectl zone install --from " CARD_CONF "/zones.bundle)\n");
+                          "it), or:\n");
+        from_hint(sh);
         shell_job_failed(sh);
         return;
     }
@@ -666,7 +675,8 @@ static __attribute__((noinline)) fs_err_t stat_given(const fs_cred_t *who, const
 // `timectl zone install --from <file>` (a root shell only: the only one that may name the source
 // of a /sys file, docs/design/fs-layout.md §3.1; and the file must be in /sys or /var/conf, where
 // only root writes, users.md §8.1): a bundle someone put on the card (tools/tz-install.sh puts it
-// in /var/inbox over SFTP, and root moves it to /var/conf), plain or gzipped (zones.bundle.gz,
+// in /var/inbox over SFTP, and root moves it to /var/conf and checks its hash against the one the
+// tool printed: from_hint()), plain or gzipped (zones.bundle.gz,
 // what the download is; told apart by gzip's first two bytes). It is copied (or inflated) into
 // /sys/tmp (staged), checked as a download is, and the file given is removed once the bundle is in
 // place. A --from file isn't checked against the firmware's hash: it is whatever root put there.
@@ -859,7 +869,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
                     shell_eprintf(sh, "timectl zone install: no zone bundle for this firmware (%s) "
                                       "on GitHub; build from a pushed commit, or:\n",
                                   sos_version);
-                    shell_eprintf(sh, TZZONE_FROM_HINT);
+                    from_hint(sh);
                 } else {
                     shell_eprintf(sh, "timectl zone install: %s: HTTP %d\n", j->url, status);
                 }
@@ -912,7 +922,7 @@ static void install(shell_t *sh) {
     if (!repo_url(sos_version, TZZONE_PATH, j->url, sizeof(j->url))) {
         shell_eprintf(sh, "timectl zone install: no zone bundle to download for this firmware (%s, "
                           "not a commit):\n", sos_version);
-        shell_eprintf(sh, TZZONE_FROM_HINT);
+        from_hint(sh);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j->body);
         heap_release(HEAP_FILES, j);
