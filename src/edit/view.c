@@ -3,11 +3,11 @@
 //
 // `more <file>` and edit_view(): the pager (pager.c) on a shell, over a file on the card (read
 // through a window, so the file can be larger than RAM) or over a text in RAM (a copy, for the
-// manual pages). A raw-mode shell job, like the editor; the terminal side is fsterm.c.
+// manual pages). A view of the full-screen host (fshost.c), like the editor.
 //
 // `<command> | more` with a command that still runs (edit_view_growing()): the text is the
-// shell's capture, and each pass steps the command once through shell_pipe_feed() before
-// drawing, so its output grows the text while the pager shows it.
+// shell's capture, and each pass the view's step steps the command once through
+// shell_pipe_feed() before the host draws, so its output grows the text while the pager shows it.
 
 #include "edit/edit.h"
 
@@ -16,7 +16,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "edit/fsterm.h"
+#include "edit/fshost.h"
 #include "edit/pager.h"
 #include "shell/keys.h"
 #if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
@@ -27,18 +27,15 @@
 #endif
 
 #define PATH_LEN 256
-#define VIEW_IDLE_US 1000000u           // the longest wait between idle steps (view_step())
 
 typedef struct {
     pager_t pg;
-    fsterm_t term;
 #if SOS_HAVE_FILES
     fs_file_t file;
     bool file_open;                 // reading the card: files_hold() until it's closed
     files_hold_t hold;              // the files hold (files.h), given back at the end
 #endif
     char *text;                     // or a copy of a text in RAM (ours to free)
-    bool quit;
     bool live;                      // the command under the pager still runs: the text is the
                                     // shell's capture until shell_pipe_feed() hands it over
     bool stop;                      // Ctrl-C: end that command, keep the text
@@ -67,20 +64,8 @@ static __attribute__((noinline)) fs_err_t dir_at(const fs_cred_t *who, const cha
 }
 #endif
 
-static void view_key(shell_t *sh, int key, void *arg) {
-    view_t *v = arg;
-    int rows, cols;
-    if (v->quit)
-        return;
-    if (fsterm_attached(sh, &v->term, &v->pg.scr, key))
-        return;
-    if (fsterm_resized(&v->term, key))
-        return;
-    if (fsterm_size_key(sh, &v->term, key, &rows, &cols)) {
-        if (rows)
-            pager_resize(&v->pg, rows, cols);
-        return;
-    }
+static void view_key(fshost_t *h, void *self, int key) {
+    view_t *v = self;
     // Ctrl-C stops the command, not the pager; during a scan (a search, the line count) it stops
     // the scan (pager_key()).
     if (v->live && key == 0x03 && !v->pg.finding && !pager_busy(&v->pg)) {
@@ -89,10 +74,10 @@ static void view_key(shell_t *sh, int key, void *arg) {
     }
     switch (pager_key(&v->pg, keys_unshift(key))) {   // Shift+Up is Up here (#748)
     case PAGER_QUIT:
-        v->quit = true;
+        fshost_close(h, 0);
         break;
     case PAGER_RESIZE:
-        fsterm_ask_size(&v->term);
+        fshost_ask_size(h);
         break;
     case PAGER_NONE:
         break;
@@ -137,52 +122,78 @@ static bool view_feed(shell_t *sh, view_t *v) {
     return true;
 }
 
-static bool view_step(shell_t *sh, void *arg, bool cancel) {
-    view_t *v = arg;
-    if (v->live && (cancel || v->quit)) {   // the command goes first, silently, with its text
+// Once a pass while on top: the command under the pager, a scan of the text (a step of it a
+// pass, #540). Work now while either goes on; otherwise nothing before a key.
+static uint64_t view_step(fshost_t *h, void *self) {
+    view_t *v = self;
+    if (v->live && !view_feed(fshost_shell(h), v)) {
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    if (pager_busy(&v->pg))
+        pager_step(&v->pg, shell_now_us());
+    return v->live || pager_busy(&v->pg) ? FSHOST_NOW : FSHOST_NONE;
+}
+
+// Closing: the command goes first, silently, with its text, while the pager is still on screen.
+static void view_stop(fshost_t *h, void *self, bool cancel) {
+    view_t *v = self;
+    if (v->live) {
         char *text;
         size_t len;
-        shell_pipe_feed(sh, cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &text, &len);
+        shell_pipe_feed(fshost_shell(h), cancel ? SHELL_FEED_CANCEL : SHELL_FEED_QUIT, &text,
+                        &len);
         v->live = false;
     }
-    if (!cancel && !v->quit && v->live && !view_feed(sh, v))
-        v->quit = true;
-    if (cancel || v->quit) {
-        fsterm_leave(sh, &v->pg.scr, cancel);
-        view_free(v);
-        return false;
-    }
-    if (pager_busy(&v->pg))                 // a scan of the text: a step of it a pass (#540)
-        pager_step(&v->pg, shell_now_us());
-    int waiting = v->pg.log_waiting;
-    bool draw = fsterm_step(sh, &v->term, &waiting);
-    pager_set_log_waiting(&v->pg, waiting);
-    if (draw)
-        fsterm_send(sh, &v->term, &v->pg.scr);
-    // Idle, the frame out: nothing to do before a key or the terminal's own time
-    // (wake-on-event.md §3.4); VIEW_IDLE_US at most, as any wait without a time of its own.
-    // Not over a command that still runs (fed each step), nor during a scan.
-    if (draw && !v->live && !pager_busy(&v->pg) && screen_drawn(&v->pg.scr)) {
-        uint64_t at = shell_now_us() + VIEW_IDLE_US;
-        uint64_t term = fsterm_due(sh, &v->term);
-        shell_job_wait_until(sh, term < at ? term : at);
-    }
-    return true;
 }
+
+static void view_resize(void *self, int rows, int cols) {
+    pager_resize(&((view_t *)self)->pg, rows, cols);
+}
+
+static void view_log_waiting(void *self, int n) {
+    pager_set_log_waiting(&((view_t *)self)->pg, n);
+}
+
+static void view_message(void *self, const char *msg) {
+    pager_message(&((view_t *)self)->pg, msg);
+}
+
+static void view_release(void *self) {
+    view_free(self);
+}
+
+static const fsview_ops_t view_ops = {
+    .key = view_key,
+    .step = view_step,
+    .resize = view_resize,
+    .log_waiting = view_log_waiting,
+    .message = view_message,
+    .stop = view_stop,
+    .free = view_release,
+};
 
 // Start the job on a source that is ready. Frees `v` (and its text, not the shell's) and says so
 // if the pager can't start.
 static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
+    // The host first, so the window is sized with its memory gone.
+    fshost_t *h = fshost_new();
+    if (!h) {
+        shell_eprintf(sh, "%s: out of memory\n", name);
+        shell_job_failed(sh);
+        view_free(v);
+        return false;
+    }
     if (!pager_init(&v->pg, name, src, 0)) {    // its window leaves HEAP_RESERVE free (#541)
         shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
                           "may help)\n", name);
 
         shell_job_failed(sh);
         view_free(v);
+        fshost_discard(h);
         return false;
     }
-    fsterm_enter(sh, &v->term);
-    shell_run_raw(sh, view_step, view_key, v);
+    fshost_run(h, sh, &view_ops, v, &v->pg.scr);
     return true;
 }
 
