@@ -897,11 +897,8 @@ TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
 // another entry (one of the first page) keeps the carry.
 TEST(a_removed_carry_doesnt_come) {
     for (int w = 0; w < 4; w++) {
-#if defined(SOS_EXT4_TWIN_TEST)
-        if (w == 1 || w == 3)                           // ext4 matches names as written
-            continue;
-#elif !defined(LUA_TEST_FATFS)
-        if (w == 3)                                     // fs_mem folds ASCII only
+#ifndef LUA_TEST_FATFS
+        if (w == 1 || w == 3)                           // ext4's way: names match as written
             continue;
 #endif
         card_new();

@@ -644,11 +644,7 @@ static void old_pages(void) {
     write_file(CARD_MAN_DIR "/notes.md", "mine\n");                  // not *.txt
     write_file(CARD_MAN_DIR "/my notes.txt", "mine\n");              // not a topic
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, CARD_MAN_DIR "/sub.txt"), FS_OK);   // a directory
-#ifdef SOS_EXT4_TWIN_TEST
     write_file(CARD_MAN_DIR "/ls.txt", "old ls\n");                  // ext4 keeps case: the same
-#else
-    write_file(CARD_MAN_DIR "/LS.txt", "old ls\n");                  // the archive's, any case
-#endif
     files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
     write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
 }

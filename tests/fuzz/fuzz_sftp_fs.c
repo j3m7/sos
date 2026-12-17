@@ -92,7 +92,7 @@ static fs_err_t c_set_owner(const char *path, uint16_t uid, uint16_t gid) {
 static void card_reset(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CAPACITY);
-    mem = fs_mem_own_lock(true);        // FatFs's lock, as the firmware's backend
+    mem = fs_mem_own_lock(false);       // no lock of its own, as ext4: the layer referees
     checked = *mem;
     checked.open = c_open;
     checked.mkdir = c_mkdir;

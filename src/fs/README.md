@@ -234,7 +234,8 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   `fs_ext4_removal_refused()` counts the refusals in a row for the card's log line.
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
   transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
-  removed at once when it is short. FatFs and `fs_mem` can't: `FS_INVAL`.
+  removed at once when it is short. `fs_mem` replaces too (there is nothing to displace
+  later). FatFs can't: `FS_INVAL`.
 - **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
   reach past 1 MB makes a new empty file with its mode, owner and time, and replaces it in one
   transaction; the old one goes to `/.removing`. The file's identity changes (a new inode), and
@@ -296,29 +297,37 @@ The image built with `-DSOS_FS_EXT4=ON` (off by default) gives `fs_init()` the e
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 
-An exFAT card as SOS's FatFs backend shows it, so that the layer's tests, and later the callers'
-(#1196), give the same results over both: names without case (ASCII), trailing dots and spaces
-dropped, names up to 255 UTF-16 units, `FS_NOPATH` for a missing directory on the way, a short
-write as `FS_NOSPC`, FAT's 2-second times from 1980, and a file's identity as its first cluster
-(0 while empty). The file's head comment lists each choice made where FatFs's answer had to be
-read from `ff.c`. Its `name_fold` folds ASCII letters to upper case, as its names match.
+An ext4 card as SOS's ext4 backend shows it, so that a host test gives the same results in
+memory and on the card: names are their bytes (case counts, and a dot or a space at the end is
+part of the name), up to 255 bytes and a whole path under 512; `FS_NOPATH` for a missing
+directory on the way and `FS_NOTDIR` for a file on the way; `..` goes up; times in whole seconds
+from 1970 to 2038; a file stamped when it is made and when a handle that changed it syncs or
+closes, a directory whenever an entry in it changes; an identity (a number and a generation)
+from the moment an entry is made, the same from open, stat and a listing; modes and owners kept;
+replace on rename; `/.removing` refused. It has no `name_fold`. The file's head comment lists
+each rule.
 
-- **Its own lock, on request:** `fs_mem_own_lock(true)` gives the backend with `own_lock` set,
-  which then refuses conflicts as FatFs's lock does (16 objects, the root directory not one of
-  them; a writer excludes everything; a remove or rename of an open file is `FS_BUSY`, of an
-  open directory not), with `logreaders.c`'s release of the log's readers and its 24 records
-  of readers. `test_fs_layer_own_lock` runs the layer's tests that way.
-- **As a FIL does:** a handle knows the file's size from its open on, so a reader doesn't see
-  what is appended after it opened; `fs_stat()` gives a directory's size and every identity as
-  0; a close that fails lets go of the file (the firmware's `fclose_wrap.c`).
+- **Held to ext4 by a test:** `tests/test_fs_diff.c` runs the same random calls through the
+  layer on `fs_mem` and on an ext4 RAM disk and compares them call by call (decision 51). A
+  rule changed in one backend and not the other fails there.
+- **What it doesn't model** (a test that needs one runs on the ext4 RAM disk, as a twin through
+  `tests/fs_mem_ext4.c`): `lost+found`; listings in hash order (here: the order of its slots);
+  space in blocks; the background removal of large files and the new identity of an emptied
+  long one; read-only after an error; the memory budget.
+- **Its own lock, on request**, until FatFs goes (§17 step 7): `fs_mem_own_lock(true)` gives
+  the backend with `own_lock` set, which then refuses conflicts as FatFs's lock does (16
+  objects, the root directory not one of them; a writer excludes everything; a remove or rename
+  of an open file is `FS_BUSY`, of an open directory not), with `logreaders.c`'s release of the
+  log's readers and its 24 records of readers, and without replace on rename.
+  `test_fs_layer_own_lock` runs the layer's tests that way.
 - **Limits:** 64 entries unless a target defines `FS_MEM_ENTRIES` (one more is `FS_NOSPC`),
   files' bytes up to a capacity (1 MiB unless set), on the heap.
 - **Hooks** (`fs_mem.h`): `fs_mem_reset()`; `fs_mem_fail()`, the nth call of a backend call
   fails with a given code; `fs_mem_calls()`; `fs_mem_set_capacity()`; `fs_mem_put()` and
   `fs_mem_get()`, a file in and back out, directories made as needed; `fs_mem_card_change()`,
-  the same card mounted again or another; `fs_mem_set_time()`, the clock that stamps a written
-  file when it closes. And for the tests that had FatFs stand-ins (#1198): `fs_mem_fail_from()`,
+  the same card mounted again or another; `fs_mem_set_time()`, the clock that stamps files and
+  directories. And for the tests that had FatFs stand-ins (#1198): `fs_mem_fail_from()`,
   a failure that repeats; `fs_mem_read_max()`, short reads; `fs_mem_watch()`, a callback on each
-  file call; `fs_mem_entry_sizes()`, sizes as the directory entry has them until a sync or close;
+  file call;
   `fs_mem_dirs_open()`, `fs_mem_open_files()` and `fs_mem_write_opens()`, what is open; and
   `fs_mem_set_size()`, a size with no bytes behind it. `fs_mem_reset()` turns them all off.

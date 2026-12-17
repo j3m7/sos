@@ -2578,15 +2578,14 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
     add_test(NAME fs_ext4_cuts_rewrites_smallest
         COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
-    # The differential test (#1268): the same random calls through the layer on FatFs and on
-    # lwext4, each on its RAM disk, compared call by call (tests/test_fs_diff.c). ctest runs a
-    # fixed set of seeds; --seeds, --from and --steps for longer runs by hand.
-    add_executable(test_fs_diff test_fs_diff.c ${FS_FAT_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_ext4.c)
+    # The differential test (#1268, decision 51): the same random calls through the layer on the
+    # backend in memory and on lwext4 (an ext4 RAM disk), compared call by call
+    # (tests/test_fs_diff.c): what holds fs_mem.c to ext4's rules. ctest runs a fixed set of
+    # seeds; --seeds, --from and --steps for longer runs by hand.
+    add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
     target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-    target_link_libraries(test_fs_diff PRIVATE fatfs_host sos_ext4_host)
-    target_link_options(test_fs_diff PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
-        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
+    target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=256)
+    target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
     add_test(NAME fs_diff COMMAND test_fs_diff)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.

@@ -132,7 +132,7 @@ void memcard_reset(void) {
     fs_mem_reset();
     fs_mem_set_time(START_TIME);
     fs_mem_set_capacity(CAPACITY);
-    mem = fs_mem_own_lock(true);        // FatFs's lock, as the firmware's backend
+    mem = fs_mem_own_lock(false);       // no lock of its own, as ext4: the layer referees
     guarded = *mem;
     guarded.open = g_open;
     guarded.close = g_close;

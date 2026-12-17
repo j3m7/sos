@@ -150,18 +150,11 @@ TEST(the_identity_is_the_card_the_cluster_the_size_and_the_time) {
     CHECK(fid.ino != 0);
     CHECK_EQ(id.ino, fid.ino);
     CHECK_EQ(id.gen, fid.gen);
-#ifndef SOS_EXT4_TWIN_TEST
-    CHECK_EQ(id.gen, 0u);
-#endif
     CHECK_EQ(id.size, 8u);
     CHECK_EQ(id.mtime, WHEN);
     put("/empty.sh", "");
     CHECK_EQ(read_at("/empty.sh", 0, &id), 0);
-#ifdef SOS_EXT4_TWIN_TEST
     CHECK(id.ino != 0 && id.ino != fid.ino);        // an inode from the start
-#else
-    CHECK_EQ(id.ino, 0u);                           // no cluster yet
-#endif
     CHECK_EQ(id.size, 0u);
     card_end();
 }

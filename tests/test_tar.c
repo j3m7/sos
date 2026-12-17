@@ -90,37 +90,13 @@ static void card_put(const char *path, const char *name) {
     CHECK(card_add(path, false, d, n));
 }
 
-// Does the card tell names apart by case (the layer's fs_name_fold(), after setup())? Over ext4
-// (the twin, SOS_EXT4_TWIN_TEST) it does, and a name differing only in case is a file of its own;
-// over the backend in memory, as over exFAT, it is the same name, and tar's clash check skips it.
-static bool card_cased(void) {
-    return fs_name_fold('a') == 'a';
-}
+// Both cards this runs on tell names apart by case (a name differing only in case is a file of
+// its own, and tar's clash check, which asks the layer's fs_name_fold(), finds none) and stamp a
+// directory whenever an entry in it changes.
 
-// What differs over ext4 (the twin): the first argument over FatFs (fs_mem), the second over ext4.
-#ifdef SOS_EXT4_TWIN_TEST
-#define FAT_OR_EXT4(fat, ext4) ext4
-#else
-#define FAT_OR_EXT4(fat, ext4) fat
-#endif
-
-// Does the backend stamp a directory as its entries change? ext4 does (the twin); the backend in
-// memory does only after fs_mem_stamp_dirs(true), as exFAT doesn't. Not something the layer says.
-static bool stamps_dirs(void) {
-#ifdef SOS_EXT4_TWIN_TEST
-    return true;
-#else
-    return false;
-#endif
-}
-
-// The longest path the card takes: ext4's backend stops at FS_EXT4_PATH_MAX - 1 bytes.
-#ifdef SOS_EXT4_TWIN_TEST
-#include "fs/fs_ext4.h"
-#define CARD_PATH_MOST (FS_EXT4_PATH_MAX - 1)
-#else
-#define CARD_PATH_MOST (CARD_PATH - 1)
-#endif
+// The longest path the card takes: the ext4 backend stops at FS_EXT4_PATH_MAX - 1 bytes, and the
+// card in memory with it.
+#define CARD_PATH_MOST (FS_MEM_PATH_MAX - 1)
 
 // Is `path` on the card (any case)?
 static bool card_has(const char *path) {
@@ -571,7 +547,7 @@ static void setup(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
     fs_mem_set_time(T_NOW);
-    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
+    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
     heap_free_now = 300 * 1024;
     heap_counts = false;
     write_space = 4096;
@@ -796,7 +772,7 @@ TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     CHECK_EQ(card_fdate("/twice"), NOW_DATE);       // dated, then not: the later entry decides
     fs_stat_t st;
     CHECK(card_exact("/nd/zero.txt", &st));
-    CHECK_EQ(st.mtime, FAT_OR_EXT4(T_NOW, 0));
+    CHECK_EQ(st.mtime, 0);
     // With v the message is still said once; tf shows which entries they are, and says nothing.
     run("tar xvf n.tar -C /nd");
     CHECK(said_once(said));
@@ -904,21 +880,15 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: trail.: not a valid FAT name\n");
     CHECK_HAS("tar: ctl?.txt: not a valid FAT name\n");
     CHECK_HAS("tar: back\\..\\slash.txt: not a valid FAT name\n");
-    if (!card_cased())
-        CHECK_HAS("tar: README.TXT: same name as Readme.txt on FAT\n");
     CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: sl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: cdev: character device skipped\n");
     CHECK_HAS("tar: bdev: block device skipped\n");
     CHECK_HAS("tar: fifo: FIFO skipped\n");
     CHECK_HAS("/../../long-up.txt: unsafe path\n");
-    if (card_cased()) {                      // README.TXT is a name of its own
-        CHECK_NOT("README.TXT");
-        CHECK_HAS("7 files, 3 directories, 12 skipped: ");    // same.txt twice
-        CHECK(card_text("/t/README.TXT", "second\n"));
-    } else {
-        CHECK_HAS("6 files, 3 directories, 13 skipped: ");    // same.txt twice
-    }
+    CHECK_NOT("README.TXT");
+    CHECK_HAS("7 files, 3 directories, 12 skipped: ");    // same.txt twice
+    CHECK(card_text("/t/README.TXT", "second\n"));
     CHECK(card_text("/t/abs.txt", "abs\n"));
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
     CHECK(card_text("/t/Readme.txt", "first\n"));
@@ -1363,30 +1333,27 @@ TEST(cf_skips) {
     CHECK_HAS("tar: t/self.tar: already exists (-f replaces it)\n");
     run("tar cf t/self.tar t -f");
     // Over ext4 new.log's date of 0 is 1970-01-01, a date (fs_dated()): archived, not skipped.
-#ifdef SOS_EXT4_TWIN_TEST
     e[n++] = (tt_entry_t){"t/new.log", false, (const uint8_t *)"growing", 7, 0};
     CHECK(!strstr(out, "t/new.log: being written"));
-#else
-    CHECK_HAS("tar: t/new.log: being written, skipped\n");
-#endif
     CHECK_HAS("tar: t/open.log: being written, skipped\n");
     CHECK_HAS("tar: t/self.tar: the archive itself, skipped\n");
     CHECK_HAS("tar: t/self.tar.part: the archive itself, skipped\n");
-    CHECK_HAS(FAT_OR_EXT4("self.tar: 6 files, ", "self.tar: 7 files, "));
-    CHECK_HAS(FAT_OR_EXT4(", 4 skipped: ", ", 3 skipped: "));
+    CHECK_HAS("self.tar: 7 files, ");
+    CHECK_HAS(", 3 skipped: ");
     size_t len;
     const uint8_t *a = card_data("/t/self.tar", &len);
     CHECK(len > 3);
     CHECK(tt_check("tar", a, len, e, n));
     CHECK(!card_has_part());
     check_released();
-    // A directory read error: said, the rest archived.
-    // Over FAT the read that reaches rnd.bin fails: the 5th, after /t's a.txt, empty and emptydir
-    // and emptydir's end (the walk goes into a directory as it meets it; entries come in the
-    // order they were made).
-    // Over ext4 the entries come in hash order (the directory's own: the user's choice,
-    // 2026-12-15), and the 5th read is inside t/emptydir: that directory's read fails, said the
-    // same way, and the rest of t is archived around it.
+    // A directory read error: said, the rest archived. Which read is the 5th depends on the
+    // order a card lists in, the one thing here that differs between the two cards.
+    // The card in memory lists in the order entries were made: the read that reaches rnd.bin
+    // fails, after /t's a.txt, empty and emptydir and emptydir's end (the walk goes into a
+    // directory as it meets it), so t's own read fails.
+    // ext4 lists in hash order (the directory's own: the user's choice, 2026-12-15), and the 5th
+    // read is inside t/emptydir: that directory's read fails, said the same way, and the rest of
+    // t is archived around it.
     fs_mem_fail(FS_MEM_READDIR, 5, FS_IO);
     run("tar cf x.tar t");
     fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
@@ -1401,7 +1368,7 @@ TEST(cf_skips) {
 #endif
     check_released();
     // Nothing to archive: nothing made.
-    run(FAT_OR_EXT4("tar cf y.tar nope t/new.log", "tar cf y.tar nope t/open.log"));
+    run("tar cf y.tar nope t/open.log");
     CHECK_HAS("tar: nothing to archive; y.tar not made\n");
     CHECK(!card_has("/y.tar") && !card_has_part());
     check_released();
@@ -1582,15 +1549,11 @@ TEST(xf_looks_names_up_few_times) {
     run("tar xf /a.tar -C /out");
     CHECK_HAS("40 files, 1 directories, 0 skipped: ");
     // The directory: its mkdir; each file: its .part's create and the rename; the archive's
-    // own opening and the target's checks are a handful more. Where the layer's table is the
-    // referee (over ext4, own_lock false) it looks one name up per file besides: the rename's
+    // own opening and the target's checks are a handful more. The layer's table is the referee
+    // (the card has no lock of its own), so it looks one name up per file besides: the rename's
     // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
     // the free name, which a plain rename can't take).
-#ifdef SOS_EXT4_TWIN_TEST
     const unsigned most = 40 * 4 + 12;
-#else
-    const unsigned most = 40 * 3 + 12;
-#endif
     unsigned looked = lookups();
     CHECK(looked <= most);
     if (looked > most)
@@ -1627,14 +1590,9 @@ TEST(xf_decides_at_the_rename_in_a_new_directory) {
     card_add("/c.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /c.tar -C /out");
-    if (card_cased()) {                      // over ext4 README.TXT is a name of its own
-        CHECK_NOT("README.TXT");
-        CHECK_HAS("4 files, 1 directories, 0 skipped: ");
-        CHECK(card_text("/out/d/README.TXT", "second\n"));
-    } else {
-        CHECK_HAS("tar: d/README.TXT: same name as d/Readme.txt on FAT\n");
-        CHECK_HAS("3 files, 1 directories, 1 skipped: ");
-    }
+    CHECK_NOT("README.TXT");
+    CHECK_HAS("4 files, 1 directories, 0 skipped: ");
+    CHECK(card_text("/out/d/README.TXT", "second\n"));
     CHECK(card_text("/out/d/Readme.txt", "first\n"));
     CHECK(card_text("/out/d/same.txt", "two\n"));
     CHECK(!card_has("/out/d/same.txt.old"));
@@ -2177,11 +2135,10 @@ static int64_t card_mtime(const char *path) {
 #define T_ARC 1700000000        // 2023-11-14 22:13:20 UTC: the archives' dates below
 
 // Each directory the run makes from an entry has the archive's date at the end, also when files
-// and directories were made in it after it: a backend that stamps a directory whenever an entry
-// in it changes (ext4's way, fs_mem_stamp_dirs()) and one that doesn't (FatFs's) give the same
-// dates. A directory that was there keeps its own date where the backend leaves it alone, and
-// never takes the archive's; one made on the way to a name (make_parents()) has the time it was
-// extracted. The log has the summary alone.
+// and directories were made in it after it, though the card stamps a directory whenever an entry
+// in it changes. A directory that was there has the time of the run (an entry was made in it),
+// and never takes the archive's; one made on the way to a name (make_parents()) has the time it
+// was extracted. The log has the summary alone.
 TEST(xf_dates_directories_after_the_last_entry) {
     static const entry_t e[] = {
         {"d", NULL, T_ARC},
@@ -2194,35 +2151,29 @@ TEST(xf_dates_directories_after_the_last_entry) {
         {"d/e/later", NULL, T_ARC + 14},        // a directory made in d/e after it
     };
     static uint8_t a[64 << 10];
-    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
-        setup();
-        if (!ext4_way && stamps_dirs())
-            continue;                       // ext4 always stamps ext4's way
-        fs_mem_stamp_dirs(ext4_way);
-        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
-        card_add("/a.tar", false, a, n);
-        card_add("/out", true, "", 0);
-        CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
-        run("tar xf /a.tar -C /out");
-        CHECK_HAS("4 files, 4 directories, 0 skipped: ");
-        CHECK_EQ(card_mtime("/out/d"), T_ARC);
-        CHECK_EQ(card_mtime("/out/d/e"), T_ARC + 2);
-        CHECK_EQ(card_mtime("/out/d/e/later"), T_ARC + 14);
-        CHECK_EQ(card_mtime("/out/d/f.txt"), T_ARC + 4);
-        CHECK_EQ(card_mtime("/out/d/e/g.txt"), T_ARC + 6);
-        CHECK_EQ(card_mtime("/out/d/x"), T_NOW);
-        CHECK_EQ(card_mtime("/out/old"), ext4_way ? T_NOW : T_ARC - 1000);
-        CHECK_EQ(card_mtime("/out/old/h.txt"), T_ARC + 12);
-        CHECK_EQ(log_lines, 1);
-        CHECK(log_first == strstr(log_first, "tar: 4 files, 4 directories, 0 skipped, "));
-        check_released();
-    }
+    setup();
+    size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("4 files, 4 directories, 0 skipped: ");
+    CHECK_EQ(card_mtime("/out/d"), T_ARC);
+    CHECK_EQ(card_mtime("/out/d/e"), T_ARC + 2);
+    CHECK_EQ(card_mtime("/out/d/e/later"), T_ARC + 14);
+    CHECK_EQ(card_mtime("/out/d/f.txt"), T_ARC + 4);
+    CHECK_EQ(card_mtime("/out/d/e/g.txt"), T_ARC + 6);
+    CHECK_EQ(card_mtime("/out/d/x"), T_NOW);
+    CHECK_EQ(card_mtime("/out/old"), T_NOW);
+    CHECK_EQ(card_mtime("/out/old/h.txt"), T_ARC + 12);
+    CHECK_EQ(log_lines, 1);
+    CHECK(log_first == strstr(log_first, "tar: 4 files, 4 directories, 0 skipped, "));
+    check_released();
 }
 
 // The first DIR_DATES (16) directories made from entries are dated after the last entry; past
-// them, a directory is dated as it is made, and the log says so once. Where the backend stamps
-// directories as their entries change (ext4's way), those keep the time they were extracted;
-// over FatFs's way every directory still has the archive's date, as before #1269.
+// them, a directory is dated as it is made, and the log says so once: the card stamps a
+// directory as its entries change, so those keep the time they were extracted.
 TEST(xf_dates_16_directories_after_the_last_entry) {
     static entry_t e[2 * 20];
     static char names[2 * 20][16];
@@ -2233,31 +2184,26 @@ TEST(xf_dates_16_directories_after_the_last_entry) {
         e[2 * k + 1] = (entry_t){names[2 * k + 1], "f\n", T_ARC};
     }
     static uint8_t a[64 << 10];
-    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
-        setup();
-        if (!ext4_way && stamps_dirs())
-            continue;                       // ext4 always stamps ext4's way
-        fs_mem_stamp_dirs(ext4_way);
-        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
-        card_add("/a.tar", false, a, n);
-        card_add("/out", true, "", 0);
-        run("tar xf /a.tar -C /out");
-        CHECK_HAS("20 files, 20 directories, 0 skipped: ");
-        for (unsigned k = 0; k < 20; k++) {
-            char path[32];
-            snprintf(path, sizeof(path), "/out/d%02u", k);
-            int64_t want = k < 16 || !ext4_way ? T_ARC + 2 * k : T_NOW;
-            CHECK_EQ(card_mtime(path), want);
-            if (card_mtime(path) != want)
-                fprintf(stderr, "  %s: %lld, wanted %lld\n", path, (long long)card_mtime(path),
-                        (long long)want);
-        }
-        CHECK_EQ(log_lines, 2);
-        CHECK(strstr(log_first,
-                     "tar: over 16 directories: the rest may not keep the archive's dates") != NULL);
-        CHECK(log_last == strstr(log_last, "tar: 20 files, 20 directories, 0 skipped, "));
-        check_released();
+    setup();
+    size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("20 files, 20 directories, 0 skipped: ");
+    for (unsigned k = 0; k < 20; k++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/out/d%02u", k);
+        int64_t want = k < 16 ? T_ARC + 2 * k : T_NOW;
+        CHECK_EQ(card_mtime(path), want);
+        if (card_mtime(path) != want)
+            fprintf(stderr, "  %s: %lld, wanted %lld\n", path, (long long)card_mtime(path),
+                    (long long)want);
     }
+    CHECK_EQ(log_lines, 2);
+    CHECK(strstr(log_first,
+                 "tar: over 16 directories: the rest may not keep the archive's dates") != NULL);
+    CHECK(log_last == strstr(log_last, "tar: 20 files, 20 directories, 0 skipped, "));
+    check_released();
 }
 
 // A directory's own entry after its files (find -depth's order): the run made the directory on
@@ -2274,23 +2220,18 @@ TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
         {"old", NULL, T_ARC + 10},
     };
     static uint8_t a[64 << 10];
-    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
-        setup();
-        if (!ext4_way && stamps_dirs())
-            continue;                       // ext4 always stamps ext4's way
-        fs_mem_stamp_dirs(ext4_way);
-        size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
-        card_add("/a.tar", false, a, n);
-        card_add("/out", true, "", 0);
-        CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
-        run("tar xf /a.tar -C /out");
-        CHECK_HAS("3 files, 2 directories, 0 skipped: ");
-        CHECK_EQ(card_mtime("/out/p/q"), T_ARC + 2);
-        CHECK_EQ(card_mtime("/out/p"), T_ARC + 6);
-        CHECK_EQ(card_mtime("/out/old"), ext4_way ? T_NOW : T_ARC - 1000);
-        CHECK_EQ(log_lines, 1);
-        check_released();
-    }
+    setup();
+    size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    CHECK(card_put_at("/out/old", true, "", 0, T_ARC - 1000));
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("3 files, 2 directories, 0 skipped: ");
+    CHECK_EQ(card_mtime("/out/p/q"), T_ARC + 2);
+    CHECK_EQ(card_mtime("/out/p"), T_ARC + 6);
+    CHECK_EQ(card_mtime("/out/old"), T_NOW);
+    CHECK_EQ(log_lines, 1);
+    check_released();
 }
 
 // A directory listed twice: the later entry's date wins, and it takes one place among the 16
@@ -2310,25 +2251,20 @@ TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
         e[k++] = (entry_t){names[2 * i + 1], "f\n", T_ARC};
     }
     static uint8_t a[64 << 10];
-    for (int ext4_way = 0; ext4_way < 2; ext4_way++) {
-        setup();
-        if (!ext4_way && stamps_dirs())
-            continue;                       // ext4 always stamps ext4's way
-        fs_mem_stamp_dirs(ext4_way);
-        size_t n = archive_of(a, sizeof(a), e, k);
-        card_add("/a.tar", false, a, n);
-        card_add("/out", true, "", 0);
-        run("tar xf /a.tar -C /out");
-        CHECK_HAS("16 files, 16 directories, 0 skipped: ");
-        CHECK_EQ(card_mtime("/out/d"), T_ARC + 100);
-        for (unsigned i = 0; i < 15; i++) {
-            char path[32];
-            snprintf(path, sizeof(path), "/out/e%02u", i);
-            CHECK_EQ(card_mtime(path), T_ARC + 2 * i);
-        }
-        CHECK_EQ(log_lines, 1);
-        check_released();
+    setup();
+    size_t n = archive_of(a, sizeof(a), e, k);
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("16 files, 16 directories, 0 skipped: ");
+    CHECK_EQ(card_mtime("/out/d"), T_ARC + 100);
+    for (unsigned i = 0; i < 15; i++) {
+        char path[32];
+        snprintf(path, sizeof(path), "/out/e%02u", i);
+        CHECK_EQ(card_mtime(path), T_ARC + 2 * i);
     }
+    CHECK_EQ(log_lines, 1);
+    check_released();
 }
 
 // A stopped run dates the directories it made all the same (Ctrl-C here); after a card change
@@ -2343,7 +2279,6 @@ TEST(xf_dates_directories_when_stopped) {
     static uint8_t a[64 << 10];
     size_t n = archive_of(a, sizeof(a), e, sizeof(e) / sizeof(e[0]));
     setup();
-    fs_mem_stamp_dirs(true);
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
     cancel_after = 3;
@@ -2355,7 +2290,6 @@ TEST(xf_dates_directories_when_stopped) {
     check_released();
 
     setup();
-    fs_mem_stamp_dirs(true);
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
     swap_after = 3;
@@ -2400,14 +2334,8 @@ TEST(xf_remembers_paths_across_blocks) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    if (card_cased()) {                     // over ext4 no clash: files of their own
-        CHECK_HAS("1103 files, 1 directories, 0 skipped: ");                // f0600 twice: replaced
-        CHECK(card_text("/out/d/F0007.TXT", "x") && card_text("/out/d/F1090.txt", "x"));
-    } else {
-        CHECK_HAS("tar: d/F0007.TXT: same name as d/f0007.txt on FAT\n"); // block 0
-        CHECK_HAS("tar: d/F1090.txt: same name as d/f1090.txt on FAT\n"); // block 2
-        CHECK_HAS("1101 files, 1 directories, 2 skipped: ");                // f0600 twice: replaced
-    }
+    CHECK_HAS("1103 files, 1 directories, 0 skipped: ");                // f0600 twice: replaced
+    CHECK(card_text("/out/d/F0007.TXT", "x") && card_text("/out/d/F1090.txt", "x"));
     CHECK_NOT("too many names");
     CHECK(files_most > 3 * 4096);                                           // three blocks held
     CHECK(!card_has_part());
@@ -2429,13 +2357,8 @@ TEST(xf_remembers_at_most_4096_paths) {
               "only with -f, and case clashes aren't caught\n");
     CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
     CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
-    if (card_cased()) {                     // over ext4 F4000.TXT is a file of its own
-        CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
-        CHECK(card_text("/out/d/F4000.TXT", "x"));
-    } else {
-        CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n"); // block 7, the last
-        CHECK_HAS("4101 files, 1 directories, 2 skipped: ");
-    }
+    CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
+    CHECK(card_text("/out/d/F4000.TXT", "x"));
     size_t most = files_most;
     CHECK(!card_has_part());
     check_released();
@@ -2478,13 +2401,8 @@ TEST(xf_remembers_what_the_heap_allows) {
               "only with -f, and case clashes aren't caught\n");
     CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
-    if (card_cased()) {                         // over ext4 F1050.TXT is a file of its own
-        CHECK_HAS("1102 files, 1 directories, 1 skipped: ");
-        CHECK(card_text("/out/d/F1050.TXT", "x"));
-    } else {
-        CHECK_HAS("tar: d/F1050.TXT: exists (-f replaces it)\n");   // a clash, not caught as one
-        CHECK_HAS("1101 files, 1 directories, 2 skipped: ");
-    }
+    CHECK_HAS("1102 files, 1 directories, 1 skipped: ");
+    CHECK(card_text("/out/d/F1050.TXT", "x"));
     CHECK(files_most <= job + 2 * hash_block() + 512);    // two blocks, never a third
     int said = said_at;
     CHECK(said > 0);
@@ -2533,13 +2451,8 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     run("tar xf /m.tar -C /out");
     CHECK_NOT("too many names");
     CHECK_NOT("tar: d/f4098.txt");                                          // remembered: replaced
-    if (card_cased()) {                     // over ext4 F4000.TXT is a file of its own
-        CHECK_HAS("4103 files, 1 directories, 0 skipped: ");
-        CHECK(card_text("/out/d/F4000.TXT", "x"));
-    } else {
-        CHECK_HAS("tar: d/F4000.TXT: same name as d/f4000.txt on FAT\n");
-        CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
-    }
+    CHECK_HAS("4103 files, 1 directories, 0 skipped: ");
+    CHECK(card_text("/out/d/F4000.TXT", "x"));
     CHECK(files_most >= job + 9 * hash_block());                             // a ninth block
     CHECK(files_most <= job + 9 * hash_block() + 512);
     check_released();

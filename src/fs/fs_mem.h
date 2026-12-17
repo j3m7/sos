@@ -2,14 +2,15 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The file layer's backend in memory, for host tests (docs/design/ext4.md §4.5). It answers as
-// an exFAT card does through SOS's FatFs backend, so that the layer's tests, and the callers'
-// once they move (#1196), give the same results on both: names match without case (ASCII
-// only), trailing dots and spaces are dropped, a missing directory on the way is FS_NOPATH,
-// and a short write is FS_NOSPC. Host only: fs_mem.c lists each choice.
+// an ext4 card does through SOS's ext4 backend (fs_ext4.c), so that a test passes here and on
+// the card alike: names are their bytes, case and all; a missing directory on the way is
+// FS_NOPATH and a file on the way FS_NOTDIR; times are whole seconds; a file has its identity
+// from the moment it is made; a short write is FS_NOSPC. tests/test_fs_diff.c compares the two
+// call by call. Host only: fs_mem.c lists each rule, and what an ext4 card does that this
+// doesn't.
 //
-// Limits: 64 entries (files and directories, the root apart; one more is FS_NOSPC, as an exFAT
-// directory that can't take another entry), and a capacity for the files' bytes, 1 MiB unless a
-// test sets another. Files live on the heap. A test program that needs more entries (tar's, past
+// Limits: 64 entries (files and directories, the root apart; one more is FS_NOSPC, as a card
+// with no inode left), and a capacity for the files' bytes, 1 MiB unless a test sets another. Files live on the heap. A test program that needs more entries (tar's, past
 // the 4096 paths it remembers) defines FS_MEM_ENTRIES for its whole target.
 
 #ifndef SOS_FS_FS_MEM_H
@@ -26,13 +27,17 @@
 #define FS_MEM_ENTRIES 64
 #endif
 #define FS_MEM_CAPACITY (1024u * 1024u)
+// The longest path, with its end: the ext4 backend's FS_EXT4_PATH_MAX (fs_ext4.h), which the
+// differential test holds this to (a host test can't include fs_ext4.h without lwext4).
+#define FS_MEM_PATH_MAX 512
 
 extern const fs_backend_t fs_mem_backend;
 
 // The backend to give fs_init() after fs_mem_reset(): fs_mem_backend (own_lock false) for
 // `on` false; for `on` true the same backend with own_lock set, which then refuses conflicting
-// opens, removes and renames itself, as FatFs's lock does (fs_mem.c lists its rules), so the
-// layer's tests cover both ways the layer can work. fs_mem_reset() turns it off.
+// opens, removes and renames itself, as FatFs's lock does (fs_mem.c lists its rules) and has no
+// replace on rename, so the layer's tests cover both ways the layer can work until FatFs goes.
+// fs_mem_reset() turns it off.
 const fs_backend_t *fs_mem_own_lock(bool on);
 
 // The backend's calls, for fs_mem_fail() and fs_mem_calls().
@@ -47,11 +52,11 @@ typedef enum {
 } fs_mem_op_t;
 
 // An empty card, the default capacity, the clock at 0, no failure set and every count at 0, and
-// the hooks below off (no read limit, no watch, sizes now). The card id moves on, as at a mount.
+// the hooks below off (no read limit, no watch). The card id moves on, as at a mount.
 void fs_mem_reset(void);
 
 // The nth call of `op` from now (1: the next) fails with `err`, once, changing nothing (but a
-// close, which lets go of the file first, as f_close()'s wrap does in the firmware). Calls
+// close, which lets go of the file first). Calls
 // that return a value rather than an fs_err_t (tell, size, dir_size, dir_tell, card_id) can't
 // fail. One failure set at a time per call; `nth` 0 clears it.
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err);
@@ -68,23 +73,13 @@ void fs_mem_read_max(size_t n);
 
 // `fn` is called at the start of each read, write, seek, truncate, sync and close of a handle
 // whose file is still there, before it is done or fails: the call, the file's identity (as
-// fs_file_id() gives it: 0 while it is empty) and its size as the handle knows it. It may change
+// fs_file_id() gives it) and its size. It may change
 // the card with fs_mem_put() (a file that shrinks under a reader). NULL stops it.
 typedef void fs_mem_watch_fn(fs_mem_op_t op, fs_id_t id, uint64_t size);
 void fs_mem_watch(fs_mem_watch_fn *fn);
 
-// With `on`, fs_stat() and fs_readdir() give a file's size as its directory entry has it, as
-// FatFs's f_stat() and f_readdir() do: written when the file is made or emptied (0), at fs_sync()
-// and at the close of a handle that wrote it, and by fs_mem_put(). Off, the size now.
-void fs_mem_entry_sizes(bool on);
-
-// With `on`, a directory is stamped with the clock whenever an entry is made in it, removed from
-// it, or renamed into or out of it, as the ext4 backend stamps one (docs/design/ext4.md §4.4);
-// off, as FatFs, only when it is made (decision 21). fs_mem_reset() turns it off.
-void fs_mem_stamp_dirs(bool on);
-
 // Directory handles open now, and in *most (if not NULL) the most open at once since
-// fs_mem_reset(). A card change forgets them, as a mount does FatFs's.
+// fs_mem_reset(). A card change forgets them.
 unsigned fs_mem_dirs_open(unsigned *most);
 
 // The card's size for files' bytes (fs_space()'s total).
@@ -100,18 +95,17 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n);
 // `keep_files` (the same card mounted again) or are gone (another card).
 void fs_mem_card_change(bool keep_files);
 
-// The clock that stamps a written file at its close (UTC seconds; 0, the start, stamps none).
+// The clock that stamps files and directories (UTC seconds; it starts at 0).
 void fs_mem_set_time(int64_t t);
 
 // Files open now: opens that succeeded and haven't closed (a card change forgets them, and a
 // handle from before it closing changes nothing). And the opens since fs_mem_reset() that asked
-// to write (any flag but FS_O_READ, as FatFs counts any mode bit but FA_READ), refused or not:
-// for a caller that only reads, 0.
+// to write (any flag but FS_O_READ), refused or not: for a caller that only reads, 0.
 unsigned fs_mem_open_files(void);
 unsigned fs_mem_write_opens(void);
 
 // The size fs_stat() and fs_readdir() give the file at `path`, without the bytes behind it (a
-// size no test could hold, as exFAT's past 4 GB); its handles still see the bytes it holds.
+// size no test could hold: past 4 GB); its handles still see the bytes it holds.
 // Until any change to the file's size, or `size` 0.
 fs_err_t fs_mem_set_size(const char *path, uint64_t size);
 
@@ -120,9 +114,9 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size);
 // moves it on too. A format empties the card and leaves it unmounted. fs_mem_fail() on
 // FS_MEM_MOUNT makes the next mount FS_MOUNT_FAILED, its why the code's words and the code;
 // fs_mem_refuse() makes every mount FS_MOUNT_REFUSED naming `kind` until it is called with NULL.
-#define FS_MEM_KIND "exFAT"
+#define FS_MEM_KIND "ext4"
 #define FS_MEM_FORMAT_WORK 4096u
-#define FS_MEM_UNIT 32768u
+#define FS_MEM_UNIT 4096u
 void fs_mem_refuse(const char *kind);
 bool fs_mem_mounted(void);
 // The last card event the layer passed on, -1 for none since fs_mem_reset().
