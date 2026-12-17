@@ -23,7 +23,6 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "files/bigjob.h"
-#include "files/fsops.h"
 #if SOS_HAVE_FILES
 #include "files/glob_fs.h"
 #endif
@@ -1868,7 +1867,6 @@ static void run_line(shell_t *sh, char *cmd) {
     history_add(sh, cmd);
     pipeline_t *p = &sh->job.pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
-    FSOPS_LINE(cmd);                        // the removal trace's context (test builds)
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);
@@ -2660,7 +2658,6 @@ static void bg_poll(shell_t *sh) {
         shell_bg_t *e = &sh->jobs.tab[k];
         if (bg_steppable(e) && !job_held(&e->job)) {
             sh->jobs.turn = (unsigned char)((k + 1) % SHELL_BG_MAX);
-            FSOPS_LINE(e->line);
             bg_step(sh, e, false);
             break;
         }
@@ -4776,7 +4773,6 @@ static void poll_fg(shell_t *sh) {
 }
 
 void shell_poll(shell_t *sh) {
-    FSOPS_LINE(sh->job.fn ? sh->job.pipe.name : "");  // the running line, if any (test builds)
     if (sh->job.fn && ticks(&sh->job))  // the foreground's tee and `>` sync a stalled stream
         loop_due(shell_now_us() + TICK_WAIT_US);
     poll_fg(sh);

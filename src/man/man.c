@@ -890,7 +890,7 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
 // the largest block; so does this).
 static bool unpack_begin(shell_t *sh, install_job_t *j) {
     size_t need = sizeof(unpack_t) + gz_heap_sram();
-    bool room = heap_admits(need + HEAP_RESERVE);       // the directory tables give way (#1008)
+    bool room = heap_admits(need + HEAP_RESERVE);
     size_t free_now = heap_free();
     if (!room) {
         shell_eprintf(sh, "man install: not enough memory to unpack: needs %u KB and keeps %u KB "

@@ -1365,7 +1365,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
-    // PSRAM script's state from the pool. The directory tables give way first (#1008).
+    // PSRAM script's state from the pool.
     const char *no_room = lua_mem_start_admit(core1_up(), psram);
     if (no_room)
         return no_room;

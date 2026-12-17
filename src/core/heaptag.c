@@ -62,7 +62,6 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_ZLIB] = "zlib",
     [HEAP_SHELL] = "shell",
     [HEAP_MAIL] = "mail",
-    [HEAP_DIRTABLE] = "dirtable",
     [HEAP_CHAT] = "chat",
     [HEAP_CERTS] = "certs",
     [HEAP_CORE1] = "core1",
@@ -83,7 +82,6 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_ZLIB] = true,
     [HEAP_SHELL] = true,                // the console's held command too (shell/console_hold.h)
     [HEAP_MAIL] = SOS_HAVE_MAIL,
-    [HEAP_DIRTABLE] = SOS_HAVE_DIRTABLE,
     [HEAP_CHAT] = true,
     [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
     [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
@@ -213,79 +211,12 @@ static bool room_for(size_t n) {
     return free_now >= n && free_now - n >= keep;
 }
 
-// files/dirtable.c's, in a build with the tables; weak, so builds and host tests without them link.
-#pragma weak dirtable_pressure
-void dirtable_pressure(void);
-
-void heap_pressure(void) {
-    if (dirtable_pressure)
-        dirtable_pressure();
-}
-
-#pragma weak dirtable_reclaim
-void dirtable_reclaim(void);
-
-// core/heap.c's on the board; a host test may define it (weak: NULL, the main thread, otherwise).
-#pragma weak heap_main_thread
-
-// Off core 0's main loop (core 1, an interrupt handler: lwIP's callbacks) the tables aren't
-// touched: pressure only, as a refusal raises, and they go at the next poll (#1088). On it,
-// dirtable_poll() keeps the pressure for later itself while a table is in use (a build or a
-// lookup inside a FatFs call), and drops them otherwise, inside a FatFs call too (§5.4).
-void heap_reclaim(void) {
-    if (heap_main_thread && !heap_main_thread()) {
-        heap_pressure();
-        return;
-    }
-    if (dirtable_reclaim)
-        dirtable_reclaim();
-}
-
-// files/dirtable.c's, for tables kept in a pool of their own (the PSRAM pool); weak, as above.
-#pragma weak dirtable_pool_pressure
-void dirtable_pool_pressure(void);
-#pragma weak dirtable_pool_reclaim
-void dirtable_pool_reclaim(void);
-
-void heap_pressure_in(heap_pool_t pool) {
-    if (pool == HEAP_POOL_SRAM)
-        heap_pressure();
-    else if (dirtable_pool_pressure)
-        dirtable_pool_pressure();
-}
-
-void heap_reclaim_in(heap_pool_t pool) {
-    if (pool == HEAP_POOL_SRAM) {
-        heap_reclaim();
-        return;
-    }
-    if (heap_main_thread && !heap_main_thread()) {
-        heap_pressure_in(pool);
-        return;
-    }
-    if (dirtable_pool_reclaim)
-        dirtable_pool_reclaim();
-}
-
 bool heap_admits(size_t need) {
-    if (!heap_free || heap_free() >= need)
-        return true;
-    heap_reclaim();
-    return heap_free() >= need;
-}
-
-// A refusal for another tag tells the tables to give their memory back; theirs doesn't (a table
-// that can't grow just isn't made, files/dirtable.h).
-static bool room_for_tag(heap_tag_t tag, size_t n) {
-    if (room_for(n))
-        return true;
-    if (tag != HEAP_DIRTABLE)
-        heap_pressure();
-    return false;
+    return !heap_free || heap_free() >= need;
 }
 
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
-    return room_for_tag(tag, n) ? heap_alloc(tag, n) : NULL;
+    return room_for(n) ? heap_alloc(tag, n) : NULL;
 }
 
 void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
@@ -294,29 +225,17 @@ void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
     // A block that grows may move: realloc then holds the old and the new block together until
     // it has copied, so the room asked for is all of n, not n - old (as lua_mem.c counts).
     size_t old = p ? malloc_usable_size(p) : 0;
-    if (n > old && !room_for_tag(tag, n))
+    if (n > old && !room_for(n))
         return NULL;
     return heap_realloc(tag, p, n);
 }
 
 void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n) {
-    void *p = heap_alloc_reserved(tag, n);
-    if (!p) {
-        heap_reclaim();
-        p = heap_alloc_reserved(tag, n);
-    }
-    return p;
+    return heap_alloc_reserved(tag, n);
 }
 
 void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n) {
-    if (p && in_ps(p))
-        return heap_realloc(tag, p, n);     // reclaiming SRAM's tables doesn't help the pool
-    void *q = heap_realloc_reserved(tag, p, n);
-    if (!q) {
-        heap_reclaim();
-        q = heap_realloc_reserved(tag, p, n);
-    }
-    return q;
+    return heap_realloc_reserved(tag, p, n);
 }
 
 // HEAP_NET is wolfSSL's: keys and session state, internal (psram.md §4.5). A refused class is a
@@ -344,8 +263,7 @@ static void *bulk_ps(heap_tag_t tag, size_t n, bool zero) {
     return p;
 }
 
-// More than the whole SRAM heap: no reclaim could make room, so a refusal raises no pressure
-// (the directory tables would be dropped for nothing). heap_info() is core/heap.c's (weak).
+// More than the whole SRAM heap: refused at once. heap_info() is core/heap.c's (weak).
 static bool beyond_sram(size_t n) {
     return heap_info && n > heap_info().total;
 }
@@ -353,7 +271,7 @@ static bool beyond_sram(size_t n) {
 // A HEAP_BULK request in SRAM: always keeping the reserve (§4.3).
 static void *bulk_fallback(heap_tag_t tag, size_t n, bool zero) {
     atomic_fetch_add(&bulk_fallbacks, 1);
-    if (beyond_sram(n) || !room_for_tag(tag, n))
+    if (beyond_sram(n) || !room_for(n))
         return NULL;
     return zero ? heap_zalloc(tag, n) : heap_alloc(tag, n);
 }
@@ -398,13 +316,7 @@ void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n) {
 }
 
 void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
-    if (allowed(tag, cls) != HEAP_BULK)
-        return heap_alloc_or_reclaim(tag, n);
-    void *p = bulk_ps(tag, n, false);
-    if (p)
-        return p;
-    atomic_fetch_add(&bulk_fallbacks, 1);
-    return beyond_sram(n) ? NULL : heap_alloc_or_reclaim(tag, n);
+    return heap_alloc_reserved_in(tag, cls, n);
 }
 
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n) {
@@ -420,7 +332,7 @@ void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n) {
     // A HEAP_BULK block that fell back to SRAM keeps the reserve as it grows (§4.3: whichever
     // function was called); all of n, as heap_realloc_reserved() counts a block that may move.
     if (p && n && allowed(tag, cls) == HEAP_BULK && !in_ps(p) && n > malloc_usable_size(p) &&
-        (beyond_sram(n) || !room_for_tag(tag, n)))
+        (beyond_sram(n) || !room_for(n)))
         return NULL;
     return heap_realloc(tag, p, n);
 }

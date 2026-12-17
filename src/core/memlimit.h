@@ -5,17 +5,16 @@
 #define SOS_MEMLIMIT_H
 
 // The memory limits phase 2 of docs/design/psram.md raises by experiment (§7, "Tunable limits in
-// test builds"): Lua's heap, the directory tables' budget, the paths tar remembers, gzip's
-// deflate settings, and lwext4's cache and budget in the ext4 build (read at each mount). A
-// release build uses the defaults below as compiled constants (memlimit_get() is inline and folds
-// to them). A test build (-DSOS_TEST_COMMANDS=ON) can change them at run
-// time with `mem limit` (memlimit.c): in RAM only, never saved, back to the defaults at the next
-// boot. Each user reads its limit when it starts (a script, a tar, gzip's encoder for each file
-// it compresses), so a running one keeps the limit it started with; the directory tables apply
-// a new budget at once (the shell calls dirtable_set_budget()).
+// test builds"): Lua's heap, the paths tar remembers, gzip's deflate settings, and lwext4's
+// cache and budget in the ext4 build (read at each mount). A release build uses the defaults
+// below as compiled constants (memlimit_get() is inline and folds to them). A test build
+// (-DSOS_TEST_COMMANDS=ON) can change them at run time with `mem limit` (memlimit.c): in RAM
+// only, never saved, back to the defaults at the next boot. Each user reads its limit when it
+// starts (a script, a tar, gzip's encoder for each file it compresses), so a running one keeps
+// the limit it started with.
 //
-// A limit that sizes a fixed array (tar's hash blocks, the directory tables' chunk pointers) has
-// the array sized for the _MAX in a test build and for the default otherwise.
+// A limit that sizes a fixed array (tar's hash blocks) has the array sized for the _MAX in a
+// test build and for the default otherwise.
 //
 // Pure C: the host tests build it (tests/test_memlimit.c).
 
@@ -25,7 +24,6 @@
 typedef enum {
     MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
     MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (`lua -p`, psram.md §6)
-    MEMLIMIT_DIRTABLE,      // bytes for all directory tables (files/dirtable.h)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/tar.c), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
@@ -38,9 +36,6 @@ typedef enum {
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
 #define MEMLIMIT_LUA_PSRAM_DEFAULT    (128u * 1024u)  // today's, raised by experiment (§5, §6)
-#define MEMLIMIT_DIRTABLE_DEFAULT     (32u * 1024u)
-#define MEMLIMIT_DIRTABLE_MIN         (4u * 1024u)
-#define MEMLIMIT_DIRTABLE_MAX         (512u * 1024u)
 #define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
 #define MEMLIMIT_TAR_PATHS_DEFAULT    4096u
 #define MEMLIMIT_TAR_PATHS_MIN        512u
@@ -71,7 +66,6 @@ static inline uint32_t memlimit_default(memlimit_t id) {
     switch (id) {
     case MEMLIMIT_LUA:         return MEMLIMIT_LUA_DEFAULT;
     case MEMLIMIT_LUA_PSRAM:   return MEMLIMIT_LUA_PSRAM_DEFAULT;
-    case MEMLIMIT_DIRTABLE:    return MEMLIMIT_DIRTABLE_DEFAULT;
     case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
     case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;
     case MEMLIMIT_GZIP_MEM:    return MEMLIMIT_GZIP_MEM_DEFAULT;
@@ -88,7 +82,7 @@ uint32_t memlimit_get(memlimit_t id);
 
 // What `mem limit` lists and takes.
 typedef struct {
-    const char *name;       // as typed: "lua", "dirtable", "tar", "gzip-window", "gzip-mem",
+    const char *name;       // as typed: "lua", "lua-psram", "tar", "gzip-window", "gzip-mem",
                             // "ext4-cache", "ext4-budget"
     const char *unit;       // "bytes", "paths", "level", "blocks"
     uint32_t def, min, max;

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A 32-bit FNV-1a hash of an up-cased exFAT name, shared by the directory tables (#1008,
-// files/dirtable.h, which fold it to their 16-bit key) and sd check's repeated-name check (#999).
+// A 32-bit FNV-1a hash of an up-cased exFAT name, for sd check's repeated-name check (#999).
 // Not exFAT's own NameHash (XDIR_NameHash), which spreads numbered names poorly
 // (docs/design/dir-table.md §6).
 //

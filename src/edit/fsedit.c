@@ -124,10 +124,6 @@ char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, fsedi
     // The least it opens with: MIN_ROOM to type in, or what is left under the limit.
     size_t need = top - len < MIN_ROOM ? top : len + MIN_ROOM;
     size_t most = text_limit(top);
-    if (most < need) {
-        heap_reclaim();                     // the directory tables give way (#1008)
-        most = text_limit(top);
-    }
     why->most = most;
     if (most < need) {
         why->err = FSEDIT_NO_MEMORY;

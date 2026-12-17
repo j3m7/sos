@@ -10,8 +10,7 @@ here, not kept current.
 
 The files' lines end in CR LF, as upstream's do; `.gitattributes` keeps git from changing them.
 
-To update from upstream, see docs/design/sd-vendor.md §4. After any change to `ff.c`, run
-`tests/test_dirtable_diff.c`, which compares FatFs with and without the directory tables.
+To update from upstream, see docs/design/sd-vendor.md §4.
 
 ## Changes
 
@@ -64,51 +63,6 @@ walk stretched the directory, and only its last stretch isn't counted yet: `dir_
 
 Remove when a FatFs release fixes this; the report upstream waits on the user's check.
 
-### `source/ff.c`: the directory tables' hooks (#1008, docs/design/dir-table.md §4)
-
-Every change is inside `#if SOS_HAVE_DIRTABLE` (`SOS_DT()` is empty without it), so a build
-without the option behaves as FatFs without the hooks. Three hooks sit in an `if`, which is left
-as an empty `if (...) ;` (its condition reads only locals): the compiler may lay out
-`dir_remove()`, `f_unlink()` and `f_mkdir()` a little differently. `#if`, not `#ifdef`: the
-firmware defines every `SOS_HAVE_<feature>` to 0 or 1 (cmake/features.cmake), and `ff.c` is
-compiled with the firmware's definitions. The logic is SOS's own, in `src/fs/fat/dirtable_ff.c`;
-the hooks only call it, at the points of the design's table. `ff.c` includes its header by path,
-`"fs/fat/dirtable_ff.h"` (line 26; `src/files/` until #1198), and the removal trace's below as
-`"fs/fat/fsops_ff.h"` (line 32):
-
-- hook 1, `dir_find()`'s exFAT branch: the table answers, or the scan feeds a build and ends it;
-- hook 2, `dir_read()`: a build notes each entry's type;
-- hook 3, `dir_alloc()`: start at the table's hint, compare each entry read, start again from
-  entry 0 if the table disagrees;
-- hook 4, `dir_register()`: the new set; hook 5, `dir_remove()`: the removed set;
-- hook 6, `f_unlink()` and `f_mkdir()`: a directory's cluster freed or reused;
-- hook 7, `mount_volume()`, `f_mount()`, `f_mkfs()`: every table and mark dropped;
-- hook 8, `LEAVE_FF`: the end of every call, and "this call wrote" from `put_fat()`,
-  `change_bitmap()`, `dir_clear()` and `store_xdir()`;
-- hook 9, `dir_sdi()`: jump to a cluster by the table's cluster map (§4.7); `dir_next()`: a
-  build's scan enters a cluster, or a stretch adds one;
-
-and exports six of `ff.c`'s static functions to `dirtable_ff.c` (`ffx_*`). The host tests'
-`fatfs_host_plain` builds this file with the hooks off, as FatFs before the tables, for
-`test_dirtable_diff`.
-
-### `source/ff.c`: the removal trace's hooks (`SOS_FSOPS_LOG`, test builds only)
-
-Every change is inside `#if SOS_HAVE_FSOPS` (`SOS_FO()` is empty and `SOS_FO_LEAVE(res)` is
-`(res)` without it), so a build without the option behaves as FatFs without the hooks. Two hooks
-(R3 in `f_unlink()` and `f_rename()`) sit in an `if`, left as an empty `if (...) ;`. The logic is in `src/fs/fat/fsops_ff.c`, which says what each hook records and checks:
-
-- R3, `f_unlink()` and `f_rename()`: after the lookup, the set as read and the path(s);
-- R4, `f_open()` with `FA_CREATE_ALWAYS` on an existing file that has a cluster chain: the same,
-  before the truncate (a new file has no chain: not recorded);
-- R1, `dir_remove()`: before it clears anything, the set on the card at `blk_ofs` must be the
-  one looked up, or it returns `FR_INT_ERR` having written nothing;
-- R2, `remove_chain()`: the chain freed must be the looked-up object's, once; `f_truncate()`:
-  the file's entry on the card must name the chain it frees;
-- `LEAVE_FF`: the call's intent ends;
-
-and builds the directory tables' `ffx_*` wrappers for it too, plus `ffx_load_obj_xdir()`.
-
 ### `source/ff.c`: `ffx_dir_seek()`, a directory seek (#1036)
 
 One public call, declared in `src/fs/fat/ffx.h`:
@@ -124,13 +78,8 @@ is read again.
 Why: FatFs has no seek for directories. `f_readdir()` only goes forward an entry set at a time,
 so reaching an offset through it reads every directory sector before it. That is what a Lua
 listing that opens its directory again did to find its place (`src/lua/lua_held.c`),
-O(position) per reopen. `dir_sdi()` reaches the offset by the cluster chain instead: the
-directory table's cluster map when one is kept (hook 9 above), else a FAT read per ~128
-clusters, or none at all for a contiguous directory. Never the directory's own sectors.
-
-Not inside `#if SOS_HAVE_DIRTABLE`: Lua listings are there whether the directory tables are built
-or not (`-DSOS_FEATURE_DIRTABLE=OFF`). The call needs nothing of theirs, and is faster with a
-table only because `dir_sdi()` is.
+O(position) per reopen. `dir_sdi()` reaches the offset by the cluster chain instead: a FAT read
+per ~128 clusters, or none at all for a contiguous directory. Never the directory's own sectors.
 
 ### `source/ff.c`: an emptying open on exFAT keeps its entry's sector
 
