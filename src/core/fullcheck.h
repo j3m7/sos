@@ -4,7 +4,7 @@
 // The pure half of phase 5's health checks, the full tier (core/health.h,
 // docs/design/health.md §9.7): `ram`, `image` and `sd-check`, run only by `health full` or
 // `health run <name>`. fullcheck_board.c does the work on the board (the march test of
-// core/memtest.h, the image's hash, `sd check`'s job) and hands what it found here;
+// core/memtest.h, the image's hash) and hands what it found here;
 // tests/test_fullcheck.c runs these with made-up inputs, one test per status path at least.
 //
 // `ram` and `image` hold KEYS and CRYPTO (health_board.c), closed by their FAILs only; a WARN
@@ -86,5 +86,13 @@ size_t fullcheck_hash_bytes(const bootkey_hash_t *h);
 
 // Does the computed SHA-256 match the HASH_VALUE (its first value_words words, little-endian)?
 bool fullcheck_hash_matches(const bootkey_hash_t *h, const uint8_t computed[32]);
+
+// --- sd-check ------------------------------------------------------------------------------------
+
+// SKIP, "not checked: not in the ext4 build yet", whatever the card (docs/design/ext4.md §7,
+// decision §12, 48): the exFAT checker it ran went in ext4.md §17's step 3, and the on-board
+// check comes later as a card job (docs/design/card-jobs.md §8). The FatFs build CI keeps until
+// step 5 says the same.
+void fullcheck_judge_sd(health_result_t *out);
 
 #endif

@@ -149,7 +149,7 @@ health_step_t card_check_step(void **state, bool cancel, health_result_t *out) {
     card_state_t *c = *state;
     if (!c)
         return card_start(state, out);
-    // The card may have gone between steps (unmounted, remounted, taken by sd check).
+    // The card may have gone between steps (unmounted, remounted, taken by a card job).
     sdcard_health_t sd;
     sdcard_health_state(&sd);
     if (!sd.mounted || sd.busy || sd.generation != c->generation) {
