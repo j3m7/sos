@@ -81,8 +81,21 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
         *why = size ? "larger than 64 KB" : "empty";
         return ST_UNREADABLE;
     }
-    // DMA target: fs_read's buffer (psram.md §3.2)
+    // Public certificates, hashed, parsed in place and copied from (wolfSSL's load, `tls roots
+    // add`'s new file) on core 0's main loop. Bulk (docs/design/psram.md §5) where fs_read() may
+    // fill PSRAM (FS_BUFFERS_IN_PSRAM: ext4), else a DMA target and internal (§3.2). With a pool,
+    // a connection's admission counted none of the file when the pool had room for it
+    // (certstore_setup_cost()), so a pool that filled since sends it to SRAM only beside the
+    // reserve (heap_alloc_in()): refused, this load uses the built-in roots alone. Without one,
+    // admission counted all of it, and it is the plain allocation it was before
+    // (heap_alloc_bulk_unreserved() is heap_alloc() there).
+#if FS_BUFFERS_IN_PSRAM
+    uint8_t *b = heap_pool_ready(HEAP_POOL_PSRAM)
+                     ? heap_alloc_in(HEAP_CERTS, HEAP_BULK, (size_t)size)
+                     : heap_alloc_bulk_unreserved(HEAP_CERTS, (size_t)size);
+#else
     uint8_t *b = heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, (size_t)size);
+#endif
     size_t got = 0;
     if (!b || fs_read(&f, b, (size_t)size, &got) != FS_OK || got != size) {
         heap_release(HEAP_CERTS, b);
@@ -136,7 +149,11 @@ size_t certstore_setup_cost(void) {
     int64_t mtime;
     if (stat_file(&size, &mtime) != FS_OK || size > CERTSTORE_FILE_MAX)
         return 0;
+#if FS_BUFFERS_IN_PSRAM
+    return heap_bulk_sram((size_t)size);        // 0 when the pool will hold it (read_file())
+#else
     return (size_t)size;
+#endif
 }
 
 // What to do when there is no file to approve.
