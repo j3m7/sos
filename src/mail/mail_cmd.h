@@ -12,6 +12,10 @@
 #ifndef SOS_MAIL_CMD_H
 #define SOS_MAIL_CMD_H
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #include "shell/shell.h"
 
 extern const shell_cmd_t mail_commands[];
@@ -20,5 +24,31 @@ extern const shell_cmd_t mail_commands[];
 bool mail_lock_take(void);
 void mail_lock_release(void);
 void mail_help(shell_t *sh);
+
+// What the mail reader (docs/design/mail-reader.md) runs, one implementation for it and for the
+// commands of the same name. The jobs below print what the command prints and are run under
+// shell_capture_call() (shell.h): the output goes to the capture, which tells whether the job
+// failed. Each takes the mail lock itself and releases it when its job ends.
+
+// `mail sync <account> <folder>`: one folder, as the server names it, as `mail folders` shows
+// it, or INBOX (NULL: what plain `mail sync` syncs, INBOX and Sent). The folder is a word,
+// never quoted: a name with a space is fine.
+void mail_sync_run(shell_t *sh, const char *account, const char *folder);
+// While that sync runs: false if none does, else its progress in `out` ("syncing: 37 new, 1.2
+// MB"), at most `cap` bytes. Never takes anything, safe to call every pass.
+bool mail_sync_progress(char *out, size_t cap);
+
+// `mail move`: message `uid` of `folder` (as for mail_sync_run(); NULL: INBOX), chosen when the
+// folder's UIDVALIDITY was `uidvalidity` (0: not checked), to `target`, a folder the server lists
+// (as the server names it or as `mail folders` shows it). The command resolves its number to a
+// UID before it goes to the network; the reader has the UID from its list.
+void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                   uint32_t uidvalidity, const char *target);
+
+// The refusal of an admission in words: NULL if `need` bytes (the reserve included) are free,
+// else into `why` "not enough free memory to <what> (<N> KB needed, <F> KB free; closing an SSH
+// session may help)". For the entries above and in mail_send.h and mail_read.h that say so
+// before they take the lock.
+const char *mail_admission(size_t need, const char *what, char *why, size_t cap);
 
 #endif

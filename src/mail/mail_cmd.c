@@ -164,7 +164,7 @@ static int io_write(void *ctx, const uint8_t *buf, size_t n) {
 
 #ifdef SOS_TEST_COMMANDS
 // `mem stack sync` (docs/design/ext4.md §12, decision 27), test builds only: the stack peak of a
-// mail sync alone, without its TLS login's. mail_sync_cmd() takes the request (stackmon.h); the
+// mail sync alone, without its TLS login's. mail_sync_run() takes the request (stackmon.h); the
 // sync's work repaints the stack when it first runs, the session logged in (sync_work()); and the
 // peak since is said when the work ends (stack_said()). A job that ends any other way (Ctrl-C,
 // the connection lost) says nothing. One mail job runs at a time.
@@ -1006,7 +1006,7 @@ static bool folders_work(shell_t *sh, login_job_t *j) {
 //
 // That holds only while TLS_HEAP_NEEDED covers HEAP_RESERVE: an admitted run's table, falling
 // back to SRAM, must find the reserve inside the room counted for the connection. The sync's
-// admission (mail_sync_cmd()) leans on the same room, with MAIL_HEAP_KEEP over it.
+// admission (mail_sync_run()) leans on the same room, with MAIL_HEAP_KEEP over it.
 _Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
                "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
 static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
@@ -1016,6 +1016,15 @@ static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
     snprintf(why, cap, "not enough free memory for %s (%u KB needed, %u KB free)", what,
              (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
     return false;
+}
+
+const char *mail_admission(size_t need, const char *what, char *why, size_t cap) {
+    if (heap_admits(need))                          // the directory tables give way (#1008)
+        return NULL;
+    snprintf(why, cap, "not enough free memory to %s (%u KB needed, %u KB free; closing an SSH "
+                       "session may help)", what, (unsigned)((need + 1023) >> 10),
+             (unsigned)(heap_free() >> 10));
+    return why;
 }
 
 static void mail_folders(shell_t *sh, const char *name) {
@@ -1102,10 +1111,16 @@ static void late_log(const login_job_t *j, sync_work_t *w, const char *folder, s
             (unsigned)(sync_limit_ms() / 1000));
 }
 
+// The running sync's work, for mail_sync_progress(): set when its job starts, cleared when it
+// ends (one mail job runs at a time). Its `y` is NULL once the folder's state has been given back.
+static const sync_work_t *running_sync;
+
 static void sync_end(login_job_t *j, bool cancelled) {
     sync_work_t *w = j->work_state;
     if (!w)
         return;
+    if (running_sync == w)
+        running_sync = NULL;
     if (w->y) {
         // Ctrl-C: what was downloaded is kept and its records saved (one staged write), unless
         // the card has gone: then there is nowhere to write and nothing to wait for.
@@ -1521,7 +1536,32 @@ static void sync_kept_answers(shell_t *sh, const char *account) {
     shell_printf(sh, "\n");
 }
 
-static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
+// Bytes as "820 B", "37 KB" or "1.2 MB".
+static void size_text(uint64_t n, char *out, size_t cap) {
+    if (n < 1024)
+        snprintf(out, cap, "%u B", (unsigned)n);
+    else if (n < 1024 * 1024)
+        snprintf(out, cap, "%u KB", (unsigned)(n >> 10));
+    else
+        snprintf(out, cap, "%u.%u MB", (unsigned)(n >> 20), (unsigned)((n & 0xfffff) * 10 >> 20));
+}
+
+bool mail_sync_progress(char *out, size_t cap) {
+    const sync_work_t *w = running_sync;
+    if (!w)
+        return false;
+    if (w->phase < 3 || !w->y) {                    // logging in, listing, or between folders
+        snprintf(out, cap, "syncing: starting");
+        return true;
+    }
+    const mail_sync_stats_t *st = mail_sync_stats(w->y);
+    char size[16];
+    size_text(st->bytes, size, sizeof(size));
+    snprintf(out, cap, "syncing: %u new, %s", (unsigned)st->downloaded, size);
+    return true;
+}
+
+void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     login_job_t *j = new_job(sh, "mail sync");
     if (!j)
         return;
@@ -1607,6 +1647,7 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
     j->pw_len = strlen(j->pw);
     j->work = sync_work;
     j->work_end = sync_end;
+    running_sync = w;
     start_login(sh, j);
 }
 
@@ -1614,7 +1655,9 @@ static void mail_sync_cmd(shell_t *sh, const char *name, const char *folder) {
 
 typedef struct {
     folders_t fs;
-    char number[12], folder[IMAP_TOKEN_MAX + 1], target[IMAP_TOKEN_MAX + 1];
+    uint32_t uid, uidvalidity;          // the message, and its folder as it was when chosen
+    char number[12];                    // as the command was typed ("" from the reader)
+    char folder[IMAP_TOKEN_MAX + 1], target[IMAP_TOKEN_MAX + 1];
     char shown[IMAP_TOKEN_MAX * 3 + 1], name[IMAP_TOKEN_MAX + 1];  // scratch, off the stack
     bool has_folder;
     unsigned phase;
@@ -1685,18 +1728,20 @@ static bool move_work(shell_t *sh, login_job_t *j) {
         return true;
     }
     int index = target_index(sh, j->a.name, name);
-    if (index >= 0 && mail_move_local(sh, j->a.name, m->number, m->has_folder ? m->folder : NULL,
-                                      (unsigned)index))
-        shell_printf(sh, "mail: message %s moved here; to the server's folder at the next sync\n",
-                     m->number);
+    if (index >= 0 && mail_move_local(sh, j->a.name, m->has_folder ? m->folder : NULL, m->uid,
+                                      m->uidvalidity, (unsigned)index))
+        shell_printf(sh, "mail: message%s%s moved here; to the server's folder at the next sync\n",
+                     m->number[0] ? " " : "", m->number);
     else
         shell_job_failed(sh);
     return true;
 }
 
-static void mail_move_cmd(shell_t *sh, const char *name, const char *number, const char *target,
-                          const char *folder) {
-    if (strlen(target) > IMAP_TOKEN_MAX || strlen(number) >= 12 ||
+// The move's start, for the command (`number` is the message's number as typed, resolved here to
+// its UID) and the reader (`number` NULL: `uid` and `uidvalidity` are its own).
+static void move_start(shell_t *sh, const char *name, const char *folder, uint32_t uid,
+                       uint32_t uidvalidity, const char *number, const char *target) {
+    if (strlen(target) > IMAP_TOKEN_MAX || (number && strlen(number) >= 12) ||
         (folder && strlen(folder) > IMAP_TOKEN_MAX) || strpbrk(target, "\r\n")) {
         fail(sh, "mail move", NULL, "a name is too long or has a line break");
         return;
@@ -1719,13 +1764,33 @@ static void mail_move_cmd(shell_t *sh, const char *name, const char *number, con
         job_free(j);
         return;
     }
-    snprintf(m->number, sizeof(m->number), "%s", number);
+    // The command's number is the message's UID now, before the login and LIST: a list that
+    // changes while they wait (another shell's sync renumbers it) doesn't move the command to
+    // another message, and a folder reset before the change refuses it (the UIDVALIDITY goes with
+    // the UID). Said as it always was ("no message 9"), only sooner.
+    if (number && !mail_msg_uid(sh, "mail move", name, number, folder, &uid, &uidvalidity)) {
+        job_free(j);
+        return;
+    }
+    m->uid = uid;
+    m->uidvalidity = uidvalidity;
+    snprintf(m->number, sizeof(m->number), "%s", number ? number : "");
     snprintf(m->target, sizeof(m->target), "%s", target);
     m->has_folder = folder != NULL;
     snprintf(m->folder, sizeof(m->folder), "%s", folder ? folder : "");
     j->pw_len = strlen(j->pw);
     j->work = move_work;
     start_login(sh, j);
+}
+
+void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                   uint32_t uidvalidity, const char *target) {
+    move_start(sh, account, folder, uid, uidvalidity, NULL, target);
+}
+
+static void mail_move_cmd(shell_t *sh, const char *name, const char *number, const char *target,
+                          const char *folder) {
+    move_start(sh, name, folder, 0, 0, number, target);
 }
 
 // --- mail check, accounts, remove ----------------------------------------------------------------
@@ -1896,7 +1961,7 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
     else if (!strcmp(sub, "folders") && argc == 3)
         mail_folders(sh, argv[2]);
     else if (!strcmp(sub, "sync") && (argc == 3 || argc == 4))
-        mail_sync_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
+        mail_sync_run(sh, argv[2], argc == 4 ? argv[3] : NULL);
     else if (!strcmp(sub, "list") && (argc == 3 || argc == 4))
         mail_list_cmd(sh, argv[2], argc == 4 ? argv[3] : NULL);
     else if (!strcmp(sub, "read") && argc >= 5 && argc <= 6 && !strcmp(argv[2], "-r"))

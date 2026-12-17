@@ -445,17 +445,50 @@ static bool said(shell_t *sh, const char *cmd, const char *why) {
     return false;
 }
 
+// r's file into out, and whether only its header is stored. False after saying why.
+static bool path_of(shell_t *sh, const char *cmd, const list_job_t *j, const mail_rec_t *r,
+                    char *out, size_t cap, bool *header_only) {
+    bool ok = msg_file(j, r, out, cap);
+    if (!ok)
+        said(sh, cmd, "the message's file name is too long");
+    if (ok && header_only)
+        *header_only = (r->state & MAIL_REC_HEADER_ONLY) != 0;
+    return ok;
+}
+
 bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
                    const char *folder, char *out, size_t cap, bool *header_only) {
     list_job_t *j = load(sh, cmd, account, folder);
     mail_rec_t *r = j ? message(sh, cmd, j, number) : NULL;
-    bool ok = r && msg_file(j, r, out, cap);
-    if (r && !ok)
-        said(sh, cmd, "the message's file name is too long");
-    if (ok && header_only)
-        *header_only = (r->state & MAIL_REC_HEADER_ONLY) != 0;
+    bool ok = r && path_of(sh, cmd, j, r, out, cap, header_only);
     heap_release(HEAP_MAIL, j);                             // not kept under a render
     return ok;
+}
+
+bool mail_msg_path_uid(shell_t *sh, const char *cmd, const char *account, uint32_t uid,
+                       const char *folder, char *out, size_t cap, bool *header_only) {
+    list_job_t *j = load(sh, cmd, account, folder);
+    mail_rec_t *r = j ? mail_fstate_find(&j->st, uid) : NULL;
+    if (j && (!r || !(r->state & MAIL_REC_STORED))) {       // gone, deleted or moved: not on the card
+        shell_eprintf(sh, "%s: no message with UID %lu on the card\n", cmd, (unsigned long)uid);
+        shell_job_failed(sh);
+        r = NULL;
+    }
+    bool ok = r && path_of(sh, cmd, j, r, out, cap, header_only);
+    heap_release(HEAP_MAIL, j);
+    return ok;
+}
+
+bool mail_msg_uid(shell_t *sh, const char *cmd, const char *account, const char *number,
+                  const char *folder, uint32_t *uid, uint32_t *uidvalidity) {
+    list_job_t *j = load(sh, cmd, account, folder);
+    mail_rec_t *r = j ? message(sh, cmd, j, number) : NULL;
+    if (r) {
+        *uid = r->uid;
+        *uidvalidity = j->st.uidvalidity;
+    }
+    heap_release(HEAP_MAIL, j);
+    return r != NULL;
 }
 
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
@@ -612,14 +645,23 @@ void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const
     delete_now(sh, account, number, folder);
 }
 
-bool mail_move_local(shell_t *sh, const char *account, const char *number, const char *folder,
-                     unsigned target) {
+// The pager's share of reading a message (mail-reader.md §6: its state, 16 KB window and handle),
+// next to the render's own.
+#define READ_PAGER_BYTES (19u << 10)
+
+const char *mail_read_admission(char *why, size_t cap) {
+    return mail_admission(mime_view_size() + READ_PAGER_BYTES + heap_reserve(),
+                          "read this message", why, cap);
+}
+
+bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity, unsigned target) {
     list_job_t *j = load(sh, "mail move", account, folder);
-    mail_rec_t *r = j ? message(sh, "mail move", j, number) : NULL;
     bool ok = false;
-    if (r) {
+    if (j) {
         mail_change_t c = change_of(sh, j);
-        ok = said(sh, "mail move", mail_change_move(&c, r->uid, target));
+        c.uidvalidity = uidvalidity;        // the folder as it was when the message was chosen
+        ok = said(sh, "mail move", mail_change_move(&c, uid, target));
     }
     heap_release(HEAP_MAIL, j);
     return ok;
