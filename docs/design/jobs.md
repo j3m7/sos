@@ -97,7 +97,7 @@ or a background job runs", which is what the SSH server and detach ask, and
 A command that starts without `&` takes the foreground slot: behaviour as today. With `&`
 (§3.4) it starts in the background. A line is refused with `&` when it would run a raw-mode
 program: those own the screen. Commands turn raw at run time, so the refusal needs a static
-marker: a `SHELL_SCREEN` flag on `shell_cmd_t` beside `SHELL_ADMIN` and `SHELL_HIDDEN`
+marker: a `SHELL_SCREEN` flag on `shell_cmd_t` beside `SHELL_ROOT` and `SHELL_HIDDEN`
 (shell.h:48), set on `edit`, `more`, `man` and `watch`, plus the check for a `| more` sink.
 A command that turns raw without the flag is caught at run time by §3.4's stop rule.
 

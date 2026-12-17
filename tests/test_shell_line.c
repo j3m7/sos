@@ -8042,7 +8042,7 @@ TEST(a_script_is_checked_before_anything_runs) {
 }
 
 // Reviewer's point 1: every line has the rights of the shell that runs the script. On a shell
-// that isn't the console, an admin-only command or word is refused when the file is checked,
+// that isn't the console, a console-only command or word is refused when the file is checked,
 // with its line; a command that checks the rights itself refuses at run time and stops it.
 TEST(a_script_has_the_rights_of_its_shell) {
     script_run(&io_noterm, "say a\nadmincmd x\n");

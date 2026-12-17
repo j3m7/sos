@@ -6,6 +6,14 @@ a `shell_io_t`, with a non-blocking `read()`, a `write()`, an optional `logout()
 translation (`crlf`), and `console` (true for the serial console only, a fact about the channel; what a shell may do
 is `shell_is_root()` and `shell_is_console()`).
 
+A `shell_t` also knows its user (`uid`, `user`; docs/design/users.md §6.1): `shell_bind()` makes
+the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no name), and an SSH
+session sets its login's user with `shell_set_user()`. cron's and Lua's shells keep no user.
+`shell_is_root()` is a root user on the console, and for now nothing else is root: a root shell
+over SSH is refused exactly what any SSH shell is refused (step 5 of the design changes that).
+`shell_is_console()` is the channel alone. `shell_rights()` is both as the `SHELL_ROOT` and
+`SHELL_CONSOLE` bits, which Tab and a script's check use.
+
 ## `shell_core.c`: line editing and control (pure C, host tested)
 
 - **`shell_poll()`** reads whatever input is waiting and edits the line, handling the editing
@@ -326,21 +334,25 @@ the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_c
 with `wifi_show()`, and `setup` asks for the network with `wifi_ask_ssid()` and adds a key for
 root with `key_add_line()`.
 
-Commands that change the configuration first call `require_admin()`, which refuses on any
-channel but the console.
+Commands that change the configuration first call `shell_require_root()` (`rights.c`), which
+refuses a shell that is not root; the few that stay on the console whatever the user (`setup`,
+`config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) call
+`shell_require_console()`. Both say the same words, so a refusal tells a root shell over SSH
+nothing more than an ordinary user's.
 
 ## Adding a command
 
 Put its code in the subsystem it drives, exported through that subsystem's header, and add it
 to `commands[]` and to `help` in `shell.c`, and a man page (`docs/commands.md` is generated from
-them). Commands that change the configuration call `shell_require_admin()` and
+them). Commands that change the configuration call `shell_require_root()` and
 `shell_save_settings()`. Give it the
-subcommand words its parser takes, so Tab offers them (`SHELL_ADMIN` on those only the console
-may run), `SHELL_PATH` where it takes paths on the SD card (`SHELL_DIR`: directories; such a
+subcommand words its parser takes, so Tab offers them (`SHELL_ROOT` on those only root may run,
+`SHELL_CONSOLE` on those only the console may; `tests/test_gates.c` counts every gate and must be
+told when you add one), `SHELL_PATH` where it takes paths on the SD card (`SHELL_DIR`: directories; such a
 command takes its words, `runv`, so that a quoted path reaches it whole), and a
 `shell_values_t` where its values are known only at run time. If it takes
 more than a few milliseconds, make it a job so the watchdog and the other sessions keep running.
-If it changes the configuration or other protected state, call `require_admin()`.
+If it changes the configuration or other protected state, call `shell_require_root()`.
 
 In a line its output may be another command's input or a file, so:
 

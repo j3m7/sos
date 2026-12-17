@@ -11,12 +11,15 @@ SYNOPSIS
 DESCRIPTION
     'key list' numbers the trusted keys and shows, for each, its type, its
     fingerprint, the users it is listed for (root first, comma-separated) and
-    its comment. The keys decide who may log in over SSH (and SFTP): a key
-    listed for at least one user logs in, and for now any user name is
-    accepted with it. The name is only shown, and the users a key is listed
-    for are kept for the day a login is checked against them. The key's
-    comment is a label ("laptop"); it names the key, and the user names the
-    person. It shows in 'who', 'wall' and the chat.
+    its comment. The keys decide who may log in over SSH (and SFTP), and as
+    whom: the login name must be 'root' or a user ('user'), and the key must
+    be listed for that user. A name that is no user and a key that isn't
+    listed for the name get the same answer, so that a client learns nothing
+    about which users exist; the auth log tells which it was. A key listed
+    for several users logs in as any of them. The key's comment is a label
+    ("laptop"); it names the key, and the user names the person: 'ssh' shows
+    it beside a detached shell, and the greeting says 'logged in as alice
+    (key laptop)'.
 
     'key add <users> [<line>]' trusts one authorized_keys line (ssh-ed25519
     or ecdsa-sha2-nistp256; up to 8 keys) for the users in <users>: names
@@ -28,9 +31,10 @@ DESCRIPTION
 
     'key del <n>' stops trusting key n altogether and ends that key's open SSH
     and SFTP sessions at once (a shell of it is ended, not detached).
-    'key del <n> <user>' stops listing key n for that user only; when it was
-    the key's last user the key is removed, as by 'key del <n>'. Changes
-    apply at once: a new key works for the next login. The log (facility
+    'key del <n> <user>' stops listing key n for that user only, and ends
+    that user's sessions on that key; the key's other users' sessions go on.
+    When it was the key's last user the key is removed, as by 'key del <n>'.
+    Changes apply at once: a new key works for the next login. The log (facility
     auth) records each change and the users it concerned.
 
     The users come first, so that a key's type is never read as a user: 'key

@@ -1580,8 +1580,10 @@ directory).
 Six targets cover what an SSH client sends (issue #296). `sshd_auth`: the login name and the
 keys a client offers, through the authentication callback `src/ssh/sshd.c` gives the server,
 then a login's session as `ssh`, `who` and chat show it. The target includes `sshd.c` behind
-stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). It must
-accept exactly the trusted keys, byte for byte. `sftp_fs`: what a logged-in SFTP client asks
+stand-ins for pico-sshd's functions, lwIP and wolfSSH's header (`tests/stubs/sshd/`). Its input
+holds users and keys listed for them; it must accept exactly a public-key request whose name is
+a user's and whose key is listed for that user, byte for byte, and tell an unknown name from an
+unlisted key. `sftp_fs`: what a logged-in SFTP client asks
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach FatFs with a protected path. The target checks that with its own
 model of how FatFs reads a path (`tests/fuzz/fat_model.h`), written apart from
