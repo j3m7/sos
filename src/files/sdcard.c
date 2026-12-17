@@ -399,7 +399,7 @@ static bool repair_header;      // opened from the backup: rewrite sector 0 once
 static uint32_t mount_generation;   // counts mounts, for sdcard_generation()
 static int ra_kind = -1;            // the card_kind and mount `ra` holds sectors of
 static uint32_t ra_generation;
-static block_dev_err_t ra_err;      // the last fetch's error, for read_blocks_layer()
+static block_dev_err_t ra_err;      // the last fetch's error, for read_ahead()
 
 #ifdef SOS_FS_EXT4
 // A plain card's SRAM buffer for the ext4 backend's PSRAM buffers (sdcard_volume_read()), from
@@ -484,11 +484,14 @@ static bool ra_fetch(void *ctx, uint8_t *buf, uint32_t sector, uint32_t count) {
     return ra_err == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
-// A read through the read-ahead: FatFs's every read, and under ext4 the single-sector ones
-// (read_blocks_layer()). Its own function, not inlined, so that the reads that go straight to
-// the card don't carry its frame.
-static __attribute__((noinline)) block_dev_err_t read_ahead(sd_card_t *c, uint8_t *buf,
-                                                            uint32_t sector, uint32_t count) {
+// A read through the read-ahead: FatFs's every read, and under ext4 the single-sector ones of a
+// mounted card (read_blocks_layer()). Under ext4 it is its own function, not inlined, so that
+// the reads that go straight to the card don't carry its frame; under FatFs every read comes
+// here, and it is part of read_blocks_layer() as it was.
+#ifdef SOS_FS_EXT4
+__attribute__((noinline))
+#endif
+static block_dev_err_t read_ahead(sd_card_t *c, uint8_t *buf, uint32_t sector, uint32_t count) {
     if (ra_kind != (int)card_kind || ra_generation != mount_generation) {
         readahead_drop(&ra);
         ra.failed = false;                  // a new mount tries read-ahead again
@@ -523,13 +526,15 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
 #ifdef SOS_FS_EXT4
     // lwext4 reads metadata a block at a time through its cache: those reads, and every other
     // of more than a sector, go straight to the card, as deep as they were without read-ahead
-    // (core 0's stack, docs/design/ext4.md §9.5). The read-ahead only ever answers or fetches
-    // for one sector, so it misses nothing: a failed read drops what it holds, as it would
-    // there. File data that isn't a whole block lwext4 reads in whole sectors, past its cache:
-    // a file read 512 bytes at a time is one sector per call, in sequence, and those go through
-    // the read-ahead (decision §12, 49).
+    // (core 0's stack, docs/design/ext4.md §9.5). The read-ahead only ever acts on a request
+    // for one sector (answering it, or reading up to 8 for it), so it misses nothing: a failed
+    // read drops what it holds, as it would there. File data that isn't a whole block lwext4
+    // reads in whole sectors, past its cache: a file read 512 bytes at a time is one sector per
+    // call, in sequence, and those go through the read-ahead (decision §12, 49). It has its
+    // buffer only while a card is mounted (ra_mounted()): the single-sector reads before that
+    // (the mount's own, `sd format`'s, a card job's) go straight to the card too.
     block_dev_err_t r;
-    if (count == 1) {
+    if (count == 1 && ra.buf) {
         r = read_ahead(c, buf, sector, count);
     } else {
         r = read_volume(c, buf, sector, count);
