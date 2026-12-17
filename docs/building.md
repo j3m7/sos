@@ -391,7 +391,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
 - **Configuration and security:** the configuration store (`config`, with a fake flash that can
   fail or lose power mid-write, golden records of every older format from
   `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
-  (`mkconfig`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
+  (`mkconfig`), the `user` and `key` commands (`user_cmd`), sealing (`seal`), the console password verifier (`pwverify`), the wrong-password
   count (`failcount`), the key provider and root secret (`keyprov`, `roototp`, `rootburn`), the
   console-only marker (`consoleonly`) and the boot key check (`bootkey`).
 - **Health and system:** the checks and their judges (`health`, `hwtest`, `selftest`,

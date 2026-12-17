@@ -1,8 +1,9 @@
 # Users and root: design note
 
-Status (2026-12-16): **design only, nothing built.** The user decided every question of §2 on
-2026-12-16, the last after a review of the note against the code (§3). Nothing is open. The
-build of §13 waits for the user's word.
+Status (2026-12-16): **step 1 of §13 is built** (the record and the commands, §4 and §9); login
+and everyone's rights are as they were, and steps 2 to 5 are not built. The user decided every
+question of §2 on 2026-12-16, the last after a review of the note against the code (§3).
+Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
@@ -64,8 +65,9 @@ session has today.
 - Up to 7 other users. A user is a name and a uid.
 - A name is 1 to 16 characters: a lowercase letter, then lowercase letters, digits, `_` or `-`.
   Refused: `root`, the names the system shows for things that aren't users (`console`, `cron`,
-  `lua`, `ssh` followed by digits), and any name starting with `ssh-`, so that a key's type is
-  never read as a user (§4.5).
+  `lua`, `ssh` alone or followed by digits), and any name that starts as a key's type does
+  (`ssh-`, `ecdsa-sha2-`, `sk-ssh-`, `sk-ecdsa-`), so that a key's type is never read as a
+  user (§4.5).
 - Uids start at 1000 and are never used twice while a configuration lives: the record keeps the
   next one to give out. A removed user's uid therefore can't come back as someone else, which
   matters once files have owners. `config reset` and a new provisioning start again at 1000,

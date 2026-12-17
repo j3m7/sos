@@ -256,7 +256,7 @@ CRC, a seal that doesn't open, or a malformed TLV structure invalidates the whol
   parser, the length fields are the risky part). A legacy reader for format 1/2 headers stays
   for the one-time upgrade (§6) and is removed in stage 5 (D7).
 
-#### 4.1 Schemas 11 and 12 as built (stages 2 and 3, `src/core/config_tlv.c`)
+#### 4.1 Schemas 11 to 13 as built (stages 2 and 3, and users, `src/core/config_tlv.c`)
 
 The payload of a schema 11 record (format 3 header, §3.1) is a list of fields, each
 `tag (u16) | length (u16) | value`, all little-endian, in any order. A field at its default (0,
@@ -270,7 +270,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 2 | | `wifi_password` | string, ..63 |
 | 3 | | `hostname` | string, ..32 |
 | 4 | | `ssh_user` | **retired in schema 12**: ignored when read, never written |
-| 5 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment (..40, no NUL) |
+| 5 | | a trusted key, before users | **retired in schema 13**: counted and dropped when read (the boot log says how many; more than 8 is a malformed list), never written, not carried. A key then had no user (users.md §4.4). Blob length (u8, 1..128), blob, comment (..40, no NUL) |
 | 6 | | `ntp_sync_hours` | u16 |
 | 7 | | `ntp_server` | string, ..63 |
 | 8 | | `certs_hash` | 32 bytes (not key material) |
@@ -299,16 +299,24 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 31 | | `ext4_group_kb` | u16, 0 or 16..4096: a group's size limit in KB of file data, 0 = the default, 256 (#1324; added without a schema bump: older readers carry it) |
 | 32 | | `ext4_group_ms` | u16, 0 or 100..30000: a group's age limit in ms, 0 = the default, 1000 (#1324; added without a schema bump: older readers carry it) |
 | 33 | | `ext4_group_blocks` | u8, 0 or 4..64: the changed blocks a group may hold, 0 = the board's default, 16 on the Plus 2 W and 8 on the Pico 2 W (#1324; added without a schema bump: older readers carry it) |
+| 34 | | a user (repeated, ≤ 7) | uid (u16, 1000..65533), name (1..16 bytes: a lowercase letter, then lowercase letters, digits, `_` or `-`; not `root`, `console`, `cron`, `lua`, `ssh` and digits, or `ssh-` and anything) (schema 13; root is uid 0 and is not stored) |
+| 35 | | `next_uid` | u16: the uid the next user gets, never lower than 1000 or a stored user's uid plus one; 65534 means none are left (schema 13; 0 or absent: 1000) |
+| 36 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment length (u8, ..40, no NUL), comment, then its users' uids (u16 each, 1..8, each a stored user or 0 for root, none twice) (schema 13) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 
 - **The whole record is refused** (`INVALID`) for a malformed list: a length past the end, bytes
   left over that can't hold a tag and a length, a known id twice (lists aside) or under other
-  flags than the table's, more keys or networks than there is room for.
+  flags than the table's, more keys, users, networks or retired keys than there is room for.
 - **One field is set back to its default** (D6, `CONFIG_REPAIRED_FIELDS`, logged at boot) when
   its value has the wrong size, a string is too long or holds a NUL, a list entry doesn't parse,
   or a value is out of the range `config_check_*` and the limits allow. A network with no first
-  network is dropped.
+  network is dropped. A user entry or a key entry that doesn't parse, or breaks a rule of the
+  tables above, is dropped by itself (the other users and keys stay): a name that breaks the rule or
+  is there twice, a uid that is out of range or there twice; a key with a bad blob, a bad comment,
+  no uid left or the same blob as an earlier key, or a uid that no user has (that uid only is
+  dropped from the key's list). A `next_uid` that is out of range or lower than it may be is set
+  to the lowest value that is allowed.
 - **A field of the wrong kind is dropped**: `SECRET` in a plain record, `PROVISION` in a sealed
   one. This replaces the `memset`s of the raw schemas (§4, option C).
 - **The console verifier comes whole or not at all**: iterations (13), salt (14) and verifier (15)
@@ -339,10 +347,23 @@ logs "the stored SSH user name is empty or invalid" at every boot (its load-time
 stage 5, the raw layouts (legacy, schema 10) were frozen as `config_raw_t` in `config_priv.h` and
 converted into today's struct; stage 5 removed them (§6.1).
 
+**Schema 13 (users, docs/design/users.md §4).** A trusted key is now listed for users, so its
+meaning changed from "may log in" to "may log in as these users", and a firmware that doesn't know
+users must not use the record: the header gets schema 13 and min_schema 13, and an older firmware
+keeps the record and starts unconfigured, as for any newer one. The new fields are tags 34 to 36
+(tags 30 to 33 were taken by ext4); tag 5 is retired. In memory the users are `users[7]` with
+`user_count` and `next_uid`; each key holds its `uids`. Two things about the numbers: the
+worst-case payload grows from 3,439 to 3,735 bytes of the 4,032 a sealed slot holds
+(`CONFIG_TLV_WORST_CASE`, checked at build time), and the test build `SOS_TEST_CONFIG_SCHEMA_BUMP`
+writes schema 14 with min_schema 14 (it was 13). A record saved from a schema 12 one goes through
+the migration chain (case 12, no change in memory): its tag-5 keys are dropped when read, with
+the count in the boot log, and the next save writes the record as schema 13. A record that carries a
+newer firmware's fields is written with a min_schema of at least 13.
+
 Writing: `config_save()` refuses contents out of range before writing anything, encodes the known
-fields in table order, then the carried ones. The header gets schema 11 and min_schema 11, or,
-when fields are carried, the record's own newer schema and min_schema, so newer firmware finds
-its record as it left it. Schema 10 (stage 1's raw struct) still loads, and migrates to 11 with
+fields in table order, then the carried ones. The header gets this firmware's schema and
+min_schema (13 and 13), or, when fields are carried, the record's own newer schema and the higher
+of its min_schema and 13, so newer firmware finds its record as it left it. Schema 10 (stage 1's raw struct) still loads, and migrates to 11 with
 no change in memory (the step only changes the encoding). The longest possible payload
 (`config_tlv_worst_case()`, every list full, carry full) fits a sealed slot: `CONFIG_TLV_WORST_CASE`
 is checked at compile time, and a host test keeps the two equal.

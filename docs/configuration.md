@@ -41,7 +41,7 @@ sos> setup
 New console password (8 to 64 characters):         (not echoed; asked twice)
 Wi-Fi network (SSID): my-network
 Wi-Fi password (empty for an open network):        (not echoed)
-Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pub)
+Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_ed25519.pub)
 ```
 
 | Command | |
@@ -54,7 +54,8 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pu
 | `wifi stats` / `wifi stats chip` | signal, noise and packet counters, for chasing packet loss / plus the chip's raw counters |
 | `ping <host> [<count>]` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |
 | `wifi keepalive on` / `wifi keepalive off` | address announcement (see below); off is for testing and lasts until reboot |
-| `key list` / `key add [line]` / `key del <n>` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8) |
+| `user` / `user add <name>` / `user del <name>` | the users (root, and up to 7 others with uids from 1000), made and removed; a key is listed for one or more of them |
+| `key list` / `key add <users> [line]` / `key del <n> [user]` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8), each for one or more users (`root,alice`); `key del <n> <user>` takes a key from one user only, and the key goes with its last |
 | `hostname <name>` | hostname (applies at the next Wi-Fi connect) |
 | `net dns <addr> [<addr>]` / `net dns auto` | static DNS servers instead of the DHCP lease's (in use within a second; `auto` at the next connect) |
 | `net ip <addr>/<prefix> <gateway>` / `net ip auto` | a static address, no DHCP (at the next Wi-Fi connect) |
@@ -65,7 +66,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (paste ~/.ssh/id_ed25519.pu
 | `sd group mode\|size\|age\|blocks <value>` / `sd group default` | on an ext4 card, how calls that write share a commit of the journal (default: closes don't commit, 256 KB, 1 s, 16 blocks on the Plus 2 W and 8 on the Pico 2 W; in force at once; `man sd`, WRITE GROUPING) |
 | `passwd` | set or change the console password |
 | `logout` | on the console: lock it again |
-| `config reset` | erase everything: no Wi-Fi network, no trusted keys, no console password, hostname back to `sos`; locks the board's encrypted SD cards |
+| `config reset` | erase everything: no Wi-Fi network, no users but root, no trusted keys, no console password, hostname back to `sos`; locks the board's encrypted SD cards |
 
 ### The console password
 
@@ -183,6 +184,10 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
     one, which is erased once the configuration is stored sealed (it may hold the Wi-Fi
     password); and when the other slot holds a newer firmware's record, the save at boot is
     skipped, since it would replace the only old copy.
+  - Records from before users (schema 12 and older) load with every setting but their trusted
+    keys: a key then had no user, so the keys are dropped (the boot log says how many) and the
+    board has no SSH until `key add root <line>` on the console, or provisioning, trusts one.
+    The record with users is schema 13, and firmware from before it doesn't use it.
   - A record from newer firmware loads if it says this firmware may use it, and the settings
     this firmware doesn't know are kept and written back with every save. Otherwise (or if it
     holds a value this firmware would have to repair) it is kept as it is and not loaded: the
@@ -229,7 +234,11 @@ the run; a script names it in `SOS_BOARD_WHO`; see
 
 `provision.conf` (git-ignored) lists the console password, the Wi-Fi network, hostname,
 trusted keys and the optional settings: `just setup-provision` asks for them and writes the
-file, readable by you alone; `provision.conf.example` is the same by hand. The script builds the saved record on this
+file, readable by you alone; `provision.conf.example` is the same by hand. A key's line starts
+with the users it is for, separated by commas: `ssh_key = root,alice ssh-ed25519 AAAA... laptop`.
+Each name other than `root` makes that user, in the file's order; the same key on two lines is
+one key for both lines' users; a line with no users is refused, with a message saying how to write
+it. The script builds the saved record on this
 machine, with the same code the device uses, and loads it into the two configuration sectors
 over USB with `picotool`, like flashing: the board reboots into BOOTSEL and back. It replaces
 everything saved on the board, and with it the board's owner: it gets a new SSH host key

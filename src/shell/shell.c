@@ -170,7 +170,7 @@ static void cmd_version(shell_t *sh) {
     // looks like a full one with commands missing.
     shell_printf(sh, "features: %s\n", SOS_FEATURE_LIST);
 #ifdef SOS_TEST_CONFIG_SCHEMA_BUMP
-    shell_printf(sh, "TEST BUILD: writes config schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP): normal "
+    shell_printf(sh, "TEST BUILD: writes config schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP): normal "
                      "images keep its records and won't load them\n");
 #endif
 #if defined(SOS_TEST_COMMANDS) && defined(SOS_FORCE_CONSOLE_ONLY)
@@ -372,7 +372,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "health            self-checks: the latest result of each\n");
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
-    shell_printf(sh, "key [list]        trusted SSH public keys\n");
+    shell_printf(sh, "user [list]       the users and their uids\n");
+    shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
@@ -440,8 +441,9 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "wifi country <XX>|worldwide  radio rules to follow, e.g. US (after reboot)\n");
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");
-        shell_printf(sh, "key add [line]    trust a public key (paste an authorized_keys line)\n");
-        shell_printf(sh, "key del <n>       stop trusting key n\n");
+        shell_printf(sh, "user add|del <name>  add a user (uids from 1000) / remove it and its keys\n");
+        shell_printf(sh, "key add <users> [line]  trust a public key for users (root,alice)\n");
+        shell_printf(sh, "key del <n> [user]  stop trusting key n, or only for one user\n");
         shell_printf(sh, "hostname <name>   set the hostname\n");
         shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "timectl server <name>|default  set the NTS server\n");
@@ -1812,6 +1814,10 @@ static void cmd_config(shell_t *sh, char *args) {
     shell_printf(sh, "console:       %s\n", settings_console_has_password()
                                               ? "password set" : "no password (`passwd` sets one)");
     wifi_show(sh);
+    shell_printf(sh, "users:         root");
+    for (unsigned i = 0; i < c->user_count; i++)
+        shell_printf(sh, ", %s", c->users[i].name);
+    shell_printf(sh, " ('user' lists them)\n");
     shell_printf(sh, "keys:          %u trusted ('key list')\n", c->key_count);
     shell_printf(sh, "nts:           %s%s, ", c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER,
                  c->ntp_server[0] ? "" : " (build default)");
@@ -1995,7 +2001,8 @@ static void setup_finish(shell_t *sh) {
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
     if (!c->key_count)
-        shell_printf(sh, "\nno trusted keys yet: add one with 'key add' to allow SSH logins\n");
+        shell_printf(sh, "\nno trusted keys yet: add one with 'key add root <line>' to allow SSH "
+                         "logins\n");
     if (wifi_changed)
         wifi_reconnect();           // a new network: don't drop a working link otherwise
 }
@@ -2006,16 +2013,17 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
         setup_cancelled(sh);
         return;
     }
-    if (*answer && !key_add_line(sh, answer)) {
+    if (*answer && !key_add_line(sh, answer, "root")) {
         shell_ask(sh, "Public key to trust (empty to skip): ", false, on_setup_key, NULL);
         return;                                 // try again
     }
     setup_finish(sh);
 }
 
-// Setup's last question: a public key for SSH logins.
+// Setup's last question: a public key for root's SSH logins. Other users, and keys for them, are
+// added afterwards ('user add', 'key add').
 static void ask_setup_key(shell_t *sh) {
-    shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust (one line from\n"
+    shell_printf(sh, "\nTrusted keys: %u. Paste a public key to trust for root (one line from\n"
                      "~/.ssh/id_ed25519.pub on your computer), or press Enter to skip.\n",
                  settings()->key_count);
     shell_ask(sh, "Public key: ", false, on_setup_key, NULL);
@@ -3064,6 +3072,7 @@ static const shell_cmd_t commands[] = {
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
+    {"user", user_command, NULL, user_words, 0},
     {"wifi", wifi_command, NULL, wifi_words, 0},
     {"hostname", run_hostname, NULL, NULL, 0},
 #if SOS_HAVE_FILES

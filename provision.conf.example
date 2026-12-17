@@ -17,10 +17,14 @@ wifi_password = my-password
 # Hostname sent with DHCP requests (default: sos).
 hostname = sos
 
-# SSH login: the public keys to trust, one authorized_keys line each (ssh-ed25519 or
-# ecdsa-sha2-nistp256), up to 8. Any user name logs in with a trusted key. (An ssh_user line,
-# from older files, is still accepted; only firmware from before this change uses it.)
-ssh_key = ssh-ed25519 AAAA... user@host
+# SSH login: the public keys to trust, up to 8. Each line is the users the key is for, separated
+# by commas, then its authorized_keys line (ssh-ed25519 or ecdsa-sha2-nistp256). `root` always
+# exists; any other name makes that user (up to 16 characters: a lowercase letter, then lowercase
+# letters, digits, _ or -; up to 7 users besides root), in the order the file names them. The same key
+# on two lines is one key for both lines' users. A line with no users is refused. For now any
+# user name logs in with a trusted key. (An ssh_user line, from older files, is still accepted
+# and ignored.)
+ssh_key = root,alice ssh-ed25519 AAAA... user@host
 
 # The console password: asked for before the serial console takes any command. It travels in
 # the provisioning image in the clear (the board turns it into a verifier and erases the image's

@@ -297,7 +297,7 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     You should see: no `detached:` lines in the greeting while `d1` of the first key exists
     (start one again as in step 9), and `attach` lists nothing.
 17. **[console]** `key del <n>` for the first key's number (`key list`), only if you can still
-    log in with the other key; add the first key back with `key add` afterwards.
+    log in with the other key; add the first key back with `key add root <line>` afterwards.
     You should see: `ssh` no longer lists its `d1`, and the log says why it was freed.
 18. **[host]** Start `ping 1.1.1.1 120` in one session and close it without logging out. Do the
     same in a second login, so `d1` and `d2` both run. Log in a third time, run
@@ -1096,7 +1096,8 @@ USB ([docs/configuration.md](configuration.md#provisioning)). Loading one replac
 whole configuration, so here you only build and check the image.
 
 1. **[host]** In the repository, on current main: `cp provision.conf.example ~/sos-review/p.conf`,
-   and fill in `wifi_ssid`, `hostname`, `ssh_key` (your public key) and a `console_password`.
+   and fill in `wifi_ssid`, `hostname`, `ssh_key` (`root` and your public key's line, as
+   `ssh_key = root ssh-ed25519 AAAA...`) and a `console_password`.
    Add `tz = Europe/Madrid`.
 2. **[host]** `tools/provision.sh -n ~/sos-review/p.conf`
    You should see: the record built and checked, and nothing written to a board. A
