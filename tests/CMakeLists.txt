@@ -1857,6 +1857,14 @@ add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_reader COMMAND test_mail_reader)
+# And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
+add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
+target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=1024 SOS_FS_EXT4=1)
+set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)
+add_test(NAME mail_reader_psram COMMAND test_mail_reader_psram)
 # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
 # server (docs/design/email-send.md §4, §5.2, §7).
 add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
