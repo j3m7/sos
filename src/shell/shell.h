@@ -517,7 +517,8 @@ typedef void (*shell_capture_fn)(shell_t *sh, void *arg);
 // shell_job_failed(), or call shell_run_job() once) and everything it and its job print goes
 // to the capture. Refused as the line is: if `fn` takes the screen (shell_run_raw()) or asks a
 // question it is ended at once, and the result says why. Also refused: a capture is already
-// running ("the shell's line is busy"), or no memory for the block. The caller's own job is not
+// running ("the shell's line is busy"), `fn` is NULL ("nothing to run"), or no memory for the
+// block. The caller's own job is not
 // touched, whatever `fn` starts. NULL when it runs (or has finished: the first
 // shell_capture_feed() says so), else why not; nothing is left running then.
 const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t cap);
@@ -527,7 +528,10 @@ const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size
 // job it starts and in every job handed over to. False in every other state: no capture, a
 // `watch` line (shell_capture_start()), a real line. The mail commands need it where
 // shell_output_piped() is true for a capture too: that means "a line with stages" to them (no
-// editor, text to the output), and the reader's own captured run is not that.
+// editor, text to the output), and the reader's own captured run is not that. It is also true
+// between the feeds, when nothing is being captured (the view's own key handler runs then, and
+// what it prints goes to the terminal): read it from inside the captured work, never alone as
+// "my output is captured now".
 bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
@@ -571,14 +575,14 @@ typedef enum {
 //
 // A job may start a second job (`mail reply`: render, then a quote step, then the editor; `mail
 // send`: build, a question, the send): whenever sh->job.fn is set after a step, whatever the step
-// returned, that job is the captured one and is stepped from the next pass (a step that replaced itself
-// returns true, as mime_view.h's rule has it: it is not called again). The caller sees MORE all the while, and its own job (sh->job: step,
-// key, failed, wait) is put aside around every step and never replaced. A job's failure
-// (shell_job_failed()) is *failed of the capture, never the host's. A raw-mode job or a question
-// started at any step of any job is refused as at the start: the capture ends, GONE, *why says "it
-// takes the whole screen" or "it asks a question" (a question is told it was cancelled, as at the
-// start). A job handed over to once the block is full never runs: it is ended, and the capture is
-// DONE.
+// returned, that job is the captured one and is stepped from the next pass (a step that replaced
+// itself returns true, as mime_view.h's rule has it: it is not called again). The caller sees
+// MORE all the while, and its own job (sh->job: step, key, failed, wait) is put aside around
+// every step and never replaced. A job's failure (shell_job_failed()) is *failed of the capture,
+// never the host's. A raw-mode job or a question started at any step of any job is refused as at
+// the start: the capture ends, GONE, *why says "it takes the whole screen" or "it asks a
+// question" (a question is told it was cancelled, as at the start). A job handed over to once the
+// block is full never runs: it is ended, and the capture is DONE.
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
                                    bool *failed, const char **why);
 

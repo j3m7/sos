@@ -1132,7 +1132,9 @@ static void host_back(shell_t *sh, host_job_t h) {
 
 // End a job of the capture that will not be stepped again (or never was): its own cancel path
 // runs once, its output going to the capture (to be dropped). A job that cancel path starts is
-// ended the same, a few times at most, never kept. The host's job must be aside (host_aside()).
+// ended the same, never kept, up to four in a row: a cancel path that goes on starting jobs (a
+// bug, none does) leaves the fifth unended rather than loop for ever. The host's job must be
+// aside (host_aside()).
 static void capture_end(shell_t *sh, shell_job_fn fn, void *arg) {
     for (int i = 0; fn && i < 4; i++) {
         fn(sh, arg, true);
@@ -1274,6 +1276,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
 }
 
 const char *shell_capture_call(shell_t *sh, shell_capture_fn fn, void *arg, size_t cap) {
+    if (!fn)
+        return "nothing to run";
     pipeline_t *p = &sh->job.pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
         return "the shell's line is busy";
@@ -1301,7 +1305,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     shell_job_fn step = p->prod;
     void *arg = p->prod_arg;
     p->capturing = true;
-    host_job_t host = host_aside(sh);       // a job the step starts is the capture's, not the host's
+    host_job_t host = host_aside(sh);       // a job the step starts is the capture's, not host's
     bool more = step && step(sh, arg, cancel);
     shell_job_fn next = sh->job.fn;         // what the step started, if anything
     void *next_arg = sh->job.arg;
@@ -1314,8 +1318,8 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         next = NULL;
         raw = false;
     }
-    if (next)                               // a step that replaced itself says "go on" (mime_view.h):
-        more = false;                       // the job it started is the capture's, whatever it returned
+    if (next)                               // a step that replaced itself says "go on"
+        more = false;                       // (mime_view.h): its job is the capture's now
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
         capture_end(sh, step, arg);
         more = false;
@@ -1345,7 +1349,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         *why = raw ? "it takes the whole screen" : "it asks a question";
         return SHELL_CAPTURE_GONE;
     }
-    if (next) {                             // handed over: the next job is stepped from the next pass
+    if (next) {                             // handed over: stepped from the next pass
         p->prod = next;
         p->prod_arg = next_arg;
         more = true;
