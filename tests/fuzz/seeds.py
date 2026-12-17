@@ -124,6 +124,27 @@ def config():
     p[0:4] = b"wifi"                                # the first field: the SSID
     write("config", "two-slots", bytes([full]) + struct.pack(">I", 2) + bytes(p[:3000]) +
           bytes([0]) + struct.pack(">I", 1) + bytes(payload[:1200]))
+    # A schema 13 plain record (format 3) with users and keys listed for them
+    # (docs/design/users.md §4.3): two users, one key for root and alice, one for bob only, one
+    # entry no user has (dropped by itself).
+    def field(tag, value):
+        return struct.pack("<HH", tag, len(value)) + value
+
+    def user(uid, name):
+        return field(34, struct.pack("<H", uid) + name)
+
+    def key(blob, comment, uids):
+        return field(36, bytes([len(blob)]) + blob + bytes([len(comment)]) + comment +
+                     b"".join(struct.pack("<H", u) for u in uids))
+
+    ed = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(1, 33))
+    rec = (field(3, b"fixture") + user(1000, b"alice") + user(1001, b"bob") +
+           field(35, struct.pack("<H", 1002)) + key(ed, b"laptop", [0, 1000]) +
+           key(ed[:-1] + b"\x7f", b"desk", [1001]) + key(ed[:-1] + b"\x7e", b"ghost", [4242]))
+    # sel 0x20 (format 3, plain), shape 0x24 (schema 13, payload length from the input), then
+    # the length, seq, the 8 writer bytes and the time saved, and the payload.
+    write("config", "users-and-keys", bytes([0x20, 0x24]) + struct.pack(">I", len(rec)) +
+          struct.pack(">I", 3) + b"seed".ljust(8, b"\0") + bytes(4) + rec)
 
 
 # --- ping: [id 2] then the IPv4 packet ----------------------------------------------------------
@@ -629,10 +650,16 @@ EC_KEY = ssh_blob(b"ecdsa-sha2-nistp256", struct.pack(">I", 8) + b"nistp256" +
                   struct.pack(">I", 65) + b"\x04" + bytes(range(64)))
 
 
-def a_keys(*keys):
-    out = bytes([len(keys)])
-    for blob, comment in keys:
+def a_keys(users, *keys):
+    """The users (names), then the keys: blob, comment and the users it is listed for (0: root,
+    n: the nth of `users`)."""
+    out = bytes([len(users)])
+    for name in users:
+        out += bytes([len(name) - 1]) + name
+    out += bytes([len(keys)])
+    for blob, comment, picks in keys:
         out += bytes([len(blob) - 1]) + blob + bytes([len(comment)]) + comment
+        out += bytes([len(picks) - 1]) + bytes(picks)
     return out
 
 
@@ -649,22 +676,30 @@ def a_key(blob):
 
 
 def sshd_auth():
-    keys = a_keys((ED_KEY, b"laptop"), (EC_KEY, b"phone"))
+    keys = a_keys([b"alice", b"bob"], (ED_KEY, b"laptop", [0, 1]), (EC_KEY, b"phone", [2]))
     write("sshd_auth", "logins", keys +
-          a_step(0, b"user", a_trusted(0)) +                    # accepted
-          a_step(0, b"user", a_trusted(1, 0x41)) +              # one byte off
-          a_step(0, b"user", a_trusted(0, 0x83)) +              # cut short
-          a_step(0x40, b"user", a_trusted(0)) +                 # no key
-          a_step(0x88, b"user", a_trusted(0)) +                 # a password request
-          a_step(1, b"user", a_trusted(0)) +                    # login in slot 1
+          a_step(0, b"root", a_trusted(0)) +                    # accepted: root's key
+          a_step(0, b"alice", a_trusted(0)) +                   # accepted: listed for alice too
+          a_step(0, b"bob", a_trusted(0)) +                     # a key that isn't bob's
+          a_step(0, b"bob", a_trusted(1)) +                     # accepted
+          a_step(0, b"ali", a_trusted(0)) +                     # a prefix of a name
+          a_step(0, b"alicex", a_trusted(0)) +                  # an extension of one
+          a_step(0, b"root\0x", a_trusted(0)) +                 # a NUL inside the name
+          a_step(0, b"", a_trusted(0)) +                        # no name
+          a_step(0, b"root", a_trusted(1, 0x41)) +              # one byte off
+          a_step(0, b"root", a_trusted(0, 0x83)) +              # cut short
+          a_step(0x40, b"root", a_trusted(0)) +                 # no key
+          a_step(0x88, b"root", a_trusted(0)) +                 # a password request
+          a_step(1, b"root", a_trusted(0)) +                    # login in slot 1
           a_step(4, b"\x1b[2Jevil\x07\x7f\xff", a_trusted(1)) +   # slot 2, a hostile name
-          a_step(0x41, b"sftp", a_trusted(0)) +                 # an SFTP session
+          a_step(0x41, b"alice", a_trusted(0)) +                # an SFTP session
+          a_step(0x21, b"bob", a_trusted(0)) +                  # a record no check made
           a_step(2, b"", a_trusted(1)) + a_step(2, b"", a_key(b"")))
-    write("sshd_auth", "no-keys", a_keys() + a_step(0, b"root", a_key(ED_KEY)) +
+    write("sshd_auth", "no-keys", a_keys([]) + a_step(0, b"root", a_key(ED_KEY)) +
           a_step(1, b"root", a_key(ED_KEY)) + a_step(2, b"", a_key(ED_KEY)))
-    write("sshd_auth", "long", a_keys((bytes(128), b"c" * 40)) +
-          a_step(0, b"n" * 63, a_key(bytes(128))) + a_step(13, b"n" * 63, a_key(bytes(128))) +
-          a_step(1, b"m" * 40, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
+    write("sshd_auth", "long", a_keys([b"u" * 16], (bytes(128), b"c" * 40, [1, 0, 1])) +
+          a_step(0, b"u" * 16, a_key(bytes(128))) + a_step(13, b"n" * 63, a_key(bytes(128))) +
+          a_step(1, b"u" * 16, a_key(bytes(143))) + a_step(0x81, b"x", a_trusted(0)))
 
 
 # --- path: [cwd length][cwd] then the argument (fuzz_path.c LLVMFuzzerTestOneInput) ------------

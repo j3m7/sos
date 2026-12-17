@@ -79,6 +79,14 @@
    - The public key a login was signed with is kept in ssh_session_t (auth_key), recorded by a
      user-auth result callback (after wolfSSH has verified the signature), so the application
      can tell which of its trusted keys a session uses.
+   - That callback asks the application once more (auth_verified_cb), with the request's login
+     name and key, and can refuse the login: wolfSSH gives it the name with a length and no
+     terminator, and the key's check on the offer (auth_cb) comes before the signature's. The
+     user the application names is kept beside the key (auth_user). A key too long for
+     auth_key makes the login fail, where it was once logged in with no key recorded. Without
+     auth_verified_cb every login fails, as without auth_cb.
+   - The login name in the auth log lines is cut and made printable, as wolfSSH's name has no
+     terminator and is the client's text; a key not listed for the name is logged as that.
    - An SFTP request wolfSSH fails without a reply ends the session instead of being retried
      forever (a stale WS_CHAN_RXD is cleared before each wolfSSH_SFTP_read()).
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
@@ -562,6 +570,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->cstate = CS_NONE;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
+	ss->auth_user = 0;
 	ss->work_pending = false;
 	ss->peer_closed = false;
 	ss->setup_pending = false;
@@ -833,6 +842,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->auth_tries = 0;
 	ss->login[0] = 0;
 	ss->auth_key_len = 0;
+	ss->auth_user = 0;
 	ss->session_id = 0;
 	ss->handshake_us = 0;
 	ss->accept_start_us = time_us_64();
@@ -963,43 +973,76 @@ static int user_auth_types_cb(WOLFSSH *ssh, void *ctx)
 }
 
 
+/* A login name for the log. wolfSSH hands it over with a length and no terminator, and it is the
+   client's text: it is cut to fit and anything but printable ASCII becomes '?'. */
+#define AUTH_NAME_MAX 40
+static void auth_name(char *out, size_t size, const byte *name, word32 len)
+{
+	size_t n = 0;
+
+	for (; name && n < len && n + 1 < size; n++)
+		out[n] = (name[n] >= 0x20 && name[n] < 0x7f) ? (char)name[n] : '?';
+	out[n] = 0;
+}
+
+
 /* Called by wolfSSH after it has checked the signature of a public key request (user_auth_cb
    runs before that, so it can't tell a good signature from a junk one), with the outcome: the
-   one place a login can be logged as accepted (#522, audit F095). Records the key the login is
-   made with, so the application can tell which of its keys a session uses. */
+   one place a login can be logged as accepted (#522, audit F095). Asks the application once
+   more, with the verified request's name and key (auth_verified_cb): its answer can refuse the
+   login (a non-zero return makes wolfSSH fail the request), and names the user, which is
+   recorded with the key the login is made with, so the application can tell which of its keys
+   and users a session is. A key that doesn't fit the record fails the login: it could not be
+   found again, to see that it is still listed. */
 static int user_auth_result_cb(byte result, WS_UserAuthData *auth_data, void *ctx)
 {
 	ssh_session_t *ss = ctx;
 	ssh_server_t *st = ss ? ss->server : NULL;	/* LOG_MSG's */
+	int ret = WS_SUCCESS;
 
 	if (!ss || !auth_data)
 		return WS_SUCCESS;
 	ss->auth_key_len = 0;
+	ss->auth_user = 0;
 	if (auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
 		char hash[64] = "?";
 		char ip[IPADDR_STRLEN_MAX];
+		char name[AUTH_NAME_MAX];
+		const char *refused = NULL;
+		word32 klen = auth_data->sf.publicKey.publicKeySz;
+		uint16_t user = 0;
 
-		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey,
-					auth_data->sf.publicKey.publicKeySz, hash, sizeof(hash));
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
+		ssh_server_get_pubkey_hash(auth_data->sf.publicKey.publicKey, klen, hash, sizeof(hash));
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
 		if (result == WOLFSSH_USERAUTH_SUCCESS) {
+			if (klen > sizeof(ss->auth_key))
+				refused = "the key is too long to record";
+			else if (!st || !st->auth_verified_cb ||
+				 !st->auth_verified_cb(st->auth_cb_ctx, auth_data->username,
+						auth_data->usernameSz,
+						auth_data->sf.publicKey.publicKey, klen, &user))
+				refused = "no such user, or the key is not listed for that user";
+		}
+		if (refused) {
+			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey refused for %s"
+				" (SHA256:%s) from %s (session %u): %s",
+				name, hash, ip, ss->index + 1, refused);
+			ret = WS_USER_AUTH_E;
+		} else if (result == WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH accepted publickey for %s"
 				" (SHA256:%s) from %s (session %u)",
-				auth_data->username, hash, ip, ss->index + 1);
+				name, hash, ip, ss->index + 1);
+			memcpy(ss->auth_key, auth_data->sf.publicKey.publicKey, klen);
+			ss->auth_key_len = (uint16_t)klen;
+			ss->auth_user = user;
 		} else {
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH publickey signature failed for %s"
 				" (SHA256:%s) from %s (session %u)",
-				auth_data->username, hash, ip, ss->index + 1);
+				name, hash, ip, ss->index + 1);
 		}
 	}
-	if (result == WOLFSSH_USERAUTH_SUCCESS && auth_data->type == WOLFSSH_USERAUTH_PUBLICKEY) {
-		word32 klen = auth_data->sf.publicKey.publicKeySz;
-		if (klen <= sizeof(ss->auth_key)) {
-			memcpy(ss->auth_key, auth_data->sf.publicKey.publicKey, klen);
-			ss->auth_key_len = (uint16_t)klen;
-		}
-	}
-	return WS_SUCCESS;
+	return ret;
 }
 
 
@@ -1031,18 +1074,26 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 		ipaddr_ntoa_r(&ss->remote_ip, ip, sizeof(ip));
 		/* A trusted key isn't logged here: its signature isn't checked yet, and anyone can
 		   offer a public key; user_auth_result_cb() logs the outcome (F095). */
+		char name[AUTH_NAME_MAX];
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
+		/* Which it was goes to the log only: the client gets the same answer for both. */
 		if (ret == WOLFSSH_USERAUTH_INVALID_USER) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for invalid user"
-				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
+				" %s (SHA256:%s) from %s", name, hash, ip);
+		} else if (ret == WOLFSSH_USERAUTH_INVALID_PUBLICKEY) {
+			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
+				" %s, key not listed for that user (SHA256:%s) from %s", name, hash, ip);
 		} else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
 			LOG_MSG(LOG_AUTH | LOG_INFO, "SSH failed publickey authentication for user"
-				" %s (SHA256:%s) from %s", auth_data->username, hash, ip);
+				" %s (SHA256:%s) from %s", name, hash, ip);
 		}
 	}
 	else if (auth_type == WOLFSSH_USERAUTH_NONE && !st->auth_enabled) {
+		char name[AUTH_NAME_MAX];
+		auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 		ret = WOLFSSH_USERAUTH_SUCCESS;
 		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH unauthenticated connection accepted for user %s",
-			auth_data->username);
+			name);
 	}
 	else {
 		ret = WOLFSSH_USERAUTH_INVALID_AUTHTYPE;
@@ -1053,8 +1104,10 @@ static int user_auth_cb(byte auth_type, WS_UserAuthData* auth_data, void *ctx)
 	if (ret != WOLFSSH_USERAUTH_SUCCESS && ret != WOLFSSH_USERAUTH_INVALID_AUTHTYPE) {
 		ss->auth_tries++;
 		if (st->max_auth_tries > 0 && ss->auth_tries >= st->max_auth_tries) {
+			char name[AUTH_NAME_MAX];
+			auth_name(name, sizeof(name), auth_data->username, auth_data->usernameSz);
 			LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH too many failed authentication attempts for %s",
-				auth_data->username);
+				name);
 			ret = WOLFSSH_USERAUTH_REJECTED;
 		}
 	}

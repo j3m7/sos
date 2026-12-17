@@ -30,6 +30,7 @@
 #include "files/sdcard.h"
 #endif
 #include "ssh/detach.h"
+#include "ssh/ssh_login.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
 #endif
@@ -64,9 +65,9 @@ static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
 
 // --- helpers ---------------------------------------------------------------
 
-// The user name a client gave, for display: any name logs in (the keys decide), so it's the
-// client's text and may hold escape sequences. Only printable ASCII is kept; other bytes
-// become '?'. out has room for strlen(in) + 1.
+// The user name a client gave, for display: it's the client's text and may hold escape
+// sequences (it is a user's name only once a login has been accepted). Only printable ASCII is
+// kept; other bytes become '?'. out has room for strlen(in) + 1.
 static void printable_name(char *out, const char *in) {
     for (; *in; in++)
         *out++ = (*in >= 0x20 && *in < 0x7f) ? *in : '?';
@@ -132,21 +133,34 @@ static __attribute__((format(printf, 2, 3))) void log_cb(int priority, const cha
     va_end(ap);
 }
 
-// Public key only: the key must be in the configured trusted list (checked at each login, so
-// changes apply immediately). Any user name is accepted: there's one user, and the keys are what
-// decide who gets in; the name a client gives is only shown (`ssh`, `who`, the log). wolfSSH
-// verifies the client's signature itself once this returns success.
+// Public key only. The login name selects the user and the key must be listed for that user
+// (ssh_login_check(), checked at each login, so changes apply immediately; docs/design/users.md
+// §5.1). An unknown name and an unlisted key get the same answer to the client; the auth log
+// says which it was (pico-sshd logs INVALID_USER and INVALID_PUBLICKEY differently). This only
+// tells the client which key to sign with: wolfSSH verifies the signature itself once it returns
+// success, and verified_cb() decides.
 static int auth_cb(void *ctx, const byte *login, word32 login_len,
                    const byte *auth, word32 auth_len, int auth_type) {
     (void)ctx;
-    (void)login;
-    (void)login_len;
-    const sos_config_t *cfg = settings();
     if (auth_type != WOLFSSH_USERAUTH_PUBLICKEY || !auth)
         return WOLFSSH_USERAUTH_FAILURE;
-    if (!config_key_find(cfg, auth, auth_len))
+    switch (ssh_login_check(settings(), login, login_len, auth, auth_len, NULL)) {
+    case SSH_LOGIN_OK:
+        return WOLFSSH_USERAUTH_SUCCESS;
+    case SSH_LOGIN_NO_USER:
+        return WOLFSSH_USERAUTH_INVALID_USER;
+    default:
         return WOLFSSH_USERAUTH_INVALID_PUBLICKEY;
-    return WOLFSSH_USERAUTH_SUCCESS;
+    }
+}
+
+// The decision, made again where the signature has been verified (pico-sshd's
+// user_auth_result_cb()): the same check on the verified request's name and key, and the user it
+// finds is recorded beside the key. Refusing here stops a login the offer let through.
+static bool verified_cb(void *ctx, const byte *login, word32 login_len, const byte *key,
+                        word32 key_len, uint16_t *user) {
+    (void)ctx;
+    return ssh_login_check(settings(), login, login_len, key, key_len, user) == SSH_LOGIN_OK;
 }
 
 // --- public API --------------------------------------------------------------
@@ -181,6 +195,7 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     }
     server->auth_enabled = true;
     server->auth_cb = auth_cb;
+    server->auth_verified_cb = verified_cb;
     server->auth_cb_ctx = NULL;
     server->log_cb = log_cb;
     server->banner = banner;
@@ -423,9 +438,25 @@ static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *
     return shown;
 }
 
+// The login a session was made with, checked once more where the session starts (shell or SFTP;
+// docs/design/users.md §5.2): a key and a user were recorded, and the key is still listed for
+// that user. If not, the session is ended before it gets a shell or serves a file.
+static bool session_login_ok(unsigned i, ssh_session_t *ss) {
+    if (ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len))
+        return true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+            "sshd: session %u has no login that is still valid (no key recorded, or it is no "
+            "longer listed for its user): ended", i + 1);
+    ssh_session_disconnect(ss);
+    ss->busy = false;
+    return false;
+}
+
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
+    if (!session_login_ok(i, ss))
+        return;
     // a shell: secret (psram.md §3.3)
     ssh_shell_t *s = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*s));
     if (!s) {
@@ -568,6 +599,8 @@ void sshd_poll(void) {
             if (session_ids[i] != ss->session_id) {
                 session_end(i);             // the slot's earlier login, if it had a shell
                 session_ids[i] = ss->session_id;
+                if (!session_login_ok(i, ss))
+                    continue;
 #if SOS_HAVE_FILES
                 sdcard_mount(NULL);         // SFTP works on the SD card
 #endif

@@ -410,6 +410,7 @@ set(SOS_SOURCES
     src/time/nts_ntp.c
     src/ssh/sshd.c
     src/ssh/detach.c
+    src/ssh/ssh_login.c
     src/ssh/ssh_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c

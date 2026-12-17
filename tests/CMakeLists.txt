@@ -920,6 +920,16 @@ target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
 
+# The SSH login decision (src/ssh/ssh_login.c) over the real configuration code: name against key,
+# and what keeps a session alive when keys and users change (docs/design/users.md §5).
+add_executable(test_ssh_login test_ssh_login.c ${SOS_ROOT}/src/ssh/ssh_login.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+target_include_directories(test_ssh_login PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_test(NAME ssh_login COMMAND test_ssh_login)
+
 # src/shell/termtext.c: outside text made safe for the terminal (C0/C1 controls, UTF-8).
 add_executable(test_termtext test_termtext.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_termtext PRIVATE ${SOS_ROOT}/src)
@@ -2298,13 +2308,14 @@ if (TARGET wolfcrypt_host)
     # header (tests/stubs/sshd), with the real pico-sshd.h.
     sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
     sos_fuzz_use(hostrec LINK wolfcrypt_host)
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
     # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
     add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     target_include_directories(test_sshd_keydel BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
