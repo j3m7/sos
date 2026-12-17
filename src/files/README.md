@@ -355,7 +355,7 @@ its own working directory (`shell_t.cwd`).
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
 
-## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on real FatFs)
+## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f`

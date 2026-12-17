@@ -2420,4 +2420,11 @@ there included. What refuses `rmdir /` over ext4: SFTP's
 whose stat has no name, as the root's has none; the layer's `fs_remove()` of the root reaches the
 backend's remove, which refuses any path that names a directory by itself (`FS_INVAL`), the root
 among them. `test_sftp_fs`'s `the_root_is_no_entry_to_change` holds both, on the in-memory card
-and the twin: no changing call reaches the card for the SFTP ones.)
+and the twin: no changing call reaches the card for the SFTP ones. Settled in the fifth: `du`'s figure is what an
+ext4 card lost but for the blocks of an extent tree, which no size shows: `du` counts a file's or
+a directory's size rounded up to a block, and lwext4 makes a directory two blocks (an index root
+and a leaf) and keeps the blocks it grew to when its entries go; a directory grown block by block
+between its files' blocks needs a block of extents past its inode's four, which `du` doesn't
+count. `test_du`'s twin holds it exactly, against ext4's free blocks and each entry's
+`i_blocks` (`fs_mem_ext4_blocks()`). `tail /` over ext4 says "invalid name", as over FatFs:
+`tail.c` gives that answer itself for a directory named by itself, the root, so it stays.)
