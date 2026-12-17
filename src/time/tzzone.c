@@ -646,7 +646,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     place_result_t r = place_step(sh, &c->place);
     if (r == PLACE_MORE)
         return true;
-    // The file given is the person's (console only: files_cred() is FS_ROOT).
+    // The file given is the person's (root's: files_cred() is FS_ROOT).
     if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 &&
         fs_remove(files_cred(sh), c->src) == FS_OK)
         shell_eprintf(sh, "removed %s\n", c->src);
@@ -959,7 +959,7 @@ void tzzone_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("list", NULL, arg);
     fn("install", NULL, arg);
 #endif
-    if (!shell_is_root(sh))                 // setting a zone is console only
+    if (!shell_is_root(sh))                 // setting a zone is root's
         return;
     fn("utc", NULL, arg);
 #if SOS_HAVE_FILES

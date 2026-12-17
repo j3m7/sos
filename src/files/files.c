@@ -310,7 +310,7 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
 
 // Each directory on the way is made, or found there already. The layer refuses a protected one
 // to `who` before it looks (FS_ACCES), so a refusal is taken as "there already" when the
-// directory is: making /var/inbox as FS_USER passes /var, which only the console may change,
+// directory is: making /var/inbox as FS_USER passes /var, which only root may change,
 // as FatFs's FR_EXIST passed it before the layer checked.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     char dir[PATH_LEN];

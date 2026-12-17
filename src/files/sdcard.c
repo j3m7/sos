@@ -2518,7 +2518,7 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     return j;
 }
 
-// `sd scan` (card-jobs.md §6): console only, as every card job (§13, 7); the rest is the frame's
+// `sd scan` (card-jobs.md §6): root's, as every card job (§13, 7); the rest is the frame's
 // (files/card_job.c) and the scan's (files/sd_scan.c).
 static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
     if (!shell_is_root(sh)) {
@@ -2531,7 +2531,7 @@ static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra)
     sd_scan_command(sh, arg, arg2, extra);
 }
 
-// `sd probe [full]` (card-jobs.md §7): console only, as `sd scan`; the rest is the frame's and
+// `sd probe [full]` (card-jobs.md §7): root's, as `sd scan`; the rest is the frame's and
 // the probe's (files/sd_probe.c).
 static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
     if (!shell_is_root(sh)) {
@@ -3276,7 +3276,7 @@ static void cmd_detect(shell_t *sh, const char *arg) {
     }
     if (arg) {
         // `sd detect <gpio>|off`: a per-board setting (the firmware can't tell an open SJ1),
-        // console only, as every setting that changes what the board does.
+        // root's, as every setting that changes what the board does.
         bool off = !strcmp(arg, "off");
         unsigned long g = 0;
         bool bad = false;

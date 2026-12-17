@@ -24,7 +24,7 @@
 // written leaves those before it new and the rest old, and a power cut leaves each page old or
 // new. A complete install keeps the archive as /sys/man.tgz and counts the pages in /sys/man the
 // archive didn't have (a command removed or renamed since, #747). It removes none (#979): `man
-// install --clean`, on the console, lists them and removes them once the answer is 'yes'. A
+// install --clean`, as root, lists them and removes them once the answer is 'yes'. A
 // partial install neither keeps the archive nor counts or removes anything.
 
 #include "man/man.h"
@@ -450,7 +450,7 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
             continue;
         char path[sizeof(MAN_DIR) + MAN_NAME_CAP];
         snprintf(path, sizeof(path), MAN_DIR "/%s", name);
-        // The console's answer removes them (--clean is console only): as its shell.
+        // Root's answer removes them (--clean is root's): as its shell.
         err = fs_remove(files_cred(sh), path);
         if (err != FS_OK) {
             shell_eprintf(sh, "man install: %s: old page not removed: %s\n", path,
@@ -976,7 +976,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     if (!install_begin(sh, j, clean))
         return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
-    // Read as the console names it (above: console only).
+    // Read as root names it (above: --from is root's).
     fs_err_t err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", j->src_path,

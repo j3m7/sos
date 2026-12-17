@@ -11,7 +11,7 @@
 // deleted first: "no such file") is reported, the rest still go, and the command fails.
 //
 // Refusals, checked for each path before anything of it is deleted: "/", the shell's working directory and anything
-// above it, and paths only the console may change (files_write_allowed(): /sys, /var itself,
+// above it, and paths only root may change (files_write_allowed(): /sys, /var itself,
 // /var/conf). Protection is by path prefix, so a tree whose top may be changed holds nothing
 // protected; each entry is checked again anyway on its way out.
 //

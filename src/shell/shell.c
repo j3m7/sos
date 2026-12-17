@@ -620,7 +620,7 @@ static void format_temp_delta(char *out, size_t size, int tenths) {
     snprintf(out, size, "%s%s", tenths > 0 ? "+" : "", t);
 }
 
-// `temp cal [off | <degrees>]`: the chip temperature's calibration (a setting, so console only
+// `temp cal [off | <degrees>]`: the chip temperature's calibration (a setting, so root's
 // to change). <degrees> is what a reference thermometer beside the board reads now; the
 // difference from the sensor's own reading is stored and added to every reading after.
 static void cmd_temp_cal(shell_t *sh, const char *value) {
@@ -1219,7 +1219,7 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
 }
 
 // `log rotate [every <days>d | at <HH:MM>]`: rotate the log files now, or set when they rotate
-// (saved in the configuration). Console only: a rotation deletes the oldest files.
+// (saved in the configuration). Root's: a rotation deletes the oldest files.
 static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
     if (!shell_require_root(sh))
         return;
@@ -1451,7 +1451,7 @@ static void glitch_status(shell_t *sh) {
     }
 }
 
-// `glitch`: the detector's setting, state and resets. Console only: `glitch on <0-3>` arms it now
+// `glitch`: the detector's setting, state and resets. Root's: `glitch on <0-3>` arms it now
 // and at every boot; `glitch off` disarms it; `glitch default` goes back to the default (armed at
 // the highest sensitivity); `glitch trig` makes a detector fire, to see a detector reset reported.
 static void cmd_glitch(shell_t *sh, char *args) {
@@ -2789,7 +2789,7 @@ static void cmd_health(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    // They take the CPU for a while (and later phases' full checks, the card): console only.
+    // They take the CPU for a while (and later phases' full checks, the card): root's.
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "health run");
         return;

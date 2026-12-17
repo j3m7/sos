@@ -67,7 +67,7 @@ void timesync_network_possible(bool possible);
 // firmware's build time if there is none.
 int64_t timesync_floor(void);
 
-// `timectl set` (console only): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
+// `timectl set` (root's): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
 // then unverified (`set by hand`); the RTC's drift baseline ends; the floor doesn't move and
 // doesn't refuse it. Logged at notice.
 typedef enum {

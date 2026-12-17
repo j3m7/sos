@@ -973,7 +973,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
     if (!words_split(text, &w)) {
-        // A Lua task is the whole line, `lua <file>`, the file in a console-only path: not -e,
+        // A Lua task is the whole line, `lua <file>`, the file in a path only root writes: not -e,
         // and not lua after a pipe (it reads one: `... | lua <file>`), whatever runs before.
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
             char path[SHELL_PATH_MAX];
