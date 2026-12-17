@@ -2241,7 +2241,7 @@ What a case can be:
 
 | Test (ctest name, cases) | Covered | Moves | FAT's rule or FatFs's own | Work |
 |---|---|---|---|---|
-| `test_du_fatfs` (`du_fatfs`, 6) | Nothing: no other test runs `du.c` | 4 to the in-memory card and a twin. 2 judge the card itself and go on the ext4 RAM disk: "what du says is what the card lost" needs ext4's own free space, which the twin's ledger of file bytes doesn't give, and `du_counts_an_exfat_directorys_recorded_clusters` is rewritten for what an ext4 directory keeps of the blocks it grew to | The exFAT figure of that second case; the colon half of the odd-names case (a colon is a name over ext4) | Medium |
+| `test_du_fatfs` (`du_fatfs`, 6) | Nothing: no other test runs `du.c` | 4 to the in-memory card and a twin, the odd-names case among them whole: the layer refuses a colon and a control character over every backend (decision §12, 25). 2 judge the card itself and go on the ext4 RAM disk: "what du says is what the card lost" needs ext4's own free space, which the twin's ledger of file bytes doesn't give, and `du_counts_an_exfat_directorys_recorded_clusters` is rewritten for what an ext4 directory keeps of the blocks it grew to | The exFAT figure of that second case | Medium |
 | `test_glob_fatfs` (`glob_fatfs`, 11) | The file-where-a-directory-is-wanted check (`test_glob_fs`, twinned, 2 cases) | 7 and the hidden-name and non-ASCII checks of an eighth, into `test_glob_fs.c`. ext4 has `.` and `..` entries, which exFAT doesn't: the dot-name case is the one that matters | The fold checks; 3 cases of FatFs's own (a name too long for FatFs, two on the tables) | Small |
 | `test_logfile_fat` (`logfile_fat`, 15) | The layer's rule for the log's readers (`test_fs_layer_ext4`, 8 `log_*` cases) | 6, to a new test of `logfile_fat.c` over the layer, twinned (nothing else tests `logger_line()`); the pause and resume of 2 more, with a failed open in place of a full lock table | 7 on the wraps and `logreaders_*` | Medium |
 | `test_mail_folder_fatfs` (`mail_folder_fatfs`, 1) | Folders that differ by case are three folders over ext4 (`test_mail_cmd_ext4`) | | The one case: `mail_folder_same()` against FatFs's fold. Goes in step 5, with `fs_fat_fold.c` | Small |
@@ -2255,7 +2255,7 @@ What a case can be:
 | `test_tail_fatfs` (`tail_fatfs`, 7) | Nothing: no other test runs `tail.c` but the log readers' | All 7. "Locked, tried again" becomes the layer's `FS_BUSY` | | Small to medium |
 | `test_tar_fatfs` (`tar_fatfs`, 5) | Dates of files and directories, and the 254-byte name's round trip (`test_tar_ext4`) | No room for the temporary's name; the temporary already there; `-f` with a cut `.old`; a file synced just before its close keeps its date | The judges in FAT's dates, `get_fattime`'s wrap | Small |
 | `test_lua_dir`, FatFs run (`lua_dir_fatfs`, 7) | All 7 (`test_lua_dir_ext4`) | | One check of a FatFs object's state | Small |
-| `test_lua_held`, FatFs run (`lua_held_fatfs`, 25) | The 14 shared cases (`test_lua_held_ext4`) | 5, into the shared cases. 2 carry `lua_held`'s own logic and have no other run: a damaged directory raised after one reopen, a place that is no place ending the listing. 3 are a listing held while its directory grows (`entries_made_between_pages`, `a_directory_that_grows_between_pages_goes_on`, `a_directory_grown_by_another_writer_reads_on`): the layer's side has a run over ext4 (`listing_while_creating_gives_each_once` in `test_fs_ext4.c`, `a_loop_that_writes_into_its_directory` in `test_lua_dir`'s twin), `lua_held`'s side has none | 6 on clusters, slots, `ffx_dir_seek()` and the tables | Small to medium |
+| `test_lua_held`, FatFs run (`lua_held_fatfs`, 25) | The 14 shared cases (`test_lua_held_ext4`) | 2 into the shared cases, which carry `lua_held`'s own logic and have no other run: a damaged directory raised after one reopen, a place that is no place ending the listing. 3 are a listing held while its directory grows (`entries_made_between_pages`, `a_directory_that_grows_between_pages_goes_on`, `a_directory_grown_by_another_writer_reads_on`), and none runs elsewhere as written: they are rewritten as one shared case of what holds on every card, that each entry there from the start comes once and the directory keeps its identity. The layer's side of that has a run over ext4 already (`listing_while_creating_gives_each_once` in `test_fs_ext4.c`, `a_loop_that_writes_into_its_directory` in `test_lua_dir`'s twin); `lua_held`'s side has none | 6 on clusters, slots, `ffx_dir_seek()` and the tables; of the 3 rewritten, what they assert of FAT: a freed slot before the place, a raw `DIR`'s clusters, the reopen exFAT's contiguous directory forces | Small to medium |
 | `test_mail_sync`, FatFs run (`mail_sync_fatfs`, 58) | 57 (`test_mail_sync_ext4`) | `the_index_through_power_cuts`: the twin can't cut, so `fs_mem_ext4.c` gets a cut hook, or the case goes on the ext4 RAM disk. The FatFs run also judged "a swapped card isn't written" by comparing sectors, where the twin counts calls | | Medium |
 | `test_logreaders_cmds` (`logreaders_cmds`, 6) | The layer's rule only | All 6 are commands holding a log file across a rotation (`cat &`, a killed `cat`, SFTP, a Lua held file, `tail -f` twice): rehosted on the in-memory card, counting open files through its hook, and twinned | The harness: `logreaders_count()`, the 8 wraps | Medium |
 | `maildir_bench` (no ctest) | | | FatFs's own: it measures the tables' reads. Step 4 | None |
@@ -2271,7 +2271,7 @@ What a case can be:
 | `test_fs_fat` (`fs_fat`, 21) | Step 5. 16 cases are FatFs's backend's own. Five are the layer's behaviour, and their fates are settled here and carried out in this step's small moves: |
 | `test_fs_fat`: `append_without_create` | Moves into `test_fs_layer.c`: no shared case opens a missing file to append without `FS_O_CREATE` |
 | `test_fs_fat`: `directories_named_by_themselves` | Moves into `test_fs_layer.c`, in ext4's reading (`/d/..` is the root). Its `\` spelling goes in step 7 with the separator |
-| `test_fs_fat`: `no_card` | Moves into `test_fs_ext4.c`'s `volume_calls`, which unmounts and asks only `fs_volume()`: the six path and space calls with nothing mounted |
+| `test_fs_fat`: `no_card` | Moves into `test_fs_ext4.c`'s `volume_calls`, which unmounts and asks only `fs_volume()`: the six path and space calls with nothing mounted, and a read through a handle opened before |
 | `test_fs_fat`: `unmounted_under_a_handle` | Covered: `stale_after_card_change` in `test_fs_layer.c`, which `fs_layer_ext4` runs. FatFs's answer before the next mount (`FR_INVALID_OBJECT`) is its own |
 | `test_fs_fat`: `close_sync_fails` | Covered: `backend_errors` (a close that fails lets go of the file; run over ext4 through the hooks) and `readonly_close_of_written_handle` in `test_fs_ext4.c` (ext4's own failing close) |
 | `test_fs_diff` (`fs_diff`) | Compares the in-memory card with ext4 from this step (below) |
@@ -2300,7 +2300,7 @@ change in that pull request and not in step 5 or 7:
 | File (places) | The in-memory card's side today |
 |---|---|
 | `test_files.c` (5) | `FAT_OR_EXT4()`; "being written" for a file with no date; listings in the order made; `ls_shows_a_zero_date_over_ext4` runs on the twin only |
-| `test_tar.c` (7) | `FAT_OR_EXT4()` and `card_cased()` (a name differing by case is the same file); "being written"; the path's most; a failed read's words; a count of calls |
+| `test_tar.c` (7) | `FAT_OR_EXT4()` and `card_cased()` (a name differing by case is the same file); `stamps_dirs()` (a directory's date moves with its entries); "being written"; the path's most; a failed read's words; a count of calls that differs by FatFs's lock |
 | `test_sftp_fs.c` (4) | Times in 2-second steps; the date that can't be held (1970, where ext4's is 2038); what a set time leaves |
 | `test_sftp_readdir_wolfssh.c` (4) | Listings compared in order, not as a set; a directory's size 0; the words for no date |
 | `test_script_fs.c` (2) | An identity with no generation, and none at all while the file is empty |
@@ -2309,10 +2309,12 @@ change in that pull request and not in step 5 or 7:
 | `test_lua_held.c` (1) | Names matched without case |
 
 Where the in-memory card now gives ext4's answer, the FAT side and the `#ifdef` go. A branch
-stays only where the two cards differ for a reason that is no rule of ext4's: a count of calls,
-a directory's size, the longest path, and the listing's order if the in-memory card keeps the
-order of creation (settled in that pull request). `test_tar.c`'s `card_cased()` and
-`test_fs_layer.c` call `fs_name_fold()`, and are edited again in step 7 when it goes.
+stays only where the two cards differ for a reason that is no rule of ext4's: a directory's
+size, the longest path, and the listing's order if the in-memory card keeps the order of
+creation (settled in that pull request). `test_tar.c`'s count of calls differs only because the
+in-memory side asks for FatFs's lock, which the same pull request stops, so that branch goes
+too. `test_tar.c`'s `card_cased()` and `test_fs_layer.c` call `fs_name_fold()`, and are edited
+again in step 7 when it goes.
 
 ### 18.3 Helpers and fuzzers
 
@@ -2396,5 +2398,4 @@ and nothing else.
 To settle in the pull request that meets it: whether `du`'s figure equals the blocks an ext4
 card loses (extents and index blocks are the card's, not the file's); whether `tar xf -f` over
 ext4 still passes through an `.old` name; what refuses `rmdir /` over ext4 and what `tail /`
-says there; whether the in-memory card lists in an order of its own, as ext4 does; what
-`du` says of a name with a control character in it over ext4, and what refuses it.
+says there; whether the in-memory card lists in an order of its own, as ext4 does.
