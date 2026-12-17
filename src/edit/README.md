@@ -85,7 +85,9 @@ replace questions, and the pager's "Search: " all go through it.
   so paging forward never reads the whole file.
 - **Keys** (less-like): Space/b, j/k, d/u, g/G, Left/Right, `/` and `n`, q; Ctrl-F, Ctrl-Q, Ctrl-C
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
-  `END`; it shows the search prompt or a message instead.
+  `END`; it shows the search prompt or a message instead. A program that opens the pager on top
+  of its own view (`view.c`, below) can take any of these keys for itself before the pager
+  sees them.
 
 ## `list.c`: a list of rows (pure C, host tested, #966)
 
@@ -122,7 +124,10 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   codes with `list_bind()` (#1364): Tab, the left and right arrows (mutt's back and open),
   Delete, Backspace, control keys. The list's own keys stay the list's whatever is bound, and
   while a search runs every key is the search's (Ctrl-C stops it); Esc is no use (a lone Esc
-  swallows the next key).
+  swallows the next key). The one exception is `g` and `G`: a program that names them in
+  `list_init()` gets them (the mail reader's reply to all is `g`), and the list's go to the
+  first and last row are then on Home and End (and Ctrl-Home and Ctrl-End) only. A list that
+  doesn't name them keeps both.
 - **The program's questions** (#1364): `list_ask()` opens a text prompt ("Save to folder: ")
   and `list_choose()` a choice ("purge 3 messages? (y/n)") in the bottom row, each with an id
   the program picks. Every key goes to it until it is answered or cancelled (Ctrl-C, Ctrl-G,
@@ -301,9 +306,11 @@ too, `t` tags, `d` or Delete deletes the row and `;d` the tagged rows (after a y
 Tab goes to the next "unread" (bold) row, `e` asks a question in the bottom row ("Note: ") and
 says the answer back, `a` brings three new items in at the top, `s` runs a "sync" that adds two
 every 300 ms while the list is used (a search goes on over them; Enter waits while it runs, and
-Ctrl-C stops it). `w` opens the file editor on top, on `listdemo.txt` in the current directory
-(`edit_file_show()`), and the list's message says how it ended. Arrivals and deletes are told
-with `list_spliced()`.
+Ctrl-C stops it). `v` opens the pager on a made-up file in `/var/tmp` (`edit_view_file_show()`,
+below): `d` in it closes it and deletes the item, and the other keys are the pager's. `w` opens
+the file editor on top, on `listdemo.txt` in the current directory (`edit_file_show()`), and the
+list's message says how it ended. The demo claims `g` and `G` (a message says so; Home and End
+go to the ends). Arrivals and deletes are told with `list_spliced()`.
 
 ## `edit.c`: the `edit` command
 
@@ -334,7 +341,7 @@ save.
   that, and says it may be incomplete (it is if the power went while a new file's first save was
   being written); if both exist it says the leftover is incomplete and will be replaced.
 
-## `view.c`: the `more` command and `edit_view()`
+## `view.c`: the `more` command, `edit_view()` and the pager on top (fspager.h)
 
 - `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
   can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
@@ -351,6 +358,32 @@ save.
 - `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
   more to show than a screen (the manual pages, once there are some; nothing calls it yet).
   `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).
+- **On top of another view** (`edit_view_file_show()`, `fspager.h`), as `fsedit_show()` is to
+  `fsedit_run()`: a program that is already running a host (the mail reader's list, which
+  shows a message) opens the pager on a file of the card over its current view, from that
+  view's key or step. It is the same view `more` runs, reading the file as the host's shell
+  does, with a **client** (`fspager_client_t`, both callbacks optional) that `more`, `man` and
+  the pipe pager don't have:
+  - **`key`**, tried before the pager's own: it returns true if it took the key, and the pager
+    never sees it (nor a key it closed the view with). This is how a program uses keys the pager
+    has a use for (`d`, `u`, `g`, `F`: delete, undelete, reply to all, ...), and the Left arrow
+    as "back" where the pager scrolls columns; the pager's Ctrl-D, Ctrl-U, Home and `<` still
+    scroll as those did. It is not asked while the pager has the keyboard for itself (a search
+    being typed, a scan running: Ctrl-C and q are the pager's then), and it arrives as the view
+    has it (Shift+Left as Left). The pager closes with result 0 when the user quits it (q, Q,
+    Ctrl-Q, Ctrl-X, Ctrl-C; a client that wants one of these takes it). The view holds no job
+    and no logic of its own: the client typically only calls `fshost_close(h, key)`, and the
+    list under it, the one view a job can drive, acts on the key in its `result`.
+  - **`closed`**, once, after the view and its memory (the file, the hold on the card) are gone
+    and before the view under it gets its `result`; `cancelled` when the session went away
+    under it. It runs while the host still counts the view on its stack, so it must not call
+    `fshost_message()`, `fshost_open()` or `fshost_close()`: only free what `arg` holds (the
+    view under it says and opens things in its `result`). `arg` must stay valid until that
+    `result` has run.
+  A file that can't be shown (not there, a directory, no card, no memory) or a full stack says
+  so on the current view's bottom line and returns false; `arg` is still the caller's and
+  `closed` is not called. The card must be mounted: the pager doesn't mount it under a full
+  screen.
 - **A command still running** (`edit_view_growing()`, from `shell_page_growing()`): the source
   is the shell's capture, marked growing before `pager_init()` (so the window is allocated
   whole). Each pass, after the keys, `view_step()` calls `shell_pipe_feed()` (one step of the
