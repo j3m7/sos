@@ -365,7 +365,9 @@ Pico's USB connection so flashing works unattended.
 ### Unit tests
 
 Unit tests run on the development machine with the host compiler (no board, no Pico SDK),
-under AddressSanitizer and UndefinedBehaviorSanitizer:
+under AddressSanitizer and UndefinedBehaviorSanitizer. They need e2fsprogs (`e2fsck` and
+`mkfs.ext4`): every test over ext4 checks its images with them, and the configure stops
+without them.
 
 ```sh
 just test                 # or: just test -R config
@@ -396,8 +398,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   OpenSSL's development files, and is skipped with a warning without them), card faults
   (`sdfault`), and `sd check` and its repairs (`fsck`, `fsck_exfat`, `fsck_plan`, `fsck_faults`,
   `fsck_repair` on generated damage), and lwext4 under SOS's format parameters and shape check
-  (`ext4`, docs/design/ext4.md §9; needs e2fsprogs' `e2fsck` and `mkfs.ext4`, and is skipped
-  with a warning without them).
+  (`ext4`, docs/design/ext4.md §9).
 - **Configuration and security:** the configuration store (`config`, with a fake flash that can
   fail or lose power mid-write, golden records of every older format from
   `tools/make-config-fixtures.py`; `config_bump` for the downgrade guard), the provisioning tool
