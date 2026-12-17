@@ -202,23 +202,38 @@ THE READER
                        makes it, in the editor (also in an empty folder)
         Tab            the next unread message
         q              leave the reader (it stops a sync, a move or a
-                       reply's making)
+                       reply's making; during a send it ends the send and
+                       says, as the screen comes back, whether the message
+                       was sent, may have been sent or was not sent, and
+                       whether the draft is kept; Ctrl-C says the same
+                       and stays)
 
     Saving the draft (Ctrl-S) and leaving the editor (Ctrl-Q) asks what to
     do with it, in the bottom row, as 'mail send' does after building the
-    message: 'Send "<subject>" to <first address> +<more>? (y)es, (e)dit,
-    (l)ater'. y sends it (the progress and the result are on the bottom
-    line, Ctrl-C stops it), e opens the editor again, l, Ctrl-C or q keeps
-    the draft (mail drafts shows it, mail send sends it later). Leaving the
+    message: 'Send "<subject>" to <address> +<more>? (y)es, (e)dit,
+    (l)ater'. The address is the first To (else the first one) and +<more>
+    counts the others; the question is cut to the width of the terminal:
+    the three answers stay whole, then the address (cut before its
+    @domain, or its end kept behind '...' if even that is too long), and
+    the subject, which goes first, ends in '...'. y sends it (the progress
+    and the result are on the bottom line, Ctrl-C stops it), e opens the
+    editor again, l, Ctrl-C or q keeps the draft (mail drafts shows it,
+    mail send sends it later). Only y sends. The message goes out as it
+    was last saved: text typed after a save and then dropped is not in it,
+    and a save that failed (nothing saved yet) asks nothing. Leaving the
     editor without saving sends nothing and keeps the draft. The question
-    holds no lock and nothing half-sent: when it is given up, the built
-    message is removed, and so when the session ends or the card changes
-    while it is open. A refusal ('busy: a mail command is running in
-    another shell', 'not enough free memory to reply', 'not enough free
-    memory to send', the clock not set, no network, a recipient or the
-    message refused by the server) is on the bottom line and the draft
-    stays. A sent reply marks its message answered (A on its row), as
-    'mail send' does.
+    holds no lock: when it is given up (l, e, Ctrl-C, q, the session
+    ending) the built message in /var/mail/_out/<name>/ is removed; with
+    the card out or another one in it can't be, and stays there. While a
+    built message waits for its question no key acts. A refusal ('busy: a
+    mail command is running in another shell', 'not enough free memory to
+    reply', 'not enough free memory to send', the clock not set, no
+    network, a recipient or the message refused by the server) is on the
+    bottom line with the draft's name and 'mail send <name> <draft>', and
+    the draft stays; the card out when y is pressed says 'not sent'. A
+    sent reply marks its message answered (A on its row), as 'mail send'
+    does. r and g refuse a message another shell took, or a folder it
+    reset ('that message is gone', 'the folder was reset since').
 
     In the message the pager's keys work (Space and b page, j and k scroll,
     / finds) except these, which are the reader's: Left goes back to the

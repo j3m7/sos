@@ -397,12 +397,17 @@ change later.
     the cursor's UID is another message: it is gone ("the message you were on is gone"), whatever
     number it has. A job that ended with the card out leaves the list as it is and reads it when
     the card is back.
-13. **The send question names the subject and the first address**: `Send "<subject>" to <address>
-    +<more>? (y)es, (e)dit, (l)ater`, both cut to fit 80 columns, in the bottom row (the whole
-    summary `mail send` prints is not shown: `e` and `mail send` have it). The keys are `y`, `e`
-    and `l`; Ctrl-C and Ctrl-G cancel as `l`; **`q` answers "later" and leaves the reader**,
-    saying "draft <name> kept, not sent (mail drafts <account>)" as it goes. Any other key is
-    ignored. *Lost:* the preview of the text before sending (the editor just showed it).
+13. **The send question names the subject and the first To**: `Send "<subject>" to <address>
+    +<more>? (y)es, (e)dit, (l)ater`, fitted to the columns of the list (and again if the terminal
+    is resized while it is open): the answers always whole, then the address (whole when it can
+    be; else its name part cut before `@domain`; else its end behind an ellipsis), the subject
+    last with an ellipsis, or not at all; under 28 columns just `Send? y/e/l`. The address is
+    the first To (the first of any kind when there is none), `+n` the others. The whole summary
+    `mail send` prints is not shown: `e` and `mail send` have it. The keys are `y`, `e` and `l`;
+    Ctrl-C and Ctrl-G cancel as `l`; **`q` answers "later" and leaves the reader**, saying "draft
+    <name> kept, not sent (mail drafts <account>)" as it goes. Any other key is ignored; only `y`
+    sends. While a built message waits for the row to ask its question no key of the reader acts.
+    *Lost:* the preview of the text before sending (the editor just showed it).
 14. **Saving is what asks.** The editor closed after a save (Ctrl-S, Ctrl-Q) goes on to the send
     question; closed with nothing saved (changed or not) sends nothing and says "draft <name>
     kept, not sent" (with "changes dropped; " first if some were). A draft the build refuses
@@ -412,5 +417,14 @@ change later.
     line when it opens, as the lines `mail reply` prints.
 16. **A send's words** are the lines the command printed, joined with "; " (the report, the copy
     in Sent, a mark that couldn't be applied), cut to the message line; the progress lines are
-    left out. Ctrl-C during the send says "stopped; not sent" or, when the draft carries the
-    maybe-sent mark, "it may have been sent (check Sent)".
+    left out. A send ended by Ctrl-C, `q` or the session ending has no lines (the capture drops
+    them), so what became of the message is read from the card: the draft gone means the server
+    took it (check Sent for its copy), the `.maybe` mark means it may have been sent, neither
+    means it was not. Ctrl-C and `q` say it; the session ending logs it.
+17. **The message goes out as last saved.** The question comes if a save went through at least
+    once, so text typed after a save and dropped is not in what is sent, and a failed save with
+    no earlier one asks nothing. `q` during a send leaves the reader at once (the list's own `q`
+    can't be refused by the client): it ends the send as Ctrl-C does and says so.
+18. **A card out or replaced while a question is open** leaves the built `.eml` in `_out`:
+    `mail_send_drop()` only removes it on the card it was built on. The next send of the draft
+    builds another. With the card out at the yes, nothing is sent and the question is gone.

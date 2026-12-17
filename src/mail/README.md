@@ -196,8 +196,15 @@ sequence number; the reader asks in the bottom row (`list_choose()`, from the st
 the row is taken by a search being typed): y runs `mail_send_answer()` under the capture, e and l
 drop it (`mail_send_drop()`; e reopens the editor), q drops it and leaves. Every way out of the
 reader drops a question still held (`drop_question()`: the stop, a cancelled answer, the card
-closing the reader), so no `.eml` is left built and the lock is free (the build released it at
-its end). A sent reply's `\Answered` is applied by `mail_send.c` and shows after the reader reads
+closing the reader), so the lock is free (the build released it at its end) and the built `.eml`
+is removed, unless the card is out or another one (`mail_send_drop()` leaves a file it can't be
+sure is its own: it stays in `_out`). The question is fitted to the list's columns when it is
+asked and again when the terminal is resized (`fit_question()`): the answers whole, the address
+before its `@domain` cut or its end behind an ellipsis, the subject first. No key of the reader's
+acts while `ask_seq` is set, and `ask_send()` does not run while another job does. What became of
+a stopped send is read from the card (`stopped_words()`: the draft gone is a message the server
+took, the maybe-sent mark one that may have gone), since the capture's words go with the cancel;
+leaving the reader says it with `fshost_say()`, a session ending logs it. A sent reply's `\Answered` is applied by `mail_send.c` and shows after the reader reads
 the state again; the lines the job printed (the report, a copy in Sent, a mark that couldn't be
 applied) are the message line, joined. Ctrl-C ends the draft's making, the build or the send by
 their own cancel paths; after the send's connection it says it may have been sent when the draft

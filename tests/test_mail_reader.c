@@ -145,6 +145,7 @@ static bool lock_held(void) {
 static const char *accounts[4];
 static unsigned n_accounts;
 static unsigned n_broken;                   // files that don't parse, besides
+static bool account_append;                 // the account keeps a copy of what it sends in Sent
 bool mail_store_exists(const char *name) {
     for (unsigned i = 0; i < n_accounts; i++)
         if (!strcmp(name, accounts[i]))
@@ -181,6 +182,7 @@ const char *mail_store_load(const char *name, mail_account_t *a) {
     snprintf(a->user, sizeof(a->user), "me@example.com");
     snprintf(a->from, sizeof(a->from), "me@example.com");
     a->cap = 500;
+    a->sent_append = account_append;
     return mailkey_seal(a, "secret pw", 9);
 }
 const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
@@ -399,6 +401,7 @@ static void fresh(void) {
     detached = false;
     mail_cmd_called = false;
     n_accounts = n_broken = 0;
+    account_append = false;
     accounts[n_accounts++] = ACCOUNT;
     nrecs = nidx = 0;
     state_trash = false;
@@ -2616,7 +2619,7 @@ TEST(a_marked_row_is_not_answered_and_the_card_out_stops_a_send) {
     question_open();                                    // on 2
     mounted = false;
     keys("y");
-    CHECK(says("the card isn't mounted (sd mount)"));
+    CHECK(says("the card isn't mounted (sd mount); draft draft-1 kept"));
     CHECK(row_with("Send ") < 0);                         // the question is gone
     mounted = true;
     CHECK_EQ(reader_smtp_opens, 0u);
@@ -2787,6 +2790,311 @@ TEST(r_g_and_m_from_the_message_view_close_the_pager_first_and_open_the_editor) 
     nothing_left();
 }
 
+// A Sent folder on the server, for an account that keeps a copy of what it sends.
+static void with_sent_copy(void) {
+    account_append = true;
+    fake_box_t *b = fake_imap_add_box(&reader_imap, "Sent", false);
+    CHECK(b != NULL);
+    if (b)
+        b->sent = true;
+}
+
+// What the card says became of draft-1: it is gone (the server took the message), carries the
+// maybe-sent mark, or is as it was.
+static int draft_fate(void) {
+    if (!draft_text("draft-1")[0])
+        return 1;                                       // gone: sent
+    return exists(DRAFTS "/draft-1.maybe") ? 2 : 0;     // maybe-sent mark, or not sent
+}
+
+TEST(ctrl_c_after_the_server_took_the_message_says_it_was_sent_and_the_draft_is_gone) {
+    unsigned seen[3] = {0, 0, 0};
+    for (unsigned k = 0; k < 260; k += 2) {             // every few passes of the whole send
+        fresh();
+        folder(3);
+        with_sent_copy();
+        run_mail("mail");
+        question_open();
+        reader_reads_per_step = 1;                      // many passes, as on a network
+        poll("y");
+        for (unsigned i = 0; i < k; i++)
+            poll(NULL);
+        if (!lock_held()) {                             // it was over: nothing to stop
+            keys("q");
+            nothing_left();
+            continue;
+        }
+        keys(CTRLC);
+        CHECK(!lock_held());
+        CHECK(shell_raw_mode(&sh));
+        int fate = draft_fate();
+        seen[fate]++;
+        if (fate == 1)
+            CHECK(says("stopped: the message was sent (check Sent for its copy)"));
+        else if (fate == 2)
+            CHECK(says("stopped: it may have been sent, check Sent first; draft draft-1 kept"));
+        else
+            CHECK(says("stopped: not sent; draft draft-1 kept"));
+        CHECK_EQ(dir_count(OUTDIR, NULL) == 0 || fate == 1, true);
+        if (fate == 0)
+            CHECK_EQ(reader_smtp_messages(), 0u);
+        keys("q");
+        nothing_left();
+    }
+    CHECK(seen[0] >= 1 && seen[1] >= 1);                // before the server took it, after it
+}
+
+TEST(q_during_the_build_or_the_send_leaves_the_reader_saying_what_became_of_the_message) {
+    unsigned told[3] = {0, 0, 0};
+    for (unsigned k = 0; k < 7; k++) {                  // the build
+        fresh();
+        folder(3);
+        run_mail("mail");
+        keys("r");
+        keys(CTRLEND "text" CTRLS);
+        poll(CTRLQ);
+        for (unsigned i = 0; i < k; i++)
+            poll(NULL);
+        bool building = row_with("preparing the message") >= 0;
+        fake.out_len = 0;
+        fake.out[0] = '\0';
+        keys("q");
+        CHECK(!shell_raw_mode(&sh));
+        if (building)
+            CHECK(strstr(shell_error(), "mail: stopped: nothing sent; draft draft-1 kept"));
+        CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+        nothing_left();
+    }
+    for (unsigned k = 0; k < 200; k += 3) {             // the send
+        fresh();
+        folder(3);
+        with_sent_copy();
+        run_mail("mail");
+        question_open();
+        reader_reads_per_step = 1;
+        poll("y");
+        for (unsigned i = 0; i < k; i++)
+            poll(NULL);
+        bool sending = lock_held();
+        fake.out_len = 0;
+        fake.out[0] = '\0';
+        keys("q");
+        CHECK(!shell_raw_mode(&sh));
+        CHECK(!lock_held());
+        if (sending) {                                  // never silent
+            int fate = draft_fate();
+            told[fate]++;
+            if (fate == 1)
+                CHECK(strstr(shell_error(), "mail: stopped: the message was sent"));
+            else if (fate == 2)
+                CHECK(strstr(shell_error(), "mail: stopped: it may have been sent"));
+            else
+                CHECK(strstr(shell_error(), "mail: stopped: not sent; draft draft-1 kept"));
+        }
+        nothing_left();
+    }
+    CHECK(told[0] >= 1 && told[1] >= 1);
+    fresh();                                            // the session ending: no line to say, no leftovers
+    folder(3);
+    with_sent_copy();
+    run_mail("mail");
+    question_open();
+    reader_reads_per_step = 1;
+    poll("y");
+    for (int i = 0; i < 8; i++)
+        poll(NULL);
+    CHECK(lock_held());
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(dir_count(OUTDIR, NULL) == 0 || draft_fate() == 1);   // a copy for Sent may be all left
+    nothing_left();
+}
+
+TEST(a_send_the_server_answers_too_late_for_says_it_may_have_been_sent_and_keeps_the_draft) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    reader_smtp.close_after_dot = true;                 // the message went; the answer never came
+    question_open();
+    keys("y");
+    job_ends();
+    CHECK(says("may have been sent"));
+    CHECK_EQ(reader_smtp_messages(), 1u);
+    CHECK_EQ(draft_fate(), 2);
+    CHECK(!(eff(3) & IMAP_FLAG_ANSWERED));
+    keys("q");
+    nothing_left();
+}
+
+// A reply to message 3, which has this From and Subject (UTF-8 as sent), and the question's row at
+// each width: the three answers whole, the address whole or marked as cut, the subject cut first.
+static void fitted(const char *from, const char *subject, int cols, const char *to_shown,
+                   const char *subject_shown) {
+    fresh();
+    folder(3);
+    char path[160], text[1024];
+    snprintf(text, sizeof(text),
+             "From: <%s>\r\nTo: me@example.com\r\nSubject: %s\r\n"
+             "Date: Mon, 01 Dec 2025 00:00:00 +0000\r\nMessage-ID: <m3@example.com>\r\n"
+             "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nBody\r\n",
+             from, subject);
+    CHECK_EQ(fs_mem_put(msg_path(3, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
+    run_mail("mail");
+    resize(24, cols);
+    keys("r");
+    write_and_leave("x");
+    const char *row = t_line(t_rows - 1);
+    if (cols >= 28)
+        CHECK(strstr(row, "(y)es, (e)dit, (l)ater") != NULL);
+    else
+        CHECK(strstr(row, "y/e/l") != NULL);
+    if (to_shown && !strstr(row, to_shown))
+        printf("width %d: expected '%s' in '%s'\n", cols, to_shown, row);
+    if (subject_shown && !strstr(row, subject_shown))
+        printf("width %d: expected '%s' in '%s'\n", cols, subject_shown, row);
+    if (to_shown)
+        CHECK(strstr(row, to_shown) != NULL);
+    if (subject_shown)
+        CHECK(strstr(row, subject_shown) != NULL);
+    if (!to_shown && cols >= 28)
+        CHECK(strstr(row, "Send? ") != NULL);
+    keys("l");
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_send_question_fits_the_width_the_answers_whole_the_address_marked_when_cut) {
+    const char *addr = "longlocalpartname@subdomain.example.com";
+    const char *subject = "A fairly long subject that is not going to fit next to anything";
+    fitted("ana@example.com", "Hi", 80, "to ana@example.com?", "\"Re: Hi\"");
+    fitted("ana@example.com", subject, 80, "to ana@example.com?", "Re: A fairly long subject");
+    fitted("ana@example.com", subject, 60, "to ana@example.com?", "…\"");   // cut, marked
+    fitted("ana@example.com", subject, 40, "to …ple.com?", NULL);   // no room: the end, marked
+    fitted(addr, "Hi", 80, addr, NULL);                 // whole when it fits
+    fitted(addr, "Hi", 60, "longl…@subdomain.example.com?", NULL);  // the name cut, the domain kept
+    fitted(addr, "Hi", 48, "to …ain.example.com?", NULL);   // the end of it behind a mark
+    fitted(addr, "Hi", 30, NULL, NULL);                 // no room for an address: just the answers
+    fitted(addr, "Hi", 28, NULL, NULL);
+    fitted(addr, subject, 24, NULL, NULL);              // the narrowest: "Send? y/e/l"
+    fitted("ana@example.com", "日本語のとても長い件名がここにあります日本語のとても長い件名",
+           60, "to ana@example.com?", "…\"");
+    fitted("ana@example.com", "日本語", 80, "to ana@example.com?", "\"Re: 日本語\"");
+}
+
+TEST(a_question_asked_wide_is_fitted_again_when_the_terminal_narrows) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    question_open();
+    CHECK(says("Send \"Re: Subject 3\" to ana@example.com? (y)es, (e)dit, (l)ater"));
+    resize(24, 36);
+    keys("");
+    CHECK(shows(t_rows - 1, "(y)es, (e)dit, (l)ater"));
+    CHECK(shows(t_rows - 1, "Send? "));                 // no room for an address at 36
+    keys("l");
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_address_shown_is_the_first_to_not_a_bcc_listed_before_it) {
+    fresh();
+    folder(0);
+    run_mail("mail");
+    keys("m");
+    keys("\x1b[B\x1b[B\x1b[F" "sec@example.com");       // Bcc: sec@example.com, on the third line
+    keys("\x0b");                                       // cut that line...
+    keys("\x1b[1;5H" "\x15");                           // ...and put it above To:
+    keys("\x1b[F" "pub@example.com");                   // To: pub@example.com, now the second
+    keys("\x1b[B\x1b[B\x1b[F" "S");                     // Subject: S
+    keys(CTRLEND "body");
+    keys(CTRLS CTRLQ);
+    CHECK(says("Send \"S\" to pub@example.com +1? (y)es, (e)dit, (l)ater"));
+    keys("l");
+    keys("q");
+    nothing_left();
+}
+
+TEST(no_key_acts_while_a_built_message_waits_for_its_question) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("r");
+    keys(CTRLEND "text" CTRLS);
+    poll(CTRLQ);
+    poll("/Subj");                                      // a search typed while the message is built
+    settle();                                           // built; the row is the search's
+    CHECK(row_with("(y)es") < 0);
+    poll("ect 1\r" "m" "$" "r" "\r");                   // typed ahead: the search ends, then keys
+    CHECK(says("answer its question first") || row_with("(y)es") >= 0);
+    settle();
+    CHECK(strstr(draft_text("draft-1"), "text"));
+    CHECK(draft_text("draft-2")[0] == '\0');            // no `m`, no `r` made a draft
+    CHECK_EQ(reader_imap_opens, 0u);                    // no `$` synced
+    CHECK(says("Send \"Re: Subject 3\" to ana@example.com? (y)es, (e)dit, (l)ater"));
+    keys("e");                                          // edit opens this draft, not another
+    CHECK(row_with("text") >= 0);
+    keys(CTRLQ);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_save_dropped_afterwards_sends_the_saved_text_and_a_failed_save_asks_nothing) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("r");
+    keys(CTRLEND "saved text");
+    keys(CTRLS);
+    keys(" and more typed after");
+    keys(CTRLQ CTRLQ);                                  // dropped: the editor asks, twice
+    CHECK(says("(y)es, (e)dit, (l)ater"));              // it was saved once: the question comes
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 1 recipient"));
+    CHECK(strstr(reader_smtp.data, "saved text"));
+    CHECK(!strstr(reader_smtp.data, "more typed after"));
+    keys("k" "r");                                      // a save that fails never asks
+    keys(CTRLEND "lost text");
+    mounted = false;
+    keys(CTRLS);
+    mounted = true;
+    keys(CTRLQ CTRLQ);
+    CHECK(says("changes dropped; draft draft-1 kept, not sent (mail drafts work)"));
+    CHECK(row_with("(y)es") < 0);
+    CHECK_EQ(reader_smtp_messages(), 1u);
+    keys("q");
+    nothing_left();
+}
+
+TEST(r_and_g_refuse_a_folder_another_shell_reset_or_a_message_it_took) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    state_uv = UV + 1;                                  // another shell: the folder started again
+    write_state();
+    keys("r");
+    CHECK(says("the folder was reset since"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    keys("q");
+    nothing_left();
+    fresh();
+    folder(3);
+    run_mail("mail");
+    nrecs = nidx = 0;                                   // another shell: 3 is gone
+    for (uint32_t u = 1; u <= 2; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state();
+    write_index();
+    keys("g");
+    CHECK(says("that message is gone"));
+    CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
     RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
@@ -2859,4 +3167,13 @@ TEST_MAIN(
     RUN(a_sync_that_the_transport_ends_badly_says_so_and_leaves_the_lock_and_the_list);
     RUN(a_card_that_comes_back_after_a_job_ended_with_it_out_is_read_again);
     RUN(a_message_taken_by_another_shell_before_the_move_is_never_said_moved);
+    RUN(ctrl_c_after_the_server_took_the_message_says_it_was_sent_and_the_draft_is_gone);
+    RUN(q_during_the_build_or_the_send_leaves_the_reader_saying_what_became_of_the_message);
+    RUN(a_send_the_server_answers_too_late_for_says_it_may_have_been_sent_and_keeps_the_draft);
+    RUN(the_send_question_fits_the_width_the_answers_whole_the_address_marked_when_cut);
+    RUN(a_question_asked_wide_is_fitted_again_when_the_terminal_narrows);
+    RUN(the_address_shown_is_the_first_to_not_a_bcc_listed_before_it);
+    RUN(no_key_acts_while_a_built_message_waits_for_its_question);
+    RUN(a_save_dropped_afterwards_sends_the_saved_text_and_a_failed_save_asks_nothing);
+    RUN(r_and_g_refuse_a_folder_another_shell_reset_or_a_message_it_took);
 )
