@@ -781,7 +781,7 @@ endif()
 # src/core/heaptag.c: heap use by feature (the `mem` command's breakdown).
 add_executable(test_heaptag test_heaptag.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_heaptag PRIVATE ${SOS_ROOT}/src)
-# The full build: the ext4 tag is built too (SOS_FS_EXT4, an image's option).
+# The full build: the ext4 tag is built too (SOS_FS_EXT4, defined in an ext4 image).
 target_compile_definitions(test_heaptag PRIVATE SOS_FS_EXT4=1)
 add_test(NAME heaptag COMMAND test_heaptag)
 # The PSRAM pool (docs/design/psram.md §4.6): TLSF over a buffer, alone and under heaptag.c
