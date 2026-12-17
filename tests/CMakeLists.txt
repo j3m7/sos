@@ -1301,6 +1301,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk. Without a
     # pool as the default image builds it (ext4: FS_BUFFERS_IN_PSRAM), and as the FatFs one.
     set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
+        ${SOS_ROOT}/src/shell/question.c
         ${SOS_CERTCHAIN_SRC})
     foreach(variant IN ITEMS "certadd;1" "certadd_fatfs;0")
         list(GET variant 0 name)
@@ -1348,7 +1349,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     add_test(NAME certstore_fatfs COMMAND test_certstore_fatfs)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
     # in the pool, as over ext4 (FS_BUFFERS_IN_PSRAM), then a full pool's fallback to SRAM.
-    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
         ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
