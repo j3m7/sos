@@ -722,6 +722,12 @@ def path():
         "cwd-dots": (b"/var/./log/../tmp/", b"x"),
         "long": (b"/" + b"d" * 120, b"e/" * 70),
         "utf8": (b"/", "/caf\u00e9/\u017fertificates".encode()),
+        # As ext4 reads them (tests/fuzz/ext4_model.h), where exFAT reads another path.
+        "ext4-up-into": (b"/", b"/home/../sys/x"),          # /sys/x; /home/sys/x on exFAT
+        "ext4-up-conf": (b"/", b"/var/mail/../conf/x"),     # /var/conf/x; /var/mail/conf/x there
+        "ext4-itself": (b"/", b"/var/mail/.."),             # /var itself: a mode or a date
+        "ext4-case": (b"/", b"/SYS/x"),                     # another directory; /sys on exFAT
+        "ext4-dot-end": (b"/", b"/sys./x"),                 # the same
     }
     for name, (cwd, arg) in cases.items():
         write("path", name, bytes([len(cwd)]) + cwd + arg)
@@ -831,6 +837,16 @@ def sftp():
         fx(200, 17, p("posix-rename@openssh.com") + p("/up.txt") + p("/var/log/x")),
     ]
     write("sftp", "sftp-protected", sftp_session(*guarded))
+    # Moves SOS rightly makes on an ext4 card, into a directory whose name FatFs would read as
+    # the source's own (another case, a dot at its end): memcard.c's check of a move into
+    # itself must not take them for one. Then a move that is into itself, which SOS refuses.
+    apart = [
+        fx(14, 1, p("/HOME") + attrs()), fx(18, 2, p("/home") + p("/HOME/x")),
+        fx(14, 3, p("/var/mail/work.") + attrs()),
+        fx(18, 4, p("/var/mail/work") + p("/var/mail/work./x")),
+        fx(14, 5, p("/d") + attrs()), fx(18, 6, p("/d") + p("/d/x")),
+    ]
+    write("sftp", "sftp-move-apart", sftp_session(*apart))
     # The channel layer: a shell, window and packet sizes, data before and after EOF, a second
     # channel, refused requests, a global request, a rekey's start, ignore/debug.
     write("sftp", "login-shell",

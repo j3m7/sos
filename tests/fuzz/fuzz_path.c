@@ -3,7 +3,7 @@
 //
 // src/files/path.c as the shell's file commands use it on a path someone typed: files.c's
 // resolve() makes path_resolve(sh->cwd, arg, out, PATH_LEN) of it, the command checks
-// files_write_allowed(), that is path_is_protected(out), and hands `out` to FatFs. An SSH
+// files_write_allowed(), that is path_is_protected(out), and hands `out` to the card. An SSH
 // session isn't admin, so for it that check is all that stands between a typed path and
 // /sys, /var or /var/conf.
 //
@@ -13,17 +13,21 @@
 //   - path_resolve()'s contract, in buffers of exactly their size: the result fits in n bytes
 //     with its NUL, is absolute, has no empty, "." or ".." names and no trailing '/'; a smaller
 //     buffer gives the same result or false, and false where the result doesn't fit;
-//   - when path_is_protected() lets a resolved path through, FatFs doesn't act on a protected
-//     path for it on the exFAT card (tests/fuzz/fat_model.h: written apart from path.c, from
-//     ff.c), as a path to change and as an f_rename's new name;
-//   - the same for the argument as typed, unresolved: path_is_protected() reads ".." both ways,
-//     so a caller that hands FatFs a path without resolving it is still kept out (#299).
+//   - when path_is_protected() lets a resolved path through, the card doesn't act on a
+//     protected path for it: not the ext4 card (tests/fuzz/ext4_model.h: written apart from
+//     path.c, from the layer's check and the ext4 backend's walk), and not an exFAT card while
+//     FatFs is still built (tests/fuzz/fat_model.h, from ff.c), as a path to change and as an
+//     f_rename's new name;
+//   - the same for the argument as typed, unresolved: path_is_protected() reads ".." both ways
+//     (up, as ext4 does; staying, as FatFs does on exFAT), so a caller that hands the card a
+//     path without resolving it is still kept out (#299).
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "files/path.h"
 
+#include "ext4_model.h"
 #include "fat_model.h"
 #include "fuzz.h"
 
@@ -71,6 +75,13 @@ static void check_normal(const char *p) {
     }
 }
 
+// Would either card act on a protected path for p: ext4, or exFAT through FatFs (as a path to
+// change, or as a rename's new name)?
+static bool card_protected(const char *p) {
+    return ext4_model_path_protected(p) || fat_path_protected(p, false) ||
+           fat_path_protected(p, true);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t cn = fuzz_byte(&data, &size) % 160;
     if (cn > size)
@@ -95,12 +106,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();
         free(fits);
         free(short_);
-        if (!path_is_protected(out) && (fat_path_protected(out, false) ||
-                                        fat_path_protected(out, true)))
-            abort();                    // path.c lets through what FatFs reads as protected
+        if (!path_is_protected(out) && card_protected(out))
+            abort();                    // path.c lets through what a card reads as protected
     }
-    if (!path_is_protected(arg) && (fat_path_protected(arg, false) ||
-                                    fat_path_protected(arg, true)))
+    if (!path_is_protected(arg) && card_protected(arg))
         abort();                        // the same, for a path no one resolved
 
     free(out);

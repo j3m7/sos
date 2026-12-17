@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A card in memory (memcard.h): fs_mem's backend, its calls that change the card behind the
-// oracle, which reads each path as FatFs would on the board's exFAT card
-// (fat_model.h) before the call goes on to fs_mem.
+// oracle, which reads each path as the board's ext4 card would (ext4_model.h), and as an exFAT
+// card would while FatFs is still built (fat_model.h), before the call goes on to fs_mem.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,6 +19,7 @@
 #include "shell/shell.h"
 #include "time/timeconv.h"
 
+#include "ext4_model.h"
 #include "fat_model.h"
 #include "memcard.h"
 
@@ -33,7 +34,7 @@ unsigned memcard_readdirs;
 // --- the oracle ------------------------------------------------------------------------------
 
 static void guard(const char *what, const char *path, bool new_name) {
-    if (fat_path_protected(path, new_name)) {
+    if (ext4_model_path_protected(path) || fat_path_protected(path, new_name)) {
         fprintf(stderr, "memcard: %s(\"%s\") would change a protected path\n", what, path);
         abort();
     }
@@ -92,22 +93,44 @@ static fs_err_t g_remove(const char *path) {
     return mem->remove(path);
 }
 
+// The path as the ext4 card reads it (ext4_model.h), in a buffer the caller frees; NULL where
+// nothing reaches the card.
+static char *ext4_name(const char *p) {
+    size_t n = strlen(p) + 2;           // all ext4_model_path() ever needs
+    char *out = malloc(n);
+    if (!out)
+        abort();
+    if (!ext4_model_path(p, out, n)) {
+        free(out);
+        return NULL;
+    }
+    return out;
+}
+
 // Into itself: FatFs's f_rename() says it is done and loses the tree (#492), so this is the
 // oracle's: SOS must refuse it before the backend. Only where FatFs would get that far: the
 // source a directory, the new name another entry below it, missing, in a directory that is
-// there.
+// there. And only where this card reads the two names so too: it keeps ext4's rules, so /HOME
+// and "/home." are other directories than /home here, a move of /home into one of them is a
+// move SOS rightly makes, and what is on the card (the stat calls below) says nothing of the
+// FAT card on which the same names would be one. (The ext4 backend refuses a move into itself,
+// FS_INVAL: this check goes with FatFs.)
 static fs_err_t g_rename(const char *from, const char *to) {
     guard("rename", from, false);
     guard("rename", to, true);
     char *f = fat_name(from, false), *t = fat_name(to, true);
+    char *ef = ext4_name(from), *et = ext4_name(to);
     fs_stat_t st;
-    if (f && t && strcmp(f, t) && at_or_below(t, f) && mem->stat(from, &st) == FS_OK &&
-        st.kind == FS_KIND_DIR && mem->stat(to, &st) == FS_NOENT) {
+    if (f && t && strcmp(f, t) && at_or_below(t, f) && ef && et && strcmp(ef, et) &&
+        at_or_below(et, ef) && mem->stat(from, &st) == FS_OK && st.kind == FS_KIND_DIR &&
+        mem->stat(to, &st) == FS_NOENT) {
         fprintf(stderr, "memcard: rename(\"%s\", \"%s\") would lose the directory\n", from, to);
         abort();
     }
     free(f);
     free(t);
+    free(ef);
+    free(et);
     return mem->rename(from, to);
 }
 
