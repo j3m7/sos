@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Moving a directory into itself (#492, audit F058/F059/F078), through the file layer over its
+// card in memory (src/fs/fs_mem.c), and over ext4 as test_samepath_ext4 (tests/fs_mem_ext4.c).
+// src/files/samepath.c compares the source and the destination by the names the card stores; mv
+// (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse a directory
+// moved into itself, a file onto itself and a path past the buffers before the card sees them.
+// sos.rename (src/lua/lua_host.c, core 0) asks the same samepath_move(); it has no host build.
+//
+// Both cards keep ext4's rules: a name is its bytes, so another case or a trailing dot names
+// another entry, not this one (FatFs's respellings went with it, docs/design/ext4.md §18). These
+// cases are the judge of samepath.c when it compares by inode instead (§17, step 7).
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "files/files.h"
+#include "files/path.h"
+#include "files/samepath.h"
+#include "files/sdcard.h"
+#include "fs/fs_mem.h"
+#include "shell/shell.h"
+#include "ssh/sftp_fs.h"
+#include "test.h"
+
+// --- what files.c and sftp_fs.c use besides the layer --------------------------------------------
+
+static char out[2048];
+static size_t out_len;
+static int failed_calls;
+
+uint64_t time_us_64(void) {
+    return 0;
+}
+
+bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+bool sdcard_mounted(void) { return true; }
+
+void shell_write(shell_t *sh, const char *buf, size_t len) {
+    (void)sh;
+    if (out_len + len >= sizeof(out))
+        len = sizeof(out) - 1 - out_len;
+    memcpy(out + out_len, buf, len);
+    out_len += len;
+    out[out_len] = '\0';
+}
+
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
+    shell_write(sh, buf, len);
+}
+
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+}
+
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed_calls++;
+}
+
+#define SHELL_PIPE_STUB_OWN_MESSAGES
+#include "shell_pipe_stub.h"
+
+int shell_write_space(shell_t *sh) { (void)sh; return 1024; }
+
+void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
+
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
+    for (int steps = 1; step(sh, arg, false); steps++)
+        if (steps >= 100000) {
+            CHECK(!"the job never ended");
+            return;
+        }
+}
+
+// --- helpers -------------------------------------------------------------------------------------
+
+static const shell_io_t io_console = {.name = "console", .console = true};
+static shell_t sh;
+
+static bool exists(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+// `mv`/`cp` with two words, as the shell runs it (cwd as given); returns its output.
+static const char *run(const char *cmd, const char *cwd, const char *a, const char *b) {
+    out_len = 0;
+    out[0] = '\0';
+    snprintf(sh.cwd, sizeof(sh.cwd), "%s", cwd);
+    char w0[8], w1[128], w2[128];
+    snprintf(w0, sizeof(w0), "%s", cmd);
+    snprintf(w1, sizeof(w1), "%s", a);
+    snprintf(w2, sizeof(w2), "%s", b);
+    char *argv[] = {w0, w1, w2, NULL};
+    for (const shell_cmd_t *c = files_commands; c->name; c++)
+        if (!strcmp(c->name, cmd)) {
+            c->runv(&sh, 3, argv);
+            return out;
+        }
+    CHECK(!"no such command");
+    return out;
+}
+
+static void put(const char *path, size_t n) {
+    char buf[128];
+    memset(buf, 'x', sizeof(buf));
+    CHECK(n <= sizeof(buf));
+    CHECK_EQ(fs_mem_put(path, buf, n), FS_OK);
+}
+
+static void dir(const char *path) {
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+}
+
+// The tree every test starts from: /a/x/f, /docs/n.txt, /d, /other, /LongDirectoryName/f.
+static void card(void) {
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
+    dir("/a");
+    dir("/a/x");
+    put("/a/x/f", 100);
+    dir("/docs");
+    put("/docs/n.txt", 50);
+    dir("/d");
+    dir("/other");
+    dir("/LongDirectoryName");
+    put("/LongDirectoryName/f", 10);
+    memset(&sh, 0, sizeof(sh));
+    sh.io = &io_console;
+    failed_calls = 0;
+}
+
+static bool tree_intact(void) {
+    return exists("/a/x/f") && exists("/docs/n.txt") && exists("/d") &&
+           exists("/LongDirectoryName/f");
+}
+
+// --- tests ---------------------------------------------------------------------------------------
+
+TEST(paths_compared_as_stored) {
+    card();
+    CHECK_EQ(samepath_move("/a", "/a/b"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/a", "/a/x/y"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/a", "/a/x"), SAMEPATH_INSIDE);         // an existing subdirectory
+    CHECK_EQ(samepath_move("/a/x", "/a/x/f/.."), SAMEPATH_INSIDE);  // as typed: path.c resolves
+    CHECK_EQ(samepath_move("/", "/x"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move("/d", "/d"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/a", "/other/a"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move("/a", "/ab"), SAMEPATH_APART);           // a prefix, not a parent
+    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt/x"), SAMEPATH_APART);   // below a file
+    CHECK_EQ(samepath_move("/nosuch", "/nosuch/x"), SAMEPATH_APART);    // the rename says why
+    // Another case or a trailing dot is another name: nothing of /a, nor /a itself.
+    CHECK_EQ(samepath_move("/a", "/A/b"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move("/a", "/a./b"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move("/a", "/A"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/N.TXT"), SAMEPATH_APART);
+    char longp[300] = "/a/";
+    memset(longp + 3, 'z', sizeof(longp) - 4);
+    longp[sizeof(longp) - 1] = '\0';
+    CHECK_EQ(samepath_move("/a", longp), SAMEPATH_TOO_LONG);
+    char st[256];
+    CHECK(samepath_stored("/docs/n.txt", st, sizeof(st)) && !strcmp(st, "/docs/n.txt"));
+    CHECK(samepath_stored("/docs/new/x", st, sizeof(st)) && !strcmp(st, "/docs/new/x"));
+    CHECK(samepath_stored("/Docs/new", st, sizeof(st)) && !strcmp(st, "/Docs/new"));
+    CHECK(samepath_stored("/", st, sizeof(st)) && !strcmp(st, "/"));
+    CHECK(!samepath_stored("/docs/n.txt", st, 5));                  // doesn't fit
+    CHECK(tree_intact());
+}
+
+TEST(mv_and_cp) {
+    card();
+    CHECK(!strcmp(run("mv", "/", "/a", "/a/b"), "mv: /a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "a", "a/x"), "mv: a: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/a", "/", "x"), "mv: /: can't move a directory into itself\n"));
+    CHECK(!strcmp(run("mv", "/", "d", "d"), "mv: d: source and destination are the same\n"));
+    CHECK(!strcmp(run("mv", "/a", "/a", "."), "mv: /a: source and destination are the same\n"));
+    CHECK(!strcmp(run("mv", "/a/x", "/a", ".."), "mv: /a: source and destination are the same\n"));
+    CHECK_EQ(failed_calls, 6);
+    CHECK(strstr(run("mv", "/", "docs/n.txt", "docs/n.txt/x"), "into itself") == NULL);
+    CHECK_EQ(failed_calls, 7);                                      // the card's own error
+    CHECK(strstr(run("mv", "/", "a", "A/b"), "into itself") == NULL);  // no /A: the card says so
+    CHECK_EQ(failed_calls, 8);
+    CHECK(tree_intact());
+    // Another case is another name: the directory is moved to it, not into itself.
+    CHECK(!strcmp(run("mv", "/", "docs", "Docs"), ""));
+    CHECK(exists("/Docs/n.txt") && !exists("/docs") && !exists("/Docs/docs"));
+    // Into another directory still works.
+    CHECK(!strcmp(run("mv", "/", "a", "other"), ""));
+    CHECK(exists("/other/a/x/f") && !exists("/a"));
+    CHECK_EQ(failed_calls, 8);
+    // cp onto itself is the same file, named through another directory too.
+    CHECK(!strcmp(run("cp", "/", "/Docs/n.txt", "/Docs/n.txt"),
+                  "cp: source and destination are the same\n"));
+    CHECK(!strcmp(run("cp", "/Docs", "n.txt", "/other/../Docs/n.txt"),
+                  "cp: source and destination are the same\n"));
+    CHECK_EQ(failed_calls, 10);
+    CHECK(exists("/Docs/n.txt"));
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, "/Docs/n.txt", &st) == FS_OK && st.size == 50);
+}
+
+TEST(sftp_rename_refuses_into_itself) {
+    card();
+    CHECK_EQ(sftp_fs_rename("/a", "/a/b"), -1);
+    CHECK_EQ(sftp_fs_rename("/a", "/a/x/y"), -1);
+    CHECK_EQ(sftp_fs_rename("/a", "/a/x"), -1);
+    CHECK_EQ(sftp_fs_rename("/d", "/d"), 0);                       // onto itself: nothing, as rename(2)
+    CHECK(tree_intact());
+    CHECK_EQ(sftp_fs_rename("/docs", "/DOCS"), 0);                  // another name
+    CHECK(exists("/DOCS/n.txt") && !exists("/docs"));
+    CHECK_EQ(sftp_fs_rename("/a", "/other/a"), 0);
+    CHECK(exists("/other/a/x/f"));
+}
+
+// samepath_move_stat() answers as samepath_move() does, and what it hands back is what fs_stat()
+// says (#1011): the caller may use it instead of looking the path up again.
+static void stat_as_lookup(const char *path, const samepath_stat_t *st) {
+    if (!strcmp(path, "/")) {
+        CHECK(st->found && st->st.kind == FS_KIND_DIR);
+        return;
+    }
+    fs_stat_t fi;
+    bool there = fs_stat(&FS_SYSTEM, path, &fi) == FS_OK;
+    CHECK_EQ(st->found, there);
+    if (there && st->found) {
+        CHECK(!strcmp(st->st.name, fi.name));
+        CHECK_EQ(st->st.kind, fi.kind);
+        CHECK(st->st.size == fi.size);
+    }
+}
+
+TEST(stat_is_what_lookup_says) {
+    card();
+    static const char *const paths[] = {
+        "/", "/a", "/A", "/a.", "/a/x", "/a/x/f", "/A/X/F", "/a/x/f/g", "/a/nosuch",
+        "/nosuch", "/nosuch/x", "/docs/n.txt", "/DOCS/N.TXT", "/d", "/other", "/ab",
+        "/LongDirectoryName", "/longdirectoryname/F", "/LongDirectoryName/f",
+    };
+    size_t n = sizeof(paths) / sizeof(paths[0]);
+    for (size_t i = 0; i < n; i++)
+        for (size_t j = 0; j < n; j++) {
+            samepath_stat_t ss, ds;
+            samepath_t r = samepath_move_stat(paths[i], paths[j], &ss, &ds);
+            CHECK_EQ(r, samepath_move(paths[i], paths[j]));
+            stat_as_lookup(paths[i], &ss);
+            stat_as_lookup(paths[j], &ds);
+            CHECK_EQ(samepath_move_stat(paths[i], paths[j], NULL, &ds), r);
+            CHECK_EQ(samepath_move_stat(paths[i], paths[j], &ss, NULL), r);
+        }
+    char longp[300] = "/a/";
+    memset(longp + 3, 'z', sizeof(longp) - 4);
+    longp[sizeof(longp) - 1] = '\0';
+    samepath_stat_t ss, ds;
+    CHECK_EQ(samepath_move_stat("/a", longp, &ss, &ds), SAMEPATH_TOO_LONG);
+    CHECK(!ss.found && !ds.found);
+    CHECK(tree_intact());
+}
+
+TEST_MAIN(
+    RUN(paths_compared_as_stored);
+    RUN(mv_and_cp);
+    RUN(sftp_rename_refuses_into_itself);
+    RUN(stat_is_what_lookup_says);
+)

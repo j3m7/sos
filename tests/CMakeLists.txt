@@ -1938,18 +1938,16 @@ add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME script_fs COMMAND test_script_fs)
-# src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
-# over real FatFs (which takes the rename and loses the tree), on exFAT.
-add_executable(test_samepath_fatfs ${SOS_ROOT}/src/core/loopwake.c test_samepath_fatfs.c fsck_disk.c
+# src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
+# cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
+# as its twin.
+add_executable(test_samepath ${SOS_ROOT}/src/core/loopwake.c test_samepath.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_samepath_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_samepath_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_samepath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_samepath_fatfs PRIVATE fatfs_host)
-add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
+add_test(NAME samepath COMMAND test_samepath)
 # src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
 # entry held and a full card pause the log files, and they resume by themselves; the 1 MB
 # cap (#493).
@@ -2594,7 +2592,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_du test_gzip test_logreaders_cmds test_samepath_fatfs
+foreach(t test_du test_gzip test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -2617,7 +2615,7 @@ target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)
 target_sources(test_rm_fatfs PRIVATE stub_shell_waits.c)
-target_sources(test_samepath_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
@@ -2680,6 +2678,7 @@ endif()
 sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
 sos_ext4_twin(test_du)
+sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)
