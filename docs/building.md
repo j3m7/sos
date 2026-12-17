@@ -387,7 +387,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   (`man_topic`).
 - **Editor and messages:** `editor`; `wall`, `chat` and `who` (`chat`).
 - **SSH:** the session ring buffer (`ringbuffer`, against a reference model), detached sessions
-  (`ssh_detach`), SFTP (`sftp_fs`, `sftp_empty_path`), the host key (`hostkey`), and wolfSSH
+  (`ssh_detach`), SFTP (`sftp_fs`), the host key (`hostkey`), and wolfSSH
   built for the host (`wolfssh_host`).
 - **Files:** the file commands and paths (`files`, `path`), long jobs (`bigjob`), checksums
   (`sums`, `sums_parse`, `sha256hw`), gzip (`gz`, `gzw`, `gzip`), tar (`tar`, `tar_parse`,
