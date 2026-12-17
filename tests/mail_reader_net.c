@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The network side of src/mail/mail_cmd.c for tests/test_mail_reader.c: what the reader's `$` and
-// `s` run is the commands' own code (mail_sync_run(), mail_move_run()), so the test needs the
-// stand-ins mail_cmd_stubs.c gives test_mail_cmd.c for TLS (a connection is one to the fake IMAP
-// server, mail_fake_server.c), for the sealed password (kept behind a marker) and for the few
-// board services a mail job asks of its surroundings. The shell, the card and the clock are the
-// reader's test's own (a real shell, the card in memory).
+// The network side of src/mail/mail_cmd.c and mail_send.c for tests/test_mail_reader.c: what the
+// reader's `$`, `s` and send run is the commands' own code (mail_sync_run(), mail_move_run(),
+// mail_send_answer()), so the test needs the stand-ins mail_cmd_stubs.c gives test_mail_cmd.c for
+// TLS (a connection is one to the fake IMAP server, mail_fake_server.c, or the fake SMTP server,
+// smtp_fake_server.c), for the sealed password (kept behind a marker) and for the few board
+// services a mail job asks of its surroundings. The shell, the card and the clock are the reader's
+// test's own (a real shell, the card in memory).
 
 #include "mail_reader_net.h"
 
@@ -25,6 +26,15 @@ fake_imap_t reader_imap;
 unsigned reader_imap_opens;
 unsigned reader_reads_per_step;
 bool reader_net_down;
+fake_smtp_t reader_smtp;
+unsigned reader_smtp_opens;
+bool reader_smtp_down;
+
+void reader_smtp_reset(void) {
+    fake_smtp_init(&reader_smtp);
+    reader_smtp_opens = 0;
+    reader_smtp_down = false;
+}
 
 bool timesync_clock_set(void) {
     return true;
@@ -105,8 +115,27 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
         fake_imap_connect(&reader_imap);
         c->io = fake_imap_io(&reader_imap);
         c->fail = reader_net_down;
+    } else if (port == READER_SMTP_PORT) {
+        reader_smtp_opens++;
+        // The server's state anew, the test's knobs kept (a connection is a fresh session).
+        fake_smtp_t knobs = reader_smtp;
+        fake_smtp_init(&reader_smtp);
+        reader_smtp.auth = knobs.auth;
+        reader_smtp.size = knobs.size;
+        reader_smtp.refuse_rcpt = knobs.refuse_rcpt;
+        reader_smtp.refuse_mail = knobs.refuse_mail;
+        reader_smtp.data_code = knobs.data_code;
+        reader_smtp.dot_code = knobs.dot_code;
+        reader_smtp.close_after_dot = knobs.close_after_dot;
+        reader_smtp.silent_after_dot = knobs.silent_after_dot;
+        reader_smtp.chunk = knobs.chunk;
+        reader_smtp.wchunk = knobs.wchunk;
+        reader_smtp.user = knobs.user;
+        reader_smtp.password = knobs.password;
+        c->io = fake_smtp_io(&reader_smtp);
+        c->fail = reader_smtp_down;
     } else {
-        c->fail = true;                     // no SMTP server here: sending is PR 8's
+        c->fail = true;
     }
     return c;
 }

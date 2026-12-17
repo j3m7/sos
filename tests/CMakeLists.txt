@@ -1847,6 +1847,8 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c
     ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/view.c
     ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/editor.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${CMAKE_CURRENT_SOURCE_DIR}/smtp_fake_server.c
     ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c
     ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c

@@ -17,6 +17,15 @@
 // read again, the cursor following its message by UID. Nothing else in the reader holds the mail
 // lock beyond a call, so a stopped job leaves it free.
 //
+// `r` and `g` answer the message under the cursor (from the list or the message view), `m` writes
+// a new one: the draft is made under the capture (a reply: mail_reply_make(), the render and the
+// quote of `mail reply`) or at once (mail_compose_make()), and the file editor opens on it over
+// the list (edit_file_show()). Saved, the send is `mail send` split at its question: mail_send_make()
+// builds the message under the capture and its `ready` callback hands the summary to the reader,
+// which asks in its own bottom row: yes sends (mail_send_answer(), under the capture again),
+// edit reopens the editor, later keeps the draft. A question left open (the session ends, Ctrl-C,
+// the card pulled) is given up with mail_send_drop(), so nothing is left built or half sent.
+//
 // The card: the reader remembers files_card_last() at open. Unmounted (sdcard_mounted() false),
 // it keeps showing the rows it has and says so; mounted again as another card it closes, saying
 // "the card changed". The two are told apart because files_card_changed() is true for both.
@@ -29,6 +38,8 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "edit/edit.h"
+#include "edit/fsedit.h"
 #include "edit/fshost.h"
 #include "edit/fslist.h"
 #include "edit/fspager.h"
@@ -42,8 +53,10 @@
 #include "mail/imap.h"
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
+#include "mail/mail_send.h"
 #include "mail/mailbox.h"
 #include "mail/mime_view.h"
+#include "mail/outbox.h"
 #include "mail/store.h"
 #include "mail/sync.h"
 #include "shell/keys.h"
@@ -56,6 +69,10 @@
 #define TITLE_MAX     47            // what a list's status row holds of its title (list.h)
 #define ASK_TRASH     1             // a delete in Trash is permanent
 #define ASK_MOVE      2             // the folder a message moves to
+#define ASK_SEND      3             // the send question: yes, edit, later
+#define REPLY_CAPTURE 4096          // a reply's lines: the draft's name and what it left out
+#define BUILD_CAPTURE 1024          // a send's build: one failure line
+#define SEND_CAPTURE  2048          // a send's lines: the report and the copy for Sent
 #define EMPTY_RETRY_US 2000000u     // an empty list is read again this often
 
 // The program's own keys in the list: d u N F (the keys string), and these.
@@ -72,6 +89,9 @@ typedef enum {
     JOB_READ,                       // the render of a message
     JOB_SYNC,                       // `$`
     JOB_MOVE,                       // `s`, after its folder was asked for
+    JOB_REPLY,                      // `r`, `g`: the draft's making
+    JOB_BUILD,                      // the send's build, up to its question
+    JOB_SEND,                       // the send, after "yes"
 } job_t;
 
 typedef struct {
@@ -100,6 +120,14 @@ typedef struct {
     char msg_path[MAIL_SYNC_PATH_MAX];
     char view_path[MIME_VIEW_PATH_MAX];
     char note[96];                  // said on the pager's bottom line once it is open
+    // Writing: the draft, the editor over the list and the send question.
+    uint32_t reply_uid;             // the message `r` or `g` answers
+    bool reply_all;
+    bool editing;                   // the editor is on top: the next result is how it ended
+    char draft[OUTBOX_PATH_MAX];    // the draft being written or sent, "" for none
+    uint32_t ask_seq;               // the send question the build left (mail_send_drop() gives up)
+    bool asked;                     // ... and it is open in the bottom row
+    char ask_text[PROMPT_MSG_MAX];  // what it says
 } reader_t;
 
 static void free_reader(reader_t *r) {
@@ -244,6 +272,12 @@ static void show_status(reader_t *r, list_t *l) {
         words = sync_words(progress, sizeof(progress));
     else if (r->job == JOB_MOVE)
         words = "moving: Ctrl-C stops it";
+    else if (r->job == JOB_REPLY)
+        words = "making the draft: Ctrl-C stops it";
+    else if (r->job == JOB_BUILD)
+        words = "preparing the message: Ctrl-C stops it";
+    else if (r->job == JOB_SEND)
+        words = "sending: Ctrl-C stops it";
     else if (row != LIST_NO_ROW && unavailable(r, row))
         words = unavailable(r, row);
     list_set_status(l, words);
@@ -310,6 +344,12 @@ static void apply(reader_t *r, int key, uint32_t uid, bool permanent) {
 }
 
 static void ask_move(reader_t *r, uint32_t uid);
+static void cut_copy(char *out, size_t cap, const char *s);
+static void start_reply(fshost_t *h, reader_t *r, uint32_t uid, bool all);
+static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, size_t len,
+                         bool failed);
+static void writing_stopped(fshost_t *h, reader_t *r, job_t was);
+static void drop_question(reader_t *r);
 
 // A change key for message `uid`: the design's words for a marked or due row, the question for a
 // delete in Trash or a move's folder, else the change.
@@ -335,6 +375,10 @@ static void act(fshost_t *h, reader_t *r, int key, uint32_t uid) {
     }
     if (key == 's') {
         ask_move(r, uid);
+        return;
+    }
+    if (key == 'r' || key == 'g') {
+        start_reply(h, r, uid, key == 'g');
         return;
     }
     if (key == 'd' && mailbox_is_trash(r->mb)) {
@@ -365,6 +409,12 @@ static const char *wait_words(const reader_t *r) {
         return "syncing: wait, or Ctrl-C stops it";
     case JOB_MOVE:
         return "moving: wait, or Ctrl-C stops it";
+    case JOB_REPLY:
+        return "making the draft: wait, or Ctrl-C stops it";
+    case JOB_BUILD:
+        return "preparing the message: wait, or Ctrl-C stops it";
+    case JOB_SEND:
+        return "sending: wait, or Ctrl-C stops it";
     default:
         return "reading: wait, or Ctrl-C stops it";
     }
@@ -512,8 +562,10 @@ static void stop_job(fshost_t *h, reader_t *r) {
     r->job = JOB_NONE;
     if (was == JOB_SYNC)
         sync_done(h, r, "", 0, false, true);
-    else
+    else if (was == JOB_MOVE)
         move_done(h, r, "stopped", 7, true);
+    else
+        writing_stopped(h, r, was);
 }
 
 // --- reading: Enter, Right and J K ---------------------------------------------------------------
@@ -535,7 +587,7 @@ static void render_job(shell_t *sh, void *arg) {
 
 // Left, and the keys the list acts on: the pager's client closes the view with the key as the
 // result (design §5), and it says the reader's keys for `h`. `u` is the pager's own (a message
-// that is open is not deleted), and r g m are not claimed until they act.
+// that is open is not deleted).
 static bool pager_key(fshost_t *h, void *arg, int key) {
     (void)arg;
     switch (key) {
@@ -543,6 +595,9 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
     case 'N':
     case 'F':
     case 's':
+    case 'r':
+    case 'g':
+    case 'm':
     case 'J':
     case 'K':
         fshost_close(h, key);
@@ -552,7 +607,8 @@ static bool pager_key(fshost_t *h, void *arg, int key) {
         return true;
     case 'h':
     case '?':                           // the pager's help says `d` pages: here it deletes
-        fshost_message(h, "j/k line, Space/b page, d delete, N unread, F flag, s move, J/K other, q back");
+        fshost_message(h, "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, "
+                          "q back");
         return true;
     default:
         return false;
@@ -602,6 +658,7 @@ static void pump(fshost_t *h, reader_t *r) {
         return;
     case SHELL_CAPTURE_GONE:
         r->job = JOB_NONE;
+        drop_question(r);
         list_message(l, why ? why : "it stopped");
         return;
     case SHELL_CAPTURE_DONE:
@@ -609,6 +666,11 @@ static void pump(fshost_t *h, reader_t *r) {
     }
     job_t was = r->job;
     r->job = JOB_NONE;
+    if (was == JOB_REPLY || was == JOB_BUILD || was == JOB_SEND) {
+        writing_done(h, r, was, text ? text : "", text ? len : 0, failed);
+        heap_release(HEAP_EDIT, text);
+        return;
+    }
     if (was == JOB_SYNC || was == JOB_MOVE) {
         if (was == JOB_SYNC)
             sync_done(h, r, text ? text : "", text ? len : 0, failed, false);
@@ -725,6 +787,270 @@ static void next_unread(reader_t *r, list_t *l) {
     list_message(l, "no unread messages");
 }
 
+// --- writing: r g m and the send ----------------------------------------------------------------
+
+static const char *draft_name(const reader_t *r) {
+    const char *slash = strrchr(r->draft, '/');
+    return slash ? slash + 1 : r->draft;
+}
+
+// The command's own lines that start with `lead`, without it, one after another in `out` ("; "
+// between), leaving out those that hold `skip` (the progress lines). What a job said, for the
+// message line.
+static void joined_lines(const char *text, size_t len, const char *lead, const char *skip,
+                         char *out, size_t cap) {
+    size_t lead_n = strlen(lead), n = 0;
+    out[0] = '\0';
+    while (len && n + 1 < cap) {
+        size_t eol = 0;
+        while (eol < len && text[eol] != '\n')
+            eol++;
+        size_t end = eol;
+        while (end && (text[end - 1] == '\r' || text[end - 1] == ' '))
+            end--;
+        if (end > lead_n && !memcmp(text, lead, lead_n)) {
+            bool skipped = false;
+            for (size_t i = lead_n; skip && i + strlen(skip) <= end && !skipped; i++)
+                skipped = !memcmp(text + i, skip, strlen(skip));
+            if (!skipped)
+                n += (size_t)snprintf(out + n, cap - n, "%s%.*s", n ? "; " : "",
+                                      (int)(end - lead_n), text + lead_n);
+        }
+        text += eol < len ? eol + 1 : eol;
+        len -= eol < len ? eol + 1 : eol;
+    }
+    if (n >= cap)
+        out[cap - 1] = '\0';
+}
+
+// Words for a draft left on the card.
+static void say_kept(reader_t *r, const char *lead) {
+    char msg[PROMPT_MSG_MAX];
+    snprintf(msg, sizeof(msg), "%sdraft %s kept, not sent (mail drafts %s)", lead, draft_name(r),
+             r->account);
+    list_message(fslist_list(r->view), msg);
+}
+
+// A capture that was refused (the line is busy, no memory for its block): why, and the draft kept.
+static void refused_kept(reader_t *r, const char *why) {
+    char msg[PROMPT_MSG_MAX];
+    snprintf(msg, sizeof(msg), "%s; draft %s kept", why, draft_name(r));
+    list_message(fslist_list(r->view), msg);
+}
+
+// The send question left by the build, given up: its built message goes, the draft stays. Whatever
+// ends the reader's hold on it (an answer, Ctrl-C, the session ending, the card pulled) comes here.
+static void drop_question(reader_t *r) {
+    if (r->ask_seq)
+        mail_send_drop(r->ask_seq);
+    r->ask_seq = 0;
+    r->asked = false;
+}
+
+// The editor on the draft, over the list. Its refusal (too big, no memory, no card) is said on
+// the message line; the draft is there all the same.
+static void open_editor(fshost_t *h, reader_t *r) {
+    char why[360];
+    if (edit_file_show(h, r->draft, why, sizeof(why))) {
+        r->editing = true;
+        if (r->note[0])
+            fshost_message(h, r->note);
+    } else {
+        char msg[PROMPT_MSG_MAX];
+        snprintf(msg, sizeof(msg), "draft %s kept: %.80s", draft_name(r), why);
+        list_message(fslist_list(r->view), msg);
+    }
+    r->note[0] = '\0';
+}
+
+static void reply_made(shell_t *sh, const char *draft_path, void *arg) {
+    (void)sh;
+    snprintf(((reader_t *)arg)->draft, OUTBOX_PATH_MAX, "%s", draft_path);
+}
+
+static void reply_job(shell_t *sh, void *arg) {
+    reader_t *r = arg;
+    r->draft[0] = '\0';
+    mail_reply_make(sh, r->account, r->folder[0] ? r->folder : NULL, r->reply_uid, r->reply_all,
+                    reply_made, r);
+}
+
+// `r` or `g` on message `uid`: the draft made as `mail reply` makes it (the lock for the render
+// only), then the editor.
+static void start_reply(fshost_t *h, reader_t *r, uint32_t uid, bool all) {
+    list_t *l = fslist_list(r->view);
+    if (!card_ready(h, r))
+        return;
+    r->reply_uid = uid;
+    r->reply_all = all;
+    const char *refused = shell_capture_call(r->sh, reply_job, r, REPLY_CAPTURE);
+    if (refused) {
+        list_message(l, refused);
+        return;
+    }
+    r->job = JOB_REPLY;
+    show_status(r, l);
+}
+
+// `m`: a new draft, made at once (nothing to wait for), then the editor.
+static void start_compose(fshost_t *h, reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    if (!card_ready(h, r))
+        return;
+    const char *why = mail_compose_make(r->sh, r->account, NULL, r->draft);
+    if (why) {
+        char msg[PROMPT_MSG_MAX];
+        r->draft[0] = '\0';
+        snprintf(msg, sizeof(msg), "can't make a draft: %s", why);
+        list_message(l, msg);
+        return;
+    }
+    snprintf(r->note, sizeof(r->note), "new draft %s: Ctrl-S saves and sends, Ctrl-Q leaves",
+             draft_name(r));
+    open_editor(h, r);
+}
+
+// The send question's words: who it goes to and what it is about, and the three answers.
+static void send_ready(shell_t *sh, const mail_send_ready_t *s, void *arg) {
+    (void)sh;
+    reader_t *r = arg;
+    const outbox_env_t *e = s->env;
+    char to[32], subject[40], more[12] = "";
+    cut_copy(to, sizeof(to), e->nrcpt ? e->rcpt[0] : "nobody");
+    cut_copy(subject, sizeof(subject), e->subject[0] ? e->subject : "(no subject)");
+    if (e->nrcpt > 1)
+        snprintf(more, sizeof(more), " +%u", e->nrcpt - 1);
+    snprintf(r->ask_text, sizeof(r->ask_text), "Send \"%s\" to %s%s? (y)es, (e)dit, (l)ater",
+             subject, to, more);
+    r->ask_seq = s->seq;
+    r->asked = false;
+}
+
+static void build_job(shell_t *sh, void *arg) {
+    reader_t *r = arg;
+    const char *name = draft_name(r);
+    mail_send_make(sh, r->account, name, send_ready, r);
+}
+
+// The draft was saved: the message built under the capture, then the question (client_step).
+static void start_send(fshost_t *h, reader_t *r) {
+    list_t *l = fslist_list(r->view);
+    if (!card_ready(h, r))
+        return;
+    const char *refused = shell_capture_call(r->sh, build_job, r, BUILD_CAPTURE);
+    if (refused) {
+        refused_kept(r, refused);
+        return;
+    }
+    r->job = JOB_BUILD;
+    show_status(r, l);
+}
+
+// The send question in the bottom row, once the list's row is free for it (a search the user is
+// typing waits its turn); the keys string is static, the prompt keeps its pointer.
+static void ask_send(reader_t *r) {
+    static const char answers[] = "yelq";
+    if (r->ask_seq && !r->asked)
+        r->asked = list_choose(fslist_list(r->view), ASK_SEND, r->ask_text, answers);
+}
+
+static void send_job(shell_t *sh, void *arg) {
+    mail_send_answer(sh, (uint32_t)(uintptr_t)arg);
+}
+
+// The answer to the send question. "later" and a cancel give it up and keep the draft; `q` does
+// the same and leaves the reader; "edit" gives it up and reopens the editor; "yes" is the send.
+static void answered_send(fshost_t *h, reader_t *r, const list_answer_t *a) {
+    uint32_t seq = r->ask_seq;
+    r->asked = false;
+    if (!seq)
+        return;
+    if (a->cancelled || a->choice == 'l' || a->choice == 'q') {
+        drop_question(r);
+        if (a->choice == 'q') {
+            fshost_say(h, false, "mail: draft %s kept, not sent (mail drafts %s)", draft_name(r),
+                       r->account);
+            fshost_close(h, 0);
+        } else {
+            say_kept(r, "");
+        }
+    } else if (a->choice == 'e') {
+        drop_question(r);
+        r->note[0] = '\0';
+        open_editor(h, r);
+    } else if (!card_ready(h, r)) {
+        drop_question(r);                       // said: the card is out, or the reader closes
+    } else {
+        r->ask_seq = 0;                         // the send's now
+        const char *refused = shell_capture_call(r->sh, send_job, (void *)(uintptr_t)seq,
+                                                 SEND_CAPTURE);
+        if (refused) {
+            mail_send_drop(seq);
+            refused_kept(r, refused);
+        } else {
+            r->job = JOB_SEND;
+            show_status(r, fslist_list(r->view));
+        }
+    }
+}
+
+// The editor closed over the list: saved, the message is built for the question; else the draft
+// is left as it is.
+static void edited(fshost_t *h, reader_t *r, int ended) {
+    if (ended & FSEDIT_SAVED)
+        start_send(h, r);
+    else
+        say_kept(r, (ended & FSEDIT_DISCARDED) ? "changes dropped; " : "");
+}
+
+// A draft's making, the build or the send ended: what to do next, or what it said.
+static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, size_t len,
+                         bool failed) {
+    char said[PROMPT_MSG_MAX];
+    list_t *l = fslist_list(r->view);
+    if (was == JOB_REPLY) {
+        joined_lines(text, len, "mail reply: ", NULL, said, sizeof(said));
+        if (r->draft[0] && !failed) {
+            snprintf(r->note, sizeof(r->note), "%.*s", (int)sizeof(r->note) - 1,
+                     said[0] ? said : "reply: Ctrl-S saves, Ctrl-Q leaves");
+            open_editor(h, r);
+        } else {
+            list_message(l, said[0] ? said : "the reply failed");
+        }
+    } else if (was == JOB_BUILD) {
+        joined_lines(text, len, "mail send: ", NULL, said, sizeof(said));
+        if (!r->ask_seq) {                      // refused: the draft stays as it is
+            list_message(l, said[0] ? said : "the message couldn't be built");
+            if (failed)
+                say_kept(r, "");
+        }
+    } else {
+        reload_after(h, r, false);              // a sent reply's \Answered shows on its row
+        joined_lines(text, len, "mail send: ", "connecting to", said, sizeof(said));
+        list_message(l, said[0] ? said : failed ? "not sent" : "sent");
+    }
+}
+
+// Ctrl-C while the draft is being made, the message built or sent: it is ended by its own cancel
+// path (a reply gives its placeholder back, a send aborts before or after the dot).
+static void writing_stopped(fshost_t *h, reader_t *r, job_t was) {
+    char msg[PROMPT_MSG_MAX];
+    list_t *l = fslist_list(r->view);
+    if (was == JOB_REPLY) {
+        list_message(l, "stopped; no draft made");
+    } else if (was == JOB_BUILD) {
+        drop_question(r);
+        say_kept(r, "stopped; ");
+    } else {
+        reload_after(h, r, false);
+        snprintf(msg, sizeof(msg), outbox_maybe_sent(files_cred(r->sh), r->draft)
+                                       ? "stopped: it may have been sent (check Sent); draft %s kept"
+                                       : "stopped; not sent; draft %s kept",
+                 draft_name(r));
+        list_message(l, msg);
+    }
+}
+
 // --- the list's client ---------------------------------------------------------------------------
 
 static void client_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
@@ -753,6 +1079,8 @@ static void client_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, b
         next_unread(r, l);
     } else if (key == '$') {
         start_sync(h, r);
+    } else if (key == 'm') {
+        start_compose(h, r);
     } else if (i != LIST_NO_ROW && key == KEY_RIGHT) {
         read_message(h, r, i);
     } else if (i != LIST_NO_ROW) {
@@ -764,7 +1092,9 @@ static void client_answer(fshost_t *h, fslist_t *v, void *arg, const list_answer
     reader_t *r = arg;
     (void)v;
     (void)i;
-    if (a->id == ASK_TRASH && !a->cancelled && a->choice == 'y' && card_ready(h, r))
+    if (a->id == ASK_SEND)
+        answered_send(h, r, a);
+    else if (a->id == ASK_TRASH && !a->cancelled && a->choice == 'y' && card_ready(h, r))
         apply(r, 'd', r->ask_uid, true);
     else if (a->id == ASK_MOVE && !a->cancelled && a->text)
         start_move(h, r, a->text);
@@ -785,7 +1115,8 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         list_message(l, "the folder's index can't be read from the card");
     }
     show_status(r, l);
-    if (r->job)                                 // a sync, a move or a render runs: nothing else
+    ask_send(r);
+    if (r->job || (r->ask_seq && !r->asked))    // a job runs, or the question waits for its row
         return FSHOST_NOW;
     if (mailbox_rows(r->mb) || card_of(r) != CARD_SAME)
         return FSHOST_NONE;
@@ -806,9 +1137,14 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
 static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     reader_t *r = arg;
     (void)v;
-    if (result == 'J' || result == 'K')
+    if (r->editing) {                           // the editor was on top: how it ended
+        r->editing = false;
+        edited(h, r, result);
+    } else if (result == 'J' || result == 'K') {
         neighbour(h, r, result == 'J');
-    else if (result)
+    } else if (result == 'm') {
+        start_compose(h, r);
+    } else if (result)
         act(h, r, result, r->read_uid);
 }
 
@@ -816,6 +1152,7 @@ static void client_result(fshost_t *h, fslist_t *v, void *arg, int result) {
 static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     reader_t *r = arg;
     (void)v;
+    drop_question(r);
     if (r->job) {
         char *text;
         size_t len;
@@ -913,7 +1250,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     }
     list_source_t src = {.count = src_count, .row = src_row, .attr = src_attr,
                          .window = src_window, .ctx = r};
-    r->view = fslist_new(&reader_client, r, r->title, src, "dNFus$");
+    r->view = fslist_new(&reader_client, r, r->title, src, "dNFus$rgm");
     if (!r->view) {
         snprintf(why, cap, "out of memory");
         free_reader(r);

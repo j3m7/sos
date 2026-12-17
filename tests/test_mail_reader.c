@@ -98,6 +98,14 @@ const fs_cred_t *files_cred(const shell_t *sh) {
     (void)sh;
     return &FS_USER;
 }
+bool files_write_allowed(const shell_t *sh, const char *path) {
+    (void)sh; (void)path;
+    return true;
+}
+bool files_change_allowed(shell_t *sh, const char *path) {
+    (void)sh; (void)path;
+    return true;
+}
 void files_cat(shell_t *sh, const char *who, const char *arg) {
     (void)sh; (void)who; (void)arg;
 }
@@ -184,9 +192,6 @@ const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool app
 const char *mail_store_remove(const fs_cred_t *who, const char *name) {
     (void)who; (void)name;
     return "not in this test";
-}
-void edit_command(shell_t *sh, int argc, char **argv) {
-    (void)sh; (void)argc; (void)argv;
 }
 uint64_t time_us_64(void);
 uint64_t time_us_64(void) {
@@ -407,6 +412,7 @@ static void fresh(void) {
     reader_imap_opens = 0;
     reader_reads_per_step = 0;
     reader_net_down = false;
+    reader_smtp_reset();
     shell_init(&sh, &io_ssh, &fake);
     fake.out_len = 0;
     fake.out[0] = '\0';
@@ -1679,7 +1685,7 @@ TEST(h_in_the_message_view_says_the_readers_keys_not_the_pagers) {
     run_mail("mail");
     keys("\r");
     keys("h");
-    CHECK(shows(t_rows - 1, "d delete, N unread, F flag, s move, J/K other, q back"));
+    CHECK(shows(t_rows - 1, "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, q back"));
     CHECK(!shows(t_rows - 1, "d/u half"));
     CHECK(row_with("Body of message 2") >= 0);          // still the message
     CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
@@ -1931,6 +1937,84 @@ TEST(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock) {
     nothing_left();
 }
 
+// --- `r`, `g`, `m` and the send: the editor over the list and the question ---------------------------
+
+#define CTRLS    "\x13"
+#define CTRLQ    "\x11"
+#define CTRLEND  "\x1b[1;5F"
+#define DRAFTS   "/var/mail/_drafts/work"
+#define OUTDIR   "/var/mail/_out/work"
+
+// Names in a directory of the card (the drafts, the built messages), `n` of them at most.
+static unsigned dir_count(const char *path, char first[64]) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    unsigned n = 0;
+    if (first)
+        first[0] = '\0';
+    if (fs_opendir(&d, &FS_SYSTEM, path) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        if (!n && first)
+            snprintf(first, 64, "%.63s", fi.name);
+        n++;
+    }
+    fs_closedir(&d);
+    return n;
+}
+
+// A draft's text on the card, "" if it isn't there.
+static const char *draft_text(const char *name) {
+    static char buf[16384];
+    char path[160];
+    size_t n = 0;
+    snprintf(path, sizeof(path), DRAFTS "/%s", name);
+    buf[0] = '\0';
+    if (fs_mem_get(path, buf, sizeof(buf) - 1, &n) == FS_OK)
+        buf[n] = '\0';
+    return buf;
+}
+
+// The answer is typed at the end of the draft, saved, and the editor left.
+static void write_and_leave(const char *text) {
+    keys(CTRLEND);
+    keys(text);
+    keys(CTRLS);
+    keys(CTRLQ);
+}
+
+TEST(r_makes_the_draft_opens_the_editor_and_yes_sends_it_and_marks_the_row_answered) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    CHECK(shows(0, "Subject 3"));
+    keys("r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(strstr(draft_text("draft-1"), "In-Reply-To: <m3@example.com>"));
+    CHECK(row_with("Re: Subject 3") >= 0);
+    CHECK(row_with("> Body of message 3") >= 0);
+    CHECK(!lock_held());                                // the lock was the render's only
+    write_and_leave("Thanks, Ana.");
+    CHECK(says("Send \"Re: Subject 3\" to ana@example.com? (y)es, (e)dit, (l)ater"));
+    CHECK(!lock_held());                                // a question holds nothing
+    CHECK_EQ(dir_count(OUTDIR, NULL), 1u);              // the message as it goes out
+    CHECK_EQ(reader_smtp_opens, 0u);
+    keys("y");
+    job_ends();
+    CHECK(says("sent to 1 recipient"));
+    CHECK_EQ(reader_smtp_opens, 1u);
+    CHECK_EQ(reader_smtp.messages, 1u);
+    CHECK(strstr(reader_smtp.data, "Thanks, Ana."));
+    CHECK(strstr(reader_smtp.data, "In-Reply-To: <m3@example.com>"));
+    CHECK(strstr(reader_smtp.data, "To: Ana3 <ana@example.com>"));
+    CHECK(draft_text("draft-1")[0] == '\0');            // settled as `mail send` does
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    CHECK(eff(3) & IMAP_FLAG_ANSWERED);                 // the answered mark, on the row
+    CHECK(strncmp(t_line(0), "N A ", 4) == 0 || strncmp(t_line(0), "  A ", 4) == 0);
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
     RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
@@ -1980,4 +2064,5 @@ TEST_MAIN(
     RUN(a_hostile_sender_and_subject_reach_the_row_as_plain_cells);
     RUN(a_failed_render_does_not_fail_the_readers_job);
     RUN(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock);
+    RUN(r_makes_the_draft_opens_the_editor_and_yes_sends_it_and_marks_the_row_answered);
 )
