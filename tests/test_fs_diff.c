@@ -1,23 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The differential test (docs/design/ext4.md §8 item 3, #1268): seeded random sequences of the
-// layer's calls over a small tree, run on real FatFs (an exFAT RAM disk, as test_fs_layer_fatfs
-// has it) and on lwext4 (an ext4 RAM disk, as test_fs_layer_ext4 has it), and compared call by
-// call: the code each call returns, the bytes read, sizes, kinds, and listings as sets.
+// The differential test (docs/design/ext4.md §8 item 3, #1268; decision 51): seeded random
+// sequences of the layer's calls over a small tree, run on the backend in memory
+// (src/fs/fs_mem.c), which most host tests have for a card, and on lwext4 (an ext4 RAM disk, as
+// test_fs_layer_ext4 has it), and compared call by call. It is what holds the card in memory to
+// ext4's rules: a test that passes on one then passes on the other.
 //
-// One process holds both backends: a sequence runs whole on FatFs and leaves a trace, one line
+// One process holds both backends: a sequence runs whole in memory and leaves a trace, one line
 // per step, then runs whole on ext4 from a fresh image, and the traces are compared. A mismatch
 // prints the seed, the step and both lines.
 //
-// What isn't compared, as §4 lets the backends differ:
-//   - Directory times, identities and sizes (§4.4, §4.1).
-//   - FS_NOPATH and FS_NOTDIR: one code here (a file on the way is FS_NOTDIR over ext4).
-//   - A file's size and time in fs_stat() and listings while a handle has it open to write:
-//     FatFs's entry says what the last sync wrote, ext4's inode says what is there now.
+// Compared: the code each call returns (FS_NOPATH and FS_NOTDIR are two), the bytes read, sizes
+// (a file's while it is open to write, and a directory's), kinds, times, modes and owners,
+// whether an entry has an identity and whether a handle's is its path's, and listings as sets.
+// After every step the root is asked what it is, so its time, mode and owner are compared at
+// each one. The names are plain ones, ones that differ only in case or in a dot or a space at
+// the end, one of 250 bytes with one of 8 and one of 9 (two long ones and the first fit a whole
+// path, with the second they don't), and now and then ".", "..", the ext4 backend's own
+// ".removing", and names of 255 and 256 bytes; '\' separates now and then, and a '/' ends a
+// path. A close is now and then fs_close_at(), with a time the card holds or one it doesn't, and
+// a rename now and then a replace of one file by another in a directory below the root.
+//
+// What isn't compared, since the card in memory doesn't model it (fs_mem.c's list):
+//   - The value of an identity.
+//   - The order of a listing: hash order on ext4, the slots' in memory.
 //   - lost+found, in ext4's root.
-// Names come from a pool of lower-case letters, so exFAT's case and trailing-dot rules don't
-// apply. File times are compared, with the clock moved in even seconds (FAT's 2-second steps).
+//   - Space: neither card fills here. No file reaches the size at which the ext4 backend
+//     removes or empties in the background, and no directory outgrows a block.
+// And one thing set by hand: the root in memory is given the time the ext4 image was made at.
+//
+// What the sequences don't draw, so that a rule about it could change on one side unseen here:
+// fs_dir_tell() and fs_dir_seek(), a directory handle held while its directory is removed,
+// mount, unmount, format and a card change, and a ".." after names that fill the path (the
+// length counted again). tests/test_fs_layer.c, which runs on both backends, has the first
+// two and the card change; the volume calls are each backend's own (fs_mem.c's list).
 //
 // ctest runs a fixed set of seeds. By hand: test_fs_diff --seeds N [--from S] [--steps K].
 
@@ -28,39 +45,29 @@
 #include <unistd.h>
 
 #include <ext4.h>
-#include "ff.h"
 
 #include "core/wdog.h"
 #include "ext4_ramdisk.h"
-#include "files/sdcard.h"
 #include "fs/ext4_format.h"
 #include "fs/fs.h"
 #include "fs/fs_backend.h"
 #include "fs/fs_ext4.h"
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs_mem.h"
 #include "test.h"
-#include "time/timeconv.h"
 
 #define EXT4_IMAGE_BYTES (32u << 20)
 #define SLOTS 4
-#define LINE 512
-#define T0 1798761600                   // 2027-01-01 00:00:00 UTC, even
+#define LINE 2048
+#define T0 1798761600                   // 2027-01-01 00:00:00 UTC
 
-typedef enum { FAT, EXT4 } side_t;
+typedef enum { MEM, EXT4 } side_t;
 
 // --- the two cards ----------------------------------------------------------------------------
 
-static fsck_disk_t *fat_disk;
-static uint32_t fat_generation = 1;
 static ramdisk_t ext4_rd;
 static uint8_t *ext4_formatted;
 static int64_t clock_now;
 static bool ext4_check = true;
-
-uint32_t sdcard_generation(void) {
-    return fat_generation;
-}
 
 void wdog_feed(void) {
 }
@@ -71,8 +78,7 @@ static int64_t ext4_now(void) {
 
 static void set_clock(int64_t t) {
     clock_now = t;
-    WORD fdate, ftime;
-    fsck_disk_fattime = timeconv_to_fat(t, &fdate, &ftime) ? (DWORD)fdate << 16 | ftime : 0;
+    fs_mem_set_time(t);
 }
 
 static void mount_ext4(void) {
@@ -87,27 +93,17 @@ static void mount_ext4(void) {
 
 // The side's card as just formatted, mounted, under the layer.
 static void start(side_t side) {
-    set_clock(T0);
-    if (side == FAT) {
-        if (!fat_disk) {
-            fat_disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-            if (!fat_disk) {
-                fprintf(stderr, "test_fs_diff: f_mkfs failed\n");
-                exit(1);
-            }
-            fsck_disk_snapshot(fat_disk);
-        } else {
-            fsck_disk_unmount();
-            fsck_disk_restore(fat_disk);
-        }
-        if (!fsck_disk_mount(fat_disk)) {
-            fprintf(stderr, "test_fs_diff: the FAT RAM disk doesn't mount\n");
+    if (side == MEM) {
+        fs_mem_reset();
+        fs_mem_set_capacity(EXT4_IMAGE_BYTES);      // neither card fills in a sequence
+        set_clock(T0);
+        fs_init(&fs_mem_backend);
+        // The root's date is the format's on the ext4 side: T0, when the image was made.
+        if (fs_set_times(&FS_SYSTEM, "/", T0) != FS_OK)
             exit(1);
-        }
-        fat_generation++;
-        fs_init(&fs_fat_backend);
         return;
     }
+    set_clock(T0);
     if (!ext4_formatted) {
         if (!ramdisk_open(&ext4_rd, EXT4_IMAGE_BYTES))
             exit(1);
@@ -164,14 +160,62 @@ static uint32_t below(uint32_t n) {
     return n ? next() % n : 0;
 }
 
-// A path of one to three names from the pool: the same names serve as files and directories,
-// so that a file on the way, a directory where a file is wanted and the reverse all come up.
+// The pool of names. The same names serve as files and directories, so that a file on the way, a
+// directory where a file is wanted and the reverse all come up. Beside three plain names, one
+// for each rule of exFAT's that ext4 hasn't: "A" is not "a", "b." is not "b", "c " is not "c".
+// LONG is 250 bytes: under two of them a name of 8 bytes makes a path of 511, the longest, and
+// one of 9 a path too long (FS_EXT4_PATH_MAX), so the limit is met from both sides.
+#define L10 "LLLLLLLLLL"
+#define L50 L10 L10 L10 L10 L10
+#define LONG L50 L50 L50 L50 L50
+static const char *const pool[] = { "a", "b", "c", "A", "b.", "c ", "12345678", "123456789", LONG };
+// The longest name and one byte more.
+#define N50 "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+#define N255 N50 N50 N50 N50 N50 "NNNNN"
+#define N256 "M" N255
+#define POOL (sizeof pool / sizeof *pool)
+#define PATH 800                        // three long names and their separators
+
+_Static_assert(sizeof LONG - 1 == 250, "the long name's length");
+_Static_assert(sizeof N255 - 1 == 255 && sizeof N256 - 1 == 256, "the longest name, and one more");
+_Static_assert(FS_MEM_PATH_MAX == FS_EXT4_PATH_MAX, "the in-memory card's longest path is ext4's");
+
+// A path for the trace: a run of one character (the long names) written short.
+static const char *shown(const char *path) {
+    static char out[4][PATH];
+    static unsigned turn;
+    char *o = out[turn++ % 4];
+    size_t len = 0;
+    for (const char *p = path; *p && len + 16 < PATH;) {
+        size_t run = strspn(p, (const char[]){ *p, 0 });
+        if (run >= 16) {
+            len += (size_t)snprintf(o + len, PATH - len, "<%cx%zu>", *p, run);
+            p += run;
+        } else {
+            o[len++] = *p++;
+        }
+    }
+    o[len] = 0;
+    return o;
+}
+
+// A path of one to three names from the pool. Now and then a name is ".", "..", the ext4
+// backend's own directory or one at the limit of a name's length, a separator is '\', or the
+// path ends in '/': the spellings the backends read themselves.
 static void random_path(char *out, size_t cap) {
-    static const char *const names[] = { "a", "b", "c", "d", "e" };
     unsigned depth = 1 + below(3);
     size_t len = 0;
-    for (unsigned i = 0; i < depth; i++)
-        len += (size_t)snprintf(out + len, cap - len, "/%s", names[below(5)]);
+    for (unsigned i = 0; i < depth; i++) {
+        unsigned odd = below(48);
+        unsigned pick = below(POOL + 3);    // the long name four times as often: three deep
+        const char *name = odd == 0 ? ".." : odd == 1 ? "." : odd == 2 ? ".removing"
+                         : odd == 3 ? N255 : odd == 4 ? N256
+                         : pool[pick < POOL ? pick : POOL - 1];
+        char sep = i > 0 && below(16) == 0 ? '\\' : '/';
+        len += (size_t)snprintf(out + len, cap - len, "%c%s", sep, name);
+    }
+    if (below(24) == 0)
+        snprintf(out + len, cap - len, "/");
 }
 
 static const unsigned open_flags[] = {
@@ -183,32 +227,25 @@ static const unsigned open_flags[] = {
     FS_O_WRITE | FS_O_CREATE | FS_O_APPEND,
     FS_O_READ | FS_O_WRITE | FS_O_CREATE,
     FS_O_WRITE | FS_O_APPEND,
+    FS_O_READ | FS_O_CREATE,
+    FS_O_READ | FS_O_CREATE | FS_O_TRUNC,
+    FS_O_READ | FS_O_CREATE | FS_O_EXCL,
 };
 
 typedef struct {
-    bool open, writes;
-    char path[64];
+    bool open;
     fs_file_t f;
 } slot_t;
 
 static slot_t slots[SLOTS];
 
-// The code's name, FS_NOTDIR read as FS_NOPATH.
 static const char *code(fs_err_t e) {
     static const char *const names[] = {
-        "OK", "NOENT", "NOPATH", "EXIST", "NOPATH", "ISDIR", "NOTEMPTY", "ACCES", "BUSY",
+        "OK", "NOENT", "NOPATH", "EXIST", "NOTDIR", "ISDIR", "NOTEMPTY", "ACCES", "BUSY",
         "NOSPC", "NFILE", "NAMETOOLONG", "INVAL", "IO", "NOMEM", "NOCARD", "STALE", "REVOKED",
         "CORRUPT", "ROFS",
     };
     return (unsigned)e < sizeof names / sizeof *names ? names[e] : "?";
-}
-
-// Whether a handle has `path` open to write: its size and time are then the backend's own.
-static bool written_now(const char *path) {
-    for (unsigned i = 0; i < SLOTS; i++)
-        if (slots[i].open && slots[i].writes && !strcmp(slots[i].path, path))
-            return true;
-    return false;
 }
 
 static uint32_t hash(const uint8_t *p, size_t n) {
@@ -218,14 +255,13 @@ static uint32_t hash(const uint8_t *p, size_t n) {
     return h;
 }
 
-static void stat_words(char *out, size_t cap, const char *path, const fs_stat_t *st) {
-    if (st->kind != FS_KIND_FILE)
-        snprintf(out, cap, "dir");
-    else if (written_now(path))
-        snprintf(out, cap, "file (open to write)");
-    else
-        snprintf(out, cap, "file %llu t%lld", (unsigned long long)st->size,
-                 (long long)st->mtime);
+// What fs_stat() and fs_readdir() say of an entry, but the identity's value (the header).
+static void stat_words(char *out, size_t cap, const fs_stat_t *st) {
+    snprintf(out, cap, "%s %llu t%lld m%o u%u g%u%s",
+             st->kind == FS_KIND_FILE ? "file" : st->kind == FS_KIND_DIR ? "dir" : "other",
+             (unsigned long long)st->size,
+             (long long)st->mtime, (unsigned)st->mode, (unsigned)st->uid, (unsigned)st->gid,
+             st->id.ino ? "" : " no-id");
 }
 
 static int by_name(const void *a, const void *b) {
@@ -237,44 +273,43 @@ static void listing(char *out, size_t cap, const char *path) {
     fs_dir_t d;
     fs_err_t err = fs_opendir(&d, &FS_USER, path);
     if (err != FS_OK) {
-        snprintf(out, cap, "opendir %s: %s", path, code(err));
+        snprintf(out, cap, "opendir %s: %s", shown(path), code(err));
         return;
     }
-    static char entries[32][320];
+    static char entries[32][384];
     const char *sorted[32];
     unsigned n = 0;
+    fs_id_t id = { 0 };
+    fs_err_t id_err = fs_dir_id(&d, &id);
     for (;;) {
         fs_stat_t st;
         err = fs_readdir(&d, &st);
         if (err != FS_OK || st.name[0] == 0)
             break;
-        if (!strcmp(path, "/") && !strcmp(st.name, "lost+found"))
+        if (!strcmp(st.name, "lost+found"))
             continue;
         if (n == 32) {
             err = FS_NOMEM;
             break;
         }
-        char full[320], words[64];
-        if (strlen(st.name) > 16) {
-            err = FS_NAMETOOLONG;
-            break;
-        }
-        snprintf(full, sizeof full, "%s/%s", strcmp(path, "/") ? path : "", st.name);
-        stat_words(words, sizeof words, full, &st);
-        snprintf(entries[n], sizeof entries[n], "%s=%s", st.name, words);
+        char words[96];
+        stat_words(words, sizeof words, &st);
+        snprintf(entries[n], sizeof entries[n], "%s=%s", shown(st.name), words);
         sorted[n] = entries[n];
         n++;
     }
     fs_err_t closed = fs_closedir(&d);
     qsort(sorted, n, sizeof *sorted, by_name);
-    size_t len = (size_t)snprintf(out, cap, "ls %s: %s %s [", path, code(err), code(closed));
+    size_t len = (size_t)snprintf(out, cap, "ls %s: %s %s id %s%s [", shown(path), code(err),
+                                  code(closed), code(id_err), id.ino ? "" : " none");
     for (unsigned i = 0; i < n && len < cap; i++)
-        len += (size_t)snprintf(out + len, cap - len, "%s%s", i ? " " : "", sorted[i]);
+        len += (size_t)snprintf(out + len, cap - len, "%s%s", i ? ", " : "", sorted[i]);
     if (len < cap)
         snprintf(out + len, cap - len, "]");
 }
 
-// What a path and its parent are, in one letter each: f file, d directory, - missing, ? other.
+// What a path and its parent (by the path's text) are, in one letter each: f file, d directory,
+// - missing, ? other.
 static char kind_of(const char *path) {
     fs_stat_t st;
     fs_err_t err = fs_stat(&FS_USER, path, &st);
@@ -282,7 +317,7 @@ static char kind_of(const char *path) {
 }
 
 static void kinds(char *out, size_t cap, const char *from, const char *to) {
-    char pf[64], pt[64];
+    char pf[PATH], pt[PATH];
     snprintf(pf, sizeof pf, "%s", from);
     snprintf(pt, sizeof pt, "%s", to);
     char *sf = strrchr(pf, '/'), *st = strrchr(pt, '/');
@@ -291,27 +326,29 @@ static void kinds(char *out, size_t cap, const char *from, const char *to) {
     snprintf(out, cap, "%c%c %c%c", kind_of(pf), kind_of(from), kind_of(pt), kind_of(to));
 }
 
-// A rename that went through: the handles' paths under its old name follow it.
-static void moved(const char *from, const char *to) {
-    size_t lf = strlen(from);
-    for (unsigned i = 0; i < SLOTS; i++) {
-        char *p = slots[i].path;
-        if (!slots[i].open || strncmp(p, from, lf) || (p[lf] && p[lf] != '/'))
-            continue;
-        char rest[64];
-        size_t lr = strlen(p + lf), lt = strlen(to);
-        if (lt + lr >= sizeof slots[i].path)
-            continue;                   // can't happen: paths are three short names at most
-        memcpy(rest, p + lf, lr + 1);
-        memcpy(p, to, lt);
-        memcpy(p + lt, rest, lr + 1);
+// One close in four gives the file a time: one the card holds, or one it doesn't (a plain close).
+static void close_slot(char *out, size_t cap, unsigned s) {
+    static const int64_t times[] = { 0, -1, T0 - 1000, 0x7FFFFFFF, 0x80000000ll };
+    unsigned pick = below(4 * sizeof times / sizeof *times);
+    slots[s].open = false;
+    if (pick < sizeof times / sizeof *times) {
+        fs_err_t err = fs_close_at(&slots[s].f, times[pick]);
+        snprintf(out, cap, "close %u at %lld: %s", s, (long long)times[pick], code(err));
+    } else {
+        snprintf(out, cap, "close %u: %s", s, code(fs_close(&slots[s].f)));
     }
 }
 
-static void close_slot(char *out, size_t cap, unsigned s) {
-    fs_err_t err = fs_close(&slots[s].f);
-    slots[s].open = false;
-    snprintf(out, cap, "close %u: %s", s, code(err));
+// What the root is, after a step: its time moves when an entry in it changes and at the first
+// replace, and a path that names it may change its mode, owner or time.
+static void root_words(char *line) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_USER, "/", &st);
+    char words[96] = "";
+    if (err == FS_OK)
+        stat_words(words, sizeof words, &st);
+    size_t len = strlen(line);
+    snprintf(line + len, LINE - len, " | / %s %s", code(err), words);
 }
 
 // One step: what it did and what came back, in words that must be the same on both sides.
@@ -319,9 +356,9 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
     static uint8_t buf[4096], got_buf[4096];
     unsigned s = below(SLOTS);
     slot_t *sl = &slots[s];
-    char path[64], to[64];
+    char path[PATH], to[PATH];
     random_path(path, sizeof path);
-    switch (below(16)) {
+    switch (below(20)) {
     case 0:
     case 1:
     case 2: {
@@ -331,12 +368,20 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         }
         unsigned flags = open_flags[below(sizeof open_flags / sizeof *open_flags)];
         fs_err_t err = fs_open(&sl->f, &FS_USER, path, flags);
+        const char *id_words = "";
         if (err == FS_OK) {
+            // The handle's identity is the path's: what a caller compares to see the same file.
             sl->open = true;
-            sl->writes = flags & FS_O_WRITE;
-            snprintf(sl->path, sizeof sl->path, "%s", path);
+            fs_id_t id = { 0 };
+            fs_stat_t st;
+            fs_err_t id_err = fs_file_id(&sl->f, &id);
+            fs_err_t st_err = fs_stat(&FS_USER, path, &st);
+            id_words = id_err != FS_OK || st_err != FS_OK ? ", id or stat failed"
+                     : id.ino == 0 ? ", no id"
+                     : id.ino == st.id.ino && id.gen == st.id.gen ? ", id as stat's"
+                     : ", id not stat's";
         }
-        snprintf(out, cap, "open %u %s %#x: %s", s, path, flags, code(err));
+        snprintf(out, cap, "open %u %s %#x: %s%s", s, shown(path), flags, code(err), id_words);
         return;
     }
     case 3:
@@ -366,8 +411,9 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
     case 7: {
         if (!sl->open)
             break;
-        // Within the file: FatFs extends a file with what its clusters held, not zeros.
-        uint64_t pos = below((uint32_t)fs_size(&sl->f) + 1);
+        // Past the end too: a handle that writes extends the file with zeros, one that only
+        // reads stops at the end.
+        uint64_t pos = below((uint32_t)fs_size(&sl->f) + 3000);
         fs_err_t err = fs_seek(&sl->f, pos);
         snprintf(out, cap, "seek %u %llu: %s, at %llu of %llu", s, (unsigned long long)pos,
                  code(err), (unsigned long long)fs_tell(&sl->f),
@@ -388,33 +434,54 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         close_slot(out, cap, s);
         return;
     case 10:
-        snprintf(out, cap, "mkdir %s: %s", path, code(fs_mkdir(&FS_USER, path)));
+        snprintf(out, cap, "mkdir %s: %s", shown(path), code(fs_mkdir(&FS_USER, path)));
         return;
     case 11:
-        snprintf(out, cap, "remove %s: %s", path, code(fs_remove(&FS_USER, path)));
+        snprintf(out, cap, "remove %s: %s", shown(path), code(fs_remove(&FS_USER, path)));
         return;
     case 12:
+    case 13: {
+        if (below(6) == 0) {
+            // A replace that displaces a file below the root: two files in a directory of the
+            // pool, one onto the other. The first on a card makes the ext4 backend's removal
+            // directory, and the root's time moves with it; random paths seldom get there.
+            char a[PATH], b[PATH];
+            const char *d = pool[below(POOL - 1)];      // any but the long one
+            snprintf(path, sizeof path, "/%s", d);
+            snprintf(a, sizeof a, "/%s/%s", d, pool[below(3)]);
+            snprintf(b, sizeof b, "/%s/%s", d, pool[3 + below(3)]);
+            fs_err_t made = fs_mkdir(&FS_USER, path), put[2];
+            for (int i = 0; i < 2; i++) {
+                fs_file_t f;
+                put[i] = fs_open(&f, &FS_USER, i ? b : a, FS_O_WRITE | FS_O_CREATE);
+                if (put[i] == FS_OK)
+                    put[i] = fs_close(&f);
+            }
+            fs_err_t replaced = fs_rename(&FS_USER, a, b, FS_RENAME_REPLACE);
+            snprintf(out, cap, "pair %s %s: mkdir %s, files %s %s, replace %s", shown(a),
+                     shown(b), code(made), code(put[0]), code(put[1]), code(replaced));
+            return;
+        }
         random_path(to, sizeof to);
-        size_t lf = strlen(path);
-        if (!strncmp(to, path, lf) && to[lf] == '/')
-            break;                      // into itself: the callers' check (#492), not FatFs's
+        unsigned flags = below(2) == 0 ? FS_RENAME_REPLACE : 0;
         char before[64];
         kinds(before, sizeof before, path, to);
-        fs_err_t renamed = fs_rename(&FS_USER, path, to, 0);
-        if (renamed == FS_OK)
-            moved(path, to);
-        snprintf(out, cap, "rename %s %s (%s): %s", path, to, before, code(renamed));
-        return;
-    case 13: {
-        fs_stat_t st;
-        fs_err_t err = fs_stat(&FS_USER, path, &st);
-        char words[64] = "";
-        if (err == FS_OK)
-            stat_words(words, sizeof words, path, &st);
-        snprintf(out, cap, "stat %s: %s %s", path, code(err), words);
+        fs_err_t renamed = fs_rename(&FS_USER, path, to, flags);
+        snprintf(out, cap, "rename %s %s %u (%s): %s", shown(path), shown(to), flags, before,
+                 code(renamed));
         return;
     }
     case 14: {
+        fs_stat_t st;
+        fs_err_t err = fs_stat(&FS_USER, path, &st);
+        char words[96] = "";
+        if (err == FS_OK)
+            stat_words(words, sizeof words, &st);
+        snprintf(out, cap, "stat %s: %s %s name '%s'", shown(path), code(err), words,
+                 err == FS_OK ? shown(st.name) : "");
+        return;
+    }
+    case 15: {
         char *slash = strrchr(path, '/');
         if (slash == path)
             slash[1] = 0;
@@ -423,13 +490,37 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         listing(out, cap, path);
         return;
     }
+    case 16: {
+        static const int64_t times[] = { 0, -1, 1, 100, 0x7FFFFFFF, 0x80000000ll, 0x200000000ll };
+        unsigned pick = below(sizeof times / sizeof *times + 3);
+        int64_t t = pick < sizeof times / sizeof *times ? times[pick]
+                                                        : clock_now - (int64_t)below(100000);
+        snprintf(out, cap, "set_times %s %lld: %s, ok %d", shown(path), (long long)t,
+                 code(fs_set_times(&FS_USER, path, t)), fs_time_ok(t));
+        return;
+    }
+    case 17: {
+        static const unsigned modes[] = { 0600, 0644, 0755, 0400, 0666 };
+        if (below(2)) {
+            unsigned mode = modes[below(sizeof modes / sizeof *modes)];
+            snprintf(out, cap, "set_mode %s %o: %s", shown(path), mode,
+                     code(fs_set_mode(&FS_SYSTEM, path, mode)));
+        } else {
+            uint16_t uid = (uint16_t)(below(2) ? 1000 : 0), gid = (uint16_t)(below(2) ? 100 : 0);
+            snprintf(out, cap, "set_owner %s %u %u: %s", shown(path), (unsigned)uid, (unsigned)gid,
+                     code(fs_set_owner(&FS_SYSTEM, path, uid, gid)));
+        }
+        return;
+    }
     default:
-        set_clock(clock_now + 2 * (1 + below(5)));
+        set_clock(clock_now + 1 + below(9));
         snprintf(out, cap, "clock %lld", (long long)clock_now);
         return;
     }
     snprintf(out, cap, "slot %u closed", s);
 }
+
+#define END_LINES (SLOTS + 1 + POOL)
 
 // The whole sequence on one side, into `trace` (steps + the closing lines).
 static void run(side_t side, uint32_t seed, unsigned steps, char (*trace)[LINE]) {
@@ -438,9 +529,11 @@ static void run(side_t side, uint32_t seed, unsigned steps, char (*trace)[LINE])
     rng = 0x9E3779B97F4A7C15ull ^ ((uint64_t)seed * 0x100000001B3ull);
     if (rng == 0)
         rng = 1;
-    for (unsigned k = 0; k < steps; k++)
+    for (unsigned k = 0; k < steps; k++) {
         step(trace[k], LINE, seed, k);
-    // The end: every handle closed, then the tree listed from the root down two levels.
+        root_words(trace[k]);
+    }
+    // The end: every handle closed, then the root listed, and each name of the pool under it.
     for (unsigned s = 0; s < SLOTS; s++) {
         if (slots[s].open)
             close_slot(trace[steps + s], LINE, s);
@@ -448,32 +541,37 @@ static void run(side_t side, uint32_t seed, unsigned steps, char (*trace)[LINE])
             snprintf(trace[steps + s], LINE, "slot %u closed", s);
     }
     listing(trace[steps + SLOTS], LINE, "/");
+    for (unsigned i = 0; i < POOL; i++) {
+        char path[PATH];
+        snprintf(path, sizeof path, "/%s", pool[i]);
+        listing(trace[steps + SLOTS + 1 + i], LINE, path);
+    }
 }
 
 static bool full;                       // --full: every step before a difference, not three
 
 static int compare(uint32_t seed, unsigned steps) {
-    static char (*fat)[LINE], (*ext)[LINE];
+    static char (*mem)[LINE], (*ext)[LINE];
     static unsigned have;
-    unsigned lines = steps + SLOTS + 1;
+    unsigned lines = steps + (unsigned)END_LINES;
     if (lines > have) {
-        free(fat);
+        free(mem);
         free(ext);
-        fat = calloc(lines, LINE);
+        mem = calloc(lines, LINE);
         ext = calloc(lines, LINE);
-        if (!fat || !ext)
+        if (!mem || !ext)
             exit(1);
         have = lines;
     }
-    run(FAT, seed, steps, fat);
+    run(MEM, seed, steps, mem);
     run(EXT4, seed, steps, ext);
     int status = ext4_finish(seed);
     for (unsigned k = 0; k < lines; k++) {
-        if (strcmp(fat[k], ext[k]) != 0) {
-            fprintf(stderr, "test_fs_diff: seed %u, step %u:\n  FatFs: %s\n  ext4:  %s\n", seed,
-                    k, fat[k], ext[k]);
+        if (strcmp(mem[k], ext[k]) != 0) {
+            fprintf(stderr, "test_fs_diff: seed %u, step %u:\n  memory: %s\n  ext4:   %s\n", seed,
+                    k, mem[k], ext[k]);
             for (unsigned j = full || k < 3 ? 0 : k - 3; j < k; j++)
-                fprintf(stderr, "  (step %u: %s)\n", j, fat[j]);
+                fprintf(stderr, "  (step %u: %s)\n", j, mem[j]);
             return 1;
         }
     }

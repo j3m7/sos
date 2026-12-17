@@ -40,7 +40,7 @@ typedef struct {
 // header; a "\r" before a line's "\n" isn't shown.
 void watch_frame_index(watch_frame_t *f);
 
-// Row r (0 the header) of a screen `cols` wide, into out (SCREEN_ROW_BYTES): screen_row_start()
+// Row r (0 the header) of a screen `cols` wide, into out (SCREEN_ROW_BYTES_FOR(cols)): screen_row_start()
 // and the contents. Returns the length.
 size_t watch_frame_row(const watch_frame_t *f, int r, int cols, char *out);
 

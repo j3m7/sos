@@ -279,7 +279,6 @@ static void name_text(uint32_t id, char *out, size_t cap) {
     }
 }
 
-#ifdef SOS_EXT4_TWIN_TEST
 // `in`'s lines sorted, into `out`: a listing over ext4 comes in the directory's own order, hash
 // order (the user's choice for phase 3, 2026-12-15), so the twin compares its lines as a set.
 static int line_cmp(const void *a, const void *b) {
@@ -305,7 +304,6 @@ static void lines_sorted(const char *in, char *out, size_t cap) {
     for (size_t i = 0; i < n && used < cap; i++)
         used += (size_t)snprintf(out + used, cap - used, "%s\n", lines[i]);
 }
-#endif
 
 // The ATTRS reply to `id` as text, or "" if there is none.
 static void attrs_reply(uint32_t id, char *out, size_t cap) {
@@ -424,24 +422,15 @@ TEST(entries_say_what_the_fatfs_port_said) {
     // The FatFs port's listing, but for the two cases the user's decision changed (each line
     // says what the port said): the files without the archive bit (noarc.txt, ro.txt) and the
     // date of 0 with a time (notime.txt). The size is the low 32 bits, as the port sent it.
-    // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): none on
-    // FatFs (the port said 0, as fs_mem does), its blocks over ext4.
+    // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): its
+    // blocks (the FatFs port said 0).
     fs_stat_t sub;
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/t/sub", &sub), FS_OK);
-#ifdef SOS_EXT4_TWIN_TEST
     CHECK(sub.size > 0);
-#else
-    CHECK_EQ(sub.size, 0);
-#endif
     // A date of 0: SFTP's "no date" (1979-11-30, what the port's mktime() made of it) over FAT;
     // over ext4 0 is 1970-01-01, a date, sent as it is (fs_dated(); decision of 2026-12-14).
-#ifdef SOS_EXT4_TWIN_TEST
 #define NO_DATE "0"
 #define NO_DATE_LS "Jan  1 00:00"
-#else
-#define NO_DATE "312768000"
-#define NO_DATE_LS "Nov 30 00:00"
-#endif
     char sub_line[256], sub_attrs[96], listing[1024];
     snprintf(sub_attrs, sizeof(sub_attrs),
              "flags=13 size=%llu perm=040755 atime=1795867200 mtime=1795867200",
@@ -464,7 +453,6 @@ TEST(entries_say_what_the_fatfs_port_said) {
     static const char notime[] =
         "notime.txt|-rwxr-xr-x   ?          0          0        2 " NO_DATE_LS " notime.txt|"
         "flags=13 size=2 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE "\n";
-#ifdef SOS_EXT4_TWIN_TEST
     // Both replies' entries as one set: in hash order, which name the second reply holds
     // depends on the order.
     static char both[4096], want[4096], got_sorted[4096], want_sorted[4096];
@@ -477,11 +465,12 @@ TEST(entries_say_what_the_fatfs_port_said) {
     lines_sorted(both, got_sorted, sizeof got_sorted);
     lines_sorted(want, want_sorted, sizeof want_sorted);
     CHECK_STR_EQ(got_sorted, want_sorted);
-#else
+#ifndef SOS_EXT4_TWIN_TEST
+    // On the card in memory the order is the one the entries were made in (none was removed):
+    // the first reply holds all but the last, the second that one.
     name_text(2, text, sizeof(text));
     CHECK_STR_EQ(text, listing);
     name_text(3, text, sizeof(text));
-    // the port: Nov 30 12:00, atime=mtime=312811200
     CHECK_STR_EQ(text, notime);
 #endif
     attrs_reply(4, text, sizeof(text));     // the port: perm=0100000

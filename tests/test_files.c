@@ -33,24 +33,19 @@
 
 // --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
-// FatFs writes a file's directory entry (size, date) only at f_sync() and f_close(): until then
-// f_stat() and f_readdir() see the size it had, and a new file shows no date. fs_mem does the
-// same with fs_mem_entry_sizes() on (setup()), dating what it writes out by its clock (T_NOW).
+// The card's clock (fs_mem_set_time()) dates what is made and what is written out: T_NOW.
 #define T_OLD 1795801320        // 2026-11-27 17:42 UTC, a file already on the card
 #define T_NOW 1795856700        // 2026-11-28 09:05 UTC, written out by sync or close
 
-// What differs over ext4 (the _ext4 twin, #1268): its root holds lost+found, made with the image
-// and undated, which ls lists first and counts; and a file being written has its size now and the
-// date it was made (ext4 keeps both in the inode, not in an entry written at sync), so ls shows
-// those where FatFs's zero date says "being written".
+// What differs between the two cards this runs on: the _ext4 twin's root (#1268) holds
+// lost+found, made by the format with the clock at 0 (1970-01-01, which ls shows as it is, in
+// the zone shown), and ls lists and counts it. The card in memory starts empty.
 #ifdef SOS_EXT4_TWIN_TEST
-#define FAT_OR_EXT4(fat, ext4) ext4
+#define LOST_FOUND(without, with) with
 #else
-#define FAT_OR_EXT4(fat, ext4) fat
+#define LOST_FOUND(without, with) without
 #endif
-// lost+found is made by the format, with the twin's clock at 0: 1970-01-01, which ext4 holds and
-// ls shows as it is (fs_dated()), in the zone shown.
-#define ROOT_LF_AT(when) FAT_OR_EXT4("", "       <dir>  " when "lost+found/\n")   // when: padded
+#define ROOT_LF_AT(when) LOST_FOUND("", "       <dir>  " when "lost+found/\n")   // when: padded
 #define ROOT_LF ROOT_LF_AT("1970-01-01 00:00 UTC     ")
 
 // The syncs the layer asked for (fs_mem_watch()): the file, its length then, the clock then.
@@ -374,9 +369,8 @@ static void run(const char *line) {
 
 static void setup(void) {
     fs_mem_reset();
-    fs_mem_entry_sizes(true);
     fs_mem_watch(watch_syncs);
-    fs_init(fs_mem_own_lock(true));     // FatFs's lock, as the firmware's backend has it
+    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
     nsyncs = 0;
     tick = 1000;
     card_in = true;
@@ -397,7 +391,9 @@ static void setup(void) {
 
 // ls lists a directory in its own order (the user's choice for phase 3, 2026-12-15): over ext4 that
 // is hash order, so there each run of entry lines (those that start with a space) is compared
-// sorted; headings, totals and messages stay where they are. Over FAT, exactly.
+// sorted; headings, totals and messages stay where they are. On the card in memory, whose order
+// is the one its entries were made in while none is removed, exactly: ls gives a directory's
+// entries as they come.
 #ifdef SOS_EXT4_TWIN_TEST
 static int line_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
@@ -696,7 +692,7 @@ TEST(ls_takes_paths) {
     CHECK_LS(ROOT_LF
               "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
-              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
+              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
     // One directory opened: the root, the only one that holds setup()'s two files.
     CHECK_EQ(fs_mem_calls(FS_MEM_OPENDIR) - opendirs, 1);
     run("ls a b");
@@ -723,7 +719,7 @@ TEST(ls_lists_several_paths) {
               "           6  2026-11-27 17:42 UTC     my file\n"
               "           6  2026-11-27 17:42 UTC     plain\n"
               "       <dir>  2026-11-27 17:42 UTC     d/\n"
-              "2 files, " FAT_OR_EXT4("1", "2") " directories, 12 bytes\n"
+              "2 files, " LOST_FOUND("1", "2") " directories, 12 bytes\n"
               "\n           6  plain\n");
     CHECK(failed_calls == 1);
 }
@@ -739,13 +735,13 @@ TEST(ls_shows_the_saved_zone) {
     CHECK_LS(ROOT_LF_AT("1970-01-01 01:00 CET     ")
               "           6  2026-11-27 18:42 CET     my file\n"
               "           6  2026-11-27 18:42 CET     plain\n"
-              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
+              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
     tzshow_source(kolkata);
     run("ls");
     CHECK_LS(ROOT_LF_AT("1970-01-01 05:30 +0530   ")
               "           6  2026-11-27 23:12 +0530   my file\n"
               "           6  2026-11-27 23:12 +0530   plain\n"
-              "2 files, " FAT_OR_EXT4("0", "1") " directories, 12 bytes\n");
+              "2 files, " LOST_FOUND("0", "1") " directories, 12 bytes\n");
     tzshow_source(NULL);
 }
 
@@ -762,31 +758,29 @@ static const char *ls_line(const char *name) {
     return NULL;
 }
 
-TEST(ls_says_being_written_for_a_zero_date_and_keeps_the_columns) {
+// A file being written has its size now and the date it was made (the inode holds both), and a
+// date of 0 is 1970-01-01: ls shows them as they are, in the columns of the rest.
+TEST(ls_shows_a_file_being_written_and_a_zero_date_in_the_columns) {
     setup();
-    fs_file_t f;                    // as FatFs leaves a file it is writing: size 0, no date
+    fs_file_t f;
     size_t put;
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/new", FS_O_WRITE | FS_O_CREATE), FS_OK);
     CHECK_EQ(fs_write(&f, "abc", 3, &put), FS_OK);
-    fs_mem_set_time(0);             // a directory made with no date
+    fs_mem_set_time(0);             // a directory made at 0
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sub"), FS_OK);
     fs_mem_set_time(T_NOW);
     run("ls");
-    CHECK(strstr(out, FAT_OR_EXT4("           0  being written            new\n",
-                                  "           3  2026-11-28 09:05 UTC     new\n")) != NULL);
-    CHECK(strstr(out, FAT_OR_EXT4("       <dir>                           sub/\n",   // no date,
-                                  "       <dir>  1970-01-01 00:00 UTC     sub/\n")) != NULL);   // no phrase
+    CHECK(strstr(out, "           3  2026-11-28 09:05 UTC     new\n") != NULL);
+    CHECK(strstr(out, "       <dir>  1970-01-01 00:00 UTC     sub/\n") != NULL);
     const char *a = ls_line("plain"), *b = ls_line("new");
     CHECK(a && b && strchr(a, '\n') - a - 5 == strchr(b, '\n') - b - 3);   // names line up
-    CHECK(strstr(out, FAT_OR_EXT4("3 files, 1 directories, 12 bytes\n",
-                                  "3 files, 2 directories, 15 bytes\n")) != NULL);
+    CHECK(strstr(out, "3 files, " LOST_FOUND("1", "2") " directories, 15 bytes\n") != NULL);
     fs_close(&f);
 }
 
-#ifdef SOS_EXT4_TWIN_TEST
-// Over ext4 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has:
-// ls shows it, not "being written" (decision of 2026-12-14; FatFs can't hold it).
-TEST(ls_shows_a_zero_date_over_ext4) {
+// 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has: ls shows it,
+// not "being written" (decision of 2026-12-14).
+TEST(ls_shows_a_zero_date) {
     setup();
     card_add("/old", false, "abc");
     CHECK_EQ(fs_set_times(&FS_SYSTEM, "/old", 0), FS_OK);
@@ -794,7 +788,6 @@ TEST(ls_shows_a_zero_date_over_ext4) {
     CHECK(strstr(out, "           3  1970-01-01 00:00 UTC     old\n") != NULL);
     CHECK(strstr(out, "being written") == NULL);
 }
-#endif
 
 TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     setup();
@@ -802,8 +795,7 @@ TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
     CHECK(open_stages("> /log"));
     pipe_write(&sh.job.pipe, "a\n", 2);  // opens the file: the second starts now
     run("ls");
-    CHECK(strstr(out, FAT_OR_EXT4("           0  being written            log\n",
-                                  "           2  2026-11-28 09:05 UTC     log\n")) != NULL);
+    CHECK(strstr(out, "           2  2026-11-28 09:05 UTC     log\n") != NULL);
     now += 999999;
     pipe_write(&sh.job.pipe, "b\n", 2);
     CHECK_EQ(nsyncs, 0);            // not before a second has passed
@@ -1349,7 +1341,7 @@ TEST(tab_lists_a_directory_through_the_layer) {
     CHECK(!strcmp(tab_names[xi], "x") && !tab_dirs[xi]);
     CHECK(!strcmp(tab_names[1 - xi], "sub") && tab_dirs[1 - xi]);
 #ifndef SOS_EXT4_TWIN_TEST
-    CHECK_EQ(xi, 0);                                // over FAT, the order they were made in
+    CHECK_EQ(xi, 0);                    // in memory, the order they were made in (none removed)
 #endif
     tab_n = 0;
     CHECK_EQ(shell_list_dir(&sh, "/none", tab_entry, &tab_n), COMPLETE_DIR_NONE);
@@ -1380,10 +1372,8 @@ TEST_MAIN(
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
-    RUN(ls_says_being_written_for_a_zero_date_and_keeps_the_columns);
-#ifdef SOS_EXT4_TWIN_TEST
-    RUN(ls_shows_a_zero_date_over_ext4);
-#endif
+    RUN(ls_shows_a_file_being_written_and_a_zero_date_in_the_columns);
+    RUN(ls_shows_a_zero_date);
     RUN(redirect_syncs_the_file_once_a_second_and_not_before);
     RUN(a_stalled_stream_is_synced_by_the_tick_within_a_second);
     RUN(tee_ends_once_when_the_ticks_sync_fails);

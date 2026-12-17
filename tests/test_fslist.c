@@ -566,7 +566,7 @@ TEST(q_closes_it_with_result_0) {
     CHECK(!running);
     CHECK_EQ(folder.closed, 1);
     CHECK(!folder.cancelled);
-    CHECK_EQ(released, 2);                  // the view and the host
+    CHECK_EQ(released, 3);                  // the view, the host and its row scratch
     CHECK(!strcmp(events, "freed closed "));    // the program hears once the view's memory is back
 }
 
@@ -870,8 +870,8 @@ TEST(a_discarded_view_is_given_back) {
     CHECK_EQ(folder.closed, 0);
 }
 
-// The view's block holds what was searched for and the last row read: zeroed before it goes
-// back to the heap.
+// The view's block holds what was searched for and the last row read, and the host's row scratch
+// the last row drawn: zeroed before they go back to the heap.
 TEST(nothing_of_the_rows_is_left_in_what_is_given_back) {
     open_folder(30);
     type("/zebra crossing\r");
@@ -879,12 +879,12 @@ TEST(nothing_of_the_rows_is_left_in_what_is_given_back) {
     release_mark = "zebra crossing";
     key('q');
     CHECK(!running);
-    CHECK_EQ(released, 2);
+    CHECK_EQ(released, 3);                  // the row scratch among them
     CHECK_EQ(released_marked, 0);
     open_folder(30);
     release_mark = "message 0";             // a row's text
     key('q');
-    CHECK_EQ(released, 2);
+    CHECK_EQ(released, 3);
     CHECK_EQ(released_marked, 0);
 }
 

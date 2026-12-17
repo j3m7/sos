@@ -1,75 +1,94 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The file layer's backend in memory (fs_mem.h): an exFAT card as SOS's FatFs backend shows
-// it, for host tests. Where FatFs's answer was not obvious, it is read from lib/fatfs's ff.c
-// (R0.16) and followed; the choices:
-//   - Paths are absolute; '/' and '\' separate, as in FatFs, and empty components are skipped.
-//     "." and ".." are skipped where they stand (exFAT has no dot entries: FatFs stays in the
-//     directory, follow_path()); a path that ends in one, or "/", names a directory itself,
-//     which open, mkdir (FS_EXIST), remove, rename and the attribute calls refuse as FatFs's
-//     NS_NONAME does. fs_stat() of it gives the directory, unnamed (FatFs can't stat the root:
-//     the FatFs backend answers it the same way).
-//   - A name: trailing dots and spaces dropped (nothing left: FS_INVAL); one of "*:<>?|, DEL or
-//     a control character is FS_INVAL (FatFs ends the path at a control character instead; no
-//     caller relies on that); invalid UTF-8 is FS_INVAL; over 255 UTF-16 units (FF_MAX_LFN; a
-//     character above U+FFFF counts 2), FS_NAMETOOLONG. A name kept whose UTF-8 is over 255
-//     bytes is listed and stat'd as "?", as FatFs's get_fileinfo() gives it when it doesn't fit
-//     FILINFO's fname (FF_LFN_BUF 255). Names match with ASCII case folded; exFAT folds all of
-//     Unicode through its up-case table, which no test needs here. fs_name_fold() says the
-//     same: ASCII letters to upper case, as FatFs folds them, everything else itself.
-//   - A file or a missing name on the way: FS_NOPATH (FatFs never says "not a directory").
-//     fs_opendir() of a file or of a missing name: FS_NOPATH, as f_opendir() gives.
-//   - Opening a directory: FS_ISDIR, with FS_O_CREATE or without (the FatFs backend asks again
-//     after FR_NO_FILE and FR_DENIED). CREATE|EXCL on a file: FS_EXIST.
+// The file layer's backend in memory (fs_mem.h): an ext4 card as SOS's ext4 backend (fs_ext4.c)
+// shows it, for host tests. tests/test_fs_diff.c holds it to that backend, call by call, over
+// random sequences on a real ext4 image: a rule changed here without the backend's changing
+// fails there, for the calls and names that test draws (its header says which it doesn't). The
+// rules:
+//   - Paths are absolute; '/' and '\' separate, and empty components are skipped. "." stays and
+//     ".." goes up (the root's is the root). A path that ends in one of them, or "/", names a
+//     directory itself: fs_stat() gives it, unnamed, and the attribute calls change it; open,
+//     remove and rename refuse it (FS_INVAL), and mkdir says FS_EXIST. A separator after the
+//     last name asks for a directory: on a file FS_NOTDIR, on a directory the directory itself,
+//     and on a missing name only mkdir and a directory's rename may make it (an open with
+//     FS_O_CREATE is FS_ISDIR, a file's rename FS_NOTDIR).
+//   - A name is its bytes: case counts, and dots and spaces at its end are part of it; up to 255
+//     bytes, and the whole path as the ext4 backend writes it under FS_MEM_PATH_MAX, else
+//     FS_NAMETOOLONG. (The characters no card name may have are the layer's to refuse: fs.c's
+//     path_ok().) No fs_name_fold(): the layer then folds nothing.
+//   - A missing directory on the way: FS_NOPATH; a file on the way: FS_NOTDIR. fs_opendir() of a
+//     missing name is FS_NOPATH, of a file FS_NOTDIR.
+//   - "/.removing", the ext4 backend's own directory, and every path into it: FS_ACCES. It is
+//     not listed, and nothing is ever in it here.
+//   - Opening a directory: FS_ISDIR. CREATE|EXCL on a name that is there: FS_EXIST.
 //   - Removing a non-empty directory: FS_NOTEMPTY. One open as a directory handle is removed or
-//     renamed all the same: FatFs's lock knows a directory handle by the directory's own first
-//     cluster, and f_unlink() and f_rename() look for its entry in its parent, which never
-//     matches (the handle then reads nothing more here: FS_STALE).
-//   - Renaming onto another existing name: FS_EXIST; onto the same entry (a change of case):
-//     done. A directory moved into itself is not checked (callers do, with samepath).
-//   - Space: the capacity holds the files' bytes, without clusters; a write that doesn't fit
-//     writes what fits and says FS_NOSPC. A seek past the end of a file open to write extends
-//     it with zeros (FS_NOSPC if they don't fit, where FatFs would stop short); open to read,
-//     it stops at the end, as f_lseek() does.
-//   - A handle knows the file's size from its open on, and changes it by its own writes, seeks
-//     and cuts alone, as a FIL keeps objsize: a reader of a log file sees nothing appended after
-//     it opened. With fs_mem_entry_sizes(), fs_stat() and fs_readdir() give the size the file's
-//     directory entry has, which FatFs writes at f_sync() and f_close() (sync_fs() after
-//     FA_MODIFIED) and not at each f_write(): a file being written shows what it had then.
-//   - A directory's size: 96 bytes an entry (exFAT's three 32-byte entries for a short name), from
-//     fs_dir_size(); fs_stat() and fs_readdir() give a directory 0, as f_stat() and f_readdir()
-//     do.
-//   - Times: FAT's: 2-second steps from 1980 to 2107. A written file is stamped from the clock
-//     (fs_mem_set_time()) at fs_sync() and at its close; a created or emptied one has none until
-//     then; a directory is stamped when made, and not when its entries change (decision 21),
-//     unless fs_mem_stamp_dirs() asks for ext4's way: then also when an entry is made in it,
-//     removed from it, or renamed into or out of it (§4.4).
-//     fs_set_times() outside FAT's range is FS_INVAL (§4.4); fs_close_at() with one closes
-//     plainly, dated by the clock if written, as fs_fat.c's fat_close() does.
-//   - Identity (decision 23): over FatFs, a file's first data cluster, which a file gets with
-//     its first byte and loses when cut to empty: so ino comes from a counter when a file first
-//     holds data and is 0 while it is empty; gen is 0. A directory gets one when made and keeps
-//     it (its first cluster), the root has 0 (FatFs's root DIR has no sclust). Only fs_file_id()
-//     and fs_dir_id() give it: fs_stat() and fs_readdir() give 0, as FILINFO has no cluster.
-//   - Mode 0644 for a file and 0755 for a directory, uid and gid 0; fs_set_mode() and
-//     fs_set_owner() check the name is there and change nothing (§4.5).
+//     renamed all the same: removed, the handle reads nothing more (FS_STALE); renamed, it
+//     reads on.
+//   - Renaming onto another existing name: FS_EXIST, and onto the same entry: done. With
+//     FS_RENAME_REPLACE a file takes a file's place; onto a directory FS_ISDIR, a directory onto
+//     a file FS_NOTDIR, a directory onto a directory FS_EXIST still. A directory into itself or
+//     under itself: FS_INVAL. The first replace that displaces a file stamps the root: the ext4
+//     backend makes /.removing then.
+//   - A file's size is the file's: every handle, fs_stat() and a listing see what is there now,
+//     whoever wrote it. A seek past the end of a file open to write extends it with zeros; open
+//     to read, it stops at the end.
+//   - A directory's size, from fs_dir_size(), fs_stat() and a listing: two 4096-byte blocks,
+//     the root's too, while its entries fit a block.
+//   - Times: whole seconds from 1970 to 2038 (0 to 0x7FFFFFFF). A file is stamped from the clock
+//     (fs_mem_set_time()) when it is made, and at fs_sync() and at its close if the handle made,
+//     emptied, wrote or cut it; a directory when it is made and whenever an entry is made in it,
+//     removed from it, or renamed into or out of it (§4.4). fs_set_times() outside the range is
+//     FS_INVAL; fs_close_at() with such a time closes as fs_close() does.
+//   - Identity (decision 23): a number and a generation from the moment an entry is made, the
+//     same from open, stat, a listing and the key lookup; the root's is (2, 0). A later entry
+//     may take a removed one's number, never its generation.
+//   - Mode 0644 for a new file and 0755 for a new directory, the root 0777; uid and gid 0.
+//     fs_set_mode() and fs_set_owner() change them, on a directory named by itself too.
 //   - The card id moves on at fs_mem_reset() and fs_mem_card_change(); a card change forgets
-//     open directories and files, as a mount clears FatFs's lock.
-//   - FatFs's lock (FF_FS_LOCK 16), only with fs_mem_own_lock(true), for the layer's tests of a
-//     backend that refuses conflicts itself (own_lock, fs_backend.h). Its rules are chk_share()'s
-//     and inc_share()'s: 16 objects open at once, files and directories (one more: FS_NFILE,
-//     checked before a file is created; the root directory takes none, as f_opendir() locks only
-//     a subdirectory); a file open to write (any flag but FS_O_READ, as FatFs counts any mode
-//     bit but FA_READ) excludes every other open; any open excludes a writer, and a remove or
-//     rename of the file (FS_BUSY). It also does what logreaders.c's link-time wraps do around
-//     FatFs: before an open to write (FS_O_WRITE, FS_O_TRUNC, FS_O_EXCL), a remove or a rename
-//     of a file in /sys/log, its readers give their lock back, and read on; and every other open
-//     (a reader, to logreaders.c) takes one of its 24 records (LOGREADERS_MAX) until it closes,
-//     one more being FS_NFILE before anything is looked at. The lookup of a file's key opens it
-//     to read as the FatFs backend's does, so it is refused as such an open is. A close that
-//     fails still lets go of its lock and record, as f_close()'s wrap does in the firmware
-//     (fclose_wrap.c, #494).
+//     open directories and files. A format starts from an empty root with the clock's time
+//     and mode 0777; another card (fs_mem_card_change(false)) from one with time 0, as the
+//     twin's, whose image was made before any test set its clock.
+//
+// What an ext4 card does and this doesn't (the differential test leaves each out, and a test
+// that needs one runs on the ext4 RAM disk: a twin, tests/fs_mem_ext4.c):
+//   - lost+found in the root: a card here starts empty.
+//   - Listings in hash order: here in the order of the slots, and a new entry takes the lowest
+//     free one: the order entries were made in, while none is removed. Tests compare listings
+//     as sets, or say which order they lean on.
+//   - Space in blocks, and the room a journal, the inodes and a directory's blocks take: the
+//     capacity here holds the files' bytes and nothing else; a write that doesn't fit writes
+//     what fits and says FS_NOSPC.
+//   - What the ext4 backend does with a file past its step of 1 MB: the removal in the
+//     background, the new identity an emptied one gets (#1297), fs_truncate()'s FS_INVAL for a
+//     long cut, and the root's time moving when the first such removal or emptying makes
+//     /.removing. Here a long file is as any other, and only the first replace stamps the root.
+//   - The value of an identity: a number and a generation here too, not the card's.
+//   - Read-only after an error (decision 32), and the memory budget (decision 33).
+//   - The size of a directory whose entries outgrew a block: a card's index takes blocks of
+//     its own and a directory keeps the blocks it grew to; here it is a block more for each
+//     block of entries, and shrinks.
+//   - Links and special files (FS_KIND_LINK, FS_INVAL to open): SOS makes none, and none can
+//     be here.
+//   - The volume calls as ext4 has them: a format here asks for FS_MEM_FORMAT_WORK bytes of
+//     work memory (FS_NOMEM with less), which the layer's tests of that path need, where the
+//     ext4 backend asks for none; and the words and code for no card are this backend's own.
+//
+// Until step 7 of phase 4 takes it out (docs/design/ext4.md §17): FatFs's lock (FF_FS_LOCK 16),
+// only with fs_mem_own_lock(true), for the layer's tests of a backend that refuses conflicts
+// itself (own_lock, fs_backend.h). Its rules are chk_share()'s and inc_share()'s: 16 objects
+// open at once, files and directories (one more: FS_NFILE, checked before a file is created;
+// the root directory takes none, as f_opendir() locks only a subdirectory); a file open to
+// write (any flag but FS_O_READ, as FatFs counts any mode bit but FA_READ) excludes every other
+// open; any open excludes a writer, and a remove or rename of the file (FS_BUSY). It also does
+// what logreaders.c's link-time wraps do around FatFs: before an open to write (FS_O_WRITE,
+// FS_O_TRUNC, FS_O_EXCL), a remove or a rename of a file in /sys/log, its readers give their
+// lock back, and read on; and every other open (a reader, to logreaders.c) takes one of its 24
+// records (LOGREADERS_MAX) until it closes, one more being FS_NFILE before anything is looked
+// at. The lookup of a file's key opens it to read as the FatFs backend's does, so it is refused
+// as such an open is. A close that fails still lets go of its lock and record, as f_close()'s
+// wrap does in the firmware (fclose_wrap.c, #494). With the lock there is no replace on rename
+// (FS_INVAL from the layer), as over FatFs.
 
 #include "fs/fs_mem.h"
 
@@ -81,22 +100,24 @@
 
 #define ROOT (-1)
 #define NONE (-2)
-#define ENTRY_BYTES 96                  // a directory's size per entry
-#define NAME_MAX_BYTES 765              // 255 UTF-16 units of 3 bytes each in UTF-8
+#define NAME_MAX_BYTES 255              // ext4's: bytes, whatever they spell
+#define BLOCK 4096u                     // a directory's size is whole blocks
+#define ROOT_INO 2u                     // ext4's root inode
+#define FIRST_INO 12u                   // ... and the first one a file gets
+#define TIME_MAX 0x7FFFFFFF             // 2038-01-19: ext4's 32-bit times as fs_ext4.c holds them
+#define RM_NAME ".removing"             // the ext4 backend's own directory in the root
 #define LOCKS 16                        // FatFs's FF_FS_LOCK
 #define READER_RECORDS 24               // logreaders.c's LOGREADERS_MAX: FF_FS_LOCK + 8
-#define FAT_MIN 315532800               // 1980-01-01 00:00:00 UTC
-#define FAT_MAX 4354819198              // 2107-12-31 23:59:58 UTC
 
 typedef struct {
     bool used, dir;
     int parent;                         // ROOT or an index
-    uint32_t serial;                    // this entry's life: a handle's check that it's its own
-    uint32_t ino;
+    uint32_t serial;                    // this entry's life: its generation, and a handle's
+                                        //   check that the entry is still its own
     int64_t mtime;
+    uint16_t mode, uid, gid;
     uint8_t *data;
     size_t size;
-    size_t entry_size;                  // the size its directory entry has (fs_mem_entry_sizes())
     uint64_t size_said;                 // fs_mem_set_size()'s, while not 0
     unsigned opens;                     // directory handles open on it
     unsigned lk_readers;                // with the lock: file handles that read it
@@ -109,9 +130,8 @@ typedef struct {
     int node;
     uint32_t serial;
     uint64_t pos;
-    uint64_t size;                      // the file's size as this handle knows it (objsize)
     unsigned flags;
-    bool written;                       // since the last stamp: FatFs's FA_MODIFIED
+    bool written;                       // made, emptied, written or cut since the last stamp
     bool locked;                        // holds the lock (as a writer if flags has more than
                                         //   FS_O_READ), while lk_gen is its node's
     uint32_t lk_gen;
@@ -131,12 +151,14 @@ _Static_assert(_Alignof(mem_file_t) <= _Alignof(fs_file_store_t), "and is aligne
 _Static_assert(_Alignof(mem_dir_t) <= _Alignof(fs_dir_store_t), "and is aligned");
 
 static node_t nodes[FS_MEM_ENTRIES];
+static node_t root_node;                // the root's date, mode and owner
+static bool rm_dir_made;                // the card has its removal directory (rename_())
 static unsigned root_opens;
 static unsigned reader_records;         // with the lock: logreaders.c's records in use
 static bool lock_mode;                  // FatFs's lock modelled (fs_mem_own_lock())
 static uint64_t capacity = FS_MEM_CAPACITY, used_bytes;
 static int64_t clock_now;
-static uint32_t serials, inos;
+static uint32_t serials;
 static fs_card_t card = 1;              // never reset: a new card id at every reset too
 static bool mounted = true;
 static const char *refuse_kind;          // fs_mem_refuse()
@@ -149,9 +171,7 @@ static bool fail_on[FS_MEM_OPS];        // ... and every one after it (fs_mem_fa
 static fs_err_t fail_err[FS_MEM_OPS];
 static size_t read_max;                 // fs_mem_read_max(); 0: no limit
 static fs_mem_watch_fn *watcher;        // fs_mem_watch()
-static bool entry_sizes;                // fs_mem_entry_sizes()
 static unsigned dirs_most;              // fs_mem_dirs_open()'s most
-static bool stamp_dirs;                 // fs_mem_stamp_dirs()
 
 // Counts the call; true (with *err) when it is the one set to fail.
 static bool hit(fs_mem_op_t op, fs_err_t *err) {
@@ -190,71 +210,40 @@ static const mem_dir_t *cdir_of(const fs_dir_store_t *s) {
 
 static int live(int node, uint32_t serial);
 
+// An entry's identity, as the ext4 backend gives an inode's: a number that the next file made
+// may take once this one is gone, and a generation that is new each time.
+static fs_id_t id_of(int i) {
+    if (i < 0)
+        return (fs_id_t){ ROOT_INO, 0 };
+    return (fs_id_t){ FIRST_INO + (uint32_t)i, nodes[i].serial };
+}
+
 // fs_mem_watch()'s call, for a handle whose file is still there.
 static void watch(fs_mem_op_t op, const fs_file_store_t *s) {
     const mem_file_t *f = cfile_of(s);
     int i = watcher ? live(f->node, f->serial) : -1;
     if (i >= 0)
-        watcher(op, (fs_id_t){ nodes[i].ino, 0 }, f->size);
+        watcher(op, id_of(i), nodes[i].size_said ? nodes[i].size_said : nodes[i].size);
 }
 
-static int64_t fat_time(int64_t t) {
-    return t < FAT_MIN || t > FAT_MAX ? 0 : t & ~(int64_t)1;
+// A time the card holds (fs_ext4.c's time_ok()), and the clock as it stamps (its time_hook()).
+static bool time_held(int64_t t) {
+    return t >= 0 && t <= TIME_MAX;
+}
+
+static int64_t clock_stamp(void) {
+    return clock_now < 0 ? 0 : clock_now > TIME_MAX ? TIME_MAX : clock_now;
 }
 
 // --- names and paths ------------------------------------------------------------------------
-
-static char fold(char c) {
-    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
-}
-
-static bool same_name(const char *a, const char *b) {
-    for (; *a && fold(*a) == fold(*b); a++, b++) {
-    }
-    return fold(*a) == fold(*b);
-}
-
-// The backend's name_fold (fs_name_fold()): fold() above, in FatFs's direction (upper case),
-// so that an order by folded names (glob_compare()) is FatFs's for ASCII.
-static uint32_t m_name_fold(uint32_t c) {
-    return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
-}
 
 static bool is_sep(char c) {
     return c == '/' || c == '\\';
 }
 
-// One component, `n` bytes at `s`, into `out` as it is kept.
-static fs_err_t take_name(const char *s, size_t n, char *out) {
-    size_t units = 0;
-    for (size_t i = 0; i < n;) {
-        unsigned char c = (unsigned char)s[i];
-        size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3
-                   : (c & 0xF8) == 0xF0 ? 4 : 0;
-        if (len == 0 || i + len > n)
-            return FS_INVAL;
-        for (size_t k = 1; k < len; k++)
-            if (((unsigned char)s[i + k] & 0xC0) != 0x80)
-                return FS_INVAL;
-        if (c < 0x20 || c == 0x7F || (c < 0x80 && strchr("\"*:<>?|", c)))
-            return FS_INVAL;
-        units += len == 4 ? 2 : 1;
-        i += len;
-    }
-    if (units > 255)
-        return FS_NAMETOOLONG;
-    while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' '))
-        n--;
-    if (n == 0)
-        return FS_INVAL;
-    memcpy(out, s, n);
-    out[n] = 0;
-    return FS_OK;
-}
-
 static int find(int dir, const char *name) {
     for (int i = 0; i < FS_MEM_ENTRIES; i++)
-        if (nodes[i].used && nodes[i].parent == dir && same_name(nodes[i].name, name))
+        if (nodes[i].used && nodes[i].parent == dir && !strcmp(nodes[i].name, name))
             return i;
     return NONE;
 }
@@ -263,60 +252,100 @@ typedef struct {
     int dir;                            // the directory the last name is in
     int node;                           // the entry it names, NONE if missing
     bool origin;                        // a directory itself: node is that directory
-    char name[NAME_MAX_BYTES + 1];      // the last name, as kept
+    bool dir_only;                      // a missing name with a separator after it
+    char name[NAME_MAX_BYTES + 1];      // the last name
 } walk_t;
 
 static bool is_dir(int i) {
     return i == ROOT || (i >= 0 && nodes[i].dir);
 }
 
-static bool is_dot(const char *s, size_t n) {
-    return (n == 1 && s[0] == '.') || (n == 2 && s[0] == '.' && s[1] == '.');
+static node_t *node_at(int i) {
+    return i == ROOT ? &root_node : &nodes[i];
 }
 
+// The length of a directory's path as the ext4 backend writes it ("/a/b"; the root's is 1).
+static size_t canon_len(int i) {
+    size_t n = 0;
+    for (; i != ROOT; i = nodes[i].parent)
+        n += 1 + strlen(nodes[i].name);
+    return n ? n : 1;
+}
+
+// fs_ext4.c's walk(), check for check and in its order.
 static fs_err_t walk(const char *path, walk_t *w) {
     if (!mounted)
         return FS_NOCARD;               // every path call comes through here
     if (!path || !is_sep(*path))
         return FS_INVAL;
     *w = (walk_t){ .dir = ROOT, .node = ROOT, .origin = true };
-    bool dots = false;                  // "." or ".." since the last name
+    size_t o = 1;                       // the path so far, as the ext4 backend would write it
     for (const char *p = path;;) {
         while (is_sep(*p))
             p++;
         if (!*p)
             break;
         size_t n = strcspn(p, "/\\");
-        if (is_dot(p, n)) {             // stays where it is (exFAT: no dot entries)
-            dots = true;
+        if (w->node == NONE)
+            return FS_NOPATH;           // a directory on the way is missing
+        if (!is_dir(w->node))
+            return FS_NOTDIR;           // a file on the way
+        bool dot = n == 1 && p[0] == '.';
+        bool dotdot = n == 2 && p[0] == '.' && p[1] == '.';
+        if (dot || dotdot) {
+            if (dotdot && w->node != ROOT) {
+                w->node = nodes[w->node].parent;
+                o = canon_len(w->node);
+            }
+            w->origin = true;
             p += n;
             continue;
         }
-        if (!w->origin && !is_dir(w->node))
-            return FS_NOPATH;           // a name on the way is missing, or a file
-        fs_err_t err = take_name(p, n, w->name);
-        if (err != FS_OK)
-            return err;
+        if (n > NAME_MAX_BYTES)
+            return FS_NAMETOOLONG;
+        if (o + 1 + n >= FS_MEM_PATH_MAX)
+            return FS_NAMETOOLONG;      // the whole path, where the ext4 backend's buffer ends
+        o += (o > 1) + n;
+        if (w->node == ROOT && n == sizeof RM_NAME - 1 && !memcmp(p, RM_NAME, n))
+            return FS_ACCES;            // the removal directory is the ext4 backend's own
+        memcpy(w->name, p, n);
+        w->name[n] = 0;
         w->dir = w->node;
         w->node = find(w->dir, w->name);
         w->origin = false;
-        dots = false;
         p += n;
     }
-    if (dots && !w->origin) {           // "/a/..": the directory a itself
-        if (!is_dir(w->node))
-            return FS_NOPATH;
+    // A trailing separator after a name: the name must be a directory. One that is there is named
+    // itself; a missing one can only be made a directory.
+    size_t len = strlen(path);
+    if (len > 1 && is_sep(path[len - 1]) && !w->origin) {
+        if (w->node == NONE) {
+            w->dir_only = true;
+            return FS_OK;
+        }
         w->origin = true;
     }
+    if (w->origin && !is_dir(w->node))
+        return FS_NOTDIR;
     return FS_OK;
 }
 
+// A directory's size, as lwext4 gives a small one: two blocks from the start, its index's root
+// and one leaf, the root directory's too. Past a block of entries ("." and ".." 12 bytes each,
+// an entry 8 and its name, in fours) a block more for each: near what a card takes, not its
+// count (the header).
 static uint64_t dir_bytes(int dir) {
-    uint64_t n = 0;
+    uint64_t n = 24;
     for (int i = 0; i < FS_MEM_ENTRIES; i++)
         if (nodes[i].used && nodes[i].parent == dir)
-            n++;
-    return n * ENTRY_BYTES;
+            n += 8 + ((strlen(nodes[i].name) + 3) & ~(size_t)3);
+    return ((n + BLOCK - 1) / BLOCK + 1) * BLOCK;
+}
+
+// An entry in directory `dir` changed (made, removed, renamed into or out of it): the directory
+// takes the clock's time, as lwext4 stamps it (§4.4).
+static void dir_changed(int dir) {
+    node_at(dir)->mtime = clock_stamp();
 }
 
 static int node_new(int parent, const char *name, bool dir) {
@@ -324,22 +353,13 @@ static int node_new(int parent, const char *name, bool dir) {
         if (nodes[i].used)
             continue;
         node_t *nd = &nodes[i];
-        *nd = (node_t){ .used = true, .dir = dir, .parent = parent, .serial = ++serials };
+        *nd = (node_t){ .used = true, .dir = dir, .parent = parent, .serial = ++serials,
+                        .mtime = clock_stamp(), .mode = dir ? 0755 : 0644 };
         strcpy(nd->name, name);
-        if (dir) {
-            nd->ino = ++inos;
-            nd->mtime = fat_time(clock_now);
-        }
+        dir_changed(parent);
         return i;
     }
     return NONE;
-}
-
-// An entry in directory `dir` changed: with fs_mem_stamp_dirs(), the directory takes the clock's
-// time, as the ext4 backend stamps it (§4.4). The root has no date here.
-static void dir_changed(int dir) {
-    if (stamp_dirs && dir >= 0)
-        nodes[dir].mtime = fat_time(clock_now);
 }
 
 static void node_free(int i) {
@@ -351,9 +371,18 @@ static void node_free(int i) {
 // The file's contents become `size` bytes long (new bytes zero), or FS_NOSPC with nothing
 // changed.
 static fs_err_t resize(node_t *nd, size_t size) {
-    if (size > nd->size && size - nd->size > capacity - used_bytes)
+    if (size == 0) {                    // emptied: nothing to keep, and no realloc() of 0 bytes
+        used_bytes -= nd->size;
+        free(nd->data);
+        nd->data = NULL;
+        nd->size = 0;
+        nd->size_said = 0;
+        return FS_OK;
+    }
+    bool grows = size > nd->size;
+    if (grows && size - nd->size > capacity - used_bytes)
         return FS_NOSPC;
-    if (size > nd->size) {
+    if (grows) {
         uint8_t *d = realloc(nd->data, size);
         if (!d)
             return FS_NOMEM;
@@ -363,29 +392,22 @@ static fs_err_t resize(node_t *nd, size_t size) {
     used_bytes = used_bytes - nd->size + size;
     nd->size = size;
     nd->size_said = 0;
-    if (size == 0)
-        nd->ino = 0;                    // no first cluster any more
-    else if (nd->ino == 0)
-        nd->ino = ++inos;               // the first cluster
     return FS_OK;
 }
 
 static void fill_stat(int i, fs_stat_t *st) {
     memset(st, 0, sizeof *st);
-    if (i == ROOT) {
-        *st = (fs_stat_t){ .kind = FS_KIND_DIR, .mode = 0755 };
-        return;
-    }
-    const node_t *nd = &nodes[i];
-    st->kind = nd->dir ? FS_KIND_DIR : FS_KIND_FILE;
-    st->size = nd->dir ? 0 : nd->size_said ? nd->size_said : entry_sizes ? nd->entry_size
-                                                                       : nd->size;
+    const node_t *nd = node_at(i);
+    bool dir = i == ROOT || nd->dir;
+    st->kind = dir ? FS_KIND_DIR : FS_KIND_FILE;
+    st->size = dir ? dir_bytes(i) : nd->size_said ? nd->size_said : nd->size;
     st->mtime = nd->mtime;
-    st->mode = nd->dir ? 0755 : 0644;
-    if (strlen(nd->name) < sizeof st->name)
+    st->id = id_of(i);
+    st->mode = nd->mode;
+    st->uid = nd->uid;
+    st->gid = nd->gid;
+    if (i != ROOT)
         strcpy(st->name, nd->name);
-    else
-        strcpy(st->name, "?");          // get_fileinfo(): the name doesn't fit FILINFO
 }
 
 // The entry a handle was opened on, or NONE when it is gone.
@@ -398,7 +420,8 @@ static int live(int node, uint32_t serial) {
 }
 
 static fs_key_t key_for(int i) {
-    return (fs_key_t){ .hi = (uint32_t)(i + 1), .lo = nodes[i].serial };
+    fs_id_t id = id_of(i);
+    return (fs_key_t){ id.ino, id.gen };
 }
 
 // --- FatFs's lock (with fs_mem_own_lock(true)) -----------------------------------------------
@@ -462,28 +485,27 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
             return err;
         if (nd->dir)
             return FS_ISDIR;
-        if ((flags & FS_O_CREATE) && (flags & FS_O_EXCL))
+        if (flags & FS_O_EXCL)
             return FS_EXIST;
         if (flags & FS_O_TRUNC) {
             resize(nd, 0);
-            nd->entry_size = 0;
-            nd->mtime = 0;
             written = true;
         }
     } else {
         if (!(flags & FS_O_CREATE))
             return FS_NOENT;
+        if (w.dir_only)
+            return FS_ISDIR;            // a file can't be made with a '/' after it
         if (lock_mode && locks_in_use() >= LOCKS)
             return FS_NFILE;            // enq_share(), before the entry is made
         w.node = node_new(w.dir, w.name, false);
         if (w.node == NONE)
             return FS_NOSPC;
-        dir_changed(w.dir);
         written = true;
     }
     mem_file_t *f = file_of(s);
     *f = (mem_file_t){ .node = w.node, .serial = nodes[w.node].serial, .flags = flags,
-                       .size = nodes[w.node].size, .written = written, .locked = lock_mode,
+                       .written = written, .locked = lock_mode,
                        .lk_gen = nodes[w.node].lk_gen, .opened_on = card };
     open_files++;
     if (lock_mode && reader) {
@@ -495,7 +517,7 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     else if (lock_mode)
         nodes[w.node].lk_readers++;
     if (flags & FS_O_APPEND)
-        f->pos = nodes[w.node].size;
+        f->pos = nodes[w.node].size;    // once, here: not at each write
     *key = key_for(w.node);
     return FS_OK;
 }
@@ -510,8 +532,7 @@ static fs_err_t m_read(fs_file_store_t *s, void *buf, size_t n, size_t *got) {
     if (i < 0)
         return FS_STALE;
     node_t *nd = &nodes[i];
-    uint64_t end = f->size < nd->size ? f->size : nd->size;
-    size_t left = f->pos < end ? (size_t)(end - f->pos) : 0;
+    size_t left = f->pos < nd->size ? (size_t)(nd->size - f->pos) : 0;
     *got = n < left ? n : left;
     if (*got)
         memcpy(buf, nd->data + f->pos, *got);
@@ -542,8 +563,6 @@ static fs_err_t m_write(fs_file_store_t *s, const void *buf, size_t n, size_t *p
     if (fit)
         memcpy(nd->data + f->pos, buf, fit);
     f->pos += fit;
-    if (f->pos > f->size)
-        f->size = f->pos;
     *put = fit;
     if (fit)
         f->written = true;
@@ -558,16 +577,15 @@ static fs_err_t m_seek(fs_file_store_t *s, uint64_t pos) {
     if (i < 0)
         return FS_STALE;
     node_t *nd = &nodes[i];
-    if (pos > f->size) {
+    if (pos > nd->size) {
         if (!(f->flags & FS_O_WRITE)) {
-            pos = f->size;
+            pos = nd->size;             // open to read: it stops at the end
         } else {
             if (pos > SIZE_MAX)
                 return FS_NOSPC;
-            fs_err_t err = pos > nd->size ? resize(nd, (size_t)pos) : FS_OK;
+            fs_err_t err = resize(nd, (size_t)pos);
             if (err != FS_OK)
                 return err;
-            f->size = pos;
             f->written = true;
         }
     }
@@ -580,10 +598,12 @@ static uint64_t m_tell(const fs_file_store_t *s) {
     return cfile_of(s)->pos;
 }
 
+// The file's size now, whoever wrote it: the inode's, as fs_ext4.c's size_now() reads it.
 static uint64_t m_size(const fs_file_store_t *s) {
     calls[FS_MEM_SIZE]++;
     const mem_file_t *f = cfile_of(s);
-    return live(f->node, f->serial) < 0 ? 0 : f->size;
+    int i = live(f->node, f->serial);
+    return i < 0 ? 0 : nodes[i].size;
 }
 
 static fs_err_t m_file_id(const fs_file_store_t *s, fs_id_t *id) {
@@ -592,7 +612,7 @@ static fs_err_t m_file_id(const fs_file_store_t *s, fs_id_t *id) {
     int i = live(f->node, f->serial);
     if (i < 0)
         return FS_STALE;
-    *id = (fs_id_t){ nodes[i].ino, 0 };
+    *id = id_of(i);
     return FS_OK;
 }
 
@@ -603,22 +623,18 @@ static fs_err_t m_truncate(fs_file_store_t *s) {
     int i = live(f->node, f->serial);
     if (i < 0)
         return FS_STALE;
-    if (f->pos < nodes[i].size) {
+    if (f->pos < nodes[i].size) {       // nothing cut: no change to stamp
         resize(&nodes[i], (size_t)f->pos);
         f->written = true;
     }
-    if (f->pos < f->size)
-        f->size = f->pos;
     return FS_OK;
 }
 
-// The directory entry written, as f_sync() and f_close() write it: the time if the handle
-// wrote, and the size.
+// A handle that made, emptied, wrote or cut its file stamps it with the clock, at a sync and at
+// its close.
 static void stamp(mem_file_t *f, int i) {
     if (f->written)
-        nodes[i].mtime = fat_time(clock_now);
-    if (f->written || (f->flags & ~FS_O_READ))
-        nodes[i].entry_size = nodes[i].size;
+        nodes[i].mtime = clock_stamp();
     f->written = false;
 }
 
@@ -648,12 +664,10 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     int i = live(f->node, f->serial);
     if (i < 0)
         return result;                  // a revoked reader's file, removed since: nothing to do
-    if (mtime && fat_time(*mtime)) {
-        nodes[i].mtime = fat_time(*mtime);
-        nodes[i].entry_size = nodes[i].size;
-    } else {
-        stamp(f, i);                    // a date FAT can't hold: a plain close (fat_close())
-    }
+    if (mtime && time_held(*mtime))
+        nodes[i].mtime = *mtime;
+    else
+        stamp(f, i);                    // a date the card can't hold: a plain close
     if (f->locked && (f->flags & ~FS_O_READ))
         nodes[i].lk_writer = false;
     else if (f->locked && f->lk_gen == nodes[i].lk_gen && nodes[i].lk_readers)
@@ -684,8 +698,10 @@ static fs_err_t m_opendir(fs_dir_store_t *s, const char *path) {
     fs_err_t err = walk(path, &w);
     if (err != FS_OK)
         return err;
-    if (w.node == NONE || (w.node != ROOT && !nodes[w.node].dir))
-        return FS_NOPATH;
+    if (w.node == NONE)
+        return FS_NOPATH;               // "no such directory"
+    if (!is_dir(w.node))
+        return FS_NOTDIR;
     if (lock_mode && w.node != ROOT && !lock_held(w.node) && locks_in_use() >= LOCKS)
         return FS_NFILE;                // inc_share() finds no slot
     mem_dir_t *d = dir_of(s);
@@ -728,7 +744,7 @@ static fs_err_t m_dir_id(const fs_dir_store_t *s, fs_id_t *id) {
     int i = live(d->node, d->serial);
     if (i == NONE)
         return FS_STALE;
-    *id = (fs_id_t){ i == ROOT ? 0 : nodes[i].ino, 0 };
+    *id = id_of(i);
     return FS_OK;
 }
 
@@ -765,10 +781,9 @@ static fs_err_t m_mkdir(const char *path) {
     if (err != FS_OK)
         return err;
     if (w.node != NONE)
-        return FS_EXIST;                // the origin too: f_mkdir() finds it there
+        return FS_EXIST;                // a directory named by itself too
     if (node_new(w.dir, w.name, true) == NONE)
         return FS_NOSPC;
-    dir_changed(w.dir);
     return FS_OK;
 }
 
@@ -779,7 +794,7 @@ static bool has_entries(int dir) {
     return false;
 }
 
-// The entry a path names, for remove, rename and the attribute calls: not a directory itself.
+// The entry a path names, for the hooks: not a directory itself.
 static fs_err_t named(const char *path, walk_t *w) {
     fs_err_t err = walk(path, w);
     if (err != FS_OK)
@@ -807,12 +822,24 @@ static fs_err_t m_remove(const char *path) {
     return FS_OK;
 }
 
-static fs_err_t m_rename(const char *from, const char *to) {
-    CALL(FS_MEM_RENAME);
+// Whether directory `inner` is `outer` or under it.
+static bool under(int inner, int outer) {
+    for (int i = inner; i != ROOT; i = nodes[i].parent)
+        if (i == outer)
+            return true;
+    return false;
+}
+
+// fs_ext4.c's rename_(), check for check and in its order.
+static fs_err_t rename_(const char *from, const char *to, bool replace) {
     walk_t wf, wt;
-    fs_err_t err = named(from, &wf);
+    fs_err_t err = walk(from, &wf);
     if (err != FS_OK)
         return err;
+    if (wf.origin)
+        return FS_INVAL;
+    if (wf.node == NONE)
+        return FS_NOENT;
     // The source first, as f_rename() checks its lock before it looks at the new name.
     node_t *nd = &nodes[wf.node];
     log_release(from, wf.node);
@@ -822,8 +849,32 @@ static fs_err_t m_rename(const char *from, const char *to) {
     err = walk(to, &wt);
     if (err != FS_OK)
         return err;
-    if (wt.origin || (wt.node != NONE && wt.node != wf.node))
+    if (wt.origin)
+        return wt.node == wf.node ? FS_INVAL : FS_EXIST;
+    if (wt.node == wf.node)
+        return FS_OK;                   // onto itself: nothing to do
+    if (wt.node != NONE && !replace)
         return FS_EXIST;
+    if (wt.node != NONE) {
+        // Only a file replaces a file: onto a directory FS_ISDIR, a directory onto a file
+        // FS_NOTDIR; a directory onto a directory stays FS_EXIST.
+        if (nodes[wt.node].dir)
+            return nd->dir ? FS_EXIST : FS_ISDIR;
+        if (nd->dir)
+            return FS_NOTDIR;
+        node_free(wt.node);
+        // The file displaced goes through the ext4 backend's removal directory, which the first
+        // such call makes in the root: the root's time moves then, and only then.
+        if (!rm_dir_made) {
+            rm_dir_made = true;
+            dir_changed(ROOT);
+        }
+    } else {
+        if (wt.dir_only && !nd->dir)
+            return FS_NOTDIR;           // a file can't take a name with '/' after it
+        if (nd->dir && wt.dir != ROOT && under(wt.dir, wf.node))
+            return FS_INVAL;            // a directory into itself
+    }
     nd->parent = wt.dir;
     strcpy(nd->name, wt.name);
     dir_changed(wf.dir);
@@ -832,35 +883,58 @@ static fs_err_t m_rename(const char *from, const char *to) {
     return FS_OK;
 }
 
+static fs_err_t m_rename(const char *from, const char *to) {
+    CALL(FS_MEM_RENAME);
+    return rename_(from, to, false);
+}
+
+static fs_err_t m_replace(const char *from, const char *to) {
+    CALL(FS_MEM_RENAME);
+    return rename_(from, to, true);
+}
+
+// The attribute calls take a directory named by itself too, the root among them.
 static fs_err_t m_set_times(const char *path, int64_t mtime) {
     CALL(FS_MEM_SET_TIMES);
     walk_t w;
-    fs_err_t err = named(path, &w);
+    fs_err_t err = walk(path, &w);
     if (err != FS_OK)
         return err;
-    if (fat_time(mtime) == 0)
+    if (w.node == NONE)
+        return FS_NOENT;
+    if (!time_held(mtime))
         return FS_INVAL;
-    nodes[w.node].mtime = fat_time(mtime);
+    node_at(w.node)->mtime = mtime;
     return FS_OK;
 }
 
 static bool m_time_ok(int64_t mtime) {
-    return fat_time(mtime) != 0;
+    return time_held(mtime);
 }
 
 static fs_err_t m_set_mode(const char *path, unsigned mode) {
-    (void)mode;
     CALL(FS_MEM_SET_MODE);
     walk_t w;
-    return named(path, &w);
+    fs_err_t err = walk(path, &w);
+    if (err != FS_OK)
+        return err;
+    if (w.node == NONE)
+        return FS_NOENT;
+    node_at(w.node)->mode = (uint16_t)(mode & 07777);
+    return FS_OK;
 }
 
 static fs_err_t m_set_owner(const char *path, uint16_t uid, uint16_t gid) {
-    (void)uid;
-    (void)gid;
     CALL(FS_MEM_SET_OWNER);
     walk_t w;
-    return named(path, &w);
+    fs_err_t err = walk(path, &w);
+    if (err != FS_OK)
+        return err;
+    if (w.node == NONE)
+        return FS_NOENT;
+    node_at(w.node)->uid = uid;
+    node_at(w.node)->gid = gid;
+    return FS_OK;
 }
 
 static fs_err_t m_space(uint64_t *total, uint64_t *free_bytes) {
@@ -882,10 +956,12 @@ static fs_card_t m_card_id(void) {
 static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     CALL(FS_MEM_KEY_OF);
     walk_t w;
-    fs_err_t err = named(path, &w);
+    fs_err_t err = walk(path, &w);
     if (err != FS_OK)
         return err;
-    if (lock_mode && !nodes[w.node].dir) {
+    if (w.node == NONE)
+        return FS_NOENT;
+    if (lock_mode && w.node != ROOT && !nodes[w.node].dir) {
         err = lock_check(w.node, 0);
         if (err != FS_OK)
             return err;
@@ -894,13 +970,11 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     return FS_OK;
 }
 
-// The two tables differ only in own_lock: fs_mem_own_lock() picks one.
 // --- the volume ------------------------------------------------------------------------------
 
 static void forget_files(void);
 
-// A failure's why, as FatFs's backend gives FRESULT_str() and the FRESULT: here the code's
-// words and the code.
+// A failure's why: the code's words and the code.
 static fs_err_t failed(fs_why_t *why, fs_err_t err) {
     if (why)
         *why = (fs_why_t){ fs_strerror(err), (int)err };
@@ -908,10 +982,14 @@ static fs_err_t failed(fs_why_t *why, fs_err_t err) {
 }
 
 // The card moves on: every lock and open count goes (a mount starts FatFs's lock afresh), and
-// the files with them unless they are kept.
+// the files with them unless they are kept. A card without them is one just formatted: its
+// root has the format's time and no one's mode or owner.
 static void card_moves(bool keep_files) {
-    if (!keep_files)
+    if (!keep_files) {
         forget_files();
+        root_node = (node_t){ .used = true, .dir = true, .mode = 0777, .mtime = clock_stamp() };
+        rm_dir_made = false;
+    }
     root_opens = 0;
     reader_records = 0;
     open_files = 0;
@@ -979,16 +1057,19 @@ static void m_card_event(fs_card_event_t e) {
     .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,       \
     .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,           \
     .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,           \
-    .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell, .dir_seek = m_dir_seek,                 \
+    .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell,                     \
+    .dir_seek = m_dir_seek,                                                                 \
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
     .set_times = m_set_times, .time_ok = m_time_ok, .set_mode = m_set_mode,                 \
     .set_owner = m_set_owner,                                                               \
-    .space = m_space, .card_id = m_card_id, .key_of = m_key_of, .name_fold = m_name_fold,   \
+    .space = m_space, .card_id = m_card_id, .key_of = m_key_of,                             \
     .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,                                  \
     .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,                      \
     .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event
 
-const fs_backend_t fs_mem_backend = { .own_lock = false, MEM_OPS };
+// Two tables, and fs_mem_own_lock() picks one: the card as it is, and the card with a lock of
+// its own, which has no replace on rename, as FatFs, the one backend with such a lock, has none.
+const fs_backend_t fs_mem_backend = { .own_lock = false, .replace = m_replace, MEM_OPS };
 static const fs_backend_t mem_backend_locking = { .own_lock = true, MEM_OPS };
 
 const fs_backend_t *fs_mem_own_lock(bool on) {
@@ -1018,9 +1099,9 @@ void fs_mem_reset(void) {
     memset(fail_on, 0, sizeof fail_on);
     read_max = 0;
     watcher = NULL;
-    entry_sizes = false;
     dirs_most = 0;
-    stamp_dirs = false;
+    root_node = (node_t){ .used = true, .dir = true, .mode = 0777 };   // as lwext4 formats it
+    rm_dir_made = false;
     mounted = true;
     refuse_kind = NULL;
     last_event = -1;
@@ -1056,14 +1137,6 @@ void fs_mem_read_max(size_t n) {
 
 void fs_mem_watch(fs_mem_watch_fn *fn) {
     watcher = fn;
-}
-
-void fs_mem_stamp_dirs(bool on) {
-    stamp_dirs = on;
-}
-
-void fs_mem_entry_sizes(bool on) {
-    entry_sizes = on;
 }
 
 unsigned fs_mem_dirs_open(unsigned *most) {
@@ -1124,8 +1197,7 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
         return err;
     if (n)
         memcpy(nd->data, data, n);
-    nd->entry_size = n;
-    nd->mtime = fat_time(clock_now);
+    nd->mtime = clock_stamp();
     return FS_OK;
 }
 
@@ -1146,6 +1218,8 @@ fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
 
 void fs_mem_card_change(bool keep_files) {
     card_moves(keep_files);
+    if (!keep_files)
+        root_node.mtime = 0;            // another card, formatted some other time: the twin's 0
 }
 
 void fs_mem_set_time(int64_t t) {

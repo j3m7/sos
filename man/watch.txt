@@ -26,7 +26,8 @@ DESCRIPTION
     one starts when it ends. Output past a screen's worth (16 KB at most)
     is not kept, and a command still running then is stopped, as head does.
     While a run fills its screen's worth, the last one stays on screen: watch
-    holds up to twice that (32 KB at most), and about 9 KB besides.
+    holds up to twice that (32 KB at most), and about 4 KB besides on an
+    80-column terminal (9 KB on the widest).
 
 KEYS
     q, Ctrl-C   leave

@@ -9,6 +9,7 @@
 
 #include "core/heap.h"
 #include "edit/pager.h"
+#include "rowscratch.h"
 #include "shell/keys.h"
 #include "termemu.h"
 #include "test.h"
@@ -16,8 +17,6 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static pager_t pg;
-// The row scratch the screen draws with (the full-screen host's, on the board).
-static char row_scratch[SCREEN_ROW_BYTES];
 
 // The heap's free bytes as core/heap.c would say (heaptag.c's heap_alloc_reserved() asks): plenty,
 // unless a test says otherwise (#541).
@@ -62,13 +61,19 @@ static size_t src_read(void *ctx, size_t off, char *buf, size_t n) {
     return n;
 }
 
+// A size, with a row scratch of exactly that width (rowscratch.h).
+static void resize(int rows, int cols) {
+    scratch_for(&pg.scr, cols);
+    pager_resize(&pg, rows, cols);
+}
+
 static void open_text(const char *text, int rows, int cols, size_t window) {
     source = (src_t){ .text = text, .len = strlen(text) };
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len };
     CHECK(pager_init(&pg, "test.txt", src, window));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     t_reset(rows, cols);
-    pager_resize(&pg, rows, cols);
+    resize(rows, cols);
 }
 
 // The clock pager_step() is given: a second a step, so each step may redraw the progress.
@@ -316,7 +321,7 @@ TEST(a_taller_terminal_pulls_the_view_back_to_the_end) {
     open_text(text, 6, 40, 0);
     key('G');
     CHECK_EQ(pg.top_line, 25);
-    pager_resize(&pg, 20, 40);              // 19 text rows: the last screenful starts at line 12
+    resize(20, 40);              // 19 text rows: the last screenful starts at line 12
     t_reset(20, 40);
     draw();
     CHECK_LINE(0, "line 12");
@@ -586,7 +591,7 @@ TEST(quit_resize_and_log_messages) {
     pager_set_log_waiting(&pg, 2);
     draw();
     CHECK(strstr(status(), "2 log messages held (dmesg)") != NULL);
-    pager_resize(&pg, 1000, 1000);
+    resize(1000, 1000);
     CHECK_EQ(pg.scr.rows, SCREEN_ROWS_MAX);
     CHECK_EQ(pg.scr.cols, SCREEN_COLS_MAX);
     pager_free(&pg);
@@ -703,9 +708,9 @@ static void grow_open(int rows, int cols, size_t window) {
     grow_buf = malloc(grow_cap);
     pager_source_t src = { .read = pager_read_mem, .ctx = grow_buf, .size = 0, .growing = true };
     CHECK(pager_init(&pg, "grow.txt", src, window));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     t_reset(rows, cols);
-    pager_resize(&pg, rows, cols);
+    resize(rows, cols);
 }
 
 // Append text the way a caller does: realloc, re-point, tell the pager.
@@ -1048,7 +1053,7 @@ TEST(long_names_and_messages_keep_whole_characters) {
     source = (src_t){ .text = text, .len = strlen(text) };
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len };
     CHECK(pager_init(&pg, name, src, 0));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     CHECK(!strncmp(pg.name, "...", 3) && whole_utf8(pg.name));
     CHECK_EQ(strlen(pg.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     pager_message(&pg, name);
@@ -1064,10 +1069,10 @@ TEST(the_window_leaves_the_heap_reserve) {
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len, .growing = true };
     fake_heap_free = HEAP_RESERVE + PAGER_WINDOW - 1;           // a whole window: one byte short
     CHECK(!pager_init(&pg, "test.txt", src, 0));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     fake_heap_free = HEAP_RESERVE + PAGER_WINDOW;
     CHECK(pager_init(&pg, "test.txt", src, 0));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     pager_free(&pg);
     fake_heap_free = 1024 * 1024;
 }
@@ -1081,7 +1086,7 @@ TEST(a_window_short_of_memory_asks_the_directory_tables) {
     tables_hold = 1;
     reclaims = 0;
     CHECK(pager_init(&pg, "test.txt", src, 0));
-    screen_set_row(&pg.scr, row_scratch);
+    scratch_for(&pg.scr, 80);
     CHECK_EQ(reclaims, 1);
     pager_free(&pg);
     fake_heap_free = 1024 * 1024;
@@ -1342,7 +1347,43 @@ TEST(scan_progress_is_redrawn_once_a_second) {
     free(text);
 }
 
+// The row scratch is as big as the width in use needs, no more (#1332; rowscratch.h gives the
+// tests one of exactly that size): rows of the text that takes the most bytes a column
+// (four-byte characters with two four-byte marks each), every other one a match in reverse video
+// (a switch of attributes beside each), fit at every width, on rows whose number takes three
+// digits too.
+TEST(worst_case_rows_fit_the_scratch_of_their_width) {
+    static const int widths[] = {20, 21, 33, 80, 132, 399, 400};
+    static char text[110 * (402 * 12 + 1) + 1];
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++) {
+        int cols = widths[w], rows = cols > 132 ? 24 : 110;
+        size_t n = 0;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols + 2; c++) {        // U+1D400 and U+1D401 in turn
+                memcpy(text + n, c % 2 ? "\xf0\x9d\x90\x81\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7"
+                                       : "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+                n += 12;
+            }
+            text[n++] = '\n';
+        }
+        text[n] = '\0';
+        open_text(text, rows + 1, cols, 0);
+        draw();
+        keys("/\xf0\x9d\x90\x81\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7\r");
+        finish_scan();
+        draw();
+        CHECK(strstr(status(), "found on line 1") != NULL);
+        // Every other unit (three cells each on the test terminal, which doesn't know that
+        // U+1D167 is a mark).
+        CHECK(!t_rev[0][0] && t_rev[0][3] && !t_rev[0][6] && t_rev[0][9]);
+        key(KEY_RIGHT);                                 // scrolled sideways
+        draw();
+        pager_free(&pg);
+    }
+}
+
 TEST_MAIN(
+    RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(shows_text_and_status);
     RUN(no_newline_at_the_end_and_empty_text);
     RUN(pages_lines_and_ends);

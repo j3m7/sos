@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "edit/list.h"
+#include "rowscratch.h"
 #include "shell/keys.h"
 #include "termemu.h"
 #include "test.h"
@@ -25,8 +26,6 @@
 #define CTRL_X 0x18
 
 static list_t ls;
-// The row scratch the screen draws with (the full-screen host's, on the board).
-static char row_scratch[SCREEN_ROW_BYTES];
 
 // A source of `n` made-up rows, "item 00001" on, that notes what it is asked. A test can give
 // some rows other text (`special`) and attributes (`attrs`).
@@ -92,6 +91,12 @@ static void forget_asks(void) {
     source.windows = 0;
 }
 
+// A size, with a row scratch of exactly that width (rowscratch.h).
+static void resize(int rows, int cols) {
+    scratch_for(&ls.scr, cols);
+    list_resize(&ls, rows, cols);
+}
+
 static void open_list(size_t n, int rows, int cols, const char *keys) {
     const char *(*special)(size_t) = source.special;
     unsigned (*attrs)(size_t) = source.attrs;
@@ -100,9 +105,9 @@ static void open_list(size_t n, int rows, int cols, const char *keys) {
     list_source_t src = {.count = src_count, .row = src_row, .attr = src_attr,
                          .window = src_window, .ctx = &source};
     list_init(&ls, "test", src, keys);
-    screen_set_row(&ls.scr, row_scratch);
+    scratch_for(&ls.scr, 80);
     t_reset(rows, cols);
-    list_resize(&ls, rows, cols);
+    resize(rows, cols);
 }
 
 static void plain(void) {
@@ -724,7 +729,7 @@ TEST(rows_with_wide_marked_and_unsafe_text) {
     CHECK(!strcmp(t_line(4), "bad ?? bytes"));
     CHECK_EQ(bar(), 0);                             // the bar is 40 columns over wide characters
     t_reset(10, 21);                                // a width that cuts a wide character in two
-    list_resize(&ls, 10, 21);
+    resize(10, 21);
     draw();
     // 10 of them
     CHECK(!strcmp(t_line(3), "\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5"
@@ -825,7 +830,7 @@ TEST(the_status_row_has_the_programs_words_and_the_log_count) {
     CHECK(!strcmp(status() + strlen(status()) - 7, " 12/480"));
     CHECK(strstr(status(), "|") == NULL);
     t_reset(10, 20);                                // narrow: the position is kept whole
-    list_resize(&ls, 10, 20);
+    resize(10, 20);
     list_set_status(&ls, "synchronizing the folder now");
     list_set_log_waiting(&ls, 3);
     draw();
@@ -834,7 +839,7 @@ TEST(the_status_row_has_the_programs_words_and_the_log_count) {
     list_set_status(&ls, "a\x1b[2Jb");              // the program's words are laid out as text
     list_set_log_waiting(&ls, 0);
     t_reset(10, 60);
-    list_resize(&ls, 10, 60);
+    resize(10, 60);
     draw();
     CHECK(strstr(status(), "a?[2Jb | 12/480") != NULL);
 }
@@ -1029,8 +1034,8 @@ TEST(the_status_rows_texts_are_cut_on_a_character) {
     list_source_t src = ls.src;
     list_init(&ls, WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE,
               src, "");                             // 48 bytes: one more than fits
-    screen_set_row(&ls.scr, row_scratch);
-    list_resize(&ls, 10, 120);
+    scratch_for(&ls.scr, 80);
+    resize(10, 120);
     // 48 bytes: one more than fits, and the cut would land inside the last character
     list_set_status(&ls, "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
                          "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
@@ -1041,7 +1046,7 @@ TEST(the_status_rows_texts_are_cut_on_a_character) {
                            WIDE " ") != NULL);      // 15 of the 16
     CHECK(strstr(status(), "\xc3\xa9 | 1/480") != NULL);
     t_reset(10, 20);
-    list_resize(&ls, 10, 20);
+    resize(10, 20);
     list_goto(&ls, 11);
     list_set_status(&ls, "a" WIDE WIDE WIDE WIDE WIDE WIDE WIDE WIDE);
     draw();
@@ -1090,16 +1095,16 @@ TEST(a_new_size_keeps_the_cursor_on_screen) {
     list_goto(&ls, 25);
     check_screen();
     t_reset(8, 30);                                 // a much shorter window
-    list_resize(&ls, 8, 30);
+    resize(8, 30);
     check_screen();
     CHECK_EQ(ls.cursor, 25);
     t_reset(40, 100);
-    list_resize(&ls, 40, 100);
+    resize(40, 100);
     check_screen();
     key('G');
     check_screen();
     t_reset(60, 100);                               // taller at the end: no blank rows below
-    list_resize(&ls, 60, 100);
+    resize(60, 100);
     check_screen();
     CHECK_EQ(ls.top, 100 - 59);
 }
@@ -1149,6 +1154,48 @@ TEST(random_keys_keep_invariants) {
             }
         }
     }
+}
+
+static const char *worst_rows(size_t i) {
+    static char text[LIST_TEXT_MAX];
+    size_t n = 0;
+    (void)i;
+    while (n + 12 < sizeof(text)) {
+        memcpy(text + n, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+        n += 12;
+    }
+    text[n] = '\0';
+    return text;
+}
+static unsigned every_attr(size_t i) {
+    (void)i;
+    return LIST_BOLD | LIST_DIM | LIST_UNDERLINE;
+}
+
+// The row scratch is as big as the width in use needs, no more (#1332; rowscratch.h gives the
+// tests one of exactly that size): rows of the text that takes the most bytes a column
+// (four-byte characters with two four-byte marks each), with every attribute and the bar, and a
+// title, status and message of the same, fit at every width, on rows whose number takes three
+// digits too.
+TEST(worst_case_rows_fit_the_scratch_of_their_width) {
+    static const int widths[] = {20, 21, 33, 80, 132, 399, 400};
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++) {
+        source.special = worst_rows;
+        source.attrs = every_attr;
+        open_list(500, 120, widths[w], "");
+        list_source_t src = ls.src;
+        list_init(&ls, worst_rows(0), src, "");
+        scratch_for(&ls.scr, 80);
+        resize(120, widths[w]);
+        list_set_status(&ls, worst_rows(0));
+        draw();
+        keys("G");                                  // the bar on a row with three digits
+        draw();
+        list_message(&ls, worst_rows(0));
+        draw();
+    }
+    plain();
+    source.attrs = NULL;
 }
 
 // --- the program's questions, its key codes, rows spliced (#1364) ----------------------------------
@@ -1383,9 +1430,9 @@ static void open_ids(size_t n, int rows) {
     source = (src_t){0};
     list_source_t src = {.count = ids_count, .row = ids_row, .window = src_window, .ctx = &source};
     list_init(&ls, "ids", src, "");
-    screen_set_row(&ls.scr, row_scratch);
+    scratch_for(&ls.scr, 80);
     t_reset(rows, 40);
-    list_resize(&ls, rows, 40);
+    resize(rows, 40);
 }
 
 // Splice the ids array and tell the list (one splice).
@@ -1562,6 +1609,7 @@ TEST(random_splices_under_a_search_look_at_each_row_once) {
 }
 
 TEST_MAIN(
+    RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(shows_rows_the_cursor_bar_and_the_status);
     RUN(the_cursor_moves_and_the_list_scrolls);
     RUN(scrolling_holds_at_every_size);

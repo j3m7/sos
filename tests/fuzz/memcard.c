@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A card in memory (memcard.h): fs_mem's backend with FatFs's lock, its calls that change the
-// card behind the oracle, which reads each path as FatFs would on the board's exFAT card
+// A card in memory (memcard.h): fs_mem's backend, its calls that change the card behind the
+// oracle, which reads each path as FatFs would on the board's exFAT card
 // (fat_model.h) before the call goes on to fs_mem.
 
 #include <stdbool.h>
@@ -25,7 +25,7 @@
 #define START_TIME 1795867200           // 2026-11-28 12:00:00 UTC, every entry's
 #define CAPACITY   (64u * 1024u)        // small, so a client can fill it
 
-static const fs_backend_t *mem;         // fs_mem's own-lock table, which the oracle calls on
+static const fs_backend_t *mem;         // fs_mem's table, which the oracle calls on
 static fs_backend_t guarded;            // the same, with the oracle in front
 
 unsigned memcard_readdirs;
@@ -111,6 +111,13 @@ static fs_err_t g_rename(const char *from, const char *to) {
     return mem->rename(from, to);
 }
 
+// A replace changes both names as a rename does, and the file at the new one besides.
+static fs_err_t g_replace(const char *from, const char *to) {
+    guard("replace", from, false);
+    guard("replace", to, true);
+    return mem->replace(from, to);
+}
+
 static fs_err_t g_set_times(const char *path, int64_t mtime) {
     guard("set_times", path, false);
     return mem->set_times(path, mtime);
@@ -132,7 +139,7 @@ void memcard_reset(void) {
     fs_mem_reset();
     fs_mem_set_time(START_TIME);
     fs_mem_set_capacity(CAPACITY);
-    mem = fs_mem_own_lock(true);        // FatFs's lock, as the firmware's backend
+    mem = fs_mem_own_lock(false);       // no lock of its own, as ext4: the layer referees
     guarded = *mem;
     guarded.open = g_open;
     guarded.close = g_close;
@@ -140,6 +147,7 @@ void memcard_reset(void) {
     guarded.mkdir = g_mkdir;
     guarded.remove = g_remove;
     guarded.rename = g_rename;
+    guarded.replace = g_replace;
     guarded.set_times = g_set_times;
     guarded.set_mode = g_set_mode;
     guarded.set_owner = g_set_owner;

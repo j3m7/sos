@@ -67,7 +67,7 @@ typedef struct fs_backend {
     fs_err_t (*remove)(const char *path);
     fs_err_t (*rename)(const char *from, const char *to);
     // fs_rename() with FS_RENAME_REPLACE: an existing file at `to` replaced in one step. NULL in
-    // a backend that can't (FatFs, fs_mem): then FS_INVAL.
+    // a backend that can't (FatFs, and fs_mem with FatFs's lock): then FS_INVAL.
     fs_err_t (*replace)(const char *from, const char *to);
     fs_err_t (*set_times)(const char *path, int64_t mtime);
     // Whether the card holds `mtime` (UTC seconds) as a modification time: set_times() says
