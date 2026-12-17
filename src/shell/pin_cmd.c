@@ -21,7 +21,16 @@ static const pin_hw_t *hw;
 // switch off what a remote root session is running (users.md §8.1).
 static uint64_t changed, by_console;
 
+static struct {
+    const shell_t *owner;       // the shell that watches, from its start to its end: NULL if none
+    unsigned pin;
+    bool level;                 // the level last reported
+    bool seen;                  // a different level, and since when
+    uint64_t seen_at, last_at;
+} watch;
+
 void pin_hw_set(const pin_hw_t *h) {
+    watch.owner = NULL;                 // the pins are another set of pins: no watch of the last
     hw = h;
 }
 
@@ -99,32 +108,38 @@ static bool parse_pin(const char *s, unsigned *out) {
 
 // --- watch ---------------------------------------------------------------------------------------
 
-static struct {
-    unsigned pin;
-    bool level;                 // the level last reported
-    bool seen;                  // a different level, and since when
-    uint64_t seen_at, last_at;
-} watch;
-
 static bool watch_step(shell_t *sh, void *arg, bool cancel);
 
-// The shell that has the watch (its job is the watch step, in the foreground or stopped), or
-// NULL. The watch is one struct, so two watchers would overwrite each other's pin and level.
+// The shell that has the watch, or NULL. Kept in the watch itself, from its start to the end of
+// its step, so a watch inside a pipeline (`pin 5 watch | grep GP`, whose job is the line's) or in
+// a stopped or background job counts too; shell_job_is() sees none of those. A shell that is gone
+// from the shells' list without its step hearing a cancel does not keep it. The watch is one
+// struct, so two watchers would overwrite each other's pin and level.
 static const shell_t *watcher(void) {
-    for (unsigned i = 0; i < SHELL_MAX_SHELLS; i++) {
+    for (unsigned i = 0; watch.owner && i < SHELL_MAX_SHELLS; i++) {
         const shell_t *other = shell_nth(i);
         if (!other)
             break;
-        if (shell_job_is(other, watch_step))
+        if (other == watch.owner)
             return other;
     }
+    watch.owner = NULL;
     return NULL;
 }
 
 static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
-    if (cancel)
+    if (cancel) {
+        watch.owner = NULL;
         return false;
+    }
+    // Nobody sees a detached shell, and Ctrl-C cannot reach it: the watch ends with the
+    // connection, so one root session cannot keep `pin watch` from the others for ever.
+    if (sh->io && sh->io->detached) {
+        shell_printf(sh, "GP%u: watch ended: the session detached\n", watch.pin);
+        watch.owner = NULL;
+        return false;
+    }
     pin_state_t st;
     hw->read(watch.pin, &st);
     uint64_t now = hw->now_ms();
@@ -152,8 +167,8 @@ static void watch_start(shell_t *sh, unsigned p) {
     if (held) {
         char who[SHELL_USER_MAX + 8];
         shell_who(held, who, sizeof(who));
-        shell_eprintf(sh, "pin: busy: %s is watching GP%u: try again when it stops (Ctrl-C there)\n",
-                      who, watch.pin);
+        shell_eprintf(sh, "pin: busy: %s is watching GP%u: try again when it stops (Ctrl-C there, "
+                          "or kill its job)\n", who, watch.pin);
         shell_job_failed(sh);
         return;
     }
@@ -164,6 +179,7 @@ static void watch_start(shell_t *sh, unsigned p) {
         shell_job_failed(sh);
         return;
     }
+    watch.owner = sh;
     watch.pin = p;
     watch.level = st.level;
     watch.seen = false;

@@ -523,6 +523,7 @@ TEST(watch_reports_debounced_changes) {
     fake[16].input = true;                              // an owned input can be watched
     run("16 watch");
     CHECK_EQ(failed, 0);
+    CHECK(!job(&sh, NULL, true));
     job_ended(&sh);
 }
 
@@ -558,8 +559,65 @@ TEST(one_watcher_at_a_time) {
     CHECK_EQ(failed, 1);
     CHECK(strstr(err, "pin: busy: root/2 is watching GP21") != NULL);
     runner = NULL;
+    CHECK(!job(&other, NULL, true));
     job_ended(&other);
     pin_release_all();
+    run("21 in none");
+    pin_release_all();
+}
+
+// A watch inside a pipeline (`pin 5 watch | grep GP`) is the line's job, not the watch step, so
+// the job of its shell is not the watch: the watcher is the watch's own record (C2).
+TEST(a_watch_in_a_pipeline_is_still_the_watcher) {
+    start(&hw30);
+    run("15 in up");
+    run("15 watch");
+    CHECK_EQ(failed, 0);
+    shell_job_fn watch_step_fn = job;
+    sh.job.fn = (shell_job_fn)0;                        // the line's chain is the shell's job
+    job_ended(&sh);
+    runner = &other;
+    run("21 in up");
+    run("21 watch");
+    CHECK_EQ(failed, 1);
+    CHECK(strstr(err, "pin: busy: console is watching GP15") != NULL);
+    CHECK(strstr(err, "Ctrl-C there") != NULL);
+    CHECK(!watch_step_fn(&sh, NULL, true));              // the line ended (Ctrl-C, or the shell)
+    run("21 watch");
+    CHECK_EQ(failed, 0);
+    CHECK(!job(&other, NULL, true));
+    job_ended(&other);
+    runner = NULL;
+    run("15 in none");
+    run("21 in none");
+    pin_release_all();
+}
+
+// A detached root shell cannot be reached with Ctrl-C: its watch ends at its next step, so it
+// does not keep `pin watch` from every other session (C3).
+TEST(a_watch_ends_when_its_shell_detaches) {
+    start(&hw30);
+    static const shell_io_t detached_io = {.name = "ssh", .console = false, .detached = true};
+    runner = &other;
+    run("21 in up");
+    run("21 watch");
+    CHECK_EQ(failed, 0);
+    CHECK(job(&other, NULL, false));                    // attached: it goes on
+    other.io = &detached_io;                            // the connection dropped: detached
+    out_len = 0;
+    out[0] = '\0';
+    CHECK(!job(&other, NULL, false));
+    CHECK(strstr(out, "GP21: watch ended: the session detached") != NULL);
+    job_ended(&other);
+    runner = &sh;
+    run("15 in up");
+    run("15 watch");                                    // free again
+    CHECK_EQ(failed, 0);
+    CHECK(!job(&sh, NULL, true));
+    job_ended(&sh);
+    runner = NULL;
+    other.io = &ssh_io;
+    run("15 in none");
     run("21 in none");
     pin_release_all();
 }
@@ -586,6 +644,8 @@ TEST_MAIN(
     RUN(release_at_lock_puts_changed_pins_back);
     RUN(the_consoles_lock_releases_only_what_the_console_set);
     RUN(one_watcher_at_a_time);
+    RUN(a_watch_in_a_pipeline_is_still_the_watcher);
+    RUN(a_watch_ends_when_its_shell_detaches);
     RUN(release_at_lock_leaves_a_claimed_pin);
     RUN(pull_down_reading_1_gets_the_e9_note);
     RUN(watch_reports_debounced_changes);

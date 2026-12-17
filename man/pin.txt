@@ -43,8 +43,11 @@ DESCRIPTION
     which never locks, they stay until the board restarts. A pin set by root
     over SSH is not taken back by the console's lock: it stays as set until
     set again or until the board restarts. Only one 'pin watch' runs at a
-    time (the watch is shared): a second says 'pin: busy: <who> is watching
-    GP<n>: try again when it stops (Ctrl-C there)'.
+    time (the watch is shared, also inside a pipeline or a background job):
+    a second says 'pin: busy: <who> is watching GP<n>: try again when it
+    stops (Ctrl-C there, or kill its job)'. A watch ends when its session
+    detaches, so a dropped connection does not keep it from the others.
+    Every change of a pin, but not a watch, goes in the log with who made it.
 
     A '*' after a 1 marks a pin held only by the internal pull-down: on the
     RP2350 (erratum E9), such a pin can read 1 after it was driven high,
