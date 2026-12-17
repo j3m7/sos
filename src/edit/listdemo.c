@@ -11,6 +11,10 @@
 //   Enter  the item's details, a list on top of this one (also the right arrow); Enter there
 //          opens them once more (to fill the host's stack), d there closes it and deletes the
 //          item, q (also the left arrow) just closes it
+//   v      the item's text in the pager on top (fspager.h; a file made up on the card): d there
+//          closes it and deletes the item, q just closes it; the pager's other keys are its own
+//   g, G   the program's, not the list's: a message says so (Home and End go to the first and
+//          last row)
 //   t      tag or untag the row, and go to the next
 //   d      delete the row (also Delete); ;d deletes the tagged rows, after a question
 //   Tab    on to the next "unread" (bold) row, round the end
@@ -31,7 +35,13 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "edit/fslist.h"
+#include "edit/fspager.h"
 #include "shell/keys.h"
+#if SOS_HAVE_FILES
+#include "files/files.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
+#endif
 
 #define CTRL(c) ((c) & 0x1f)
 
@@ -41,13 +51,16 @@
 #define TAGGED     0x8000u              // in an item's entry, over its number
 #define SYNC_US    300000u
 #define SYNC_TIMES 10
-#define DELETED    1                    // the details view's result: delete the item
+#define DELETED    1                    // a view on top's result: delete the item
+#define TEXT_FILE  "/var/tmp/listdemo-view.txt"
+#define TEXT_LINES 120
 #define SPLICES    16                   // runs of deleted rows told as such; more: list_changed()
 #define ASK_DELETE 1                    // the program's questions
 #define ASK_NOTE   2
 
 typedef struct {
     fslist_t *view;
+    shell_t *sh;
     size_t n, cap;
     unsigned next;                      // the next new item's number
     unsigned tagged;                    // how many are
@@ -254,6 +267,65 @@ static const fslist_client_t detail_client = {
     .closed = detail_closed,
 };
 
+// --- an item's text: the pager on top ------------------------------------------------------------
+
+#if SOS_HAVE_FILES
+// The item's text, made up, in TEXT_FILE: lines enough to scroll. False if it can't be written.
+static bool write_text(shell_t *sh, unsigned item) {
+    fs_file_t f;
+    if (fs_open(&f, files_cred(sh), TEXT_FILE, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) != FS_OK)
+        return false;
+    bool ok = true;
+    for (unsigned line = 0; ok && line < TEXT_LINES; line++) {
+        char text[96];
+        int n = snprintf(text, sizeof(text), "item %05u, line %03u: %s %s %s\n", item, line + 1,
+                         word(item + line, 0), word(item + line, 1), word(item + line, 2));
+        size_t put;
+        ok = fs_write(&f, text, (size_t)n, &put) == FS_OK && put == (size_t)n;
+    }
+    return fs_close(&f) == FS_OK && ok;
+}
+
+// The pager's keys: d is ours (it deletes the item) where the pager would scroll half a screen.
+static bool text_key(fshost_t *h, void *arg, int key) {
+    (void)arg;
+    if (key != 'd')
+        return false;
+    fshost_close(h, DELETED);
+    return true;
+}
+
+// The file is made up for one viewing, and goes with it.
+static void text_closed(void *arg, bool cancelled) {
+    demo_t *d = arg;
+    (void)cancelled;
+    fs_remove(files_cred(d->sh), TEXT_FILE);
+}
+
+static const fspager_client_t text_client = {
+    .key = text_key,
+    .closed = text_closed,
+};
+
+static void view_text(fshost_t *h, fslist_t *v, demo_t *d, size_t i) {
+    list_t *l = fslist_list(v);
+    char name[24];
+    d->opened = d->items[i] & ~TAGGED;
+    snprintf(name, sizeof(name), "item %05u", d->opened);
+    if (!sdcard_mounted())
+        list_message(l, "no card: the text is a file on it");
+    else if (!write_text(d->sh, d->opened))
+        list_message(l, "can't write " TEXT_FILE);
+    else if (!edit_view_file_show(h, d->sh, TEXT_FILE, name, &text_client, d))
+        fs_remove(files_cred(d->sh), TEXT_FILE);    // said by the host
+}
+#else
+static void view_text(fshost_t *h, fslist_t *v, demo_t *d, size_t i) {
+    (void)h; (void)d; (void)i;
+    list_message(fslist_list(v), "no card in this build: the text is a file on it");
+}
+#endif
+
 // --- the list ------------------------------------------------------------------------------------
 
 static void demo_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
@@ -290,6 +362,10 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
         }
         return;
     }
+    if (key == 'g' || key == 'G') {
+        list_message(l, "g and G are the program's here: Home and End go to the ends");
+        return;
+    }
     if (key == 'e') {
         list_ask(l, ASK_NOTE, "Note: ", NULL, PROMPT_TEXT_MAX);
         return;
@@ -308,6 +384,13 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
         return;
     if (key == KEY_RIGHT) {
         demo_open(h, v, arg, i);
+        return;
+    }
+    if (key == 'v') {
+        if (d->sync_left)
+            list_message(l, "syncing: wait, or Ctrl-C stops it");
+        else
+            view_text(h, v, d, i);
         return;
     }
     if (key == '\t') {                  // the next bold row after the cursor, round the end
@@ -376,6 +459,7 @@ static uint64_t demo_step(fshost_t *h, fslist_t *v, void *arg) {
     return FSHOST_NONE;
 }
 
+// A view on top closed: the details, or the pager (their `d`: delete the item).
 static void demo_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     demo_t *d = arg;
     (void)h;
@@ -426,11 +510,12 @@ void listdemo_command(shell_t *sh, int argc, char **argv) {
     if (d) {
         d->n = rows;
         d->cap = rows + ROOM;
+        d->sh = sh;
         d->next = (unsigned)rows + 1;
         for (size_t i = 0; i < rows; i++)
             d->items[i] = (uint16_t)(i + 1);
         list_source_t src = {.count = demo_count, .row = demo_row, .attr = demo_attr, .ctx = d};
-        d->view = fslist_new(&demo_client, d, "listdemo", src, "tdase");
+        d->view = fslist_new(&demo_client, d, "listdemo", src, "tdasevgG");
     }
     if (!d || !d->view) {
         shell_eprintf(sh, "listdemo: out of memory\n");

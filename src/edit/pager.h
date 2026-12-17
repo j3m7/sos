@@ -13,7 +13,8 @@
 
 // The pager's model and screen, without the card or the shell: a text of any size read through a
 // window, keys (keys.h codes) in, terminal output out (screen.h). Pure C, host tested; view.c
-// connects it to a shell, a file on the card or a text in RAM (`more <file>`, edit_view()).
+// connects it to a shell, a file on the card or a text in RAM (`more <file>`, edit_view()), or
+// over another view of the host (edit_view_file_show(), fspager.h).
 // A read that fails marks the pager failed: the status row says so until it quits, and no line
 // total is kept from a count cut short.
 //
