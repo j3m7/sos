@@ -33,8 +33,8 @@ carried over to R0.15. Remove when FatFs here is R0.16 patch 2 or later.
 - exFAT: fewer than 256 clusters (`MIN_EXFAT`) is refused, as more than `MAX_EXFAT` already was.
 
 Patch 2's third change, to the exFAT label read in `f_getlabel()`, isn't carried: SOS builds
-with `FF_USE_LABEL 0`. `src/files/fsck.c` and `fsck_exfat.c` refuse the same volumes, as
-`mount_volume()` does.
+with `FF_USE_LABEL 0`. (SOS's exFAT checker, `src/files/fsck.c` and `fsck_exfat.c`, refused the
+same volumes as `mount_volume()` does, until ext4 phase 4's step 3 removed it.)
 
 ### `source/ff.c`: an exFAT directory stretched by two or more clusters at once (#1083)
 
@@ -45,7 +45,7 @@ size. An entry set takes up to 19 entries (608 bytes), so with 512 B clusters (1
 name of 211 or more characters can need two new clusters. Two failures follow:
 
 - A fragmented directory: its size grows by one cluster, not two. The set's last entries lie
-  past it, so `sd check` reports the set as cut and its file's clusters as lost. FatFs itself
+  past it, so an exFAT check reports the set as cut and its file's clusters as lost. FatFs itself
   still finds them (it follows the chain to its end); other systems trust the size.
 - A contiguous directory (no FAT chain, `obj.stat` 2), or the root: entering the second new
   cluster calls `get_fat()` with `obj.stat` 6 (or 4), which it doesn't take as contiguous, and

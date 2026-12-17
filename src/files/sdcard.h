@@ -11,25 +11,23 @@
 #include <stdint.h>
 
 #include "core/core1.h"
-#include "files/fsck.h"
 #include "files/sdstat.h"
 #include "shell/shell.h"
 
 // `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
 // test, speed <MHz>, format, mount, unmount, check and a change with group need a root shell.
-// While `sd check` or `sd check fix` runs (docs/design/sd-check.md), its question included, the others refuse.
+// While a card job holds the card (docs/design/card-jobs.md §5.6), the others refuse.
 void sdcard_command(shell_t *sh, char *args);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
-// or in the log when `sh` is NULL. Never while `sd check` runs, nor after `sd unmount` (or the
-// end of `sd check`) until `sd mount`, a card put in (card detect) or a format (#766): false,
-// without touching the card (saying why to `sh`).
+// or in the log when `sh` is NULL. Never while a card job holds the card, nor after `sd unmount`
+// (or the end of a card job) until `sd mount`, a card put in (card detect) or a format (#766):
+// false, without touching the card (saying why to `sh`).
 bool sdcard_mount(shell_t *sh);
 
 // Mount the card if it isn't, quietly (no log lines if there's none): for retrying every so
-// often (the log files do). Not after `sd unmount` or `sd check`, until `sd mount`: the card may
-// be on its way out. Not during `sd check` either. True if a card
-// is mounted.
+// often (the log files do). Not after `sd unmount` or a card job, until `sd mount`: the card may
+// be on its way out. Not during a card job either. True if a card is mounted.
 bool sdcard_mount_retry(void);
 
 // Is a card mounted now? Never mounts one.
@@ -126,26 +124,8 @@ void sdcard_health_state(sdcard_health_t *out);
 // driver's retries, initialisations) and from the driver's report lines (the retried errors:
 // CRC, commands, refused blocks, timeouts), counted by function (core/countcheck_names.h). Reads
 // RAM and the SPI block's divider: never touches the card or the driver, never mounts, so it is
-// safe while `sd check` or a format runs.
+// safe while a card job or a format runs.
 void sdcard_counters(sdcard_counters_t *out);
-
-// The `sd-check` health check (docs/design/health.md §9.7): `sd check`'s job without a shell, its
-// report lines counted but not printed, its steps aimed at 6 ms. It starts only on a card that
-// was unmounted by hand (`sd unmount`, or an earlier `sd check`) and never unmounts one; it ends
-// as `sd check` ends, the card left unmounted and its key forgotten, the summary logged.
-typedef enum {
-    SDCARD_CHECK_STARTED,
-    SDCARD_CHECK_MOUNTED,               // the card is mounted
-    SDCARD_CHECK_NOT_BY_HAND,           // not mounted, but not unmounted by hand either
-    SDCARD_CHECK_BUSY,                  // `sd check` or a format owns the card: why
-    SDCARD_CHECK_NOT_OPENED,            // no card, refused, no memory: why
-} sdcard_check_start_t;
-sdcard_check_start_t sdcard_check_health_begin(char *why, size_t why_len);
-
-// One step: FSCK_MORE, or FSCK_DONE / FSCK_FAILED with the checker's result copied to *res (and
-// whether the card is encrypted); SDCARD_CHECK_ENDED after a cancel (or with no check running).
-#define SDCARD_CHECK_ENDED (-1)
-int sdcard_check_health_step(bool cancel, fsck_result_t *res, bool *encrypted);
 
 // The card's log lines from core 1 (docs/design/card-jobs.md §5.4): log_msg() isn't safe there,
 // so while a card job runs on core 1 its lines (the driver's errors, a failed read) go to `sink`,
@@ -157,14 +137,14 @@ void sdcard_log_core1(sdcard_log_sink_t sink);
 uint32_t sdcard_log_core1_dropped(void);   // since boot
 
 // After the configuration was erased: an encrypted card is unmounted and its key forgotten (the
-// owner secret it was opened with no longer exists). A running `sd check` on it stops. While a
-// card job holds the card, the job is asked to stop and the key is forgotten at the hold's end.
+// owner secret it was opened with no longer exists). While a card job holds the card, the job is
+// asked to stop and the key is forgotten at the hold's end.
 void sdcard_owner_gone(void);
 
 // --- a card job's hold (docs/design/card-jobs.md §5.1, §5.4) ---
 //
 // The unmounted card, held from mounts and from the other `sd` commands until _end(), which
-// leaves it as `sd check` does: unmounted by hand (by `who`, a constant string such as "sd
+// leaves it as `sd unmount` does: unmounted by hand (by `who`, a constant string such as "sd
 // scan"), its key forgotten. Begin and end on core 0; read, write and sync from the card job on
 // core 1 in between, the task of kind `task` (core/core1.h; NULL for a holder on core 0). End
 // the hold only once that task has ended. Sectors are 512 bytes; buffers must be in SRAM (the
@@ -175,7 +155,7 @@ void sdcard_owner_gone(void);
 // would fire there): the card job's frame checks the second before it starts (card-jobs.md §5.1).
 typedef enum {
     SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: the _raw() calls
-    SDCARD_HOLD_VOLUME,     // opened as `sd check` opens it: _read(), _write(), and _read_raw()
+    SDCARD_HOLD_VOLUME,     // opened as a mount opens it: _read(), _write(), and _read_raw()
     // Started as in Raw mode, for `sd format` (ext4 build): core 0 writes the card's kind (the
     // header, its new key) inside the hold, then the job on core 1 reaches the volume through
     // sdcard_volume_*() (the ext4 backend's own calls), which refuse everyone else while held.
@@ -217,7 +197,7 @@ bool sdcard_volume_sync(void);          // the driver's open multi-block write f
 
 #ifdef SOS_EXT4_TEST
 // The ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9): the unmounted card,
-// opened as `sd check` opens it and held from mounts until _end(), which leaves it unmounted by
+// opened as a mount opens it and held from mounts until _end(), which leaves it unmounted by
 // hand, its key forgotten. The volume (the layer's sectors, decrypted on an encrypted card) is
 // read and written by 512-byte sector. begin: false with why (mounted, busy, no card, refused).
 bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len);

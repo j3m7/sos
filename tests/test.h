@@ -7,7 +7,7 @@
 //   TEST_MAIN(RUN(name); RUN(other);)
 //
 // A suite runs every RUN() with no arguments. With arguments it runs only the named tests, and
-// with --except first, all but those: tests/CMakeLists.txt splits a slow suite into several
+// with --except first, all but those: tests/CMakeLists.txt can split a slow suite into several
 // ctest cases this way, so that `ctest -j` runs them side by side. Code in TEST_MAIN outside a
 // RUN() (setup) runs every time. A name no RUN() has fails the suite, so a renamed test can't
 // drop out of a split unseen.
