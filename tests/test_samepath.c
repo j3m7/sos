@@ -284,7 +284,10 @@ TEST(stat_is_what_lookup_says) {
 // card's stats.
 static unsigned stats_of(void (*fn)(void)) {
     unsigned s0 = fs_mem_calls(FS_MEM_STAT);
+    unsigned o0 = fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR);
     fn();
+    // nor a lookup made another way: no file or directory opened to look
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR) - o0, 0);
     return fs_mem_calls(FS_MEM_STAT) - s0;
 }
 static void hit_miss(void) { CHECK_EQ(samepath_move("/big/f0039", "/big/new"), SAMEPATH_APART); }
