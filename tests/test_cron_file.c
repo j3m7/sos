@@ -4,7 +4,7 @@
 // src/cron/cron_file.c: cron_port.h's files (/var/conf/cron.tab and its .part and .old) through
 // the file layer, over its card in memory (src/fs/fs_mem.c) and, as its twin, over ext4: each
 // call's result as cron.c reads it (a length, CRON_FILE_NONE, -1 with its words, NULL or why a
-// write failed), and the cred every call asks with, FS_CONSOLE (the table is the console's, in
+// write failed), and the cred every call asks with, FS_ROOT (the table is the console's, in
 // protected /var/conf).
 
 #include <stdbool.h>
@@ -33,7 +33,7 @@ static unsigned calls, console_calls;
 
 static void asked(const fs_cred_t *who) {
     calls++;
-    if (who == &FS_CONSOLE)
+    if (who == &FS_ROOT)
         console_calls++;
 }
 
@@ -177,7 +177,7 @@ TEST(rename_and_unlink) {
     CHECK_EQ(cron_port_unlink("/var/conf"), -1);
 }
 
-// The table is the console's: every call asks as FS_CONSOLE, which may change /var/conf.
+// The table is the console's: every call asks as FS_ROOT, which may change /var/conf.
 TEST(asks_as_console) {
     fresh();
     char buf[16];

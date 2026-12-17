@@ -143,12 +143,12 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
 uint32_t sdcard_generation(void) { return 1; }
 
-// files.c's rule: the console's shell is FS_CONSOLE, any other FS_USER. Counted: the --from
+// files.c's rule: the console's shell is FS_ROOT, any other FS_USER. Counted: the --from
 // file is the person's, read and removed as their shell.
 static int creds_asked;
 const fs_cred_t *files_cred(const shell_t *s) {
     creds_asked++;
-    return s && s->io && s->io->console ? &FS_CONSOLE : &FS_USER;
+    return s && s->io && s->io->console ? &FS_ROOT : &FS_USER;
 }
 
 static int holds;                       // files_hold()s not yet given back

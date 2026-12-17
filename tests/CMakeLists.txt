@@ -902,7 +902,7 @@ target_link_options(test_cron_psram PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron_psram COMMAND test_cron_psram)
 
 # src/cron/cron_file.c: cron's table files through the file layer, over its card in memory
-# (FS_MEM_SRC; over ext4 as its twin), and the cred they're changed with (FS_CONSOLE: the table
+# (FS_MEM_SRC; over ext4 as its twin), and the cred they're changed with (FS_ROOT: the table
 # is the console's).
 add_executable(test_cron_file test_cron_file.c ${SOS_ROOT}/src/cron/cron_file.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})

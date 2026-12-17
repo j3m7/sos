@@ -62,7 +62,7 @@ void shell_job_failed(shell_t *sh) {
 
 // files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
+    return sh && sh->io && sh->io->console ? &FS_ROOT : &FS_USER;
 }
 
 // The command's output, for MIME_VIEW_OUTPUT: what shell_write() got, and how much it takes a

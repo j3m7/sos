@@ -394,7 +394,7 @@ void files_release(files_hold_t hold) {
 
 // files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
+    return sh && sh->io && sh->io->console ? &FS_ROOT : &FS_USER;
 }
 
 // As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.

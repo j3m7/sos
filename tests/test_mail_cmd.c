@@ -95,7 +95,7 @@ static void world(bool append) {
     a.cap = 500;
     a.sent_append = append;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // what both fake servers take
-    const char *err = mail_store_add(&FS_CONSOLE, &a);
+    const char *err = mail_store_add(&FS_ROOT, &a);
     if (err)
         printf("mail_store_add: %s\n", err);
     CHECK(err == NULL);
@@ -1343,7 +1343,7 @@ TEST(tab_offers_the_accounts_on_the_card) {
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
-    CHECK(mail_store_remove(&FS_CONSOLE, ACCOUNT) == NULL);
+    CHECK(mail_store_remove(&FS_ROOT, ACCOUNT) == NULL);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
@@ -1355,7 +1355,7 @@ static void change_the_account(void) {
     snprintf(a.from, sizeof(a.from), "other@example.com");
     a.cap = 500;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
 }
 
 // The store's writes go as their cred (ext4.md §4.6 rule 9): the accounts are in the protected
@@ -1368,16 +1368,16 @@ TEST(store_writes_go_as_their_cred) {
     snprintf(a.name, sizeof(a.name), "t2");
     CHECK(mail_store_add(&FS_USER, &a) != NULL);
     CHECK(!mail_store_exists("t2"));
-    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
     CHECK(mail_store_exists("t2"));
     bool changed = true;
     CHECK(mail_store_set_sent(&FS_USER, "t2", true, &changed) != NULL && !changed);
     CHECK(mail_store_load("t2", &a) == NULL && !a.sent_append);
-    CHECK(mail_store_set_sent(&FS_CONSOLE, "t2", true, &changed) == NULL && changed);
+    CHECK(mail_store_set_sent(&FS_ROOT, "t2", true, &changed) == NULL && changed);
     CHECK(mail_store_load("t2", &a) == NULL && a.sent_append);
     CHECK(mail_store_remove(&FS_USER, "t2") != NULL);
     CHECK(mail_store_exists("t2"));
-    CHECK(mail_store_remove(&FS_CONSOLE, "t2") == NULL);
+    CHECK(mail_store_remove(&FS_ROOT, "t2") == NULL);
     CHECK(!mail_store_exists("t2"));
     memset(&a, 0, sizeof(a));
 }

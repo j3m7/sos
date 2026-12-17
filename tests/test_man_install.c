@@ -200,7 +200,7 @@ bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)
 // it should, and as the system where it should).
 static bool creds_as_user;
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh->io->console && !creds_as_user ? &FS_CONSOLE : &FS_USER;
+    return sh->io->console && !creds_as_user ? &FS_ROOT : &FS_USER;
 }
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }

@@ -80,7 +80,7 @@ static void card_write(size_t len) {
 }
 
 static void card_remove(void) {
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CERTSTORE_FILE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CERTSTORE_FILE), FS_OK);
 }
 
 // What the reads saw: how many, and the most of HEAP_CERTS in the pool as one started (the
@@ -497,7 +497,7 @@ TEST(info_is_cached_until_something_changes) {
     CHECK(!strcmp(again.state, first.state) && again.count == first.count && again.used);
     // Each change reads it again, once.
     int64_t mtime = 1735689600;                          // rewritten in place, same size
-    CHECK_EQ(fs_set_times(&FS_CONSOLE, CERTSTORE_FILE, mtime), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, CERTSTORE_FILE, mtime), FS_OK);
     certstore_info(&again);
     certstore_info(&again);
     CHECK_EQ(card_opens(), before + 2);
@@ -567,7 +567,7 @@ TEST(a_file_on_the_way_is_no_file) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     card_write(0);
     card_remove();
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CARD_TLS_DIR), FS_OK);
     CHECK_EQ(fs_mem_put(CARD_TLS_DIR, "x", 1), FS_OK);
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -578,7 +578,7 @@ TEST(a_file_on_the_way_is_no_file) {
     approve();
     CHECK(job_failed);
     CHECK(strstr(out, CERTSTORE_FILE ": no such file\n") != NULL);
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CARD_TLS_DIR), FS_OK);
 }
 
 // `tls roots`'s figures from the file itself, not certstore_info()'s cache: as after a card change.

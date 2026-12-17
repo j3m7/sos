@@ -1156,7 +1156,7 @@ TEST(make_dirs_makes_as_its_cred) {
     setup();
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/ls.txt", false), FS_ACCES);
     CHECK(!card_has("/sys"));
-    CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/sys/man/ls.txt", false), FS_OK);
+    CHECK_EQ(files_make_dirs(&FS_ROOT, "/sys/man/ls.txt", false), FS_OK);
     CHECK(card_dir("/sys"));
     CHECK(card_has("/sys/man") && !card_has("/sys/man/ls.txt"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man", true), FS_OK);     // both there already
@@ -1165,7 +1165,7 @@ TEST(make_dirs_makes_as_its_cred) {
     CHECK_EQ(files_make_dirs(&FS_SYSTEM, "/sys/man/new", true), FS_OK);
     CHECK(card_has("/sys/man/new"));
 
-    CHECK_EQ(files_make_dirs(&FS_CONSOLE, "/var", true), FS_OK);
+    CHECK_EQ(files_make_dirs(&FS_ROOT, "/var", true), FS_OK);
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/inbox/a", true), FS_OK);
     CHECK(card_dir("/var/inbox/a"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/conf", true), FS_ACCES);
