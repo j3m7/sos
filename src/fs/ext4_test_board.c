@@ -835,6 +835,8 @@ static void usage(shell_t *sh) {
 }
 
 void ext4_command(shell_t *sh, char *args) {
+    if (!shell_require_root(sh))            // the word is SHELL_ROOT too (shell_dispatch()): two layers
+        return;
     char *save = NULL;
     char *w1 = args ? strtok_r(args, " ", &save) : NULL;
     char *w2 = w1 ? strtok_r(NULL, " ", &save) : NULL;
