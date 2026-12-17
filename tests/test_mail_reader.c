@@ -2,17 +2,19 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/mail/reader.c: the mail reader's list, a message read in the pager, the keys that change a
-// message, and `$` (a sync) and `s` (a move) (docs/design/mail-reader.md §3 to §7), through the
-// file layer over its card in memory (src/fs/fs_mem.c; over ext4 as its twin). What is real: the
-// full-screen host, the list and the pager (src/edit), the mailbox, change.c, the render
-// (mime_view.c), the capture they run under (shell_core.c: a real shell, started on a fake
-// channel and stepped with shell_poll(), with the keys typed into it as a terminal sends them),
-// and the commands' own code the reader runs: mail_cmd.c's sync and move, the sync engine and the
-// IMAP session, which reach the fake IMAP server (mail_fake_server.c) through a stand-in for TLS
-// (mail_reader_net.c). What is the test's own: the terminal side of the host (fsterm.c is the tiny
-// terminal of termemu.h, so a test sees what is on the screen), the accounts' store (the names the
-// test gives; mail_store_load() answers for the fake server), the card's presence (so a card
-// pulled out is a flag, and the card layer's calls can be counted while it is "out"), the clock,
+// message, `$` (a sync), `s` (a move), and `r`, `g`, `m` and the send (docs/design/mail-reader.md
+// §3 to §7), through the file layer over its card in memory (src/fs/fs_mem.c; over ext4 as its
+// twin). What is real: the full-screen host, the list, the pager and the file editor (src/edit),
+// the mailbox, change.c, the render (mime_view.c), the capture they run under (shell_core.c: a
+// real shell, started on a fake channel and stepped with shell_poll(), with the keys typed into it
+// as a terminal sends them), and the commands' own code the reader runs: mail_cmd.c's sync and
+// move, mail_send.c's reply, compose and send, the sync engine and the IMAP and SMTP sessions,
+// which reach the fake IMAP and SMTP servers (mail_fake_server.c, smtp_fake_server.c) through a
+// stand-in for TLS (mail_reader_net.c). What is the test's own: the terminal side of the host
+// (fsterm.c is the tiny terminal of termemu.h, so a test sees what is on the screen), the
+// accounts' store (the names the test gives; mail_store_load() answers for the fake servers), the
+// card's presence (so a card pulled out is a flag, and the card layer's calls can be counted while
+// it is "out"), the clock,
 // and the memory (heap_free(): `low_memory` leaves the admission a few KB).
 
 #include <stdarg.h>
