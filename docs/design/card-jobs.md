@@ -2,8 +2,18 @@
 
 Status (2026-12-16): phases 1, 2 and 4 of §11 are built and merged, tracked in #1277: the runner
 (#1281, PR #1282), the card hold and core 1's counters (#1286, #1287), the frame and `sd scan`
-(#1292, PR #1294), and `sd probe` (#1296, PR #1301). Open: `sd format` as a card job (phase 3;
-#1303, "stage 6") and the ext4 check (phase 5; #1304, "stage 7"), which waits for ext4 phase 4.
+(#1292, PR #1294), and `sd probe` (#1296, PR #1301). `sd format` as a card job (phase 3; #1303,
+"stage 6") is built for the ext4 build, its board run on dev-3 to come. Open: the ext4 check
+(phase 5; #1304, "stage 7"), which waits for ext4 phase 4.
+
+As built for phase 3 (§9), decided by the user on 2026-12-16: the encryption header and its new
+key are written on core 0 before the task, and the key is shown then, before the long part. Only
+the partition table and `ext4_mkfs()` run on core 1, through the ext4 backend's format called
+straight, never the file layer, whose entry pair is no lock yet. A format can't be stopped part
+way: a cancel gives the prompt back, and the job goes on with no shell, mounting the card when it
+ends (the frame's `no_stop` and `after`). Its progress is an estimate of what `ext4_mkfs()` writes
+(the inode tables, the journal, the bitmaps), and every block it writes is core 1's heartbeat.
+The FatFs build formats on core 0 as before, until ext4 phase 4 removes it.
 
 The note was reviewed once by a different agent on 2026-12-14, with its
 findings folded in (among them §3.1: core 1 is never reset while a task runs). It came out

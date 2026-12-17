@@ -9,6 +9,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "hardware/sync.h"
 #include "pico/rand.h"
 #include "pico/time.h"
 
@@ -47,8 +48,10 @@ static bool inside(uint64_t blk, uint32_t cnt) {
     if (cnt && blk >= part.start && blk - part.start <= part.count &&
         cnt <= part.count - (blk - part.start))
         return true;
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "ext4: sectors %llu+%lu outside the partition",
-            (unsigned long long)blk, (unsigned long)cnt);
+    // Not from core 1 (`sd format`'s card job reaches the volume there): log_msg() is core 0's.
+    if (get_core_num() == 0)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "ext4: sectors %llu+%lu outside the partition",
+                (unsigned long long)blk, (unsigned long)cnt);
     return false;
 }
 
