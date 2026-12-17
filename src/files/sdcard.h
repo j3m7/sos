@@ -173,7 +173,8 @@ void sdcard_hold_end(void);
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
 // encrypted card), through `sd fault`'s hooks and the counters, by 512-byte sector. Core 0, while
-// the card is open for a mount, mounted, or being formatted; refused while a card job holds it. A buffer in PSRAM goes through SRAM (files/bounce.h): the layer's own buffer on an
+// the card is open for a mount, mounted, or being formatted; refused while a card job holds it.
+// A buffer in PSRAM goes through SRAM (files/bounce.h): the layer's own buffer on an
 // encrypted card, a 4 KB one taken at mount on a plain card on a board with PSRAM. False on any
 // error, sectors outside the volume included.
 uint64_t sdcard_volume_sectors(void);

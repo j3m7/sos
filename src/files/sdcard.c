@@ -237,8 +237,8 @@ static void format_wrote(uint32_t count);
 
 // A card that stopped answering (pulled out, or dead): the block hooks set this on the driver's
 // "not there" errors, and the dead mount is dropped at the next safe point (settle_lost(): not
-// inside a file system call), so the quiet once-a-minute retry, or the next file command, mounts the
-// card afresh when it answers again (#191). A CRC or write error alone doesn't count: those are
+// inside a file system call), so the quiet once-a-minute retry, or the next file command, mounts
+// the card afresh when it answers again (#191). A CRC or write error alone doesn't count: those are
 // errors on a card that is there.
 static bool card_lost;
 
@@ -322,8 +322,8 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
 // --- encryption (see files/sdcrypt.h) ----------------------------------------------------------
 //
 // Between the file system and the driver: on an encrypted card, the volume's sector n is the
-// card's sector n + SDCRYPT_OFFSET, decrypted after reading and encrypted before writing. The kind of card is
-// found at each mount (detect()).
+// card's sector n + SDCRYPT_OFFSET, decrypted after reading and encrypted before writing. The
+// kind of card is found at each mount (detect()).
 
 static enum {
     KIND_UNKNOWN,           // not mounted since the card was (re)initialized
@@ -692,8 +692,9 @@ static void detect(void) {
 static DSTATUS (*lib_init)(sd_card_t *);
 
 static DSTATUS init_layer(sd_card_t *c) {
-    // init runs on every card_initialize(), also when the card is already up: detect only on a real initialization (or if the kind
-    // was forgotten), so a locked card is logged once per insertion rather than at every try.
+    // init runs on every card_initialize(), also when the card is already up: detect only on a
+    // real initialization (or if the kind was forgotten), so a locked card is logged once per
+    // insertion rather than at every try.
     bool was_up = !(c->state.m_Status & STA_NOINIT);
     if (!was_up) {
         refused_logged = false;             // another card, perhaps: its refusal is logged again
@@ -1022,7 +1023,7 @@ static bool mount(shell_t *sh) {
         refused_logged = true;
         return false;
     }
-    card.state.mounted = true;                      // counted by the backend: sdcard_count_mount()
+    card.state.mounted = true;
     mounted_kind = kind;
     ra_mounted();
     if (card_kind == KIND_ENCRYPTED)
@@ -2724,7 +2725,8 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|detect|group"
+                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
+                          "detect|group"
                           SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }

@@ -212,15 +212,15 @@ REPAIRS AND RECOVERY
     board that is lost or whose configuration was erased can't open its
     cards at all. For either, take
     the card to a Linux PC: 'sd unmount' first, or power the board off. You
-    need cryptsetup and exfatprogs (fsck.exfat) on the PC. An encrypted card
+    need cryptsetup and e2fsprogs (e2fsck) on the PC. An encrypted card
     also needs the data key 'sd format' showed: without it, the card can't
     be opened anywhere.
 
     Find the card's device with 'lsblk' (here /dev/sdX: check it, a wrong
     device is someone else's disk). A plain card is checked directly:
 
-        sudo fsck.exfat -n /dev/sdX1      check only, change nothing
-        sudo fsck.exfat /dev/sdX1         repair, asking before each fix
+        sudo e2fsck -fn /dev/sdX1         check only, change nothing
+        sudo e2fsck -f /dev/sdX1          repair, asking before each fix
 
     An encrypted card is opened with cryptsetup's plain mode, which
     decrypts as the board does: XTS-AES-128, 512-byte sectors, the volume
@@ -235,12 +235,12 @@ REPAIRS AND RECOVERY
 
     losetup prints a loop device, say /dev/loop0; the card's partition is
     then /dev/loop0p1. Plain mode doesn't check the key: a wrong one opens
-    too and reads as noise, so losetup finds no partition and fsck.exfat
-    finds no file system. Check that the key file holds the key 'sd
+    too and reads as noise, so losetup finds no partition and e2fsck finds
+    no file system. Check that the key file holds the key 'sd
     format' printed for this card (its card id says which).
 
-        sudo fsck.exfat -n /dev/loop0p1   check only, change nothing
-        sudo fsck.exfat /dev/loop0p1      repair, asking before each fix
+        sudo e2fsck -fn /dev/loop0p1      check only, change nothing
+        sudo e2fsck -f /dev/loop0p1       repair, asking before each fix
 
     Repairs go through the mapping, so the card stays encrypted as the
     board expects. To copy files off instead, mount it read-only:

@@ -2189,9 +2189,9 @@ subject or is checked over ext4.
 **Risks.**
 
 - **No way back on a board.** Until now a board with trouble over ext4 could be flashed with
-  the FatFs build. After step 5 it can't. The last commit from which a FatFs image builds is
-  `1ca7e89e` (main before step 5, 2026-12-17), configured with `-DSOS_FS_FATFS=ON`; a card
-  formatted since would have to be formatted again.
+  the FatFs build. After step 5 it can't. A FatFs image builds from `1ca7e89e` (main when
+  step 5 began, 2026-12-17), or any main commit up to step 5's merge, configured with
+  `-DSOS_FS_FATFS=ON`; a card formatted since would have to be formatted again.
 - **The Pico 2 W's part lands unmeasured.** Steps 5 to 9 are compiled for it and tested on the
   host only until dev-1 returns. The board itself is not switched before its known fault over
   ext4 is fixed (#1334: uploads failing, and a card going read-only, during a large removal;

@@ -21,8 +21,8 @@ number of handles that read it and whether one writes it. Readers of one file sh
   the inode number and generation. However a caller spelled the path (case, `..`, doubled
   slashes), the file's key is the same, so no open slips past another.
 - **Readers give way to the log** (`fs_table_yield()`), the rule FatFs's link-time wraps kept
-  before (`fs/fat/logreaders.c`, deleted): the log writer never waits for a reader. Before it opens, removes, renames or
-  cuts a file in `/sys/log`, the file's readers stand aside: an append lets them read on (they no
+  before (`fs/fat/logreaders.c`, deleted): the log writer never waits for a reader. Before it
+  opens, removes, renames or cuts a file in `/sys/log`, the file's readers stand aside: an append lets them read on (they no
   longer block a writer, but still block a remove); anything that frees or rewrites what they
   read revokes them as well, and the layer answers their next call with `FS_REVOKED`. The layer
   decides from the writer's path when this applies; readers set no flag, so none can forget one
