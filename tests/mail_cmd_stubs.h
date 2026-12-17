@@ -3,8 +3,9 @@
 //
 // The world around src/mail/mail_cmd.c, mail_send.c and mail_read.c for tests/test_mail_cmd.c
 // (#516): a shell whose output is kept and whose questions are answered from a script, a clock
-// the test moves, a card in RAM (fsck_disk.c), and TLS connections that reach the fake IMAP and
-// SMTP servers (mail_fake_server.c, smtp_fake_server.c) instead of the network.
+// the test moves, a card in RAM (the file layer's, src/fs/fs_mem.c), and TLS connections that
+// reach the fake IMAP and SMTP servers (mail_fake_server.c, smtp_fake_server.c) instead of the
+// network.
 
 #ifndef SOS_TESTS_MAIL_CMD_STUBS_H
 #define SOS_TESTS_MAIL_CMD_STUBS_H

@@ -25,7 +25,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   (`sdcard_mounted()`): it lists directories only once the card is mounted.
 - **A card that stops answering** (#191): the block hooks flag the driver's "not there" errors
   (`note_failure()`: no response, no device, not initialized; not CRC or write errors), and
-  `settle_lost()` drops the dead mount outside any FatFs call (`drop_card()`: what
+  `settle_lost()` drops the dead mount outside any file system call (`drop_card()`: what
   `sd unmount` does without its flag), from `sdcard_poll()` in the main loop and before any
   mount. The quiet retry or the next file command then mounts the card afresh.
 - **Card detect** (#191, `sd_card_detect` in the configuration, `sd detect`): the socket's
@@ -42,14 +42,13 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   locked or unsupported card. `mount()` and a card job's hold in Volume mode start with it;
   afterwards `card_read()` reads the volume, decrypted on an encrypted card. These helpers
   (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
-  block hooks directly, as the library's FatFs glue does, so sdcard.c includes no `diskio.h`.
-- **`sd check`** (`cmd_check()`, docs/design/ext4.md §7): root's. Over ext4 it mounts the card
+  block hooks directly, as the library's glue does, so sdcard.c includes no `diskio.h`.
+- **`sd check`** (`cmd_check()`, docs/design/ext4.md §7): root's. It mounts the card
   if it can (not one unmounted by hand) and reports what the mount found
   (`fs_ext4_mount_info()`: the journal replayed or not, the superblock's error flag) and
   whether it is read-only after an error (`fs_ext4_read_only()`); a read-only card or the error
   flag fails the command. `sd check fix` says it isn't implemented yet. The exFAT checker and
-  its repair, which ran as a shell job over the unmounted card, went in ext4.md §17's step 3; in
-  the FatFs build CI keeps until step 5 both forms say `sd check: not in the FatFs build`.
+  its repair, which ran as a shell job over the unmounted card, went in ext4.md §17's step 3.
 - **A card job's hold** (`sdcard_hold_*`, [card-jobs.md](../../docs/design/card-jobs.md) §5.1,
   §5.4): the unmounted card for a job on core 1, with `checking` set. Every
   begin initializes the card afresh (`forget_card()` first). Raw mode starts the card without
@@ -61,11 +60,11 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   refuses every later read and write, and asks the hold's task on core 1 to stop
   (`core1_stop()`, only when that task is the one running); `crypt_off()` waits for
   `sdcard_hold_end()`, since core 1 may be inside the cipher. `_end()` leaves the card as
-  `sd unmount` does, unmounted by hand by the job's command. Beside it, the ext4 test's
-  `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
+  `sd unmount` does, unmounted by hand by the job's command. `sd format` is a card job too
+  (Format mode), so a hold is the only thing that sets `checking`.
 - **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
-  formatting (encrypted unless `plain`; an encrypted format shows the card's key once, at the
-  end), unmounting, and a report of the file system's state (`sd check`).
+  formatting (encrypted unless `plain`; an encrypted format shows the card's key once, as it
+  starts), unmounting, and a report of the file system's state (`sd check`).
 - **File dates:** the library's `get_fattime()` and `time()` read the RP2350's always-on timer,
   which `time/timesync.c` keeps equal to the system clock.
 
@@ -167,7 +166,7 @@ file read in pieces under a block reaches the card a sector per call, in sequenc
 
 The card's transfers reach SRAM only (psram.md §3.2). Under ext4, lwext4 hands the layer its
 cache blocks (PSRAM on the Plus 2 W) and callers' own buffers. So `sdcard_volume_read()` and
-`_write()` (the `SOS_FS_EXT4` build) send a PSRAM buffer through an SRAM one, a chunk at a time.
+`_write()` send a PSRAM buffer through an SRAM one, a chunk at a time.
 - **Which SRAM buffer:** on an encrypted card the layer's own, `cs->buf`. On a plain card, a
   4 KB one taken at mount on a board with PSRAM, and given back with the layer's memory.
 - **Encrypted writes:** an encrypted card's writes need no copy, since they are encrypted into
@@ -229,7 +228,8 @@ next: 'sd format'".
 
 ## SOS's changes to FatFs's directories (`lib/fatfs/source/ff.c`)
 
-- **The directory seek** (#1036): `ffx_dir_seek()` (`fs/fat/ffx.h`), a seek in an open directory
+- **The directory seek** (#1036): `ffx_dir_seek()` (declared in `fs/fat/ffx.h` until the FatFs
+  backend, its one caller, was deleted in ext4.md §17's step 5), a seek in an open directory
   by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings that open a directory
   again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()` walks the chain to it.
 - **The directory size fix** (#1083, a FatFs fix): an exFAT directory that one new name stretches
@@ -237,7 +237,8 @@ next: 'sd format'".
   included, either recorded the size one cluster short (a cut set, lost clusters) or,
   for a contiguous directory or the root, failed the create with `FR_INT_ERR` and lost a cluster.
   `dir_next()` now counts each stretch before the next.
-  Test: `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_path_fatfs.c`.
+  Its test, `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_path_fatfs.c`, went
+  with the FatFs backend (ext4.md §17, step 5); the copy goes in step 6.
 
 ## `files.c`: the file commands
 

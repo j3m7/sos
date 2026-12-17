@@ -17,8 +17,7 @@ DESCRIPTION
     removed, by any session, SFTP, mail, a script or the log files. It says
     nothing when it worked. It fails with the reason when the card didn't
     take the commit (the card is then read-only until the next mount; see
-    'sd info'). With no card mounted, or on an exFAT card, where nothing is
-    held back, it does nothing.
+    'sd info'). With no card mounted it does nothing.
 
     It does not flush the log files' lines still in memory; 'poweroff' and
     'reboot' do both.

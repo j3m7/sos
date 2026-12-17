@@ -53,10 +53,7 @@
 #include "files/cardkey.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#include "fs/fs_fat.h"
-#ifdef SOS_FS_EXT4
 #include "fs/fs_ext4.h"
-#endif
 #endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
@@ -361,11 +358,7 @@ int main(void) {
     timesync_apply_cal();               // the RTC's calibration is a setting
 #if SOS_HAVE_FILES
     sdcard_detect_setup((int)settings()->sd_card_detect - 1);   // #191: -1 when not wired
-#ifdef SOS_FS_EXT4
-    fs_init(&fs_ext4_backend);          // the file layer over ext4 (docs/design/ext4.md §8, 3)
-#else
-    fs_init(&fs_fat_backend);           // the file layer, before anything can use the card
-#endif
+    fs_init(&fs_ext4_backend);          // the file layer over ext4, before anything uses the card
 #endif
     const uint8_t *hostkey;
     uint32_t hostkey_len;

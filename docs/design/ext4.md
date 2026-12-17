@@ -663,15 +663,11 @@ Phase 4 deletes; each row is confirmed when it is removed.
 
 | Where | Goes | Stays |
 |---|---|---|
-| FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included), and `ffx.h` | All | The SPI driver in `lib/sdcard` |
-| `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
+| FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included; `ffx.h`, its declaration in `src/fs/fat`, went in §17's step 5) | All | The SPI driver in `lib/sdcard` |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
-| `freecount.c` | The bitmap count and its watchdog feeding | The superblock's free count |
-| `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
-| `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
 | `ls`'s and `tar c`'s "being written", and `sd test`'s file with no date (`fs_dated()`) | The rule: over ext4 a file has its date from the start and 0 is a date (the user, 2026-12-14) | Sizes and dates as the card has them |
 | The release tools (`tools/release/`: the licence bundle, the dependency table, the package) and THIRD_PARTY.md | FatFs's entries | lwext4's, added when the release image first links it (§17, step 1) |
 | `tests/` | `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
@@ -2194,9 +2190,9 @@ subject or is checked over ext4.
 **Risks.**
 
 - **No way back on a board.** Until now a board with trouble over ext4 could be flashed with
-  the FatFs build. After step 5 it can't. The commit before step 5 is recorded here when it
-  lands, so that a FatFs image can still be built from it; a card formatted since would have
-  to be formatted again.
+  the FatFs build. After step 5 it can't. A FatFs image builds from `1ca7e89e` (main when
+  step 5 began, 2026-12-17), or any main commit up to step 5's merge, configured with
+  `-DSOS_FS_FATFS=ON`; a card formatted since would have to be formatted again.
 - **The Pico 2 W's part lands unmeasured.** Steps 5 to 9 are compiled for it and tested on the
   host only until dev-1 returns. The board itself is not switched before its known fault over
   ext4 is fixed (#1334: uploads failing, and a card going read-only, during a large removal;

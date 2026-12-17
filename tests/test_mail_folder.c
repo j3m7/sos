@@ -11,8 +11,6 @@
 
 #include "test.h"
 
-#include "fs_fold_fat.h"
-
 static char out[MAIL_FOLDER_MAX + 1];
 
 static const char *map(const char *name, char delim) {
@@ -89,24 +87,13 @@ TEST(length) {
     CHECK(map(name, '/') != NULL);
 }
 
-TEST(case_collisions) {
-    CHECK(mail_folder_same(".Work", ".work"));
-    CHECK(mail_folder_same(".WORK.Q1", ".work.q1"));
+// The card compares names by their bytes (ext4): folders differing only by case are apart.
+TEST(same_only_when_the_bytes_are) {
+    CHECK(mail_folder_same(".Work", ".Work"));
+    CHECK(!mail_folder_same(".Work", ".work"));
     CHECK(!mail_folder_same(".Work", ".Works"));
-    CHECK(mail_folder_same(".\xc3\x84rger", ".\xc3\xa4rger"));                    // Ä ä
-    CHECK(mail_folder_same(".\xd0\x9e\xd1\x82", ".\xd0\xbe\xd1\x82"));            // О о
-    CHECK(mail_folder_same(".\xce\xa3", ".\xcf\x83"));                            // Σ σ
-    CHECK(mail_folder_same(".\xc5\x81", ".\xc5\x82"));                            // Ł ł (odd run)
-    CHECK(mail_folder_same(".\xc4\x8c", ".\xc4\x8d"));                            // Č č
-    CHECK(mail_folder_same(".\xc5\xb8", ".\xc3\xbf"));                            // Ÿ ÿ
-    CHECK(!mail_folder_same(".\xc3\x97", ".\xc3\xb7"));                           // × ÷
+    CHECK(!mail_folder_same(".\xc3\x84rger", ".\xc3\xa4rger"));                   // Ä ä
     CHECK(!mail_folder_same(".a%2Eb", ".a.b"));
-    // Scripts beyond the first tables (#419 review): FatFs folds them, so must this.
-    CHECK(mail_folder_same(".\xd4\xb1", ".\xd5\xa1"));                       // Armenian Ա ա
-    CHECK(mail_folder_same(".\xef\xbc\xa1", ".\xef\xbd\x81"));              // full-width Ａ ａ
-    CHECK(mail_folder_same(".\xc6\x87", ".\xc6\x88"));                       // Latin Ext-B Ƈ ƈ
-    CHECK(mail_folder_same(".\xe2\xb2\x80", ".\xe2\xb2\x81"));              // Coptic Ⲁ ⲁ
-    CHECK(!mail_folder_same(".\xf0\x90\x90\x80", ".\xf0\x90\x90\xa8"));    // Deseret: not folded by FatFs
     CHECK(mail_folder_same("", ""));
 }
 
@@ -147,13 +134,12 @@ TEST(picking_trash_and_targets) {
 }
 
 int main(void) {
-    fs_fold_fat_init();                         // mail_folder_same() folds as the board's FatFs
     RUN(inbox_is_the_maildir);
     RUN(levels_and_delimiters);
     RUN(escapes_keep_names_apart);
     RUN(modified_utf7);
     RUN(length);
-    RUN(case_collisions);
+    RUN(same_only_when_the_bytes_are);
     RUN(picking_trash_and_targets);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

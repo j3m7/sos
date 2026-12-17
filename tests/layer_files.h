@@ -2,8 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A test's own files on the card, made and read through the file layer as FS_SYSTEM, whatever
-// backend is behind it (fs_mem, ext4, FatFs): for a test source built over more than one. The
-// bytes are fsck_disk_pattern()'s, so a file made here holds what fsck_disk_put_file() would.
+// backend is behind it (fs_mem, ext4): for a test source built over more than one.
 
 #ifndef SOS_TESTS_LAYER_FILES_H
 #define SOS_TESTS_LAYER_FILES_H

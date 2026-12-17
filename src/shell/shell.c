@@ -57,9 +57,6 @@
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
-#ifdef SOS_EXT4_TEST
-#include "fs/ext4_test_board.h"
-#endif
 #include "core/trng_dump.h"
 #endif
 #include "core/logger.h"
@@ -87,9 +84,7 @@
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
-#ifdef SOS_FS_EXT4
 #include "fs/ext4_card.h"
-#endif
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -452,10 +447,8 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
         shell_printf(sh, "sd check          report the card's file system state\n");
-#ifdef SOS_FS_EXT4
         shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
                          "(sd group: shows)\n");
-#endif
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
 #endif
         shell_printf(sh, "health run [<name>]|full  run the self-checks now (full: the slow ones too)\n");
@@ -467,10 +460,6 @@ static void cmd_help(shell_t *sh) {
 #ifdef SOS_PSRAM_TEST
         shell_printf(sh, "psram [test m1|m2|m3|m4|all | load stream|chase|off]  PSRAM measurements "
                          "(test builds)\n");
-#endif
-#ifdef SOS_EXT4_TEST
-        shell_printf(sh, "ext4 [format|mount|umount|files|write|small|fill|load|verify|set]  "
-                         "lwext4 measurements (test builds; reformats the card)\n");
 #endif
 #endif
     }
@@ -1837,7 +1826,6 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
     else
         shell_printf(sh, "card detect:   off\n");
-#ifdef SOS_FS_EXT4
     // Write grouping (`sd group`): the four settings, or the board's defaults.
     fs_ext4_group_t wg = ext4_card_group(c);
     bool wg_set = c->ext4_group_mode || c->ext4_group_kb || c->ext4_group_ms ||
@@ -1847,7 +1835,6 @@ static void cmd_config(shell_t *sh, char *args) {
                  : wg.mode == FS_EXT4_GROUP_CLOSE ? "close" : "sync",
                  (unsigned long)wg.kb, (unsigned long)wg.ms, (unsigned long)wg.blocks,
                  wg_set ? "" : " (default)");
-#endif
 #endif
     if (!settings_persistent())
         shell_printf(sh, "warning:       flash storage unavailable; changes aren't saved\n");
@@ -2927,7 +2914,6 @@ static const shell_word_t rootsecret_words[] = {
     {"burn", (const shell_word_t[]){W("plan"), W("rehearse"), END}, SHELL_CONSOLE},
     END};
 #if SOS_HAVE_FILES
-#ifdef SOS_FS_EXT4
 static const shell_word_t sd_group_words[] = {
     {"mode", (const shell_word_t[]){W("off"), W("close"), W("sync"), W("default"), END},
      SHELL_ROOT},
@@ -2936,7 +2922,6 @@ static const shell_word_t sd_group_words[] = {
     {"blocks", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
     {"default", NULL, SHELL_ROOT},
     END};
-#endif
 static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
@@ -2945,9 +2930,7 @@ static const shell_word_t sd_words[] = {
     {"mount", NULL, SHELL_ROOT},
     {"unmount", NULL, SHELL_ROOT},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
-#ifdef SOS_FS_EXT4
     {"group", sd_group_words, 0},
-#endif
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},
      SHELL_ROOT},
@@ -3047,9 +3030,6 @@ static const shell_cmd_t commands[] = {
     {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
-#endif
-#ifdef SOS_EXT4_TEST
-    {"ext4", ext4_command, NULL, NULL, SHELL_ROOT},       // docs/design/ext4.md §9
 #endif
     {"bootkey", run_bootkey, NULL, NULL, 0},
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},

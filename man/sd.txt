@@ -57,9 +57,7 @@ DESCRIPTION
     unmounted by hand ('sd mount' first). A card read-only after an error,
     or with the error flag set, fails the command. There is no check of the
     file system on the board yet: 'sd check fix' says it isn't implemented
-    yet, and a plain card is repaired with e2fsck on a computer. An image
-    built with FatFs (SOS_FS_FATFS) has neither: 'sd check' says 'not in
-    the FatFs build'.
+    yet, and a plain card is repaired with e2fsck on a computer.
 
     'sd scan' reads every sector of the unmounted card, raw (no decryption,
     so it works the same on a plain card, an encrypted one, a locked one or
@@ -112,28 +110,25 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one exFAT partition, after you type 'yes'. The card is
+    one ext4 partition, after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
-    is given; a PC sees an encrypted card as unformatted. When an encrypted
-    format finishes it shows the card's id and data key, ONCE, on the
-    terminal the command was typed at (over SSH, inside the encrypted
-    session, to whoever holds the root key): store the key
+    is given; a PC sees an encrypted card as unformatted. As an encrypted
+    format starts, before the long part, it shows the card's id and data
+    key, ONCE, on the terminal the command was typed at (over SSH, inside
+    the encrypted session, to whoever holds the root key): store the key
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
-    /var/inbox and the staging directories). SSH sessions pause until the
-    format finishes (but see below for an ext4 card).
+    /var/inbox and the staging directories).
 
-    In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
-    like 'sd scan': SSH and the console keep going, 'sd' shows its progress
-    (an estimate of what it writes), and a Lua script can't run meanwhile.
-    An encrypted card's id and data key are shown as the format starts,
-    before the long part. A format can't be stopped part way: Ctrl-C gives
-    the prompt back, the format goes on, and when it ends the card is
-    mounted and gets its directories (the log says how it went).
+    The format runs on core 1 like 'sd scan': SSH and the console keep
+    going, 'sd' shows its progress (an estimate of what it writes), and a
+    Lua script can't run meanwhile. A format can't be stopped part way:
+    Ctrl-C gives the prompt back, the format goes on, and when it ends the
+    card is mounted and gets its directories (the log says how it went).
 
     An encrypted card's key is stored on the card, wrapped with a key made
     from the board's root secret and the owner secret in its configuration,
@@ -217,15 +212,15 @@ REPAIRS AND RECOVERY
     board that is lost or whose configuration was erased can't open its
     cards at all. For either, take
     the card to a Linux PC: 'sd unmount' first, or power the board off. You
-    need cryptsetup and exfatprogs (fsck.exfat) on the PC. An encrypted card
+    need cryptsetup and e2fsprogs (e2fsck) on the PC. An encrypted card
     also needs the data key 'sd format' showed: without it, the card can't
     be opened anywhere.
 
     Find the card's device with 'lsblk' (here /dev/sdX: check it, a wrong
     device is someone else's disk). A plain card is checked directly:
 
-        sudo fsck.exfat -n /dev/sdX1      check only, change nothing
-        sudo fsck.exfat /dev/sdX1         repair, asking before each fix
+        sudo e2fsck -fn /dev/sdX1         check only, change nothing
+        sudo e2fsck -f /dev/sdX1          repair, asking before each fix
 
     An encrypted card is opened with cryptsetup's plain mode, which
     decrypts as the board does: XTS-AES-128, 512-byte sectors, the volume
@@ -240,12 +235,12 @@ REPAIRS AND RECOVERY
 
     losetup prints a loop device, say /dev/loop0; the card's partition is
     then /dev/loop0p1. Plain mode doesn't check the key: a wrong one opens
-    too and reads as noise, so losetup finds no partition and fsck.exfat
-    finds no file system. Check that the key file holds the key 'sd
+    too and reads as noise, so losetup finds no partition and e2fsck finds
+    no file system. Check that the key file holds the key 'sd
     format' printed for this card (its card id says which).
 
-        sudo fsck.exfat -n /dev/loop0p1   check only, change nothing
-        sudo fsck.exfat /dev/loop0p1      repair, asking before each fix
+        sudo e2fsck -fn /dev/loop0p1      check only, change nothing
+        sudo e2fsck -f /dev/loop0p1       repair, asking before each fix
 
     Repairs go through the mapping, so the card stays encrypted as the
     board expects. To copy files off instead, mount it read-only:

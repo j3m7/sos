@@ -11,10 +11,9 @@
 //   - Files in and out (hook_put(), hook_get()) through lwext4 itself, beside the layer.
 //   - A card change: unmounted and mounted again, the same image or a fresh one.
 //   - The clock: what the backend reads (fs_ext4_device_t.now).
-//   - Failures and counts: the six backend calls the tests name are wrapped, as
-//     fs_layer_fat_hooks.h does.
+//   - Failures and counts: the six backend calls the tests name are wrapped.
 //   - HOOK_BYTE_SPACE 0 and HOOK_VOLUME 0: space in blocks, and the volume calls are
-//     test_fs_ext4.c's, as test_fs_fat.c has FatFs's.
+//     test_fs_ext4.c's.
 
 #include <stdio.h>
 #include <stdlib.h>

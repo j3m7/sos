@@ -33,24 +33,19 @@ bool sdcard_mount_retry(void);
 // Is a card mounted now? Never mounts one.
 bool sdcard_mounted(void);
 
-// For the FatFs backend's disk glue (src/fs/fat/disk_ioctl.c): the driver's sync, which closes
-// a multi-block write it left open and waits for the card. False if it failed: a write said to
-// have worked may not be on the card (#494).
-bool sdcard_sync(void);
-
 // What the card's file system holds back goes to the card (fs_sync_all(): over ext4 the open
 // group of writes, docs/design/ext4.md §16): the `sync` command, and `reboot` and `poweroff`
 // before they go on. Never mounts. NULL when it is there, or when there was nothing to do (no
-// card mounted, or a check or a format has the card); else why not, in words.
+// card mounted, or a card job has the card); else why not, in words.
 const char *sdcard_commit(void);
 
-// The mounted card takes no more writes until the next mount: over ext4, after an error (`sd
-// info` says which). What it hadn't committed by then is lost, and waiting won't change that:
-// `poweroff` goes on to unmount it. Never true over FatFs.
+// The mounted card takes no more writes until the next mount, after an error (`sd info` says
+// which). What it hadn't committed by then is lost, and waiting won't change that: `poweroff`
+// goes on to unmount it.
 bool sdcard_read_only(void);
 
-// What has the card and can't be waited out in seconds ("sd check running", "card being
-// formatted", "<card job> running"), else NULL: `poweroff` refuses then.
+// What has the card and can't be waited out in seconds ("<card job> running", `sd format`
+// among them), else NULL: `poweroff` refuses then.
 const char *sdcard_busy(void);
 
 // Unmounts the card as `sd unmount` does: the key forgotten, and no quiet remount until `sd
@@ -58,11 +53,6 @@ const char *sdcard_busy(void);
 // what the log line and a later refused mount say. The caller has looked at files_busy() and
 // sdcard_busy().
 void sdcard_unmount_by_hand(const char *cause);
-
-// While on, every block read feeds the watchdog: for one call that reads the card for longer
-// than the watchdog allows but makes progress all along (f_getfree() counting free space).
-// Core 0 only. Returns what it was, for the caller to put back: long calls nest.
-bool sdcard_long_call(bool on);
 
 // Card detect (#191): watch the socket's switch on `gpio` (0..29, active low with the internal
 // pull-up), or -1 for none. Called once at boot from the configuration (sd_card_detect).
@@ -92,7 +82,7 @@ typedef struct {
     const char *card;           // "SDHC/SDXC", ...
     uint64_t card_bytes;
     bool encrypted;
-    const char *fs;             // "exFAT" (only exFAT mounts)
+    const char *fs;             // "ext4"
     uint64_t total, free;
     uint32_t cluster;
     bool free_ok;
@@ -100,8 +90,8 @@ typedef struct {
 bool sdcard_info(sdcard_info_t *info);
 // Changes every time a card is mounted (the same card again too).
 uint32_t sdcard_generation(void);
-// The file layer's backend counts a mount (fs/fs_fat_vol.c), before the layer reads the card id
-// (fs_backend.h: mount() moves card_id() on before it returns).
+// Counts a mount (sdcard.c, as the ext4 backend's mount succeeds), before the layer reads the
+// card id (fs_backend.h: mount() moves card_id() on before it returns).
 void sdcard_count_mount(void);
 
 // What the `card` health check needs to know before it touches the card (it never mounts one):
@@ -111,10 +101,9 @@ typedef struct {
     bool mounted;
     bool encrypted;             // mounted through the encryption layer
     bool locked;                // an encrypted card is in and this board's key doesn't open it
-    const char *fs;             // "exFAT" (mounted)
+    const char *fs;             // "ext4" (mounted)
     const char *busy;           // NULL, or why the card belongs to something else now:
-                                // "sd check running", "card being formatted",
-                                // "card unmounted by hand"
+                                // "<card job> running", "card unmounted by hand"
     uint32_t generation;        // sdcard_generation()
 } sdcard_health_t;
 void sdcard_health_state(sdcard_health_t *out);
@@ -156,7 +145,7 @@ void sdcard_owner_gone(void);
 typedef enum {
     SDCARD_HOLD_RAW,        // the card started, its kind not used, no key held: the _raw() calls
     SDCARD_HOLD_VOLUME,     // opened as a mount opens it: _read(), _write(), and _read_raw()
-    // Started as in Raw mode, for `sd format` (ext4 build): core 0 writes the card's kind (the
+    // Started as in Raw mode, for `sd format`: core 0 writes the card's kind (the
     // header, its new key) inside the hold, then the job on core 1 reaches the volume through
     // sdcard_volume_*() (the ext4 backend's own calls), which refuse everyone else while held.
     SDCARD_HOLD_FORMAT,
@@ -181,30 +170,16 @@ bool sdcard_hold_sync(void);            // the driver's open multi-block write f
 bool sdcard_hold_stopped(void);
 void sdcard_hold_end(void);
 
-#ifdef SOS_FS_EXT4
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
 // encrypted card), through `sd fault`'s hooks and the counters, by 512-byte sector. Core 0, while
-// the card is open for a mount, mounted, or being formatted; refused while a check or a card job
-// holds it. A buffer in PSRAM goes through SRAM (files/bounce.h): the layer's own buffer on an
+// the card is open for a mount, mounted, or being formatted; refused while a card job holds it.
+// A buffer in PSRAM goes through SRAM (files/bounce.h): the layer's own buffer on an
 // encrypted card, a 4 KB one taken at mount on a plain card on a board with PSRAM. False on any
 // error, sectors outside the volume included.
 uint64_t sdcard_volume_sectors(void);
 bool sdcard_volume_read(uint64_t lba, uint32_t count, void *buf);
 bool sdcard_volume_write(uint64_t lba, uint32_t count, const void *buf);
 bool sdcard_volume_sync(void);          // the driver's open multi-block write finished
-#endif
-
-#ifdef SOS_EXT4_TEST
-// The ext4 test command's card (fs/ext4_board.h, docs/design/ext4.md §9): the unmounted card,
-// opened as a mount opens it and held from mounts until _end(), which leaves it unmounted by
-// hand, its key forgotten. The volume (the layer's sectors, decrypted on an encrypted card) is
-// read and written by 512-byte sector. begin: false with why (mounted, busy, no card, refused).
-bool sdcard_ext4_test_begin(uint64_t *sectors, char *why, size_t why_len);
-bool sdcard_ext4_test_read(uint64_t lba, uint32_t count, uint8_t *buf);
-bool sdcard_ext4_test_write(uint64_t lba, uint32_t count, const uint8_t *buf);
-bool sdcard_ext4_test_sync(void);       // the driver's open multi-block write finished
-void sdcard_ext4_test_end(void);
-#endif
 
 #endif
