@@ -152,9 +152,12 @@ wait 2>/dev/null
 released=
 for i in 1 2 3 4 5 6; do
     sleep 2.5
-    # Over SSH `sd unmount` says "files are open" while any are, and otherwise that it's a
-    # console command (it never unmounts from here).
-    if grep -q "serial console" < <(shell "sd unmount"); then
+    # A rename of the file says "in use" while the client's handle is still open and works once
+    # it is released (and is undone at once). Not `sd unmount`: for root that would unmount the
+    # card, and an ordinary login's only says it needs root.
+    out=$(shell "mv $d/big.bin $d/big.probe")
+    if ! grep -q "in use" <<<"$out"; then
+        shell "mv $d/big.probe $d/big.bin" >/dev/null
         released=$((i * 5 / 2))
         break
     fi

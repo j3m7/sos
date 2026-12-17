@@ -264,6 +264,7 @@ class _Channel:
         # A prompt that arrives with more output after it isn't the end: keep reading briefly.
         text += clean(self.drain(quiet=0.3, limit=1.0))
         if ends_with_prompt(text):
+            self.last_prompt = text[-PROMPT_LEN:]       # "sos> " or "sos# ": who the shell is
             text = text[: -PROMPT_LEN]
         lines = text.split("\n")
         # Drop the echoed command line, wherever the line editor put it.

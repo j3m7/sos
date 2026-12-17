@@ -4,7 +4,8 @@
 #
 # A scripted board run of `mail` with a dedicated test account (docs/development.md, "Mail board
 # run"): add the account on the console (the app password typed at the hidden prompt), check
-# and list it, its folders, optionally a sync, the console-only refusals over SSH, and that the
+# and list it, its folders, optionally a sync, the refusals over SSH (what needs root, for an
+# ordinary login; what stays on the console, for root), and that the
 # password appears nowhere: not in any output, the account file, dmesg or the logs. Then the
 # account is removed again.
 #
@@ -1069,7 +1070,7 @@ def console_steps(ch, run, a, cfg):
 
 # --- open mail files hold the card (#849) -----------------------------------------------------------
 #
-# `sd unmount` (console only) must be refused while mail has a file open: a sync's download, a
+# `sd unmount` (root) must be refused while mail has a file open: a sync's download, a
 # message being rendered (mail read, mail reply) and one a part is saved from; and work once the
 # command is done. The mail commands run over SSH while the console asks; the refusal says how
 # many holders there are. The message is the run's own, APPENDed by the host to sos-test (no
@@ -1304,16 +1305,25 @@ def ssh_steps(run, a):
         run.check("ssh: mail accounts lists it", re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
         out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
         run.check("ssh: mail check works", "and out again" in out)
-        out = cmd(ch, run, "mail add x")
-        run.check("ssh: mail add is refused", "only on the serial console" in out)
-        out = cmd(ch, run, f"mail sent {ACCOUNT} append")
-        run.check("ssh: mail sent is refused", "mail sent: only on the serial console" in out)
-        out = cmd(ch, run, f"mail remove {ACCOUNT}")
-        run.check("ssh: mail remove is refused", "mail remove: only on the serial console" in out)
-        out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
-        run.check("ssh: rm in the accounts directory is refused", "not allowed" in out)
-        out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
-        run.check("ssh: writing there is refused", "not allowed" in out)
+        if a.user == "root":
+            # Root over SSH has root's rights (users.md §8.1): mail add, sent and remove are its
+            # own to run, and `mail add` would ask for a password, so none of them is tried
+            # here. What stays on the console for root too (§8.2) is refused.
+            out = cmd(ch, run, "config reset")
+            run.check("ssh: root: config reset is console only",
+                      "only on the serial console" in out)
+        else:
+            out = cmd(ch, run, "mail add x")
+            run.check("ssh: mail add is refused", "mail add: needs root" in out)
+            out = cmd(ch, run, f"mail sent {ACCOUNT} append")
+            run.check("ssh: mail sent is refused", "mail sent: needs root" in out)
+            out = cmd(ch, run, f"mail remove {ACCOUNT}")
+            run.check("ssh: mail remove is refused", "mail remove: needs root" in out)
+        if a.user != "root":                    # root may change /var/conf
+            out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
+            run.check("ssh: rm in the accounts directory is refused", "not allowed" in out)
+            out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
+            run.check("ssh: writing there is refused", "not allowed" in out)
         out = cmd(ch, run, "mail accounts")
         run.check("ssh: ...and the account is as it was",
                   re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
