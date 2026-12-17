@@ -25,6 +25,8 @@ fake_imap_t reader_imap;
 unsigned reader_imap_opens;
 unsigned reader_reads_per_step;
 bool reader_net_down;
+bool reader_net_open_fails;
+size_t reader_net_write_max;
 
 bool timesync_clock_set(void) {
     return true;
@@ -97,7 +99,7 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
     (void)alpn;
     (void)timeout_ms;
     (void)use;
-    tls_conn_t *c = calloc(1, sizeof(*c));
+    tls_conn_t *c = reader_net_open_fails ? NULL : calloc(1, sizeof(*c));
     if (!c)
         return NULL;
     if (port == READER_IMAP_PORT) {
@@ -132,6 +134,8 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
 int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     if (!c || c->fail)
         return -1;
+    if (reader_net_write_max && len > reader_net_write_max)
+        len = reader_net_write_max;         // a short write: the rest goes next time
     return c->io.write(c->io.ctx, buf, len);
 }
 
