@@ -451,7 +451,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "                  offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
-        shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+        shell_printf(sh, "sd check          report the card's file system state\n");
 #ifdef SOS_FS_EXT4
         shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
                          "(sd group: shows)\n");
@@ -2358,9 +2358,10 @@ static void run_hostname(shell_t *sh, char *args) {
 // raising the brownout detector's threshold to 1.204 V, above the core supply's 1.1 V. The reset
 // puts the register back to its default (0.946 V), so the next boot is ordinary, and the boot
 // says `last reset: brownout`. Like a power dip it clears the POWMAN and watchdog scratch
-// registers. Refused while anything writes the card or flash: open files, sd check or a format, a
-// Lua script (it writes through core 0). Flash writes are synchronous on core 0 (flashop.h), so
-// none is in progress while a command runs; the log files are flushed first, as `reboot` does.
+// registers. Refused while anything writes the card or flash: open files, a card job or a
+// format, a Lua script (it writes through core 0). Flash writes are synchronous on core 0
+// (flashop.h), so none is in progress while a command runs; the log files are flushed first, as
+// `reboot` does.
 static void crash_brownout(shell_t *sh) {
 #if SOS_HAVE_FILES
     sdcard_health_t sd;
@@ -2523,7 +2524,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
 #if SOS_HAVE_FILES
-    const char *busy = sdcard_busy();   // a check, a format or a card job: not a matter of seconds
+    const char *busy = sdcard_busy();   // a format or a card job: not a matter of seconds
 #else
     const char *busy = NULL;
 #endif
@@ -2621,7 +2622,7 @@ static void run_poweroff(shell_t *sh, char *args) {
 
 // --- health: self-checks (core/health.h) ---
 
-#define HEALTH_JOB_STEP_US 20000        // work per job step, as sd check's CHECK_STEP_US
+#define HEALTH_JOB_STEP_US 20000        // work per job step, as files.c's STEP_US
 #define HEALTH_JOB_ROOM    256          // output room wanted before a step (a result line)
 
 static uint64_t health_job_t0;

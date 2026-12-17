@@ -1445,7 +1445,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 
 #define AUTORUN_PATH CARD_AUTORUN
 #define AUTORUN_DELAY_US 3000000
-// A card that answers but isn't ready at 3 s (slow, a passing driver error, `sd check` holding
+// A card that answers but isn't ready at 3 s (slow, a passing driver error, a card job holding
 // it) is tried again every AUTORUN_RETRY_US until AUTORUN_GIVE_UP_US; then the last try says why
 // (#519). No card at all ends it at once, silently: each try against an empty socket without a
 // detect pin runs the driver's init and its timeouts in the main loop.

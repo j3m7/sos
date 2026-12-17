@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Disk images for the card checker's host tests (docs/design/sd-check.md §8, §10.4): a sparse
-// RAM disk, FatFs's diskio over it (host-compiled ff.c and ffunicode.c see it as drive 0), and
+// Disk images for the FatFs host tests (made for the exFAT checker's, docs/design/sd-check.md
+// §8, §10.4, which went in ext4.md §17's step 3; this file goes in step 5): a sparse RAM disk,
+// FatFs's diskio over it (host-compiled ff.c and ffunicode.c see it as drive 0), and
 // an image builder that formats with `sd format`'s parameters and fills a tree of files.
 //
 // The disk keeps a snapshot: fsck_disk_snapshot() marks the current contents, and

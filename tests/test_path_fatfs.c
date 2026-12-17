@@ -7,9 +7,9 @@
 // through ff_wtoupper(), which folds nothing to ASCII), so path.c's ASCII comparison misses none.
 //
 // Also SOS's fix to FatFs's dir_next() (#1083, lib/fatfs/SOS-CHANGES.md): a name that stretches
-// an exFAT directory by two clusters, judged by the directory's size and `sd check`'s checker.
-// The checker's part of the judge goes with the checker (phase 4's step 3); the case goes with
-// this file in step 5.
+// an exFAT directory by two clusters, judged by the directory's size, its stat bit and its
+// chain's shape, and by FatFs making the name at all. (`sd check`'s exFAT checker judged it too,
+// until phase 4's step 3 removed it.) The case goes with this file in step 5.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,7 +17,6 @@
 #include <string.h>
 
 #include "ff.h"
-#include "files/fsck.h"
 #include "files/path.h"
 #include "fsck_disk.h"
 
@@ -129,29 +128,11 @@ TEST(no_non_ascii_spelling_opens_a_protected_directory) {
 
 // ---------------------------------------------------------------- #1083: dir_next()'s stretch
 
-// sd check's problem lines, so a failure says what it found.
-static void fsck_line(void *ctx, const char *line) {
-    (void)ctx;
-    if (strncmp(line, "note: ", 6)) fprintf(stderr, "sd check: %s\n", line);
-}
-
-// sd check's checker on an unmounted image: no problems.
-static void check_clean(fsck_disk_t *dk) {
-    static uint8_t mem[64 * 1024];
-    fsck_io_t io = {fsck_disk_read, fsck_line, NULL, dk, fsck_disk_sectors(dk), ff_wtoupper};
-    fsck_t *f = fsck_new(&io, mem, sizeof mem);
-    CHECK(f != NULL);
-    int st = FSCK_MORE;
-    while (f && (st = fsck_step(f, 4096)) == FSCK_MORE) {}
-    CHECK_EQ(st, FSCK_DONE);
-    if (f) CHECK_EQ(fsck_result(f)->problems, 0);
-}
-
 // #1083: with 512 B clusters (16 entries), a full directory and a 255-character name (an entry
 // set of 19) stretch the directory by two clusters. Unfixed FatFs (R0.15, and R0.16) failed in two
 // ways: a contiguous directory or the root gave FR_INT_ERR and lost a cluster (the root's chain
 // then reached a free cluster), and a fragmented one grew by one cluster, its set's last entries
-// past its size (sd check: a cut set). The size is the one f_opendir() loads from the directory's
+// past its size (a cut set). The size is the one f_opendir() loads from the directory's
 // entry in its parent, as other systems read it.
 static void long_name_in(const char *dir, unsigned clusters) {
     char p[300];
@@ -241,7 +222,6 @@ TEST(a_name_that_stretches_a_directory_by_two_clusters) {
     }
     long_name_in("", 0);
     fsck_disk_unmount();
-    check_clean(dk);
     fsck_disk_free(dk);
 }
 
