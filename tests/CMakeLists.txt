@@ -499,7 +499,7 @@ target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
 add_test(NAME charwidth COMMAND test_charwidth)
 
 # src/edit/editor.c: the full-screen editor's text, keys and screen.
-add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+add_executable(test_editor test_editor.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_editor PRIVATE ${SOS_ROOT}/src)
 add_test(NAME editor COMMAND test_editor)
 # src/edit/fsterm.c: when the editor and the pager ask the terminal its size (KEY_RESIZED, #670).
@@ -513,21 +513,26 @@ target_include_directories(test_fsterm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
 add_test(NAME fsterm COMMAND test_fsterm)
 # src/edit/fshost.c: the full-screen host, a stack of views on one raw-mode job (#963), with fake
 # views over the real fsterm.c and screen.c.
-add_executable(test_fshost test_fshost.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+add_executable(test_fshost test_fshost.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fshost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fshost COMMAND test_fshost)
 # src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
 # FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
-add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/shell/keys.c
+add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
+# src/edit/prompt.c: the bottom line of a full-screen view: text prompts, choices, messages (#964).
+add_executable(test_prompt test_prompt.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+target_include_directories(test_prompt PRIVATE ${SOS_ROOT}/src)
+add_test(NAME prompt COMMAND test_prompt)
+
 # src/edit/pager.c: the pager's window, keys and screen.
-add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
+add_executable(test_pager test_pager.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_pager PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pager COMMAND test_pager)
 

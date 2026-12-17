@@ -227,10 +227,6 @@ static void edit_log_waiting(void *self, int n) {
     editor_set_log_waiting(&((edit_t *)self)->ed, n);
 }
 
-static void edit_message(void *self, const char *msg) {
-    editor_message(&((edit_t *)self)->ed, msg);
-}
-
 static void edit_free(void *self) {
     edit_t *e = self;
     editor_free(&e->ed);
@@ -242,7 +238,6 @@ static const fsview_ops_t edit_ops = {
     .key = edit_key,
     .resize = edit_resize,
     .log_waiting = edit_log_waiting,
-    .message = edit_message,
     .free = edit_free,
 };
 
@@ -406,7 +401,7 @@ static bool start(shell_t *sh, edit_t *e, const char *file, fshost_t *h) {
     else if (is_new)
         editor_message(&e->ed, "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, "
                                "Ctrl-L redraw");
-    fshost_run(h, sh, &edit_ops, e, &e->ed.scr);
+    fshost_run(h, sh, &edit_ops, e, &e->ed.scr, &e->ed.prompt);
     return true;
 }
 

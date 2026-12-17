@@ -279,7 +279,7 @@ static const char *message(void) {
     // The editor's status message lives in its editor_t, first in edit_t (edit.c): the host's
     // first view (fshost.c).
     const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
-    return ed->msg;
+    return ed->prompt.msg;
 }
 
 // An SSH window change (#670) goes to fsterm, which asks the size again; it is not a key for the

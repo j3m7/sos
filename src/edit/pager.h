@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edit/prompt.h"
 #include "edit/screen.h"
 
 // The pager's model and screen, without the card or the shell: a text of any size read through a
@@ -40,7 +41,7 @@
 // inside a multibyte character: each side shows its bytes as invalid ones.
 
 #define PAGER_WINDOW   (16 * 1024)      // of the text in RAM at a time
-#define PAGER_FIND_MAX 64
+#define PAGER_FIND_MAX PROMPT_TEXT_MAX
 // A scan over the whole text (the line count for the end key, a search) reads at most this much
 // per pager_step(), so a large file on the card doesn't hold the main loop (and the watchdog)
 // for its whole length (#540): the first step runs in pager_key(), the rest one per pass.
@@ -84,16 +85,15 @@ typedef struct {
     bool growing;               // the text may still grow: no total, the end is the end so far
     bool follow;                // growing: stay on the end as text arrives (the F key)
 
-    bool finding;               // the status row is a search prompt
-    char find[PAGER_FIND_MAX + 1];
-    size_t find_len;
+    // The status row's other uses (prompt.h): the search prompt, or a message until the next key.
+    prompt_t prompt;
+    bool finding;               // its prompt is the search's
     char last_find[PAGER_FIND_MAX + 1];
     bool fold;                  // last_find has no capital letter: ASCII case is ignored
     size_t hit;                 // where the last match starts (SIZE_MAX: none), and its line
     long hit_line;
 
     char name[64];              // shown in the status row
-    char msg[128];              // shown instead of the status until the next key
     int log_waiting;            // console log messages held back while paging
 
     // A scan in progress (pager_busy()): the line count (then go to the end, or show the match

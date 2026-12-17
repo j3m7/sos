@@ -155,10 +155,6 @@ static void view_log_waiting(void *self, int n) {
     pager_set_log_waiting(&((view_t *)self)->pg, n);
 }
 
-static void view_message(void *self, const char *msg) {
-    pager_message(&((view_t *)self)->pg, msg);
-}
-
 static void view_release(void *self) {
     view_free(self);
 }
@@ -168,7 +164,6 @@ static const fsview_ops_t view_ops = {
     .step = view_step,
     .resize = view_resize,
     .log_waiting = view_log_waiting,
-    .message = view_message,
     .stop = view_stop,
     .free = view_release,
 };
@@ -193,7 +188,7 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
         fshost_discard(h);
         return false;
     }
-    fshost_run(h, sh, &view_ops, v, &v->pg.scr);
+    fshost_run(h, sh, &view_ops, v, &v->pg.scr, &v->pg.prompt);
     return true;
 }
 

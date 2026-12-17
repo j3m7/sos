@@ -237,7 +237,7 @@ static void changed(pager_t *p) {
 }
 
 void pager_message(pager_t *p, const char *msg) {
-    utf8_copy(p->msg, sizeof(p->msg), msg);
+    prompt_message(&p->prompt, msg);
     changed(p);
 }
 
@@ -274,7 +274,7 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
     p->win = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_INTERNAL, p->win_cap ? p->win_cap : 1);
     if (!p->win)
         return false;
-    snprintf(p->msg, sizeof(p->msg), "q quits, h lists the keys");
+    prompt_message(&p->prompt, "q quits, h lists the keys");
     screen_init(&p->scr, begin_frame, render_row, cursor_at, p);
     return true;
 }
@@ -501,8 +501,8 @@ static size_t screen_end(pager_t *p) {
 // again (`again`: n, or Enter at an empty prompt) from just past its match while that is on
 // screen. Wraps around to the start.
 static void find_next(pager_t *p, bool again) {
-    if (p->find_len) {
-        memcpy(p->last_find, p->find, p->find_len + 1);
+    if (p->prompt.len) {
+        memcpy(p->last_find, p->prompt.text, p->prompt.len + 1);
         p->fold = true;
         for (const char *c = p->last_find; *c; c++)
             if (*c >= 'A' && *c <= 'Z')
@@ -652,21 +652,13 @@ void pager_step(pager_t *p, uint64_t now_us) {
 // --- keys ----------------------------------------------------------------------------------------
 
 static pager_action_t find_key(pager_t *p, int key) {
-    if (key == '\r') {
+    prompt_result_t r = prompt_key(&p->prompt, key);
+    if (r == PROMPT_ENTER) {
         p->finding = false;
         find_next(p, true);
-    } else if (key == CTRL('C') || key == CTRL('Q') || key == CTRL('G') || key == CTRL('F')) {
+    } else if (r == PROMPT_CANCEL) {
         p->finding = false;
         pager_message(p, "");
-    } else if (key == 0x7f || key == '\b') {
-        while (p->find_len && ((unsigned char)p->find[p->find_len - 1] & 0xc0) == 0x80)
-            p->find_len--;                  // a whole UTF-8 character
-        if (p->find_len)
-            p->find_len--;
-        p->find[p->find_len] = '\0';
-    } else if (key >= 0x20 && key <= 0xff && key != 0x7f && p->find_len < PAGER_FIND_MAX) {
-        p->find[p->find_len++] = (char)key;
-        p->find[p->find_len] = '\0';
     }
     return PAGER_NONE;
 }
@@ -697,7 +689,7 @@ pager_action_t pager_key(pager_t *p, int k) {
 static pager_action_t key(pager_t *p, int key) {
     if (p->finding)
         return find_key(p, key);
-    p->msg[0] = '\0';
+    prompt_message(&p->prompt, "");
     if (key != 'F' && key != 'h' && key != '?' && key != CTRL('L'))
         p->follow = false;
     int rows = text_rows(p);
@@ -768,11 +760,11 @@ static pager_action_t key(pager_t *p, int key) {
     case CTRL('F'):
     case CTRL('W'):
         p->finding = true;
-        p->find_len = 0;
-        p->find[0] = '\0';
+        prompt_ask(&p->prompt, "Search: ", NULL, PAGER_FIND_MAX, CTRL('F'));
         break;
     case 'n':
-        p->find_len = 0;
+        p->prompt.len = 0;                  // the last search again, not the prompt's text
+        p->prompt.text[0] = '\0';
         find_next(p, true);
         break;
     case CTRL('L'):
@@ -864,12 +856,8 @@ static size_t status_row(pager_t *p, char *out, size_t n) {
                  p->scan.kind == SCAN_COUNT ? "counting lines" : "searching", done, all);
         return screen_put_text(out, n, line, cols, NULL);
     }
-    if (p->finding) {
-        n = screen_put(out, n, "Search: ", 8);
-        return screen_put_text(out, n, p->find, cols - 8, NULL);
-    }
-    if (p->msg[0])
-        return screen_put_text(out, n, p->msg, cols, NULL);
+    if (prompt_shown(&p->prompt))           // the search prompt, or a message
+        return prompt_row(&p->prompt, out, n, cols);
     if (p->failed)
         return screen_put_text(out, n, "read error: the text can't be read past here (q quits)", cols, NULL);
     char left[96], right[96];
@@ -939,12 +927,5 @@ static void cursor_at(void *ctx, int *row, int *col, bool *shown) {
     pager_t *p = ctx;
     *row = p->scr.rows;
     *col = 1;
-    *shown = p->finding;
-    if (p->finding) {
-        size_t used;
-        screen_put_text(NULL, 0, p->find, (size_t)p->scr.cols - 8, &used);
-        *col = 9 + (int)used;
-        if (*col > p->scr.cols)
-            *col = p->scr.cols;
-    }
+    *shown = prompt_cursor(&p->prompt, (size_t)p->scr.cols, col);
 }

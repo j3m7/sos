@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edit/prompt.h"
 #include "edit/screen.h"
 
 // The full-screen text editor's model and screen, without the card or the shell: text in a gap
@@ -24,7 +25,7 @@
 #define EDITOR_COLS_MAX  SCREEN_COLS_MAX
 #define EDITOR_MAX_MARKS SCREEN_MAX_MARKS
 #define EDITOR_ROW_BYTES SCREEN_ROW_BYTES
-#define EDITOR_FIND_MAX  64
+#define EDITOR_FIND_MAX  PROMPT_TEXT_MAX
 // The clipboard's most (#748): copied or cut text, taken from the heap at the first copy or cut
 // (leaving HEAP_RESERVE), freed when the editor closes. As much as a file's room to grow (the
 // editor's own block is allocated at its limit, edit.c).
@@ -66,9 +67,9 @@ typedef struct {
     bool modified;
     bool quit_armed;            // Ctrl-Q with unsaved changes: a second one quits
 
-    bool finding;               // the message line is a search prompt
-    char find[EDITOR_FIND_MAX + 1];
-    size_t find_len;
+    // The message line (prompt.h): messages, the search and replace prompts, replace's questions.
+    prompt_t prompt;
+    bool finding;               // its prompt is the search's
     char last_find[EDITOR_FIND_MAX + 1];
 
     // Find and replace (#959): last_find is what is replaced, `with` what replaces it. The match
@@ -86,7 +87,6 @@ typedef struct {
     unsigned rep_done, rep_skipped;
 
     char name[64];              // shown in the status bar
-    char msg[96];               // message line
     int log_waiting;            // console log messages held back while editing
 
     // The selection (#748): from `mark` to the cursor while `selecting` (empty when they meet).
