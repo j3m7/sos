@@ -16,6 +16,8 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static pager_t pg;
+// The row scratch the screen draws with (the full-screen host's, on the board).
+static char row_scratch[SCREEN_ROW_BYTES];
 
 // The heap's free bytes as core/heap.c would say (heaptag.c's heap_alloc_reserved() asks): plenty,
 // unless a test says otherwise (#541).
@@ -64,6 +66,7 @@ static void open_text(const char *text, int rows, int cols, size_t window) {
     source = (src_t){ .text = text, .len = strlen(text) };
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len };
     CHECK(pager_init(&pg, "test.txt", src, window));
+    screen_set_row(&pg.scr, row_scratch);
     t_reset(rows, cols);
     pager_resize(&pg, rows, cols);
 }
@@ -684,6 +687,7 @@ static void grow_open(int rows, int cols, size_t window) {
     grow_buf = malloc(grow_cap);
     pager_source_t src = { .read = pager_read_mem, .ctx = grow_buf, .size = 0, .growing = true };
     CHECK(pager_init(&pg, "grow.txt", src, window));
+    screen_set_row(&pg.scr, row_scratch);
     t_reset(rows, cols);
     pager_resize(&pg, rows, cols);
 }
@@ -1028,6 +1032,7 @@ TEST(long_names_and_messages_keep_whole_characters) {
     source = (src_t){ .text = text, .len = strlen(text) };
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len };
     CHECK(pager_init(&pg, name, src, 0));
+    screen_set_row(&pg.scr, row_scratch);
     CHECK(!strncmp(pg.name, "...", 3) && whole_utf8(pg.name));
     CHECK_EQ(strlen(pg.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     pager_message(&pg, name);
@@ -1043,8 +1048,10 @@ TEST(the_window_leaves_the_heap_reserve) {
     pager_source_t src = { .read = src_read, .ctx = &source, .size = source.len, .growing = true };
     fake_heap_free = HEAP_RESERVE + PAGER_WINDOW - 1;           // a whole window: one byte short
     CHECK(!pager_init(&pg, "test.txt", src, 0));
+    screen_set_row(&pg.scr, row_scratch);
     fake_heap_free = HEAP_RESERVE + PAGER_WINDOW;
     CHECK(pager_init(&pg, "test.txt", src, 0));
+    screen_set_row(&pg.scr, row_scratch);
     pager_free(&pg);
     fake_heap_free = 1024 * 1024;
 }
@@ -1058,6 +1065,7 @@ TEST(a_window_short_of_memory_asks_the_directory_tables) {
     tables_hold = 1;
     reclaims = 0;
     CHECK(pager_init(&pg, "test.txt", src, 0));
+    screen_set_row(&pg.scr, row_scratch);
     CHECK_EQ(reclaims, 1);
     pager_free(&pg);
     fake_heap_free = 1024 * 1024;

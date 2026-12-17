@@ -14,9 +14,12 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static editor_t ed;
+// The row scratch the screen draws with (the full-screen host's, on the board).
+static char row_scratch[SCREEN_ROW_BYTES];
 
 static void open_text(const char *text, int rows, int cols) {
     CHECK(editor_init(&ed, "test.txt", text, strlen(text)));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(rows, cols);
     editor_resize(&ed, rows, cols);
 }
@@ -209,6 +212,7 @@ TEST(long_file_name_shows_its_end) {
     memset(name, 'd', sizeof(name));
     strcpy(name + 150, "/the-file.txt");
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(strlen(ed.name) == sizeof(ed.name) - 1);
     CHECK(!strncmp(ed.name, "...", 3));
     CHECK(strstr(ed.name, "/the-file.txt") != NULL);
@@ -238,6 +242,7 @@ TEST(long_file_name_end_starts_on_a_character) {
         strcat(name, "\xe4\xb8\xad");
     strcat(name, "x");
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(!strncmp(ed.name, "...", 3) && whole_utf8(ed.name));
     CHECK_EQ(strlen(ed.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     editor_message(&ed, name);                      // a message too long for its line
@@ -445,8 +450,10 @@ TEST(size_limit) {
     char *big = malloc(EDITOR_MAX_TEXT + 1);
     memset(big, 'a', EDITOR_MAX_TEXT + 1);
     CHECK(!editor_init(&ed, "big", big, EDITOR_MAX_TEXT + 1));
+    screen_set_row(&ed.scr, row_scratch);
     editor_free(&ed);
     CHECK(editor_init(&ed, "full", big, EDITOR_MAX_TEXT));
+    screen_set_row(&ed.scr, row_scratch);
     keys("b");                              // can't grow
     CHECK_EQ(editor_len(&ed), EDITOR_MAX_TEXT);
     CHECK(!ed.modified);
@@ -457,6 +464,7 @@ TEST(size_limit) {
 
 TEST(open_in_two_steps_with_a_lower_limit) {
     char *fill = editor_open(&ed, "two.txt", 6, 2000);
+    screen_set_row(&ed.scr, row_scratch);
     CHECK(fill != NULL);
     memcpy(fill, "ab\r\ncd", 6);
     editor_opened(&ed);
@@ -472,8 +480,10 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     editor_free(&ed);
 
     CHECK(editor_open(&ed, "big.txt", 2001, 2000) == NULL);    // over the limit
+    screen_set_row(&ed.scr, row_scratch);
     editor_free(&ed);                       // safe after a refusal
     CHECK(editor_open(&ed, "max.txt", 10, EDITOR_MAX_TEXT * 2) != NULL);
+    screen_set_row(&ed.scr, row_scratch);
     CHECK_EQ(ed.limit, EDITOR_MAX_TEXT);    // never more than the compile-time most
     editor_free(&ed);
 }
@@ -663,6 +673,7 @@ TEST(worst_case_rows_go_out_in_pieces) {
     if (n > EDITOR_MAX_TEXT)
         n = EDITOR_MAX_TEXT;                // the editor's limit: as much as it takes
     CHECK(editor_init(&ed, "worst", text, n));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
     editor_resize(&ed, EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
     static char out[2048];                  // what edit.c sends at most
@@ -729,6 +740,7 @@ TEST(a_big_terminal_is_used_whole) {
 
 TEST(wide_characters_in_the_status_and_search) {
     CHECK(editor_init(&ed, HAN JI ".txt", "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(5, 40);
     editor_resize(&ed, 5, 40);
     draw();
@@ -743,6 +755,7 @@ TEST(wide_characters_in_the_status_and_search) {
     for (int i = 0; i < 12; i++)
         strcat(name, HAN);                  // 24 columns: cut to fit, never half a character
     CHECK(editor_init(&ed, name, "", 0));
+    screen_set_row(&ed.scr, row_scratch);
     t_reset(5, 20);
     editor_resize(&ed, 5, 20);
     draw();
@@ -882,6 +895,7 @@ TEST(typing_ends_the_selection_and_edits_as_usual) {
 
 TEST(paste_over_the_limit_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 10);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
@@ -1018,6 +1032,7 @@ TEST(undo_is_lost_by_an_edit_or_a_copy) {
 // whose text no longer fits is refused whole, the text and the record left as they were.
 TEST(undo_that_no_longer_fits_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 8);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
@@ -1292,6 +1307,7 @@ TEST(replace_utf8_and_crlf) {
 
 static void open_limited(const char *text, size_t limit) {
     char *fill = editor_open(&ed, "t", strlen(text), limit);
+    screen_set_row(&ed.scr, row_scratch);
     memcpy(fill, text, strlen(text));
     editor_opened(&ed);
     t_reset(6, 60);

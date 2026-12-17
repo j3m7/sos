@@ -91,13 +91,23 @@ struct screen {
     bool drawing;               // a frame is under way
     bool dirty;                 // the screen needs a frame
     bool clear;                 // the next frame starts by clearing the whole screen
-    char row[SCREEN_ROW_BYTES]; // scratch for one row (kept off the stack)
+    // Scratch for one row (SCREEN_ROW_BYTES), the caller's: screen_set_row(). The full-screen
+    // host (fshost.c) gives every view's screen its one buffer, as only the top view draws.
+    char *row;
     size_t row_len, row_sent;   // the rendered row being sent, and how much of it has gone
 };
 
-// 24x80 until screen_resize(); the first frame clears the screen.
+// 24x80 until screen_resize(); the first frame clears the screen. No row scratch until
+// screen_set_row(), which must come before the first screen_draw().
 void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, screen_cursor_fn cursor,
                  void *ctx);
+// The row scratch to draw with: SCREEN_ROW_BYTES, kept by the caller for as long as the screen
+// draws. Several screens may share one if only one draws at a time and a row cut short is sent
+// to its end (screen_finish_row()) before another screen draws.
+void screen_set_row(screen_t *s, char *row);
+// The rest of a row cut short (the channel had less room than the row), to send before anything
+// else reaches the terminal; NULL if none. The screen counts it as sent.
+const char *screen_finish_row(screen_t *s, size_t *len);
 // The terminal's size, clamped to the limits above; redraws everything.
 void screen_resize(screen_t *s, int rows, int cols);
 // Something shown may have changed: the next screen_draw() starts a frame (a frame under way

@@ -15,6 +15,7 @@
 
 #include "edit/edit.h"
 #include "edit/editor.h"
+#include "edit/fshost.h"
 #include "edit/fsterm.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -109,7 +110,15 @@ bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     return false;
 }
 void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) { (void)sh; (void)t; (void)scr; }
-void fsterm_leave(shell_t *sh, const screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
+void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
+void fsterm_finish_row(shell_t *sh, screen_t *scr) { (void)sh; (void)scr; }
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) { (void)sh; (void)t; return UINT64_MAX; }
+// The host (fshost.c) besides: never waits here (fsterm_step() above says no frame), and has
+// nothing to say for the editor.
+uint64_t shell_now_us(void) { return 0; }
+void shell_job_wait_until(shell_t *sh, uint64_t at_us) { (void)sh; (void)at_us; }
+void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
+void shell_job_failed(shell_t *sh) { (void)sh; }
 
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 files_card_t files_card(void) { return 1; }
@@ -267,8 +276,9 @@ TEST(a_size_past_four_gigabytes_is_too_big) {
 }
 
 static const char *message(void) {
-    // The editor's status message lives in its editor_t, first in edit_t (edit.c).
-    const editor_t *ed = job_arg;
+    // The editor's status message lives in its editor_t, first in edit_t (edit.c): the host's
+    // first view (fshost.c).
+    const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
     return ed->msg;
 }
 
