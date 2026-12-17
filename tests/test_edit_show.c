@@ -442,7 +442,7 @@ TEST(a_file_too_big_is_refused_in_words) {
 
 TEST(a_directory_a_missing_card_and_the_root_are_refused) {
     open_list("/dir");
-    CHECK_EQ(fs_mkdir(&FS_CONSOLE, "/dir"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/dir"), FS_OK);
     key('w');
     CHECK(!strcmp(drafts.why, "edit: /dir: is a directory"));
     drafts.path = "/";
@@ -474,7 +474,7 @@ TEST(a_path_too_long_is_refused_in_words) {
 // A relative path is the shell's: from its directory.
 TEST(a_relative_path_starts_in_the_shells_directory) {
     open_list("note");
-    CHECK_EQ(fs_mkdir(&FS_CONSOLE, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/d"), FS_OK);
     put("/d/note", "in d\n");
     strcpy(sh.cwd, "/d");
     key('w');
@@ -550,7 +550,7 @@ TEST(a_layer_refusal_leaves_the_file_alone) {
     CHECK(!strcmp(message(), "not saved: read-only"));
     CHECK(!there("/sys/x.~edit"));
     CHECK_EQ(fshost_depth(host), 2);
-    cred = &FS_CONSOLE;
+    cred = &FS_ROOT;
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     key(CTRL_Q);
