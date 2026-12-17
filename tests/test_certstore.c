@@ -162,7 +162,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     asked = answer;
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 // `tls roots approve`, answered "yes" if it asks.

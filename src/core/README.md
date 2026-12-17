@@ -269,7 +269,7 @@ Two layers:
   - **Flash writes** go through `flashop_run()` (see "Flash writes" below), which pauses
     core 1 (Lua) and holds interrupts off while flash is busy.
 
-Only the console may change the configuration; see `require_admin()` in `shell/shell.c`.
+Only the console may change the configuration; see `shell_require_root()` in `shell/shell.c`.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 

@@ -189,7 +189,7 @@ def main():
     r.add_argument("--board", help="the board's name in boards.conf (default: its one shared "
                    "board)")
     r.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf)")
-    r.add_argument("--user", help="SSH user (default: ssh's own choice)")
+    r.add_argument("--user", help="SSH user: a user of the board, with the key listed for it (default: ssh's own choice)")
     r.add_argument("--port", help="the console's serial port, for `sd test` and the mail "
                    "account (default: the board's, by its serial in boards.conf)")
     r.add_argument("--label", help="the run's name in a comparison (default: the image's "

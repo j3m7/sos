@@ -694,7 +694,7 @@ def main():
     ap.add_argument("--who", help="your name in the board slot (tools/board/lock.sh)")
     ap.add_argument("--board", help="the board's name in boards.conf")
     ap.add_argument("--host", help="the board's SSH address (default: its host in boards.conf)")
-    ap.add_argument("--user", default=None)
+    ap.add_argument("--user", default=None, help="SSH user: a user of the board, with the key listed for it (default: ssh's own choice)")
     ap.add_argument("--dir", default="/soak", help="the directory to work in (default /soak)")
     ap.add_argument("--files", type=int, default=2000, help="its size (default 2000)")
     ap.add_argument("--hours", type=float, default=24.0)

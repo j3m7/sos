@@ -115,7 +115,7 @@ static void cmd_dns(shell_t *sh, char *args) {
                          c->dns_servers[1][0] ? two : "");
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     uint8_t want[CONFIG_DNS_SERVERS][4] = {{0}};
     if (!strcmp(a, "auto") && !b) {
@@ -156,7 +156,7 @@ static void cmd_ip(shell_t *sh, char *args) {
             shell_printf(sh, "ip: %s/%u, gateway %s (static)\n", addr, c->ip_prefix, gw);
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     uint8_t addr[4] = {0}, gw[4] = {0}, prefix = 0;
     if (!strcmp(a, "auto") && !g) {
@@ -450,14 +450,14 @@ void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
     } else if (!strcmp(args, "set")) {
-        if (shell_require_admin(sh))
+        if (shell_require_root(sh))
             wifi_ask_ssid(sh, "SSID: ", on_wifi_ssid, NULL);
     } else if (!strcmp(args, "add")) {
-        if (shell_require_admin(sh))
+        if (shell_require_root(sh))
             wifi_ask_ssid(sh, "SSID: ", on_wifi_ssid, (void *)1);
     } else if (!strncmp(args, "remove ", 7)) {
         int i;
-        if (!shell_require_admin(sh) || (i = wifi_number(sh, args + 7)) < 0)
+        if (!shell_require_root(sh) || (i = wifi_number(sh, args + 7)) < 0)
             return;
         config_wifi_net_t net;
         config_wifi_get(settings(), (unsigned)i, &net);
@@ -473,7 +473,7 @@ void wifi_command(shell_t *sh, char *args) {
             wifi_reconnect();
     } else if (!strncmp(args, "prefer ", 7)) {
         int i;
-        if (!shell_require_admin(sh) || (i = wifi_number(sh, args + 7)) < 0)
+        if (!shell_require_root(sh) || (i = wifi_number(sh, args + 7)) < 0)
             return;
         config_wifi_prefer(settings(), (unsigned)i);
         shell_save_settings(sh);
@@ -482,11 +482,11 @@ void wifi_command(shell_t *sh, char *args) {
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
-        if (shell_require_admin(sh))
+        if (shell_require_root(sh))
             wifi_reconnect();
     } else if (!strcmp(args, "keepalive on") || !strcmp(args, "keepalive off")) {
         // For testing only, so not saved: it's back on after a reboot.
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         wifi_set_keepalive(!strcmp(args, "keepalive on"));
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
@@ -497,7 +497,7 @@ void wifi_command(shell_t *sh, char *args) {
     } else if (!strcmp(args, "fault drop")) {
         // Test builds (docs/design/health.md §9.9): a link drop nobody asked for, as the `wifi`
         // check counts one; wifi.c sees the link go and reconnects.
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         if (wifi_fault_drop()) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi: fault: link dropped (test command)");
@@ -509,7 +509,7 @@ void wifi_command(shell_t *sh, char *args) {
 #endif
     } else if (!strncmp(args, "iovar ", 6)) {
         // Debugging only: `wifi iovar <name> [value]` reads or writes a chip variable.
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         char *name = args + 6, *val = strchr(name, ' ');
         if (val)
@@ -519,7 +519,7 @@ void wifi_command(shell_t *sh, char *args) {
         shell_printf(sh, "%s %s: result %d, value %u (0x%x)\n", val ? "set" : "get", name, r,
                      (unsigned)v, (unsigned)v);
     } else if (!strncmp(args, "country ", 8)) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         const char *v = !strcmp(args + 8, "worldwide") ? "" : args + 8;
         const char *err = config_check_country(v);
@@ -535,7 +535,7 @@ void wifi_command(shell_t *sh, char *args) {
     } else if (!strcmp(args, "power")) {
         shell_printf(sh, "power saving: %s\n", settings()->wifi_powersave ? "on" : "off");
     } else if (!strcmp(args, "power on") || !strcmp(args, "power off")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         settings()->wifi_powersave = !strcmp(args, "power on");
         shell_save_settings(sh);
@@ -566,20 +566,20 @@ static const shell_values_t wifi_numbers = SHELL_VALUES_INIT(tab_wifi_numbers);
 #define W(name) {name, NULL, 0}
 static const shell_word_t on_off[] = {W("on"), W("off"), END};
 static const shell_word_t on_off_admin[] = {
-    {"on", NULL, SHELL_ADMIN}, {"off", NULL, SHELL_ADMIN}, END};
+    {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT}, END};
 const shell_word_t wifi_words[] = {
     {"stats", (const shell_word_t[]){W("chip"), END}, 0},
-    {"set", NULL, SHELL_ADMIN},
-    {"add", NULL, SHELL_ADMIN},
-    {"remove", SHELL_VALUES_OF(wifi_numbers), SHELL_ADMIN},
-    {"prefer", SHELL_VALUES_OF(wifi_numbers), SHELL_ADMIN},
-    {"connect", NULL, SHELL_ADMIN},
+    {"set", NULL, SHELL_ROOT},
+    {"add", NULL, SHELL_ROOT},
+    {"remove", SHELL_VALUES_OF(wifi_numbers), SHELL_ROOT},
+    {"prefer", SHELL_VALUES_OF(wifi_numbers), SHELL_ROOT},
+    {"connect", NULL, SHELL_ROOT},
     {"power", on_off_admin, 0},             // shows the setting anywhere; on|off: console
-    {"country", (const shell_word_t[]){W("worldwide"), END}, SHELL_ADMIN},
-    {"keepalive", on_off, SHELL_ADMIN},
-    {"iovar", NULL, SHELL_ADMIN},
+    {"country", (const shell_word_t[]){W("worldwide"), END}, SHELL_ROOT},
+    {"keepalive", on_off, SHELL_ROOT},
+    {"iovar", NULL, SHELL_ROOT},
 #ifdef SOS_TEST_COMMANDS
-    {"fault", (const shell_word_t[]){W("drop"), END}, SHELL_ADMIN | SHELL_HIDDEN},
+    {"fault", (const shell_word_t[]){W("drop"), END}, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
 #undef W

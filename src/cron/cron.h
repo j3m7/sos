@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Scheduled tasks (#673, docs/design/cron.md): the table of up to 16 entries kept in
-// /var/conf/cron.tab, the once-a-minute tick, the one task that runs at a time on a non-admin
-// runner shell with its output in the log, the time limit, the crash marker, and the `cron`
+// /var/conf/cron.tab, the once-a-minute tick, the one task that runs at a time on a
+// runner shell with no rights, with its output in the log, the time limit, the crash marker, and the `cron`
 // command. The schedule maths is cron_sched.h; what it needs from the board is cron_port.h.
 #ifndef SOS_CRON_H
 #define SOS_CRON_H

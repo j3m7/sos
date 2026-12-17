@@ -150,7 +150,7 @@ static void watch_start(shell_t *sh, unsigned p) {
 #define USAGE "usage: pin [<n> [in [up|down|none] | out 0|1 | toggle | watch]]\n"
 
 void pin_command(shell_t *sh, char *args) {
-    if (!sh->io->admin) {
+    if (!shell_is_root(sh)) {
         shell_eprintf(sh, "pin: console only (it drives the board's pins)\n");
         shell_job_failed(sh);
         return;

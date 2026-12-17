@@ -16,11 +16,10 @@ Every live shell is a peer (`chat_register()`): `main.c` registers the console, 
 SSH shell when it starts, and unregisters it next to `shell_end()`. SFTP sessions have no shell
 and aren't peers. A peer has:
 
-- **a name:** for SSH, the comment of the trusted key the login was signed with (pico-sshd
-  keeps that key in `ssh_session_t.auth_key`), or `key <n>`. It's fixed at login, so a later
-  `key del` doesn't rename a live session. Names go through `termtext_filter()` (a key
-  comment is outside text), are kept to one line and cut on a UTF-8 boundary. A name another
-  peer already has gets `/<slot>` added.
+- **a name:** for SSH, the user the login was made as (docs/design/users.md §6; pico-sshd keeps
+  it in `ssh_session_t.auth_user`). Names go through `termtext_filter()`, are kept to one line
+  and cut on a UTF-8 boundary. Messages show an SSH peer with its slot (`chat_who()`:
+  "alice/2"), so two sessions of one user can be told apart.
 - **an id,** unique per registration, so a message is never delivered back to its sender, nor
   to a later login that reuses the sender's slot.
 - **a read position** (`next`, a message sequence number) and, while it's in the room, the
