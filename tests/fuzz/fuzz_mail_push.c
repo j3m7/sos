@@ -7,7 +7,9 @@
 // each sync after the first it makes local changes with the real mail_change_*() calls (flag,
 // delete, move, and permanent deletes when the folder is Trash itself), each cut at a chosen
 // step or not, and other clients' flag changes and expunges on the server. Every server answer
-// can lie or fail (tests/mail_fake_server.c). The card is a FatFs RAM disk copied per input.
+// can lie or fail (tests/mail_fake_server.c). The card is the file layer's card in memory
+// (src/fs/fs_mem.c), as ext4 answers, emptied for each input; the card under ext4 itself is
+// test_mail_change's twin's, mail_change_ext4: too slow to fuzz on.
 //
 // After each sync, abort() unless:
 // - every STORED record has its file in cur/: after a complete sync under exactly its name,
@@ -30,7 +32,8 @@
 // - COPY only on a server without MOVE, and once per message in a sync (a later sync may copy
 //   again after a refused or cut STORE \Deleted: accepted, email-sync.md §6a);
 // - nothing outside the folder's Maildir, its state, its index and the targets file is on the
-//   card, and the staging area is empty again.
+//   card, and the staging area is empty again;
+// - the card has bytes and entries to spare (check_room(): a full card is no lie of the server's).
 //
 // FMS_DEBUG=1 prints each sync, change and lie.
 
@@ -38,8 +41,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/maildir.h"
@@ -53,6 +56,8 @@
 #define STATEDIR "/var/mail/_state/work"
 #define STATE    STATEDIR "/INBOX.state"
 #define TARGETS  STATEDIR "/folders"
+// Room for files' bytes: more than four syncs can write (a full card is no lie of the server's).
+#define CARD_BYTES (16u << 20)
 
 #define FAIL(why)                                                                         \
     do {                                                                                  \
@@ -82,29 +87,28 @@ static unsigned choose(void *arg, const char *cmd) {
     return lie;
 }
 
-static fsck_disk_t *base;
 static mail_rec_t recs[MAIL_STATE_MAX];
 static mail_fstate_t st;
 
 static bool read_state(void) {
     static uint8_t buf[MAIL_STATE_FILE_MAX + 1];
-    FIL f;
-    UINT got = 0;
+    fs_file_t f;
+    size_t got = 0;
     st = (mail_fstate_t){.cap = MAIL_STATE_MAX, .r = recs};
-    if (f_open(&f, STATE, FA_READ) != FR_OK)
+    if (fs_open(&f, &FS_SYSTEM, STATE, FS_O_READ) != FS_OK)
         return false;
-    f_read(&f, buf, sizeof(buf), &got);
-    f_close(&f);
+    fs_read(&f, buf, sizeof(buf), &got);
+    fs_close(&f);
     return mail_fstate_parse(buf, got, &st) == NULL;
 }
 
 static bool in_cur(uint32_t uid, uint32_t uv, unsigned flags) {
     char name[MAIL_FILE_NAME_MAX + 1], p[128];
-    FILINFO fi;
+    fs_stat_t fi;
     if (!mail_maildir_name(uid, uv, flags & 0x1f, name, sizeof(name)))
         return false;
     snprintf(p, sizeof(p), MAILDIR "/cur/%s", name);
-    return f_stat(p, &fi) == FR_OK;
+    return fs_stat(&FS_SYSTEM, p, &fi) == FS_OK;
 }
 
 // A file of message uid in cur/ under any flags (a flag change cut after its rename leaves the
@@ -118,20 +122,35 @@ static bool in_cur_any(uint32_t uid, uint32_t uv) {
 
 // --- the card ------------------------------------------------------------------------------------
 
+// Entries check_tree() last saw: the card in memory holds FS_MEM_ENTRIES (fs_mem.h).
+static unsigned entries;
+
+// The card never runs out of room or entries here (its FS_NOSPC would be a failure the engine
+// reports, not one of the server's lies): stop rather than let an input go quiet on it. A sync
+// holds a few more at once than it leaves (a download in tmp/, a staged file, an index's .new).
+static void check_room(void) {
+    uint64_t total, free_bytes;
+    if (entries + 16 > FS_MEM_ENTRIES)
+        FAIL("the card in memory nearly out of entries (raise FS_MEM_ENTRIES)");
+    if (fs_space(&total, &free_bytes) != FS_OK || free_bytes < (4u << 20))
+        FAIL("the card in memory nearly full (raise CARD_BYTES)");
+}
+
 static bool under(const char *p, const char *prefix) {
     size_t n = strlen(prefix);
     return !strncmp(p, prefix, n) && (p[n] == '\0' || p[n] == '/');
 }
 
 static void check_tree(const char *dir, unsigned depth) {
-    DIR d;
-    FILINFO fi;
-    if (depth > 8 || f_opendir(&d, dir) != FR_OK)
+    fs_dir_t d;
+    fs_stat_t fi;
+    if (depth > 8 || fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
         return;
-    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         char p[300];
-        snprintf(p, sizeof(p), "%s/%s", strcmp(dir, "/") ? dir : "", fi.fname);
-        if (fi.fattrib & AM_DIR) {
+        snprintf(p, sizeof(p), "%s/%s", strcmp(dir, "/") ? dir : "", fi.name);
+        entries++;
+        if (fi.kind == FS_KIND_DIR) {
             if (!under(p, MAILDIR) && !under(MAILDIR, p) && !under(p, STATEDIR) &&
                 !under(STATEDIR, p) && !under(p, "/var/tmp"))
                 FAIL("a directory nobody asked for");
@@ -144,7 +163,7 @@ static void check_tree(const char *dir, unsigned depth) {
             FAIL("a file outside the folder, its state, its index and the targets file");
         }
     }
-    f_closedir(&d);
+    fs_closedir(&d);
 }
 
 // --- the wire ------------------------------------------------------------------------------------
@@ -382,7 +401,8 @@ static void local_changes(void) {
         if (debug)
             fprintf(stderr, "  change %u on %u (cut %u): %s\n", what % 3, (unsigned)uid, cut_at,
                     why ? why : "ok");
-        // change.h's expected refusals; anything else is a card error, and a RAM card has none.
+        // change.h's expected refusals; anything else is a card error, and this card has none
+        // (check_room()).
         static const char *const expected[] = {
             "cut", "no such message here", "the folder hasn't been synced",
             "the folder's state isn't valid; sync it again", "not a flag that can be changed",
@@ -405,13 +425,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
     debug = getenv("FMS_DEBUG") != NULL;
-    if (!base && !(base = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0)))
-        FAIL("no card image");
-    fsck_disk_t *disk = fsck_disk_copy(base);
-    if (!disk || !fsck_disk_mount(disk))
-        FAIL("the card copy doesn't mount");
-    fs_init(&fs_fat_backend);           // the sync's calls go through the layer to this card
-    f_mkdir("/var");                    // as sd format makes it: protected, not the sync's to make
+    fs_mem_reset();                     // an empty card, as sd format leaves it
+    fs_mem_set_capacity(CARD_BYTES);
+    fs_init(fs_mem_own_lock(false));    // the sync's calls go through the layer to this card
+    // As sd format makes it: protected, not the sync's to make.
+    if (fs_mkdir(&FS_SYSTEM, "/var") != FS_OK)
+        FAIL("no /var on an empty card");
 
     fake_imap_init(&srv);
     srv.choose = choose;
@@ -529,7 +548,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             fprintf(stderr, "%.*s", (int)srv.log_len, srv.log);
         free(y);
 
+        entries = 0;
         check_tree("/", 0);
+        check_room();
         char expunged[WIRE_MAX][1100];
         unsigned nexp;
         check_wire(folder, expunged, &nexp);
@@ -631,7 +652,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
 
     fake_imap_free(&srv);
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    fs_mem_reset();                     // the card's files back to the heap
     return 0;
 }
