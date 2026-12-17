@@ -1624,6 +1624,35 @@ TEST(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so)
     nothing_left();                                     // wasn't there: the stub counts those
 }
 
+TEST(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again) {
+    fresh();
+    folder(3);
+    server(3);
+    CHECK(fake_imap_add_box(&reader_imap, "Trash", true) != NULL);
+    run_mail("mail");
+    keys("d");                                          // Subject 3: its file goes, the row is dim
+    CHECK(dim(0) && !file_of(3));
+    keys("$");
+    job_ends();
+    CHECK(says("INBOX: 0 new") && strstr(t_line(t_rows - 1), "1 moved to Trash"));
+    CHECK_EQ(reader_imap.nops, 1u);
+    CHECK_EQ(reader_imap.ops[0].uid, 3u);
+    CHECK(!strcmp(reader_imap.ops[0].to, "Trash"));
+    CHECK(row_with("Subject 3") < 0);                   // nothing of it is left to undelete
+    keys("dk");                                         // Subject 2 now: marked, then undeleted
+    CHECK(dim(0) || dim(1));
+    keys("u");
+    CHECK(row_with("not on the card: $ fetches it") >= 0);
+    CHECK_EQ(count_cur(), 1u);
+    keys("$");                                          // the next sync downloads it again
+    job_ends();
+    CHECK(says("INBOX: 1 new"));
+    CHECK_EQ(count_cur(), 2u);
+    CHECK(row_with("not on the card") < 0);
+    keys("q");
+    nothing_left();
+}
+
 TEST_MAIN(
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
@@ -1663,4 +1692,5 @@ TEST_MAIN(
     RUN(the_session_ending_or_q_ends_a_running_sync_and_a_move_and_leaves_the_lock_free);
     RUN(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach);
     RUN(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so);
+    RUN(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again);
 )
