@@ -155,8 +155,11 @@ for i in 1 2 3 4 5 6; do
     # A rename of the file says "in use" while the client's handle is still open and works once
     # it is released (and is undone at once). Not `sd unmount`: for root that would unmount the
     # card, and an ordinary login's only says it needs root.
-    out=$(shell "mv $d/big.bin $d/big.probe")
-    if ! grep -q "in use" <<<"$out"; then
+    # Released needs positive evidence: the new name in a listing (a line with a size before
+    # it, not the typed command), and no "in use". An empty answer (the login failed, ssh
+    # dropped) is not a release.
+    out=$(shell "mv $d/big.bin $d/big.probe" "ls $d")
+    if grep -Eq '[0-9]+ +.*big\.probe$' <<<"$out" && ! grep -q "in use" <<<"$out"; then
         shell "mv $d/big.probe $d/big.bin" >/dev/null
         released=$((i * 5 / 2))
         break
