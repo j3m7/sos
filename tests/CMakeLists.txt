@@ -1818,9 +1818,26 @@ add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_se
 target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+set_target_properties(test_mail_cmd_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
+# The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
+# handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
+    ${FS_MEM_SRC})
+target_include_directories(test_mail_cmd_psram_pico2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_mail_cmd_psram_pico2 PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+target_link_libraries(test_mail_cmd_psram_pico2 PRIVATE wolfcrypt_host)
+add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
 
 # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
@@ -2350,8 +2367,8 @@ sos_fuzz(sftp_fs ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c $
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
-# The shell's paths: path_resolve() and path_is_protected() against how FatFs reads the result
-# on exFAT (tests/fuzz/fat_model.h).
+# The shell's paths: path_resolve() and path_is_protected() against how the card reads the
+# result: ext4 (tests/fuzz/ext4_model.h) and, while FatFs is built, exFAT (tests/fuzz/fat_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(psheap ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})    # the PSRAM pool (TLSF)
 sos_fuzz_use(psheap INCLUDE ${SOS_ROOT}/lib/tlsf)
@@ -2640,6 +2657,12 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
     target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
     add_test(NAME fs_diff COMMAND test_fs_diff)
+    # The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
+    # the ext4 backend itself: the judge of the SFTP and path targets, judged.
+    add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})
+    target_include_directories(test_ext4_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_ext4_model PRIVATE sos_ext4_host)
+    add_test(NAME ext4_model COMMAND test_ext4_model)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
     add_executable(test_ext4_nomem test_ext4_nomem.c)
@@ -2707,6 +2730,7 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)

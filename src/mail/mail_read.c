@@ -157,8 +157,8 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
     // free for SSH logins and TLS (#764).
     size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
-    // DMA target: embeds an fs_file_t, with FatFs's FIL in it (psram.md §3.2)
-    list_job_t *j = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, need);
+    // Embeds a file handle, and the state file is read into it: FS_HEAP_FILES (#1166)
+    list_job_t *j = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, need);
     if (j)
         memset(j, 0, need);
     else {
