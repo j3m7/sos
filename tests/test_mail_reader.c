@@ -2268,6 +2268,40 @@ TEST(a_card_that_comes_back_after_a_job_ended_with_it_out_is_read_again) {
     nothing_left();
 }
 
+// Another shell took message `uid` out of the folder (a sync of a message the server dropped, say).
+static void another_shell_removes(uint32_t uid) {
+    unsigned k = 0;
+    for (unsigned i = 0; i < nrecs; i++)
+        if (recs[i].uid != uid)
+            recs[k++] = recs[i];
+    nrecs = k;
+    write_state();
+}
+
+TEST(a_message_taken_by_another_shell_before_the_move_is_never_said_moved) {
+    for (int when = 0; when < 2; when++) {              // before the answer, after it
+        fresh();
+        folder(3);
+        server(3);
+        run_mail("mail");                               // the cursor is on Subject 3
+        poll("s");
+        if (when == 0)
+            another_shell_removes(3);
+        poll("Archive\r");
+        if (when == 1) {
+            CHECK(lock_held());
+            another_shell_removes(3);                   // the job has not run its first step
+        }
+        job_ends();
+        CHECK(!says("moved to"));
+        CHECK(says(when ? "mail move" : "that message is gone"));
+        CHECK(row_with("Subject 3") < 0 && row_with("Subject 2") >= 0);
+        CHECK(!lock_held());
+        keys("q");
+        nothing_left();
+    }
+}
+
 TEST_MAIN(
     RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
     RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
@@ -2328,4 +2362,5 @@ TEST_MAIN(
     RUN(an_empty_list_is_not_read_again_while_a_job_runs);
     RUN(a_sync_that_the_transport_ends_badly_says_so_and_leaves_the_lock_and_the_list);
     RUN(a_card_that_comes_back_after_a_job_ended_with_it_out_is_read_again);
+    RUN(a_message_taken_by_another_shell_before_the_move_is_never_said_moved);
 )

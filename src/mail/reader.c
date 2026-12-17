@@ -481,6 +481,14 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
     snprintf(r->target, sizeof(r->target), "%.*s", (int)n, typed);
     if (!card_ready(h, r))
         return;
+    // The list is as old as its last read: the message may be gone since `s` (another shell's
+    // sync or delete), or its folder reset. Refused here, nothing has yielded since `s` was seen.
+    size_t row;
+    refresh(r);
+    if (mailbox_uidvalidity(r->mb) != r->ask_uv || !mailbox_find(r->mb, r->ask_uid, &row)) {
+        list_message(l, refusal(mailbox_uidvalidity(r->mb) != r->ask_uv ? WHY_RESET : WHY_GONE));
+        return;
+    }
     const char *refused = shell_capture_call(r->sh, move_job, r, MOVE_CAPTURE);
     if (refused) {
         list_message(l, refused);
@@ -490,23 +498,33 @@ static void start_move(fshost_t *h, reader_t *r, const char *typed) {
     show_status(r, l);
 }
 
-// A move's end: the row goes (the record is MOVE-marked and the list is read again), and the
-// command's own line says why not if it didn't. What the capture said can be later news than
-// the move: Ctrl-C, or a failed logout, after the local change was made. The row being gone
-// from the same folder, with the card the same, is the truth then.
-static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed) {
+// A move's end. The command prints "moved here" when, and only when, it changed the record, so that
+// line is what says it was done, even if a failed logout came after it. A row that is gone proves
+// nothing: another shell may have taken the message. Except after Ctrl-C, which throws the text
+// away: the row was there when the job took the lock (start_move read the list), and nothing
+// else changes the folder under the lock, so a row gone since is the move.
+static bool says_moved(const char *text, size_t len) {
+    static const char done[] = "moved here";
+    for (size_t i = 0; i + sizeof(done) - 1 <= len; i++)
+        if (!memcmp(text + i, done, sizeof(done) - 1))
+            return true;
+    return false;
+}
+
+static void move_done(fshost_t *h, reader_t *r, const char *text, size_t len, bool failed,
+                      bool stopped) {
     char said[PROMPT_MSG_MAX], msg[PROMPT_MSG_MAX];
     size_t row;
-    bool had = mailbox_find(r->mb, r->ask_uid, &row) && card_of(r) == CARD_SAME;
-    uint32_t uv = mailbox_uidvalidity(r->mb);
+    bool had = mailbox_find(r->mb, r->ask_uid, &row), moved = says_moved(text, len);
     last_line(text, len, said, sizeof(said));
     reload_after(h, r, false);
-    bool moved = had && uv == mailbox_uidvalidity(r->mb) && !mailbox_find(r->mb, r->ask_uid, &row);
-    if (moved || (!failed && said[0]))
+    if (stopped && had && mailbox_uidvalidity(r->mb) == r->ask_uv)
+        moved = !mailbox_find(r->mb, r->ask_uid, &row);
+    if (moved)
         snprintf(msg, sizeof(msg), "moved to %.60s; the server follows at the next sync",
                  r->target);
     else
-        snprintf(msg, sizeof(msg), "%s", said[0] ? said : "the move failed");
+        snprintf(msg, sizeof(msg), "%s", said[0] ? said : failed ? "the move failed" : "moved");
     list_message(fslist_list(r->view), msg);
 }
 
@@ -523,7 +541,7 @@ static void stop_job(fshost_t *h, reader_t *r) {
     if (was == JOB_SYNC)
         sync_done(h, r, "", 0, false, true);
     else
-        move_done(h, r, "stopped", 7, true);
+        move_done(h, r, "stopped", 7, true, true);
 }
 
 // --- reading: Enter, Right and J K ---------------------------------------------------------------
@@ -623,7 +641,7 @@ static void pump(fshost_t *h, reader_t *r) {
         if (was == JOB_SYNC)
             sync_done(h, r, text ? text : "", text ? len : 0, failed, false);
         else
-            move_done(h, r, text ? text : "", text ? len : 0, failed);
+            move_done(h, r, text ? text : "", text ? len : 0, failed, false);
     } else if (r->render == MIME_VIEW_DONE)
         open_pager(h, r);
     else if (r->render == MIME_VIEW_STOPPED)
