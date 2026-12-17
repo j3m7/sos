@@ -12,8 +12,8 @@
 // how a character is laid out, and a frame driver that sends only the rows that changed, in
 // pieces when the channel has less room than a row. Pure C, host tested.
 
-// Screen size: a bigger terminal uses only this much of itself. The cost of the maximum is the
-// row scratch below (about 4.8 KB) and a hash per row.
+// Screen size: a bigger terminal uses only this much of itself. A row costs a hash, and a column
+// 16 bytes of the row scratch below (about 1.3 KB at 80 columns, 6.4 KB at the maximum).
 #define SCREEN_ROWS_MIN  4
 #define SCREEN_ROWS_MAX  200
 #define SCREEN_COLS_MIN  20
@@ -25,9 +25,14 @@
 // A switch of the attributes a unit is drawn with (the pager's reverse-video matches: on is
 // ESC [ 7 m, off ESC [ m), at most one before each unit, and one off at the row's end.
 #define SCREEN_ATTR_MAX  4
-// Most output one screen row can take: positioning, then one unit per column, each perhaps with
-// an attribute switch. A row goes out in pieces if the channel has less room than this.
-#define SCREEN_ROW_BYTES (16 + SCREEN_COLS_MAX * (SCREEN_UNIT_MAX + SCREEN_ATTR_MAX) + SCREEN_ATTR_MAX)
+// Most output one row of a screen `cols` wide can take: positioning, then one unit per column,
+// each perhaps with an attribute switch. A row goes out in pieces if the channel has less room
+// than this. Every renderer keeps to it at every width from SCREEN_COLS_MIN up: the row scratch
+// is sized with it for the width in use (screen_set_row()), not for the widest screen.
+#define SCREEN_ROW_BYTES_FOR(cols) \
+    (16 + (size_t)(cols) * (SCREEN_UNIT_MAX + SCREEN_ATTR_MAX) + SCREEN_ATTR_MAX)
+// ... and of the widest screen.
+#define SCREEN_ROW_BYTES SCREEN_ROW_BYTES_FOR(SCREEN_COLS_MAX)
 
 // --- layout --------------------------------------------------------------------------------------
 
@@ -72,7 +77,8 @@ typedef struct screen screen_t;
 
 // Called when a frame starts, before any row: put the view right (scroll to the cursor, ...).
 typedef void (*screen_begin_fn)(void *ctx);
-// Render row r (0-based) into out (SCREEN_ROW_BYTES): screen_row_start(), then the contents.
+// Render row r (0-based) into out (SCREEN_ROW_BYTES_FOR() the screen's columns, no more):
+// screen_row_start(), then the contents.
 // Rows are asked for in order, 0 to rows - 1, once each per frame. Returns the length.
 typedef size_t (*screen_row_fn)(void *ctx, int r, char *out);
 // Where the cursor goes once the frame is complete (1-based), and whether it is shown.
@@ -91,9 +97,11 @@ struct screen {
     bool drawing;               // a frame is under way
     bool dirty;                 // the screen needs a frame
     bool clear;                 // the next frame starts by clearing the whole screen
-    // Scratch for one row (SCREEN_ROW_BYTES), the caller's: screen_set_row(). The full-screen
-    // host (fshost.c) gives every view's screen its one buffer, as only the top view draws.
+    // Scratch for one row, the caller's, with room for row_cols columns: screen_set_row(). The
+    // full-screen host (fshost.c) gives every view's screen its one buffer, as only the top view
+    // draws, and sizes it to the terminal's width.
     char *row;
+    int row_cols;
     size_t row_len, row_sent;   // the rendered row being sent, and how much of it has gone
 };
 
@@ -101,14 +109,19 @@ struct screen {
 // screen_set_row(), which must come before the first screen_draw().
 void screen_init(screen_t *s, screen_begin_fn begin, screen_row_fn render, screen_cursor_fn cursor,
                  void *ctx);
-// The row scratch to draw with: SCREEN_ROW_BYTES, kept by the caller for as long as the screen
-// draws. Several screens may share one if only one draws at a time and a row cut short is sent
-// to its end (screen_finish_row()) before another screen draws.
-void screen_set_row(screen_t *s, char *row);
+// The row scratch to draw with: SCREEN_ROW_BYTES_FOR(cols) bytes, cols at least SCREEN_COLS_MIN,
+// kept by the caller for as long as the screen draws. The screen is never wider than `cols`
+// from then on: screen_resize() cuts a wider terminal to it, and a screen already wider is cut
+// here (a caller whose view keeps something per width gives it the new width itself). Several
+// screens may share one scratch if only one draws at a time and a row cut short is sent to its
+// end (screen_finish_row()) before another screen draws. The same goes for replacing a screen's
+// scratch by another: the rest of a row cut short is in the old one, and is forgotten here.
+void screen_set_row(screen_t *s, char *row, int cols);
 // The rest of a row cut short (the channel had less room than the row), to send before anything
 // else reaches the terminal; NULL if none. The screen counts it as sent.
 const char *screen_finish_row(screen_t *s, size_t *len);
-// The terminal's size, clamped to the limits above; redraws everything.
+// The terminal's size, clamped to the limits above and to the row scratch's columns; redraws
+// everything.
 void screen_resize(screen_t *s, int rows, int cols);
 // Something shown may have changed: the next screen_draw() starts a frame (a frame under way
 // restarts).

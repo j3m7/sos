@@ -14,8 +14,9 @@ text in RAM (`edit_view()`).
   shows as `?`. A wide character cut by either edge of the screen shows as spaces. All of this is
   one function, `screen_unit()`, so layout, cursor and drawing agree; and since each column holds
   one unit of at most 12 bytes, with at most one attribute switch (4 bytes: the pager's
-  reverse-video search matches) before it, a row's output is bounded (`SCREEN_ROW_BYTES`, 6420
-  bytes at the 400-column limit) whatever the text holds. Controls, invalid UTF-8 and the code points
+  reverse-video search matches) before it, a row's output is bounded by its width
+  (`SCREEN_ROW_BYTES_FOR(cols)`: 16 bytes a column and 20 for the row, 1300 bytes at 80 columns,
+  6420 at the 400-column limit) whatever the text holds. Controls, invalid UTF-8 and the code points
   `termtext_hidden()` names show as `?`, so nothing in a file can send the terminal a sequence or
   hide what its bytes are. Lines don't wrap; the view scrolls sideways.
 - **Frames** (`screen_draw()`): the program gives three callbacks (start of a frame, render row
@@ -25,10 +26,15 @@ text in RAM (`edit_view()`).
   restarts the frame if something changes in between (a row cut short goes out to its end first,
   so the terminal never sees a cut sequence). Typing a character in the editor sends one text
   row, the status bar and the cursor.
-- **The row scratch** a row is rendered into and sent from (`SCREEN_ROW_BYTES`) is the caller's
-  (`screen_set_row()`): the full-screen host gives every view's screen its one buffer, as only
-  the top view draws. `screen_finish_row()` hands over the rest of a row cut short, to send before
-  another screen draws with the same buffer.
+- **The row scratch** a row is rendered into and sent from is the caller's, with room for a
+  number of columns (`screen_set_row()`, `SCREEN_ROW_BYTES_FOR(cols)` bytes), and the screen is
+  never wider than that: `screen_resize()` cuts a wider terminal to it. The full-screen host
+  gives every view's screen its one buffer, as only the top view draws, sized to the terminal's
+  width. `screen_finish_row()` hands over the rest of a row cut short, to send before another
+  screen draws with the same buffer, or before the buffer is replaced. Every renderer has a host
+  test that draws its worst rows (12-byte characters, every attribute switch it makes) into a
+  buffer of exactly the bytes of each of several widths (`tests/rowscratch.h`), under the
+  sanitizer: a renderer that needs more than its width's bound fails there.
 
 ## `prompt.c`: a view's bottom line (pure C, host tested, #964)
 
@@ -170,10 +176,20 @@ the mail reader (#967) will be the first command to stack them.
 - **Opening** a view on top (`fshost_open()`) first sends a row the current view has cut short
   to its end. A full stack refuses with a message on the current view. A view that can't get
   its own memory is the opener's to refuse; the view under it stays.
-- **Memory:** about 9 KB while it runs: the row scratch (6.4 KB), the terminal buffer (2 KB),
-  and a closing view's message; zeroed when it is given back (it held what the views showed,
-  and the editor's saves go through the terminal buffer). A view's own screen keeps only its row
-  hashes and frame state (about 1 KB).
+- **Memory:** about 4 KB while it runs on an 80-column terminal, in two blocks: the host (the
+  terminal buffer, 2 KB, and a closing view's message) and the row scratch (1.3 KB at 80
+  columns, 16 bytes a column: 6.4 KB on the widest screen, 400 columns). Both are zeroed when
+  they are given back (they held what the views showed, and the editor's saves go through the
+  terminal buffer). A view's own screen keeps only its row hashes and frame state (about 1 KB).
+- **The row scratch follows the terminal's width** (#1332). The host starts with one for 80
+  columns, the width of a screen before the terminal has said its own. When a size answer is
+  wider than the scratch, the host takes a bigger block, sends a row cut short to its end from
+  the old one, gives the old one back and hands the new one to every view on the stack. If the
+  heap has no bigger block, the old one stays: the views get the new height at the width the
+  scratch has room for, the top view says "not enough free memory to draw N columns: using M",
+  and the next size answer (a resize, Ctrl-L) asks again. A narrower terminal keeps the block
+  it has (a window made narrower is often made wider again), so the scratch only grows while
+  the job runs.
 
 ## `fsterm.c`: the terminal side of a full-screen job
 
@@ -275,8 +291,9 @@ save.
   as the shell that asked (`files_cred(sh)`; `man` and `mail read` pass their shell too).
   Reads happen inside the job's step, so a search through a large file holds the main loop for
   as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
-- **Memory:** about 25 KB while it runs, whatever the file's size (the 16 KB window, the
-  host's row scratch and terminal buffer, the file handle); small enough that it doesn't apply
+- **Memory:** about 20 KB while it runs on an 80-column terminal (5 KB more on the widest),
+  whatever the file's size (the 16 KB window, the host's row scratch and terminal buffer, the
+  file handle); small enough that it doesn't apply
   the editor's heap reserve check. `edit_view()` holds the copy of the text besides.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
@@ -308,6 +325,7 @@ starts a full-screen program or asks a question is ended at once and watch leave
 `| more` and stages that don't parse are refused by the command before the screen is taken (a
 throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
 header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
-lines, cut at the edge, laid out by screen.c. Memory: the host (about 9 KB: the row scratch and
-the terminal buffer) plus the frame shown and the run under way: two captures,
+lines, cut at the edge, laid out by screen.c. Memory: the host (about 4 KB at 80 columns, 9 KB
+at the widest: the row scratch and the terminal buffer) plus the frame shown and the run under
+way: two captures,
 so up to 2 × rows × (cols + 1), 32 KB at most.

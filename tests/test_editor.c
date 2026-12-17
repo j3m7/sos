@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "edit/editor.h"
+#include "rowscratch.h"
 #include "shell/keys.h"
 #include "termemu.h"
 #include "test.h"
@@ -14,14 +15,18 @@
 // --- helpers -------------------------------------------------------------------------------------
 
 static editor_t ed;
-// The row scratch the screen draws with (the full-screen host's, on the board).
-static char row_scratch[SCREEN_ROW_BYTES];
+
+// A size, with a row scratch of exactly that width (rowscratch.h).
+static void resize(int rows, int cols) {
+    scratch_for(&ed.scr, cols);
+    editor_resize(&ed, rows, cols);
+}
 
 static void open_text(const char *text, int rows, int cols) {
     CHECK(editor_init(&ed, "test.txt", text, strlen(text)));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     t_reset(rows, cols);
-    editor_resize(&ed, rows, cols);
+    resize(rows, cols);
 }
 
 static void draw(void) {
@@ -212,7 +217,7 @@ TEST(long_file_name_shows_its_end) {
     memset(name, 'd', sizeof(name));
     strcpy(name + 150, "/the-file.txt");
     CHECK(editor_init(&ed, name, "", 0));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     CHECK(strlen(ed.name) == sizeof(ed.name) - 1);
     CHECK(!strncmp(ed.name, "...", 3));
     CHECK(strstr(ed.name, "/the-file.txt") != NULL);
@@ -242,7 +247,7 @@ TEST(long_file_name_end_starts_on_a_character) {
         strcat(name, "\xe4\xb8\xad");
     strcat(name, "x");
     CHECK(editor_init(&ed, name, "", 0));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     CHECK(!strncmp(ed.name, "...", 3) && whole_utf8(ed.name));
     CHECK_EQ(strlen(ed.name), 3 + 19 * 3 + 1);      // 19 whole characters and "x"
     editor_message(&ed, name);                      // a message too long for its line
@@ -349,12 +354,12 @@ TEST(ctrl_l_redraws_and_asks_for_size) {
     draw();
     CHECK_EQ(keys("\x0c"), EDITOR_RESIZE);
     CHECK(!editor_drawn(&ed));
-    editor_resize(&ed, 8, 50);
+    resize(8, 50);
     t_reset(8, 50);
     draw();
     CHECK_LINE(0, "abc");
     CHECK(strstr(t_line(6), "test.txt") != NULL);
-    editor_resize(&ed, 1, 1000);            // clamped
+    resize(1, 1000);            // clamped
     CHECK_EQ(ed.scr.rows, EDITOR_ROWS_MIN);
     CHECK_EQ(ed.scr.cols, EDITOR_COLS_MAX);
     editor_free(&ed);
@@ -451,10 +456,10 @@ TEST(size_limit) {
     char *big = malloc(EDITOR_MAX_TEXT + 1);
     memset(big, 'a', EDITOR_MAX_TEXT + 1);
     CHECK(!editor_init(&ed, "big", big, EDITOR_MAX_TEXT + 1));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     editor_free(&ed);
     CHECK(editor_init(&ed, "full", big, EDITOR_MAX_TEXT));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     keys("b");                              // can't grow
     CHECK_EQ(editor_len(&ed), EDITOR_MAX_TEXT);
     CHECK(!ed.modified);
@@ -465,7 +470,7 @@ TEST(size_limit) {
 
 TEST(open_in_two_steps_with_a_lower_limit) {
     char *fill = editor_open(&ed, "two.txt", 6, 2000);
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     CHECK(fill != NULL);
     memcpy(fill, "ab\r\ncd", 6);
     editor_opened(&ed);
@@ -481,10 +486,10 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     editor_free(&ed);
 
     CHECK(editor_open(&ed, "big.txt", 2001, 2000) == NULL);    // over the limit
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     editor_free(&ed);                       // safe after a refusal
     CHECK(editor_open(&ed, "max.txt", 10, EDITOR_MAX_TEXT * 2) != NULL);
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     CHECK_EQ(ed.limit, EDITOR_MAX_TEXT);    // never more than the compile-time most
     editor_free(&ed);
 }
@@ -657,6 +662,50 @@ TEST(a_long_run_of_marks_stays_in_bounds) {
     editor_free(&ed);
 }
 
+// The row scratch is as big as the width in use needs, no more (#1332; rowscratch.h gives the
+// tests one of exactly that size): rows of the text that takes the most bytes a column
+// (four-byte characters with two four-byte marks each), all of it selected, under a message and a
+// name of the same, fit at every width, on rows whose number takes three digits too.
+TEST(worst_case_rows_fit_the_scratch_of_their_width) {
+    static const int widths[] = {20, 21, 33, 80, 132, 399, 400};
+    static char text[110 * (402 * 12 + 1) + 1];
+    static char out[65536];
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++) {
+        int cols = widths[w], rows = cols > 80 ? 24 : 110;
+        size_t n = 0;
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols + 2; c++) {
+                memcpy(text + n, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+                n += 12;
+            }
+            text[n++] = '\n';
+        }
+        CHECK(n <= EDITOR_MAX_TEXT);
+        char name[61];
+        for (int i = 0; i < 5; i++)
+            memcpy(name + 12 * i, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+        name[60] = '\0';
+        CHECK(editor_init(&ed, name, text, n));
+        scratch_for(&ed.scr, 80);
+        t_reset(rows + 2, cols);
+        resize(rows + 2, cols);
+        for (int pass = 0; pass < 3; pass++) {
+            if (pass == 1)
+                for (int r = 0; r < rows; r++)
+                    key(KEY_SHIFT_DOWN);            // every line selected, its newline too
+            if (pass == 2) {
+                key(KEY_END);                       // scrolled sideways: units cut by the edges
+                editor_message(&ed, name);
+            }
+            int calls = 0;
+            while (!editor_drawn(&ed) && calls++ < 100000)
+                t_feed(out, editor_draw(&ed, out, sizeof(out)));
+            CHECK(editor_drawn(&ed));
+        }
+        editor_free(&ed);
+    }
+}
+
 TEST(worst_case_rows_go_out_in_pieces) {
     // Four-byte characters with two four-byte marks each (U+1D400 MATHEMATICAL BOLD CAPITAL A,
     // U+1D167 combining tremolo), a full screen of them at the widest size: a row is far more
@@ -674,9 +723,9 @@ TEST(worst_case_rows_go_out_in_pieces) {
     if (n > EDITOR_MAX_TEXT)
         n = EDITOR_MAX_TEXT;                // the editor's limit: as much as it takes
     CHECK(editor_init(&ed, "worst", text, n));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     t_reset(EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
-    editor_resize(&ed, EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
+    resize(EDITOR_ROWS_MAX, EDITOR_COLS_MAX);
     static char out[2048];                  // what edit.c sends at most
     int calls = 0;
     while (!editor_drawn(&ed) && calls < 100000) {
@@ -733,7 +782,7 @@ TEST(a_big_terminal_is_used_whole) {
     draw();
     CHECK_LINE(117, "");                    // the line after the last newline
     CHECK_EQ(t_row, 117);
-    editor_resize(&ed, 1000, 1000);         // a terminal beyond the limits: clamped
+    resize(1000, 1000);         // a terminal beyond the limits: clamped
     CHECK_EQ(ed.scr.rows, EDITOR_ROWS_MAX);
     CHECK_EQ(ed.scr.cols, EDITOR_COLS_MAX);
     editor_free(&ed);
@@ -741,9 +790,9 @@ TEST(a_big_terminal_is_used_whole) {
 
 TEST(wide_characters_in_the_status_and_search) {
     CHECK(editor_init(&ed, HAN JI ".txt", "", 0));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     t_reset(5, 40);
-    editor_resize(&ed, 5, 40);
+    resize(5, 40);
     draw();
     CHECK(strstr(t_line(3), HAN JI ".txt") != NULL);
     keys("\x06" HAN);
@@ -756,9 +805,9 @@ TEST(wide_characters_in_the_status_and_search) {
     for (int i = 0; i < 12; i++)
         strcat(name, HAN);                  // 24 columns: cut to fit, never half a character
     CHECK(editor_init(&ed, name, "", 0));
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     t_reset(5, 20);
-    editor_resize(&ed, 5, 20);
+    resize(5, 20);
     draw();
     editor_free(&ed);
 }
@@ -896,11 +945,11 @@ TEST(typing_ends_the_selection_and_edits_as_usual) {
 
 TEST(paste_over_the_limit_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 10);
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
-    editor_resize(&ed, 6, 40);
+    resize(6, 40);
     for (int i = 0; i < 4; i++)
         key(KEY_SHIFT_RIGHT);
     key(CTRL_KEY('C'));                     // 4 bytes copied, 4 bytes of room: fits
@@ -1033,11 +1082,11 @@ TEST(undo_is_lost_by_an_edit_or_a_copy) {
 // whose text no longer fits is refused whole, the text and the record left as they were.
 TEST(undo_that_no_longer_fits_is_refused_whole) {
     char *fill = editor_open(&ed, "t", 6, 8);
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
     t_reset(6, 40);
-    editor_resize(&ed, 6, 40);
+    resize(6, 40);
     for (int i = 0; i < 3; i++)
         key(KEY_SHIFT_RIGHT);
     key(CTRL_KEY('K'));                     // "abc" cut: "def", room for 5
@@ -1308,11 +1357,11 @@ TEST(replace_utf8_and_crlf) {
 
 static void open_limited(const char *text, size_t limit) {
     char *fill = editor_open(&ed, "t", strlen(text), limit);
-    screen_set_row(&ed.scr, row_scratch);
+    scratch_for(&ed.scr, 80);
     memcpy(fill, text, strlen(text));
     editor_opened(&ed);
     t_reset(6, 60);
-    editor_resize(&ed, 6, 60);
+    resize(6, 60);
 }
 
 TEST(replace_all_asks_once_more_and_counts_whats_left) {
@@ -1558,6 +1607,7 @@ TEST_MAIN(
     RUN(combining_mark_with_nothing_to_join_shows_as_question_mark);
     RUN(marks_beyond_the_limit_show_as_question_marks);
     RUN(a_long_run_of_marks_stays_in_bounds);
+    RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(worst_case_rows_go_out_in_pieces);
     RUN(a_row_cut_short_by_a_restart_is_sent_again);
     RUN(a_big_terminal_is_used_whole);

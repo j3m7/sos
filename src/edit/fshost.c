@@ -13,13 +13,20 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 
-// The host's block back to the heap, zeroed first: its terminal buffer and row scratch held what
-// the views showed (the editor's text, a mail), and the editor's saves went through the buffer.
-static void host_release(fshost_t *h) {
-    volatile unsigned char *p = (volatile unsigned char *)h;
-    for (size_t n = sizeof(*h); n--;)
+// A block of the host's back to the heap, zeroed first: its terminal buffer and row scratch held
+// what the views showed (the editor's text, a mail), and the editor's saves went through the
+// buffer.
+static void zero_release(void *block, size_t n) {
+    volatile unsigned char *p = block;
+    while (n--)
         *p++ = 0;
-    heap_release(HEAP_EDIT, h);
+    heap_release(HEAP_EDIT, block);
+}
+
+static void host_release(fshost_t *h) {
+    if (h->row)
+        zero_release(h->row, SCREEN_ROW_BYTES_FOR(h->row_cols));
+    zero_release(h, sizeof(*h));
 }
 
 // The top view's place. There is always one while the job runs (it ends with the last), and
@@ -35,14 +42,26 @@ static fsview_t *top(fshost_t *h) {
 
 static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr,
                  prompt_t *prompt) {
-    screen_set_row(scr, h->row);
+    screen_set_row(scr, h->row, h->row_cols);
     if (h->rows)
         ops->resize(self, h->rows, h->cols);    // the size known so far; a new view draws whole
-    h->stack[h->depth++] = (fsview_t){ .ops = ops, .self = self, .scr = scr, .prompt = prompt };
+    // h->depth: there is room (fshost_open()); kept in range for the analyzer all the same.
+    int at = h->depth < 0 ? 0 : h->depth >= FSHOST_DEPTH ? FSHOST_DEPTH - 1 : h->depth;
+    h->stack[at] = (fsview_t){ .ops = ops, .self = self, .scr = scr, .prompt = prompt };
+    h->depth = at + 1;
 }
 
 fshost_t *fshost_new(void) {
-    return heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(fshost_t));
+    fshost_t *h = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(fshost_t));
+    if (!h)
+        return NULL;
+    h->row = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, SCREEN_ROW_BYTES_FOR(FSHOST_COLS));
+    if (!h->row) {
+        host_release(h);
+        return NULL;
+    }
+    h->row_cols = FSHOST_COLS;
+    return h;
 }
 
 void fshost_discard(fshost_t *h) {
@@ -187,6 +206,29 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// The row scratch for a terminal `cols` wide, and the width the views draw at: `cols` (the
+// screen's limit at most) when the scratch has room for it or a bigger one can be had, else the
+// width it has room for. The bigger block is taken before the old one is given back, so a
+// refusal leaves a screen that works. The rest of a row cut short is in the old block (the top
+// view's: one under it was sent whole when it was covered, fshost_open()), so it goes out
+// first. Never smaller: a terminal made narrower is often made wider again.
+static int fit_cols(fshost_t *h, int cols) {
+    if (cols > SCREEN_COLS_MAX)
+        cols = SCREEN_COLS_MAX;
+    if (cols <= h->row_cols)
+        return cols;
+    char *row = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, SCREEN_ROW_BYTES_FOR(cols));
+    if (!row)
+        return h->row_cols;
+    fsterm_finish_row(h->sh, top(h)->scr);
+    zero_release(h->row, SCREEN_ROW_BYTES_FOR(h->row_cols));
+    h->row = row;
+    h->row_cols = cols;
+    for (int i = 0; i <= top_index(h); i++)
+        screen_set_row(h->stack[i].scr, h->row, h->row_cols);
+    return cols;
+}
+
 void fshost_key(shell_t *sh, int key, void *arg) {
     fshost_t *h = arg;
     int rows, cols;
@@ -197,10 +239,17 @@ void fshost_key(shell_t *sh, int key, void *arg) {
         return;
     if (fsterm_size_key(sh, &h->term, key, &rows, &cols)) {
         if (rows) {
+            int wanted = cols > SCREEN_COLS_MAX ? SCREEN_COLS_MAX : cols;
             h->rows = rows;
-            h->cols = cols;
+            h->cols = fit_cols(h, cols);
             for (int i = 0; i <= top_index(h); i++)
-                h->stack[i].ops->resize(h->stack[i].self, rows, cols);
+                h->stack[i].ops->resize(h->stack[i].self, rows, h->cols);
+            if (h->cols < wanted) {         // the heap had no bigger row scratch
+                char msg[PROMPT_MSG_MAX];
+                snprintf(msg, sizeof(msg), "not enough free memory to draw %d columns: using %d",
+                         wanted, h->cols);
+                say(v, msg);
+            }
         }
         return;
     }

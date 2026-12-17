@@ -16,8 +16,8 @@
 // views, so one full-screen program can open another (the pager on a message, the editor on a
 // draft) and get back to where it was. Keys go to the top view; when it closes, the view under
 // it gets its result and is redrawn whole. The host owns the terminal side (fsterm.c) and the one
-// row scratch every view's screen draws with (only the top view draws). `edit`, `more`, `man`,
-// the pipe pager and `watch` are one-view users of it.
+// row scratch every view's screen draws with (only the top view draws), sized to the terminal's
+// width (#1332). `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it.
 //
 // A view is the program's own state (`self`, its own memory), its screen, its bottom line
 // (prompt.h, where the host puts what it has to say), and these callbacks.
@@ -25,6 +25,7 @@
 #define FSHOST_DEPTH   4                // views on the stack at most
 #define FSHOST_IDLE_US 1000000u         // the longest wait between steps (wake-on-event.md §3.4)
 #define FSHOST_MSG_MAX (SHELL_LINE_MAX + 128)   // a closing view's message: watch's holds its line
+#define FSHOST_COLS    80               // the columns the row scratch starts with room for
 
 // What a view's step says about its next work without a key: now, or no time of its own.
 #define FSHOST_NOW  0
@@ -68,16 +69,24 @@ struct fshost {
     int depth;
     bool closing;                       // the top view asked to close (fshost_close)
     int result;                         // ... with this, for the view under it
-    int rows, cols;                     // the terminal's size, once it has answered (else 0)
+    // The views' size, once the terminal has answered (else 0): the terminal's, its width cut
+    // to row_cols.
+    int rows, cols;
     int log_waiting;
     char msg[FSHOST_MSG_MAX];           // what the last closing view said (fshost_say)
     bool msg_failed;                    // ... and that the command failed with it
-    char row[SCREEN_ROW_BYTES];         // the one row scratch every view's screen draws with
+    // The one row scratch every view's screen draws with: a block of its own with room for
+    // row_cols columns (SCREEN_ROW_BYTES_FOR()), FSHOST_COLS at first. A wider terminal gets a
+    // bigger one when its size arrives; if the heap has none, the views stay row_cols wide, with
+    // a message, and the next size answer asks again. It never shrinks.
+    char *row;
+    int row_cols;
 };
 
-// The host's memory (about 9 KB, internal RAM: the editor's saves go through its terminal
-// buffer to the card), taken before the first view's own, so what a view sizes from the heap's
-// free space (the editor's text, the pager's window) is counted without it. NULL if short.
+// The host's memory (two blocks, about 4 KB with the row scratch of an 80-column terminal, about
+// 9 KB at the widest; internal RAM: the editor's saves go through its terminal buffer to the
+// card), taken before the first view's own, so what a view sizes from the heap's free space (the
+// editor's text, the pager's window) is counted without it. NULL if short.
 fshost_t *fshost_new(void);
 // Start the job with `self` as its first view, on the shell's terminal.
 // `prompt`: the view's bottom line, where the host's messages go (an open refused, what a view
