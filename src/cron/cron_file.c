@@ -11,10 +11,11 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
-// The table's files are the console's: /var/conf is protected, and only the console changes the
-// table (`cron add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is
-// FS_ROOT), or cron itself on the console's behalf when no shell is in reach (a load, an
-// entry disabled after a crash). So every call below asks as FS_ROOT.
+// The table's files are root's: /var/conf is protected, and only root changes the table (`cron
+// add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is FS_ROOT), or cron
+// itself on root's behalf when no shell is in reach (a load, an entry disabled after a crash). So
+// every call below asks as FS_ROOT. The scripts cron runs are another matter: its runner is an
+// unprivileged shell (nobody's credential, FS_USER), whoever added the entry (users.md §7).
 #define CRON_CRED (&FS_ROOT)
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {

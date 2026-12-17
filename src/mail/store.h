@@ -31,7 +31,7 @@ extern const char mail_store_oom[];
 bool mail_store_exists(const char *name);
 
 // The calls that change the accounts directory (add, set_sent, remove) do it as `who`, the shell
-// that asked (files_cred(): FS_ROOT, as only the console's commands call them); the reads
+// that asked (files_cred(): FS_ROOT, as only root's commands call them); the reads
 // (load, exists, each) go as FS_SYSTEM, SOS reading its own settings for any shell's mail.
 
 // Write a new account (with its sealed password) as `who`: the accounts directory is made if

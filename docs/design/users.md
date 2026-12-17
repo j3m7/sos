@@ -1,10 +1,10 @@
 # Users and root: design note
 
-Status (2026-12-16): **steps 1 and 2 of §13 are built** (the record and the commands, §4 and §9;
-login by user, the shell's identity, and the names shown, §5, §6 and part of §9); everyone's rights
-are as they were, and steps 3 to 5 are not built. The user decided every
-question of §2 on 2026-12-16, the last after a review of the note against the code (§3).
-Nothing is open.
+Status (2026-12-16): **steps 1 to 3 of §13 are built** (the record and the commands, §4 and §9;
+login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
+credential, §7); everyone's rights are as they were, and steps 4 and 5 are not built. The user
+decided every question of §2 on 2026-12-16, the last after a review of the note against the code
+(§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
 ordinary users apart from each other (file owners and modes, mail, reading) is a later note,
 after ext4 is the only file system ([ext4.md](ext4.md) §8, step 5).
