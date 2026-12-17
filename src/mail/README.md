@@ -132,11 +132,89 @@ sequential reads) and, for rows it has no record for, the `.idx.new` a stopped s
 the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
 reads is checked (header and its count, UIDVALIDITY, size, record parse and UID, UID order) and one that fails gives
 rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags
-`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`.
+`NFAD`, date from 64 columns, sender, subject) and `mailbox_row_text()` draws it by `list_cell()`; `mailbox_row_cached()` says whether
+a row's summary is in the cache, for a reader whose card is out.
 The heap blocks are `HEAP_MAIL`: the one with a file handle and the read piece `FS_HEAP_FILES`,
 the records, rows, cache and `.idx.new` map `HEAP_BULK`; `mailbox_open_need()` says what an open
 takes, for a refusal in words. `mail_folder_resolve()` and `mail_folder_maildir()`
 (`mail_read.c`) find a folder from what the user typed, as `mail list` does.
+
+## Entries for the mail reader (#967)
+
+The reader (docs/design/mail-reader.md §4) runs the commands' own code, so each job has one
+implementation. The jobs run under `shell_capture_call()` (`shell.h`): their output goes to the
+capture and a failure is the capture's. `mail_sync_run()` and `mail_move_run()` (`mail_cmd.c`)
+are the bodies of `mail sync <account> <folder>` and `mail move`, the latter by UID and the
+folder's UIDVALIDITY (the command resolves its number to those at its start, before the login);
+`mail_sync_progress()` reads the running sync's counts. `mail_reply_make()` and `mail_send_make()`
+(`mail_send.c`) are `mail reply` and `mail send` with a callback where the command opens the
+editor or asks its question; `mail_send_answer()` and `mail_send_drop()` take the answer. In a
+captured run `mime_view.c` and `mail_reply_make()` treat the output as no line with stages
+(`shell_captured_for_view()`), so the render's `done` may start the quote step. `mail_compose_make()`
+is direct: a reason string, no words, no lock, no editor. `mail_msg_path_uid()` and
+`mail_msg_uid()` (`mail_read.c`) name a message by UID. `mail_admission()` says a refusal for
+memory in words, before the lock is taken.
+
+## `reader.c`: `mail` and `mail open` (#967)
+
+The reader (docs/design/mail-reader.md §3 to §7) is a client of the full-screen list
+(`fslist_client_t`, src/edit) over a `mailbox_t`: rows newest first, the cursor kept by UID across
+a reload, nothing held between keys (the mail lock is taken for a change or a render and given
+back). Enter and Right read: the seen mark first (`mail_change_flag()`; the file is renamed, so the
+reader reloads and asks `mailbox_msg_path()` again), then `mime_view_render()` under
+`shell_capture_call()`, which takes over the lock and releases it before it is done; the list
+follows the capture a pass at a time (`shell_capture_feed()`) and shows the pager on top
+(`edit_view_file_show()`). The pager's client closes the view with the key as the result and takes
+nothing else, so `d`, `N`, `F`, `J` and `K` run the list's own code. `u` stays the pager's. The
+card is told apart three ways before any read or change: the same one, none (`sdcard_mounted()`;
+the rows shown stay, changes are refused) or another (`files_card_last()`; the reader closes with
+`FILES_CARD_CHANGED`). The words for a marked or not-fetched row are the design's. `mail` alone
+opens the only account's INBOX or, with several, a list of accounts.
+
+`$` and `s` run the commands' own code under the same capture. `$` is `mail_sync_run()` on the
+folder shown (the whole name the user typed, `INBOX` for none); the list steps it a pass at a
+time, shows `mail_sync_progress()` in the status row, and says every key but Ctrl-C waits (it
+moves about, it opens nothing). Ctrl-C ends it through its own cancel path (the state saved, the
+lock released). Whatever ends it, the state is read again: new mail above with the cursor on its
+message by UID, the summaries dropped (the sync made records for messages that had none), and the
+job's last line (the report, or why not: the sync's own "busy", no network, "not enough free
+memory for a sync") on the message line. A folder that was never synced is opened at the path its
+own name maps to; the first sync decides the real one (the server's delimiter), and the mailbox is
+pointed at it with `mailbox_retarget()`. `s` asks for a folder in the bottom row (`list_ask()`,
+the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
+UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
+message or refuses. The pager's client closes with `s` as it does with `d`.
+
+`r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
+stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over
+to the quote step, its `done` only tells the reader the draft's path, and the lock is the
+render's. `m` is `mail_compose_make()`, direct. Then `edit_file_show()` opens the editor over the
+list and the list's `result` says how it ended (`FSEDIT_*`; the reader knows the result is the
+editor's by its own `editing` flag): saved, `mail_send_make()` builds under the capture and its
+`ready` callback copies the summary (the envelope is valid only inside it) and the question's
+sequence number; the reader asks in the bottom row (`list_choose()`, from the step, retried while
+the row is taken by a search being typed): y runs `mail_send_answer()` under the capture, e and l
+drop it (`mail_send_drop()`; e reopens the editor), q drops it and leaves. Every way out of the
+reader drops a question still held (`drop_question()`: the stop, a cancelled answer, the card
+closing the reader), so the lock is free (the build released it at its end) and the built `.eml`
+is removed, unless the card is out or another one (`mail_send_drop()` leaves a file it can't be
+sure is its own: it stays in `_out`). The question is fitted to the list's columns when it is
+asked and again when the terminal is resized (`fit_question()`): the answers whole, the address
+before its `@domain` cut or its end behind an ellipsis, the subject first. No key of the reader's
+acts while `ask_seq` is set, and `ask_send()` does not run while another job does. What became of
+a stopped send is read from the card (`stopped_words()`: the draft gone is a message the server
+took, the maybe-sent mark one that may have gone), since the capture's words go with the cancel;
+leaving the reader says it with `fshost_say()`, a session ending logs it. A sent reply's `\Answered` is applied by `mail_send.c` and shows after the reader reads
+the state again; the lines the job printed (the report, a copy in Sent, a mark that couldn't be
+applied) are the message line, joined. Ctrl-C ends the draft's making, the build or the send by
+their own cancel paths; after the send's connection it says it may have been sent when the draft
+carries the maybe-sent mark (`outbox_maybe_sent()`).
+
+Tested by `test_mail_reader` (and its `_ext4` and `_psram` twins) in a real shell, with the real
+list, pager, mailbox, change, render, capture, `mail_cmd.c` and sync (against the fake IMAP server
+behind a stand-in for TLS, `tests/mail_reader_net.c`, which also reaches the fake SMTP server), the
+real file editor, and the terminal of `tests/termemu.h`; the account store, the card's presence and
+the clock are the test's own.
 
 ## `answered.c`: reply marks kept for later (#915)
 

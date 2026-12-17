@@ -398,9 +398,12 @@ static bool fail(view_t *v, const char *why, bool *replaced) {
 
 static bool view_step(shell_t *sh, void *arg, bool cancel);
 
-// A line with stages: output piped on, or a chain of commands (`x | mail read a 1` too).
+// A line with stages: output piped on, or a chain of commands (`x | mail read a 1` too). Not the
+// reader's captured run (shell_capture_call()): its output is piped to a block as well, but it is
+// no line, and the job `done` starts is the capture's to step. Read here, inside the captured
+// work, where the predicate means "my output is captured now" (shell.h).
 static bool in_line(const shell_t *sh) {
-    return shell_output_piped(sh) || sh->job.chain != NULL;
+    return (shell_output_piped(sh) && !shell_captured_for_view(sh)) || sh->job.chain != NULL;
 }
 
 // Opened: one more holder of the files layer, until the matching close below (#849).
@@ -605,6 +608,10 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         st = MIME_VIEW_NO_TEXT;
     finish(v, st, &replaced);
     return replaced;
+}
+
+size_t mime_view_size(void) {
+    return sizeof(view_t) + mime_parse_size();
 }
 
 bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const char *out_path,

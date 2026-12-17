@@ -1,6 +1,6 @@
 # The mail reader, phase 1: a full-screen `mail` (design note, #967)
 
-Status (2026-12-17): **design, not built.** The user's decisions of 2026-12-16 are §1; the rest is
+Status (2026-12-17): **PR 1-8 built: phase 1 is complete (the local reader, `$`, `s`, `r`, `g`, `m` and send).** The user's decisions of 2026-12-16 are §1; the rest is
 what the code allows, read from main (5b1344e7). It builds on the full-screen toolkit
 (`src/edit/README.md`: #963-#966, #1364), docs/design/email-sync.md (state, changes, sync),
 email-mime.md (render), email-send.md (drafts, send) and psram.md (heap classes). The heap figures
@@ -361,3 +361,70 @@ change later.
    `mail sync` does, so a Sent folder opened with `mail open <account> Sent` syncs itself.
 5. **After `d` the cursor moves to the next row**, as mutt's does, so several messages are
    deleted with several `d`s; on the last row it stays. `u` leaves the cursor where it is.
+6. **`u` stays the pager's in the message view.** A message that is open is never marked deleted
+   (the reader doesn't read one), so the client takes `d`, `N`, `F`, `J`, `K` and Left, and not `u`.
+   *Lost:* nothing the user can reach; `u` in the list undeletes.
+7. **A folder never synced opens only for INBOX (PR 6); every folder with PR 7.** `$` arrives
+   with PR 7, so until then a never-synced folder other than INBOX was refused with the command
+   that makes it. PR 7 lifts the refusal: the list opens empty with "not synced yet: $ syncs
+   <folder>", on a path made from the name typed (`/` between levels) that has no state, and
+   when the first sync makes the folder, where the server's delimiter puts it, the mailbox is
+   pointed there (`mailbox_retarget()`).
+8. **The words that name `$`** ("not on the card: $ fetches it", "not synced yet: $ syncs ...") are
+   the design's and are in the status row before `$` acts. PR 6 said `mail sync` instead until `$`
+   existed; PR 7 puts `$` back. An empty list is read again every 2 s (the list has no key for
+   it: another shell's sync, or a read that failed once, would be a dead end), only while the card
+   is the same and no job of the reader's runs.
+9. **`s` asks for the folder as typed text** (`list_ask()`, at most 64 bytes, the last answer to
+   start from; a failed one stays to be mended), not from a list of the server's folders: the
+   reader has no list of them (it would need a login), and `mail move` already checks the name
+   against LIST. A longer name is for `mail move`. *Lost:* completing a name.
+10. **A job's words are its last line.** A sync's or a move's result, or its refusal (busy, no
+    network, "not enough free memory for a sync"), is the last line the command printed, said on
+    the message line; a stopped one says "sync stopped; what it downloaded is kept" or
+    "stopped". The capture's own block (4 KB for a sync) is the first thing a short memory
+    refuses ("not enough free memory for its output"), before the sync's admission with its
+    figures can say its own. While a job runs the list still moves (j, k, Home, End, search) and
+    only the program's keys wait.
+11. **A move reloads the list; it does not splice it, and keeps the summaries.** §3's table says
+    `list_spliced({row, 1, 0})` and that the window cache is dropped on a move. The reader reads
+    the state again after every job (`list_changed()`, the cursor by UID), which also shows what
+    another shell changed meanwhile, and a summary is keyed by UID and never changes, so the cache
+    stays. Only a sync drops it (it made records for messages that had none).
+12. **A job's end is judged by the card, not only by what the capture said.** A move ended by
+    Ctrl-C, or whose logout failed, after the local change was made says "moved to ..." when the
+    row is gone from the same folder (same UIDVALIDITY, same card). After a reset of the folder
+    the cursor's UID is another message: it is gone ("the message you were on is gone"), whatever
+    number it has. A job that ended with the card out leaves the list as it is and reads it when
+    the card is back.
+13. **The send question names the subject and the first To**: `Send "<subject>" to <address>
+    +<more>? (y)es, (e)dit, (l)ater`, fitted to the columns of the list (and again if the terminal
+    is resized while it is open): the answers always whole, then the address (whole when it can
+    be; else its name part cut before `@domain`; else its end behind an ellipsis), the subject
+    last with an ellipsis, or not at all; under 28 columns just `Send? y/e/l`. The address is
+    the first To (the first of any kind when there is none), `+n` the others. The whole summary
+    `mail send` prints is not shown: `e` and `mail send` have it. The keys are `y`, `e` and `l`;
+    Ctrl-C and Ctrl-G cancel as `l`; **`q` answers "later" and leaves the reader**, saying "draft
+    <name> kept, not sent (mail drafts <account>)" as it goes. Any other key is ignored; only `y`
+    sends. While a built message waits for the row to ask its question no key of the reader acts.
+    *Lost:* the preview of the text before sending (the editor just showed it).
+14. **Saving is what asks.** The editor closed after a save (Ctrl-S, Ctrl-Q) goes on to the send
+    question; closed with nothing saved (changed or not) sends nothing and says "draft <name>
+    kept, not sent" (with "changes dropped; " first if some were). A draft the build refuses
+    (the clock, the lock, no memory, a header that doesn't parse) says the command's sentence and
+    "draft <name> kept", and the question is never asked.
+15. **A reply's notes** (addresses left out, nothing quoted, no mark) are the editor's message
+    line when it opens, as the lines `mail reply` prints.
+16. **A send's words** are the lines the command printed, joined with "; " (the report, the copy
+    in Sent, a mark that couldn't be applied), cut to the message line; the progress lines are
+    left out. A send ended by Ctrl-C, `q` or the session ending has no lines (the capture drops
+    them), so what became of the message is read from the card: the draft gone means the server
+    took it (check Sent for its copy), the `.maybe` mark means it may have been sent, neither
+    means it was not. Ctrl-C and `q` say it; the session ending logs it.
+17. **The message goes out as last saved.** The question comes if a save went through at least
+    once, so text typed after a save and dropped is not in what is sent, and a failed save with
+    no earlier one asks nothing. `q` during a send leaves the reader at once (the list's own `q`
+    can't be refused by the client): it ends the send as Ctrl-C does and says so.
+18. **A card out or replaced while a question is open** leaves the built `.eml` in `_out`:
+    `mail_send_drop()` only removes it on the card it was built on. The next send of the draft
+    builds another. With the card out at the yes, nothing is sent and the question is gone.

@@ -365,6 +365,25 @@ TEST(windows_over_gaps_and_at_both_ends) {
     CHECK(mailbox_window(mb, 300, 10) && mailbox_window(mb, 5000, 64) && mailbox_window(mb, 0, 0));
 }
 
+TEST(a_row_is_cached_once_a_window_covered_it) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 200; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state(UV);
+    write_index();
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(!mailbox_row_cached(mb, 0) && !mailbox_row_cached(mb, 199));
+    CHECK(mailbox_window(mb, 0, 20));
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19) && mailbox_row_cached(mb, 63));
+    CHECK(!mailbox_row_cached(mb, 64) && !mailbox_row_cached(mb, 199));
+    CHECK(!mailbox_row_cached(mb, 200) && !mailbox_row_cached(mb, SIZE_MAX));   // not rows
+    mailbox_drop_summaries(mb);
+    CHECK(!mailbox_row_cached(mb, 0));
+}
+
 TEST(a_row_with_no_record_shows_a_dash_and_the_words) {
     fresh();
     gapped_folder();
@@ -985,6 +1004,33 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
     mailbox_close(NULL);
 }
 
+// A folder never synced was opened at a guessed path; once a sync has made it somewhere else the
+// mailbox is pointed there, with the cache and the rows of the old one gone.
+TEST(a_mailbox_can_be_pointed_at_the_folder_a_sync_made) {
+    fresh();
+    reset_lists();
+    CHECK_EQ(mailbox_open(&mb, &FS_USER, "/var/mail/work/.Old", "/var/mail/_state/work/.Old.state"),
+             MAILBOX_NOT_SYNCED);
+    CHECK_EQ(mailbox_rows(mb), 0);
+    rec(1, MAIL_REC_STORED, 0);
+    rec(2, MAIL_REC_STORED, 0);
+    idx_add(1);
+    idx_add(2);
+    write_state(UV);
+    write_index();
+    CHECK_EQ(mailbox_reload(mb), MAILBOX_NOT_SYNCED);   // the guess is still nothing
+    CHECK_EQ(mailbox_retarget(mb, MAILDIR, STATE), MAILBOX_OK);
+    CHECK_EQ(mailbox_rows(mb), 2);
+    CHECK_EQ(mailbox_uidvalidity(mb), UV);
+    CHECK(!strcmp(mailbox_maildir(mb), MAILDIR) && !strcmp(mailbox_state_file(mb), STATE));
+    CHECK(mailbox_window(mb, 0, 2) && has(0, "S2x"));   // its index, too
+    char too_long[1024];
+    memset(too_long, 'x', sizeof(too_long) - 1);
+    too_long[sizeof(too_long) - 1] = '\0';
+    CHECK_EQ(mailbox_retarget(mb, too_long, STATE), MAILBOX_BAD_PATH);
+    CHECK(!strcmp(mailbox_state_file(mb), STATE) && mailbox_rows(mb) == 2);   // nothing changed
+}
+
 int main(void) {
     RUN(rows_are_the_stored_and_deleted_not_the_moved);
     RUN(flags_have_the_pending_changes_applied);
@@ -992,6 +1038,7 @@ int main(void) {
     RUN(a_state_that_is_missing_or_wrong_is_an_empty_list_with_its_reason);
     RUN(uid_to_row_after_rows_came_and_went);
     RUN(windows_over_gaps_and_at_both_ends);
+    RUN(a_row_is_cached_once_a_window_covered_it);
     RUN(a_row_with_no_record_shows_a_dash_and_the_words);
     RUN(a_missing_index_gives_rows_with_no_summary);
     RUN(an_index_that_is_not_this_folders_is_no_index);
@@ -1010,6 +1057,7 @@ int main(void) {
     RUN(rows_fill_their_width_for_wide_and_plain_text);
     RUN(the_date_is_in_the_saved_zone);
     RUN(opening_needs_the_reserve_and_gives_everything_back);
+    RUN(a_mailbox_can_be_pointed_at_the_folder_a_sync_made);
     mailbox_close(mb);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

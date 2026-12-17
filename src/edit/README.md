@@ -288,6 +288,9 @@ program's goes to its **client** (`fslist_client_t`, every callback optional):
   change to the host (#963), made when such a program needs it.
 - **`result`**: the view opened on top closed, with its result (a message was deleted from the
   reader, a draft saved). The list is drawn again whole after it.
+- **`stop`**, once, as the view closes and its screen is still the terminal's, before it is
+  freed: end what the program runs for it (a capture it steps) and say what there is to say with
+  `fshost_say()` ("the card changed"). `cancel`: the session went away under it, so say nothing.
 - **`closed`**, once, after the view and its memory are gone: free the program's own state.
   Called before the view under the list gets its result.
 

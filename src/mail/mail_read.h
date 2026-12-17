@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "fs/fs.h"
 #include "shell/shell.h"
@@ -32,6 +33,26 @@ void mail_list_cmd(shell_t *sh, const char *account, const char *folder);
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                    bool raw);
 
+// What the mail reader needs of a message by its UID, where `mail read`, `reply` and `move` take
+// a number (the reader never does: a row isn't a number, mail-reader.md §3). Both read the
+// folder's state and free it again at once; both say why on failure (and shell_job_failed()),
+// so they are for work run under a capture (shell_capture_call()), which keeps what is said.
+//
+// The stored file of message `uid`, as mail_msg_path() gives a number's. The message must be on
+// the card (a record that is STORED): one that is gone, deleted, moved or not downloaded yet is
+// "no message with UID <n> on the card". The caller holds the mail lock.
+bool mail_msg_path_uid(shell_t *sh, const char *cmd, const char *account, uint32_t uid,
+                       const char *folder, char *out, size_t cap, bool *header_only);
+// The UID of message <number> as `mail list` numbers it, and the folder's UIDVALIDITY now: for a
+// command that goes to the network before it changes anything (`mail move`), so that the number
+// is resolved when the command is typed and not after the wait.
+bool mail_msg_uid(shell_t *sh, const char *cmd, const char *account, const char *number,
+                  const char *folder, uint32_t *uid, uint32_t *uidvalidity);
+// Whether there is room to read a message (its render and the pager over it): NULL, or in `why`
+// the refusal "not enough free memory to read this message (<N> KB needed, <F> KB free; closing
+// an SSH session may help)", N with the reserve. Called before the lock is taken.
+const char *mail_read_admission(char *why, size_t cap);
+
 // The stored file of message <number> (as `mail list` numbers it) of the folder: its full Maildir
 // path (/var/mail/<account>[/<folder>]/cur/<name>) into out, and whether only its header is
 // stored. The folder's state is loaded and freed again at once. False after saying why (and
@@ -47,8 +68,10 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
                    const char *folder);
 void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
 // `mail move`'s local half, once mail_cmd.c has checked the target against LIST and given it
-// its index in the account's targets file (the caller holds the lock). False after saying why.
-bool mail_move_local(shell_t *sh, const char *account, const char *number, const char *folder,
-                     unsigned target);
+// its index in the account's targets file (the caller holds the lock): message `uid` of the
+// folder, chosen when the folder's UIDVALIDITY was `uidvalidity` (a folder reset since refuses
+// the move). False after saying why.
+bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity, unsigned target);
 
 #endif

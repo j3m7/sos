@@ -857,8 +857,8 @@ redirects) and the minimum key sizes are recorded in
    `<name> (<server>): <n> folder(s)`, then one line per folder with its messages and unseen
    counts (INBOX first on most servers), special folders marked `(sent)`, `(trash)` and so on,
    and `(holds only folders)` for a folder like Gmail's `[Gmail]`.
-20. `mail` with no arguments.
-   You should see: the whole usage, 12 lines from `usage: mail accounts | ...` to the `mail send
+20. `mail frob` (a subcommand there isn't: `mail` alone opens the reader).
+   You should see: the whole usage, 13 lines from `usage: mail | mail open ...` to the `mail send
    ... | mail sent ...` line, and the prompt on a line of its own (#650: it was cut after three
    lines, with the prompt on the cut line).
 
