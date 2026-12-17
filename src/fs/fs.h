@@ -185,6 +185,19 @@ typedef struct {
 struct fs_backend;
 void fs_init(const struct fs_backend *backend);
 
+// Whether a buffer handed to fs_read() and fs_write(), and a handle, may lie in PSRAM (the pool's
+// HEAP_BULK blocks, docs/design/psram.md §3.2). Over ext4 yes: a handle holds no buffer, and the
+// card layer sends a PSRAM buffer through SRAM (docs/design/ext4.md §5.3). Over FatFs no: its
+// handle embeds a sector buffer and whole sectors go by DMA straight to or from the caller's.
+// A host test over the in-memory backend (fs_mem.c) sets it to choose.
+#ifndef FS_BUFFERS_IN_PSRAM
+#ifdef SOS_FS_EXT4
+#define FS_BUFFERS_IN_PSRAM 1
+#else
+#define FS_BUFFERS_IN_PSRAM 0
+#endif
+#endif
+
 // Files. `who` and `path` are never NULL (an assert). A handle whose open failed is closed:
 // any call on it but fs_open() says FS_STALE. Opening into a handle that is still open closes
 // it first.
