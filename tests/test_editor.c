@@ -1080,7 +1080,7 @@ TEST(clipboard_is_wiped_when_replaced) {
 // Ctrl-R, the search text, Enter, the replacement, Enter: the first question asked.
 static void replace(const char *what, const char *with) {
     key(CTRL_KEY('R'));
-    while (ed.prompt.len)                     // drop the last search offered
+    while (ed.prompt.len)                   // drop the last search offered
         key(0x7f);
     keys(what);
     keys("\r");
@@ -1351,14 +1351,14 @@ TEST(replace_prompts_keep_whole_characters) {
     open_text(text, 6, 100);
     key(CTRL_KEY('R'));
     keys(text);                             // 63 a's, then é's two bytes refused, then " end"
-    CHECK_EQ(ed.prompt.len, 64);              // ... of which one space fits
+    CHECK_EQ(ed.prompt.len, 64);            // ... of which one space fits
     CHECK(!memcmp(ed.prompt.text, text, 63) && ed.prompt.text[63] == ' ');
     keys("\r");
     char with[128];
     memset(with, 'b', 63);
     strcpy(with + 63, "\xc3\xa9");
     keys(with);
-    CHECK_EQ(ed.prompt.len, 63);              // é doesn't fit after 63 b's
+    CHECK_EQ(ed.prompt.len, 63);            // é doesn't fit after 63 b's
     keys("\r");
     CHECK_MSG("not found");                 // "aaa... " isn't in the text: nothing changed
     text_is(text);

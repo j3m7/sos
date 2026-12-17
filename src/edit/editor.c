@@ -641,7 +641,7 @@ static void rep_finish(editor_t *ed, const char *why) {
     ed->replacing = EDITOR_REP_NONE;
     ed->cursor = ed->rep_done ? ed->rep_last : ed->rep_start_cursor;
     ed->want_col = col_of(ed, ed->cursor);
-    char counts[48], m[160];
+    char counts[48], m[PROMPT_MSG_MAX + 56];    // why, " (", counts, ")": whole
     if (!ed->rep_skipped)
         snprintf(counts, sizeof(counts), "replaced %u", ed->rep_done);
     else

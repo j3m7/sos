@@ -359,6 +359,8 @@ TEST(an_open_on_a_full_stack_is_refused) {
         key('o');
     CHECK_EQ(fshost_depth(host()), FSHOST_DEPTH);
     fake_t *top = &fakes[FSHOST_DEPTH - 1];
+    pass();                                 // its frame is out: only the message can dirty it
+    CHECK(screen_drawn(&top->scr));
     key('o');
     CHECK_EQ(fshost_depth(host()), FSHOST_DEPTH);
     CHECK(strstr(top->prompt.msg, "too many") != NULL);
