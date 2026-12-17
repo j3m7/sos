@@ -7,9 +7,10 @@
 # libraries the release builds with (.github/workflows/release.yml, the deps job): the Pico SDK at $PICO_SDK_PATH, the
 # others as the build takes them, the submodules in lib/ unless WOLFSSL_ROOT, WOLFSSH_ROOT,
 # LUA_ROOT or ZLIB_ROOT name other trees (local.cmake's overrides, given in the environment).
-# The SD card library and FatFs are copies in this repository (lib/sdcard, lib/fatfs): their
-# rows give the upstream release and commit each copy's UPSTREAM file records, SOS's changes
-# being part of this tree (each copy's SOS-CHANGES.md).
+# The SD card library, FatFs and lwext4 are copies in this repository (lib/sdcard, lib/fatfs,
+# lib/lwext4): their rows give the upstream release and commit each copy's UPSTREAM file
+# records, SOS's changes being part of this tree (each copy's SOS-CHANGES.md). lwext4's copy
+# is of upstream's master, later than its last release: its row gives the copy's date.
 #
 #   tools/release/deps.sh > deps.md
 #
@@ -25,6 +26,7 @@ wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=$root/lib/sdcard
 fatfs_dir=$root/lib/fatfs
+lwext4=$root/lib/lwext4
 lua=${LUA_ROOT:-$root/lib/lua}
 zlib=${ZLIB_ROOT:-$root/lib/zlib}
 
@@ -96,6 +98,8 @@ wolfssh_c=$(commit "$wolfssh")
 sdcard_v=$(upstream "$sdcard" tag)
 sdcard_c=$(upstream "$sdcard" commit)
 fatfs_c=$(upstream "$fatfs_dir" commit)
+lwext4_d=$(upstream "$lwext4" date)
+lwext4_c=$(upstream "$lwext4" commit)
 lua_c=$(commit "$lua")
 zlib_c=$(commit "$zlib")
 
@@ -107,5 +111,6 @@ echo "| wolfSSL | $wolfssl_v | $wolfssl_c |"
 echo "| wolfSSH | $wolfssh_v | $wolfssh_c |"
 echo "| SD card library (carlk3; lib/sdcard, with SOS's changes) | $sdcard_v | $sdcard_c |"
 echo "| FatFs (the SD card library's; lib/fatfs, with SOS's changes) | $fatfs | $fatfs_c |"
+echo "| lwext4 (lib/lwext4, with SOS's changes) | master, $lwext4_d | $lwext4_c |"
 echo "| Lua | $lua_major.$lua_minor.$lua_rev | $lua_c |"
 echo "| zlib | $zlib_v | $zlib_c |"
