@@ -11,7 +11,7 @@
 //   card's code (#445). A mount counts as a new card (sdcard_count_mount()) before it returns.
 // - Words: FatFs's own, FRESULT_str() and the FRESULT, as sdcard.c printed them.
 // - Volume: the clusters, and the free ones through freecount_get() (the watchdog fed).
-// - Card events: the directory tables' (fat/dirtable_board.c) memory and pressure.
+// - Card events: none needed.
 
 #include "fs/fs_fat_int.h"
 
@@ -22,9 +22,6 @@
 #include "fs/fat/cardfs.h"
 #include "fs/fat/freecount.h"
 #include "fs/fs_fat.h"
-#if SOS_HAVE_DIRTABLE
-#include "fs/fat/dirtable_board.h"
-#endif
 
 #define DRIVE "0:"                      // FF_STR_VOLUME_ID 0: the SD card, physical drive 0
 
@@ -94,15 +91,7 @@ fs_err_t fs_fat_volume(fs_volume_t *v, unsigned flags, fs_why_t *why) {
 }
 
 void fs_fat_card_event(fs_card_event_t e) {
-#if SOS_HAVE_DIRTABLE
-    switch (e) {
-    case FS_CARD_UP:   dirtable_board_init();     break;
-    case FS_CARD_OFF:  dirtable_board_card_off(); break;
-    case FS_CARD_POLL: dirtable_board_poll();     break;
-    }
-#else
     (void)e;
-#endif
 }
 
 #ifdef SOS_TEST_COMMANDS

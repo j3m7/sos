@@ -176,7 +176,7 @@ Which number a release bumps:
 
 ### Build features
 
-Three parts of SOS can be left out of the image at compile time
+Two parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
 default:
 
@@ -184,7 +184,6 @@ default:
 |---|---|
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
-| `SOS_FEATURE_DIRTABLE` | in-RAM tables of large directories (#1008) |
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
@@ -213,11 +212,11 @@ for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Ada
 FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
 on the card, cron, SFTP, `edit`, `man`, `tar`, `fsck` and the rest; build-targets.md §3.1), so
-MAIL and DIRTABLE are off and turning either on is a configure error. GP16-19 are free too.
+MAIL is off and turning it on is a configure error. GP16-19 are free too.
 The presets build in their own directories. If you switch an existing build directory to
-`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON` and `SOS_FEATURE_DIRTABLE=ON`
-from the Adalogger build, and configure refuses them. Use a fresh directory, or add
-`-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_DIRTABLE=OFF`.
+`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON`
+from the Adalogger build, and configure refuses it. Use a fresh directory, or add
+`-DSOS_FEATURE_MAIL=OFF`.
 `version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
@@ -228,7 +227,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA MAIL DIRTABLE`), and
+On the board, `version` and `health` show the features line (`features: LUA MAIL`), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

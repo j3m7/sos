@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL DIRTABLE)
+foreach(f LUA MAIL)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -256,32 +256,11 @@ add_executable(test_probe test_probe.c ${SOS_ROOT}/src/files/probe.c)
 target_include_directories(test_probe PRIVATE ${SOS_ROOT}/src)
 add_test(NAME probe COMMAND test_probe)
 
-# src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (the dir tables' key, #1008;
-# sd check's repeated names, #999).
+# src/files/namehash.c: the FNV-1a hash of an up-cased exFAT name (sd check's repeated names,
+# #999).
 add_executable(test_namehash test_namehash.c ${SOS_ROOT}/src/files/namehash.c)
 target_include_directories(test_namehash PRIVATE ${SOS_ROOT}/src)
 add_test(NAME namehash COMMAND test_namehash)
-
-# src/files/dirtable.c (#1008): the directory tables' data structure alone (design §9.1), with a
-# fake heap and clock, and a random comparison against a naive model.
-find_package(Threads REQUIRED)
-add_executable(test_dirtable test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c)
-target_include_directories(test_dirtable PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_dirtable PRIVATE Threads::Threads)
-add_test(NAME dirtable COMMAND test_dirtable)
-# The same as a test build sees it (DT_CHUNKS 255, `mem limit dirtable`, #1111 phase 1c). Four
-# tests are left out: they fill the default budget to the byte with the release build's table
-# header, which a test build's 255 chunk pointers make ~760 B larger.
-add_executable(test_dirtable_big test_dirtable.c ${SOS_ROOT}/src/files/dirtable.c
-    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/memlimit.c)
-target_include_directories(test_dirtable_big PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_dirtable_big PRIVATE SOS_TEST_COMMANDS=1)
-target_link_libraries(test_dirtable_big PRIVATE Threads::Threads)
-add_test(NAME dirtable_big COMMAND test_dirtable_big --except
-    a_small_directorys_build_never_evicts_a_large_table
-    a_large_directory_that_waited_evicts_on_its_next_build
-    a_build_past_the_minimum_evicts_in_the_same_scan
-    a_build_too_big_for_the_budget_marks_the_directory_with_its_count)
 
 # src/core/decimal.c: command-line decimals without the C library's floats (#512).
 add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
@@ -1592,26 +1571,6 @@ add_library(fatfs_host STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
 target_include_directories(fatfs_host PUBLIC ${FATFS_DIR} ${SDCARD_DIR}/include
     ${SOS_ROOT}/src)
 target_compile_options(fatfs_host PRIVATE -w)     # the library's code, not ours to warn about
-# The directory tables (#1008) on every volume, each answer checked against a scan
-# (SOS_DIRTABLE_VERIFY, design §9.4): every FatFs test below runs through them. SOS's side
-# is its own library, so it is warned about as SOS's code.
-# The removal trace (SOS_FSOPS_LOG, src/fs/fat/fsops_ff.h) is on too: every removal in every
-# FatFs test is checked against its lookup, so a false MISMATCH fails them.
-add_library(dirtable_host STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
-    ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-    ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
-target_include_directories(dirtable_host PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
-target_compile_definitions(dirtable_host PRIVATE SOS_DIRTABLE_VERIFY=1 SOS_DIRTABLE_HOST_ENV=1)
-target_compile_definitions(fatfs_host PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
-target_link_libraries(fatfs_host PUBLIC dirtable_host)
-target_link_libraries(dirtable_host PUBLIC fatfs_host)
-# FatFs as it was before the tables, for the differential test (tests/test_dirtable_diff.c):
-# the same ff.c with the tables' and the removal trace's hooks compiled out. Every host target
-# gets -DSOS_HAVE_DIRTABLE=1 (above, a directory definition); the -U here comes after it on the
-# command line, so ff.c sees neither option defined, and its #if takes that as off.
-add_library(fatfs_host_plain STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-target_include_directories(fatfs_host_plain PUBLIC ${FATFS_DIR} ${SDCARD_DIR}/include)
-target_compile_options(fatfs_host_plain PRIVATE -w -USOS_HAVE_DIRTABLE -USOS_HAVE_FSOPS)
 add_executable(test_fsck test_fsck.c ${SOS_ROOT}/src/files/fsck.c
     ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c)
 target_include_directories(test_fsck PRIVATE ${SOS_ROOT}/src)
@@ -1645,34 +1604,12 @@ target_include_directories(test_fsck_faults PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_fsck_faults PRIVATE fatfs_host)
 add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
-# The directory tables against FatFs without them (#1008, design §9.3): two volumes at once,
-# tables on and off, compared step by step; dirtable_diff_plain runs the same seeds on FatFs
-# without the patch and writes each image's digest, which test_dirtable_diff checks.
-add_executable(test_dirtable_diff test_dirtable_diff.c fsck_disk.c
+# src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
+# for them, and no non-ASCII respelling opens one. Also FatFs's dir_next() fix (#1083), judged
+# by `sd check`'s checker (fsck.c) until the checker goes (ext4.md §17, step 3).
+add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
     ${SOS_ROOT}/src/files/namehash.c)
-target_include_directories(test_dirtable_diff PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_dirtable_diff PRIVATE fatfs_host)
-add_executable(dirtable_diff_plain test_dirtable_diff.c fsck_disk.c)
-target_include_directories(dirtable_diff_plain PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(dirtable_diff_plain PRIVATE DT_DIFF_PLAIN=1)
-target_link_libraries(dirtable_diff_plain PRIVATE fatfs_host_plain)
-add_test(NAME dirtable_diff_plain
-    COMMAND dirtable_diff_plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
-set_tests_properties(dirtable_diff_plain PROPERTIES FIXTURES_SETUP dirtable_plain)
-add_test(NAME dirtable_diff
-    COMMAND test_dirtable_diff --plain ${CMAKE_CURRENT_BINARY_DIR}/dirtable_diff_plain.txt)
-set_tests_properties(dirtable_diff PROPERTIES FIXTURES_REQUIRED dirtable_plain)
-
-# The directory tables' sector counts per operation (design §9.2): a tool run by hand, not a
-# ctest (results on #1008).
-add_executable(maildir_bench maildir_bench.c fsck_disk.c)
-target_include_directories(maildir_bench PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(maildir_bench PRIVATE fatfs_host)
-
-# src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
-# for them, and no non-ASCII respelling opens one.
-add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_path_fatfs PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_path_fatfs PRIVATE fatfs_host)
 add_test(NAME path_fatfs COMMAND test_path_fatfs)
@@ -1767,14 +1704,6 @@ target_link_options(test_fatfs_sync PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
     -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
     -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 add_test(NAME fatfs_sync COMMAND test_fatfs_sync)
-# The removal trace's hooks and checks (src/fs/fat/fsops_ff.h): what each removal records, and
-# the MISMATCH latch for a removal that isn't the one looked up.
-add_executable(test_fsops test_fsops.c fsck_disk.c)
-target_include_directories(test_fsops PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_fsops PRIVATE fatfs_host)
-add_test(NAME fsops COMMAND test_fsops)
-
-
 
 # src/mail/folder.c: folder names on the card; case folding is the file layer's
 # (fs_name_fold()), with only the FatFs backend's fold behind it (tests/fs_fold_fat.h: FatFs's
@@ -2330,34 +2259,6 @@ foreach (t mail_sync mail_push)
         target_compile_definitions(fuzz_${t} PRIVATE FS_MEM_ENTRIES=256)
     endif()
 endforeach()
-# Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
-# against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.
-# The libFuzzer program links its own copies of FatFs and the tables, built for coverage, so
-# the fuzzer steers by the paths taken inside them, not only by fuzz_dirtable.c's own. The
-# tables get all of it (-fsanitize=fuzzer-no-link); ff.c only the edge counters, as tracing its
-# scans' comparisons made each input 5 times slower.
-sos_fuzz(dirtable ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c)
-target_include_directories(replay_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(replay_dirtable PRIVATE fatfs_host)
-if (SOS_FUZZ)
-    add_library(fatfs_fuzz STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-    target_include_directories(fatfs_fuzz PUBLIC ${FATFS_DIR}
-        ${SDCARD_DIR}/include ${SOS_ROOT}/src)
-    target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
-    # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
-    target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
-    add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
-        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
-    target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
-    target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
-    target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1
-        SOS_DIRTABLE_HOST_ENV=1)
-    target_link_libraries(fatfs_fuzz PUBLIC dirtable_fuzz)
-    target_link_libraries(dirtable_fuzz PUBLIC fatfs_fuzz)
-    target_include_directories(fuzz_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(fuzz_dirtable PRIVATE fatfs_fuzz)
-endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.
 sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c

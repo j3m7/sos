@@ -75,9 +75,6 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
 // otherwise why not (#760). With `setup` 0 it admits at once: TLS_SETUP_MARGIN is then within
 // the TLS_HEAP_NEEDED that tls_admit() already counted.
 #define TLS_SETUP_MARGIN (16 * 1024)
-// Whether a refusal from tls_admit() or tls_admit_setup() was for memory (every such message says
-// "free memory"), so the caller raises heap_pressure() (docs/design/dir-table.md §3.5).
-bool tls_admit_for_memory(const char *refused);
 const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
                             size_t heap_largest);
 

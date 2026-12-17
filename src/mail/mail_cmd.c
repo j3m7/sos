@@ -1012,7 +1012,7 @@ _Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
                "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
 static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
     size_t need = heap_bulk_sram(table) + TLS_HEAP_NEEDED + heap_reserve_opening_share();
-    if (heap_admits(need))                          // the directory tables give way (#1008)
+    if (heap_admits(need))
         return true;
     snprintf(why, cap, "not enough free memory for %s (%u KB needed, %u KB free)", what,
              (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
@@ -1020,7 +1020,7 @@ static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
 }
 
 const char *mail_admission(size_t need, const char *what, char *why, size_t cap) {
-    if (heap_admits(need))                          // the directory tables give way (#1008)
+    if (heap_admits(need))
         return NULL;
     snprintf(why, cap, "not enough free memory to %s (%u KB needed, %u KB free; closing an SSH "
                        "session may help)", what, (unsigned)((need + 1023) >> 10),
@@ -1596,7 +1596,7 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     size_t need = (files_bulk ? 0 : files) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP +
                   heap_reserve_opening_share() + bulk_sram;
     char why[96];
-    if (!err && !heap_admits(need)) {               // the directory tables give way (#1008)
+    if (!err && !heap_admits(need)) {
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
                  (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
         err = why;
@@ -1786,6 +1786,10 @@ static void move_start(shell_t *sh, const char *name, const char *folder, uint32
 
 void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
                    uint32_t uidvalidity, const char *target) {
+    if (!uidvalidity) {                     // 0 would switch the reset check off
+        fail(sh, "mail move", NULL, "the folder's UIDVALIDITY isn't known: sync it first");
+        return;
+    }
     move_start(sh, account, folder, uid, uidvalidity, NULL, target);
 }
 

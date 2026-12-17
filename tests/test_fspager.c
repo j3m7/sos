@@ -101,8 +101,6 @@ const fs_cred_t *files_cred(const shell_t *s) { (void)s; return &FS_USER; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 
 size_t heap_free(void) { return (size_t)512 * 1024; }
-void dirtable_reclaim(void);
-void dirtable_reclaim(void) {}
 
 // Blocks: the next one the view takes can be refused or noted (heap_zalloc_in() and
 // heap_release() are wrapped at link time, tests/CMakeLists.txt). `view_block` is the pager

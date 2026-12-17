@@ -39,9 +39,11 @@ void mail_sync_run(shell_t *sh, const char *account, const char *folder);
 bool mail_sync_progress(char *out, size_t cap);
 
 // `mail move`: message `uid` of `folder` (as for mail_sync_run(); NULL: INBOX), chosen when the
-// folder's UIDVALIDITY was `uidvalidity` (0: not checked), to `target`, a folder the server lists
-// (as the server names it or as `mail folders` shows it). The command resolves its number to a
-// UID before it goes to the network; the reader has the UID from its list.
+// folder's UIDVALIDITY was `uidvalidity`, to `target`, a folder the server lists (as the server
+// names it or as `mail folders` shows it). A folder reset since refuses the move; a
+// `uidvalidity` of 0 is refused up front, as it would switch that check off. The command
+// resolves its number to a UID before it goes to the network; the reader has the UID from its
+// list.
 void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
                    uint32_t uidvalidity, const char *target);
 

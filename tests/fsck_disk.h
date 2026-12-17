@@ -77,7 +77,8 @@ FATFS *fsck_disk_fs(void);
 // timeconv_to_fat() gives them; 0 (the default): 2026-11-27 00:00.
 extern DWORD fsck_disk_fattime;
 
-// Drive "1:", for a test that mounts two volumes at once (tests/test_dirtable_diff.c, #1008).
+// Drive "1:", for a test that mounts two volumes at once (#1008; unused since the directory
+// tables' tests went, ext4.md §17 step 4; goes with this file in step 5).
 // No faults on it: the fault switches above are drive 0's.
 bool fsck_disk_mount1(fsck_disk_t *d);
 void fsck_disk_unmount1(void);
@@ -93,7 +94,7 @@ extern uint64_t fsck_disk_sectors_read[2];
 // The disk is left unmounted.
 fsck_disk_t *fsck_disk_format(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au);
 // The same with f_mkfs's `align` (sectors) given: below 8192, an image smaller than 16 MB has room
-// for its data area (fuzz_dirtable's small images).
+// for its data area (small images).
 fsck_disk_t *fsck_disk_format_aligned(uint64_t sectors, BYTE fmt, BYTE n_fat, DWORD au,
                                       UINT align);
 

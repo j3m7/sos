@@ -665,7 +665,6 @@ Phase 4 deletes; each row is confirmed when it is removed.
 |---|---|---|
 | FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included), and `ffx.h` | All | The SPI driver in `lib/sdcard` |
 | `fsck*.c` (with what `fsck_check*.c`, the health check, does to run it), `sd check fix`'s repair | All (§7); the word `fix` stays and says it isn't implemented yet | `sd check` as a report of the mount's state; the health check's `sd-check` row, skipped with `not checked: not in the ext4 build yet` until the on-board check (decision §12, 48) |
-| `dirtable*.c`, `SOS_FEATURE_DIRTABLE`, #1170 | All, if E5 shows indexed directories do the job | |
 | `logreaders.c`'s wraps, `fclose_wrap.c` | The link-time wraps | The readers' rule, in the layer (§4.3) |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
@@ -674,12 +673,10 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `fattime.c`, `timeconv_to_fat()` | All | UTC seconds |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `cardfs.c` | The exFAT rule | The same shape of rule for ext4 (§5.5) |
-| `fsops*.c` (the removal trace, test builds) | All: it traces `ff.c` | |
-| `namehash.c` | All: only the checker and the directory tables hash names with it | |
-| `heaptag.c`'s pressure and reclaim (`heap_pressure()`, `heap_reclaim()`, their forms for a pool) and the calls to them in `edit`, `lua` and `tls` | All: only the directory tables answer them | The tags, the limits and the admission checks |
+| `namehash.c` | All: only the checker hashes names with it (the directory tables, its other user, went in §17's step 4) | |
 | `ls`'s and `tar c`'s "being written", and `sd test`'s file with no date (`fs_dated()`) | The rule: over ext4 a file has its date from the start and 0 is a date (the user, 2026-12-14) | Sizes and dates as the card has them |
 | The release tools (`tools/release/`: the licence bundle, the dependency table, the package) and THIRD_PARTY.md | FatFs's entries | lwext4's, added when the release image first links it (§17, step 1) |
-| `tests/` | `fsck` and `dirtable` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
+| `tests/` | `fsck` tests and fuzzers, `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
 | `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
 
 Image size comes out about even: lwext4 adds 60 to 75 KB, and FatFs, the checker and the
@@ -2284,7 +2281,7 @@ What a case can be:
 | `test_fs_diff` (`fs_diff`) | Compares the in-memory card with ext4 from this step (below) |
 | `test_fsck`, `test_fsck_exfat`, `test_fsck_faults`, `test_fsck_repair`, `test_fsck_plan` (8 ctest names) | Step 3 |
 | `test_fullcheck` (`fullcheck`) | Stays; its `sd-check` part is rewritten in step 3 for the row decision §12, 48 keeps |
-| `test_dirtable`, `test_dirtable_diff` (4 ctest names), `test_fsops` | Step 4 |
+| `test_dirtable`, `test_dirtable_diff` (4 ctest names), `test_fsops` | Step 4. `test_dirtable_diff`'s one case on FatFs's own #1083 fix moved to `test_path_fatfs` (step 5); step 3 drops the checker from its judge |
 | `test_memlimit` (the `dirtable` limit), `test_tls_admit` (a memory refusal raises `heap_pressure()`), `test_lua_mem`, `test_lua_mem_psram`, `test_heaptag`, `test_heaptag_psram` (the pressure and reclaim cases) | Stay; none has a file system in it. Their cases on the limit, the pressure and the reclaim go in step 4, with the calls that only the tables answer |
 | `test_timeconv` (the `timeconv_to_fat()` cases) | Stays. Those cases go in step 5 with the function, whose last caller is `fs_fat.c` |
 | `test_namehash` | With `namehash.c` (step 3) |

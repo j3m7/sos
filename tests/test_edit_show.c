@@ -132,8 +132,6 @@ const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
 
 static size_t heap_spare;
 size_t heap_free(void) { return heap_spare; }
-void dirtable_reclaim(void);
-void dirtable_reclaim(void) {}
 // A small block can be refused (heap_zalloc_in() wrapped at link time, tests/CMakeLists.txt: the
 // editor's file side and its view come from it).
 static bool no_block;
