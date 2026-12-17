@@ -288,7 +288,142 @@ TEST(resolve_against_the_working_directory) {
     card_end();
 }
 
+// --- the script rule (docs/design/users.md §8.3) -------------------------------------------
+
+static const shell_io_t console_io = {.console = true};
+static const shell_io_t ssh_io = {.console = false};
+
+static void as_root(void) {
+    sh.io = &console_io;
+    sh.uid = SHELL_UID_ROOT;
+    strcpy(sh.user, "root");
+}
+
+static void as_user(void) {
+    sh.io = &ssh_io;
+    sh.uid = 1000;
+    strcpy(sh.user, "alice");
+}
+
+// What resolve() does with `name`: the path it gives, or NULL after refusing (said holds why).
+static const char *resolved(const char *name) {
+    static char path[SCRIPT_PATH_MAX];
+    said[0] = '\0';
+    return reader->resolve(&sh, name, path, sizeof(path)) ? path : NULL;
+}
+
+#define REFUSED_START "sh: "
+#define REFUSED_TAIL "a root shell runs scripts only from /sys or /var/conf"
+
+TEST(a_root_shell_runs_a_script_only_from_sys_or_var_conf) {
+    card();
+    as_root();
+    CHECK(shell_is_root(&sh));
+    CHECK(!strcmp(resolved("/sys/x.sh"), "/sys/x.sh"));
+    CHECK(!strcmp(resolved("/var/conf/x.sh"), "/var/conf/x.sh"));
+    CHECK(!strcmp(resolved("/var/conf/jobs/x.sh"), "/var/conf/jobs/x.sh"));
+    CHECK(!strcmp(resolved("/Var/Conf/x.sh"), "/Var/Conf/x.sh"));       // as the layer matches names
+    CHECK(!strcmp(resolved("/var/conf//x.sh"), "/var/conf/x.sh"));
+    CHECK(!strcmp(resolved("/var/conf/./x.sh"), "/var/conf/x.sh"));
+    CHECK(!strcmp(resolved("/var/conf/jobs/../x.sh"), "/var/conf/x.sh"));
+    CHECK(!strcmp(resolved("/var/conf/x.sh/"), "/var/conf/x.sh"));      // a trailing '/' is dropped
+    CHECK_EQ(said[0], '\0');
+    const char *refused[] = {
+        "/x.sh", "x.sh", "/tmp/x.sh", "/tmp/x.sh/", "/var/x.sh", "/var/lua/x.sh",
+        "/var/inbox/x.sh", "/var/confx/x.sh", "/var/conf.d/x.sh", "/sysx/x.sh", "/system/x.sh",
+        "/var/conf/../x.sh", "/var/conf/../lua/x.sh", "/sys/../x.sh", "/sys/../tmp/x.sh",
+        "/tmp/../sys/../x.sh", "/var/conf/../../x.sh", "/var/../x.sh", "//x.sh", "/var",
+        "/var/conf/..", "..", "../x.sh", "0:/sys/x.sh", "/sys:/x.sh", "/sys/a:b.sh",
+    };
+    for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        if (resolved(refused[i])) {
+            printf("not refused: %s\n", refused[i]);
+            CHECK(0);
+        } else if (strncmp(said, REFUSED_START, 4) || !strstr(said, REFUSED_TAIL) ||
+                   !strstr(said, "copy it there first")) {
+            printf("refused with: %s -> %s", refused[i], said);
+            CHECK(0);
+        }
+    }
+    card_end();
+}
+
+// The working directory counts as a path does: `sh x.sh` is /var/conf/x.sh from there.
+TEST(a_root_shell_resolves_a_relative_script_before_it_checks) {
+    card();
+    as_root();
+    strcpy(sh.cwd, "/var/conf");
+    CHECK(!strcmp(resolved("x.sh"), "/var/conf/x.sh"));
+    CHECK(!strcmp(resolved("../conf/x.sh"), "/var/conf/x.sh"));
+    CHECK(resolved("../x.sh") == NULL);
+    CHECK(resolved("../lua/x.sh") == NULL);
+    strcpy(sh.cwd, "/sys");
+    CHECK(!strcmp(resolved("log/x.sh"), "/sys/log/x.sh"));
+    CHECK(resolved("../x.sh") == NULL);
+    strcpy(sh.cwd, "/tmp");
+    CHECK(resolved("x.sh") == NULL);
+    CHECK(!strcmp(resolved("/sys/x.sh"), "/sys/x.sh"));         // an absolute one needs no cwd
+    CHECK(!strcmp(resolved("../sys/x.sh"), "/sys/x.sh"));
+    strcpy(sh.cwd, "/var/conf");
+    CHECK(resolved("../../tmp/x.sh") == NULL);
+    card_end();
+}
+
+// The refusal comes before the card is touched: the message is the rule's, whether or not the
+// file exists, and a refused name names itself (cut at 64 characters).
+TEST(the_refusal_names_the_script_and_comes_before_the_card) {
+    card();
+    as_root();
+    mount_ok = false;                               // no card: the rule says so first
+    CHECK(resolved("/tmp/x.sh") == NULL);
+    CHECK(!strcmp(said, "sh: /tmp/x.sh: a root shell runs scripts only from /sys or /var/conf, "
+                        "where only root writes: copy it there first\n"));
+    char longname[200];
+    memset(longname, 'a', sizeof(longname) - 1);
+    longname[sizeof(longname) - 1] = '\0';
+    CHECK(resolved(longname) == NULL);
+    CHECK(strlen(said) < 200);                      // lint-printf's limit
+    CHECK(strstr(said, "copy it there first\n") != NULL);
+    CHECK(resolved("/sys/x.sh") == NULL);           // allowed by the rule, then the mount fails
+    CHECK_EQ(said[0], '\0');
+    card_end();
+}
+
+// A user's shell runs a script from anywhere, as it did.
+TEST(a_users_shell_runs_a_script_from_anywhere) {
+    card();
+    as_user();
+    CHECK(!shell_is_root(&sh));
+    const char *any[] = {"/x.sh", "x.sh", "/tmp/x.sh", "/var/inbox/x.sh", "/var/conf/x.sh",
+                         "/sys/x.sh", "/var/confx/x.sh", "../x.sh", "/var/conf/../x.sh"};
+    for (unsigned i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
+        if (!resolved(any[i])) {
+            printf("refused: %s -> %s", any[i], said);
+            CHECK(0);
+        }
+    }
+    CHECK_EQ(said[0], '\0');
+    // Root's uid on a channel that isn't root (SSH, until users.md step 5): the rule follows
+    // shell_is_root(), whichever way that goes.
+    sh.io = &ssh_io;
+    sh.uid = SHELL_UID_ROOT;
+    strcpy(sh.user, "root");
+    CHECK_EQ(resolved("/tmp/x.sh") != NULL, !shell_is_root(&sh));
+    CHECK_EQ(resolved("/var/conf/x.sh") != NULL, true);
+    // Cron's and Lua's shells (nobody, no channel rights) run as a user.
+    memset(&sh, 0, sizeof(sh));
+    strcpy(sh.cwd, "/");
+    sh.io = &ssh_io;
+    sh.uid = SHELL_UID_NOBODY;
+    CHECK(resolved("/tmp/x.sh") != NULL);
+    card_end();
+}
+
 TEST_MAIN(
+    RUN(a_root_shell_runs_a_script_only_from_sys_or_var_conf);
+    RUN(a_root_shell_resolves_a_relative_script_before_it_checks);
+    RUN(the_refusal_names_the_script_and_comes_before_the_card);
+    RUN(a_users_shell_runs_a_script_from_anywhere);
     RUN(reads_from_an_offset);
     RUN(the_identity_is_the_card_the_cluster_the_size_and_the_time);
     RUN(the_same_file_is_the_same_identity_and_a_change_is_not);

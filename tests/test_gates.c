@@ -164,6 +164,7 @@ static const count_t expected[] = {
     {"files/sdcard.c", 3, 0, 10, 0, 0},
     {"fs/fat/dirtable_board.c", 0, 0, 1, 0, 0},
     {"fs/fat/fsops.c", 0, 0, 1, 0, 0},
+    {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 3, 0, 0},
     {"man/man.c", 0, 0, 3, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},

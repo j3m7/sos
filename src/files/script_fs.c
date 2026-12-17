@@ -14,9 +14,19 @@
 #include "fs/fs.h"
 #include "shell/script.h"
 
+// A root shell runs a script only from where only root writes, /sys and /var/conf (users.md §8.3).
+// The check is on the path after path_resolve(): relative to the working directory, "." and ".."
+// gone, no doubled or trailing '/'. The file layer follows no link of its own (a symbolic link
+// is refused at open, ext4.md §4.7), so the resolved path is the file that is read. Every `sh`
+// comes through here, a script's nested ones too. A user's shell runs a file from anywhere.
 static bool script_resolve(shell_t *sh, const char *name, char *path, size_t size) {
     if (!path_resolve(sh->cwd, name, path, size)) {
         shell_eprintf(sh, "sh: path too long\n");
+        return false;
+    }
+    if (shell_is_root(sh) && !path_is_root_only(path)) {
+        shell_eprintf(sh, "sh: %.64s: a root shell runs scripts only from /sys or /var/conf, where "
+                          "only root writes: copy it there first\n", name);
         return false;
     }
     return sdcard_mount(sh);
