@@ -8,7 +8,8 @@
 //
 // Also SOS's fix to FatFs's dir_next() (#1083, lib/fatfs/SOS-CHANGES.md): a name that stretches
 // an exFAT directory by two clusters, judged by the directory's size and `sd check`'s checker.
-// It goes with the rest of FatFs's code in phase 4's step 6.
+// The checker's part of the judge goes with the checker (phase 4's step 3); the case goes with
+// this file in step 5.
 
 #include <stdbool.h>
 #include <stdint.h>

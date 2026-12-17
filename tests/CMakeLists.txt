@@ -1573,7 +1573,7 @@ add_test(NAME fsck_faults COMMAND test_fsck_faults)
 
 # src/files/path.c: the protected directories on a real exFAT image, by the name FatFs keeps
 # for them, and no non-ASCII respelling opens one. Also FatFs's dir_next() fix (#1083), judged
-# by `sd check`'s checker (fsck.c) until FatFs goes.
+# by `sd check`'s checker (fsck.c) until the checker goes (ext4.md §17, step 3).
 add_executable(test_path_fatfs test_path_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
     ${SOS_ROOT}/src/files/namehash.c)

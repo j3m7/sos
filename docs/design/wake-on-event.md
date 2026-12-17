@@ -626,13 +626,13 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
   second, TLS's handshake deadlines, the shell's width question and `tee`'s tick, the console's
   disconnect and idle locks, chat's ring, SSH's login grace and drain limits and busy log, a
   detached shell's 30 minutes, Lua's autorun, held handle and park, cron's minute, retry, task limit
-  and Lua grace, the log files' flush, rotation and retries, the removal trace's flush, the card's
-  debounce, `mem release`'s delay, and the LED. Left out: the directory tables' 10-minute idle
-  release, checked every pass, so at most a cap late.
+  and Lua grace, the log files' flush, rotation and retries, the card's debounce, `mem release`'s delay, and
+  the LED. (The removal trace's flush and the directory tables' idle release, left out as checked
+  every pass, went in ext4 phase 4's step 4.)
 - **Work found ready calls `loop_due_now()`:** a job's first step (`shell_run_job()`), typed input
   left for the next pass (past the four lines, past 256 bytes read during a job, or typed during
   a job that just ended), a health check's next step and a second check due in the same pass, the
-  log files past two flushes, the removal trace's fill, NTS's next sample and its end, a cron
+  log files past two flushes, NTS's next sample and its end, a cron
   task's start, and the login's password check (a step of 100 rounds).
   - **pico-sshd's `work_pending` hurries only after progress:** the session's state, its rings
     or the bytes it sent moved in its service. One left with input for its shell, once the shell

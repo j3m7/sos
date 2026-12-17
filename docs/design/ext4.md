@@ -2275,7 +2275,7 @@ What a case can be:
 | `test_fs_diff` (`fs_diff`) | Compares the in-memory card with ext4 from this step (below) |
 | `test_fsck`, `test_fsck_exfat`, `test_fsck_faults`, `test_fsck_repair`, `test_fsck_plan` (8 ctest names) | Step 3 |
 | `test_fullcheck` (`fullcheck`) | Stays; its `sd-check` part is rewritten in step 3 for the row decision §12, 48 keeps |
-| `test_dirtable`, `test_dirtable_diff` (4 ctest names), `test_fsops` | Step 4 |
+| `test_dirtable`, `test_dirtable_diff` (4 ctest names), `test_fsops` | Step 4. `test_dirtable_diff`'s one case on FatFs's own #1083 fix moved to `test_path_fatfs` (step 5); step 3 drops the checker from its judge |
 | `test_memlimit` (the `dirtable` limit), `test_tls_admit` (a memory refusal raises `heap_pressure()`), `test_lua_mem`, `test_lua_mem_psram`, `test_heaptag`, `test_heaptag_psram` (the pressure and reclaim cases) | Stay; none has a file system in it. Their cases on the limit, the pressure and the reclaim go in step 4, with the calls that only the tables answer |
 | `test_timeconv` (the `timeconv_to_fat()` cases) | Stays. Those cases go in step 5 with the function, whose last caller is `fs_fat.c` |
 | `test_namehash` | With `namehash.c` (step 3) |
