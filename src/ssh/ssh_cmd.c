@@ -206,8 +206,8 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     return true;
 }
 
-// `key add <users>` with no line: the users wait for the key that is pasted at the question. Only
-// the console asks (a change needs it), one question at a time.
+// `key add <users>` with no line: the users wait for the key that is pasted at the question. One
+// question at a time (key_add() refuses a second while this one is open).
 static char ask_users[USERS_TEXT_MAX];
 
 static void on_key_line(shell_t *sh, char *answer, void *arg) {
@@ -263,6 +263,11 @@ static void key_add(shell_t *sh, char *rest) {
         shell_job_failed(sh);
         return;
     }
+    // The users wait in ask_users for the key: one asker (users.md §8.1), or a second `key add`
+    // would give the first one's key to its own users.
+    static const shell_answer_fn asking[] = {on_key_line};
+    if (shell_question_taken(sh, "key add", SHELL_QUESTIONS(asking)))
+        return;
     memcpy(ask_users, list, wl + 1);
     shell_ask(sh, "Paste the public key (e.g. ~/.ssh/id_ed25519.pub): ", false, on_key_line, NULL);
 }

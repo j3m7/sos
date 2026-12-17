@@ -221,6 +221,16 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+// SFTP's file functions (ssh/sftp_fs.h): what the last SFTP step named, for test_sshd_keydel.c,
+// which includes this file and reads them. The fuzz program itself only sets them.
+__attribute__((unused)) static bool stub_sftp_serving, stub_sftp_valid;
+__attribute__((unused)) static uint16_t stub_sftp_uid;
+void sftp_fs_serving(uint16_t uid, bool login_valid) {
+    stub_sftp_serving = true;
+    stub_sftp_uid = uid;
+    stub_sftp_valid = login_valid;
+}
+void sftp_fs_serving_end(void) { stub_sftp_serving = false; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 void mime_view_forget(const shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.

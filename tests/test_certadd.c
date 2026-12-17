@@ -35,6 +35,7 @@
 #include "tls/tls.h"
 #include "test.h"
 #include "cert_tags.h"
+#include "shell_nth_stub.h"
 
 // Where the file layer takes PSRAM buffers (FS_BUFFERS_IN_PSRAM, as over ext4), the stage and the
 // new file's text are bulk too: in the pool, when the board has one and it has room.
@@ -486,6 +487,52 @@ TEST(a_full_pool_sends_them_to_sram) {
 }
 #endif
 
+// One question at a time (docs/design/users.md §8.1): while a shell's `tls roots add` question is
+// open, another shell's `tls roots add` is refused at its start, before anything is fetched and
+// with the first one's question as it was: its answer still ends it cleanly.
+static void a_second_add_is_refused_while_anothers_question_is_open(void) {
+    // A second root shell: until root logs in over SSH (step 5) the tests' is another console.
+    static shell_t other = {.io = &io_console};
+    out[0] = '\0';
+    job_failed = false;
+    job = NULL;
+    asked = NULL;
+    seen_reset();
+    char args[] = " test.example";
+    certadd_command(&sh, args);
+    for (int i = 0; job && i < 10; i++)
+        if (!job(&sh, job_arg, false))
+            job = NULL;
+    CHECK(!job && asked);
+    shell_answer_fn first = asked;
+    void *first_arg = asked_arg;
+    sh.ask.fn = first;                          // the stand-in shell_ask() keeps it in `asked`
+    nth_bind(&sh);
+    nth_bind(&other);
+
+    out[0] = '\0';
+    job_failed = false;
+    asked = NULL;
+    char again[] = " test.example";
+    certadd_command(&other, again);
+    CHECK(!job && !asked);                      // no fetch started, no question asked
+    CHECK(job_failed);
+    CHECK(strstr(out, "tls roots add: busy: console has a question open") != NULL);
+
+    out[0] = '\0';
+    job_failed = false;
+    certadd_command(&sh, again);                // the shell that has it: told so, nothing dropped
+    CHECK(!job && !asked && job_failed);
+    CHECK(strstr(out, "a question of this shell's is open") != NULL);
+
+    char no[] = "no";
+    first(&sh, no, first_arg);
+    sh.ask.fn = NULL;
+    nth_clear();
+    CHECK(heap_tag_used(HEAP_CERTS) == 0);
+    CHECK(add("no"));                           // and afterwards the command asks again
+}
+
 int main(void) {
     wolfSSL_Init();
     sh.io = &io_console;
@@ -499,6 +546,7 @@ int main(void) {
     RUN(adds_a_fetched_root);
     RUN(adds_to_the_approved_file);
     RUN(no_writes_nothing);
+    RUN(a_second_add_is_refused_while_anothers_question_is_open);
 #ifdef SOS_CERTS_PSRAM
     RUN(the_job_and_the_question_are_in_the_pool);
     RUN(a_full_pool_sends_them_to_sram);

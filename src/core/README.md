@@ -96,8 +96,8 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   results are worded by `fs_strerror()`. The layer never writes the log, so the
   writer never runs inside a layer call. The readers' rule stays in `fs/fat/logreaders.c`'s wraps
   until FatFs goes (docs/design/ext4.md, decision 17): the backend's FatFs calls go through them.
-- **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`), and over the
-  layer's FatFs backend on real FatFs (`tests/test_logfile_fat.c`).
+- **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`), and through the
+  layer over its card in memory and over ext4 (`tests/test_logfile_fs.c` and its twin).
 
 ## Heap (`heap.c`)
 
