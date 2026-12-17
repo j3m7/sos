@@ -4,16 +4,22 @@
 
 Every command the SOS shell accepts, one row per command, linking to its manual page: the same
 text `man <command>` shows on the board ([man/README.md](../man/README.md) says how a page is
-written). The *Where* column says whether SSH may run the command: *any*, *console only*, or
-*console only to change* (SSH can show the value but not set it); when only some forms are
-console only, they are marked in the first column.
+written). The *Where* column says who may run the command: *any* shell, *root* (a root shell: the
+serial console, or an SSH login as root), or *console only* (the serial console alone: what sets a
+board up or brings it back); *root to change* means any shell can show the value and only root
+can set it. When only some forms are restricted, they are marked in the first column.
 
 The same shell runs on the serial console (USB, mirrored on UART0) and in each SSH session. 'help'
 lists the commands this channel may use, 'man' lists these pages, and 'man <topic>' shows one.
 
-Console only means the command is refused over SSH. Anything that changes the configuration or
-other protected state needs physical access to the console. A command marked "console only to
-change" can still show its value from SSH.
+A command is open to any user ('any'), needs root ('root'), or works on the serial console only
+('console only'); 'man <command>' marks each form with (root) or (console only), and an unmarked
+form is open to all. Root is the user 'root', over SSH ('ssh root@<host>') or at the console:
+anything that changes the configuration or other protected state needs root, and an ordinary user
+is told so. Console only is the short list that root over SSH may not do either, because it needs
+someone at the device (setup, config reset, passwd, rootsecret forget and burn, poweroff --halt). A
+command marked "root to change" still shows its value to any user. The prompt is 'sos# ' in a root
+shell and 'sos> ' in any other.
 
 Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands typed in this
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
@@ -65,11 +71,11 @@ the screen and the terminal's scrollback too.
 
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
-and a second Tab lists them; words only the console takes are offered only there. Some values are
-offered too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the
-key numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS
-servers after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on
-the card after 'man'.
+and a second Tab lists them; words this shell may not run are not offered. Some values are offered
+too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the key
+numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS servers
+after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on the card
+after 'man'.
 
 After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after a '>' or '>>' on
 any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
@@ -90,9 +96,20 @@ offered. At the chat prompt it completes /who, /quit and the names in the room. 
 it completes names of globals and table fields ('string.fo'). Tab does nothing at a password or any
 other question.
 
+A command that asks a question keeps one question open at a time (the commands that change the
+configuration, 'key add', 'mail add', 'sd format', ...): a second asker is refused with 'busy:
+<who> has a question open: try again when it is answered' and how long until the question may be
+taken over. A question with nothing typed for 5 minutes is taken over by another root shell that
+asks for the same command: the first is cancelled as if Ctrl-C had been typed and told who took it
+and why, and the taker is told whose question it took. Only root shells take over, and only from a
+question of the same command.
+
 The console asks for its password before taking any command, once one is set, and locks itself
 again on logout, when the USB terminal disconnects and after 10 minutes with nothing typed; a
-command still running goes on, and what it prints is shown after the next login (see logout).
+command still running goes on, and what it prints is shown after the next login (see logout). The
+lock is the console's: a root login over SSH has no password to ask for and is not locked by idle
+time; the key vouches for it, and it ends with the connection, or at once when its key stops being
+listed ('key del').
 
 Paths given to the file commands are relative to the shell's working directory ('cd', 'pwd') unless
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file
@@ -132,26 +149,26 @@ pasted are left out.
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
 | `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
-| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` | any | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
-| `temp`<br>`temp cal [<degrees> \| off]` *(console only to change)* | any (marked forms: console only) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
+| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>` *(root)*<br>`cron del <n>` *(root)*<br>`cron run <n>` *(root)*<br>`cron enable <n> \| disable <n>` *(root)*<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
+| `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
-| `pin` *(console only)*<br>`pin <n>` *(console only)*<br>`pin <n> in [up \| down \| none]` *(console only)*<br>`pin <n> out 0 \| 1` *(console only)*<br>`pin <n> toggle` *(console only)*<br>`pin <n> watch` *(console only)* | console only | read and set the board's GPIO pins ([page](../man/pin.txt)) |
+| `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
-| `health`<br>`health run [<name>]` *(console only)*<br>`health full` *(console only)* | any (marked forms: console only) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
+| `health`<br>`health run [<name>]` *(root)*<br>`health full` *(root)* | any (marked forms: root) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `man led` | — | what the board's LED patterns mean ([page](../man/led.txt)) |
-| `net`<br>`net dns [<address> [<address>] \| auto]          (setting: console only)`<br>`net ip [<address>/<prefix> <gateway> \| auto]    (setting: console only)` | any | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
+| `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
 | `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `dmesg [-f <facility>]`<br>`dmesg -w [-f <facility>]` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
-| `log`<br>`log console <level>` *(console only)*<br>`log history <level>` *(console only)*<br>`log file <level>` *(console only)*<br>`log rotate` *(console only)*<br>`log rotate every <N>d` *(console only)*<br>`log rotate at <HH:MM>` *(console only)* | any (marked forms: console only) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
+| `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
 | `logout`<br>`exit`<br>`Ctrl-D (on an empty line)` | any | end this session, or lock the console ([page](../man/logout.txt)) |
 | `sync` | any | write what the card's file system still holds back ([page](../man/sync.txt)) |
 | `poweroff`<br>`poweroff --halt` *(console only)* | any (marked forms: console only) | get the board ready to lose power ([page](../man/poweroff.txt)) |
 | `reboot` | any | restart the device ([page](../man/reboot.txt)) |
-| `crash fault \| stack \| panic \| hang` *(console only)*<br>`crash brownout \| canary                 (console only, test builds)` | any (marked forms: console only) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
-| `psram` *(console only)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(console only)*<br>`psram load stream \| chase \| off` *(console only)* | console only | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
+| `crash fault \| stack \| panic \| hang` *(root)*<br>`crash brownout \| canary                 (root, test builds)` | any (marked forms: root) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
+| `psram` *(root)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(root)*<br>`psram load stream \| chase \| off` *(root)* | root | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
 
 ## Messages
 
@@ -166,29 +183,29 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `config`<br>`config reset` *(console only)* | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
-| `glitch`<br>`glitch on <0-3>` *(console only)*<br>`glitch watch <0-3>` *(console only)*<br>`glitch off` *(console only)*<br>`glitch default` *(console only)*<br>`glitch trig` *(console only)* | any (marked forms: console only) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
+| `glitch`<br>`glitch on <0-3>` *(root)*<br>`glitch watch <0-3>` *(root)*<br>`glitch off` *(root)*<br>`glitch default` *(root)*<br>`glitch trig` *(root)* | any (marked forms: root) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
 | `bootkey` | any | would this firmware still start with secure boot on? ([page](../man/bootkey.txt)) |
 | `rootsecret`<br>`rootsecret forget` *(console only)* | any (marked forms: console only) | the root secret the keys protecting stored data derive from ([page](../man/rootsecret.txt)) |
 | `passwd` *(console only)* | console only | set or change the console password ([page](../man/passwd.txt)) |
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |
-| `hostname`<br>`hostname <name>` *(console only)* | any (marked forms: console only) | show or set the board's hostname ([page](../man/hostname.txt)) |
-| `user`<br>`user list`<br>`user add <name>` *(console only)*<br>`user del <name>` *(console only)* | any (marked forms: console only) | the users of the board, and their uids ([page](../man/user.txt)) |
-| `key`<br>`key list`<br>`key add <users> [<line>]` *(console only)*<br>`key del <n>` *(console only)*<br>`key del <n> <user>` *(console only)* | any (marked forms: console only) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
+| `hostname`<br>`hostname <name>` *(root)* | any (marked forms: root) | show or set the board's hostname ([page](../man/hostname.txt)) |
+| `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
+| `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 
 ## Wi-Fi
 
 | Command | Where | What it does |
 |---|---|---|
-| `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(console only)*<br>`wifi country <XX> \| worldwide` *(console only)*<br>`wifi power [on \| off]` *(console only to change)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(console only)*<br>`wifi keepalive on \| off` *(console only)* | any (marked forms: console only) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
+| `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
 | `ping <host> [<count>]` | any | is a host reachable? ([page](../man/ping.txt)) |
 
 ## Time and TLS
 
 | Command | Where | What it does |
 |---|---|---|
-| `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(console only)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(console only)*<br>`timectl auto [<hours> \| off]` *(console only to change)*<br>`timectl cal [<ppm> \| off]` *(console only to change)*<br>`timectl server [<name> \| default]` *(console only to change)*<br>`timectl zone [<name> \| utc]` *(console only to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(console only)* | any (marked forms: console only) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
-| `nts`<br>`nts ke`<br>`nts ke <host>` *(console only)*<br>`nts query` | any (marked forms: console only) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
-| `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(console only)*<br>`tls roots approve` *(console only)*<br>`tls roots forget` *(console only)* | any (marked forms: console only) | the root certificates TLS trusts ([page](../man/tls.txt)) |
+| `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(root)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(root)*<br>`timectl auto [<hours> \| off]` *(root to change)*<br>`timectl cal [<ppm> \| off]` *(root to change)*<br>`timectl server [<name> \| default]` *(root to change)*<br>`timectl zone [<name> \| utc]` *(root to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(root)* | any (marked forms: root) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
+| `nts`<br>`nts ke`<br>`nts ke <host>` *(root)*<br>`nts query` | any (marked forms: root) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
+| `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(root)*<br>`tls roots approve` *(root)*<br>`tls roots forget` *(root)* | any (marked forms: root) | the root certificates TLS trusts ([page](../man/tls.txt)) |
 
 ## HTTPS
 
@@ -201,7 +218,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `mail accounts`<br>`mail add <name>` *(console only)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read [-r] <name> <n> [<folder>]`<br>`mail save <name> <n> <part> [-f] [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail compose <name> [<draft>]`<br>`mail drafts <name>`<br>`mail reply [-a] <name> <n> [<folder>]`<br>`mail send <name> <draft>`<br>`mail sent <name> server\|append` *(console only)*<br>`mail remove <name>` *(console only)* | any (marked forms: console only) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
+| `mail accounts`<br>`mail add <name>` *(root)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read [-r] <name> <n> [<folder>]`<br>`mail save <name> <n> <part> [-f] [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail compose <name> [<draft>]`<br>`mail drafts <name>`<br>`mail reply [-a] <name> <n> [<folder>]`<br>`mail send <name> <draft>`<br>`mail sent <name> server\|append` *(root)*<br>`mail remove <name>` *(root)* | any (marked forms: root) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
 
 ## Files and SD card
 
@@ -225,8 +242,8 @@ pasted are left out.
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
-| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(console only to change)*<br>`sd unmount` *(console only)*<br>`sd mount` *(console only)*<br>`sd check` *(console only)*<br>`sd check fix` *(console only)*<br>`sd scan [<from> [<count>]]` *(console only)*<br>`sd probe [full]` *(console only)*<br>`sd test [<KB> [keep]]` *(console only)*<br>`sd format [plain]` *(console only)*<br>`sd detect [<gpio> \| off]` *(console only to change)*<br>`sd group                              (ext4 cards)`<br>`sd group mode off \| close \| sync` *(console only)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(console only)*<br>`sd group default` *(console only)* | any (marked forms: console only) | the SD card: info, speed, unmounting, check, scan, probe, test, format ([page](../man/sd.txt)) |
-| `ext4` *(console only)*<br>`ext4 format [1k] [MB]` *(console only)*<br>`ext4 mount \| umount` *(console only)*<br>`ext4 files <n> \| small <n>` *(console only)*<br>`ext4 write <MB> [KB]` *(console only)*<br>`ext4 fill <percent>` *(console only)*<br>`ext4 load [next [n]] \| verify \| raw <MB>` *(console only)*<br>`ext4 set <setting> <value>` *(console only)* | console only | measure lwext4 on the card (test builds) ([page](../man/ext4.txt)) |
+| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(root to change)*<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain]` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group                              (ext4 cards)`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, speed, unmounting, check, scan, probe, test, format ([page](../man/sd.txt)) |
+| `ext4` *(root)*<br>`ext4 format [1k] [MB]` *(root)*<br>`ext4 mount \| umount` *(root)*<br>`ext4 files <n> \| small <n>` *(root)*<br>`ext4 write <MB> [KB]` *(root)*<br>`ext4 fill <percent>` *(root)*<br>`ext4 load [next [n]] \| verify \| raw <MB>` *(root)*<br>`ext4 set <setting> <value>` *(root)* | root | measure lwext4 on the card (test builds) ([page](../man/ext4.txt)) |
 
 ## Editor
 
@@ -250,7 +267,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `man`<br>`man <topic>`<br>`man install [--clean]               (--clean: console only)`<br>`man install [--clean] --from <file>` *(console only)* | any (marked forms: console only) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
+| `man`<br>`man <topic>`<br>`man install [--clean]               (--clean: root)`<br>`man install [--clean] --from <file>` *(root)* | any (marked forms: root) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
 
 ## Lua
 

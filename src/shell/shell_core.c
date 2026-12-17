@@ -557,7 +557,7 @@ static size_t prompt_columns(const char *p) {
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
-    const char *p = sh->ask.fn ? sh->ask.prompt : SHELL_PROMPT;
+    const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh);
     if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
         char sp[SEARCH_PROMPT_MAX];
         int n = snprintf(sp, sizeof(sp), "(%sreverse-i-search)'%.*s': ",
@@ -586,6 +586,7 @@ void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn
     // A background job asks: kept in its entry for `fg`, never the foreground's (jobs.md §3.4).
     shell_question_t *q = sh->jobs.cur && !sh->jobs.msg_aside ? &sh->jobs.cur->ask : &sh->ask;
     *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret};
+    sh->last_input_us = shell_now_us();     // a question just posed has not been idle yet
 }
 
 // The three ways a question's answer is completed (shell.h); never for a secret question.
@@ -658,6 +659,7 @@ void shell_discard_input(shell_t *sh) {
 
 static void history_edited(shell_t *sh);
 static void search_end(shell_t *sh, bool redraw);
+static void draft_wipe(shell_t *sh);
 
 void shell_cancel_question(shell_t *sh) {
     if (sh->ask.hist) {                 // nothing may point into its history after
@@ -2508,6 +2510,51 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
     memset(&e->ask, 0, sizeof(e->ask));
 }
 
+bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
+    if (!fn)
+        return false;
+    if (sh->ask.fn == fn && !sh->jobs.cur) {
+        // As Ctrl-C leaves a question, but the note comes as any asynchronous note does: the
+        // prompt and what was typed at it are erased, the note printed, and the prompt drawn
+        // again below it.
+        history_edited(sh);
+        if (sh->hist.search.on) {           // Ctrl-R: the search ends with the question, the line
+            search_end(sh, false);          // typed before it with it (as the search's Ctrl-C)
+            sh->hist.pos = -1;
+            draft_wipe(sh);
+        }
+        shell_hide_input(sh);
+        if (!sh->term.at_line_start)
+            shell_printf(sh, "\n");
+        shell_printf(sh, "%s\n", note);
+        // A `time <line>` that asked: the wait for an answer is not the command's time, and
+        // nobody here stopped it: no timing line follows (Ctrl-C's says "stopped by Ctrl-C").
+        sh->job.timed = sh->job.time_cancel = false;
+        lineedit_wipe_kill(&sh->le);
+        lineedit_clear(&sh->le);
+        pend_drop(sh);
+        shown_forget(sh);
+        unask_aside(sh);
+        if (!sh->job.fn)
+            prompt(sh);
+        return true;
+    }
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        shell_bg_t *e = &sh->jobs.tab[i];
+        if (e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
+            continue;
+        shell_printf(sh, "%s\n", note);    // shown at the prompt, or as it comes
+        bg_unask(sh, e);
+        if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
+            e->state = SHELL_BG_DONE;
+            e->failed = true;
+            e->why = NULL;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     if (!fn)
         return false;
@@ -3191,6 +3238,59 @@ static bool sub_asked(const shell_t *sh) {
     return sh->jobs.cur ? sh->jobs.cur->ask.fn != NULL : sh->ask.fn != NULL;
 }
 
+// The dispatch with its gate (users.md §8, one layer under the bodies' own): the command in
+// `tables` named argv[0], refused unless the shell's rights hold the SHELL_ROOT / SHELL_CONSOLE
+// flag of the command, or of the subcommand words typed after it (the same walk of the words the
+// script and cron check makes, sub_check_cmd()). Refused with the helpers' words, naming the
+// words up to the one that is flagged; the command's own check still runs when it is allowed.
+// False if there is no such command (run_line() says so).
+bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv) {
+    const char *cmd = argv[0];
+    for (const shell_cmd_t *const *t = tables; t && *t; t++)
+        for (const shell_cmd_t *c = *t; c->name; c++) {
+            if (strcmp(cmd, c->name))
+                continue;
+            unsigned granted = shell_rights(sh);
+            unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
+            int upto = 0;
+            if (!(need & ~granted)) {
+                need = 0;
+                const shell_word_t *list = c->words;
+                for (int j = 1; j < argc && argv[j] && list && !(list->flags & SHELL_VALUES); j++) {
+                    const shell_word_t *found = NULL;
+                    for (const shell_word_t *x = list; x->name && !found; x++)
+                        if (!strcmp(x->name, argv[j]))
+                            found = x;
+                    if (!found)
+                        break;
+                    if (found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
+                        need = found->flags & (SHELL_ROOT | SHELL_CONSOLE);
+                        upto = j;
+                        break;
+                    }
+                    list = found->words;
+                }
+            }
+            if (need & ~granted) {
+                char what[96];
+                size_t n = 0;
+                for (int k = 0; k <= upto && n < sizeof(what); k++)
+                    n += (size_t)snprintf(what + n, sizeof(what) - n, k ? " %.24s" : "%.24s", argv[k]);
+                if (need & SHELL_CONSOLE & ~granted)
+                    shell_refuse_console(sh, what);
+                else
+                    shell_refuse_root(sh, what);
+                return true;
+            }
+            if (c->runv)
+                c->runv(sh, argc, argv);
+            else
+                c->run(sh, words_join(argc, argv));
+            return true;
+        }
+    return false;
+}
+
 #if SOS_HAVE_FILES
 // What only the card's commands call: the file marks (files.c), and a script's or cron's line
 // (script.c, cron.c), checked and run here. With no card, nothing calls them (#1097).
@@ -3245,7 +3345,8 @@ static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool
         return why;
     }
     if (c->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
-        snprintf(why, size, "%.32s: only on the serial console", name);
+        snprintf(why, size, "%.32s: %s", name,
+                 c->flags & SHELL_CONSOLE & ~granted ? "only on the serial console" : "needs root");
         return why;
     }
     const shell_word_t *list = c->words;
@@ -3261,7 +3362,8 @@ static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool
             for (int k = i + 1; k <= j && n < size; k++)
                 n += (size_t)snprintf(why + n, size - n, " %.32s", w->v[k]);
             if (n < size)
-                snprintf(why + n, size - n, ": only on the serial console");
+                snprintf(why + n, size - n, found->flags & SHELL_CONSOLE & ~granted
+                                                ? ": only on the serial console" : ": needs root");
             return why;
         }
         list = found->words;
@@ -4472,6 +4574,7 @@ static void poll_raw(shell_t *sh) {
     int n;
     size_t total = 0;
     while (total < RAW_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         raw_keys(sh, buf, (size_t)n);
         total += (size_t)n;
     }
@@ -4526,6 +4629,7 @@ static void poll_job(shell_t *sh) {
     bool cancel = false, stop = false;
     size_t total = 0;
     while (!cancel && total < JOB_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         total += (size_t)n;
         for (int i = 0; i < n && !cancel; i++) {
             if (buf[i] == 0x03)
@@ -4654,8 +4758,10 @@ static void poll_fg(shell_t *sh) {
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
     while (!sh->job.fn && !sh->ahead.len && lines_this_pass < LINES_PER_PASS &&
-           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0)
+           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+        sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
+    }
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
         shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)

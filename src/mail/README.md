@@ -25,7 +25,7 @@ FatFs's table. `mail folders` leaves both of such a pair out rather than mix the
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
-`mail add <name>` (console only) asks for the server, port, user, From address and app password;
+`mail add <name>` (root) asks for the server, port, user, From address and app password;
 the answers wait in a static form, not on the heap, because a question can be dropped without its
 answer ever arriving (the console locks, the session ends). The password's answer is sealed at
 once (`mailkey_seal()`), kept in the login job only until the session has encoded it, then wiped.
@@ -36,8 +36,8 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `HEAP_MAIL`).
 
 `store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
-`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are the console's, in the protected
-`/var/conf`. Writes come only from console-only commands (`mail add`, `mail remove`,
+`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are root's, in the protected
+`/var/conf`. Writes come only from root commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go
 as `FS_SYSTEM` (as tls reads its roots). `change.c` and `answered.c` work under `/var/mail` as the cred of the shell that
@@ -309,7 +309,7 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 One file per account, `/var/conf/mail/<name>`, in a strict `key=value` layout (account.h has it
 line by line): every value has one spelling, so what parses formats back to the same bytes and
 the lines the password is bound to are exactly what the file says. `/var/conf` is a protected
-path (files/path.h): only the console changes it, so a session that gets in over SSH can't
+path (files/path.h): only root changes it, so a session that gets in as an ordinary user can't
 point an account at another server. The mail, in `/var/mail/<account>/`, and its sync state, in
 `/var/mail/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2).
 

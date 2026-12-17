@@ -42,8 +42,10 @@ shows it):
 export B=<board address>
 ```
 
-Below, **[console]** means type it in the picocom terminal, **[ssh]** in an SSH session
-(`ssh $B`), **[host]** in a shell on this machine. All test files go in `/review` on the card;
+Below, **[console]** means type it in the picocom terminal, **[ssh]** in an SSH session as
+an ordinary user (`ssh $B`: your own login, not root; its prompt is `sos> `), **[root]** in an
+SSH session as root (`ssh root@$B`, a key listed for root; its prompt is `sos# `, like the
+console's), **[host]** in a shell on this machine. All test files go in `/review` on the card;
 section 16 removes it.
 
 ## 1. Console login and lock
@@ -159,7 +161,8 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
 
 ## 3. System information
 
-All in **[console]**; each also works over SSH, except `pin` (rows 11-14: console only).
+All in **[console]**; each also works over SSH as an ordinary user, except `pin` (rows 11-14:
+root only, so also **[root]**).
 
 | # | Type | You should see |
 |---|---|---|
@@ -179,7 +182,8 @@ All in **[console]**; each also works over SSH, except `pin` (rows 11-14: consol
 | 11 | `pin` | every pin GP0-GP29 with function, direction, pull, level and owner: GP16-19 `SD card (SPI ...)`, GP4-5 `RTC (I2C ...)`, GP23-25 and GP29 `board (Wi-Fi ...)`, GP0-1 `console (UART ...)` |
 | 12 | `pin 4 out 1` | `pin: GP4 belongs to RTC (I2C SDA): not changed` |
 | 13 | `pin 15 in up`, then `pin 15` with the card in, then out | GP15 (the card-detect pin) `set by pin`, level 0 with the card in, 1 without |
-| 14 | **[ssh]** `pin` | `pin: console only (it drives the board's pins)` |
+| 14 | **[ssh]** `pin` | `pin: needs root: log in as root (ssh root@<host>) or use the serial console` |
+| 14b | **[root]** `pin`, then `pin 15` | the same table as row 11 over SSH; `pin 15 in up` works |
 
 Write down any WARN or FAIL with its reason.
 
@@ -203,7 +207,7 @@ Write down any WARN or FAIL with its reason.
    /sys/log/user.log | tail 3` shows the same; `grep review /sys/log/user.log` and `wc
    /sys/log/user.log` take the file too (#715).
 7. **[ssh]** `rm /sys/log/user.log`
-   You should see: `rm: /sys/log/user.log: not allowed to change this path` (only the console
+   You should see: `rm: /sys/log/user.log: not allowed to change this path (needs root)` (only root
    changes `/sys`).
 8. **[console]** `dmesg -w -f user`; then, **[ssh]**, `logger review step 4.8`
    You should see: on the console, the last user messages, then the new `logger` line appears
@@ -217,7 +221,9 @@ Write down any WARN or FAIL with its reason.
     that minute, `dmesg -f daemon | tail 3` shows `cron: entry N 'uptime' started`, `cron N: up
     ...` and `cron: entry N 'uptime' ended: ok after 0 s`.
 11. **[ssh]** `cron add every 1m -- config reset`, then `cron status`
-    You should see: a refusal ending `on the serial console` for the add; then `cron: on`,
+    You should see: a refusal `cron add: needs root: log in as root (ssh root@<host>) or use the
+    serial console` for the add; **[root]** the same line is refused with `cron: config reset:
+    only on the serial console`; then `cron: on`,
     `running: nothing` and the next runs.
 12. **[console]** `echo "ping 1.1.1.1 100" > /var/conf/p.sh`, `cron add every 1d limit=1 -- sh
     /var/conf/p.sh` (entry M), `cron run M`; **[ssh]** `cron status`
@@ -252,9 +258,14 @@ Write down any WARN or FAIL with its reason.
    You should see: `ssh` lists your session as `<login>@<ip>:<port>`, marked `*`; `who` lists
    it, named after your user (`root`, or the name you logged in as; `console` for the console).
 5. **[ssh]** `help`
-   You should see: fewer commands than on the console (the console-only ones are missing).
+   You should see: fewer commands than on the console (those that need root or the console are
+   missing). **[root]** `help`: the same list as the console's, less the console-only ones
+   (`setup`, `passwd`, `config reset`, `rootsecret forget`/`burn`, `poweroff --halt`).
 6. **[ssh]** `passwd`, then `hostname newname`
-   You should see: both refused as console only. `hostname` alone shows the name.
+   You should see: `passwd` refused as console only, `hostname newname` refused with `needs root`.
+   `hostname` alone shows the name. **[root]** `passwd` is still refused as console only, and
+   `hostname newname` works and ends `dmesg -f auth | tail 2` with `config: hostname set to
+   newname, by root (SHA256:... <key comment>) from <ip>`; set it back.
 7. **[host]** With this session open, open three more in other terminals (`ssh $B` each).
    You should see: the first two log in (3 sessions in all); the third gets "Too many
    connections: all 3 SSH sessions are in use, try again later". Close the extra ones.
@@ -396,11 +407,15 @@ Keep one SSH session open beside the console.
     You should see: `log`, and `man` and `tz` once the manual pages and the time zone bundle
     are installed (`tmp` too after an `sd test`).
 12. **[ssh]** `mkdir /sys/x`
-    You should see: `mkdir: /sys/x: not allowed to change this path` (only the console changes
+    You should see: `mkdir: /sys/x: not allowed to change this path` (only root changes
     `/sys`).
 13. **[ssh]** `mkdir /var/conf/x`
-    You should see: `mkdir: /var/conf/x: not allowed to change this path` (only the console
-    changes `/var/conf`).
+    You should see: `mkdir: /var/conf/x: not allowed to change this path` (only root
+    changes `/var/conf`). **[root]** `mkdir /var/conf/x`, then `rm /var/conf/x`: both work, and
+    `dmesg -f auth | tail 2` shows `files: mkdir: changing /var/conf/x, by root (SHA256:...
+    <comment>) from <ip>` for the first and `files: rm: changing /var/conf/x, ...` for the second
+    (once per command line; a root change over SFTP in `/sys` or `/var/conf`, and a setting, are
+    recorded too).
 14. **[ssh]** `echo x > /var/inbox/t.txt`, `cat /var/inbox/t.txt`, then `rm /var/inbox/t.txt`.
     If the first says `no such directory` (a card formatted before the layout's skeleton), make
     it on the console first: `mkdir /var` (if missing), then `mkdir /var/inbox`.
@@ -418,7 +433,7 @@ Keep one SSH session open beside the console.
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
     /review` without `rmt`.
 18. **[ssh]** `rm -r /var`, then `rm -r /`
-    You should see: `rm: /var: not allowed to change this path` and `rm: /: is the current
+    You should see: `rm: /var: not allowed to change this path (needs root)` and `rm: /: is the current
     directory or above it`; nothing deleted (`ls /var` as before).
 19. **[console]** A script (#685): `echo "# a test script" > /review/s.sh`, then append
     `echo "echo one" >> /review/s.sh`, `echo "-rm /review/nosuch" >> /review/s.sh`,
@@ -444,11 +459,10 @@ Keep one SSH session open beside the console.
 1. **[console]** `man`
    You should see: the list of pages. If it says there are none, `man install` and check it
    downloads them (needs GitHub's root trusted; if it fails at the TLS handshake, note it and use
-   `tools/man-install.sh $B` from **[host]**: it copies the archive to `/var/inbox/man.tgz` and
-   prints its SHA-256; on the console, in this order, `mv /var/inbox/man.tgz /var/conf/man.tgz`,
-   `sha256sum /var/conf/man.tgz` (it must print that hash; if not, `rm` it and upload again),
-   `man install --from /var/conf/man.tgz` (`--from` takes a file only from `/sys` or
-   `/var/conf`), which leaves the file there: `rm /var/conf/man.tgz`).
+   `tools/man-install.sh root@$B` from **[host]**: it copies the archive to `/var/conf/man.tgz`
+   over SFTP as root, runs `man install --from /var/conf/man.tgz` and `rm /var/conf/man.tgz`
+   in one SSH session, and exits non-zero unless the board says the pages were installed;
+   with a login that isn't root's it says root is needed and stops).
    You should see, for `man install`: `downloading <url>`, `downloaded 71 KB; checking`,
    `74 pages checked; installing`, then `74 pages installed in /sys/man`.
 2. `man intro`
@@ -718,7 +732,7 @@ Keep one SSH session open beside the console.
    authenticated)`. `uptime history` lists `nts verified (floor)` lines for NTS syncs.
 14. **[console]** `timectl set 25x`, `timectl set 2101-01-01`, then `timectl set` over SSH.
    You should see: the first two refused (`not set: give the time as ...`, `not set: the time
-   must be from this firmware's build to 2099-12-31`), the third refused as console only. Don't
+   must be from this firmware's build to 2099-12-31`), the third refused with `needs root`. Don't
    set a real time here: `timectl set` makes the clock unverified until the next sync, and a
    value before the last verified time gives a warning. (With a time set, `timectl sync` puts it
    right.)
@@ -828,7 +842,8 @@ redirects) and the minimum key sizes are recorded in
    You should see: the mail accounts on the card, one per line (name, `server:port`, `user ...`,
    `from ...`, `keep 500`), and never a password; or `no accounts (mail add <name> on the console)`.
 17. **[ssh]** `mail add review`
-   You should see: `mail add: only on the serial console (the password is typed there)`.
+   You should see: `mail add: needs root: log in as root (ssh root@<host>) or use the serial
+   console`.
 18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port
    [993]:` with Enter, `User name:` with `nobody@example.com`, and `From address [...]` and
    `Messages to keep per folder [500]:` with Enter.
@@ -907,7 +922,7 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
 32. `mail accounts`
    You should see: the account's line ends with who keeps the copy of sent mail: the server for
    a Gmail account, the board (append) for others. `mail sent <name> server|append` changes it,
-   on the console only. Don't.
+   as root only. Don't.
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
@@ -972,7 +987,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `core 1:` climbing to about 60 % in the first column after a minute (the
    1-minute average answers a step in about 60 s; dev-1 showed 66 % at 65 s) with `(lua running)`,
    core 0 unchanged; the health row `load  PASS  <when>  core 0 N %, core 1 N %, pass max N ms`
-   (a WARN only over 80 % on core 0; `health run` is console only, `health` over SSH shows the
+   (a WARN only over 80 % on core 0; `health run` is root only, `health` over SSH shows the
    row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
 15b. Right after 15a's `lua stop`: `mem`; then wait 35 s and `mem` again.
    You should see: first `lua` at about 32 KB (32772: the stack plus the allocator's tag) with the line `lua:   N peak of 32768 bytes of core 1
@@ -1057,8 +1072,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    (`no problems`, or the counts), and `the card stays unmounted: 'sd mount' mounts it again`.
    It only reads.
 7. `ls /`, then `sd`
-   You should see: `ls` refused with `the card was unmounted by 'sd check': 'sd mount' on the
-   serial console mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
+   You should see: `ls` refused with `the card was unmounted by 'sd check': 'sd mount' as
+   root mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
    mounts it again)`. Nothing in `dmesg` says `sd: mounted`.
 8. `sd mount`, then `ls /`
    You should see: the card's information (as `sd` shows it), then the listing.
@@ -1071,8 +1086,9 @@ Finishing it still writes a new configuration record, even when nothing changed,
 (whose configuration sectors the slot rules keep untouched) stop at step 5. The full first-time setup, from an empty configuration, is in
 [section 21](#21-disruptive-steps-optional).
 
-1. **[ssh]** `setup`
-   You should see: refused as console only.
+1. **[ssh]** `setup`, then **[root]** `setup`
+   You should see: both refused as console only (`setup: only on the serial console (not over
+   SSH, root or not)`).
 2. **[console]** `setup`
    You should see: `SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.`
    It doesn't ask for a console password (one is set), and asks

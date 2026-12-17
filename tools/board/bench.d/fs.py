@@ -101,7 +101,7 @@ def run(b):
     def script():
         b.out(f"rm -r {top}/s", 120)
         b.out(f"mkdir {top}/s")
-        secs, out = b.run(f"sh {top}/write.sh", 300)
+        secs, out = b.script(f"{top}/write.sh", 300)
         if re.search(r"^sh: ", out, re.M):
             raise benchlib.Failed("sh write.sh stopped", out[-200:])
         return d["script_files"] / secs

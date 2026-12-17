@@ -74,7 +74,7 @@ bool files_card_changed(files_card_t card) {
 }
 // files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
+    return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
 }
 // The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
 // they see the change too, as on the board; without, only the save's own releases (#849).

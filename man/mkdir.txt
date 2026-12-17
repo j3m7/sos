@@ -8,7 +8,7 @@ DESCRIPTION
     Creates each directory in turn; one that can't be made is reported, the
     rest are still made, and the command then fails. Ctrl-C stops between
     them. Patterns are expanded (man intro, PATTERNS): 'mkdir */old' makes
-    an old directory in each directory. Only the console may create anything
+    an old directory in each directory. Only root may create anything
     under /sys (system data: logs, manual pages, zones) or under /var/conf
     (settings: the extra TLS root certificates, mail accounts), or /var
     itself.

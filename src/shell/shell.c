@@ -620,7 +620,7 @@ static void format_temp_delta(char *out, size_t size, int tenths) {
     snprintf(out, size, "%s%s", tenths > 0 ? "+" : "", t);
 }
 
-// `temp cal [off | <degrees>]`: the chip temperature's calibration (a setting, so console only
+// `temp cal [off | <degrees>]`: the chip temperature's calibration (a setting, so root's
 // to change). <degrees> is what a reference thermometer beside the board reads now; the
 // difference from the sensor's own reading is stored and added to every reading after.
 static void cmd_temp_cal(shell_t *sh, const char *value) {
@@ -663,11 +663,11 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
     sensors_temp_offset_changed(old);
     format_temp_delta(d, sizeof(d), offset);
     if (!offset && !strcmp(value, "off")) {
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: chip temperature calibration off");
+        shell_log_change(sh, "config: chip temperature calibration off");
         shell_printf(sh, "chip temperature calibration: none (uncalibrated)\n");
         return;
     }
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: chip temperature calibration %s (sensor %s, "
+    shell_log_change(sh, "config: chip temperature calibration %s (sensor %s, "
                                            "reference %s)", d, r, ref_t);
     shell_printf(sh, "the sensor reads %s and the reference %s: %s is now added to every "
                      "reading\n", r, ref_t, d);
@@ -1219,12 +1219,13 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
 }
 
 // `log rotate [every <days>d | at <HH:MM>]`: rotate the log files now, or set when they rotate
-// (saved in the configuration). Console only: a rotation deletes the oldest files.
+// (saved in the configuration). Root's: a rotation deletes the oldest files.
 static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
     if (!shell_require_root(sh))
         return;
     sos_config_t *cfg = settings();
     if (!what) {
+        shell_log_change(sh, "log: rotation asked (each file in %s becomes <name>.1)", LOGFILE_DIR);
         const char *err = logfile_rotate();
         if (err) {
             shell_eprintf(sh, "not rotated: %s\n", err);
@@ -1243,8 +1244,8 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation every %lu day%s", days,
-                days == 1 ? "" : "s");
+        shell_log_change(sh, "config: log rotation every %lu day%s", days,
+                         days == 1 ? "" : "s");
         cfg->log_rotate_days = (uint16_t)days;
     } else if (!strcmp(what, "at") && value) {
         unsigned long h = strtoul(value, &end, 10), m = 0;
@@ -1260,7 +1261,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log rotation at %02lu:%02lu UTC", h, m);
+        shell_log_change(sh, "config: log rotation at %02lu:%02lu UTC", h, m);
         cfg->log_rotate_minute = (uint16_t)(h * 60 + m);
     } else {
         shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
@@ -1342,7 +1343,7 @@ static void cmd_log(shell_t *sh, char *args) {
     if (!shell_require_root(sh))
         return;
     // Logged before it applies: `log history err` would otherwise drop its own record.
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: log %s level %s (until reboot)", what, level);
+    shell_log_change(sh, "config: log %s level %s (until reboot)", what, level);
     if (!strcmp(what, "console"))
         log_set_console_level(l);
     else if (!strcmp(what, "history"))
@@ -1372,7 +1373,7 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
     }
     snprintf(field, size, "%s", value);
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s set to '%s'", what, field);
+    shell_log_change(sh, "config: %s set to '%s'", what, field);
     if (field == settings()->hostname)
         shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 }
@@ -1450,7 +1451,7 @@ static void glitch_status(shell_t *sh) {
     }
 }
 
-// `glitch`: the detector's setting, state and resets. Console only: `glitch on <0-3>` arms it now
+// `glitch`: the detector's setting, state and resets. Root's: `glitch on <0-3>` arms it now
 // and at every boot; `glitch off` disarms it; `glitch default` goes back to the default (armed at
 // the highest sensitivity); `glitch trig` makes a detector fire, to see a detector reset reported.
 static void cmd_glitch(shell_t *sh, char *args) {
@@ -1466,12 +1467,12 @@ static void cmd_glitch(shell_t *sh, char *args) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
         glitchdet_apply(0);
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: glitch detector off");
+        shell_log_change(sh, "config: glitch detector off");
         shell_printf(sh, "glitch detector off, now and at boot\n");
     } else if (!strcmp(sub, "default") && !arg) {
         settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_DEFAULT;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: glitch detector back to the default");
+        shell_log_change(sh, "config: glitch detector back to the default");
         if (glitchdet_apply(CONFIG_GLITCH_DEFAULT_MODE))
             shell_printf(sh, "glitch detector back to the default: armed at sensitivity %u, now "
                              "and at boot\n", (unsigned)CONFIG_GLITCH_DEFAULT_MODE - 1);
@@ -1484,8 +1485,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
         // Saved first: if arming resets the board at once, the guard at boot deals with it.
         settings()->glitch_detector = (uint8_t)setting;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: glitch detector on, sensitivity %c", arg[0]);
+        shell_log_change(sh,
+                         "config: glitch detector on, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
             shell_printf(sh, "glitch detector armed at sensitivity %c, now and at boot.\n"
                              "If it resets the board, `glitch off` turns it off; after %u resets "
@@ -1499,8 +1500,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
         unsigned setting = (unsigned)(arg[0] - '0') + 5;
         settings()->glitch_detector = (uint8_t)setting;
         save(sh);
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                "config: glitch detector watching, sensitivity %c", arg[0]);
+        shell_log_change(sh,
+                         "config: glitch detector watching, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
             shell_printf(sh, "watching at sensitivity %c, now and at boot: a trigger is logged "
                              "and shown by `glitch`; the board isn't reset\n", arg[0]);
@@ -1765,8 +1766,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         return;
     }
     if (!shell_is_console(sh)) {
-        shell_eprintf(sh, "the root secret can only be cleared on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_console(sh, "rootsecret forget");
         return;
     }
     if (consoleonly()) {
@@ -1993,7 +1993,7 @@ static void setup_finish(shell_t *sh) {
         config_wifi_set_first(c, setup_state.ssid, setup_state.password);
     memset(&setup_state, 0, sizeof(setup_state));
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: setup completed");
+    shell_log_change(sh, "config: setup completed");
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
     if (!c->key_count)
@@ -2107,7 +2107,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
         return;
     }
     save(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: console password set");
+    shell_log_change(sh, "config: console password set");
     // Whoever set it had the console open. Wrong answers counted against an earlier password
     // (or with none set) must not delay the first login with this one: the count kept in flash
     // and the one login.c took from it at boot both start again.
@@ -2152,8 +2152,7 @@ static void on_current_password(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_passwd(shell_t *sh) {
     if (!shell_is_console(sh)) {
-        shell_eprintf(sh, "the console password can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_console(sh, "passwd");
         return;
     }
     if (settings_console_has_password())
@@ -2314,8 +2313,7 @@ static void run_load(shell_t *sh, char *args) {
     if (w1 && strcmp(w1, "polls") == 0 && !w3 && (!w2 || strcmp(w2, "reset") == 0) &&
         !shell_is_root(sh)) {
         // A reset would cut a measurement short, and each print is a long pass of its own.
-        shell_eprintf(sh, "load polls: on the serial console only\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "load polls");
         return;
     }
     if (w1 && strcmp(w1, "polls") == 0 && !w3) {
@@ -2451,8 +2449,10 @@ static void run_crash(shell_t *sh, char *args) {
         return;
     }
 #endif
-    if (args)
+    if (args) {
+        shell_log_change(sh, "crash: %s asked (testing)", args);
         fault_test(args);
+    }
     shell_eprintf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
     shell_job_failed(sh);
 }
@@ -2589,7 +2589,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
     if (!p->halt) {
         if (lost)
             shell_job_failed(sh);
-        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' on the console or "
+        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
                          "'reboot' brings the card back)\n");
         return false;
     }
@@ -2608,8 +2608,8 @@ static void run_poweroff(shell_t *sh, char *args) {
         return;
     }
     if (halt && !shell_is_console(sh)) {
-        shell_eprintf(sh, "poweroff --halt: on the serial console only ('poweroff' alone works "
-                          "here: it unmounts the card and leaves the board running)\n");
+        shell_eprintf(sh, "poweroff --halt: only on the serial console, as root or not ('poweroff' "
+                          "alone works here: it unmounts the card and leaves the board running)\n");
         shell_job_failed(sh);
         return;
     }
@@ -2789,10 +2789,9 @@ static void cmd_health(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    // They take the CPU for a while (and later phases' full checks, the card): console only.
+    // They take the CPU for a while (and later phases' full checks, the card): root's.
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "checks can only be run on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "health run");
         return;
     }
 #ifdef SOS_TEST_COMMANDS
@@ -2885,6 +2884,8 @@ static void cmd_health(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "health: %s asked%s%.40s", full ? "full run" : "run", run && w2 ? " " : "",
+                     run && w2 ? w2 : "");
     health_job_t0 = time_us_64();
     health_format_header(row, sizeof(row));
     shell_printf(sh, "%s\n", row);
@@ -3161,18 +3162,7 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {
-    // The console's lock was checked on the raw line (run_line(), login_gate()).
-    // A `runv` handler gets the words; a `run` handler the rest joined, single-spaced (NULL
-    // without any).
-    const char *cmd = argv[0];
-    for (const shell_cmd_t *const *t = command_tables; *t; t++)
-        for (const shell_cmd_t *c = *t; c->name; c++)
-            if (!strcmp(cmd, c->name)) {
-                if (c->runv)
-                    c->runv(sh, argc, argv);
-                else
-                    c->run(sh, words_join(argc, argv));
-                return true;
-            }
-    return false;                           // run_line() says so, on the terminal
+    // The console's lock was checked on the raw line (run_line(), login_gate()); the rights of
+    // the words are checked by shell_dispatch(), which looks the command up in the tables.
+    return shell_dispatch(sh, command_tables, argc, argv);   // false: run_line() says so
 }

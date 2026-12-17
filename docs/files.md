@@ -26,12 +26,12 @@ included, and each shell has its own working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [plain]` | console only: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
-| `sd test [KB [keep]]`, `sd speed [MHz]` | console only: write/read benchmark (everything else waits meanwhile); SPI clock |
-| `sd unmount` | console only: unmount the card, to remove it; it stays unmounted until `sd mount` |
-| `sd mount` | console only: mount the card again after `sd unmount` or `sd check` |
-| `sd check` | console only, on an unmounted card: check its exFAT file system, reporting problems without writing |
-| `sd check fix` | console only, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (lost clusters, chains longer than their file, the allocation bitmap) |
+| `sd format [plain]` | root: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
+| `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
+| `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
+| `sd mount` | root: mount the card again after `sd unmount` or `sd check` |
+| `sd check` | root, on an unmounted card: check its exFAT file system, reporting problems without writing |
+| `sd check fix` | root, on an unmounted card: check, show what it would repair, and after `yes` repair what loses no data (lost clusters, chains longer than their file, the allocation bitmap) |
 
 Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write
 to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the command before them
@@ -79,10 +79,10 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   dropped, and the card is mounted again when it answers (the next file command, or the log
   writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
   before taking a card out anyway: nothing is cut mid-write.
-- **After `sd unmount`** the card stays unmounted until `sd mount` on the console (#766):
+- **After `sd unmount`** the card stays unmounted until `sd mount` (root, #766):
   nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
-  log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' on the
-  serial console mounts it again` (`by 'sd check'` after a check); `sd` says `unmounted by hand`. `sd format` still asks,
+  log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' as
+  root mounts it again` (`by 'sd check'` after a check); `sd` says `unmounted by hand`. `sd format` still asks,
   and mounts the card it formatted. `sd unmount` (and `sd format`, `sd check`) refuses while
   anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
   is reading (for up to 2 s after its last read) or a file being saved through the staging
@@ -92,7 +92,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   look, so it holds nothing: after the unmount it ends.
 - **Card detect:** the PiCowbell's socket switch reaches GP15 only with solder jumper SJ1 closed
   (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
-  `sd detect 15` on the console, or `sd_card_detect = 15` in a provisioning file. With it, a
+  `sd detect 15` as root, or `sd_card_detect = 15` in a provisioning file. With it, a
   card is unmounted the moment it's taken out and mounted when it's put in; after `sd unmount`,
   taking the card out and putting a card in (the same or another) mounts it, as `sd mount`
   would, and the log names the card: `sd: card put in after sd unmount: mounted <card id>`.
@@ -112,21 +112,22 @@ SOS keeps its own data in two trees; everything else on the card is yours
 | `/var/conf/mail/<name>` | mail accounts |
 | `/var/mail/<account>/` | mail (Maildir++); sync state in `/var/mail/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
-| `/var/inbox/` | files uploaded for a console install: the console moves one to `/var/conf` and checks its hash first; `man install --from` and `timectl zone install --from` take it from there |
+| `/var/inbox/` | files uploaded by any user: nothing installs from here, because any user can write it (`man install --from` and `timectl zone install --from` take their file from `/var/conf` or `/sys`, where only root writes: `tools/man-install.sh root@<host>` and `tools/tz-install.sh root@<host>` upload there) |
 
 Each writer makes the directories it needs, so a card that has never had a log line has no
 `/sys/log`.
 
 **Who may change what.** With the file commands (`cp`, `mv`, `rm`, `mkdir`, `tee` and `>`,
 `fetch`, `gzip`, `tar`, `edit`), SFTP or a Lua script:
-- `/sys` and everything in it: console only;
-- `/var` itself (renaming or removing it): console only;
-- `/var/conf` and everything in it: console only;
+- `/sys` and everything in it: root;
+- `/var` itself (renaming or removing it): root;
+- `/var/conf` and everything in it: root;
 - everything else, `/var/mail`, `/var/lua`, `/var/inbox` and `/var/tmp` included: any shell.
 
-SFTP and Lua scripts never have the console's rights, even when a script was started on the
-console. Anyone may read all of it. A refused change says `<command>: <path>: not allowed to
-change this path`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
+Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP session has the
+rights of the user who logged in). A Lua script and a cron task never have root's rights, even
+when started by root. Anyone may read all of it. A refused change says `<command>: <path>: not
+allowed to change this path (needs root)`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
 don't get past it (`/SYS.`, `\var\conf`, `/x/../sys`). SOS's own commands still write `/sys`
 from any shell, but only from sources the caller can't choose: the logger, and `man install`
 and `timectl zone install`, which download from fixed URLs.
@@ -272,7 +273,7 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
 FatFs keeps no journal, so a power cut during a write (and the log writer writes all the time)
 can leave lost clusters, a file whose size doesn't match its clusters, or clusters two files
-share. `sd check` looks for these, on the console, on an unmounted card:
+share. `sd check` looks for these, as root, on an unmounted card:
 
 ```
 sd unmount
@@ -350,7 +351,7 @@ least).
 
 ## Repairing the card
 
-`sd check fix` runs the same check, under the same rules (console only, unmounted card, nothing
+`sd check fix` runs the same check, under the same rules (root, unmounted card, nothing
 else reaches the card until it ends), then shows what it would repair and asks for `yes`, as
 `sd format` does. It repairs only what can't cost data a file still reaches (design:
 [§10 of the design note](design/sd-check.md#10-repair)):
@@ -482,5 +483,5 @@ sftp> get notes.txt
   failure.
 - Every change to the card, from SFTP or the file commands, passes one check,
   `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/sys`,
-  `/var` itself and `/var/conf`, which only the console may do (see
+  `/var` itself and `/var/conf`, which only root may do (see
   [What SOS keeps on the card](#what-sos-keeps-on-the-card)).

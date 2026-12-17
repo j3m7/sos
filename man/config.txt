@@ -11,7 +11,8 @@ DESCRIPTION
     trusted keys, the NTS server, the periodic sync, and the RTC and chip
     temperature calibrations. Changes made by 'setup', 'wifi', 'user', 'key',
     'hostname', 'timectl', 'temp cal' and 'passwd' are saved in flash
-    immediately, survive reflashing, and only the console can make them.
+    immediately, survive reflashing, and only root can make them ('setup',
+    'passwd' and 'config reset' only on the serial console).
 
     The record is stored sealed under a key derived from the board's root
     secret, in two alternating flash sectors with a sequence number and CRC, so

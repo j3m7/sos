@@ -52,7 +52,7 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
   the settings load at boot, and when it changes, if the chip doesn't already hold it. The
   setting, not the chip, is the reference: the register is lost with the coin cell.
 - **SNTP:** NTS is the only automatic source, with no fallback to plain NTP. `timectl sync sntp`
-  (console only) does one unauthenticated SNTP sync (lwIP's SNTP app), and `timectl` then shows the time as
+  (root) does one unauthenticated SNTP sync (lwIP's SNTP app), and `timectl` then shows the time as
   unauthenticated.
 
 ## NTS: authenticated NTP (RFC 8915)
@@ -78,7 +78,7 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
     done. When the cookies run out, the server sends an NTSN Kiss-o'-Death, or the configured
     server changes, the next sync does a new key exchange.
   - `nts ke [host]` and `nts query` run the two steps by hand; they don't set the clock.
-    Naming another host is console only.
+    Naming another host is root only.
   - An NTS NAK is not authenticated, so it only counts if no valid reply follows before the
     query times out; then the keys are dropped and the sync does one new key exchange.
 
@@ -116,8 +116,8 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   header's offset) parse the saved rule themselves; Lua keeps the zone its script started with.
 - **`tzzone.c`** is `timectl zone` (`tzzone_command()`) and the `local:` line of `timectl`
   (`tzzone_print_local()`):
-  - `timectl zone <name>` (console only) looks the name up in the card's bundle and saves its
-    spelling and rule; `timectl zone utc` (console only) clears both. Both are logged under
+  - `timectl zone <name>` (root) looks the name up in the card's bundle and saves its
+    spelling and rule; `timectl zone utc` (root) clears both. Both are logged under
     `LOG_AUTH`. `timectl zone` alone shows the zone and says whether the card's bundle has a
     different rule for it; the saved rule stays in use until `timectl zone <name>` is run again.
   - `timectl zone list [<prefix>]` lists the card's zones, and `timectl zone install` downloads the
@@ -128,14 +128,13 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     lines per pass, once, and the committed file's size is compared with it. It writes
     `/sys/tz` directly from any shell, since the source is fixed (docs/design/fs-layout.md
     §3.1).
-  - `timectl zone install --from <file>` (console only: it names the source, and only from `/sys`
+  - `timectl zone install --from <file>` (root: it names the source, and only from `/sys`
     or `/var/conf`, where only root writes: users.md §8.1) copies a bundle on
     the card into the same temporary file (a job: the copy in steps, a gzipped one inflated in
     one), checks it as a download is, puts it in place and
-    removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
-    SFTP and prints its SHA-256; the console moves it to `/var/conf` first, checks the hash
-    there with `sha256sum`, and only then installs.
-  - Tab after `timectl zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
+    removes the file given. `tools/tz-install.sh root@<host>` uploads one to `/var/conf/zones.bundle` over
+    SFTP as root and runs the install in one SSH session (`tools/board/rootrun.py`).
+  - Tab after `timectl zone` (`tzzone_tab()`) offers `list` and `install`, and, in a root shell, `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).
   - A saved rule that no longer parses makes `local:` say so instead of showing a wrong time.

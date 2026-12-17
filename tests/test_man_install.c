@@ -95,6 +95,19 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 
+// The record of changes: what was logged to the auth facility since start().
+static char logged[2048];
+void log_msg(int priority, const char *fmt, ...) {
+    if (priority != (SOS_LOG_AUTH | SOS_LOG_NOTICE))
+        return;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+    strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
+}
+
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     shell_write(sh, buf, len);
 }
@@ -195,12 +208,12 @@ bool files_card_changed(files_hold_t hold) {
 }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
 
-// A shell's cred, as files.c gives it: the console's for the console, else a user's. With
-// creds_as_user, the console's shell too is a user's (a test that man.c asks as the shell where
+// A shell's cred, as files.c gives it: root's for a root shell, else a user's. With
+// creds_as_user, the root shell too is a user's (a test that man.c asks as the shell where
 // it should, and as the system where it should).
 static bool creds_as_user;
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh->io->console && !creds_as_user ? &FS_CONSOLE : &FS_USER;
+    return shell_is_root(sh) && !creds_as_user ? &FS_ROOT : &FS_USER;
 }
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
@@ -307,6 +320,8 @@ static void start(void) {
     files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    strcpy(sh.user, "root");
+    logged[0] = '\0';
     strcpy(sh.cwd, "/");
     out_len = 0;
     out[0] = '\0';
@@ -581,14 +596,13 @@ TEST(a_404_tries_nothing_else) {
     CHECK_EQ(http_starts, 1);
     CHECK(strstr(last_url, "/main/") == NULL);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab) on GitHub") != NULL);
-    // The whole hint, not cut: the move first, then the hash, only then the install.
-    CHECK(strstr(out, "prints its SHA-256; then on the console, in this order:\n"
-                      "  mv /var/inbox/man.tgz " CARD_CONF "/man.tgz\n"
-                      "  sha256sum " CARD_CONF "/man.tgz\n"
-                      "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
-                      "upload again. If so:\n"
-                      "  man install --from " CARD_CONF "/man.tgz\n"
-                      "  rm " CARD_CONF "/man.tgz\n") != NULL);
+    // The whole hint, not cut: root puts the archive in /var/conf, then installs it. Nothing of the
+    // interim workflow (the inbox, a hash to compare) is left.
+    CHECK(strstr(out, "from this machine, as root: tools/man-install.sh root@<host> puts the "
+                      "archive in " CARD_CONF " and installs it\n"
+                      "or put it in " CARD_CONF "/man.tgz yourself (root over SFTP) and, as "
+                      "root: man install --from " CARD_CONF "/man.tgz\n") != NULL);
+    CHECK(strstr(out, "inbox") == NULL && strstr(out, "sha256sum") == NULL);
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);
@@ -602,7 +616,7 @@ TEST(a_dirty_build_asks_nothing) {
     man("install");
     CHECK_EQ(http_starts, 0);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab-dirty)") != NULL);
-    CHECK(strstr(out, "  man install --from " CARD_CONF "/man.tgz\n") != NULL);
+    CHECK(strstr(out, "root: man install --from " CARD_CONF "/man.tgz\n") != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
 }
@@ -1034,9 +1048,12 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     serve(pages);
     man("install --clean");
     CHECK(ask_fn != NULL && ask_holder == &sh);
-    static shell_t other;                               // a second root shell: another console
+    static shell_t other;                               // a second root shell: root over SSH, slot 2
     memset(&other, 0, sizeof(other));
-    other.io = &io_console;
+    other.io = &io_ssh;
+    other.uid = SHELL_UID_ROOT;
+    strcpy(other.user, "root");
+    other.slot = 2;
     strcpy(other.cwd, "/");
     nth_bind(&other);
     shell_answer_fn fn = ask_fn;
@@ -1047,7 +1064,7 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     out[0] = '\0';
     man_command(&other, strcpy((char[32]){0}, "install --clean"));
     CHECK(strstr(out, "man install --clean: busy: console has a question open: try again "
-                      "when it is answered\n") != NULL);
+                      "when it is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     CHECK_EQ(http_starts, starts);
     CHECK_EQ(failed_calls, fails + 1);
     CHECK(ask_fn == fn && ask_arg == arg && ask_holder == &sh);   // the first's question stands
@@ -1064,25 +1081,73 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     man_command(&other, strcpy((char[32]){0}, "install --clean"));
     CHECK(strstr(out, "busy") == NULL);
     CHECK(ask_holder == &other);
+    // The other way round: root over SSH holds the question and the console is refused, by name.
+    out_len = 0;
+    out[0] = '\0';
+    man("install --clean");
+    CHECK(strstr(out, "man install --clean: busy: root/2 has a question open: try again "
+                      "when it is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     // A plain install and a --from install ask nothing, so they are never refused for a question.
     answer(NULL);
     finish();
 }
 
-// From SSH, --clean installs without the clean part: no question, nothing removed, and the
-// count says the console removes them.
-TEST(clean_from_ssh_installs_without_it) {
+// An ordinary user's --clean (over SSH, or on the console's channel) installs without the clean
+// part: no question, nothing removed, and the count says root removes them. Root over SSH is
+// asked what to remove, as the console is (users.md §8.1: it removes pages from /sys).
+TEST(clean_by_a_user_installs_without_it) {
+    for (int channel = 0; channel < 2; channel++) {
+        start();
+        old_pages();
+        sh.io = channel ? &io_console : &io_ssh;
+        sh.uid = 1000;
+        serve(pages);
+        man("install --clean");
+        CHECK(strstr(out, "man install: --clean needs root: installing without it") != NULL);
+        CHECK(strstr(out, "2 pages installed") != NULL);
+        CHECK(strstr(out, "'man install --clean' as root removes them") != NULL);
+        CHECK_EQ(asks, 0);
+        CHECK(old_kept() && others_kept());
+        finish();
+    }
+}
+
+TEST(clean_by_root_over_ssh_asks_and_removes) {
     start();
     old_pages();
-    sh.io = &io_ssh;
+    sh.io = &io_ssh;                                    // uid 0: root over SSH
     serve(pages);
     man("install --clean");
-    CHECK(strstr(out, "--clean is console only: installing without it") != NULL);
+    CHECK(strstr(out, "needs root") == NULL);
     CHECK(strstr(out, "2 pages installed") != NULL);
-    CHECK(strstr(out, "'man install --clean' on the console removes them") != NULL);
-    CHECK_EQ(asks, 0);
-    CHECK(old_kept() && others_kept());
+    CHECK_EQ(asks, 1);
+    CHECK(ask_fn != NULL && ask_holder == &sh);
+    answer("yes");
+    CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
+    CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
+    // The record names who: here root over SSH (this channel has no key to add).
+    CHECK(strstr(logged, "man install: 2 pages installed in " CARD_MAN_DIR ", by root\n") != NULL);
+    CHECK(strstr(logged, "man install --clean: 2 old pages removed from " CARD_MAN_DIR
+                         ", by root\n") != NULL);
     finish();
+}
+
+TEST(from_is_roots_not_a_users) {
+    for (int who = 0; who < 3; who++) {
+        start();
+        sh.io = who == 1 ? &io_console : &io_ssh;       // root over SSH, the console, a user
+        sh.uid = who == 2 ? 1000 : SHELL_UID_ROOT;
+        put_file(CARD_CONF "/man.tgz", pages);
+        man("install --from " CARD_CONF "/man.tgz");
+        if (who < 2) {
+            CHECK(strstr(out, "2 pages installed") != NULL);
+        } else {
+            CHECK(strstr(out, "man install --from: needs root: log in as root (ssh root@<host>) "
+                              "or use the serial console\n") != NULL);
+            CHECK(strstr(out, "pages installed") == NULL);
+        }
+        finish();
+    }
 }
 
 // More old pages than one question lists: the first MAN_CLEAN_MAX (64), "... and N more"; 'yes'
@@ -1473,7 +1538,9 @@ TEST_MAIN(
     RUN(clean_asks_then_removes_the_listed_pages);
     RUN(clean_answers_only_its_own_question_on_its_card);
     RUN(a_second_clean_is_refused_while_the_first_question_is_open);
-    RUN(clean_from_ssh_installs_without_it);
+    RUN(clean_by_a_user_installs_without_it);
+    RUN(clean_by_root_over_ssh_asks_and_removes);
+    RUN(from_is_roots_not_a_users);
     RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(a_partial_install_never_cleans);
     RUN(many_old_pages_over_two_questions);

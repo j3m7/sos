@@ -28,7 +28,7 @@ static void show_ntp_sync_hours(shell_t *sh) {
         shell_printf(sh, "ntp sync: off (RTC only; 'timectl sync' syncs once)\n");
 }
 
-// `timectl auto [off | <hours>]`: periodic NTS sync (a setting, so console only to change).
+// `timectl auto [off | <hours>]`: periodic NTS sync (a setting, so root's to change).
 static void cmd_time_auto(shell_t *sh, const char *value) {
     while (*value == ' ')
         value++;
@@ -52,13 +52,13 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
     settings()->ntp_sync_hours = (uint16_t)hours;
     shell_save_settings(sh);
     if (hours)
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync every %lu h", hours);
+        shell_log_change(sh, "config: ntp sync every %lu h", hours);
     else
-        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: ntp sync off");
+        shell_log_change(sh, "config: ntp sync off");
     show_ntp_sync_hours(sh);
 }
 
-// `timectl cal [off | <ppm>]`: RTC calibration (a setting, so console only to change). The value is
+// `timectl cal [off | <ppm>]`: RTC calibration (a setting, so root's to change). The value is
 // how fast the RTC runs, in ppm (negative: slow); the RTC is then slowed, or sped up, by the
 // nearest amount its offset register can do.
 static void cmd_time_cal(shell_t *sh, const char *value) {
@@ -87,7 +87,7 @@ static void cmd_time_cal(shell_t *sh, const char *value) {
     shell_save_settings(sh);
     bool applied = timesync_apply_cal();
     timesync_cal_str(cal, sizeof(cal));
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: rtc calibration %s", cal);
+    shell_log_change(sh, "config: rtc calibration %s", cal);
     shell_printf(sh, "rtc calibration: %s%s\n", cal,
                  applied ? "" : " (saved, but the RTC didn't take it)");
 }
@@ -100,7 +100,7 @@ static void show_ntp_server(shell_t *sh) {
         shell_printf(sh, "nts server: %s (build default)\n", SOS_NTS_SERVER);
 }
 
-// `timectl server [<name> | default]`: NTS server (a setting, so console only to change). Its
+// `timectl server [<name> | default]`: NTS server (a setting, so root's to change). Its
 // certificate chain must end at a built-in root (src/tls/tls_roots.c).
 static void cmd_time_server(shell_t *sh, const char *value) {
     while (*value == ' ')
@@ -124,15 +124,15 @@ static void cmd_time_server(shell_t *sh, const char *value) {
         snprintf(c->ntp_server, sizeof(c->ntp_server), "%s", value);
     }
     shell_save_settings(sh);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: nts server set to '%s'",
-            c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
+    shell_log_change(sh, "config: nts server set to '%s'",
+                     c->ntp_server[0] ? c->ntp_server : SOS_NTS_SERVER);
     show_ntp_server(sh);
     shell_eprintf(sh, "used from the next sync ('timectl sync' to sync now)\n");
 }
 
 #define TIME_SET_FORMS "YYYY-MM-DD HH:MM[:SS] (UTC) or Unix seconds"
 
-// `timectl set <YYYY-MM-DD HH:MM[:SS] | unix s>` (console only): the last resort when no sync works
+// `timectl set <YYYY-MM-DD HH:MM[:SS] | unix s>` (root's): the last resort when no sync works
 // (docs/design/time-trust.md §3.6). The clock and the RTC take it, unverified.
 static void cmd_time_set(shell_t *sh, const char *value) {
     while (*value == ' ')
@@ -167,7 +167,8 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         break;
     }
     timeconv_format(t, buf, sizeof(buf));
-    shell_eprintf(sh, "time:   %s UTC (from console, not verified since boot)\n", buf);
+    shell_log_change(sh, "config: clock set by hand to %s UTC", buf);
+    shell_eprintf(sh, "time:   %s UTC (set by hand, not verified since boot)\n", buf);
     int64_t floor = timesync_floor();
     if (timetrust_set_warns(t, floor)) {
         timeconv_format(floor, date, sizeof(date));
@@ -177,7 +178,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
 }
 
 #ifdef SOS_TEST_COMMANDS
-// `timectl rtc-set <time>` (test builds, console only): write the RTC alone, for the board run of
+// `timectl rtc-set <time>` (test builds, root's): write the RTC alone, for the board run of
 // docs/design/time-trust.md §5; the next boot reads it.
 static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     while (*value == ' ')
@@ -243,7 +244,7 @@ void timectl_command(shell_t *sh, char *args) {
                       : "nts: a sync is already running\n");
     else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
-        // against. So only on the console, like the configuration.
+        // against. So only root's, like the configuration.
         if (!shell_require_root(sh))
             return;
         if (!board_radio_ok()) {
@@ -251,6 +252,7 @@ void timectl_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
+        shell_log_change(sh, "config: unauthenticated clock sync (sntp) asked");
         shell_eprintf(sh, timesync_request_sntp()
                       ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
                         " started; 'timectl' shows the result\n"
@@ -307,7 +309,7 @@ void nts_command(shell_t *sh, char *args) {
     const char *host = args + 2;
     while (*host == ' ')
         host++;
-    // Another host makes the device connect out to it: console only. A session may run the
+    // Another host makes the device connect out to it: root's. An ordinary user may run the
     // exchange with the build-time default server (SOS_NTS_SERVER).
     if (*host && !shell_require_root(sh))
         return;
@@ -316,6 +318,8 @@ void nts_command(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    if (*host)                              // the board connects out to a host root named
+        shell_log_change(sh, "nts: key exchange with %.100s asked", host);
     shell_eprintf(sh, nts_ke_start(*host ? host : NULL)
                   ? "nts: key exchange started; 'nts' shows the result\n"
                   : "nts: a key exchange or query is already running\n");
@@ -329,7 +333,7 @@ void time_nts_servers(shell_value_fn fn, void *arg) {
         fn(set, "set with 'timectl server'", arg);
 }
 
-// `nts ke <host>` and `timectl server <name>`: those servers; console only, as another host is.
+// `nts ke <host>` and `timectl server <name>`: those servers; root's, as another host is.
 static void tab_nts_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
     if (shell_is_root(sh))
         time_nts_servers(fn, arg);

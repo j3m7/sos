@@ -2,52 +2,72 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Put the manual pages' archive (man/pages.tar.gz) on a board's SD card over SFTP, into the inbox
-# /var/inbox/man.tgz: tools/man-install.sh [user@]<host>. The board must trust your SSH key
-# (`key add`). It prints the archive's SHA-256; then, on the board's console, in this order:
+# Install the manual pages' archive (man/pages.tar.gz) on a board's SD card from this machine:
+# tools/man-install.sh root@<host>. It needs root, because /var/conf and /sys are where only root
+# writes (docs/design/users.md §7, §8.1): the board must trust your SSH key for root (`key add
+# root <key>` on its console, or as root). It
 #
-#   mv /var/inbox/man.tgz /var/conf/man.tgz
-#   sha256sum /var/conf/man.tgz
-#   (the same hash as printed here? if not: rm /var/conf/man.tgz and upload again)
-#   man install --from /var/conf/man.tgz
-#   rm /var/conf/man.tgz
+#   1. puts the archive in /var/conf/man.tgz over SFTP, written beside it and renamed into place,
+#      so a copy cut short leaves no half archive;
+#   2. has root run `man install --from /var/conf/man.tgz` and then `rm /var/conf/man.tgz`, over one
+#      `ssh -T` session, each line after the previous one has ended;
+#   3. checks that the board said the pages were installed, and exits non-zero if not.
 #
-# installs the pages into /sys/man. SFTP can't write /sys or /var/conf, where only root writes, and
-# `man install --from` takes its file only from there (docs/design/users.md §8.1). But /var/inbox
-# is writable by every user, who may have put a file of that name there: so the console moves the
-# file FIRST, after which nobody else can change it, and only then checks its hash against the one
-# printed here. That check is what makes the file the one uploaded, until root can upload straight
-# into /var/conf (step 5 of that note). The copy is removed after the install (`mv` replaces
-# nothing, so one left there would stop the next upload). The other way is `man install` on the
-# board, which downloads the archive from GitHub.
+# No other user can have changed a file in /var/conf, so there is no hash to check. With any other
+# login it says that root is needed and stops before it touches the board. The other way is
+# `man install` on the board, which downloads the archive from GitHub.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-host=${1:?usage: tools/man-install.sh [user@]<host>}
+target=${1:?usage: tools/man-install.sh root@<host>}
+# The name ssh will log in with: the one given, or the one its config picks for the host.
+# A failing `ssh -G` (no ssh, a name it can't read) says so and stops: it is not "another login".
+if ! sshcfg=$(ssh -G "$target" 2>&1); then
+    echo "man-install: ssh -G $target failed: $sshcfg" >&2
+    exit 2
+fi
+login=$(awk '$1 == "user" { print $2; exit }' <<<"$sshcfg")
+if [[ $login != root ]]; then
+    echo "man-install: the pages go to /sys/man through /var/conf, which only root may write." >&2
+    echo "Log in as root: tools/man-install.sh root@${target#*@}" >&2
+    echo "(the board must trust your key for root: 'key add root <key>' on its console)" >&2
+    exit 2
+fi
+host=${target#*@}
 tools/man-bundle.sh --check >/dev/null 2>&1 || {
     echo "man/pages.tar.gz is out of date: run tools/man-bundle.sh first" >&2
     exit 1
 }
-# Written beside it and renamed into place: a copy cut short leaves no half archive to install.
-if ! sftp -b - "$host" <<'SFTP'
--mkdir /var/inbox
-put man/pages.tar.gz /var/inbox/man.tgz.part
--rm /var/inbox/man.tgz
-rename /var/inbox/man.tgz.part /var/inbox/man.tgz
+# What a failure leaves in /var/conf, taken away again (best effort: the connection may be what
+# failed; the lines with a `-` go on past an error).
+cleanup() {
+    sftp -b - "root@$host" >/dev/null 2>&1 <<'SFTP' || true
+-rm /var/conf/man.tgz.part
+-rm /var/conf/man.tgz
+SFTP
+}
+# Written beside it and renamed into place, so a copy cut short leaves no half archive under the
+# real name; the rm and mkdir lines may fail (nothing there yet).
+if ! sftp -b - "root@$host" <<'SFTP'
+-mkdir /var
+-mkdir /var/conf
+put man/pages.tar.gz /var/conf/man.tgz.part
+-rm /var/conf/man.tgz
+rename /var/conf/man.tgz.part /var/conf/man.tgz
 SFTP
 then
-    echo "couldn't put the archive in /var/inbox. If the card has no /var, make it on the" >&2
-    echo "console: mkdir /var, then mkdir /var/inbox" >&2
+    echo "man-install: couldn't put the archive in /var/conf on $host" >&2
+    cleanup                                 # a `.part` the put left, or the old archive's gap
     exit 1
 fi
-# The board's sha256sum prints "<hash>  <name>" as GNU's does, the name as typed.
-sum=$(sha256sum man/pages.tar.gz | cut -d' ' -f1)
-echo "put the archive in /var/inbox/man.tgz on $host; now, on its console, in this order:"
-echo "  mv /var/inbox/man.tgz /var/conf/man.tgz"
-echo "  sha256sum /var/conf/man.tgz"
-echo "which must print exactly:"
-echo "  $sum  /var/conf/man.tgz"
-echo "If it differs, someone else's file was in the inbox: rm /var/conf/man.tgz and upload again."
-echo "If it is the same:"
-echo "  man install --from /var/conf/man.tgz"
-echo "  rm /var/conf/man.tgz"
+# The install, then the copy removed: `man install --from` keeps the file, and a copy left there
+# would be installed again by the next --from of the same name. Its own rm line does that; if the
+# second connection never got to run it (a login that failed), the copy is removed from here.
+status=0
+tools/board/rootrun.py "root@$host" \
+    "man install --from /var/conf/man.tgz" 'man install: [0-9]+ pages? installed in /sys/man' \
+    "rm /var/conf/man.tgz" "" || status=$?
+if [[ $status -ne 0 ]]; then
+    cleanup
+fi
+exit "$status"

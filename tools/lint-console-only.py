@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Console-only commands, said the same way in both places (#542): a command whose shell_cmd_t
-# entry carries SHELL_ROOT or SHELL_CONSOLE (the handler refuses other shells; Tab offers it on
-# the console only, as root rights are the console's alone for now) must have a manual page whose every SYNOPSIS form is marked "(console only)", which is what
+# Restricted commands, said the same way in both places (#542, docs/design/users.md section 12):
+# a command whose shell_cmd_t entry carries SHELL_ROOT (the handler refuses a shell that is not
+# root: Tab offers it only in a root shell) must have a manual page whose every SYNOPSIS form is
+# marked "(root)"; one that carries SHELL_CONSOLE (the serial console alone: what sets a board
+# up or brings it back) must have every form marked "(console only)". The marks are what
 # docs/commands.md's "where" column is made from (tools/man-docs.py). Hidden commands
-# (SHELL_HIDDEN) have no page and are skipped. Forms that are console only within an otherwise
-# open command are words in its word tables, checked by their handlers; not here.
+# (SHELL_HIDDEN) have no page and are skipped. Forms that are restricted within an otherwise
+# open command are words in its word tables, checked by their handlers and by tests/test_gates.c;
+# not here.
 #
 #   tools/lint-console-only.py [<checkout>]      (`just lint`, ctest lint_console_only)
 #
@@ -31,10 +34,10 @@ for path in sorted(glob.glob("src/**/*.c", recursive=True)):
         for m in ENTRY.finditer(table.group(1)):
             flags = m.group(2)
             if ("SHELL_ROOT" in flags or "SHELL_CONSOLE" in flags) and "SHELL_HIDDEN" not in flags:
-                restricted[m.group(1)] = path
+                restricted[m.group(1)] = (path, "console only" if "SHELL_CONSOLE" in flags else "root")
 
 bad = []
-for name, path in sorted(restricted.items()):
+for name, (path, level) in sorted(restricted.items()):
     page = os.path.join("man", name + ".txt")
     if not os.path.exists(page):
         bad.append(f"{name} ({path}): SHELL_ROOT or SHELL_CONSOLE, but no man/{name}.txt")
@@ -46,10 +49,11 @@ for name, path in sorted(restricted.items()):
             continue
         if inside and line.strip():
             synopsis.append(line.strip())
-    unmarked = [f for f in synopsis if "(console only)" not in f]
+    mark = "(%s)" % level
+    unmarked = [f for f in synopsis if mark not in f]
     if not synopsis or unmarked:
         bad.append(f"{name} ({path}): SHELL_ROOT or SHELL_CONSOLE, but man/{name}.txt doesn't mark "
-                   f"{', '.join(repr(f) for f in unmarked) or 'its SYNOPSIS'} '(console only)'")
+                   f"{', '.join(repr(f) for f in unmarked) or 'its SYNOPSIS'} '{mark}'")
 
 for b in bad:
     print("lint-console-only: " + b)

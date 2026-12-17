@@ -30,14 +30,14 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
 - **Rotation:** every 7 days at 00:00 UTC by default, each file becomes `<name>.1` (replacing
   the previous one) and a new one starts, so the card holds the current period and the one
   before. `log rotate` rotates now; `log rotate every <N>d` and `log rotate at <HH:MM>` change
-  when (saved in the configuration; console only). The time of the last rotation is kept on
+  when (saved in the configuration; root). The time of the last rotation is kept on
   the card (`/sys/log/.rotated`), so a reboot keeps the count and a rotation missed while the
   board was off happens at the first chance; without the clock set nothing rotates by date.
   Any file that reaches 1 MB also becomes `<name>.1`, clock or not, so a flood can't fill the
   card (`log` shows it).
 - **Protected:** `/sys/log`, like all of `/sys`, can be read from anywhere (SSH, SFTP, Lua)
-  but changed with file commands only on the console, so a session that gets in can't erase
-  its traces. The logger writes it whichever shell a message comes from.
+  but changed with file commands only by root, so a session that gets in as an ordinary user
+  can't erase its traces. The logger writes it whichever shell a message comes from.
 - `logger [-p <level>] <message>` adds a line to the log from any shell (facility `user`, at
   `notice` unless `-p` says otherwise), tagged with the shell it came from. At most 10 a second
   from all shells together, so sessions flooding it can't push a login out of the history
@@ -62,7 +62,7 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   an SDK panic doesn't wait for the watchdog: it stores what happened and resets at once. The
   boot log and `uptime` then show it, e.g. `last reset: hard fault on core 0 at 0x1000a3c4,
   called from 0x10004211 (bad memory access, CFSR 0x00008200)`. Look the addresses up in
-  `build/sos.dis`. The console command `crash fault|stack|panic|hang` stops the firmware in
+  `build/sos.dis`. The root command `crash fault|stack|panic|hang` stops the firmware in
   each way, for testing this.
 - SOS and the third-party code that takes outside input are built with stack canaries (#295,
   `-fstack-protector-strong`; the SDK runtime is not). When a buffer on the stack is
@@ -124,10 +124,10 @@ SSH and TLS rely on (Ed25519 signing and verifying, X25519, RSA certificate sign
 minute: the glitch detector's
 guard, both cores' stacks, free heap, the chip's temperature and the supply. `health` shows the
 latest result of each (PASS, WARN, FAIL or SKIP, with the reason), in any shell; `health run`
-and `health full` run them now, on the console only. A change of status is logged (`kern`): a
+and `health full` run them now, as root. A change of status is logged (`kern`): a
 healthy board logs only `health: boot checks ... in N ms`. A failed check refuses what depends
 on it (making keys, encrypting new data), never what only reads what is stored, until a run of
-it passes: `health run` on the console checks again, and a refused configuration change fails
+it passes: `health run` (root) checks again, and a refused configuration change fails
 its command (it holds only until a reboot). A check that couldn't run for want of memory is
 SKIP, which refuses nothing, and is tried again in 5 minutes. Lua scripts read
 the results with `sos.health()`. See `man health` and the design,
@@ -157,7 +157,7 @@ src/core/load.c, pure C with host tests.
 `temp` reads the RP2350's own temperature sensor. Uncalibrated it is a few degrees off: the
 sensor differs from chip to chip, and the conversion assumes the 3.3 V supply is exactly 3.3 V.
 That's fine for watching a change on one board. For an absolute figure, or to compare boards,
-calibrate it against a thermometer. `temp cal` (console only) stores the difference, at most
+calibrate it against a thermometer. `temp cal` (root) stores the difference, at most
 15 degrees either way, and adds it to every reading: `temp`, the log and the glitch
 detector's reports.
 
