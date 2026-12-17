@@ -1,16 +1,18 @@
 # Jobs in the shell: design note (#652)
 
-Status (2026-12-02): **building.** The user lifted the hold on 2026-12-02; the phases are
-issues #715 (phase 0), #716 (phase 1) and #717 (phase 2). Reviewed on 2026-12-01 (the Reviewer's
-six additions are folded in: §3.1 question state and the `SHELL_SCREEN` flag, §3.2 one background
-step per shell per pass, §3.3 the hide/show-input change, §3.5 what stays the terminal's, §3.6 heap
-tag and bigjob, §4.2 settled from the code). The user's intent: `tail -f` and `watch` on the
-board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long commands.
-The user decided §8 on 2026-12-01: background output is **held** until `fg` or the done notice
-(decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with one background
-step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`; file forms for all
-four filters; phase 0 first. After the memory costing (#652, 2026-12-02) the user added two more
-(§8, 7 and 8): stopped jobs and finished jobs with output not yet shown count toward the caps,
+Status (2026-12-16): built and merged: phase 0 (#715, PR #721), phase 1 (#716, PR #722), phase 2
+(#717, PR #724), phase 3, `watch` (#718, PR #723), and phase 4 (#719: PR #738, `bigjob`'s owner
+through Ctrl-Z, `bg` and `fg`, and PR #739, `attach` replays the jobs' held output). #652 is closed.
+Where the code differs from this note, the code is the reference. Reviewed on 2026-12-01 (the
+Reviewer's six additions are folded in: §3.1 question state and the `SHELL_SCREEN` flag, §3.2 one
+background step per shell per pass, §3.3 the hide/show-input change, §3.5 what stays the terminal's,
+§3.6 heap tag and bigjob, §4.2 settled from the code). The user's intent: `tail -f` and `watch` on
+the board, and proper job management (`&`, `jobs`, `fg`, `bg`, Ctrl-Z, `kill`) for the long
+commands. The user decided §8 on 2026-12-01: background output is **held** until `fg` or the done
+notice (decision 1, against the recommendation: §3.3 is written for that); caps 4/6 with one
+background step per shell per pass; Ctrl-Z never stops a full-screen program; `dmesg -w`; file forms
+for all four filters; phase 0 first. After the memory costing (#652, 2026-12-02) the user added two
+more (§8, 7 and 8): stopped jobs and finished jobs with output not yet shown count toward the caps,
 and held output has a board-wide limit of 16 KB, at which jobs pause and nothing is dropped.
 
 ## 1. The problem

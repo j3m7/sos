@@ -1,10 +1,11 @@
 # Name resolution: design note (#610, #616)
 
-Status (2026-12-01): a record of the assessment, with the user's decisions; nothing built. Two
-issues came out of it, both queued after the audit work and its follow-ups: #616 (count lookup
-outcomes, so the resolver's table is judged on evidence) first, then #610 (show the resolvers,
-static resolvers, static IP settings). Encrypted DNS and an SOS-side cache were assessed and
-set aside; the reasons are here so the question isn't reopened from scratch.
+Status (2026-12-16): a record of the assessment, with the user's decisions. Both issues that
+came out of it are built and closed: #616 (count lookup outcomes, so the resolver's table is
+judged on evidence; PR #648) and #610 (show the resolvers, static resolvers, static IP settings:
+`net dns`, `net ip`; PR #649). Encrypted DNS and an SOS-side cache were assessed and set aside;
+the reasons are here so the question isn't reopened from scratch. §1 describes the board before
+those two changes.
 
 ## 1. What the board does today
 

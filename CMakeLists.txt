@@ -479,6 +479,7 @@ set(SOS_SOURCES_FILES
     src/tls/certadd.c
     src/ssh/sftp_fs.c
     src/edit/edit.c
+    src/edit/fsedit.c
     src/man/man.c
     src/man/man_topic.c
     src/files/fsck.c
