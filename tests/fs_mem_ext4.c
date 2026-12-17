@@ -27,6 +27,9 @@
 //     it stops the run (ext4 would write past the size it was given).
 //   - fs_mem_refuse(): ext4 refuses only what its shape check refuses: a test that asks stops
 //     the run, naming the hook.
+//
+// And one thing fs_mem has no counterpart for: power cuts, from the image's recorded writes
+// (fs_mem_ext4.h).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +41,7 @@
 #include <ext4_inode.h>
 
 #include "ext4_ramdisk.h"
+#include "fs_mem_ext4.h"
 #include "fs/ext4_format.h"
 #include "fs/fs_ext4.h"
 #include "fs/fs_mem.h"
@@ -544,7 +548,154 @@ static void start(void) {
     atexit(at_exit);
 }
 
+// --- power cuts (fs_mem_ext4.h) -----------------------------------------------------------------
+
+typedef struct {
+    uint64_t sector;
+    uint32_t count;
+    uint8_t *data;
+} cut_write_t;
+
+static cut_write_t *record;
+static size_t record_n, record_cap;
+static bool recording;
+static uint8_t *record_start;                   // the image when the record began
+static bool record_held;                        // record_start is this record's (not dropped)
+
+static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
+    (void)ctx;
+    if (!recording)
+        return;
+    if (record_n == record_cap) {
+        record_cap = record_cap ? record_cap * 2 : 1024;
+        record = realloc(record, record_cap * sizeof *record);
+    }
+    uint8_t *data = record ? malloc(count * 512u) : NULL;
+    if (!data) {
+        fprintf(stderr, "fs_mem_ext4: no memory for the record of writes\n");
+        exit(1);
+    }
+    memcpy(data, buf, count * 512u);
+    record[record_n++] = (cut_write_t){ sector, count, data };
+}
+
+static void record_drop(void) {
+    for (size_t i = 0; i < record_n; i++)
+        free(record[i].data);
+    record_n = 0;
+    recording = false;
+    record_held = false;
+}
+
+void fs_mem_ext4_record(void) {
+    record_drop();
+    if (!mounted_now) {
+        fprintf(stderr, "fs_mem_ext4: a record starts on a mounted card\n");
+        exit(1);
+    }
+    if (fs_ext4_backend.sync_all() != FS_OK) {
+        fprintf(stderr, "fs_mem_ext4: the sync before the record failed\n");
+        exit(1);
+    }
+    if (!record_start && !(record_start = malloc(IMAGE_BYTES)))
+        exit(1);
+    memcpy(record_start, rd.image, IMAGE_BYTES);
+    rd.on_write = on_write;
+    recording = true;
+    record_held = true;
+}
+
+unsigned fs_mem_ext4_recorded(void) {
+    return (unsigned)record_n;
+}
+
+// The bytes of the files under `dir`, as the ledger counts them.
+static uint64_t bytes_under(const char *dir) {
+    static char path[1100];
+    uint64_t sum = 0;
+    ext4_dir d;
+    if (ext4_dir_open(&d, dir) != EOK)
+        return 0;
+    size_t dlen = strlen(dir);
+    const ext4_direntry *e;
+    while ((e = ext4_dir_entry_next(&d)) != NULL) {
+        if (e->name_length + dlen + 2 > sizeof path ||
+            (e->name_length == 1 && e->name[0] == '.') ||
+            (e->name_length == 2 && e->name[0] == '.' && e->name[1] == '.'))
+            continue;
+        uint64_t at = d.next_off;
+        snprintf(path, sizeof path, "%s%s%.*s", dir, dlen > 1 ? "/" : "", (int)e->name_length,
+                 (const char *)e->name);
+        if (e->inode_type == EXT4_DE_DIR) {
+            char *sub = strdup(path);
+            ext4_dir_close(&d);                 // one directory open at a time
+            sum += bytes_under(sub);
+            free(sub);
+            if (ext4_dir_open(&d, dir) != EOK)
+                return sum;
+            d.next_off = at;
+        } else if (e->inode_type == EXT4_DE_REG_FILE) {
+            fs_stat_t st;
+            if (fs_ext4_backend.stat(path, &st) == FS_OK)
+                sum += st.size;
+        }
+    }
+    ext4_dir_close(&d);
+    return sum;
+}
+
+void fs_mem_ext4_cut(unsigned k) {
+    if (!record_held || k > record_n) {
+        fprintf(stderr, "fs_mem_ext4: a cut after write %u of %u recorded\n", k,
+                (unsigned)record_n);
+        exit(1);
+    }
+    recording = false;
+    // What the unmount writes lands on an image about to be replaced: nothing of it is kept.
+    fs_ext4_backend.unmount();
+    memcpy(rd.image, record_start, IMAGE_BYTES);
+    for (unsigned i = 0; i < k; i++)
+        memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
+    mount_or_die();
+    dirs_now = files_now = write_opens = 0;
+    memset(writers, 0, sizeof writers);
+    memset(fail_at, 0, sizeof fail_at);
+    memset(fail_on, 0, sizeof fail_on);
+    faked_n = 0;
+    used_bytes = bytes_under("/");
+}
+
+uint64_t fs_mem_ext4_blocks(const char *path) {
+    uint32_t ino = 0;
+    struct ext4_inode inode;
+    struct ext4_sblock *sb = NULL;
+    if (fs_ext4_backend.sync_all() != FS_OK || ext4_raw_inode_fill(path, &ino, &inode) != EOK ||
+        ext4_get_sblock("/", &sb) != EOK) {
+        fprintf(stderr, "fs_mem_ext4: %s's blocks can't be read\n", path);
+        exit(1);
+    }
+    return ext4_inode_get_blocks_count(sb, &inode) * 512u;
+}
+
+uint64_t fs_mem_ext4_free_bytes(void) {
+    uint64_t total = 0, free_bytes = 0;
+    if (fs_ext4_backend.sync_all() != FS_OK || fs_ext4_backend.space(&total, &free_bytes) != FS_OK) {
+        fprintf(stderr, "fs_mem_ext4: the free space can't be read\n");
+        exit(1);
+    }
+    return free_bytes;
+}
+
+bool fs_mem_ext4_sound(void) {
+    int status = check_image();                 // unmounts first
+    mount_or_die();
+    dirs_now = files_now = write_opens = 0;
+    memset(writers, 0, sizeof writers);
+    return status == 0;
+}
+
 void fs_mem_reset(void) {
+    record_drop();
     if (!started)
         start();
     else if (check_image() != 0)

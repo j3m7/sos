@@ -4,7 +4,7 @@
 // A directory tree on the card, depth first, a step at a time (#675, #680): for the commands that
 // walk a whole tree as a shell job (`rm -r`, `du`), so a tree of any size never holds the main
 // loop. Through the file layer (src/fs/fs.h), as the cred walk_start() is given; host tested on
-// real FatFs through the layer's FatFs backend.
+// the card in memory and over ext4 (tests/test_rm.c, tests/test_du.c).
 //
 // Each walk_next() does at most one fs_readdir() (and the fs_opendir() or fs_closedir() around
 // it), so a caller bounds its pass by counting calls or time. The state is one struct, in the
@@ -21,8 +21,9 @@
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
 // opened again doesn't read past an entry that is gone. FatFs marks a deleted entry's slots free
-// in place, so the open directory's position stays valid (tests/test_rm_fatfs.c checks it on
-// exFAT).
+// in place; ext4's handle resumes after the hash key of the last entry it gave, which a deletion
+// doesn't change. The open directory's position stays valid either way (tests/test_rm.c checks
+// it on the card in memory and over ext4).
 // Anything else that changes a directory during the walk (another shell, SFTP) may make a
 // reopened level miss or repeat an entry, as with `tar c`.
 //

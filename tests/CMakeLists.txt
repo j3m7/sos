@@ -106,7 +106,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -115,7 +115,7 @@ add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -213,6 +213,15 @@ add_executable(test_sftp_fs ${SOS_ROOT}/src/core/loopwake.c test_sftp_fs.c ${SOS
 target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
+
+# src/files/files.c's credentials (the table behind files_cred(), docs/design/users.md §7) and the
+# SFTP session being served, over the layer's backend in memory: who may change a protected path.
+add_executable(test_cred ${SOS_ROOT}/src/core/loopwake.c test_cred.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_cred PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
+add_test(NAME cred COMMAND test_cred)
 
 # src/shell/words.c: the shell's tokenizer (quotes, backslashes, operators) and the join.
 # src/files/cardid.{c,h}: the card at an answer is the card asked about (#559), and named (#663).
@@ -953,6 +962,7 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 # The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
 # stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
 add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/rights.c
+    ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
@@ -1291,6 +1301,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk. Without a
     # pool as the default image builds it (ext4: FS_BUFFERS_IN_PSRAM), and as the FatFs one.
     set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
+        ${SOS_ROOT}/src/shell/question.c
         ${SOS_CERTCHAIN_SRC})
     foreach(variant IN ITEMS "certadd;1" "certadd_fatfs;0")
         list(GET variant 0 name)
@@ -1317,7 +1328,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC), as the default image's
     # (ext4: FS_BUFFERS_IN_PSRAM), its twin certstore_ext4 (below) too; certstore_fatfs as the
     # FatFs image's.
-    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+    add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1338,7 +1349,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     add_test(NAME certstore_fatfs COMMAND test_certstore_fatfs)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
     # in the pool, as over ext4 (FS_BUFFERS_IN_PSRAM), then a full pool's fallback to SRAM.
-    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c
+    add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c
         ${SOS_ROOT}/src/tls/tls_roots.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
@@ -1695,26 +1706,16 @@ add_test(NAME sd_read_end COMMAND test_sd_read_end)
 
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
-# as its twin), and as test_lua_held_fatfs over the FatFs backend on an exFAT image
-# (LUA_TEST_FATFS), with the tests of FatFs's directory layout.
+# as its twin).
 add_executable(test_lua_held test_lua_held.c layer_files.c ${SOS_ROOT}/src/lua/lua_held.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_lua_held PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_lua_held PRIVATE FS_MEM_ENTRIES=4096)
 add_test(NAME lua_held COMMAND test_lua_held)
-add_executable(test_lua_held_fatfs test_lua_held.c layer_files.c fsck_disk.c
-    ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
-target_include_directories(test_lua_held_fatfs PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_lua_held_fatfs PRIVATE LUA_TEST_FATFS=1)
-target_link_libraries(test_lua_held_fatfs PRIVATE fatfs_host)
-target_link_options(test_lua_held_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
-add_test(NAME lua_held_fatfs COMMAND test_lua_held_fatfs)
 # src/lua/lua_dir.c: sos.dir and sos.list (#990) with a real Lua state capped at 128 KB, over
 # lua_held.c: thousands of entries in fixed memory where sos.list runs out, a loop that removes
 # what it is given, an early end letting go, failures, nested loops; through the file layer over
-# its card in memory (room for 16384 entries; over ext4 as its twin), and as test_lua_dir_fatfs
-# over the FatFs backend on an exFAT image (LUA_TEST_FATFS).
+# its card in memory (room for 16384 entries; over ext4 as its twin).
 add_executable(test_lua_dir test_lua_dir.c layer_files.c ${SOS_ROOT}/src/lua/lua_dir.c
     ${SOS_ROOT}/src/lua/lua_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
@@ -1722,14 +1723,6 @@ target_include_directories(test_lua_dir PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_lua_dir PRIVATE FS_MEM_ENTRIES=16384)
 target_link_libraries(test_lua_dir PRIVATE lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
-add_executable(test_lua_dir_fatfs test_lua_dir.c layer_files.c fsck_disk.c
-    ${SOS_ROOT}/src/lua/lua_dir.c ${SOS_ROOT}/src/lua/lua_held.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_FAT_SRC})
-target_include_directories(test_lua_dir_fatfs PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_lua_dir_fatfs PRIVATE LUA_TEST_FATFS=1)
-target_link_libraries(test_lua_dir_fatfs PRIVATE fatfs_host lua_host)
-target_link_options(test_lua_dir_fatfs PRIVATE -Wl,--wrap=get_fattime)   # fs_close_at()
-add_test(NAME lua_dir_fatfs COMMAND test_lua_dir_fatfs)
 
 # A failed CTRL_SYNC reaches f_sync() and f_close() (#494: the board's glue now passes it on).
 # f_close() wrapped as in the firmware (src/fs/fat/fclose_wrap.c): the lock slot is released.
@@ -1749,30 +1742,6 @@ target_link_libraries(test_fsops PRIVATE fatfs_host)
 add_test(NAME fsops COMMAND test_fsops)
 
 
-# src/files/tar.c on real FatFs (#557): tar xf dates what it extracts through f_utime(), on
-# exFAT; the rest of tar is test_tar's, on the layer's backend in memory (fs_mem.c).
-add_executable(test_tar_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tar_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tar.c
-    ${SOS_ROOT}/src/fs/fat/fattime.c
-    ${SOS_ROOT}/src/files/tar_create.c ${SOS_ROOT}/src/files/tar_parse.c
-    ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
-    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
-    ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
-    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-# fatfs_host's ff.h and ffconf.h; tests/stubs gives pico/stdlib.h.
-target_include_directories(test_tar_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_tar_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-    ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_tar_fatfs PRIVATE
-    ARCHIVES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/archives")
-target_link_libraries(test_tar_fatfs PRIVATE fatfs_host zlib_host)
-# FatFs's get_fattime() through src/fs/fat/fattime.c, as in the firmware: a file is dated as
-# its .part closes (#681).
-target_link_options(test_tar_fatfs PRIVATE -Wl,--wrap=get_fattime)
-add_test(NAME tar_fatfs COMMAND test_tar_fatfs)
 
 # src/mail/folder.c: folder names on the card; case folding is the file layer's
 # (fs_name_fold()), with only the FatFs backend's fold behind it (tests/fs_fold_fat.h: FatFs's
@@ -1790,9 +1759,9 @@ target_include_directories(test_mail_folder_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE
 target_link_libraries(test_mail_folder_fatfs PRIVATE fatfs_host)
 add_test(NAME mail_folder_fatfs COMMAND test_mail_folder_fatfs)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
-# card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries; over ext4
-# as its twin), and as test_mail_sync_fatfs a FatFs card in RAM (MAIL_SYNC_FATFS), with the
-# swapped card compared sector by sector and the power cuts after each write.
+# card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
+# ext4 as its twin, which also cuts the power after each write the card takes
+# (tests/fs_mem_ext4.h).
 set(MAIL_SYNC_SOURCES test_mail_sync.c mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
@@ -1802,12 +1771,6 @@ add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
-add_executable(test_mail_sync_fatfs ${MAIL_SYNC_SOURCES} fsck_disk.c ${SOS_ROOT}/src/files/fsck.c
-    ${SOS_ROOT}/src/files/fsck_exfat.c ${SOS_ROOT}/src/files/namehash.c ${FS_FAT_SRC})
-target_include_directories(test_mail_sync_fatfs PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_sync_fatfs PRIVATE MAIL_SYNC_FATFS=1)
-target_link_libraries(test_mail_sync_fatfs PRIVATE fatfs_host)
-add_test(NAME mail_sync_fatfs COMMAND test_mail_sync_fatfs)
 # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
 # what the next sync sends, against the fake server; through the file layer over its card in
 # memory (over ext4 as its twin).
@@ -1842,7 +1805,7 @@ foreach(f account answered change draft folder header imap_cmd imap_parse maildi
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
-add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1858,7 +1821,7 @@ add_test(NAME mail_cmd COMMAND test_mail_cmd)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
 # cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
 # full pool's fallback and the sync's admission counting SRAM's part only.
-add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1875,7 +1838,7 @@ target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
 # The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
 # handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
-add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c
     mail_fake_server.c
     ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
     ${SOS_ROOT}/src/files/stage.c
@@ -1949,48 +1912,17 @@ add_test(NAME fsck_repair COMMAND test_fsck_repair --except exfat_random_damage
 set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
     fsck_repair fsck tzrule PROPERTIES COST 100)
 
-# src/ssh/sftp_fs.c over real FatFs: an SFTP RMDIR or REMOVE with an empty path (wolfSSH
-# resolves it to "/") changes nothing, on exFAT (#296). FatFs's own headers come
-# before tests/stubs.
-add_executable(test_sftp_empty_path ${SOS_ROOT}/src/core/loopwake.c test_sftp_empty_path.c fsck_disk.c
-    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_sftp_empty_path BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_sftp_empty_path PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_sftp_empty_path PRIVATE fatfs_host)
-add_test(NAME sftp_empty_path COMMAND test_sftp_empty_path)
-# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them
-# (src/fs/fat/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
-add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c fsck_disk.c
+# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them, through
+# the file layer over its card in memory (FS_MEM_SRC) and over ext4 as its twin.
+add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
     ${SOS_ROOT}/src/lua/lua_held.c ${SOS_ROOT}/src/files/tail.c
-    ${FS_FAT_SRC})
-target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${FATFS_DIR} ${SDCARD_DIR}/include)
+    ${FS_MEM_SRC})
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
-target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
-    -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
-# src/ssh/sftp_fs.c's SETSTAT and FSETSTAT over real FatFs: the time scp sets survives the
-# close, sizes cut and extend, on exFAT (#676).
-add_executable(test_sftp_setstat_fatfs ${SOS_ROOT}/src/core/loopwake.c test_sftp_setstat_fatfs.c fsck_disk.c
-    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_sftp_setstat_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_sftp_setstat_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_sftp_setstat_fatfs PRIVATE fatfs_host)
-add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
 # src/man/man.c's install through the file layer over its card in memory (FS_MEM_SRC, room for
 # 256 entries: /sys/man's 70 old pages; over ext4 as its twin), with a scripted HTTP client: the
 # firmware's commit
@@ -1999,6 +1931,7 @@ add_test(NAME sftp_setstat_fatfs COMMAND test_sftp_setstat_fatfs)
 if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
+        ${SOS_ROOT}/src/shell/question.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
@@ -2030,66 +1963,48 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_tz_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME tz_install COMMAND test_tz_install)
 endif()
-# src/files/rm.c and walk.c on real FatFs, through the file layer's FatFs backend (#675, #1196):
-# rm -r deletes a tree while reading it,
+# src/files/rm.c and walk.c through the file layer over its card in memory (#675, #1196), and
+# over ext4 as test_rm_ext4 (sos_ext4_twin below): rm -r deletes a tree while reading it,
 # deeper than the walk keeps open and wider than a step; refusals delete nothing (a working
-# directory however spelled, another shell's, another rm -r's tree); what can't go stays with
-# its parents (a full lock table too); a card change, a slow client, Ctrl-C and a session
-# ending close everything; rm deletes as its shell, and ':' or a control character is an invalid
-# name (decision 25). exFAT.
-add_executable(test_rm_fatfs ${SOS_ROOT}/src/core/loopwake.c test_rm_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/rm.c
+# directory however spelled, another shell's, a script's, another rm -r's tree); what can't go
+# stays with its parents (an open file, a removal the card fails, a path too long); a card
+# change, a slow client, Ctrl-C and a session ending close everything; rm deletes as its shell,
+# and ':' or a control character is an invalid name (decision 25); mv and cp into a directory,
+# long names, the full card.
+add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_rm_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_rm_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_rm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_rm_fatfs PRIVATE fatfs_host)
-add_test(NAME rm_fatfs COMMAND test_rm_fatfs)
-# src/files/du.c on the walker, on real FatFs (#680): the space used is what the card lost
-# making the tree (files rounded to clusters, directories' own clusters); per directory and
-# -s lines, -b, arguments, an unreadable name, a directory bigger than a step, a slow client,
-# Ctrl-C and a card change. exFAT.
-add_executable(test_du_fatfs ${SOS_ROOT}/src/core/loopwake.c test_du_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/du.c
+target_compile_definitions(test_rm PRIVATE FS_MEM_ENTRIES=1024)   # 672 in one tree
+add_test(NAME rm COMMAND test_rm)
+# src/files/du.c on the walker (#680) through the file layer over its card in memory (FS_MEM_SRC),
+# and over ext4 as its twin: per directory and -s lines, -b, arguments, an unreadable name, a
+# directory bigger than a step, a slow client, Ctrl-C, a card change and the layer's refusals. On
+# the twin alone, the space used is what the ext4 card lost making the tree (files rounded to
+# blocks, directories' own blocks, an emptied directory's kept ones), but for extent-tree blocks.
+add_executable(test_du ${SOS_ROOT}/src/core/loopwake.c test_du.c ${SOS_ROOT}/src/files/du.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_du_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_du_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_du PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_du_fatfs PRIVATE fatfs_host)
-target_link_options(test_du_fatfs PRIVATE -Wl,--wrap=fs_volume)
-add_test(NAME du_fatfs COMMAND test_du_fatfs)
-# src/files/tail.c on real FatFs (#715): tail [<n>] <file> reads only the end; tail -f
-# follows appends, starts over on truncation, ends when the file or the card is gone, retries
-# FR_LOCKED, and never holds the file between polls (the log writer's append-open works).
-add_executable(test_tail_fatfs ${SOS_ROOT}/src/core/loopwake.c test_tail_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/tail.c
+target_compile_definitions(test_du PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME du COMMAND test_du)
+# src/files/tail.c (#715) through the file layer over its card in memory (FS_MEM_SRC), and over
+# ext4 as its twin: tail [<n>] <file> reads only the end; tail -f follows appends, starts over
+# on truncation, ends when the file or the card is gone, retries a file another writer holds
+# (FS_BUSY), and never holds the file between polls (the log writer's append-open works).
+add_executable(test_tail ${SOS_ROOT}/src/core/loopwake.c test_tail.c ${SOS_ROOT}/src/files/tail.c
     ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_tail_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_tail_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_tail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_tail_fatfs PRIVATE fatfs_host)
-add_test(NAME tail_fatfs COMMAND test_tail_fatfs)
-# src/shell/globexp.c over src/files/glob_fs.c on real FatFs (#970), through the file layer's
-# FatFs backend: long names, case folded as FatFs folds (fs_name_fold()), directories only, the
-# working directory, the "?" name skipped, the shell's cred.
-add_executable(test_glob_fatfs test_glob_fatfs.c fsck_disk.c ${SOS_ROOT}/src/files/glob_fs.c
-    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
-    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_glob_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_glob_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_libraries(test_glob_fatfs PRIVATE fatfs_host)
-add_test(NAME glob_fatfs COMMAND test_glob_fatfs)
-# glob_fs.c through the file layer's backend in memory (FS_MEM_SRC), and over ext4 as its twin
-# (#1268): a file where the pattern needs a directory has no matches on both backends.
+add_test(NAME tail COMMAND test_tail)
+# src/shell/globexp.c over src/files/glob_fs.c (#970) through the file layer's backend in memory
+# (FS_MEM_SRC), and over ext4 as its twin (#1268): names by their bytes, dot names, directories
+# only, the working directory, a file where a directory is wanted, the refusals, the shell's cred.
 add_executable(test_glob_fs test_glob_fs.c ${SOS_ROOT}/src/files/glob_fs.c
     ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
@@ -2105,34 +2020,26 @@ add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME script_fs COMMAND test_script_fs)
-# src/files/samepath.c: a directory moved into itself (#492), refused by mv and SFTP rename
-# over real FatFs (which takes the rename and loses the tree), on exFAT.
-add_executable(test_samepath_fatfs ${SOS_ROOT}/src/core/loopwake.c test_samepath_fatfs.c fsck_disk.c
+# src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
+# cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
+# as its twin.
+add_executable(test_samepath ${SOS_ROOT}/src/core/loopwake.c test_samepath.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_FAT_SRC})
-target_include_directories(test_samepath_fatfs BEFORE PRIVATE ${FATFS_DIR}
-    ${SDCARD_DIR}/include)
-target_include_directories(test_samepath_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FS_MEM_SRC})
+target_include_directories(test_samepath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_samepath_fatfs PRIVATE fatfs_host)
-add_test(NAME samepath_fatfs COMMAND test_samepath_fatfs)
-# src/core/logfile_fat.c under the writer (logfile.c), on real FatFs: a reader, every lock
-# entry held and a full card pause the log files, and they resume by themselves; the 1 MB
-# cap (#493).
-# With FatFs's open, close, unlink, rename and truncate wrapped as in the firmware: readers of
-# the log files hold no lock slot (src/fs/fat/logreaders.c). The writer goes through the file
-# layer's FatFs backend (FS_FAT_SRC, logreaders.c with it), as on the board.
-add_executable(test_logfile_fat test_logfile_fat.c fsck_disk.c ${SOS_ROOT}/src/core/logfile.c
+add_test(NAME samepath COMMAND test_samepath)
+# src/core/logfile_fat.c under the writer (logfile.c), through the file layer over its card in
+# memory (FS_MEM_SRC) and over ext4 as its twin: a refused open and a full card pause the log
+# files, and they resume by themselves; the 1 MB cap (#493); a reader on the layer read on and
+# ended by a rotation; logger_line()'s limit.
+add_executable(test_logfile_fs test_logfile_fs.c ${SOS_ROOT}/src/core/logfile.c
     ${SOS_ROOT}/src/core/logfile_fat.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/core/logger.c
-    ${SOS_ROOT}/src/fs/fat/fclose_wrap.c ${SOS_ROOT}/src/files/path.c
-    ${FS_FAT_SRC})
-target_include_directories(test_logfile_fat PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_logfile_fat PRIVATE fatfs_host)
-target_link_options(test_logfile_fat PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate
-    -Wl,--wrap=f_read -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
-add_test(NAME logfile_fat COMMAND test_logfile_fat)
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_logfile_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME logfile_fs COMMAND test_logfile_fs)
 
 # zlib, from the firmware's sources and list (cmake/zlib.cmake), for src/files/gz.c and gzw.c.
 include(${SOS_ROOT}/cmake/zlib.cmake)
@@ -2301,68 +2208,65 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
-if (EXISTS ${FATFS_DIR}/ffunicode.c)
-    sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-        ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
-        ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-    sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
-    # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
-    sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-        ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
-        ${SOS_ROOT}/src/fs/fs_fat_fold.c)
-    sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
-endif()
+sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
+    ${SOS_ROOT}/src/fs/fs_fat_fold.c)
+sos_fuzz_use(mail_folder INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
+# mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
+sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/files/path.c ${FATFS_DIR}/ffunicode.c ${FS_LAYER_SRC}
+    ${SOS_ROOT}/src/fs/fs_fat_fold.c)
+sos_fuzz_use(mail_pick INCLUDE ${FATFS_DIR} ${SDCARD_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR})
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
-if (TARGET fatfs_host)
-    # src/mail/sync.c against a hostile server (mail_fake_server.c) on a FatFs RAM card (#430).
-    sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/sync.c
-        ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-        ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-        ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-        ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES}
-        ${FS_FAT_SRC})
-    sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
-    # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step,
-    # pushed against a hostile server.
-    sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c ${SOS_ROOT}/src/mail/change.c
-        ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
-        ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
-        ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/files/fsck.c ${SOS_ROOT}/src/files/fsck_exfat.c
-        ${SOS_ROOT}/src/files/namehash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_FAT_SRC})
-    sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK fatfs_host)
-    # Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
-    # against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.
-    # The libFuzzer program links its own copies of FatFs and the tables, built for coverage, so
-    # the fuzzer steers by the paths taken inside them, not only by fuzz_dirtable.c's own. The
-    # tables get all of it (-fsanitize=fuzzer-no-link); ff.c only the edge counters, as tracing its
-    # scans' comparisons made each input 5 times slower.
-    sos_fuzz(dirtable ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c)
-    target_include_directories(replay_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(replay_dirtable PRIVATE fatfs_host)
+# src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
+# its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
+sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
+    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
+    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
+    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
+sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+# src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step, pushed
+# against a hostile server; on the same card (on ext4 itself, test_mail_change's twin).
+sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
+    ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
+    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
+sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+foreach (t mail_sync mail_push)
+    target_compile_definitions(replay_${t} PRIVATE FS_MEM_ENTRIES=256)
     if (SOS_FUZZ)
-        add_library(fatfs_fuzz STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
-        target_include_directories(fatfs_fuzz PUBLIC ${FATFS_DIR}
-            ${SDCARD_DIR}/include ${SOS_ROOT}/src)
-        target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
-        # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
-        target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
-        add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
-            ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
-            ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
-        target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
-        target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
-        target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1
-            SOS_DIRTABLE_HOST_ENV=1)
-        target_link_libraries(fatfs_fuzz PUBLIC dirtable_fuzz)
-        target_link_libraries(dirtable_fuzz PUBLIC fatfs_fuzz)
-        target_include_directories(fuzz_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-        target_link_libraries(fuzz_dirtable PRIVATE fatfs_fuzz)
+        target_compile_definitions(fuzz_${t} PRIVATE FS_MEM_ENTRIES=256)
     endif()
+endforeach()
+# Directory tables (#1008 §9.3): two volumes, tables on and off, compared op by op and image
+# against image, with the self-check on; cluster sizes 512 B, 4 KB and 32 KB.
+# The libFuzzer program links its own copies of FatFs and the tables, built for coverage, so
+# the fuzzer steers by the paths taken inside them, not only by fuzz_dirtable.c's own. The
+# tables get all of it (-fsanitize=fuzzer-no-link); ff.c only the edge counters, as tracing its
+# scans' comparisons made each input 5 times slower.
+sos_fuzz(dirtable ${CMAKE_CURRENT_SOURCE_DIR}/fsck_disk.c)
+target_include_directories(replay_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(replay_dirtable PRIVATE fatfs_host)
+if (SOS_FUZZ)
+    add_library(fatfs_fuzz STATIC ${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c)
+    target_include_directories(fatfs_fuzz PUBLIC ${FATFS_DIR}
+        ${SDCARD_DIR}/include ${SOS_ROOT}/src)
+    target_compile_options(fatfs_fuzz PRIVATE -w -fsanitize-coverage=inline-8bit-counters,pc-table)
+    # The removal trace as in fatfs_host: dirtable_mismatch.c is its port (and calls it).
+    target_compile_definitions(fatfs_fuzz PRIVATE SOS_HAVE_DIRTABLE=1 SOS_HAVE_FSOPS=1)
+    add_library(dirtable_fuzz STATIC ${SOS_ROOT}/src/fs/fat/dirtable_ff.c
+        ${SOS_ROOT}/src/files/dirtable.c ${SOS_ROOT}/src/files/namehash.c
+        ${SOS_ROOT}/src/fs/fat/fsops_ff.c dirtable_mismatch.c)
+    target_include_directories(dirtable_fuzz PUBLIC ${SOS_ROOT}/src ${FATFS_DIR} ${SDCARD_DIR}/include)
+    target_compile_options(dirtable_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+    target_compile_definitions(dirtable_fuzz PRIVATE SOS_DIRTABLE_VERIFY=1
+        SOS_DIRTABLE_HOST_ENV=1)
+    target_link_libraries(fatfs_fuzz PUBLIC dirtable_fuzz)
+    target_link_libraries(dirtable_fuzz PUBLIC fatfs_fuzz)
+    target_include_directories(fuzz_dirtable BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(fuzz_dirtable PRIVATE fatfs_fuzz)
 endif()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.
@@ -2637,110 +2541,112 @@ add_test(NAME fs_fat COMMAND test_fs_fat)
 
 # lwext4 under SOS's format parameters and shape check (docs/design/ext4.md §9, phase 1), over
 # an image in memory; e2fsck judges every image written, and mkfs.ext4 makes Linux's volumes for
-# the shape check to refuse (both e2fsprogs).
+# the shape check to refuse (both e2fsprogs). Without them the configure stops: SOS's card is
+# ext4, and a machine that left these tests out would test no file system and pass.
 include(${SOS_ROOT}/cmake/lwext4.cmake)
 find_program(E2FSCK_EXE e2fsck)
 find_program(MKFS_EXT4_EXE mkfs.ext4)
-if (E2FSCK_EXE AND MKFS_EXT4_EXE)
-    add_library(lwext4_host STATIC ${LWEXT4_SOURCES})
-    target_include_directories(lwext4_host SYSTEM PUBLIC ${LWEXT4_INCLUDES})
-    target_compile_options(lwext4_host PRIVATE -w)
-    add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workload.c)
-    target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
-    add_executable(test_ext4 test_ext4.c)
-    target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
-    add_test(NAME ext4 COMMAND test_ext4)
-    # H1, cuts: every cut of the workload at 4 KB blocks, the size sd format makes (ext4.md §5.6),
-    # split into cases that ctest runs side by side (test_ext4_cuts.c). Here with a directory of
-    # 200 files; phase 1's run with 2,000 (about 68,000 cuts per block size, 17 minutes of one
-    # core each) is by hand and its result is in docs/design/ext4.md §9. 1 KB blocks were
-    # measured and not taken: their cuts are by hand only (--small).
-    add_executable(test_ext4_cuts test_ext4_cuts.c)
-    target_link_libraries(test_ext4_cuts PRIVATE sos_ext4_host)
-    set(sos_ext4_cut_cases 8)
-    math(EXPR sos_ext4_cut_last "${sos_ext4_cut_cases} - 1")
-    foreach(o RANGE ${sos_ext4_cut_last})
-        add_test(NAME ext4_cuts_4k_${o}
-            COMMAND test_ext4_cuts --files 200 --stride ${sos_ext4_cut_cases} --offset ${o})
-    endforeach()
-    # The file layer's tests over the lwext4 backend (src/fs/fs_ext4.c) on an ext4 RAM disk, every
-    # image checked with e2fsck -fn (tests/fs_layer_ext4_hooks.h); test_fs_ext4: what the shared
-    # tests don't reach (read-only after an error, the budget's reserve, the volume calls).
-    set(FS_EXT4_TEST_SOURCES ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_ext4.c
-        ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c)
-    add_executable(test_fs_layer_ext4 test_fs_layer.c ${FS_EXT4_TEST_SOURCES})
-    target_compile_definitions(test_fs_layer_ext4 PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_ext4_hooks.h")
-    target_link_libraries(test_fs_layer_ext4 PRIVATE sos_ext4_host)
-    add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
-    add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
-    target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
-    add_test(NAME fs_ext4 COMMAND test_fs_ext4)
-    # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
-    # with deletes among them, appends, and files rewritten in place, cut after every
-    # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
-    # Pico 2 W's block limit and the range's two ends; each a few hundred to a few thousand
-    # cuts, so the larger are split into cases.
-    add_executable(test_fs_ext4_cuts test_fs_ext4_cuts.c ${FS_EXT4_TEST_SOURCES})
-    target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
-    add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
-    add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
-    add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
-    add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)
-    foreach(o RANGE 3)
-        add_test(NAME fs_ext4_cuts_staged_off_${o}
-            COMMAND test_fs_ext4_cuts --mode off --stride 4 --offset ${o})
-        add_test(NAME fs_ext4_cuts_staged_smallest_${o}
-            COMMAND test_fs_ext4_cuts --kb 16 --blocks 4 --stride 4 --offset ${o})
-    endforeach()
-    add_test(NAME fs_ext4_cuts_appends COMMAND test_fs_ext4_cuts --appends)
-    add_test(NAME fs_ext4_cuts_appends_8_blocks COMMAND test_fs_ext4_cuts --appends --blocks 8)
-    add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
-    add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
-    add_test(NAME fs_ext4_cuts_rewrites_smallest
-        COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
-    # The differential test (#1268, decision 51): the same random calls through the layer on the
-    # backend in memory and on lwext4 (an ext4 RAM disk), compared call by call
-    # (tests/test_fs_diff.c): what holds fs_mem.c to ext4's rules. ctest runs a fixed set of
-    # seeds; --seeds, --from and --steps for longer runs by hand.
-    add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
-    target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-    target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
-    target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
-    add_test(NAME fs_diff COMMAND test_fs_diff)
-    # The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
-    # the ext4 backend itself: the judge of the SFTP and path targets, judged.
-    add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})
-    target_include_directories(test_ext4_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-    target_link_libraries(test_ext4_model PRIVATE sos_ext4_host)
-    add_test(NAME ext4_model COMMAND test_ext4_model)
-    # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
-    # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
-    add_executable(test_ext4_nomem test_ext4_nomem.c)
-    target_link_libraries(test_ext4_nomem PRIVATE sos_ext4_host)
-    # The journal under allocation failure (§5.2, patch 2): recovery and the journal's stop with
-    # each of their allocations failed in turn (test_ext4_journal_nomem.c).
-    add_executable(test_ext4_journal_nomem test_ext4_journal_nomem.c)
-    target_link_libraries(test_ext4_journal_nomem PRIVATE sos_ext4_host)
-    add_test(NAME ext4_journal_nomem COMMAND test_ext4_journal_nomem)
-    # H2, fuzzing: damaged images through the shape check and lwext4 (fuzz/fuzz_ext4.c). The
-    # libFuzzer program links its own lwext4 and SOS ext4 code, built for coverage, so that the
-    # fuzzer steers by the paths taken inside them.
-    sos_fuzz(ext4)
-    sos_fuzz_use(ext4 INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(replay_ext4 PRIVATE sos_ext4_host)
-    if (SOS_FUZZ)
-        add_library(lwext4_fuzz STATIC ${LWEXT4_SOURCES})
-        target_include_directories(lwext4_fuzz SYSTEM PUBLIC ${LWEXT4_INCLUDES})
-        target_compile_options(lwext4_fuzz PRIVATE -w -fsanitize=fuzzer-no-link)
-        add_library(sos_ext4_fuzz STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
-        target_include_directories(sos_ext4_fuzz PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-        target_compile_options(sos_ext4_fuzz PRIVATE -fsanitize=fuzzer-no-link)
-        target_link_libraries(sos_ext4_fuzz PUBLIC lwext4_fuzz)
-        target_link_libraries(fuzz_ext4 PRIVATE sos_ext4_fuzz)
-    endif()
-else()
-    message(WARNING "e2fsck or mkfs.ext4 not found (e2fsprogs): the ext4 tests are skipped")
+if (NOT E2FSCK_EXE OR NOT MKFS_EXT4_EXE)
+    message(FATAL_ERROR "e2fsck or mkfs.ext4 not found: the host tests need the package "
+        "e2fsprogs (pacman -S e2fsprogs, apt install e2fsprogs; docs/development.md). Every "
+        "test over ext4 checks its images with e2fsck.")
+endif()
+add_library(lwext4_host STATIC ${LWEXT4_SOURCES})
+target_include_directories(lwext4_host SYSTEM PUBLIC ${LWEXT4_INCLUDES})
+target_compile_options(lwext4_host PRIVATE -w)
+add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workload.c)
+target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
+add_executable(test_ext4 test_ext4.c)
+target_link_libraries(test_ext4 PRIVATE sos_ext4_host)
+add_test(NAME ext4 COMMAND test_ext4)
+# H1, cuts: every cut of the workload at 4 KB blocks, the size sd format makes (ext4.md §5.6),
+# split into cases that ctest runs side by side (test_ext4_cuts.c). Here with a directory of
+# 200 files; phase 1's run with 2,000 (about 68,000 cuts per block size, 17 minutes of one
+# core each) is by hand and its result is in docs/design/ext4.md §9. 1 KB blocks were
+# measured and not taken: their cuts are by hand only (--small).
+add_executable(test_ext4_cuts test_ext4_cuts.c)
+target_link_libraries(test_ext4_cuts PRIVATE sos_ext4_host)
+set(sos_ext4_cut_cases 8)
+math(EXPR sos_ext4_cut_last "${sos_ext4_cut_cases} - 1")
+foreach(o RANGE ${sos_ext4_cut_last})
+    add_test(NAME ext4_cuts_4k_${o}
+        COMMAND test_ext4_cuts --files 200 --stride ${sos_ext4_cut_cases} --offset ${o})
+endforeach()
+# The file layer's tests over the lwext4 backend (src/fs/fs_ext4.c) on an ext4 RAM disk, every
+# image checked with e2fsck -fn (tests/fs_layer_ext4_hooks.h); test_fs_ext4: what the shared
+# tests don't reach (read-only after an error, the budget's reserve, the volume calls).
+set(FS_EXT4_TEST_SOURCES ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_ext4.c
+    ${SOS_ROOT}/src/fs/fs_gets.c ${SOS_ROOT}/src/fs/fs_table.c ${SOS_ROOT}/src/files/path.c)
+add_executable(test_fs_layer_ext4 test_fs_layer.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_fs_layer_ext4 PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_ext4_hooks.h")
+target_link_libraries(test_fs_layer_ext4 PRIVATE sos_ext4_host)
+add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
+add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
+add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+# Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
+# with deletes among them, appends, and files rewritten in place, cut after every
+# block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
+# Pico 2 W's block limit and the range's two ends; each a few hundred to a few thousand
+# cuts, so the larger are split into cases.
+add_executable(test_fs_ext4_cuts test_fs_ext4_cuts.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
+add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
+add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
+add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
+add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)
+foreach(o RANGE 3)
+    add_test(NAME fs_ext4_cuts_staged_off_${o}
+        COMMAND test_fs_ext4_cuts --mode off --stride 4 --offset ${o})
+    add_test(NAME fs_ext4_cuts_staged_smallest_${o}
+        COMMAND test_fs_ext4_cuts --kb 16 --blocks 4 --stride 4 --offset ${o})
+endforeach()
+add_test(NAME fs_ext4_cuts_appends COMMAND test_fs_ext4_cuts --appends)
+add_test(NAME fs_ext4_cuts_appends_8_blocks COMMAND test_fs_ext4_cuts --appends --blocks 8)
+add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
+add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
+add_test(NAME fs_ext4_cuts_rewrites_smallest
+    COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
+# The differential test (#1268, decision 51): the same random calls through the layer on the
+# backend in memory and on lwext4 (an ext4 RAM disk), compared call by call
+# (tests/test_fs_diff.c): what holds fs_mem.c to ext4's rules. ctest runs a fixed set of
+# seeds; --seeds, --from and --steps for longer runs by hand.
+add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
+target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
+target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
+add_test(NAME fs_diff COMMAND test_fs_diff)
+# The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
+# the ext4 backend itself: the judge of the SFTP and path targets, judged.
+add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})
+target_include_directories(test_ext4_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+target_link_libraries(test_ext4_model PRIVATE sos_ext4_host)
+add_test(NAME ext4_model COMMAND test_ext4_model)
+# Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
+# A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
+add_executable(test_ext4_nomem test_ext4_nomem.c)
+target_link_libraries(test_ext4_nomem PRIVATE sos_ext4_host)
+# The journal under allocation failure (§5.2, patch 2): recovery and the journal's stop with
+# each of their allocations failed in turn (test_ext4_journal_nomem.c).
+add_executable(test_ext4_journal_nomem test_ext4_journal_nomem.c)
+target_link_libraries(test_ext4_journal_nomem PRIVATE sos_ext4_host)
+add_test(NAME ext4_journal_nomem COMMAND test_ext4_journal_nomem)
+# H2, fuzzing: damaged images through the shape check and lwext4 (fuzz/fuzz_ext4.c). The
+# libFuzzer program links its own lwext4 and SOS ext4 code, built for coverage, so that the
+# fuzzer steers by the paths taken inside them.
+sos_fuzz(ext4)
+sos_fuzz_use(ext4 INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(replay_ext4 PRIVATE sos_ext4_host)
+if (SOS_FUZZ)
+    add_library(lwext4_fuzz STATIC ${LWEXT4_SOURCES})
+    target_include_directories(lwext4_fuzz SYSTEM PUBLIC ${LWEXT4_INCLUDES})
+    target_compile_options(lwext4_fuzz PRIVATE -w -fsanitize=fuzzer-no-link)
+    add_library(sos_ext4_fuzz STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
+    target_include_directories(sos_ext4_fuzz PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(sos_ext4_fuzz PRIVATE -fsanitize=fuzzer-no-link)
+    target_link_libraries(sos_ext4_fuzz PUBLIC lwext4_fuzz)
+    target_link_libraries(fuzz_ext4 PRIVATE sos_ext4_fuzz)
 endif()
 
 get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
@@ -2761,9 +2667,9 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_du_fatfs test_gzip test_logreaders_cmds test_samepath_fatfs test_sftp_empty_path
-          test_sftp_fs test_sftp_setstat_fatfs test_sshd_authlog test_sshd_write_wait
-          test_tail_fatfs test_tar test_tar_limits test_tar_fatfs test_wolfssh_host replay_sftp_fs
+foreach(t test_cred test_du test_gzip test_logreaders_cmds test_samepath
+          test_sftp_fs test_sshd_authlog test_sshd_write_wait
+          test_tail test_tar test_tar_limits test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
@@ -2775,7 +2681,8 @@ endforeach()
 
 # Phase 3 of wake-on-event: commands wait for room (stub_shell_waits.c); polls report their
 # times and wakes to the loop (loopwake.c).
-target_sources(test_du_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_cred PRIVATE stub_shell_waits.c)
+target_sources(test_du PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
@@ -2784,12 +2691,10 @@ target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)
-target_sources(test_rm_fatfs PRIVATE stub_shell_waits.c)
-target_sources(test_samepath_fatfs PRIVATE stub_shell_waits.c)
-target_sources(test_sftp_empty_path PRIVATE stub_shell_waits.c)
+target_sources(test_rm PRIVATE stub_shell_waits.c)
+target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
-target_sources(test_sftp_setstat_fatfs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_authlog PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_drain PRIVATE stub_shell_waits.c)
@@ -2797,13 +2702,12 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
-target_sources(test_tail_fatfs PRIVATE stub_shell_waits.c)
-target_sources(test_tar_fatfs PRIVATE stub_shell_waits.c)
+target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar PRIVATE stub_shell_waits.c)
 target_sources(test_tz_install PRIVATE stub_shell_waits.c)
 target_sources(test_wolfssh_host PRIVATE stub_shell_waits.c)
-target_sources(test_logfile_fat PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+target_sources(test_logfile_fs PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
@@ -2817,9 +2721,6 @@ target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 # the few checks that differ by backend in a way the test can't read from the layer (the order
 # of a listing, lost+found).
 function(sos_ext4_twin t)
-    if (NOT TARGET sos_ext4_host)
-        return()
-    endif()
     get_target_property(srcs ${t} SOURCES)
     list(FILTER srcs EXCLUDE REGEX "/src/fs/fs_mem\\.c$")
     add_executable(${t}_ext4 ${srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fs_mem_ext4.c
@@ -2843,12 +2744,19 @@ sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
+sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
+sos_ext4_twin(test_cred)
 if (TARGET test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_readdir_wolfssh)
     sos_ext4_twin(test_sftp_setstat_wolfssh)
 endif()
 sos_ext4_twin(test_glob_fs)
+sos_ext4_twin(test_tail)
+sos_ext4_twin(test_du)
+sos_ext4_twin(test_samepath)
+sos_ext4_twin(test_logfile_fs)
+sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)

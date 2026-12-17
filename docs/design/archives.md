@@ -432,8 +432,9 @@ continues.
   SOS's `files.c` both list `config/fatfs/ffconf.h` then the library's. `f_utime` links (164 bytes
   of flash; `f_chmod`, unused, is dropped by the linker). Most host tests use their own `ff.h`
   stub; the host-compiled FatFs (`fatfs_host` in `tests/CMakeLists.txt`) has `config/fatfs`
-  first as the firmware does, and `test_tar_fatfs` checks there that `tar xf` dates files and
-  directories through the real `f_utime()` on exFAT (#557; on FAT32 too until exfat-only.md).
+  first as the firmware does, and `test_tar_fatfs` checked there that `tar xf` dates files and
+  directories through the real `f_utime()` on exFAT (#557; on FAT32 too until exfat-only.md),
+  until ext4's phase 4 moved those checks to `test_tar` and its ext4 twin.
 - **Since the copy in the tree (sd-vendor.md, #1187):** the setting is made in FatFs's own
   `ffconf.h`, in `lib/fatfs/source` beside `ff.h`, and `config/fatfs` with its wrapper is gone.
   There is still one configuration, found the same way by FatFs and SOS.

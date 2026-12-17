@@ -54,12 +54,18 @@ const char *path_name_check(const char *name);
 bool path_is_protected(const char *path);
 
 // True only if `path` (absolute) is in /sys or /var/conf (or is one of them) as FatFs resolves it
-// on an exFAT card, ".." taken both ways as above: the place only the console writes, said
-// positively. Unlike path_is_protected(), whose doubt means "refuse the write", this one's doubt
-// means no: a ':' or a control character anywhere, /var itself, or a path too long to check is
-// false. So is one that starts with '\' rather than '/', although FatFs would take it as
-// absolute too: refusing is safe.
-bool path_is_console_only(const char *path);
+// on an exFAT card, ".." taken both ways as above: the places only root writes
+// (files_write_allowed(); today only the console is root), said positively. Unlike
+// path_is_protected(), whose doubt means "refuse the write", this one's doubt means no: a ':' or
+// a control character anywhere, /var itself, or a path too long to check is false. So is one that
+// starts with '\' rather than '/', although FatFs would take it as absolute too: refusing is
+// safe.
+bool path_is_root_only(const char *path);
+
+// The refusal's tail for a command that names a file it trusts (`man install --from`, `timectl
+// zone install --from`, users.md §8.1): "<command>: <name>: " PATH_ROOT_ONLY_WHY "\n".
+#define PATH_ROOT_ONLY_WHY                                                                     \
+    "the file must be in /sys or /var/conf, where only root writes: copy it there first"
 
 // Is `path` an entry in the log directory (/sys/log/<name>) as FatFs will follow it: the same
 // spellings path_is_protected() takes for /sys, and "log" compared the same way? For

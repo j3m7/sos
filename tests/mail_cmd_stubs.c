@@ -30,6 +30,7 @@
 #include "mail/mailkey.h"
 #include "time/timesync.h"
 #include "tls/tls.h"
+#include "shell_nth_stub.h"
 
 stub_world_t W;
 static bool card_in;                // the card in memory (fs_mem.h), mounted
@@ -218,8 +219,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
 static const shell_io_t console_io = {.name = "console", .console = true};
 static const shell_io_t ssh_io = {.name = "ssh", .console = false};
 
-static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
-    W.sh.io = W.console ? &console_io : &ssh_io;
+// Run the mail command on a shell as the board's table does: its words copied, the handler called.
+static bool begin(shell_t *sh, int argc, const char *const *argv) {
     char *args[16];
     char copy[16][256];
     int n = argc < 16 ? argc : 16;
@@ -233,8 +234,24 @@ static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *co
             cmd = c;
     if (!cmd || !cmd->runv)
         return false;
+    cmd->runv(sh, n, args);
+    return true;
+}
+
+void stub_begin(bool other, int argc, const char *const *argv) {
+    if (other)
+        W.other.io = &console_io;
+    else
+        W.sh.io = W.console ? &console_io : &ssh_io;
+    begin(other ? &W.other : &W.sh, argc, argv);
+}
+
+static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
+    W.sh.io = W.console ? &console_io : &ssh_io;
+    int n = argc;
     stub_most_holders = 0;
-    cmd->runv(&W.sh, n, args);
+    if (!begin(&W.sh, argc, argv))
+        return false;
     unsigned steps = 0;
     while (steps < max_steps && step_once(&steps, cancel_at))
         ;
@@ -278,6 +295,10 @@ bool stub_mail_cancel(unsigned steps, int argc, const char *const *argv) {
 void stub_reset(void) {
     stub_done();
     memset(&W.sh, 0, sizeof(W.sh));
+    memset(&W.other, 0, sizeof(W.other));
+    nth_clear();
+    nth_bind(&W.sh);
+    nth_bind(&W.other);
     W.out_len = W.err_len = 0;
     W.out[0] = W.err[0] = '\0';
     W.nanswers = W.answered = W.asked = W.failed = 0;

@@ -1993,6 +1993,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         return;
     }
 #endif
+    // `format_plain` and `format_cid` wait for the 'yes': one asker (users.md §8.1), or a second
+    // `sd format` would change what the first one's 'yes' erases and how it formats.
+    static const shell_answer_fn asking[] = {on_format_confirm};
+    if (shell_question_taken(sh, "sd format", SHELL_QUESTIONS(asking)))
+        return;
     format_plain = mode && !strcmp(mode, "plain");
     if ((mode && !format_plain) || extra) {
         shell_printf(sh, "usage: sd format [plain]\n");

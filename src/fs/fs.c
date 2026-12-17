@@ -25,8 +25,10 @@
 _Static_assert(sizeof(fs_stat_t) == 288, "fs_stat_t is 288 bytes (ext4.md §4.1)");
 _Static_assert(FS_HANDLES <= UINT8_MAX, "a record index fits fs_part_t.rec");
 
-const fs_cred_t FS_CONSOLE = { .flags = FS_CRED_CONSOLE, .owner = FS_OWNER_CORE0 };
-const fs_cred_t FS_USER = { .owner = FS_OWNER_CORE0 };
+const fs_cred_t FS_ROOT = { .flags = FS_CRED_ROOT, .owner = FS_OWNER_CORE0 };
+// The unprivileged credential: "nobody", the uid 65534 (users.md §7). No flag, whoever asks
+// with it; privilege is the flag, never the uid.
+const fs_cred_t FS_USER = { .uid = FS_UID_NOBODY, .gid = FS_UID_NOBODY, .owner = FS_OWNER_CORE0 };
 const fs_cred_t FS_SYSTEM = { .flags = FS_CRED_SYSTEM, .owner = FS_OWNER_CORE0 };
 
 // The layer's own record of an open handle (§4.6 rule 4). The handle points back at it by
@@ -158,11 +160,11 @@ static void part_drop(fs_part_t *part) {
 
 // --- the checks -----------------------------------------------------------------------------
 
-// The write check: today's files_write_allowed() (src/files/files.c), keyed on the cred
-// instead of the shell. A protected path (/sys, /var itself, /var/conf) is changed only by the
-// console or by the firmware from fixed sources.
-static bool may_change(const fs_cred_t *who, const char *path) {
-    return !path_is_protected(path) || (who->flags & (FS_CRED_CONSOLE | FS_CRED_SYSTEM));
+// The write check, the one rule (files_write_allowed(), src/files/files.c, asks it with a shell's
+// credential): a protected path (/sys, /var itself, /var/conf) is changed only with root's flag
+// or by the firmware from fixed sources. The flag, never the uid.
+bool fs_may_change(const fs_cred_t *who, const char *path) {
+    return !path_is_protected(path) || (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM));
 }
 
 static fs_err_t table_err(fs_table_result_t r) {
@@ -342,7 +344,7 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     if (!flags_valid(flags))
         err = FS_INVAL;
     else if ((flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND)) &&
-             !may_change(who, path))
+             !fs_may_change(who, path))
         err = FS_ACCES;
     else if (!backend)
         err = FS_NOCARD;
@@ -572,7 +574,7 @@ fs_err_t fs_closedir(fs_dir_t *d) {
 // The start of every call that changes a path: the write check, then a backend to call.
 static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
     assert(who && path);
-    if (!may_change(who, path))
+    if (!fs_may_change(who, path))
         return FS_ACCES;
     follow_card();
     return !backend ? FS_NOCARD : path_ok(path) ? FS_OK : FS_INVAL;
@@ -605,7 +607,7 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     assert(to);
     fs_enter();
     fs_err_t err = change_ready(who, from);
-    if (err == FS_OK && !may_change(who, to))
+    if (err == FS_OK && !fs_may_change(who, to))
         err = FS_ACCES;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
