@@ -536,9 +536,10 @@ static login_job_t *new_job(shell_t *sh, const char *cmd) {
 // --- mail add: the questions ---------------------------------------------------------------------
 //
 // The answers wait in `form`, not on the heap: a question can be dropped without its answer ever
-// coming (the session ends, the console locks), and nothing must be left held then. Only the
-// console adds, so one form is enough; a new `mail add` starts it again. The password isn't
-// kept here: its answer is sealed into a job at once.
+// coming (the session ends, the console locks), and nothing must be left held then. One form is
+// enough because a `mail add` is refused while another shell's question is open (mail_add(),
+// shell_question_taken(), users.md §8.1); one whose question was dropped starts it again. The
+// password isn't kept here: its answer is sealed into a job at once.
 
 static mail_account_t form;
 static char from_prompt[MAIL_USER_MAX + 32];
@@ -788,6 +789,12 @@ static void mail_add(shell_t *sh, const char *name) {
         fail(sh, "mail add", NULL, "busy: a mail command is running in another shell");
         return;
     }
+    // One form, so one asker: with two root shells a second `mail add` would write over the
+    // answers of the first (users.md §8.1). One whose question was dropped holds nothing.
+    static const shell_answer_fn steps[] = {got_host, got_port, got_user, got_from, got_smtp,
+                                            got_smtp_port, got_cap, got_password};
+    if (shell_question_taken(sh, "mail add", SHELL_QUESTIONS(steps)))
+        return;
     memset(&form, 0, sizeof(form));
     strcpy(form.name, name);
     form.cap = MAIL_CAP_DEFAULT;
@@ -1802,6 +1809,11 @@ static void mail_remove(shell_t *sh, const char *name) {
         fail(sh, "mail remove", name, "no such account");
         return;
     }
+    // One account name and one prompt kept for the question: a second asker would change what
+    // the first one's 'y' removes (users.md §8.1).
+    static const shell_answer_fn asking[] = {confirm_remove};
+    if (shell_question_taken(sh, "mail remove", SHELL_QUESTIONS(asking)))
+        return;
     static char prompt[80];
     strcpy(remove_name, name);              // mail_store_exists() checked the name
     snprintf(prompt, sizeof(prompt), "Remove account '%s' (its mail on the card stays)? [y/N] ",

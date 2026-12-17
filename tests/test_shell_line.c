@@ -7051,6 +7051,84 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     shell_end(&sh);
 }
 
+// One question at a time (users.md §8.1, shell/question.c) over the real list of shells
+// (shell_bind(), shell_nth()) and real pending questions: the foreground's, a stopped background
+// job's, a question of another shell; the message says which, and a shell that has ended, or
+// answered, holds nothing.
+static void type_in(shell_t *s, fake_t *f, const char *text);
+
+TEST(one_question_at_a_time_over_the_real_shell_list) {
+    static const shell_answer_fn asking[] = {fake_answer};
+    static shell_t other;
+    static fake_t ofake;
+    start(&io_admin);                           // the console
+    memset(&ofake, 0, sizeof(ofake));
+    shell_init(&other, &io_noterm, &ofake);     // alice, session 2
+    shell_set_user(&other, 1000, "alice");
+    other.slot = 2;
+    CHECK(!shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
+    CHECK(shell_question_holder(SHELL_QUESTIONS(asking)) == NULL);
+    // The console's question in the foreground: another shell is told who has it, this one that
+    // the question is its own and shown.
+    type("ask\r");
+    CHECK(shell_question_holder(SHELL_QUESTIONS(asking)) == &sh);
+    CHECK(shell_question_taken(&other, "demo", SHELL_QUESTIONS(asking)));
+    type_in(&other, &ofake, "");                // the message goes out on its next pass
+    CHECK(strstr(ofake.out, "demo: busy: console has a question open: try again when it is "
+                            "answered\r\n") != NULL);          // (this channel ends lines in CR LF)
+    clear_out();
+    CHECK(shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
+    CHECK_HAS("demo: busy: a question of this shell's is open: answer it first\n");
+    type("no\r");                               // answered: nothing is held
+    CHECK(!shell_question_taken(&other, "demo", SHELL_QUESTIONS(asking)));
+    // A stopped background job's question: found, and its own shell is sent to `fg`.
+    type("ask &\r");
+    idle(2);
+    CHECK(sh.ask.fn == NULL && shell_question_pending(&sh, fake_answer));
+    clear_out();
+    CHECK(shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
+    CHECK_HAS("demo: busy: a question of this shell's is open in a stopped job: 'fg' answers "
+              "it\n");
+    ofake.out_len = 0;
+    ofake.out[0] = '\0';
+    CHECK(shell_question_taken(&other, "demo", SHELL_QUESTIONS(asking)));
+    type_in(&other, &ofake, "");
+    CHECK(strstr(ofake.out, "demo: busy: console has a question open") != NULL);
+    shell_question_drop(&sh, fake_answer);      // dropped without an answer: holds nothing
+    CHECK(!shell_question_taken(&other, "demo", SHELL_QUESTIONS(asking)));
+    idle(3);
+    // The other way round: alice's question, named with its session.
+    type_in(&other, &ofake, "ask\r");
+    CHECK(shell_question_holder(SHELL_QUESTIONS(asking)) == &other);
+    clear_out();
+    CHECK(shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
+    CHECK_HAS("demo: busy: alice/2 has a question open: try again when it is answered\n");
+    shell_end(&other);                          // ended: the question went with it
+    CHECK(!shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
+    shell_forget(&other);
+    shell_end(&sh);
+}
+
+// The table of shells holds SHELL_MAX_SHELLS: one more is not listed (and the log says so), the
+// ones before it stay, and forgetting them leaves room again.
+TEST(a_full_table_of_shells_leaves_the_last_one_out_of_the_list) {
+    static shell_t extra[SHELL_MAX_SHELLS + 1];
+    unsigned in_list = 0;
+    for (unsigned i = 0; i < SHELL_MAX_SHELLS + 1; i++) {
+        memset(&extra[i], 0, sizeof(extra[i]));
+        shell_bind(&extra[i], &io_plain, &fake);
+    }
+    for (unsigned i = 0; shell_nth(i); i++)
+        in_list++;
+    CHECK_EQ(in_list, (unsigned)SHELL_MAX_SHELLS);
+    CHECK(!in_shell_list(&extra[SHELL_MAX_SHELLS]));
+    for (unsigned i = 0; i < SHELL_MAX_SHELLS + 1; i++)
+        shell_forget(&extra[i]);
+    shell_bind(&extra[0], &io_plain, &fake);
+    CHECK(in_shell_list(&extra[0]));
+    shell_forget(&extra[0]);
+}
+
 // Ctrl-Z counts against the caps: with 3 background jobs the job runs on and Ctrl-Z says why.
 TEST(ctrl_z_at_the_cap_leaves_the_job_running) {
     start(&io_plain);
@@ -9310,6 +9388,8 @@ TEST_MAIN(
     RUN(a_background_full_screen_program_stops_until_fg);
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
+    RUN(one_question_at_a_time_over_the_real_shell_list);
+    RUN(a_full_table_of_shells_leaves_the_last_one_out_of_the_list);
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);
     RUN(the_big_job_slot_follows_its_job_through_stop_and_resume);

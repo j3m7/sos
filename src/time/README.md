@@ -128,11 +128,13 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     lines per pass, once, and the committed file's size is compared with it. It writes
     `/sys/tz` directly from any shell, since the source is fixed (docs/design/fs-layout.md
     §3.1).
-  - `timectl zone install --from <file>` (console only: it names the source) copies a bundle on
+  - `timectl zone install --from <file>` (console only: it names the source, and only from `/sys`
+    or `/var/conf`, where only root writes: users.md §8.1) copies a bundle on
     the card into the same temporary file (a job: the copy in steps, a gzipped one inflated in
     one), checks it as a download is, puts it in place and
     removes the file given. `tools/tz-install.sh` uploads one to `/var/inbox/zones.bundle` over
-    SFTP for it.
+    SFTP and prints its SHA-256; the console moves it to `/var/conf` first, checks the hash
+    there with `sha256sum`, and only then installs.
   - Tab after `timectl zone` (`tzzone_tab()`) offers `list` and `install`, and on the console `utc`
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).

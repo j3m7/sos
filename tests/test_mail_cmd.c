@@ -1153,6 +1153,64 @@ TEST(add_on_the_console) {
     stub_done();
 }
 
+// One question at a time (users.md §8.1): `mail add` and `mail remove` keep one question's state
+// (the form, the name to remove), so while a root shell has one open a second root shell's is
+// refused, saying who has it, and changes nothing; the first's answers go on to the end. Two root
+// shells here are two consoles, which the table counts as root (shell_is_root()), as step 5's
+// root over SSH will be.
+static const char *const busy_says =
+    "mail add: busy: console has a question open: try again when it is answered";
+
+TEST(a_second_add_is_refused_while_the_first_is_asking) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    stub_begin(false, 3, (const char *[]){"mail", "add", "new1"});
+    CHECK(W.sh.ask.fn != NULL);
+    unsigned asked = W.asked;
+    unsigned failed = W.failed;
+    stub_begin(true, 3, (const char *[]){"mail", "add", "new2"});
+    CHECK(stub_said(busy_says));
+    CHECK_EQ(W.failed, failed + 1);
+    CHECK_EQ(W.asked, asked);                       // no question of its own
+    CHECK(W.other.ask.fn == NULL);
+    // The first goes on to the end, untouched.
+    stub_answers(8, add_answers);
+    W.answered = 0;
+    CHECK(stub_continue(100000));
+    CHECK(mail_store_exists("new1") && !mail_store_exists("new2"));
+    // Answered: nothing is held, the second may start.
+    stub_begin(true, 3, (const char *[]){"mail", "add", "new2"});
+    CHECK(W.other.ask.fn != NULL);
+    // And a question dropped unanswered (the session ended) holds nothing.
+    W.other.ask.fn = NULL;
+    W.out_len = 0;
+    W.out[0] = '\0';
+    stub_begin(false, 3, (const char *[]){"mail", "add", "new3"});
+    CHECK(!stub_said("busy") && W.sh.ask.fn != NULL);
+    W.sh.ask.fn = NULL;
+    stub_done();
+}
+
+TEST(a_second_remove_is_refused_while_the_first_is_asking) {
+    world(false);
+    W.console = true;
+    stub_begin(false, 3, (const char *[]){"mail", "remove", ACCOUNT});
+    CHECK(W.sh.ask.fn != NULL);
+    stub_begin(true, 3, (const char *[]){"mail", "remove", ACCOUNT});
+    CHECK(stub_said("mail remove: busy: console has a question open: try again when it is "
+                    "answered"));
+    CHECK(W.other.ask.fn == NULL);
+    stub_begin(true, 3, (const char *[]){"mail", "add", "new2"});         // a different command
+    CHECK(W.other.ask.fn != NULL);                 // asks: remove's question is not add's
+    W.other.ask.fn = NULL;
+    const char *yes[] = {"y"};
+    stub_answers(1, yes);
+    CHECK(stub_continue(100000));
+    CHECK(!mail_store_exists(ACCOUNT));
+    stub_done();
+}
+
 // Not on the console: refused before any question.
 // #527 (F047): a name that was another mailbox before (mail remove keeps the state on the card)
 // gets that mailbox's sync state removed at mail add, its pending changes counted; the same
@@ -2072,6 +2130,8 @@ TEST_MAIN(
     FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
     FREED(RUN(folders_case_groups_and_a_cut_name));
     FREED(RUN(add_on_the_console));
+    FREED(RUN(a_second_add_is_refused_while_the_first_is_asking));
+    FREED(RUN(a_second_remove_is_refused_while_the_first_is_asking));
     FREED(RUN(add_drops_another_mailboxs_state));
     FREED(RUN(add_keeps_the_same_mailboxs_state));
     FREED(RUN(sync_reads_the_targets_file));

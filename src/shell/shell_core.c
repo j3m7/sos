@@ -1852,8 +1852,15 @@ static void shells_add(shell_t *sh) {
         if (!shells[i] && free_at < 0)
             free_at = i;
     }
+    // The table holds every shell that can exist: sshd.c's _Static_assert ties SHELL_MAX_SHELLS to
+    // the console, its password shell, cron's runner and every SSH session, live or detached. If
+    // another kind of shell is ever bound and the table is full, it is not listed, and what looks
+    // across the shells (rm -r, the one question at a time) would not see it: said in the log.
     if (free_at >= 0)
         shells[free_at] = sh;
+    else
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "shell: all %d places for shells are taken: one "
+                "is not listed (SHELL_MAX_SHELLS)", SHELL_MAX_SHELLS);
 }
 
 void shell_forget(shell_t *sh) {

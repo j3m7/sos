@@ -305,6 +305,7 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
     return ok;
 }
 
+// The hash of the file `tls roots approve` listed, for the 'yes' that approves it.
 static uint8_t pending_hash[WC_SHA256_DIGEST_SIZE];
 
 void certstore_pin(shell_t *sh, const uint8_t hash[WC_SHA256_DIGEST_SIZE]) {
@@ -357,6 +358,11 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
 }
 
 static void cmd_approve(shell_t *sh) {
+    // The file's hash waits in pending_hash for the 'yes': one asker (users.md §8.1), or a second
+    // `approve` would change what the first one's 'yes' approves.
+    static const shell_answer_fn asking[] = {on_approve};
+    if (shell_question_taken(sh, "tls roots approve", SHELL_QUESTIONS(asking)))
+        return;
     uint8_t *file;
     size_t len;
     const char *why = NULL;

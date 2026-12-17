@@ -126,5 +126,14 @@ DESCRIPTION
     uses TLS (fetch, http, Lua, mail) is refused until 'timectl sync' has set
     the clock.
 
+    One question at a time, each kind by itself: while another shell has a
+    'tls roots add' question open, a second 'tls roots add' says 'busy:
+    <who> has a question open: try again when it is answered' (<who> is
+    'console', or a login's 'name/slot') and asks nothing, and one whose
+    proof is done while another's question is open ends with 'nothing
+    added'; the same for a second 'tls roots approve' while one's question
+    is open. An open 'add' question does not stop an 'approve', or the
+    other way round.
+
 SEE ALSO
     time, http, fetch, config

@@ -128,7 +128,7 @@ bool path_is_protected(const char *path) {
     return false;
 }
 
-bool path_is_console_only(const char *path) {
+bool path_is_root_only(const char *path) {
     if (path[0] != '/')
         return false;
     for (const char *c = path; *c; c++)
