@@ -4,10 +4,9 @@
 // src/mail/sync.c end to end: a session against a small IMAP server (tests/mail_fake_server.c: it
 // answers each command line as it arrives, from a message list the test changes between syncs),
 // and a card the sync reaches through the file layer, as in the firmware, and the test looks at
-// and changes through it too. Built three ways: over the layer's card in memory (src/fs/fs_mem.c),
-// over ext4 (its twin), and with MAIL_SYNC_FATFS over the FatFs backend (src/fs/fs_fat.c) on an
-// exFAT image in RAM (tests/fsck_disk.c), where a swapped card is compared sector by sector and
-// the power cuts after each write (the_index_through_power_cuts) also run.
+// and changes through it too. Built two ways: over the layer's card in memory (src/fs/fs_mem.c)
+// and over ext4 (its twin), where the power cuts after each write of the card
+// (the_index_through_power_cuts) also run: the card in memory has no writes to cut between.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -16,12 +15,11 @@
 
 #include "files/sdcard.h"
 #include "fs/fs.h"
-#ifdef MAIL_SYNC_FATFS
-#include "files/stage.h"
-#include "fs/fs_fat.h"
-#include "fsck_disk.h"
-#else
 #include "fs/fs_mem.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "files/stage.h"
+#include "fs/fs_ext4.h"
+#include "fs_mem_ext4.h"
 #endif
 #include "mail_fake_server.h"
 #include "mail/index.h"
@@ -38,9 +36,6 @@ static fake_imap_t srv;
 
 static mail_session_t sess;
 static uint32_t now = 1000;
-#ifdef MAIL_SYNC_FATFS
-static fsck_disk_t *disk;
-#endif
 static mail_sync_t *y;
 static unsigned cap = 500;
 static uint32_t size_cap, bytes_cap;
@@ -78,43 +73,6 @@ static int most_holders;                                // the most holds at onc
 static unsigned swap_at, swap_steps;
 static bool swapped;                                    // swap_card() has run
 
-#ifdef MAIL_SYNC_FATFS
-// A mount, as the firmware's: each is a new card to the file layer (src/fs), which stage.c's
-// calls go through, so a handle left open by a cut or a swap is forgotten.
-static bool mount(fsck_disk_t *d) {
-    if (!fsck_disk_mount(d))
-        return false;
-    fs_init(&fs_fat_backend);
-    return true;
-}
-static fsck_disk_t *other_card;
-
-// What the card holds now, remembered; card_unchanged(): nothing on it written since.
-static void card_mark(void) {
-    fsck_disk_snapshot(other_card ? other_card : disk);
-}
-static bool card_unchanged(void) {
-    return fsck_disk_changed(other_card ? other_card : disk, NULL, 0) == 0;
-}
-
-static void swap_card(void) {
-    fsck_disk_unmount();
-    other_card = fsck_disk_copy(disk);
-    CHECK(mount(other_card));
-    swapped = true;
-    card_mark();
-    gen_now++;
-}
-
-// The card that was in before the swap mounted again.
-static void swap_back(void) {
-    fsck_disk_unmount();
-    fsck_disk_free(other_card);
-    other_card = NULL;
-    CHECK(mount(disk));
-    swapped = false;
-}
-#else
 // The card's changing calls the layer made (an open to write counts, refused or not).
 static unsigned card_changes(void) {
     static const fs_mem_op_t ops[] = {
@@ -136,7 +94,7 @@ static bool card_unchanged(void) {
     return card_changes() == marked;
 }
 
-// The same card in again (the copy FatFs's build mounts): the layer sees another card.
+// The same card in again: the layer sees another card.
 static void swap_card(void) {
     fs_mem_card_change(true);
     swapped = true;
@@ -146,7 +104,6 @@ static void swap_card(void) {
 static void swap_back(void) {
     swapped = false;
 }
-#endif
 
 static const char *maildir = "/var/mail/work";
 static const char *state_file = "/var/mail/_state/work/INBOX.state";
@@ -298,18 +255,9 @@ static bool load(void) {
 }
 
 static void fresh_card(void) {
-#ifdef MAIL_SYNC_FATFS
-    if (disk) {
-        fsck_disk_unmount();
-        fsck_disk_free(disk);
-    }
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_EXFAT, 1, 0);
-    CHECK(mount(disk));
-#else
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
     fs_init(fs_mem_own_lock(false));
-#endif
     // As sd format makes it: protected, not the sync's to make.
     CHECK(fs_mkdir(&FS_SYSTEM, "/var") == FS_OK);
     srv.n = 0;
@@ -1916,9 +1864,9 @@ static void ix_setup_backfill(void) {
     add_n(16, 3);
 }
 
-#ifdef MAIL_SYNC_FATFS
-// The power cuts below are FatFs's build's alone: the image (tests/fsck_disk.c) stops taking
-// writes after a given one, which neither the layer's card in memory nor its ext4 twin can.
+#ifdef SOS_EXT4_TWIN_TEST
+// The power cuts below are the ext4 twin's alone: its image records the writes it takes
+// (tests/fs_mem_ext4.h), and the card in memory has none.
 
 // The reviewer's find: a lost state, a new UIDVALIDITY, and an old .idx.new left with records
 // of UIDs the server now gives to other messages.
@@ -1943,38 +1891,46 @@ static void ix_setup_stale_new(void) {
     }
 }
 
-// A power cut after every write of the sync: after the cut (mounted again, the staging swept)
-// whatever index is there is right, and the next sync leaves it right and complete. Only the
-// index is checked: an early cut can break the directory tree with or without it (exFAT has no
-// journal, #357), which isn't this test's.
+// A power cut after every write the card took during the sync: after the cut (the image with
+// the writes up to it and no others, mounted again, ext4's journal replayed, the staging swept)
+// the volume is sound, whatever index is there is right, and the next sync leaves it right
+// and complete. The sync runs once and its writes are recorded; each cut is made of the record,
+// and the server is as that sync left it, which a sync doesn't change.
+//
+// Grouping is off for it: with it on, a whole stage commit lands in one transaction and no cut
+// falls between its steps (the clock here never moves, so a group ends only at a sync). The
+// sync's last writes are flushed before the record is counted, so the cuts reach the merged
+// index: the last cut has it complete.
 static void ix_power_cuts(void (*setup)(void), const char *name) {
+    fs_ext4_group_t group = fs_ext4_group_get();
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_OFF, group.kb, group.ms, group.blocks });
     setup();
-    fsck_disk_writes = 0;
+    fs_mem_ext4_record();
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
-    uint32_t total = fsck_disk_writes;
-    CHECK(total > 20);
-    unsigned wrong = 0, wrong_next = 0;
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    unsigned total = fs_mem_ext4_recorded();
+    CHECK(total > 200);
+    unsigned wrong = 0, wrong_next = 0, unsound = 0;
     skip_damaged = true;
-    for (uint32_t k = 0; k <= total; k++) {
-        setup();
-        fsck_disk_writes = 0;
-        fsck_disk_cut_after = k;
-        sync_once(false);
-        fsck_disk_cut_after = -1;
-        fsck_disk_unmount();
-        CHECK(mount(disk));
+    for (unsigned k = 0; k <= total; k++) {
+        fs_mem_ext4_cut(k);
+        if (!fs_mem_ext4_sound() && unsound++ < 3)
+            printf("  %s: cut after write %u: e2fsck finds damage\n", name, k);
         stage_sweep(&FS_SYSTEM, NULL, NULL);
-        if (!index_check(-2) && wrong++ < 3)
-            printf("  %s: cut after write %u: the index is wrong\n", name, (unsigned)k);
+        if (!index_check(k == total ? -1 : -2) && wrong++ < 3)
+            printf("  %s: cut after write %u: the index is wrong\n", name, k);
         // The next sync: the index right again, and complete when that sync is (one the cut's
         // damage fails leaves .idx.new for later, rightly).
         bool done = sync_once(false) == MAIL_SYNC_DONE && !mail_sync_stats(y)->stopped;
         if (!index_check(done ? -1 : -2) && wrong_next++ < 3)
-            printf("  %s: cut after write %u: wrong after the next sync\n", name, (unsigned)k);
+            printf("  %s: cut after write %u: wrong after the next sync\n", name, k);
     }
     skip_damaged = false;
+    printf("  %s: %u writes, a cut after each\n", name, total);
+    CHECK_EQ(unsound, 0u);
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(wrong_next, 0u);
+    fs_ext4_group_set(&group);
 }
 
 TEST(the_index_through_power_cuts) {
@@ -2121,7 +2077,7 @@ int main(void) {
     RUN(a_new_uidvalidity_drops_the_index);
     RUN(the_index_after_a_stop_anywhere);
     RUN(the_index_after_a_dropped_link);
-#ifdef MAIL_SYNC_FATFS
+#ifdef SOS_EXT4_TWIN_TEST
     RUN(the_index_through_power_cuts);
 #endif
     RUN(the_index_after_save_now_anywhere);

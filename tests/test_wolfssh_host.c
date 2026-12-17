@@ -326,7 +326,7 @@ TEST(the_same_seed_gives_the_same_server_bytes) {
 
 // An SFTP path request with an empty path (RMDIR "", REMOVE "") resolves against the session's
 // start path, which server.c sets to "/": the request reaches sftp_fs with "/" itself, whose
-// effect on the card test_sftp_empty_path checks (#296).
+// effect on the card test_sftp_fs checks (the_root_is_no_entry_to_change, #296).
 TEST(an_empty_sftp_path_resolves_to_the_start_path) {
     char out[64];
     char empty[] = "";

@@ -1476,18 +1476,38 @@ TEST(volume_calls) {
     CHECK(free_bytes <= v.free_bytes - 40960);
     CHECK(!strcmp(fs_format_kind(), "ext4"));
 
-    // A mount: a new card id each time; the files are there.
+    // A mount: a new card id each time; the files are there. Unmounted, the calls that take a
+    // path or ask for space say there is no card, and a handle opened before is stale.
     fs_card_t before = fs_card_id();
+    fs_file_t held;
+    CHECK_EQ(fs_open(&held, &FS_USER, "/f", FS_O_READ), FS_OK);
     fs_unmount();
     CHECK_EQ(fs_card_id(), 0);
     CHECK_EQ(fs_volume(&v, 0, &why), FS_NOCARD);
     CHECK(why.words != NULL);
+    {
+        fs_stat_t st;
+        fs_file_t f;
+        fs_dir_t d;
+        char buf[4];
+        size_t n = 99;
+        CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_NOCARD);
+        CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
+        CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_NOCARD);
+        CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_NOCARD);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOCARD);
+        CHECK_EQ(fs_space(&total, &free_bytes), FS_NOCARD);
+        CHECK_EQ(fs_read(&held, buf, sizeof buf, &n), FS_STALE);   // its card is gone
+        CHECK_EQ(n, 0);
+    }
     const char *kind = "", *refusal = "x";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
     CHECK(!strcmp(kind, "ext4"));
     CHECK(!strcmp(refusal, ""));
     CHECK(fs_card_id() != 0 && fs_card_id() != before);
     CHECK(exists("/f"));
+    CHECK_EQ(fs_close(&held), FS_STALE);        // another card id: the old handle is gone
+    CHECK(!exists("/d"));
 
     // A format empties it, and leaves it unmounted; it dates the root by the clock, whether or
     // not a mount came first.
