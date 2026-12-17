@@ -1,8 +1,9 @@
 # Users and root: design note
 
-Status (2026-12-16): **steps 1 to 3 of §13 are built** (the record and the commands, §4 and §9;
+Status (2026-12-17): **steps 1 to 4 of §13 are built** (the record and the commands, §4 and §9;
 login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
-credential, §7); everyone's rights are as they were, and steps 4 and 5 are not built. The user
+credential, §7; the rules that narrow, §8.1 and §8.3); everyone's rights are as they were or
+narrower, and step 5 is not built. The user
 decided every question of §2 on 2026-12-16, the last after a review of the note against the code
 (§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
@@ -275,7 +276,11 @@ Two things this makes possible for the first time, and their rules:
 - **`--from` and a shared card.** `man install --from` and `timectl zone install --from` take
   a file from `/var/inbox`, which every user can write, and install it unchecked. They take a
   file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
-  there over SFTP; `/var/inbox` is no longer needed for it.
+  there over SFTP once step 5 gives SFTP root's file rights. Until then only the console writes
+  there, so the host tools (`tools/man-install.sh`, `tools/tz-install.sh`) upload into
+  `/var/inbox` as before and print what the console does next: `mv` the file to `/var/conf`,
+  then `--from` it. After step 5 the tools can upload straight into `/var/conf` when the SFTP
+  session is root's, and `/var/inbox` is no longer needed for it.
 
 ### 8.2 Stays on the console
 
@@ -375,6 +380,15 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    targets change here.
 3. **The file credential** (§7): the table, per shell and per SFTP session. No new rights yet.
 4. **The rules that narrow, first** (§8.1, §8.3): the script rule, `--from`'s paths, one
-   question at a time. Each of these only narrows what a shell may do.
+   question at a time. Each of these only narrows what a shell may do. Built 2026-12-17: all
+   three are written against `shell_is_root()`, never "is the console", so step 5's one-line
+   change to `shell_user_is_root()` covers root over SSH. The script rule is in the file
+   adapter's resolver (`script_resolve()`), the `--from` rule in `install_from()` of `man.c` and
+   `tzzone.c`, both over `path_is_root_only()` (cron's check, renamed); one question at a time
+   is `shell_question_taken()` (`src/shell/question.c`), asked by every flow that keeps one
+   question's state in a static (§8.1's three, and `tls roots approve`, `wifi set` and `wifi
+   add`, `key add <users>`, `sd format` and `man install --clean`, which the audit found keep one
+   too). The refusal names the holder as §6.3 does: `console`, or `alice/2` (the shell has the
+   session's slot for it).
 5. **The gates** (§8.1): root over SSH gets root's rights; the prompt; the record of changes;
    the manual pages, the lint and the docs.
