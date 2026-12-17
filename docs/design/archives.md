@@ -448,9 +448,11 @@ continues.
   the entry: the parser marks it as having no date (`tar_entry_t.dated`), `xf` leaves it the
   extraction time (the file closed plainly, a directory not dated) and says once an archive
   `tar: an entry's date can't be read: such entries get the time of extraction`, and `tf` shows
-  `(date unreadable)` in the date's place (#1330). Before, the parser's 0 was used, which FAT
-  can't hold but ext4 shows as 1970. A field that reads as 0 is the date 0, as an archive made
-  with `tar --mtime=@0` has: kept where the card holds it.
+  `(date unreadable)` in the date's place (#1330). A directory given twice, dated and then
+  not, keeps the extraction time too (the later entry decides, as with dates), unless it is
+  past the 16 dated at the end: that one was dated as it was made and keeps that date. Before,
+  the parser's 0 was used, which FAT can't hold but ext4 shows as 1970. A field that reads as 0
+  is the date 0, as an archive made with `tar --mtime=@0` has: kept where the card holds it.
 - Modes, owners and groups are ignored. The FAT read-only attribute isn't set from the mode.
 
 ### 6.6 Listing (`tf`)

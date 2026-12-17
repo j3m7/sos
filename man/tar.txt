@@ -69,6 +69,8 @@ WRITING
     An entry whose date can't be read gets the time of extraction, and tar
     says so once: 'tar: an entry's date can't be read: such entries get
     the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
+    (A directory past those 16 that the archive gives a second time with
+    such a date keeps the date its first entry gave.)
 
     An existing file is not replaced: it is skipped with 'exists (-f
     replaces it)'. Note that -f here means overwrite, unlike Unix tar,

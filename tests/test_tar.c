@@ -770,6 +770,12 @@ TEST(xf_v7_b256_signed_global) {
     check_released();
 }
 
+// Is `text` in the output exactly once?
+static bool said_once(const char *text) {
+    const char *at = out ? strstr(out, text) : NULL;
+    return at && !strstr(at + strlen(text), text);
+}
+
 // Entries whose date field can't be read (#1330): extracted with the time of extraction on
 // either backend, not the parser's 0 (1970 over ext4), and said once an archive. A date of 0
 // that the header does give is a date: kept over ext4, and over FAT one it can't hold.
@@ -780,8 +786,7 @@ TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     setup();
     card_put("/n.tar", "tar/nodate.tar");
     run("tar xf n.tar");
-    CHECK_HAS(said);                        // once, for four entries
-    CHECK(out && !strstr(strstr(out, said) + sizeof(said) - 1, "can't be read"));
+    CHECK(said_once(said));                 // for four entries
     CHECK_HAS("4 files, 2 directories, 0 skipped: ");
     CHECK(card_text("/nd/junk.txt", "junk\n"));
     CHECK_EQ(card_fdate("/nd/junk.txt"), NOW_DATE);
@@ -794,8 +799,25 @@ TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     CHECK_EQ(st.mtime, FAT_OR_EXT4(T_NOW, 0));
     // With v the message is still said once; tf shows which entries they are, and says nothing.
     run("tar xvf n.tar -C /nd");
-    CHECK_HAS(said);
-    CHECK(out && !strstr(strstr(out, said) + sizeof(said) - 1, "can't be read"));
+    CHECK(said_once(said));
+    // Either kind alone says it: a file whose directory is only made on the way (the fixture's
+    // nd/junk.txt and its data, then the end's zero blocks), and a directory (its nd/).
+    size_t n;
+    const uint8_t *arc = fixture("tar/nodate.tar", &n);
+    static uint8_t one[4 * 512];
+    CHECK(n >= 3 * 512);
+    memcpy(one, arc + 512, 2 * 512);
+    CHECK(card_add("/file.tar", false, one, sizeof(one)));
+    memset(one, 0, sizeof(one));
+    memcpy(one, arc, 512);
+    CHECK(card_add("/dir.tar", false, one, 3 * 512));
+    CHECK(card_add("/f", true, "", 0) && card_add("/d", true, "", 0));
+    run("tar xf file.tar -C /f");
+    CHECK(said_once(said));
+    CHECK_EQ(card_fdate("/f/nd/junk.txt"), NOW_DATE);
+    run("tar xf dir.tar -C /d");
+    CHECK(said_once(said));
+    CHECK(card_dir("/d/nd"));
     run("tar tf n.tar");
     CHECK_NOT("can't be read");
     CHECK_HAS("d            0  (date unreadable)        nd/\n");
