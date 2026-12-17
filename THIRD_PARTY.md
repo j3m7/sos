@@ -278,14 +278,18 @@ SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`
 - License: BSD-3-Clause for every file but two, each under the notice in its header.
   `src/ext4_extent.c` and `src/ext4_xattr.c` are GPL-2.0-or-later. `include/misc/queue.h`
   (the University of California, BSD-3-Clause) and `tree.h` (Niels Provos, BSD-2-Clause) keep
-  their own notices. Upstream's `LICENSE` is the GPL-2.0 text, prefaced by
+  their own notices. `src/ext4_hash.c` has FreeBSD's (Zheng Liu, Vyacheslav Matyushin) and is
+  derived from the RSA Data Security, Inc. MD4 Message-Digest Algorithm, under that notice.
+  Upstream's `LICENSE` is the GPL-2.0 text, prefaced by
   "files with their own statement are under that"; it is in `lib/lwext4/LICENSE`.
 
 `lib/lwext4` holds upstream's `src/` and `include/`, without the MBR and partition code SOS
 doesn't use (`ext4_mbr.c`, `ext4_partition.c` and their headers). SOS's configuration is
 `config/lwext4/generated/ext4_config.h`, SOS's own file; with it extended attributes are compiled
-out and `ext4_xattr.c` isn't built. In phase 1 of docs/design/ext4.md only the host tests and
-an ext4 test image build lwext4: no release image links it yet. SOS's changes, with why and
+out and `ext4_xattr.c` isn't built. Every image with a card links it, the release images
+included (docs/design/ext4.md §17, step 1): the release's licence bundle has the notice of
+every file an image builds or includes, each under its path, and the GPL-2.0 text. SOS's
+changes, with why and
 when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |

@@ -10,13 +10,15 @@
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
   for the SD card driver and FatFs, copied into `lib/sdcard` and `lib/fatfs` with SOS's changes
   ([design/sd-vendor.md](design/sd-vendor.md))
+- [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
+  `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
 - [Lua](https://www.lua.org) 5.5 for scripts
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver and FatFs are
-copies in `lib/sdcard` and `lib/fatfs`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver, FatFs and
+lwext4 are copies in `lib/sdcard`, `lib/fatfs` and `lib/lwext4`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 
@@ -189,6 +191,14 @@ password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), th
 commands, `who`/`wall`/`chat`, the pager, the editor, `man`, `sd check`, and `gzip`/`tar`.
 Nothing needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
+
+The card's file system is ext4 in every image with a card, the release images included
+([design/ext4.md](design/ext4.md) §17). Configure prints `SOS: the card is ext4 in this image`.
+Until the FatFs backend is deleted, `-DSOS_FS_FATFS=ON` builds the card as exFAT through FatFs
+instead, as every image was before: an image mounts only its own kind of card, and `sd format`
+makes it. The earlier option `SOS_FS_EXT4` is gone: a build directory configured with it, on
+or off, builds ext4 from its next configure, and `-DSOS_FS_EXT4=...` chooses nothing. Where it
+was off, configure warns that the directory builds ext4 now.
 
 Presets besides `debug`, `release` and `minsize`, each in its own build directory:
 

@@ -897,6 +897,7 @@ endif()
 
 # Test builds only: -DSOS_EXT4_TEST=ON adds `ext4`, phase 1's lwext4 measurements on the card
 # (docs/design/ext4.md §9; fs/ext4_test_board.h). It reformats the card: not for a board in use.
+# It holds the card the ext4 backend would mount, so its image is a FatFs one (below).
 option(SOS_EXT4_TEST "TEST ONLY: add the ext4 measurements command (reformats the card)" OFF)
 if (SOS_EXT4_TEST)
     if (NOT SOS_TEST_COMMANDS)
@@ -999,19 +1000,28 @@ if (SOS_TEST_COMMANDS)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
 endif()
 
-# The card as ext4 (docs/design/ext4.md §8, phase 3; #1271): -DSOS_FS_EXT4=ON gives the file layer
-# lwext4's backend (fs/fs_ext4.h) over the card layer (fs/ext4_card.h) in place of FatFs's. Off by
-# default: the FatFs build is unchanged. FatFs's code is still linked (`sd check`'s exFAT checker
-# and the commands that reach it) until phase 4 takes it out; nothing mounts the card with it.
-option(SOS_FS_EXT4 "The card as ext4 through lwext4 (phase 3; not yet for a board in use)" OFF)
-if (SOS_FS_EXT4)
-    if (NOT SOS_HAVE_FILES)
-        message(FATAL_ERROR "SOS_FS_EXT4 needs the card (SOS_HAVE_FILES)")
-    endif()
-    if (SOS_EXT4_TEST)
-        message(FATAL_ERROR "SOS_FS_EXT4 and SOS_EXT4_TEST are one or the other: the test command "
-                            "holds the card the ext4 build mounts")
-    endif()
+# The card's file system (docs/design/ext4.md §17, step 1; #1347): ext4, with lwext4's backend
+# (fs/fs_ext4.h) under the file layer and over the card layer (fs/ext4_card.h), in every image
+# with a card. -DSOS_FS_FATFS=ON builds the card as exFAT through FatFs instead, as every image
+# was before, until phase 4 deletes that backend and this option with it (step 5). The `ext4`
+# test command's image (SOS_EXT4_TEST) is a FatFs one too: the command holds the card the ext4
+# backend would mount. FatFs's code is linked either way (`sd check`'s exFAT checker and the
+# commands that reach it) until phase 4 takes it out; in an ext4 image nothing mounts the card
+# with it. The C code still sees SOS_FS_EXT4, defined in an ext4 image.
+#
+# The option is a new name, not the old SOS_FS_EXT4 with its default turned: a build directory
+# configured while that was off holds the OFF in its cache, which a changed default can't tell
+# from a choice. The old entry is dropped, so such a directory builds ext4 from its next
+# configure, and a -DSOS_FS_EXT4 on a command line chooses nothing. Off, in the cache or on
+# the command line, it is answered with a warning: the image is not the one it used to give.
+option(SOS_FS_FATFS "The card as exFAT through FatFs, not ext4 (until ext4 phase 4 removes it)" OFF)
+if (DEFINED SOS_FS_EXT4 AND NOT SOS_FS_EXT4 AND SOS_HAVE_FILES AND NOT SOS_FS_FATFS
+        AND NOT SOS_EXT4_TEST)
+    message(WARNING "SOS_FS_EXT4 is no longer an option, and it was off here: this directory "
+        "builds ext4 from now on. -DSOS_FS_FATFS=ON builds FatFs.")
+endif()
+unset(SOS_FS_EXT4 CACHE)
+if (SOS_HAVE_FILES AND NOT SOS_FS_FATFS AND NOT SOS_EXT4_TEST)
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/lwext4.cmake)
     set(SOS_FS_EXT4_SOURCES ${SOS_EXT4_SOURCES} src/fs/fs_ext4.c src/fs/ext4_card.c
         src/fs/ext4_mem_board.c src/files/bounce.c)
@@ -1021,7 +1031,11 @@ if (SOS_FS_EXT4)
     target_include_directories(sos SYSTEM PRIVATE ${LWEXT4_INCLUDES})
     target_link_libraries(sos pico_rand)
     target_compile_definitions(sos PRIVATE SOS_FS_EXT4=1 CONFIG_HAVE_OWN_ASSERT=1)
-    message(STATUS "SOS: the card is ext4 in this image (SOS_FS_EXT4)")
+    message(STATUS "SOS: the card is ext4 in this image")
+elseif (SOS_HAVE_FILES AND SOS_EXT4_TEST)
+    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_EXT4_TEST)")
+elseif (SOS_HAVE_FILES)
+    message(STATUS "SOS: the card is exFAT through FatFs in this image (SOS_FS_FATFS)")
 endif()
 # Attribution of core 0's stack peak (src/core/stackmon.h): every C file is compiled with
 # -finstrument-functions, and `mem stack trace` prints the chain of calls at the deepest point an
