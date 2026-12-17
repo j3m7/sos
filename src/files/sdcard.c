@@ -1655,10 +1655,11 @@ static bool start_plain(shell_t *sh) {
 }
 
 // After an encrypted format, the one time the card's data key is shown: it's what a PC needs to
-// read the card (or a replacement board, later) if this device is lost. Formatting is console
-// only, so the key never goes to an SSH session. Shown once the header and file system are
-// written, whether or not the mount that follows works, so a formatted card always had its key
-// shown.
+// read the card (or a replacement board, later) if this device is lost. Formatting is root's, on
+// the console or over SSH (users.md §8.1), so root's SSH session is shown it too (it is also in
+// that terminal's scrollback, and in a pipe or a detached shell's held output): the record says
+// where it went. Shown once the header and file system are written, whether or not the mount
+// that follows works, so a formatted card always had its key shown.
 static void show_new_key(shell_t *sh) {
     char line[16 + 2 * SDCRYPT_KEY_LEN];
     shell_printf(sh, "\nStore this key for recovery. It's shown only now, and it's the only\n");
@@ -1674,7 +1675,7 @@ static void show_new_key(shell_t *sh) {
     shell_write(sh, line, n);
     sdcrypt_wipe(line, sizeof(line));
     sdcrypt_wipe(new_key, sizeof(new_key));
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
+    shell_log_change(sh, "sd: the new card's key was shown");
 }
 
 #ifdef SOS_FS_EXT4
@@ -1874,6 +1875,7 @@ static void format_answered(shell_t *sh, const char *answer) {
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: format confirmed: the card is erased");
 #ifdef SOS_FS_EXT4
     format_as_job(sh);
 #else
@@ -2601,6 +2603,8 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     }
     if (files_in_use(sh))
         return;
+    if (fix)
+        shell_log_change(sh, "sd: check fix: repairs asked");
     char why[FSCK_LINE_MAX];
     check_job_t *j = check_begin(sh, fix, why, sizeof(why));
     if (j)
@@ -3493,6 +3497,7 @@ void sdcard_command(shell_t *sh, char *args) {
             return;
         }
         unmounted_by_hand = false;
+        shell_log_change(sh, "sd: mount asked");
         cmd_info(sh);                       // mounts it, and shows it (or why it didn't)
         if (!card.state.mounted)
             shell_job_failed(sh);
@@ -3505,6 +3510,7 @@ void sdcard_command(shell_t *sh, char *args) {
             shell_refuse_root(sh, "sd unmount");
             return;
         }
+        shell_log_change(sh, "sd: unmount asked");
         sdcard_unmount_by_hand("sd unmount");   // no quiet remount under the hand
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {

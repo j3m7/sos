@@ -167,7 +167,8 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         break;
     }
     timeconv_format(t, buf, sizeof(buf));
-    shell_eprintf(sh, "time:   %s UTC (from console, not verified since boot)\n", buf);
+    shell_log_change(sh, "config: clock set by hand to %s UTC", buf);
+    shell_eprintf(sh, "time:   %s UTC (set by hand, not verified since boot)\n", buf);
     int64_t floor = timesync_floor();
     if (timetrust_set_warns(t, floor)) {
         timeconv_format(floor, date, sizeof(date));
@@ -251,6 +252,7 @@ void timectl_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
+        shell_log_change(sh, "config: unauthenticated clock sync (sntp) asked");
         shell_eprintf(sh, timesync_request_sntp()
                       ? "sntp: unauthenticated sync from " SOS_NTP_SERVER
                         " started; 'timectl' shows the result\n"

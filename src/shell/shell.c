@@ -2448,8 +2448,10 @@ static void run_crash(shell_t *sh, char *args) {
         return;
     }
 #endif
-    if (args)
+    if (args) {
+        shell_log_change(sh, "crash: %s asked (testing)", args);
         fault_test(args);
+    }
     shell_eprintf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
     shell_job_failed(sh);
 }

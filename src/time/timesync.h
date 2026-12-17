@@ -68,7 +68,7 @@ void timesync_network_possible(bool possible);
 int64_t timesync_floor(void);
 
 // `timectl set` (console only): set the clock and the RTC to t (Unix s, UTC) by hand. The clock is
-// then unverified (`from console`); the RTC's drift baseline ends; the floor doesn't move and
+// then unverified (`set by hand`); the RTC's drift baseline ends; the floor doesn't move and
 // doesn't refuse it. Logged at notice.
 typedef enum {
     TIMESYNC_SET_OK,

@@ -95,7 +95,18 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 
-void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+// The record of changes: what was logged to the auth facility since start().
+static char logged[2048];
+void log_msg(int priority, const char *fmt, ...) {
+    if (priority != (SOS_LOG_AUTH | SOS_LOG_NOTICE))
+        return;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+    strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
+}
 
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     shell_write(sh, buf, len);
@@ -309,6 +320,8 @@ static void start(void) {
     files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
+    strcpy(sh.user, "root");
+    logged[0] = '\0';
     strcpy(sh.cwd, "/");
     out_len = 0;
     out[0] = '\0';
@@ -583,14 +596,13 @@ TEST(a_404_tries_nothing_else) {
     CHECK_EQ(http_starts, 1);
     CHECK(strstr(last_url, "/main/") == NULL);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab) on GitHub") != NULL);
-    // The whole hint, not cut: the move first, then the hash, only then the install.
-    CHECK(strstr(out, "prints its SHA-256; then on the console, in this order:\n"
-                      "  mv /var/inbox/man.tgz " CARD_CONF "/man.tgz\n"
-                      "  sha256sum " CARD_CONF "/man.tgz\n"
-                      "the same hash as the tool printed? If not: rm " CARD_CONF "/man.tgz and "
-                      "upload again. If so:\n"
-                      "  man install --from " CARD_CONF "/man.tgz\n"
-                      "  rm " CARD_CONF "/man.tgz\n") != NULL);
+    // The whole hint, not cut: root puts the archive in /var/conf, then installs it. Nothing of the
+    // interim workflow (the inbox, a hash to compare) is left.
+    CHECK(strstr(out, "from this machine, as root: tools/man-install.sh root@<host> puts the "
+                      "archive in " CARD_CONF " and installs it\n"
+                      "or put it in " CARD_CONF "/man.tgz yourself (root over SFTP) and, as "
+                      "root: man install --from " CARD_CONF "/man.tgz\n") != NULL);
+    CHECK(strstr(out, "inbox") == NULL && strstr(out, "sha256sum") == NULL);
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);
@@ -604,7 +616,7 @@ TEST(a_dirty_build_asks_nothing) {
     man("install");
     CHECK_EQ(http_starts, 0);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab-dirty)") != NULL);
-    CHECK(strstr(out, "  man install --from " CARD_CONF "/man.tgz\n") != NULL);
+    CHECK(strstr(out, "root: man install --from " CARD_CONF "/man.tgz\n") != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
 }
@@ -1113,6 +1125,10 @@ TEST(clean_by_root_over_ssh_asks_and_removes) {
     answer("yes");
     CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
     CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
+    // The record names who: here root over SSH (this channel has no key to add).
+    CHECK(strstr(logged, "man install: 2 pages installed in " CARD_MAN_DIR ", by root\n") != NULL);
+    CHECK(strstr(logged, "man install --clean: 2 old pages removed from " CARD_MAN_DIR
+                         ", by root\n") != NULL);
     finish();
 }
 

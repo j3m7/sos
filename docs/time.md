@@ -78,7 +78,7 @@ RTC, SNTP and `timectl set` give a set clock, but an unverified one, and `timect
 
 ```
 time:   2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
-time:   2026-12-01 14:30:00 UTC (from console, not verified since boot)
+time:   2026-12-01 14:30:00 UTC (set by hand, not verified since boot)
 time:   2026-12-01 14:31:07 UTC (from nts, authenticated)
 ```
 
@@ -142,7 +142,7 @@ timectl set 1796135400            (Unix seconds)
 
 - The time must be from the firmware's build to 2099-12-31. Integers only: no fractions, no
   time zone.
-- It sets the clock and the RTC, unverified: `timectl` shows `from console, not verified since
+- It sets the clock and the RTC, unverified: `timectl` shows `set by hand, not verified since
   boot`, and TLS checks certificate dates against it strictly. The next NTS sync may correct
   it, through the relaxed retry if the certificate dates disagree with it.
 - It isn't a drift measurement: it ends the RTC's drift baseline (`uptime history` shows `rtc

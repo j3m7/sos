@@ -64,7 +64,7 @@ DESCRIPTION
     'timectl set' sets the clock and the RTC by hand, in UTC, the last resort
     when no sync works: 'timectl set 2026-12-01 14:30' or 'timectl set
     1796135400'. The time must be from the firmware's build to 2099. It is
-    unverified ('from console, not verified since boot'), ends the RTC's
+    unverified ('set by hand, not verified since boot'), ends the RTC's
     drift baseline, and never moves the floor; before the floor it warns
     that a sync will move the clock forward again. Refused while a sync
     runs. Logged as 'time: set by hand to ... (was ...)'.
