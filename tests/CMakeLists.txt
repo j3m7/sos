@@ -1869,12 +1869,10 @@ add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c
 target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_save PRIVATE FS_MEM_ENTRIES=512)   # every number taken
 add_test(NAME mail_save COMMAND test_mail_save)
-add_executable(test_stage test_stage.c fsck_disk.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/fsck.c
-    ${SOS_ROOT}/src/files/fsck_exfat.c
-    ${SOS_ROOT}/src/files/namehash.c ${SOS_ROOT}/src/core/heaptag.c ${FS_FAT_SRC})
+add_executable(test_stage test_stage.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_stage PRIVATE fatfs_host)
+target_compile_definitions(test_stage PRIVATE FS_MEM_ENTRIES=1024)   # a flooded staging directory
 add_test(NAME stage COMMAND test_stage)
 
 # src/files/fsck_repair.c: sd check fix's repairs, through the harness above.
@@ -2779,3 +2777,4 @@ if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
 sos_ext4_twin(test_mail_sync)
+sos_ext4_twin(test_stage)

@@ -229,13 +229,14 @@ Two rows came out of building it (phase 3):
   FatFs writes a file's data before the size in its entry, so a record with a size is whole,
   and an empty one with no `.old` means nothing was moved yet.
 
-`tests/test_stage.c` checks every row on exFAT images. It cuts power after each sector of a
-commit, so after each step and inside each rename, unlink and close: 15 points for a replace
-and 11 for a new file. It also cuts each sweep after each
-of its writes, then sweeps again. After each sweep the target must read as the whole old file
-or the whole new one, the staging directory must be empty unless a set was left, and a second
-sweep must change nothing. sd check must find shared clusters exactly where a set was left,
-and nowhere else.
+`tests/test_stage.c`'s ext4 twin (`test_stage_ext4`) cuts power on an ext4 RAM disk after each
+write of a commit, with the layer's grouping off, so after each step and inside each rename,
+unlink and close. It also cuts each sweep after each of its writes, then sweeps again. After
+each sweep the volume must pass `e2fsck -fn`, the target must read as the whole old file or the
+whole new one, the staging directory must be empty, and a second sweep must change nothing.
+The one set it lets the sweep leave is one whose `.dst` a cut left part-written (stage.c writes
+the record in three calls, and over ext4 each can reach the card alone): the sweep finds that
+record bad and leaves the set, with the target as it was before the commit.
 
 **The sweep trusts `.dst` only within its own tree.** The staging directories are protected, so
 only SOS (or a console user) writes a `.dst`. Even so, the sweep resolves the path inside it
