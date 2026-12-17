@@ -489,7 +489,7 @@ TEST(maybe_sent_marks_the_draft) {
 
 // Every file call goes as the cred it is given (the shell's that started the send): a build into
 // the protected /var/conf, its mark and its settle are refused to an SSH shell (FS_USER) and
-// change nothing; the console's (FS_CONSOLE) go through, the stage in /var/conf/tmp.
+// change nothing; the console's (FS_ROOT) go through, the stage in /var/conf/tmp.
 #define CONF_DRAFT "/var/conf/d/hello"
 #define CONF_OUT   "/var/conf/out"
 TEST(the_send_goes_as_its_cred) {
@@ -513,7 +513,7 @@ TEST(the_send_goes_as_its_cred) {
     CHECK(!outbox_mark_inflight(&FS_USER, &env, CONF_DRAFT));
     CHECK(!exists(CONF_DRAFT ".maybe"));
 
-    CHECK(outbox_build_start(b, &FS_CONSOLE, CONF_DRAFT, CONF_OUT, &o, &env));
+    CHECK(outbox_build_start(b, &FS_ROOT, CONF_DRAFT, CONF_OUT, &o, &env));
     r = OUTBOX_RUNNING;
     while (r == OUTBOX_RUNNING)
         r = outbox_build_step(b);
@@ -522,7 +522,7 @@ TEST(the_send_goes_as_its_cred) {
     no_holds_left();
     CHECK(exists(env.eml) && !strncmp(env.eml, CONF_OUT "/", strlen(CONF_OUT) + 1));
     CHECK_EQ(files_in("/var/conf/tmp"), 0);
-    CHECK(outbox_mark_inflight(&FS_CONSOLE, &env, CONF_DRAFT));
+    CHECK(outbox_mark_inflight(&FS_ROOT, &env, CONF_DRAFT));
     CHECK(outbox_maybe_sent(&FS_USER, CONF_DRAFT));     // a look, not a change
 
     const char *left = outbox_settle(&FS_USER, &env, CONF_DRAFT, SMTP_SENT, false);
@@ -530,7 +530,7 @@ TEST(the_send_goes_as_its_cred) {
     CHECK(exists(CONF_DRAFT) && exists(CONF_DRAFT ".maybe") && exists(env.eml));
     CHECK(outbox_settle(&FS_USER, &env, CONF_DRAFT, SMTP_NOT_SENT, false) != NULL);
     CHECK(exists(env.eml) && exists(CONF_DRAFT ".maybe"));
-    CHECK(outbox_settle(&FS_CONSOLE, &env, CONF_DRAFT, SMTP_SENT, false) == NULL);
+    CHECK(outbox_settle(&FS_ROOT, &env, CONF_DRAFT, SMTP_SENT, false) == NULL);
     CHECK(!exists(CONF_DRAFT) && !exists(CONF_DRAFT ".maybe") && !exists(env.eml));
 }
 

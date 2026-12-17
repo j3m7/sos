@@ -269,7 +269,9 @@ Two layers:
   - **Flash writes** go through `flashop_run()` (see "Flash writes" below), which pauses
     core 1 (Lua) and holds interrupts off while flash is busy.
 
-Only the console may change the configuration; see `shell_require_root()` in `shell/shell.c`.
+Only root may change the configuration (the console, or `ssh root@<host>`); see
+`shell_require_root()` in `shell/rights.c`. What stays on the serial console whoever the user is:
+`shell_require_console()`, `shell_refuse_console()`.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 
@@ -603,7 +605,7 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
   calls when its copy of the guard was overwritten (`stackguard.c` below). The record holds the
   core, the address just after the failed check and the stack pointer; the next boot's reason is
   `RESETWHY_STACK_SMASH` ("stack smashing"), with the record as its text.
-- `crash fault|stack|panic|hang` (console only) calls `fault_test()`; `crash canary` (test
+- `crash fault|stack|panic|hang` (root) calls `fault_test()`; `crash canary` (test
   builds) calls `fault_test_canary()`.
 
 ## Stack guard (`stackguard.c`)

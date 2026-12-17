@@ -748,13 +748,13 @@ TEST(a_change_goes_as_its_cred) {
     why = mail_targets_add(&FS_USER, "/var/conf/box/folders", "Archive", &index, NULL, NULL);
     CHECK(why && strstr(why, "can't be written") && index == -1);
     CHECK(fs_stat(&FS_SYSTEM, "/var/conf/box/folders", &fi) == FS_NOENT);
-    c.who = &FS_CONSOLE;
+    c.who = &FS_ROOT;
     CHECK(mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true) == NULL);
     CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_NOENT);                           // renamed
     mail_maildir_name(1, srv.uidvalidity, IMAP_FLAG_SEEN, name, sizeof(name));
     snprintf(to, sizeof(to), "/var/conf/box/cur/%s", name);
     CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_OK);
-    CHECK(mail_targets_add(&FS_CONSOLE, "/var/conf/box/folders", "Archive", &index, NULL,
+    CHECK(mail_targets_add(&FS_ROOT, "/var/conf/box/folders", "Archive", &index, NULL,
                            NULL) == NULL && index == 0);
     CHECK(mail_change_delete(&c, 1) == NULL);
     CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_NOENT);                           // removed as the console

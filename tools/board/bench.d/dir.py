@@ -42,7 +42,7 @@ def run(b):
         if got is None or got < n:
             raise benchlib.Failed(f"ls: {got} lines for {n} files")
         figures["dir.ls"].append(secs * 1000)
-        secs, out = b.run(f"sh {top}/lookup.sh", STEP_LIMIT_S)
+        secs, out = b.script(f"{top}/lookup.sh", STEP_LIMIT_S)
         if re.search(r"^sh: ", out, re.M):
             raise benchlib.Failed("sh lookup.sh stopped", out[-200:])
         figures["dir.lookup"].append(secs * 1000 / d["lookups"])

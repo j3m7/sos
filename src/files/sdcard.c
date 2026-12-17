@@ -900,7 +900,7 @@ static bool last_mount_no_card;         // the last mount found no card (sdcard_
 static bool unmounted_by_hand;
 // What set it, for the refusal: "sd unmount", "sd check" or "sd check fix".
 static const char *by_hand_cause = "sd unmount";
-#define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' on the serial console mounts " \
+#define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' as root mounts " \
                     "it again"
 
 // Leave the unmounted card as `sd unmount` does: its key forgotten, and initialized afresh at
@@ -1283,8 +1283,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card test can only be run on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd test");
         return;
     }
     if (!mount(sh)) {
@@ -1299,6 +1298,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "sd: test asked (%d KB%s)", blocks * 4, keep ? ", kept" : "");
     test_run(sh, (uint32_t)blocks, keep, buf);
     heap_release(HEAP_FILES, buf);
 }
@@ -1537,12 +1537,13 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
         return;
     }
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the SPI clock can only be changed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd speed");
         return;
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: SPI clock set to %lu kHz (the card is mounted again at it)",
+                     (unsigned long)khz);
     fs_unmount();
     card.state.mounted = false;
     crypt_off();
@@ -1657,10 +1658,11 @@ static bool start_plain(shell_t *sh) {
 }
 
 // After an encrypted format, the one time the card's data key is shown: it's what a PC needs to
-// read the card (or a replacement board, later) if this device is lost. Formatting is console
-// only, so the key never goes to an SSH session. Shown once the header and file system are
-// written, whether or not the mount that follows works, so a formatted card always had its key
-// shown.
+// read the card (or a replacement board, later) if this device is lost. Formatting is root's, on
+// the console or over SSH (users.md §8.1), so root's SSH session is shown it too (it is also in
+// that terminal's scrollback, and in a pipe or a detached shell's held output): the record says
+// where it went. Shown once the header and file system are written, whether or not the mount
+// that follows works, so a formatted card always had its key shown.
 static void show_new_key(shell_t *sh) {
     char line[16 + 2 * SDCRYPT_KEY_LEN];
     shell_printf(sh, "\nStore this key for recovery. It's shown only now, and it's the only\n");
@@ -1676,7 +1678,7 @@ static void show_new_key(shell_t *sh) {
     shell_write(sh, line, n);
     sdcrypt_wipe(line, sizeof(line));
     sdcrypt_wipe(new_key, sizeof(new_key));
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: the new card's key was shown on the console");
+    shell_log_change(sh, "sd: the new card's key was shown");
 }
 
 #ifdef SOS_FS_EXT4
@@ -1857,6 +1859,9 @@ static void format_as_job(shell_t *sh) {
         sdcrypt_wipe(new_key, sizeof(new_key));
         return;
     }
+    // Past the last refusal: the card is being erased, whatever happens to this shell now.
+    shell_log_change(sh, "sd: format started, the card is being erased (%s%s)", fs_format_kind(),
+                     format_plain ? "" : ", encrypted");
     // The key as the task starts, before the long part: a Ctrl-C lets the format go on without
     // this shell. Core 1 never reads new_key (the layer holds its own copy).
     if (!format_plain)
@@ -1912,6 +1917,8 @@ static void format_answered(shell_t *sh, const char *answer) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
            fs_format_kind(), format_plain ? "" : ", encrypted");
 
+    shell_log_change(sh, "sd: format started, the card is being erased (%s%s)", fs_format_kind(),
+                     format_plain ? "" : ", encrypted");
     uint64_t t0 = time_us_64();
     memset(&io_stats, 0, sizeof(io_stats));
     formatting = true;
@@ -1979,8 +1986,7 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
 
 static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be formatted on the serial console\n");
-        shell_job_failed(sh);           // `&&` doesn't go on (#542)
+        shell_refuse_root(sh, "sd format");           // `&&` doesn't go on (#542)
         return;
     }
     if (files_in_use(sh))
@@ -2512,29 +2518,29 @@ static check_job_t *check_begin(shell_t *sh, bool fix, char *why, size_t why_len
     return j;
 }
 
-// `sd scan` (card-jobs.md §6): console only, as every card job (§13, 7); the rest is the frame's
+// `sd scan` (card-jobs.md §6): root's, as every card job (§13, 7); the rest is the frame's
 // (files/card_job.c) and the scan's (files/sd_scan.c).
 static void cmd_scan(shell_t *sh, const char *arg, const char *arg2, bool extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be scanned on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd scan");
         return;
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: scan asked%s%s", arg ? " " : "", arg ? arg : "");
     sd_scan_command(sh, arg, arg2, extra);
 }
 
-// `sd probe [full]` (card-jobs.md §7): console only, as `sd scan`; the rest is the frame's and
+// `sd probe [full]` (card-jobs.md §7): root's, as `sd scan`; the rest is the frame's and
 // the probe's (files/sd_probe.c).
 static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be probed on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd probe");
         return;
     }
     if (files_in_use(sh))
         return;
+    shell_log_change(sh, "sd: probe asked%s%s", arg ? " " : "", arg ? arg : "");
     sd_probe_command(sh, arg, extra);
 }
 
@@ -2543,6 +2549,13 @@ void sdcard_say_held(shell_t *sh) {
 }
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
+    bool fix = arg && !strcmp(arg, "fix");
+    // Root's in both builds (man sd): over exFAT it shuts every other user out of the card until
+    // it ends, and over ext4 it mounts a card that is not mounted.
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
+        return;
+    }
 #ifdef SOS_FS_EXT4
     // Over ext4 it reports what the mount found (docs/design/ext4.md §7): the journal replayed
     // or not, read-only after an error or not, and the superblock's error flag. Repair is a
@@ -2588,16 +2601,8 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
     return;
 #endif
-    bool fix = arg && !strcmp(arg, "fix");
     if ((arg && !fix) || arg2) {
         shell_eprintf(sh, "usage: sd check [fix]\n");
-        shell_job_failed(sh);
-        return;
-    }
-    // It shuts every other user out of the card until it ends.
-    if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "the card can only be %s on the serial console\n",
-                     fix ? "repaired" : "checked");
         shell_job_failed(sh);
         return;
     }
@@ -2608,6 +2613,8 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     }
     if (files_in_use(sh))
         return;
+    if (fix)
+        shell_log_change(sh, "sd: check fix: repairs asked");
     char why[FSCK_LINE_MAX];
     check_job_t *j = check_begin(sh, fix, why, sizeof(why));
     if (j)
@@ -3024,8 +3031,7 @@ static void fault_show(shell_t *sh) {
 // `sd fault [fail <N>|reboot <N>|read <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "sd fault works only on the serial console\n");
-        shell_job_failed(sh);           // `&&` doesn't go on (#542)
+        shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
         return;
     }
     uint32_t n = 0;
@@ -3149,14 +3155,15 @@ static void rbench_dir(shell_t *sh, const char *dir) {
 
 static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "sd rbench works only on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd rbench");
         return;
     }
     if (!mount(sh)) {
         shell_job_failed(sh);
         return;
     }
+    shell_log_change(sh, "sd: rbench asked%s%.60s%s%.60s", arg ? " " : "", arg ? arg : "",
+                     arg2 ? " " : "", arg2 ? arg2 : "");
     if (arg && !strcmp(arg, "dir")) {
         if (!arg2 || strtok(NULL, " ")) {
             shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "
@@ -3270,7 +3277,7 @@ static void cmd_detect(shell_t *sh, const char *arg) {
     }
     if (arg) {
         // `sd detect <gpio>|off`: a per-board setting (the firmware can't tell an open SJ1),
-        // console only, as every setting that changes what the board does.
+        // root's, as every setting that changes what the board does.
         bool off = !strcmp(arg, "off");
         unsigned long g = 0;
         bool bad = false;
@@ -3302,8 +3309,8 @@ static void cmd_detect(shell_t *sh, const char *arg) {
             return;
         settings()->sd_card_detect = off ? 0 : (uint8_t)(g + 1);
         shell_save_settings(sh);
-        sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd card detect %s%s",
-               off ? "off" : "GPIO", off ? "" : arg);
+        shell_log_change(sh, "config: sd card detect %s%s", off ? "off" : "GPIO",
+                         off ? "" : arg);
         sdcard_detect_setup(off ? -1 : (int)g);
         if (off)
             shell_printf(sh, "card detect: off\n");
@@ -3417,9 +3424,9 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
     c->ext4_group_blocks = (uint8_t)blocks;
     shell_save_settings(sh);
     fs_ext4_group_t g = ext4_card_group(c);
-    sd_log(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
-           group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,
-           (unsigned long)g.blocks);
+    shell_log_change(sh, "config: sd group: mode %s, %lu KB, %lu ms, %lu blocks",
+                     group_mode_word(g.mode), (unsigned long)g.kb, (unsigned long)g.ms,
+                     (unsigned long)g.blocks);
     // In force from the next call that writes; a group open under the old settings ends at its
     // next limit or sync.
     ext4_card_group_apply(c);
@@ -3498,11 +3505,11 @@ void sdcard_command(shell_t *sh, char *args) {
     else if (!strcmp(sub, "mount")) {
         // The way back after `sd unmount` (#766): only a person at the device asks for it.
         if (!shell_is_root(sh)) {
-            shell_eprintf(sh, "the card can only be mounted by hand on the serial console\n");
-            shell_job_failed(sh);
+            shell_refuse_root(sh, "sd mount");
             return;
         }
         unmounted_by_hand = false;
+        shell_log_change(sh, "sd: mount asked");
         cmd_info(sh);                       // mounts it, and shows it (or why it didn't)
         if (!card.state.mounted)
             shell_job_failed(sh);
@@ -3512,10 +3519,10 @@ void sdcard_command(shell_t *sh, char *args) {
         // It's for taking the card out, which needs someone at the device anyway; a session
         // could otherwise unmount it under everyone else.
         if (!shell_is_root(sh)) {
-            shell_eprintf(sh, "the card can only be unmounted on the serial console\n");
-            shell_job_failed(sh);
+            shell_refuse_root(sh, "sd unmount");
             return;
         }
+        shell_log_change(sh, "sd: unmount asked");
         sdcard_unmount_by_hand("sd unmount");   // no quiet remount under the hand
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {

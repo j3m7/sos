@@ -1998,7 +1998,7 @@ TEST(a_sync_goes_as_its_cred) {
     CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: read-only"));
     fs_stat_t st;
     CHECK(fs_stat(&FS_SYSTEM, "/var/conf", &st) == FS_NOENT);
-    who = &FS_CONSOLE;
+    who = &FS_ROOT;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
     CHECK(on_card(10, 0) && on_card(11, 0));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `psram` (test builds on the Plus 2 W only, console only): the phase 0 measurements of
+// `psram` (test builds on the Plus 2 W only, root's): the phase 0 measurements of
 // docs/design/psram.md §8, and core 1 loads for measuring the rest of the system by hand.
 //
 //   psram                      the PSRAM's size and set-up state, and core 1's load

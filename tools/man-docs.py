@@ -4,8 +4,8 @@
 #
 # docs/commands.md is generated from the manual pages (man/*.txt), so a command is documented
 # once, in its page. For each section of man/index.txt it writes a table with one row per page:
-# the command's forms (the page's SYNOPSIS), where it may be used (from the "(console only)" and
-# "(change: console only)" marks on the forms) and its one-line description (the NAME line),
+# the command's forms (the page's SYNOPSIS), where it may be used (from the "(root)",
+# "(console only)", "(change: root)" and "(change: console only)" marks on the forms) and its one-line description (the NAME line),
 # linking to the page. The intro page's text opens the document.
 #
 #   tools/man-docs.py           write docs/commands.md
@@ -26,9 +26,10 @@ HEADER = """# Shell commands
 
 Every command the SOS shell accepts, one row per command, linking to its manual page: the same
 text `man <command>` shows on the board ([man/README.md](../man/README.md) says how a page is
-written). The *Where* column says whether SSH may run the command: *any*, *console only*, or
-*console only to change* (SSH can show the value but not set it); when only some forms are
-console only, they are marked in the first column.
+written). The *Where* column says who may run the command: *any* shell, *root* (a root shell: the
+serial console, or an SSH login as root), or *console only* (the serial console alone: what sets a
+board up or brings it back); *root to change* means any shell can show the value and only root
+can set it. When only some forms are restricted, they are marked in the first column.
 """
 
 
@@ -59,29 +60,34 @@ def read_page(topic):
     return desc, forms, sections
 
 
+MARK = re.compile(r"\((change: )?(root|console only)\)")
+
+
 def where(forms):
-    """From the marks on the forms: any, console only, console only to change, or mixed."""
-    marks = []
+    """From the marks on the forms: any, root, console only, 'to change' for the marks that say
+    (change: ...), or mixed (users.md section 12: three values, any, root, console only)."""
+    marks = []                  # (level, change) per form; level None: any
     for f in forms:
-        if "(change: console only)" in f:
-            marks.append("change")
-        elif "(console only)" in f:
-            marks.append("console")
-        else:
-            marks.append("any")
-    if not marks or all(m == "any" for m in marks):
+        m = MARK.search(f)
+        marks.append((m.group(2), bool(m.group(1))) if m else (None, False))
+    if all(level is None for level, _ in marks):
         return "any"
-    if all(m == "console" for m in marks):
-        return "console only"
-    if all(m == "change" for m in marks):
-        return "console only to change"
-    return "any (marked forms: console only)"
+    levels = {level for level, _ in marks}
+    changes = {change for _, change in marks}
+    if len(levels) == 1 and None not in levels:
+        level = next(iter(levels))
+        if changes == {True}:
+            return level + " to change"
+        if changes == {False}:
+            return level
+    marked = sorted(level for level in levels if level)
+    return "any (marked forms: %s)" % " or ".join(marked)
 
 
 def form_cell(forms):
     cells = []
     for f in forms:
-        f = re.sub(r"\s*\((change: )?console only\)", lambda m: " *(console only%s)*" % (" to change" if m.group(1) else ""), f)
+        f = MARK.sub(lambda m: " *(%s%s)*" % (m.group(2), " to change" if m.group(1) else ""), f)
         head, _, tail = f.partition(" *(")
         cells.append("`%s`%s" % (head.strip().replace("|", "\\|"), (" *(" + tail) if tail else ""))
     return "<br>".join(cells) if cells else ""

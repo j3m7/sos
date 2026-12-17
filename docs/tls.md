@@ -5,7 +5,7 @@
 TLS (used by NTS and the HTTPS client) trusts the built-in roots and, optionally, extra ones
 from the card in `/var/conf/tls/roots.pem`: a PEM bundle (text between the certificates, as in system
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
-while it's exactly the file approved on the console.
+while it's exactly the file approved by root.
 
 Once the clock is set, a root that has expired (or isn't valid yet) is skipped and logged once,
 and the other roots still work: the built-in ISRG Root X1 expires on 2035-06-04, the SSL.com root
@@ -17,10 +17,10 @@ loaded. `tls roots approve` names why a certificate can't be used (expired, not 
 A site that fails with "the server accepts neither TLS 1.3 nor TLS 1.2", "found no cipher
 suite, group or signature in common with SOS" or "the server's TLS 1.2 lacks..." can't be
 reached at all: no root helps ([TLS versions](#tls-versions) below, and `man tls`). When a
-site fails with "no trusted root", run this on the console:
+site fails with "no trusted root", run this as root (the console, or `ssh root@<host>`):
 
 ```
-sos> tls roots add www.python.org
+sos# tls roots add www.python.org
 connecting to www.python.org:443
 www.python.org sent 2 certificate(s):
   1. www.python.org, issued by GlobalSign Atlas R3 DV TLS CA 2025 Q4
@@ -67,7 +67,7 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   that issues a lower certificate the server sent, and the copy above it is ignored. TLS skips
   a certificate in a chain that it can't verify, as long as the server's own certificate
   verifies to a trusted root (design: [tls-roots-add.md §4.2.1](design/tls-roots-add.md)).
-- **Rules:** console only; the clock must be set; port 4460 uses NTS-KE's ALPN. An existing
+- **Rules:** root only; the clock must be set; port 4460 uses NTS-KE's ALPN. An existing
   `/var/conf/tls/roots.pem` must be approved: one that isn't, or has changed, is refused until you've
   reviewed it with `tls roots approve` or removed it. After `yes` the root is appended (with a
   `# <name>, added for <host> on <date>` line) and the new file approved. A missing file is
@@ -105,7 +105,7 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
   SHA-256:` before it asks: type `yes` only if it's the line the tool printed. That one
   comparison covers every certificate in the file.
 - **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
-  `/var/conf/tls/roots.pem`, `rm` it first on the console; roots added there with `tls roots
+  `/var/conf/tls/roots.pem`, `rm` it first (as root); roots added there with `tls roots
   add` go with it, unless your list names them.
 - The same computer, CA package and list give the same file and hash each time. After an
   update of the CA package, run it again to see whether a listed root has gone.
@@ -120,11 +120,12 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
 ### A bundle made elsewhere
 
 1. Upload it with SFTP: `mkdir incoming` (once; a new card has no `/incoming`), then
-   `put roots.pem incoming/roots.pem`.
-2. On the console: `mv /incoming/roots.pem /var/conf/tls/roots.pem`. (`sd format` makes
+   `put roots.pem incoming/roots.pem`. (As root, SFTP may put it straight into
+   `/var/conf/tls/roots.pem`, and step 2 goes.)
+2. As root: `mv /incoming/roots.pem /var/conf/tls/roots.pem`. (`sd format` makes
    `/var/conf/tls`; on a card formatted before that, first `mkdir /var`, `mkdir /var/conf` and
    `mkdir /var/conf/tls`, those that are missing.)
-3. On the console: `tls roots approve`. It lists each certificate (common name, key type, whether
+3. As root: `tls roots approve`. It lists each certificate (common name, key type, whether
    it's a CA, expiry, SHA-256 fingerprint) and checks TLS can use it; type `yes` to trust them.
    It prints the file's SHA-256 before it asks, and saves it with the configuration. Only CA
    certificates can be roots: a file holding a server's or device's own certificate (CA:FALSE,
@@ -132,9 +133,9 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
    for any host name, not just its own. SOS can't pin one server's certificate; add the CA
    that issued it instead.
 
-- **Only the console can change `/var/conf`**, which holds the settings kept on the card (the
-  roots file, mail accounts). SSH shells, SFTP and Lua can read it but not write, delete or
-  rename anything in it, under any spelling FatFs accepts (`/VAR/Conf.`, `\var\conf`,
+- **Only root can change `/var/conf`**, which holds the settings kept on the card (the
+  roots file, mail accounts). Other users' shells and SFTP, Lua and cron can read it but not
+  write, delete or rename anything in it, under any spelling FatFs accepts (`/VAR/Conf.`, `\var\conf`,
   `/x/../var/conf`).
 - **A changed file isn't used** until it's approved again: TLS then logs a warning once and uses
   the built-in roots alone. The same happens if the file or the card is missing, so NTS keeps
@@ -167,7 +168,7 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
   this changes.
 - **Where `tls roots add` downloads from (F128):** it follows the certificates' "CA Issuers"
   URLs, or the `<root-url>` you give, usually over plain http, with up to 5 redirects to any
-  host, a LAN address included. It's console only, GET only, at most 3 downloads of at most
+  host, a LAN address included. It's root only, GET only, at most 3 downloads of at most
   4 KB each, and nothing is trusted until you've seen the root and typed `yes`.
 - **Where redirects go (F129):** `fetch` follows up to 5 redirects to any host. TLS to an IP
   address is refused (#490), so only plain-http hops can reach a LAN address by number. Lua's
@@ -297,7 +298,7 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   file, over `ssh -T` and while detached only the summary.
 - **Roots:** many download hosts chain to roots other than the 2 built-in ones. The request then
   fails at the handshake and `fetch` names the issuer it couldn't verify: `tls roots add <host>`
-  on the console adds that root ([above](#adding-a-sites-root-tls-roots-add)).
+  as root adds that root ([above](#adding-a-sites-root-tls-roots-add)).
 - One `fetch` runs at a time across all shells; it counts as one of the two requests.
 
 See [man/fetch.txt](../man/fetch.txt).

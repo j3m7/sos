@@ -48,6 +48,10 @@ typedef struct {
 typedef void (*ssh_shell_free_fn)(ssh_shell_t *s, const char *reason);
 void detach_set_free(ssh_shell_free_fn fn);
 
+// Who a detached shell is, for the record of changes (shell_io_t.identity): sshd.c says, as it does
+// for a shell with a session.
+void detach_set_identity(void (*fn)(const shell_t *sh, char *out, size_t len));
+
 // Whether this login is s's: the same user and the same key. A key listed for two users
 // attaches to neither's shells but its own user's (docs/design/users.md §5.4).
 bool detach_login_matches(const ssh_shell_t *s, uint16_t uid, const uint8_t *key, size_t len);

@@ -190,10 +190,10 @@ static void tls_hint(shell_t *sh, const fetch_job_t *j) {
     }
     http_url_t u;                               // the host whose chain failed (the last hop)
     if (!http_url_parse_any(http_url(j->req), &u, true))
-        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add %s' on the console "
+        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add %s' as root "
                          "(man tls)\n", u.host);
     else
-        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add <host>' on the console "
+        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add <host>' as root "
                          "(man tls)\n");
 }
 
@@ -536,8 +536,8 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         shell_eprintf(sh, "fetch: path too long\n");
         return false;
     }
-    if (!files_write_allowed(sh, j->path) || !files_write_allowed(sh, j->part)) {
-        shell_eprintf(sh, "fetch: %s: not allowed to change this path\n", j->path);
+    if (!files_change_allowed(sh, j->path) || !files_change_allowed(sh, j->part)) {
+        shell_eprintf(sh, "fetch: %s: not allowed to change this path (needs root)\n", j->path);
         return false;
     }
     if (kind_at(j->who, j->path, &kind) == FS_OK) {

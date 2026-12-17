@@ -1,15 +1,22 @@
 NAME
-    intro - the SOS shell: where it runs, typing a line, what is console only
+    intro - the SOS shell: where it runs, typing a line, who may run what
 
 DESCRIPTION
     The same shell runs on the serial console (USB, mirrored on UART0) and in
     each SSH session. 'help' lists the commands this channel may use, 'man'
     lists these pages, and 'man <topic>' shows one.
 
-    Console only means the command is refused over SSH. Anything that changes
-    the configuration or other protected state needs physical access to the
-    console. A command marked "console only to change" can still show its
-    value from SSH.
+    A command is open to any user ('any'), needs root ('root'), or works on
+    the serial console only ('console only'); 'man <command>' marks each
+    form with (root) or (console only), and an unmarked form is open to
+    all. Root is the user 'root', over SSH ('ssh root@<host>') or at the
+    console: anything that changes the configuration or other protected
+    state needs root, and an ordinary user is told so. Console only is the
+    short list that root over SSH may not do either, because it needs
+    someone at the device (setup, config reset, passwd, rootsecret forget
+    and burn, poweroff --halt). A command marked "root to change" still
+    shows its value to any user. The prompt is 'sos# ' in a root shell and
+    'sos> ' in any other.
 
     Typing a line: Enter runs it, Backspace deletes, Up and Down recall the
     commands typed in this session (kept in RAM only, never answers such as
@@ -67,7 +74,7 @@ DESCRIPTION
     Tab completes the command name and the subcommand words after it ('time s'
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
     matches agree no further the terminal beeps, and a second Tab lists them;
-    words only the console takes are offered only there. Some values are
+    words this shell may not run are not offered. Some values are
     offered too: the sensitivity after 'glitch watch|on', 'https://' after
     'http get|head|post', the key numbers after 'key del', the saved networks'
     numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and
@@ -99,10 +106,23 @@ DESCRIPTION
     names of globals and table fields ('string.fo'). Tab does nothing at a
     password or any other question.
 
+    A command that asks a question keeps one question open at a time (the
+    commands that change the configuration, 'key add', 'mail add', 'sd
+    format', ...): a second asker is refused with 'busy: <who> has a question
+    open: try again when it is answered' and how long until the question
+    may be taken over. A question with nothing typed for 5 minutes is taken
+    over by another root shell that asks for the same command: the first is
+    cancelled as if Ctrl-C had been typed and told who took it and why,
+    and the taker is told whose question it took. Only root shells take
+    over, and only from a question of the same command.
+
     The console asks for its password before taking any command, once one is
     set, and locks itself again on logout, when the USB terminal disconnects
     and after 10 minutes with nothing typed; a command still running goes on,
-    and what it prints is shown after the next login (see logout).
+    and what it prints is shown after the next login (see logout). The lock
+    is the console's: a root login over SSH has no password to ask for and
+    is not locked by idle time; the key vouches for it, and it ends with the
+    connection, or at once when its key stops being listed ('key del').
 
     Paths given to the file commands are relative to the shell's working
     directory ('cd', 'pwd') unless they start with '/'. A name with spaces

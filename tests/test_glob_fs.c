@@ -43,14 +43,14 @@ bool sdcard_mount(shell_t *sh) {
     return mount_ok;
 }
 
-// files.c's rule, stood in for: the shell each open asked for, and FS_CONSOLE given for it, so
+// files.c's rule, stood in for: the shell each open asked for, and FS_ROOT given for it, so
 // that a test sees the reader's opens take the shell's cred.
 static const shell_t *cred_sh;
 static unsigned cred_asks;
 const fs_cred_t *files_cred(const shell_t *s) {
     cred_sh = s;
     cred_asks++;
-    return &FS_CONSOLE;
+    return &FS_ROOT;
 }
 
 // --- helpers --------------------------------------------------------------------------------

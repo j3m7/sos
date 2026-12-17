@@ -5,9 +5,8 @@ One plain-text page per command, `man/<topic>.txt`, read on the board with `man 
 command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`, put
 there by `man install` on the board, which downloads `man/pages.tar.gz` from this repository
 on GitHub (the commit the firmware was built from, and nothing else), or by
-`tools/man-install.sh <host>`, which copies the archive over SFTP to `/var/inbox/man.tgz`; on the
-console, `mv` moves it to `/var/conf/man.tgz`, `sha256sum` checks it against the hash the tool
-printed, and then `man install --from /var/conf/man.tgz` installs it.
+`tools/man-install.sh root@<host>`, which copies the archive over SFTP as root to
+`/var/conf/man.tgz` and runs `man install --from /var/conf/man.tgz` (then `rm`) over SSH.
 
 ## Writing a page
 
@@ -22,7 +21,7 @@ SYNOPSIS
 DESCRIPTION
     ...
 
-CONSOLE ONLY
+ROOT ONLY
     ...
 
 SEE ALSO
@@ -34,11 +33,11 @@ SEE ALSO
 - Plain text, UTF-8 if needed, indented 4 spaces under section headings in capitals, at most 80
   columns, and no tabs. The pager shows
   the page as it is: no markup is interpreted.
-- Say what the command does, its forms, which are console only, what it changes and where that
+- Say what the command does, its forms, which need root or are console only, what it changes and where that
   is saved, and the pitfalls; point to related pages under SEE ALSO. The pages are the one place
   a command is documented: `docs/commands.md` is generated from them.
-- SYNOPSIS lists the command's forms, one per line, each marked `(console only)` or `(change:
-  console only)` where that applies; `docs/commands.md` takes its *Where* column from the marks.
+- SYNOPSIS lists the command's forms, one per line, each marked `(root)`, `(console only)` or `(change:
+  root)` where that applies (a form with no mark is open to every shell); `docs/commands.md` takes its *Where* column from the marks.
 - A page about something that isn't a command (`intro`, `led`) has no SYNOPSIS; its row in
   `docs/commands.md` reads `man <topic>`.
 - A new page goes into `man/index.txt`, under the section of `docs/commands.md` it belongs to.
@@ -59,8 +58,8 @@ SEE ALSO
 sum, the tar, each entry: a plain file `<topic>.txt` at the top level) before it writes a
 page, so a failed download or a bad archive installs nothing (#991). Then it stages each page
 in `/sys/tmp` and moves it into place when it is complete, and says how many pages it
-installed. It works from any shell: `/sys` is otherwise changed only on the console, but the
-source is fixed in the firmware. `man install --from <file>` (console only, since it names the
+installed. It works from any shell: `/sys` is otherwise changed only by root, but the
+source is fixed in the firmware. `man install --from <file>` (root, since it names the
 source, and only a file in `/sys` or `/var/conf`, where only root writes) reads the archive from
 that file on the card instead, and leaves the file there.
 `man <topic>` pages the file through `more`'s pager (`src/edit/view.c`), so a page

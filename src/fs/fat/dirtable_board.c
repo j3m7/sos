@@ -103,16 +103,17 @@ void dirtable_board_command(shell_t *sh, const char *arg) {
         print_stats(sh);                        // also over SSH: the soak script reads it
         return;
     }
-    // Switching changes what every session's file commands do: a person at the device asks.
+    // Switching changes what every session's file commands do: root decides.
     if ((!strcmp(arg, "on") || !strcmp(arg, "off")) && !shell_is_root(sh)) {
-        shell_eprintf(sh, "sd dirtable: on and off only on the serial console\n");
-        shell_job_failed(sh);
+        shell_refuse_root(sh, "sd dirtable on|off");
         return;
     }
     if (!strcmp(arg, "on")) {
+        shell_log_change(sh, "sd: directory tables on");
         dirtable_ff_enable(0, 1);
         shell_printf(sh, "directory tables on\n");
     } else if (!strcmp(arg, "off")) {
+        shell_log_change(sh, "sd: directory tables off");
         dirtable_ff_enable(0, 0);               // drops the tables (dirtable_ff.h)
         shell_printf(sh, "directory tables off, and dropped\n");
     } else {
