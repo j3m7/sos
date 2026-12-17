@@ -137,7 +137,7 @@ typedef struct {
     size_t n;
     long rows_asked;
     // What the list told it.
-    int opens, keys, results, steps, closed;
+    int opens, keys, results, steps, closed, stops;
     size_t open_row, key_row;
     int key, result;
     bool key_tagged, cancelled;
@@ -312,6 +312,15 @@ static void folder_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     strcat(events, "result ");
 }
 
+static void folder_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
+    (void)v;
+    folder_t *f = arg;
+    f->stops++;
+    f->cancelled = cancel;
+    fshost_say(h, true, "stopped");
+    strcat(events, "stop ");
+}
+
 static void folder_closed(void *arg, bool cancelled) {
     folder_t *f = arg;
     f->closed++;
@@ -325,6 +334,7 @@ static const fslist_client_t folder_client = {
     .answer = folder_answer,
     .step = folder_step,
     .result = folder_result,
+    .stop = folder_stop,
     .closed = folder_closed,
 };
 static const fslist_client_t quiet_client;  // no callbacks at all
@@ -610,7 +620,8 @@ TEST(q_closes_it_with_result_0) {
     CHECK_EQ(folder.closed, 1);
     CHECK(!folder.cancelled);
     CHECK_EQ(released, 3);                  // the view, the host and its row scratch
-    CHECK(!strcmp(events, "freed closed "));    // the program hears once the view's memory is back
+    CHECK(!strcmp(events, "stop freed closed "));   // the program hears once the view's memory is back
+    CHECK_EQ(folder.stops, 1);              // told while the screen was still the terminal's
 }
 
 // Ctrl-L is the list's "draw again": through the view, the terminal is asked its size.
@@ -629,6 +640,7 @@ TEST(the_session_going_away_closes_it_cancelled) {
     CHECK(!job(&sh, job_arg, true));
     CHECK_EQ(folder.closed, 1);
     CHECK(folder.cancelled);
+    CHECK_EQ(folder.stops, 1);              // stopped once, cancelled
     CHECK_EQ(folder.results, 0);            // no result for a view that is going too
     CHECK_EQ(reader_frees, 1);
 }
@@ -804,7 +816,7 @@ TEST(the_list_over_another_view_closes_with_a_result) {
     CHECK(running);
     CHECK_EQ(fshost_depth(host), 1);
     CHECK_EQ(under_result, 42);
-    CHECK(!strcmp(events, "freed closed result "));     // the folder is settled before the result
+    CHECK(!strcmp(events, "stop freed closed result "));     // the folder is settled before the result
     key('l');                               // again, left with q
     key('q');
     CHECK_EQ(under_result, 0);
