@@ -12,7 +12,7 @@ DESCRIPTION
     one big request (a TLS handshake's largest buffer) may not fit even when
     the total free would. Then what each
     feature holds and its peak (ssh/tls, lua, editor, files, http, time,
-    ping, wifi, health, zlib, shell, mail, dirtable, chat, certs, and
+    ping, wifi, health, zlib, shell, mail, chat, certs, and
     'other' for the rest), lwIP's own pool, and core 0's peak stack use.
     'certs' is the extra TLS roots' file and 'tls roots add'; the rest of
     TLS and SSH is 'ssh/tls'.
@@ -26,8 +26,8 @@ DESCRIPTION
     the heap's alone. 'shell' is the
     SSH sessions' shells, about 4.2 KB for each login. 'chat' is the wall
     and chat messages, about 6 KB, held only while chat is in use. A build
-    without Lua, mail or the directory tables leaves their tags out
-    ('version' shows the features line).
+    without Lua or mail leaves their tags out ('version' shows the features
+    line).
     After a task has run on core 1 (a Lua script, say), also how deep the
     last task went into core 1's 32 KB stack, and which kind it was. That
     stack is heap, counted under 'core1' while a task runs and for 30 s

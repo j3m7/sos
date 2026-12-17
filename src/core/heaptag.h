@@ -33,7 +33,6 @@ typedef enum {
                     // (shell/script.h); the shells internal, the detached shells' output and
                     // cron's task runner bulk (docs/design/psram.md §4.5)
     HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
-    HEAP_DIRTABLE,  // the directory tables (files/dirtable.h): a cache, given back under pressure
     HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)
     HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
                     // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the
@@ -67,24 +66,12 @@ size_t heap_reserve(void);
 // with a keep of its own adds to it, so it doesn't take their room either (#914).
 size_t heap_reserve_opening_share(void);
 void heap_release(heap_tag_t tag, void *p);
-// Memory was refused somewhere: the directory tables give theirs back at the next main-loop poll
-// (docs/design/dir-table.md §3.5). heap_alloc_reserved() and heap_realloc_reserved() call it for
-// every tag but HEAP_DIRTABLE; Lua's allocator calls it itself (core 1). One atomic
-// store, safe from either core and from interrupts; nothing in a build without the tables.
-void heap_pressure(void);
-// The directory tables give their memory back now rather than at the next poll, so they are never
-// the reason a job is refused (docs/design/dir-table.md §3.5). Only on core 0's main loop: on core
-// 1 or in an interrupt handler it raises pressure and they go at the next poll (#1088); while a
-// table is in use (a build or a lookup, inside a FatFs call) dirtable_poll() keeps the pressure
-// for after it. Nothing in a build without the tables.
-void heap_reclaim(void);
-// An admission's test: true if heap_free() is at least `need`; if it isn't, heap_reclaim() and
-// look again. True in a host build without core/heap.c.
+// An admission's test: true if heap_free() is at least `need`. True in a host build without
+// core/heap.c.
 bool heap_admits(size_t need);
-// heap_alloc_reserved() and heap_realloc_reserved() that, when refused, heap_reclaim() and try
-// once more, so on core 0's main loop the directory tables are never the reason they fail (#1081,
-// #1088); anywhere else the second try finds what the first did. A refused realloc leaves p as
-// it was.
+// heap_alloc_reserved() and heap_realloc_reserved() under the names their callers know (#1081).
+// They once gave the directory tables' memory back and tried again; with the tables gone
+// (docs/design/ext4.md §17, step 4) they are the same calls. A refused realloc leaves p as it was.
 void *heap_alloc_or_reclaim(heap_tag_t tag, size_t n);
 void *heap_realloc_or_reclaim(heap_tag_t tag, void *p, size_t n);
 char *heap_strdup(heap_tag_t tag, const char *s);
@@ -106,24 +93,16 @@ typedef enum {
     HEAP_POOLS
 } heap_pool_t;
 
-// The same per pool (psram.md §4.3, "pressure is per pool"): SRAM's are heap_pressure() and
-// heap_reclaim(); the PSRAM pool's reach only what is in it (the directory tables on a board with
-// one, files/dirtable.h's own_pool), for a `lua -p` script refused PSRAM. Same rules of where
-// they may be called.
-void heap_pressure_in(heap_pool_t pool);
-void heap_reclaim_in(heap_pool_t pool);
-
 // heap_alloc() and its family with a class. A HEAP_BULK request the PSRAM pool can't meet goes to
 // SRAM as heap_alloc_reserved() would, whichever of these was called: never into HEAP_RESERVE.
-// The PSRAM pool has no reserve (§4.3), and a refusal there raises no pressure (the directory
-// tables are in SRAM). HEAP_NET may not ask for HEAP_BULK (§4.5): that is a programming error,
-// which stops a test build (SOS_TEST_COMMANDS) and goes to SRAM in any other.
+// The PSRAM pool has no reserve (§4.3). HEAP_NET may not ask for HEAP_BULK (§4.5): that is a
+// programming error, which stops a test build (SOS_TEST_COMMANDS) and goes to SRAM in any other.
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_alloc_reserved_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
 // HEAP_BULK for a block that took no reserve before it moved (heap_alloc()): the pool, or else
-// SRAM as heap_alloc() takes it, reserve or not, with no pressure raised. A board with no pool
+// SRAM as heap_alloc() takes it, reserve or not. A board with no pool
 // gets exactly heap_alloc(), so a Pico 2 W behaves as before (§4.3); a fallback from a pool is
 // counted (heap_bulk_fallbacks()).
 void *heap_alloc_bulk_unreserved(heap_tag_t tag, size_t n);
@@ -135,7 +114,7 @@ void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);
 // From one pool only, never the other: for what must test or fill that pool (the `psram` health
 // checks, `mem hold psram`) and for a program that chooses its pool when it starts (§4.3). SRAM
 // is heap_alloc()'s (no reserve kept: the caller judges its room); PSRAM is the pool's, NULL on a
-// board without one. Neither counts as a fallback or raises pressure.
+// board without one. Neither counts as a fallback.
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n);
 
 // The pool a block is in, by the PSRAM pool's bounds as set up at boot (§4.2): heap_release(),

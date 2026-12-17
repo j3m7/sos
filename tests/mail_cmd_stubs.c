@@ -57,10 +57,18 @@ bool timesync_clock_set(void) {
 
 // The reader's capture, as shell_core.c has it (shell_capture_call() and shell_capture_feed()):
 // one at a time, the work and what it hands over to stepped by the feed with the host's own job
-// put aside, everything printed meanwhile going to a block.
+// put aside, everything printed meanwhile going to a fixed block. What it mirrors: the handover
+// (a job the step started becomes the captured one), the host's fn/arg/key/failed put aside and
+// back, a failure being the capture's, a question or a raw job refused and told it was
+// cancelled, and a full block: the write that doesn't fit is cut, the block is done, the job
+// running is ended as head ends it and a job handed over to never runs (capture_append() and the
+// two `p->done` branches of the feed). What it does not: the host's `wait`, the busy check's
+// pipeline and chain tests, the block's allocation failing, and shell_job_failed() between feeds
+// (the host's here, counted in W.failed). test_shell_line.c pins those in the real code.
 static struct {
     bool active;                    // from the call to the end
     bool capturing;                 // inside the call or a feed: output goes to the block
+    bool cut, done;                 // the block is full
     shell_job_fn prod;
     void *prod_arg;
     char *buf;
@@ -70,10 +78,14 @@ static struct {
 
 static void put(bool err, const char *s, size_t n) {
     if (capt.active && capt.capturing) {
-        if (capt.len + n <= capt.cap) {
-            memcpy(capt.buf + capt.len, s, n);
-            capt.len += n;
+        if (capt.cut)
+            return;
+        if (n > capt.cap - capt.len) {
+            n = capt.cap - capt.len;
+            capt.cut = capt.done = true;
         }
+        memcpy(capt.buf + capt.len, s, n);
+        capt.len += n;
         return;
     }
     if (W.out_len + n < sizeof(W.out)) {
@@ -279,6 +291,14 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     }
     if (next)
         more = false;
+    if (more && capt.done && !sh->ask.fn && !cancel) {      // full: ended quietly
+        cap_end(sh, step, arg);
+        more = false;
+    }
+    if (next && !raw && !sh->ask.fn && capt.done) {         // full: the job handed over to never runs
+        cap_end(sh, next, next_arg);
+        next = NULL;
+    }
     host_back(sh, host);
     if (cancel) {
         cap_drop();

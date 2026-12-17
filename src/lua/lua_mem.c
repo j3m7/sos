@@ -5,8 +5,6 @@
 
 #include "lua/lua_mem.h"
 
-#include <string.h>
-
 #include "core/core1.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
@@ -20,13 +18,11 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit, bool psram) {
     *m = (lua_mem_t){.limit = limit, .psram = psram};
 }
 
-// The PSRAM pool's side of may_grow(): its free bytes, no reserve. A refusal raises the pool's
-// pressure, so the directory tables in it give theirs back (2b's own_pool tables).
+// The PSRAM pool's side of may_grow(): its free bytes, no reserve.
 static bool may_grow_psram(lua_mem_t *m, size_t n) {
     size_t avail = heap_pool_free(HEAP_POOL_PSRAM);
     if (n > avail) {
         m->room = 0;
-        heap_pressure_in(HEAP_POOL_PSRAM);
         return false;
     }
     avail -= n;
@@ -50,7 +46,6 @@ static bool may_grow(lua_mem_t *m, size_t n) {
     size_t avail = free_now > keep ? free_now - keep : 0;
     if (n > avail) {
         m->room = 0;
-        heap_pressure();                        // the directory tables give theirs back (#1008)
         return false;
     }
     avail -= n;
@@ -87,9 +82,8 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
             m->peak = m->used;
     } else if (m->psram && nsize > osize) {
         // The pool had the bytes but not in one piece (may_grow_psram() counts free bytes, and
-        // the room fast path doesn't look): the tables there still give theirs back.
+        // the room fast path doesn't look): look again next time.
         m->room = 0;
-        heap_pressure_in(HEAP_POOL_PSRAM);
     }
     return p;
 }
@@ -116,11 +110,5 @@ static const char *start_check_now(bool core1_up, bool psram) {
 }
 
 const char *lua_mem_start_admit(bool core1_up, bool psram) {
-    const char *no_room = start_check_now(core1_up, psram);
-    if (no_room) {                              // the pool that was short: its tables give way
-        heap_reclaim_in(strcmp(no_room, LUA_START_REFUSED_PSRAM) ? HEAP_POOL_SRAM
-                                                                 : HEAP_POOL_PSRAM);
-        no_room = start_check_now(core1_up, psram);
-    }
-    return no_room;
+    return start_check_now(core1_up, psram);
 }

@@ -84,10 +84,6 @@ size_t heap_free(void) {
     return h.total > h.used ? h.total - h.used : 0;
 }
 
-bool heap_main_thread(void) {
-    return get_core_num() == 0 && __get_current_exception() == 0;
-}
-
 static uint32_t read_word(void *ctx, uint32_t addr) {
     (void)ctx;
     return *(const volatile uint32_t *)(uintptr_t)addr;

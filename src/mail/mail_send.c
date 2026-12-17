@@ -1175,12 +1175,14 @@ static void answer_yes(shell_t *sh) {
         return;
     }
     // The connection and the job itself (with the \Answered mark's room, #915) and the room
-    // promised to other TLS connections still opening (#914, the user's decision D5); the
-    // directory tables give way first (#1008). Said before the lock is taken.
-    char room[128];
+    // promised to other TLS connections still opening (#914, the user's decision D5).
+    // Said before the lock is taken.
+    char room[160];
     why = mail_admission(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
                          heap_reserve_opening_share(), "send", room, sizeof(room));
     if (why) {
+        size_t n = strlen(why);             // as every refusal here says, nothing went out
+        snprintf(room + n, sizeof(room) - n, "; not sent");
         fail(sh, "mail send", NULL, why);
         drop_pending();
         return;

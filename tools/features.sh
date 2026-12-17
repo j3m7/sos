@@ -54,7 +54,7 @@ combos=(
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
-    # code, MAIL and DIRTABLE off. Then the joints of no card with Lua off and with the test
+    # code, MAIL off. Then the joints of no card with Lua off and with the test
     # commands.
     "pico2w-none:--features-of pico2w-none"
     "pico2w-none-release:--preset release --features-of pico2w-none"
@@ -66,11 +66,6 @@ combos=(
     # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
     "plus2w-psram-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
-    # The directory tables (#1008) are on by default, so full, full-test and release build them
-    # (Debug with the self-check, the test commands' sd dirtable, Release without the
-    # self-check). These two keep the build without them: alone, and with the test commands.
-    "no-dirtable:-DSOS_FEATURE_DIRTABLE=OFF"
-    "no-dirtable-test:-DSOS_FEATURE_DIRTABLE=OFF -DSOS_TEST_COMMANDS=ON"
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
@@ -171,8 +166,8 @@ failed=0
 tools/build-dir.sh build-features
 
 # The refusal check: a board or carrier cmake/board.cmake doesn't list is refused at configure
-# time, and so are MAIL and DIRTABLE with no carrier (no card to keep their data on). Only
-# configures. Runs with every full run, or alone as `tools/features.sh cache`.
+# time, and so is MAIL with no carrier (no card to keep its data on). Only configures. Runs
+# with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
     rm -rf "$dir"
@@ -203,23 +198,19 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    local f
-    for f in MAIL DIRTABLE; do
-        # shellcheck disable=SC2086
-        if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
-                -DSOS_FEATURE_$f=ON >>"$log" 2>&1; then
-            printf '%-20s SOS_FEATURE_%s=ON with no carrier configured instead of failing: %s\n' \
-                cache "$f" "$log"
-            return 1
-        fi
-        if ! grep -q "SOS_FEATURE_$f=ON needs a card" "$log"; then
-            printf '%-20s %s=ON with no carrier failed, but not at the check: %s\n' \
-                cache "$f" "$log"
-            return 1
-        fi
-        rm -rf "$dir"
-    done
-    printf '%-20s ok: unknown boards and carriers, and MAIL or DIRTABLE with none, are refused\n' \
+    # shellcheck disable=SC2086
+    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
+            -DSOS_FEATURE_MAIL=ON >>"$log" 2>&1; then
+        printf '%-20s SOS_FEATURE_MAIL=ON with no carrier configured instead of failing: %s\n' \
+            cache "$log"
+        return 1
+    fi
+    if ! grep -q "SOS_FEATURE_MAIL=ON needs a card" "$log"; then
+        printf '%-20s MAIL=ON with no carrier failed, but not at the check: %s\n' cache "$log"
+        return 1
+    fi
+    rm -rf "$dir"
+    printf '%-20s ok: unknown boards and carriers, and MAIL with none, are refused\n' \
         cache
 }
 

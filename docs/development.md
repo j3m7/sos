@@ -707,18 +707,6 @@ compares with was decision 27's, retired 2026-12-14 ([ext4.md §9.4](design/ext4
 the figure, don't hold it to that line.
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
-## Directory tables soak
-
-`tools/board/dirtable-soak.py` is the 24-hour soak of the directory tables (#1008). Over SSH it
-runs a create, rename, move and delete loop in a 2,000-file directory, plus optionally a
-directory too large for a table (`--big-files`). It checks every answer against its own model,
-compares the whole listing every 300 operations, and writes memory and the tables' counters to a
-CSV every 10 minutes. It stops at the first mismatch, reset or self-check line. It resumes from
-its state file when run again, and `--report` sums a run up. The procedure, with the console
-steps it can't do over SSH (`sd unmount`, `sd check`, `sd rbench`), is
-[dirtable-soak.md](dirtable-soak.md).
-
-
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every
@@ -770,7 +758,6 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 |---|---|---|---|
 | `lua` | 131072 bytes | 16 KB to 8 MB | the heap a script may allocate, taken when the script starts |
 | `lua-psram` | 131072 bytes | 16 KB to 8 MB | the same for a script started with `lua -p` (its state in PSRAM) |
-| `dirtable` | 32768 bytes | 4 KB to 512 KB | the directory tables' budget, taken at once (tables over it are freed); a test build sizes a table's chunk pointers for 127.5 KB |
 | `tar` | 4096 paths | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
 | `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |
 | `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `tar cz` check before they start |
@@ -779,10 +766,8 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
 limit doesn't give it the memory: what's over the heap's room is refused as before.
 
-A test build at the default limits isn't quite the release build: its directory tables' header
-holds 255 chunk pointers instead of 64, about 760 B more a table (a budget-sized table gets 60
-chunks instead of 62, and four headers take about 4.3 KB of the 32 KB), and tar's job holds 128
-block pointers instead of 8. Compare against a test build at the defaults, not a release one.
+A test build at the default limits isn't quite the release build: tar's job holds 128 block
+pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell
@@ -800,10 +785,10 @@ handing the board on. Don't leave such an image on a board in use.
 
 `load polls` (test builds) splits the main loop's pass time by section (`core/polltime.h`). It
 shows which poll an idle board spends its time in, and which one made the longest pass, which
-`load` reports only as a maximum. Each section runs from its mark in `main.c` (`LOOP_SECTION`,
-the removal trace's names, plus `POLL_MARK` for stretches the trace doesn't name) to the next
-mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
-one scenario can be measured without a reboot. Both are root's: the console, or `ssh root@<host>`.
+`load` reports only as a maximum. Each section runs from its mark in `main.c` (`POLL_MARK`) to
+the next mark, or to the pass's end. The counts start at boot; `load polls reset` starts them
+again, so one scenario can be measured without a reboot. Both are root's: the console, or
+`ssh root@<host>`.
 
 Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
 console), counted in `console` from then on, so after a first read the `longest` column mostly
@@ -1090,56 +1075,6 @@ To find what caused a peak:
   SDK's `multicore.c` and `thread_local.c` are built without the hooks.
 - **The list keeps 96 calls.** A deeper chain is marked `the innermost missing`.
 - **The image is about 570 KB bigger** than without the option.
-
-## Test build: FatFs removal trace
-
-`-DSOS_FSOPS_LOG=ON` (with `-DSOS_TEST_COMMANDS=ON`; off by default) adds a trace of every removal
-FatFs makes ([src/files/fsops.h](../src/files/fsops.h)). It is for soaks such as
-[the directory tables' soak](dirtable-soak.md). Each `f_unlink()`, `f_rename()`, `f_truncate()`,
-and `f_open()` that overwrites a file with clusters records:
-
-- the entry set its lookup read and the path it was given (a file just created has no
-  clusters to free and isn't recorded);
-- the set `dir_remove()` is about to clear, read through FatFs's window just before;
-- the cluster chain `remove_chain()` frees;
-- the context: the poller in the main loop and the command line running.
-
-The trace also checks every removal against its lookup. A removal fails the check (a MISMATCH)
-when:
-
-- `dir_remove()` is about to clear another place than the lookup found;
-- the set it would clear differs from the one the lookup read;
-- `remove_chain()` frees another chain than the object's, or more than one;
-- a rename frees a chain at all;
-- `f_truncate()` frees a chain that the file's entry on the card doesn't name (checked when the
-  file hasn't been written since its last sync; otherwise the entry is older than the file).
-
-The call then returns `FR_INT_ERR`: `dir_remove()` clears nothing, and `remove_chain()` frees
-nothing (an overwrite has already reset the file's entry by then). A `fsops: MISMATCH` line is
-logged, and the card takes no writes from then on: every later card write fails as
-write-protected, without the card-failure handling. The card keeps its state for reading. The
-records stay in RAM: the latch stops them reaching the file.
-
-**The log file.** The records are kept in RAM (the last 64) and written to
-`/sys/log/fsops.log`, about once a second, or sooner when half the ring is waiting. That file
-must be made first, before the directories a soak works in: `sd fsops prealloc <MB>` (on the
-console) writes that many MB of zeros in the background, and the records then overwrite it in
-place. Writing the trace so allocates no clusters while the soak runs, and nothing is renamed or
-removed for it. After a boot the writer finds the end of the text again (the first zero byte).
-Without the file the records stay in RAM only. A record overwritten in RAM before it was written
-counts as lost.
-
-| Command | What it shows |
-|---|---|
-| `sd fsops` | The counters (lookups for unlinks, renames, overwrites; removals, chains freed and truncates that passed their checks; mismatches, refusals, the latch; records made, written, lost, write failures), the log file's state and the last 20 records. Works whatever the card's state. |
-| `sd fsops all` | The counters and every record still in RAM. |
-| `sd fsops prealloc <MB>` | Makes the log file (1 to 1024 MB), in the background; `sd fsops` shows the progress, then "ready". Refused if the file exists. |
-
-A record is a line of about 200 bytes, so 64 MB holds over 300,000 records.
-
-The host tests build FatFs with the trace on, so every FatFs test checks each of its removals.
-`tests/test_fsops.c` tests the records and each check. The trace costs about 14 KB of RAM and
-the extra reads of each removal, so it doesn't belong in an image for normal use.
 
 ## Test commands: SD card read timing
 
