@@ -1687,7 +1687,8 @@ TEST(h_in_the_message_view_says_the_readers_keys_not_the_pagers) {
     run_mail("mail");
     keys("\r");
     keys("h");
-    CHECK(shows(t_rows - 1, "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, q back"));
+    CHECK(shows(t_rows - 1,
+                "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, q back"));
     CHECK(!shows(t_rows - 1, "d/u half"));
     CHECK(row_with("Body of message 2") >= 0);          // still the message
     CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));

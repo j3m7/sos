@@ -20,11 +20,12 @@
 // `r` and `g` answer the message under the cursor (from the list or the message view), `m` writes
 // a new one: the draft is made under the capture (a reply: mail_reply_make(), the render and the
 // quote of `mail reply`) or at once (mail_compose_make()), and the file editor opens on it over
-// the list (edit_file_show()). Saved, the send is `mail send` split at its question: mail_send_make()
-// builds the message under the capture and its `ready` callback hands the summary to the reader,
-// which asks in its own bottom row: yes sends (mail_send_answer(), under the capture again),
-// edit reopens the editor, later keeps the draft. A question left open (the session ends, Ctrl-C,
-// the card pulled) is given up with mail_send_drop(), so nothing is left built or half sent.
+// the list (edit_file_show()). Saved, the send is `mail send` split at its question:
+// mail_send_make() builds the message under the capture and its `ready` callback hands the summary
+// to the reader, which asks in its own bottom row: yes sends (mail_send_answer(), under the
+// capture again), edit reopens the editor, later keeps the draft. A question left open (the
+// session ends, Ctrl-C, the card pulled) is given up with mail_send_drop(), so nothing is left
+// built or half sent.
 //
 // The card: the reader remembers files_card_last() at open. Unmounted (sdcard_mounted() false),
 // it keeps showing the rows it has and says so; mounted again as another card it closes, saying
@@ -827,15 +828,15 @@ static void joined_lines(const char *text, size_t len, const char *lead, const c
 // Words for a draft left on the card.
 static void say_kept(reader_t *r, const char *lead) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%sdraft %s kept, not sent (mail drafts %s)", lead, draft_name(r),
-             r->account);
+    snprintf(msg, sizeof(msg), "%.24sdraft %.32s kept, not sent (mail drafts %s)", lead,
+             draft_name(r), r->account);
     list_message(fslist_list(r->view), msg);
 }
 
 // A capture that was refused (the line is busy, no memory for its block): why, and the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.80s; draft %s kept", why, draft_name(r));
+    snprintf(msg, sizeof(msg), "%.80s; draft %.32s kept", why, draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
 
@@ -858,7 +859,7 @@ static void open_editor(fshost_t *h, reader_t *r) {
             fshost_message(h, r->note);
     } else {
         char msg[PROMPT_MSG_MAX];
-        snprintf(msg, sizeof(msg), "draft %s kept: %.80s", draft_name(r), why);
+        snprintf(msg, sizeof(msg), "draft %.32s kept: %.80s", draft_name(r), why);
         list_message(fslist_list(r->view), msg);
     }
     r->note[0] = '\0';
@@ -906,7 +907,7 @@ static void start_compose(fshost_t *h, reader_t *r) {
         list_message(l, msg);
         return;
     }
-    snprintf(r->note, sizeof(r->note), "new draft %s: Ctrl-S saves and sends, Ctrl-Q leaves",
+    snprintf(r->note, sizeof(r->note), "new draft %.32s: Ctrl-S saves, Ctrl-Q leaves and asks",
              draft_name(r));
     open_editor(h, r);
 }
@@ -916,7 +917,7 @@ static void send_ready(shell_t *sh, const mail_send_ready_t *s, void *arg) {
     (void)sh;
     reader_t *r = arg;
     const outbox_env_t *e = s->env;
-    char to[32], subject[40], more[12] = "";
+    char to[32], subject[40], more[16] = "";
     cut_copy(to, sizeof(to), e->nrcpt ? e->rcpt[0] : "nobody");
     cut_copy(subject, sizeof(subject), e->subject[0] ? e->subject : "(no subject)");
     if (e->nrcpt > 1)
@@ -1040,10 +1041,10 @@ static void writing_stopped(fshost_t *h, reader_t *r, job_t was) {
         say_kept(r, "stopped; ");
     } else {
         reload_after(h, r, false);
-        snprintf(msg, sizeof(msg), outbox_maybe_sent(files_cred(r->sh), r->draft)
-                                       ? "stopped: it may have been sent (check Sent); draft %s kept"
-                                       : "stopped; not sent; draft %s kept",
-                 draft_name(r));
+        const char *how = outbox_maybe_sent(files_cred(r->sh), r->draft)
+                              ? "stopped: it may have been sent (check Sent)"
+                              : "stopped; not sent";
+        snprintf(msg, sizeof(msg), "%s; draft %.32s kept", how, draft_name(r));
         list_message(l, msg);
     }
 }
@@ -1161,7 +1162,7 @@ static void client_stop(fshost_t *h, fslist_t *v, void *arg, bool cancel) {
     if (!cancel && r->parting)
         fshost_say(h, true, "mail: %s", r->parting);
     else if (!cancel && r->left_draft)
-        fshost_say(h, false, "mail: draft %s kept, not sent (mail drafts %s)", draft_name(r),
+        fshost_say(h, false, "mail: draft %.32s kept, not sent (mail drafts %s)", draft_name(r),
                    r->account);
 }
 
