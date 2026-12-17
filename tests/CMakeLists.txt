@@ -920,6 +920,14 @@ target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
 
+# A tripwire over the sources: every rights gate (shell_require_root(), shell_require_console(),
+# the predicates and the channel reads) is counted per file, so one added or moved is classified
+# on purpose (docs/design/users.md §8).
+add_executable(test_gates test_gates.c)
+target_include_directories(test_gates PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_gates PRIVATE SRC_DIR="${SOS_ROOT}/src")
+add_test(NAME gates COMMAND test_gates)
+
 # The SSH login decision (src/ssh/ssh_login.c) over the real configuration code: name against key,
 # and what keeps a session alive when keys and users change (docs/design/users.md §5).
 add_executable(test_ssh_login test_ssh_login.c ${SOS_ROOT}/src/ssh/ssh_login.c
