@@ -544,6 +544,17 @@ target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stu
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
+# src/edit/edit.c's edit_file_show(): the file editor opened on top of a list in the full-screen
+# host, over the file layer's card in memory: the file as saved, how the editor ended as the
+# list's result, a refusal to open as words, and the session ending with the editor open. The
+# editor's file side and view come from heap_zalloc_in(), wrapped to play a heap with no room.
+add_executable(test_edit_show test_edit_show.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_edit_show PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_edit_show PRIVATE -Wl,--wrap=heap_zalloc_in)
+add_test(NAME edit_show COMMAND test_edit_show)
+
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
 # text of its own: the save callback, how it ended, the caller's limit, the memory sizing, and the
 # editor over another view. heap_alloc_in() and heap_zalloc_in() are wrapped to play a
