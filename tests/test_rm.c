@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// rm and rm -r (src/files/rm.c, #675) over the tree walker (src/files/walk.c) on real FatFs: the
-// host-compiled ff.c with the firmware's ffconf.h, over an exFAT RAM disk (tests/fsck_disk.c).
-// Deleting entries of a directory while it is being read (FatFs frees the slots in place,
-// so the open DIR's position stays good), trees deeper than the walk keeps open, a directory
-// bigger than one step, the refusals that delete nothing (another spelling of a working directory,
-// another shell's, another rm -r's tree), entries that can't go (open, read-only, a path too long,
-// a full lock table) keeping their parents, a card change, a slow client, Ctrl-C and a session
-// that ends. Output is cut at 256 bytes per printf and log lines at LOG_LINE_MAX, as on the board.
+// rm and rm -r (src/files/rm.c, #675) over the tree walker (src/files/walk.c), through the file
+// layer over its card in memory (src/fs/fs_mem.c), and over ext4 as test_rm_ext4
+// (tests/fs_mem_ext4.c): deleting entries of a directory while it is being read, trees deeper
+// than the walk keeps open, a directory bigger than one step, the refusals that delete nothing
+// (a working directory, another shell's, a script's, another rm -r's tree, the protected
+// paths), entries that can't go (open, one the card fails to remove, a path too long) keeping
+// their parents, a card change, a slow client, Ctrl-C and a session that ends; and `mv` and `cp`
+// into a directory, long names, the full card. Output is cut at 256 bytes per printf and log
+// lines at LOG_LINE_MAX, as on the board. Each case ends with no file and no directory left
+// open on the card.
 //
-// And FR_DENIED's causes told apart (#674, the FatFs backend's look) where real FatFs gives
-// them: rm of a non-empty directory, a read-only file or directory; `>` onto a directory or a
-// read-only file; mkdir and cp on a full card; a new name in a full FAT16 root directory; mv onto
-// a name taken.
+// The card lists a directory in the order its entries were made, ext4 in its hash order: no
+// expectation here depends on which entry comes first. An ext4 root has lost+found.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -21,23 +21,27 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ff.h"
-#include "f_util.h"
 #include "pico/stdlib.h"
 
-#include "fs/fat/dirtable_ff.h"
+#include "core/log.h"
 #include "files/files.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "files/walk.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
 #include "lua/lua_host.h"
 #include "shell/pipe.h"
 #include "shell/script.h"
-#include "core/log.h"
-#include "fsck_disk.h"
-#include "fs/fs_fat.h"
 #include "shell/shell.h"
 #include "test.h"
+
+// An ext4 root has lost+found, where the in-memory card starts empty.
+#ifdef SOS_EXT4_TWIN_TEST
+#define LOST_FOUND(without, with) with
+#else
+#define LOST_FOUND(without, with) without
+#endif
 
 // --- what rm needs around it ----------------------------------------------------------------
 
@@ -47,17 +51,8 @@ uint64_t time_us_64(void) {
     return now += 100;
 }
 
-const char *FRESULT_str(FRESULT i) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "FatFs error %d", (int)i);
-    return buf;
-}
-
-static uint32_t gen = 1;        // the card's mount generation: changed by a test mid-walk
-
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 bool sdcard_mounted(void) { return true; }
-uint32_t sdcard_generation(void) { return gen; }
 
 static bool blocked;            // shell_write_space() said 0 and wasn't asked since
 
@@ -149,12 +144,25 @@ void log_msg(int priority, const char *fmt, ...) {
 static int steps;               // the last job's steps
 static int cancel_at;           // the step that gets Ctrl-C (0: none)
 static bool cancel_ends;        // and it's shell_end()'s, not a Ctrl-C
+static unsigned cancel_open;    // else Ctrl-C at the first step with a directory open, once the
+                                // walk has held this many at once
+static unsigned open_at_cancel; // the directories open when Ctrl-C came
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
+static bool open_now_after(unsigned held) {
+    unsigned most = 0;
+    return fs_mem_dirs_open(&most) > 0 && most >= held;
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (steps = 1;; steps++) {
-        bool cancel = cancel_at && steps == cancel_at;
+        bool cancel = (cancel_at && steps == cancel_at) ||
+                      (cancel_open && open_now_after(cancel_open));
+        if (cancel) {
+            open_at_cancel = fs_mem_dirs_open(NULL);
+            blocked = false;                // the stop's own line, written as the job ends
+        }
         sh->ending = cancel && cancel_ends;
         bool more = step(sh, arg, cancel);
         sh->ending = false;
@@ -253,45 +261,77 @@ static void run_from(shell_t *other, const char *path) {
 
 // --- the card -------------------------------------------------------------------------------
 
-static fsck_disk_t *disk;
+// Paths whose removal the card fails (FS_IO), however many times it is asked: an entry that
+// can't go, whatever order the walk reaches it in. The backend the layer is given is the card's
+// own with its remove wrapped, as test_mail_save.c wraps the card id.
+#define STAYS_MAX 40
+static char stays[STAYS_MAX][WALK_PATH_LEN];
+static int n_stays;
+static fs_backend_t layer_backend;
 
-static void card(BYTE fmt) {
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, fmt, 1, 0);
-    CHECK(disk != NULL);
-    CHECK(fsck_disk_mount(disk));
+#define CARD_FAILED "the card failed a read or write (sd shows the counts)"
+
+static fs_err_t remove_or_stay(const char *path) {
+    for (int i = 0; i < n_stays; i++)
+        if (!strcmp(stays[i], path))
+            return FS_IO;
+    return fs_mem_own_lock(false)->remove(path);
+}
+
+static void stay(const char *path) {
+    CHECK(n_stays < STAYS_MAX);
+    if (n_stays < STAYS_MAX)
+        snprintf(stays[n_stays++], sizeof(stays[0]), "%s", path);
+}
+
+static void card(void) {
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    layer_backend = *fs_mem_own_lock(false);    // no lock of its own, as ext4: the layer referees
+    layer_backend.remove = remove_or_stay;
+    n_stays = 0;
+    fs_init(&layer_backend);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
     cancel_at = 0;
     cancel_ends = false;
+    cancel_open = 0;
     hook = NULL;
     no_room_every = 0;
-    gen = 1;
     others[0] = others[1] = NULL;
     script_cwd = NULL;
     lua_cwd = NULL;
     lua_sh = NULL;
 }
 
+// Nothing left open, however the case's commands ended: no file, no directory.
 static void card_end(void) {
-    fsck_disk_unmount();
-    fsck_disk_free(disk);
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
 }
 
 static bool exists(const char *path) {
-    FILINFO fi;
-    return f_stat(path, &fi) == FR_OK;
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+static void put_n(const char *path, size_t n) {
+    static char bytes[1024];
+    memset(bytes, 'x', sizeof(bytes));
+    CHECK(n <= sizeof(bytes));
+    CHECK_EQ(fs_mem_put(path, bytes, n), FS_OK);
 }
 
 static void put(const char *path) {
-    CHECK(fsck_disk_put_file(path, 100, 1));
+    put_n(path, 100);
 }
 
 static void dir(const char *path) {
-    CHECK(f_mkdir(path) == FR_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
 }
 
-// `n` files in `path`, named with a long prefix so each takes several directory slots.
+// `n` files in `path`, named with a long prefix so a directory of many takes several blocks.
 static void wide(const char *path, int n) {
     char p[300];
     for (int i = 0; i < n; i++) {
@@ -341,8 +381,8 @@ static void deep(int depth) {
 
 // --- the tests ------------------------------------------------------------------------------
 
-static void walk_deeper_than_open(BYTE fmt) {
-    card(fmt);
+TEST(walk_visits_each_entry_once) {
+    card();
     deep(12);                               // 12 levels, WALK_OPEN 4: levels opened again
     int files, dirs;
     count("/t", &files, &dirs);
@@ -353,16 +393,12 @@ static void walk_deeper_than_open(BYTE fmt) {
     CHECK_EQ(dirs, 0);
     count("/", &files, &dirs);
     CHECK_EQ(files, 12 * 5);
-    CHECK_EQ(dirs, 14);                     // and the root
+    CHECK_EQ(dirs, LOST_FOUND(14, 15));     // and the root (and lost+found)
     card_end();
 }
 
-TEST(walk_visits_each_entry_once) {
-    walk_deeper_than_open(FM_EXFAT);
-}
-
-static void tree_deleted(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_deletes_a_tree) {
+    card();
     deep(12);
     dir("/t/empty");
     dir("/keep");
@@ -384,13 +420,9 @@ static void tree_deleted(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_deletes_a_tree) {
-    tree_deleted(FM_EXFAT);
-}
-
-// More entries than one step takes, several directory sectors, deleted while being read.
-static void wide_deleted(BYTE fmt) {
-    card(fmt);
+// More entries than one step takes, several directory blocks, deleted while being read.
+TEST(rm_r_a_directory_bigger_than_a_step) {
+    card();
     dir("/w");
     wide("/w", 600);
     dir("/w/sub");
@@ -402,12 +434,8 @@ static void wide_deleted(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_a_directory_bigger_than_a_step) {
-    wide_deleted(FM_EXFAT);
-}
-
-static void refusals(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_refusals_delete_nothing) {
+    card();
     deep(2);
     dir("/sys");
     put("/sys/f");
@@ -428,8 +456,6 @@ static void refusals(BYTE fmt) {
     sh.io = &io_ssh;
     run("rm -r /sys");
     CHECK_OUT("rm: /sys: not allowed to change this path\n");
-    run("rm -r /VAR.");
-    CHECK_OUT("rm: /VAR.: not allowed to change this path\n");
     run("rm -r /var");
     CHECK_OUT("rm: /var: not allowed to change this path\n");
     CHECK_EQ(failed_calls, 1);
@@ -438,6 +464,7 @@ static void refusals(BYTE fmt) {
     count("/", &files2, &dirs2);
     CHECK_EQ(files2, files);                // nothing deleted
     CHECK_EQ(dirs2, dirs);
+    CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), 0);
     run("rm -r /var/mail");                 // the rest of /var isn't protected
     CHECK_OUT("rm: /var/mail: 1 directory, 1 file deleted\n");
     run("rm -r /nosuch");
@@ -451,8 +478,8 @@ static void refusals(BYTE fmt) {
 
 // The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
 // and the layer's own write check lets it: as FS_USER it would refuse each entry.
-static void as_the_shell(BYTE fmt) {
-    card(fmt);
+TEST(rm_deletes_as_its_shell) {
+    card();
     dir("/sys");
     dir("/sys/d");
     put("/sys/d/f");
@@ -468,15 +495,10 @@ static void as_the_shell(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_deletes_as_its_shell) {
-    as_the_shell(FM_EXFAT);
-}
-
 // Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
-// name". FatFs read the ':' as a drive (FR_INVALID_DRIVE, refused in its own words), and cut the
-// path at the control character, so `rm f<^A>` deleted /f: now refused, and /f stays.
-static void odd_names(BYTE fmt) {
-    card(fmt);
+// name", over every backend.
+TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+    card();
     put("/f");
     dir("/d");
     run("rm a:b");
@@ -492,16 +514,51 @@ static void odd_names(BYTE fmt) {
     card_end();
 }
 
-TEST(a_colon_or_a_control_character_is_an_invalid_name) {
-    odd_names(FM_EXFAT);
+// rm looks a path up once (#1011): samepath_move_stat() answers both "is it the working
+// directory or above it" and "what is it", then the removal looks it up itself. In a large
+// directory every lookup is a scan on the card (over ext4 a hash lookup, still a read), so a
+// second look is a cost the counts here show: the card's stats and removes, around one rm.
+static void lookups(const char *line, unsigned *stats, unsigned *removes) {
+    unsigned s0 = fs_mem_calls(FS_MEM_STAT), r0 = fs_mem_calls(FS_MEM_REMOVE);
+    unsigned o0 = fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR);
+    run(line);
+    *stats = fs_mem_calls(FS_MEM_STAT) - s0;
+    *removes = fs_mem_calls(FS_MEM_REMOVE) - r0;
+    // nor a lookup made another way: no file or directory opened to look
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR) - o0, 0);
 }
 
-TEST(rm_r_refusals_delete_nothing) {
-    refusals(FM_EXFAT);
+TEST(rm_looks_a_path_up_once) {
+    card();
+    dir("/big");
+    for (int i = 0; i < 300; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "/big/f%04d", i);
+        put(name);
+    }
+    unsigned stats, removes;
+    // A file there: its two components looked up once each (samepath_move_stat(), the working
+    // directory the root, which isn't), then the removal.
+    lookups("rm /big/f0299", &stats, &removes);
+    CHECK_EQ(stats, 2);
+    CHECK_EQ(removes, 1);
+    CHECK(!exists("/big/f0299"));
+    // Not there: the same look, then one more to say why (stat_dir(), as f_stat() said it).
+    lookups("rm /big/nosuch", &stats, &removes);
+    CHECK_EQ(stats, 3);
+    CHECK_EQ(removes, 0);
+    CHECK_OUT("rm: /big/nosuch: no such file\n");
+    // From inside /big: the working directory's one component as well.
+    strcpy(sh.cwd, "/big");
+    lookups("rm f0298", &stats, &removes);
+    CHECK_EQ(stats, 3);
+    CHECK_EQ(removes, 1);
+    strcpy(sh.cwd, "/");
+    card_end();
 }
 
-static void plain_rm(BYTE fmt) {
-    card(fmt);
+TEST(plain_rm_says_why) {
+    card();
     dir("/d");
     put("/d/f");
     run("rm /d");
@@ -515,105 +572,28 @@ static void plain_rm(BYTE fmt) {
     run("rm -r /f");                        // a file: plain rm
     CHECK_OUT("");
     CHECK(!exists("/f"));
-    put("/ro");
-    CHECK(f_chmod("/ro", AM_RDO, AM_RDO) == FR_OK);
-    run("rm /ro");
-    CHECK_OUT("rm: /ro: read-only\n");
-    CHECK(exists("/ro"));
+    put("/bad");
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_IO);   // the card fails the removal: said, the file stays
+    run("rm /bad");
+    CHECK_OUT("rm: /bad: " CARD_FAILED "\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(exists("/bad"));
     card_end();
 }
 
-// --- reads in a large directory (#1011) ----------------------------------------------------------
-
-#define BIG_N 2000
-
-static uint64_t n_reads;
-static void count_read(LBA_t sector) {
-    (void)sector;
-    n_reads++;
-}
-
-typedef struct {
-    uint64_t hit, rm, rm_missing;
-} rm_reads_t;
-
-// Reads of one f_stat() hit on the last entry, of `rm` of it, and of `rm` of a missing name,
-// from a fresh mount, with the tables on or off.
-static void rm_measure(bool tables, int last, rm_reads_t *r) {
-    char name[64];
-    FILINFO fi;
-    dirtable_ff_enable(0, tables);
-    dirtable_ff_verify(0);                      // a check scans: not what's measured
-    fsck_disk_unmount();
-    CHECK(fsck_disk_mount(disk));
-    f_stat("/big/prime", &fi);                  // the table's build (one whole scan), if on
-    snprintf(name, sizeof(name), "/big/f%04d", last);
-    fsck_disk_on_read = count_read;
-    n_reads = 0;
-    CHECK_EQ(f_stat(name, &fi), FR_OK);
-    r->hit = n_reads;
-    char line[80];
-    snprintf(line, sizeof(line), "rm %s", name);
-    n_reads = 0;
-    run(line);
-    r->rm = n_reads;
-    CHECK_OUT("");
-    CHECK(!exists(name));
-    n_reads = 0;
-    run("rm /big/nosuch");
-    r->rm_missing = n_reads;
-    CHECK_OUT("rm: /big/nosuch: no such file\n");
-    fsck_disk_on_read = NULL;
-    dirtable_ff_verify(1);
-    dirtable_ff_enable(0, 1);
-}
-
-static void rm_in_a_large_directory(BYTE fmt) {
-    card(fmt);
-    dir("/big");
-    char name[64];
-    for (int i = 0; i < BIG_N; i++) {
-        FIL f;
-        snprintf(name, sizeof(name), "/big/f%04d", i);
-        CHECK(f_open(&f, name, FA_CREATE_NEW | FA_WRITE) == FR_OK);
-        CHECK(f_close(&f) == FR_OK);
-    }
-    rm_reads_t off, on;
-    rm_measure(false, BIG_N - 1, &off);
-    rm_measure(true, BIG_N - 2, &on);
-    printf("  reads in a %d-file directory, tables off / on:\n", BIG_N);
-    printf("    f_stat hit (last) %llu / %llu, rm of it %llu / %llu, rm of a missing name "
-           "%llu / %llu\n", (unsigned long long)off.hit, (unsigned long long)on.hit,
-           (unsigned long long)off.rm, (unsigned long long)on.rm,
-           (unsigned long long)off.rm_missing, (unsigned long long)on.rm_missing);
-    // Tables off: one look at the path (samepath_move_stat()), then f_unlink()'s own: two
-    // scans, with a few reads to spare (it used to be four: f_stat(), within()'s two, and
-    // f_unlink()'s).
-    CHECK(off.hit > 50);                        // the directory is large enough to tell
-    CHECK(off.rm <= 2 * off.hit + 16);
-    card_end();
-}
-
-TEST(rm_reads_a_large_directory_twice) {
-    rm_in_a_large_directory(FM_EXFAT);
-}
-
-TEST(plain_rm_says_why) {
-    plain_rm(FM_EXFAT);
-}
-
-// An open file and a read-only one mid-tree: reported, their parents kept, the rest deleted.
-static void entries_that_stay(BYTE fmt) {
-    card(fmt);
+// An open file and one the card fails to remove, mid-tree: reported, their parents kept, the
+// rest deleted.
+TEST(rm_r_keeps_what_cannot_go_and_its_parents) {
+    card();
     deep(4);
     dir("/t/other");
     wide("/t/other", 5);
-    FIL f;
-    CHECK(f_open(&f, "/t/d0/d1/before", FA_READ) == FR_OK);
-    CHECK(f_chmod("/t/d0/zafter1", AM_RDO, AM_RDO) == FR_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/t/d0/d1/before", FS_O_READ), FS_OK);
+    stay("/t/d0/zafter1");
     run("rm -r /t");
     CHECK_HAS("rm: /t/d0/d1/before: in use by another command\n");
-    CHECK_HAS("rm: /t/d0/zafter1: read-only\n");
+    CHECK_HAS("rm: /t/d0/zafter1: " CARD_FAILED "\n");
     CHECK_HAS("rm: /t: 3 directories, 23 files deleted, 5 left\n");
     CHECK(!strstr(out, "not empty"));       // a parent kept isn't an error of its own
     CHECK_EQ(failed_calls, 1);
@@ -623,21 +603,17 @@ static void entries_that_stay(BYTE fmt) {
     count("/t", &files, &dirs);
     CHECK_EQ(files, 2);
     CHECK_EQ(dirs, 3);                      // /t, /t/d0, /t/d0/d1
-    f_close(&f);
-    CHECK(f_chmod("/t/d0/zafter1", 0, AM_RDO) == FR_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    n_stays = 0;                            // the card removes it now
     run("rm -r /t");
     CHECK_OUT("rm: /t: 3 directories, 2 files deleted\n");
     CHECK(!exists("/t"));
     card_end();
 }
 
-TEST(rm_r_keeps_what_cannot_go_and_its_parents) {
-    entries_that_stay(FM_EXFAT);
-}
-
 // A name whose path doesn't fit PATH_LEN: reported, kept with its parents.
-static void too_long(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_a_path_too_long_is_kept) {
+    card();
     char p[400] = "/t";
     dir(p);
     put("/t/short");
@@ -661,12 +637,8 @@ static void too_long(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_a_path_too_long_is_kept) {
-    too_long(FM_EXFAT);
-}
-
-static void ctrl_c(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_stops_on_ctrl_c) {
+    card();
     dir("/w");
     wide("/w", 300);
     cancel_at = 3;
@@ -685,83 +657,36 @@ static void ctrl_c(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_stops_on_ctrl_c) {
-    ctrl_c(FM_EXFAT);
-}
-
-// --- the lock table -------------------------------------------------------------------------
-
-// FF_FS_LOCK files in /locks, to fill FatFs's lock table with.
-static FIL held[FF_FS_LOCK];
-static int n_held;
-
-static void lock_files(void) {
-    dir("/locks");
-    for (int i = 0; i < FF_FS_LOCK; i++) {
-        char p[32];
-        snprintf(p, sizeof(p), "/locks/%d", i);
-        put(p);
-    }
-}
-
-// Open lock files until the table is full: how many it took.
-static int hold_all(void) {
-    while (n_held < FF_FS_LOCK) {
-        char p[32];
-        snprintf(p, sizeof(p), "/locks/%d", n_held);
-        if (f_open(&held[n_held], p, FA_READ) != FR_OK)
-            break;
-        n_held++;
-    }
-    return n_held;
-}
-
-static void release_all(void) {
-    while (n_held)
-        f_close(&held[--n_held]);
-}
-
-// Nothing left open: every slot of the lock table can be taken.
-static void table_free(void) {
-    CHECK_EQ(hold_all(), FF_FS_LOCK);
-    release_all();
-}
-
-// --- more tests ------------------------------------------------------------------------------
-
 // The card changed as the firmware sees it: between two steps (the main loop's card poll, a
-// command's mount), and only by a mount, which FatFs makes afresh (its lock table emptied, every
-// open DIR invalid). The ask says no room, so the step ends there.
+// command's mount), and only by a mount, after which every open directory is stale. The ask
+// says no room, so the step ends there.
+static unsigned dirs_at_change;
+
 static void change_card(int ask) {
     if (ask != 20)
         return;
-    fsck_disk_unmount();
-    CHECK(fsck_disk_mount(disk));
-    gen = 2;                                // unmounted and mounted again
+    dirs_at_change = fs_mem_dirs_open(NULL);
+    fs_mem_card_change(true);               // unmounted and mounted again
     no_room_now = true;
 }
 
-static void card_changed(BYTE fmt) {
-    card(fmt);
-    lock_files();
+TEST(rm_r_stops_when_the_card_changes) {
+    card();
     deep(12);                               // more than one step's 64 entries
     hook = change_card;
+    dirs_at_change = 0;
     run("rm -r /t");
     CHECK_HAS("rm: /t: stopped (the card changed): ");
     CHECK_EQ(failed_calls, 1);
     CHECK(strstr(logged, "stopped: the card changed: /t") != NULL);
     CHECK(exists("/t"));
-    table_free();                           // the walk's directories closed
-    card_end();
-}
-
-TEST(rm_r_stops_when_the_card_changes) {
-    card_changed(FM_EXFAT);
+    CHECK(dirs_at_change > 0);              // the walk had directories open at the change
+    card_end();                             // and opened none on the card mounted since
 }
 
 // Every third ask finds no room: nothing is written then (the stub checks), the job waits.
-static void slow_client(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_waits_for_a_slow_client) {
+    card();
     deep(6);
     no_room_every = 3;
     run("rm -rv /t");
@@ -772,28 +697,30 @@ static void slow_client(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_waits_for_a_slow_client) {
-    slow_client(FM_EXFAT);
-}
-
 // Stopped with more levels than WALK_OPEN being walked: every directory closed.
-static void stopped_deep(BYTE fmt) {
-    card(fmt);
-    lock_files();
+TEST(rm_r_stopped_deep_closes_every_directory) {
+    card();
     deep(12);
-    char deepest[256] = "/t";
-    for (int d = 0; d < 11; d++) {
-        size_t len = strlen(deepest);
-        snprintf(deepest + len, sizeof(deepest) - len, "/d%d", d);
-    }
-    cancel_at = 2;
-    run("rm -r /t");
+    // Ctrl-C at the first step that finds the walk holding a level open once it has been
+    // WALK_OPEN deep (the card's order decides which step that is): the stop has directories
+    // to close. A slow client ends the steps mid-walk (on ext4 one step would otherwise take
+    // the whole tree).
+    cancel_open = WALK_OPEN;
+    open_at_cancel = 0;
+    no_room_every = 2;
+    run("rm -rv /t");
+    no_room_every = 0;
+    cancel_open = 0;
     CHECK_HAS("rm: /t: stopped (Ctrl-C): ");
     CHECK(strstr(logged, "stopped: Ctrl-C: /t (from console)") != NULL);
-    CHECK(!exists(deepest));                // it was down there,
-    CHECK(exists("/t/zafter0"));            // with the top still to finish
-    table_free();
-    cancel_at = 0;
+    CHECK(open_at_cancel > 0);              // stopped with levels open,
+    unsigned most = 0;
+    CHECK_EQ(fs_mem_dirs_open(&most), 0);   // and every one closed,
+    CHECK_EQ(most, WALK_OPEN);              // of the most the walk holds
+    CHECK(exists("/t"));
+    int files, dirs;                        // with the top still to finish (which of /t's
+    count("/t", &files, &dirs);             // entries are left is the card's order)
+    CHECK(files > 0 && dirs > 1);
     run("rm -r /t");                        // the rest, then a whole tree again
     CHECK(!exists("/t"));
     deep(12);
@@ -803,69 +730,25 @@ static void stopped_deep(BYTE fmt) {
     CHECK_HAS("rm: /t: stopped (the session ended): ");
     CHECK(strstr(logged, "stopped: the session ended: /t") != NULL);
     CHECK_EQ(failed_calls, 1);
-    table_free();
     card_end();
 }
 
-TEST(rm_r_stopped_deep_closes_every_directory) {
-    stopped_deep(FM_EXFAT);
-}
-
-// At the 6th entry three levels are open (/t, d0, d1: f_readdir() gives no "." or ".."), and
-// the next directory needs a fourth. (A walk with WALK_OPEN open only trades its own entries.)
-static void fill_table(int ask) {
-    if (ask == 6)
-        hold_all();
-}
-
-// FatFs's lock table full (other commands, SFTP): the directories it can't open stay, with
-// their parents; nothing leaks, and a second run finishes.
-static void table_full(BYTE fmt) {
-    card(fmt);
-    lock_files();
-    deep(6);
-    hold_all();                             // before the start
-    run("rm -r /t");
-    CHECK_OUT("rm: /t: too many files open at once\nrm: /t: 0 directories, 0 files deleted, 1 left\n");
-    CHECK_EQ(failed_calls, 1);
-    release_all();
-    hook = fill_table;                      // and during the walk
-    run("rm -r /t");
-    CHECK_HAS("too many files open at once\n");
-    CHECK_HAS(" left\n");
-    CHECK_EQ(failed_calls, 1);
-    CHECK(exists("/t"));
-    release_all();
-    hook = NULL;
-    table_free();
-    run("rm -r /t");
-    CHECK_HAS("rm: /t: ");
-    CHECK(!strstr(out, "left"));
-    CHECK(!exists("/t"));
-    card_end();
-}
-
-TEST(rm_r_with_the_lock_table_full) {
-    table_full(FM_EXFAT);
-}
-
-// A working directory spelled another way (case, an 8.3 alias), and another shell's.
-static void cwd_spellings(BYTE fmt) {
-    card(fmt);
+// A working directory spelled another way (`..`), and another shell's.
+TEST(rm_r_refuses_a_working_directory_however_spelled) {
+    card();
     deep(2);
     dir("/long_directory_name");
     dir("/long_directory_name/sub");
-    strcpy(sh.cwd, "/T/D0");
+    strcpy(sh.cwd, "/t/d0");
     run("rm -r /t");
     CHECK_OUT("rm: /t: is the current directory or above it\n");
-    strcpy(sh.cwd, "/t");
-    run("rm -r /T");
-    CHECK_OUT("rm: /T: is the current directory or above it\n");
+    run("rm -r ../d0/..");
+    CHECK_OUT("rm: ../d0/..: is the current directory or above it\n");
     strcpy(sh.cwd, "/");
     static shell_t other;
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    strcpy(other.cwd, "/T/d0/D1");
+    strcpy(other.cwd, "/t/d0/d1");
     others[0] = &other;
     run("rm -r /t");
     CHECK_OUT("rm: /t: another shell's working directory is in it (ssh)\n");
@@ -877,20 +760,16 @@ static void cwd_spellings(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_refuses_a_working_directory_however_spelled) {
-    cwd_spellings(FM_EXFAT);
-}
-
 // A script's `cd` is its own, apart from its shell's between steps (#784): a background script
-// of this very shell, or cron's task, working in /t/d0 keeps /t from going, spelled any way.
+// of this very shell, or cron's task, working in /t/d0 keeps /t from going.
 TEST(rm_r_refuses_a_running_scripts_working_directory) {
-    card(FM_EXFAT);
+    card();
     deep(2);
     strcpy(sh.cwd, "/");
     script_cwd = "/t/d0";
     script_sh = &sh;
-    run("rm -r /T");
-    CHECK_OUT("rm: /T: a running script's working directory is in it (console)\n");
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: a running script's working directory is in it (console)\n");
     CHECK_EQ(failed_calls, 1);
     CHECK(exists("/t/d0/before"));
     static const shell_io_t io_cron = {.name = "cron", .console = false};
@@ -909,18 +788,18 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
 // A Lua script resolves its relative paths against the directory it started in, for as long as
 // it runs (#881): `lua -b` (no shell) or a script sent to this shell's background, after a cd.
 TEST(rm_r_refuses_a_running_lua_scripts_working_directory) {
-    card(FM_EXFAT);
+    card();
     deep(2);
     strcpy(sh.cwd, "/");
     lua_cwd = "/t/d0";
     lua_sh = NULL;                      // lua -b
-    run("rm -r /T");
-    CHECK_OUT("rm: /T: a running Lua script's working directory is in it (lua -b)\n");
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: a running Lua script's working directory is in it (lua -b)\n");
     CHECK_EQ(failed_calls, 1);
     CHECK(exists("/t/d0/before"));
     lua_sh = &sh;                       // lua x.lua &, this shell now in /
-    run("rm -r /t/D0");
-    CHECK_OUT("rm: /t/D0: a running Lua script's working directory is in it (console)\n");
+    run("rm -r /t/d0");
+    CHECK_OUT("rm: /t/d0: a running Lua script's working directory is in it (console)\n");
     run("rm -r /t/d0/d1");              // below it: not in use
     CHECK(!exists("/t/d0/d1") && exists("/t/d0/before"));
     lua_cwd = NULL;                     // the script ended
@@ -936,11 +815,11 @@ static void overlapping(int ask) {
         return;
     run_from(&second, "/t");                // around the tree being deleted
     run_from(&second, "/t/d0/d1");          // in it
-    run_from(&second, "/T/D0");             // it, spelled another way
+    run_from(&second, "/t/d0");             // it
 }
 
-static void overlap(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
+    card();
     deep(4);
     memset(&second, 0, sizeof(second));
     second.io = &io_ssh;
@@ -949,7 +828,7 @@ static void overlap(BYTE fmt) {
     run("rm -r /t/d0");
     CHECK_HAS("rm: /t: another rm -r is deleting it, or a tree around it\n");
     CHECK_HAS("rm: /t/d0/d1: another rm -r is deleting it, or a tree around it\n");
-    CHECK_HAS("rm: /T/D0: another rm -r is deleting it, or a tree around it\n");
+    CHECK_HAS("rm: /t/d0: another rm -r is deleting it, or a tree around it\n");
     CHECK_HAS("rm: /t/d0: 4 directories, 15 files deleted\n");
     CHECK_EQ(failed_calls, 3);              // the refused three
     CHECK_EQ(log_lines, 1);
@@ -960,15 +839,11 @@ static void overlap(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
-    overlap(FM_EXFAT);
-}
-
 // --- several paths (#987) ----------------------------------------------------------------------
 
 // Each path in turn: one that can't go is said and the rest still go; the command fails.
 TEST(rm_takes_several_paths) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     put("/b");
     dir("/e");                              // empty: goes without -r
@@ -987,7 +862,7 @@ TEST(rm_takes_several_paths) {
 // A match gone by the time rm reaches it (another session, cron, or an earlier path of the same
 // line) is "no such file"; the rest still go and the command fails.
 TEST(rm_a_path_gone_before_its_turn) {
-    card(FM_EXFAT);
+    card();
     deep(2);
     put("/f");
     run("rm -r /t /t/d0 /f");               // /t/d0 went with /t (its parent too)
@@ -1005,7 +880,7 @@ TEST(rm_a_path_gone_before_its_turn) {
 // rm -r with a directory among the paths (a pattern that matched one): the whole tree goes, the
 // same as typing its name. Without -r only an empty one goes.
 TEST(rm_r_a_matched_directory_goes_whole) {
-    card(FM_EXFAT);
+    card();
     deep(2);
     put("/a.log");
     dir("/logs");
@@ -1024,7 +899,7 @@ TEST(rm_r_a_matched_directory_goes_whole) {
 
 // The refusals, each for its own path: the rest of the line still goes.
 TEST(rm_refuses_path_by_path) {
-    card(FM_EXFAT);
+    card();
     deep(2);
     dir("/u");
     put("/u/f");
@@ -1061,7 +936,7 @@ TEST(rm_refuses_path_by_path) {
 
 // Ctrl-C between paths: the paths not reached stay, and are counted.
 TEST(rm_stops_between_paths) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     put("/b");
     cancel_at = 1;
@@ -1082,7 +957,7 @@ TEST(rm_stops_between_paths) {
 
 // More paths than a step starts (RM_STEP): several steps, each path deleted.
 TEST(rm_many_paths_take_several_steps) {
-    card(FM_EXFAT);
+    card();
     char line[512] = "rm";
     for (int i = 0; i < 6; i++) {
         char p[16];
@@ -1102,7 +977,7 @@ TEST(rm_many_paths_take_several_steps) {
 
 // mv <from>... <dir>: each source keeps its name in the directory.
 TEST(mv_several_into_a_directory) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     put("/b");
     dir("/d");
@@ -1116,13 +991,32 @@ TEST(mv_several_into_a_directory) {
     run("mv /a /b /d");
     CHECK_OUT("");
     CHECK(exists("/d/a") && exists("/d/b") && !exists("/a") && !exists("/b"));
+    // Into a directory where the name is taken: said, nothing replaced (moved here from
+    // test_rm_fatfs's FR_DENIED case, whose other checks were FAT's).
+    put("/a");
+    run("mv /a /d");
+    CHECK_OUT("mv: /a to /d/a: already exists\n");
+    CHECK(!strstr(out, "card"));
+    CHECK(exists("/a"));
+    char src[200] = "/", into[200] = "/", taken[512], line[512], want[1024];
+    memset(src + 1, 's', 120);              // two long paths: past shell_eprintf()'s 256 bytes
+    memset(into + 1, 'm', 120);
+    put(src);
+    dir(into);
+    snprintf(taken, sizeof(taken), "%s%s", into, src);
+    put(taken);
+    snprintf(line, sizeof(line), "mv %s %s", src, into);
+    run(line);
+    snprintf(want, sizeof(want), "mv: %s to %s: already exists\n", src, taken);
+    CHECK_OUT(want);                        // the why survives
+    CHECK(exists(src));
     card_end();
 }
 
-// `mv * d` with d among the sources, and d/sub into d/sub/x: that source is refused (FatFs would
-// lose the tree, #492), the rest move.
+// `mv * d` with d among the sources, and d/sub into d/sub/x: that source is refused (FatFs
+// lost the tree, #492), the rest move.
 TEST(mv_refuses_a_directory_into_itself_and_goes_on) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     dir("/d");
     dir("/d/sub");
@@ -1140,7 +1034,7 @@ TEST(mv_refuses_a_directory_into_itself_and_goes_on) {
 
 // A source gone by its turn is said; the rest move. Ctrl-C: the sources not reached stay.
 TEST(mv_a_source_gone_and_ctrl_c) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     put("/c");
     dir("/d");
@@ -1162,7 +1056,7 @@ TEST(mv_a_source_gone_and_ctrl_c) {
 // cp <from>... <dir>: each copied by name; a directory, the same file, a gone source are said
 // and skipped.
 TEST(cp_several_into_a_directory) {
-    card(FM_EXFAT);
+    card();
     put("/a");
     put("/b");
     dir("/d");
@@ -1202,7 +1096,7 @@ static void cd_to_b(int ask) {
 }
 
 TEST(jobs_resolve_names_where_they_started) {
-    card(FM_EXFAT);
+    card();
     dir("/a");
     dir("/b");
     put("/a/x");
@@ -1240,7 +1134,7 @@ TEST(jobs_resolve_names_where_they_started) {
 // Two sources with one name: the second mustn't replace the copy the first just made. A file
 // that was there before is replaced, as always.
 TEST(cp_wont_overwrite_its_own_copy) {
-    card(FM_EXFAT);
+    card();
     dir("/p");
     dir("/q");
     dir("/d");
@@ -1259,7 +1153,7 @@ TEST(cp_wont_overwrite_its_own_copy) {
 
 // An empty directory another shell works in can't go without -r either (`rm *` reaches them).
 TEST(rm_an_empty_directory_someone_is_in) {
-    card(FM_EXFAT);
+    card();
     dir("/e");
     put("/f");
     static shell_t other;
@@ -1285,7 +1179,7 @@ TEST(rm_an_empty_directory_someone_is_in) {
 // mv refuses a directory someone works in, per source: this shell's working directory or above
 // it (`mv ../* /x` from /a/b), another shell's.
 TEST(mv_refuses_a_working_directory) {
-    card(FM_EXFAT);
+    card();
     dir("/a");
     dir("/a/b");
     put("/a/f");
@@ -1314,8 +1208,8 @@ TEST(mv_refuses_a_working_directory) {
 
 // Several entries kept in each of 8 levels, before and after its subdirectory, so levels closed
 // for deeper ones are opened again past entries that are still there.
-static void kept_in_reopened(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_reopened_levels_keep_their_place) {
+    card();
     char p[256] = "/t";
     dir(p);
     static const char *const before[] = {"k0", "k1", "k2", "f0"};
@@ -1336,15 +1230,15 @@ static void kept_in_reopened(BYTE fmt) {
         }
         for (int i = 0; i < 4; i++) {
             snprintf(f, sizeof(f), "%s/k%d", p, i);
-            CHECK(f_chmod(f, AM_RDO, AM_RDO) == FR_OK);
+            stay(f);
         }
         strcat(p, "/sub");
     }
     run("rm -r /t");
-    CHECK_HAS("rm: /t/sub/sub/sub/sub/sub/k1: read-only\n");
+    CHECK_HAS("rm: /t/sub/sub/sub/sub/sub/k1: " CARD_FAILED "\n");
     CHECK_HAS("rm: /t: 0 directories, 32 files deleted, 40 left\n");
     int said = 0;
-    for (const char *o = out; (o = strstr(o, ": read-only\n")); o++)
+    for (const char *o = out; (o = strstr(o, ": " CARD_FAILED "\n")); o++)
         said++;
     CHECK_EQ(said, 32);                     // each once: none read twice, none skipped
     int files, dirs;
@@ -1354,13 +1248,9 @@ static void kept_in_reopened(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_reopened_levels_keep_their_place) {
-    kept_in_reopened(FM_EXFAT);
-}
-
 // An argument near the path limit: lines past SHELL_PRINTF_MAX whole, the log line's counts first.
-static void long_argument(BYTE fmt) {
-    card(fmt);
+TEST(rm_r_long_lines_are_whole) {
+    card();
     char p[256] = "/";
     memset(p + 1, 'n', 239);
     p[240] = '\0';
@@ -1379,121 +1269,49 @@ static void long_argument(BYTE fmt) {
     card_end();
 }
 
-TEST(rm_r_long_lines_are_whole) {
-    long_argument(FM_EXFAT);
-}
-
-// --- FR_DENIED's causes (#674) --------------------------------------------------------------
-
-static void denied_causes(BYTE fmt) {
-    card(fmt);
-    dir("/d");
-    put("/d/f");
-    run("rm /d");
-    CHECK_OUT("rm: /d: directory not empty (rm -r deletes it and what's in it)\n");
-    put("/ro");
-    CHECK(f_chmod("/ro", AM_RDO, AM_RDO) == FR_OK);
-    run("rm /ro");
-    CHECK_OUT("rm: /ro: read-only\n");
-    dir("/rodir");
-    CHECK(f_chmod("/rodir", AM_RDO, AM_RDO) == FR_OK);
-    run("rm /rodir");
-    CHECK_OUT("rm: /rodir: read-only\n");
-    const char *why = NULL;                 // `> path`
-    CHECK(pipe_file_open(&sh, "/d", false, 1, &why) == NULL);
-    CHECK(why && !strcmp(why, "is a directory"));
-    why = NULL;
-    CHECK(pipe_file_open(&sh, "/ro", true, 1, &why) == NULL);
-    CHECK(why && !strcmp(why, "read-only"));
-    run("mkdir /d");
-    CHECK_OUT("mkdir: /d: already exists\n");
-    dir("/into");
-    put("/into/f");
-    run("mv /d/f /into");                   // into /into, where an f is
-    CHECK_OUT("mv: /d/f to /into/f: already exists\n");
-    CHECK(!strstr(out, "card"));
-    char src[200] = "/", into[200] = "/", taken[512], line[512], want[1024];
-    memset(src + 1, 's', 120);              // two long paths: past shell_eprintf()'s 256 bytes
-    memset(into + 1, 'm', 120);
-    put(src);
-    dir(into);
-    snprintf(taken, sizeof(taken), "%s%s", into, src);
-    put(taken);
-    snprintf(line, sizeof(line), "mv %s %s", src, into);
-    run(line);
-    snprintf(want, sizeof(want), "mv: %s to %s: already exists\n", src, taken);
-    CHECK_OUT(want);                        // the why survives
-    card_end();
-}
-
-TEST(fr_denied_says_which_cause) {
-    denied_causes(FM_EXFAT);
-}
-
-// Fill the card: a file grows until a write comes up short.
+// Fill the card: a file grows until a write comes up short. The card's capacity is its files'
+// bytes (fs_mem.h), on the twin too.
 static void fill_card(void) {
-    FIL f;
-    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL), FS_OK);
     static char chunk[1 << 16];
-    for (;;) {
-        UINT bw = 0;
-        CHECK(f_write(&f, chunk, sizeof(chunk), &bw) == FR_OK);
-        if (bw < sizeof(chunk))
+    for (int guard = 0; guard < 1000; guard++) {
+        size_t put = 0;
+        fs_err_t err = fs_write(&f, chunk, sizeof(chunk), &put);
+        if (err != FS_OK) {
+            CHECK_EQ(err, FS_NOSPC);
+            CHECK(put < sizeof(chunk));
             break;
+        }
+        CHECK_EQ(put, sizeof(chunk));
     }
-    CHECK(f_close(&f) == FR_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    uint64_t total = 0, free_bytes = 1;
+    CHECK_EQ(fs_space(&total, &free_bytes), FS_OK);
+    CHECK_EQ(free_bytes, 0);
 }
 
-static void card_full(BYTE fmt) {
-    card(fmt);
-    put("/small");                          // a cluster's worth, made before the card fills
+TEST(a_full_card_says_so) {
+    card();
+    fs_mem_set_capacity(256u << 10);
+    put("/small");                          // made before the card fills
     fill_card();
+    // A directory takes no bytes of the card's ledger: the card's refusal is made to happen.
+    fs_mem_fail(FS_MEM_MKDIR, 1, FS_NOSPC);
     run("mkdir /newdir");
     CHECK_OUT("mkdir: /newdir: the card is full\n");
+    CHECK(!exists("/newdir"));
     run("cp /small /copy");
     CHECK_HAS("cp: the card is full\n");
     CHECK(!exists("/copy") && !exists("/copy.part"));
     const char *why = NULL;
-    pipe_file_t *pf = pipe_file_open(&sh, "/small", true, 1, &why);
+    pipe_file_t *pf = pipe_file_open(&sh, "/small", true, fs_card_id(), &why);
     CHECK(pf != NULL);
     static char lots[1 << 16];
     why = pf ? pipe_file_write(pf, lots, sizeof(lots)) : NULL;
     CHECK(why && !strcmp(why, "the card is full"));
     if (pf)
         pipe_file_close(pf);
-    card_end();
-}
-
-TEST(a_full_card_says_so) {
-    card_full(FM_EXFAT);
-}
-
-// FAT16's root directory has a fixed number of entries: one more name doesn't fit, with room on
-// the card. The layer says FS_NOSPC for both causes (ext4.md §12, decision 16): "the card is full".
-TEST(a_full_directory_says_the_card_is_full) {
-    disk = fsck_disk_format(FSCK_DISK_SMALL_SECTORS, FM_FAT, 1, 0);
-    CHECK(disk != NULL);
-    if (!disk)
-        return;
-    CHECK(fsck_disk_mount(disk));
-    memset(&sh, 0, sizeof(sh));
-    sh.io = &io_console;
-    strcpy(sh.cwd, "/");
-    int made = 0;
-    for (; made < 2000; made++) {           // 8.3 names: one entry each
-        char p[16];
-        snprintf(p, sizeof(p), "/F%d", made);
-        FIL f;
-        FRESULT fr = f_open(&f, p, FA_WRITE | FA_CREATE_NEW);
-        if (fr != FR_OK) {
-            CHECK_EQ(fr, FR_DENIED);
-            break;
-        }
-        f_close(&f);
-    }
-    CHECK(made > 100 && made < 2000);
-    run("mkdir /one-more");
-    CHECK_OUT("mkdir: /one-more: the card is full\n");
     card_end();
 }
 
@@ -1504,8 +1322,8 @@ TEST(a_full_directory_says_the_card_is_full) {
 // test_shell_line's rm_of_the_longest_temporary_can_be_typed). Copied again over the name that
 // now exists, the old file goes aside to the name cut to 248 + ".old" while
 // the new one takes its place (#883: "<name>.old" was refused as too long, after the whole copy).
-static void cp_long_name(BYTE fmt) {
-    card(fmt);
+TEST(cp_to_a_254_character_name) {
+    card();
     put("/small");
     char to[300] = "/", line[600], temp[300] = "/", old[300] = "/";
     memset(to + 1, 'c', 254);
@@ -1517,23 +1335,17 @@ static void cp_long_name(BYTE fmt) {
     memset(temp + 1, 'c', 247);
     strcpy(temp + 248, ".part");
     CHECK(!exists(temp));
-    FIL f;
-    UINT bw;
-    CHECK(f_open(&f, "/big", FA_WRITE | FA_CREATE_NEW) == FR_OK);
-    static char fill[300];
-    memset(fill, 'b', sizeof(fill));
-    CHECK(f_write(&f, fill, sizeof(fill), &bw) == FR_OK && bw == sizeof(fill));
-    CHECK(f_close(&f) == FR_OK);
+    put_n("/big", 300);
     snprintf(line, sizeof(line), "cp /big %s", to);
     run(line);
     CHECK_HAS("copied 300 bytes");
-    FILINFO fi;
-    CHECK(f_stat(to, &fi) == FR_OK && fi.fsize == 300);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, to, &st) == FS_OK && st.size == 300);
     memset(old + 1, 'c', 248);
     strcpy(old + 249, ".old");
     CHECK(!exists(old) && !exists(temp));
     snprintf(line, sizeof(line), "cp /small %s", to);
-    CHECK(f_unlink(to) == FR_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, to), FS_OK);
     put(temp);                              // someone's
     run(line);
     char want[600];
@@ -1551,15 +1363,11 @@ static void cp_long_name(BYTE fmt) {
     card_end();
 }
 
-TEST(cp_to_a_254_character_name) {
-    cp_long_name(FM_EXFAT);
-}
-
 // Lines that carry a long name are written in pieces, so neither the name nor what follows it is
 // cut at shell_printf()'s 256 bytes (#884): ls's lines (also into a pipe or a file), a refusal
 // naming a typed path.
-static void long_name_lines(BYTE fmt) {
-    card(fmt);
+TEST(long_names_are_never_cut_from_a_line) {
+    card();
     char file[300] = "/", sub[300] = "/", arg[300] = "/", line[600], want[1024];
     memset(file + 1, 'f', 254);             // 254 characters: the longest under "/"
     memset(sub + 1, 'e', 254);
@@ -1571,7 +1379,7 @@ static void long_name_lines(BYTE fmt) {
     CHECK_HAS(want);
     snprintf(want, sizeof(want), "  %s\n", file + 1);
     CHECK_HAS(want);
-    CHECK_HAS("1 files, 1 directories, 100 bytes\n");
+    CHECK_HAS("1 files, " LOST_FOUND("1", "2") " directories, 100 bytes\n");
     snprintf(line, sizeof(line), "ls %s", file);     // a file named: size and name
     run(line);
     snprintf(want, sizeof(want), "%12d  %s\n", 100, file + 1);
@@ -1589,14 +1397,8 @@ static void long_name_lines(BYTE fmt) {
     card_end();
 }
 
-TEST(long_names_are_never_cut_from_a_line) {
-    long_name_lines(FM_EXFAT);
-}
-
 TEST_MAIN(
-    fs_init(&fs_fat_backend);   // the helpers on the layer (files.c, samepath.c) reach FatFs
     RUN(walk_visits_each_entry_once);
-    RUN(rm_reads_a_large_directory_twice);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
     RUN(rm_r_deletes_a_tree);
@@ -1604,6 +1406,7 @@ TEST_MAIN(
     RUN(rm_r_refusals_delete_nothing);
     RUN(rm_deletes_as_its_shell);
     RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(rm_looks_a_path_up_once);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);
     RUN(rm_r_a_path_too_long_is_kept);
@@ -1611,7 +1414,6 @@ TEST_MAIN(
     RUN(rm_r_stops_when_the_card_changes);
     RUN(rm_r_waits_for_a_slow_client);
     RUN(rm_r_stopped_deep_closes_every_directory);
-    RUN(rm_r_with_the_lock_table_full);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
@@ -1632,7 +1434,5 @@ TEST_MAIN(
     RUN(mv_refuses_a_working_directory);
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
-    RUN(fr_denied_says_which_cause);
     RUN(a_full_card_says_so);
-    RUN(a_full_directory_says_the_card_is_full);
 )

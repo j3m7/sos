@@ -402,7 +402,7 @@ beyond the matcher's from phase 1:
 
 - **Expansion comes before the file-form rewrite.** The test runs `grep x *.log | wc` and
   `head 1 *.log` through the real line runner on a FatFs RAM image (as `test_tail_fatfs.c`
-  does), with `a.log` and `b.log`, and checks both files' markers in the output (`a.log:`,
+  did; it is `test_tail.c` on the card in memory now), with `a.log` and `b.log`, and checks both files' markers in the output (`a.log:`,
   `==> b.log <==`). Reversed, the rewrite would move `*.log` into `cat-files`, which has no
   `SHELL_GLOB`, and the output would be `*.log`'s missing-file error. A second case gives a line
   that expands past `SHELL_WORDS_MAX` words (40 matches) to a filter, and checks it still

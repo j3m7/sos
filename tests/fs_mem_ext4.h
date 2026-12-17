@@ -17,6 +17,9 @@
 #ifndef SOS_TEST_FS_MEM_EXT4_H
 #define SOS_TEST_FS_MEM_EXT4_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 // From now, every write the image takes is kept, in order. First everything the layer was
 // given is written out (as `sync` does), so the start is the card as the test's setup left
 // it, whole. A record already there is dropped; fs_mem_reset() drops it too.
@@ -30,6 +33,18 @@ unsigned fs_mem_ext4_recorded(void);
 // the layer, with no file or directory open and no failure pending. Recording stops at the
 // first cut, and the record serves every later one. The run stops if the image doesn't mount.
 void fs_mem_ext4_cut(unsigned k);
+
+// The free space ext4 itself counts (its free blocks, in bytes), everything the layer was given
+// written out first: where fs_space() gives the ledger of the files' bytes, as the card in
+// memory counts them, this is what the card lost. For a test that judges space against the
+// card itself (du).
+uint64_t fs_mem_ext4_free_bytes(void);
+
+// The blocks ext4 holds for the entry at `path` (its i_blocks, in bytes): its data blocks, the
+// blocks of its extent tree past the four in the inode, and an extended-attribute block if it has
+// one (none in the tests): what no size shows. Everything is written
+// out first; the run stops if the entry can't be read.
+uint64_t fs_mem_ext4_blocks(const char *path);
 
 // Is the volume sound as it is on the image now? Unmounted, `e2fsck -fn` run over it, mounted
 // again (another card to the layer). True too on a machine without e2fsck, where nothing can

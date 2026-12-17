@@ -665,6 +665,27 @@ void fs_mem_ext4_cut(unsigned k) {
     used_bytes = bytes_under("/");
 }
 
+uint64_t fs_mem_ext4_blocks(const char *path) {
+    uint32_t ino = 0;
+    struct ext4_inode inode;
+    struct ext4_sblock *sb = NULL;
+    if (fs_ext4_backend.sync_all() != FS_OK || ext4_raw_inode_fill(path, &ino, &inode) != EOK ||
+        ext4_get_sblock("/", &sb) != EOK) {
+        fprintf(stderr, "fs_mem_ext4: %s's blocks can't be read\n", path);
+        exit(1);
+    }
+    return ext4_inode_get_blocks_count(sb, &inode) * 512u;
+}
+
+uint64_t fs_mem_ext4_free_bytes(void) {
+    uint64_t total = 0, free_bytes = 0;
+    if (fs_ext4_backend.sync_all() != FS_OK || fs_ext4_backend.space(&total, &free_bytes) != FS_OK) {
+        fprintf(stderr, "fs_mem_ext4: the free space can't be read\n");
+        exit(1);
+    }
+    return free_bytes;
+}
+
 bool fs_mem_ext4_sound(void) {
     int status = check_image();                 // unmounts first
     mount_or_die();
