@@ -544,6 +544,17 @@ target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stu
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 
+# src/edit/edit.c's edit_file_show(): the file editor opened on top of a list in the full-screen
+# host, over the file layer's card in memory: the file as saved, how the editor ended as the
+# list's result, a refusal to open as words, and the session ending with the editor open. The
+# editor's file side and view come from heap_zalloc_in(), wrapped to play a heap with no room.
+add_executable(test_edit_show test_edit_show.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_edit_show PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_edit_show PRIVATE -Wl,--wrap=heap_zalloc_in)
+add_test(NAME edit_show COMMAND test_edit_show)
+
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
 # text of its own: the save callback, how it ended, the caller's limit, the memory sizing, and the
 # editor over another view. heap_alloc_in() and heap_zalloc_in() are wrapped to play a
@@ -1806,6 +1817,65 @@ add_executable(test_mail_change test_mail_change.c mail_fake_server.c
 target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_change PRIVATE FS_MEM_ENTRIES=1024)   # many moves
 add_test(NAME mail_change COMMAND test_mail_change)
+# src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
+# RAM card (and ext4 as its twin), with change.c making the changes it reloads.
+add_executable(test_mailbox test_mailbox.c
+    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES}
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_mailbox PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mailbox PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mailbox COMMAND test_mailbox)
+# src/mail/reader.c: the mail reader's list, a message read in the pager and the keys that change
+# a message (docs/design/mail-reader.md, #967), over a card in memory (and ext4 as its twin). The
+# host, the list, the pager, the mailbox, change.c, the render, the capture (shell_core.c, in a
+# shell the test steps) and the commands' own sync and move (mail_cmd.c and the sync engine, behind
+# the fake IMAP server and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal
+# side (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
+set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
+    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
+    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
+    ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/namehash.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c
+    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/view.c
+    ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c
+    ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c
+    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c
+    ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/fileform.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/core/log.c ${FS_MEM_SRC}
+    mail_reader_net.c mail_fake_server.c ${SOS_ROOT}/src/mail/mail_cmd.c
+    ${SOS_ROOT}/src/mail/mail_send.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/session.c
+    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/mail_save.c
+    ${SOS_ROOT}/src/mail/account.c
+    ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
+    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+add_executable(test_mail_reader ${MAIL_READER_SOURCES})
+target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
+    ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_mail_reader PRIVATE wolfcrypt_host)
+target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mail_reader COMMAND test_mail_reader)
+# And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
+add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
+target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_mail_reader_psram PRIVATE wolfcrypt_host)
+target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=1024 SOS_FS_EXT4=1)
+set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)
+add_test(NAME mail_reader_psram COMMAND test_mail_reader_psram)
 # src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
 # server (docs/design/email-send.md §4, §5.2, §7).
 add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
@@ -2791,6 +2861,8 @@ if (TARGET test_mail_outbox)
     sos_ext4_twin(test_mail_outbox)
 endif()
 sos_ext4_twin(test_mail_change)
+sos_ext4_twin(test_mailbox)
+sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()

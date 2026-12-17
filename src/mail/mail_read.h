@@ -10,11 +10,48 @@
 #ifndef SOS_MAIL_READ_H
 #define SOS_MAIL_READ_H
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "fs/fs.h"
 #include "shell/shell.h"
+
+// Where a folder is, as `mail list` finds it (the mail reader opens a folder the same way): from
+// what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown, with '/'
+// or '.' between levels), the folder's card name into `mapped` ("" for INBOX) and its state file
+// into `state`, as `who`. False if none of those spellings has been synced. Keep the name as it
+// was typed for anything sent to the server (`mail sync`'s folder argument accepts the server's
+// name, the shown name or INBOX, mail_cmd.c only_matches()), not `mapped`, which is the card's.
+bool mail_folder_resolve(const fs_cred_t *who, const char *account, const char *folder,
+                         char *mapped, size_t cap, char *state, size_t state_cap);
+// The folder's Maildir ("/var/mail/<account>[/<mapped>]") from the account and `mapped`. False
+// if it doesn't fit in `cap`.
+bool mail_folder_maildir(const char *account, const char *mapped, char *out, size_t cap);
 
 void mail_list_cmd(shell_t *sh, const char *account, const char *folder);
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                    bool raw);
+
+// What the mail reader needs of a message by its UID, where `mail read`, `reply` and `move` take
+// a number (the reader never does: a row isn't a number, mail-reader.md §3). Both read the
+// folder's state and free it again at once; both say why on failure (and shell_job_failed()),
+// so they are for work run under a capture (shell_capture_call()), which keeps what is said.
+//
+// The stored file of message `uid`, as mail_msg_path() gives a number's. The message must be on
+// the card (a record that is STORED): one that is gone, deleted, moved or not downloaded yet is
+// "no message with UID <n> on the card". The caller holds the mail lock.
+bool mail_msg_path_uid(shell_t *sh, const char *cmd, const char *account, uint32_t uid,
+                       const char *folder, char *out, size_t cap, bool *header_only);
+// The UID of message <number> as `mail list` numbers it, and the folder's UIDVALIDITY now: for a
+// command that goes to the network before it changes anything (`mail move`), so that the number
+// is resolved when the command is typed and not after the wait.
+bool mail_msg_uid(shell_t *sh, const char *cmd, const char *account, const char *number,
+                  const char *folder, uint32_t *uid, uint32_t *uidvalidity);
+// Whether there is room to read a message (its render and the pager over it): NULL, or in `why`
+// the refusal "not enough free memory to read this message (<N> KB needed, <F> KB free; closing
+// an SSH session may help)", N with the reserve. Called before the lock is taken.
+const char *mail_read_admission(char *why, size_t cap);
 
 // The stored file of message <number> (as `mail list` numbers it) of the folder: its full Maildir
 // path (/var/mail/<account>[/<folder>]/cur/<name>) into out, and whether only its header is
@@ -31,8 +68,10 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
                    const char *folder);
 void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder);
 // `mail move`'s local half, once mail_cmd.c has checked the target against LIST and given it
-// its index in the account's targets file (the caller holds the lock). False after saying why.
-bool mail_move_local(shell_t *sh, const char *account, const char *number, const char *folder,
-                     unsigned target);
+// its index in the account's targets file (the caller holds the lock): message `uid` of the
+// folder, chosen when the folder's UIDVALIDITY was `uidvalidity` (a folder reset since refuses
+// the move). False after saying why.
+bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity, unsigned target);
 
 #endif

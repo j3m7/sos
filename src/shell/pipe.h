@@ -97,6 +97,7 @@ struct pipeline {
                                 // terminal
     // `| more` with a producer that is a job: the pager starts on the first output and steps
     // the producer itself (shell_pipe_feed()); the producer's job is kept here meanwhile.
+    bool call;                  // the capture is shell_capture_call()'s (a C entry, not a line)
     bool paging;                // the pager is on screen while the producer runs: the shell's
                                 // output goes to the terminal (the pager's frames) ...
     bool capturing;             // ... except during the producer's steps, which go to the line

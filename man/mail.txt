@@ -2,6 +2,8 @@ NAME
     mail - e-mail accounts (IMAP over TLS)
 
 SYNOPSIS
+    mail
+    mail open <name> [<folder>]
     mail accounts
     mail add <name>                       (root)
     mail check <name>
@@ -23,8 +25,9 @@ SYNOPSIS
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding
     one, listing them, checking that a login works), an account's folders,
-    copying mail to the card, reading it there, marking, deleting and
-    moving it, and writing and sending plain-text mail.
+    copying mail to the card, reading it there (as commands, or in a
+    full-screen reader), marking, deleting and moving it, and writing and
+    sending plain-text mail.
 
     An account has a name (1-16 of a-z, 0-9 and '-'), an IMAP server, a
     port (993: IMAP over TLS; plain IMAP isn't offered), an SMTP server
@@ -152,6 +155,61 @@ DESCRIPTION
 
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
+
+THE READER
+    'mail' with no name opens the reader: a full-screen list of the INBOX
+    on the card, newest first, with the same columns as 'mail list' (the
+    date goes first on a narrow terminal, then the sender is cut). With
+    one account it opens that account's INBOX; with several it shows the
+    accounts first (Enter or Right opens one, q leaves). 'mail open <name>
+    [<folder>]' opens that account's folder (INBOX if none is named); one
+    that was never synced opens empty, and $ fills it. Nothing is fetched
+    on opening: the list is what the card has, so it works offline. The
+    reader holds nothing while it waits for a key: another shell may run
+    any mail command meanwhile (the reader's own keys say 'busy' while one
+    runs). It refuses in the background, in a line with |, ; or &&, and
+    without the card.
+
+    The cursor starts on the first unread message and stays on its message
+    when the list changes. Unread messages are bold and deleted ones dim.
+    Keys in the list:
+
+        Enter, Right   read the message in the pager (Ctrl-C stops a long
+                       render); it is marked seen, as 'mail read' does
+        d              delete (as 'mail delete'; the cursor goes to the
+                       next message). In the Trash it asks first.
+        u              undelete a message marked deleted (a later sync
+                       fetches it again)
+        N              mark unread or read
+        F              flag or unflag
+        s              move the message: asks for the folder (as the server
+                       names it or as 'mail folders' shows it; the last
+                       answer is there to edit), then does what 'mail
+                       move' does; the row leaves the list and the server
+                       follows at the next sync
+        $              sync the folder shown (as 'mail sync <name>
+                       <folder>': new mail appears above, the cursor stays
+                       on its message, messages gone from the server go,
+                       and pending deletes, moves and flag changes are
+                       sent). The progress is in the status row. The list
+                       can still be moved about but nothing opens until it
+                       ends; Ctrl-C stops it, keeping what it fetched.
+        Tab            the next unread message
+        q              leave the reader (it stops a sync or a move)
+
+    In the message the pager's keys work (Space and b page, j and k scroll,
+    / finds) except these, which are the reader's: Left goes back to the
+    list; d, N, F and s act on the message and return to the list; J and K
+    read the next and the previous message; h lists the keys that apply. A
+    key that can't act says why in the status row ('deleted: u undeletes',
+    'not on the card: $ fetches it'), and nothing is printed; what a sync
+    or a move says (its report, 'busy: a mail command is running in
+    another shell', no network, 'not enough free memory for a sync') is on
+    the bottom line. Replying and writing aren't there yet: use the
+    commands above. With the card out the rows
+    already shown stay and changes are refused ('the card isn't mounted
+    (sd mount)'); with another card in, the reader closes ('mail: the card
+    changed').
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in

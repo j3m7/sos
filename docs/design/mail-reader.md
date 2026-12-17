@@ -1,6 +1,6 @@
 # The mail reader, phase 1: a full-screen `mail` (design note, #967)
 
-Status (2026-12-17): **design, not built.** The user's decisions of 2026-12-16 are §1; the rest is
+Status (2026-12-17): **PR 1-6 built (the local reader); `$`, `s`, `r`, `g`, `m` and send are not.** The user's decisions of 2026-12-16 are §1; the rest is
 what the code allows, read from main (5b1344e7). It builds on the full-screen toolkit
 (`src/edit/README.md`: #963-#966, #1364), docs/design/email-sync.md (state, changes, sync),
 email-mime.md (render), email-send.md (drafts, send) and psram.md (heap classes). The heap figures
@@ -70,12 +70,18 @@ change.c:45).
   since the last merge, **unsorted, newest first, perhaps a partial last record**; a sync that
   stopped (Ctrl-C, a limit) skips the index pass (sync.c:2102, `!stats.stopped`), so the newest
   messages are *only* there. The mailbox builds a UID-to-position map of it per load, as the sync's
-  merge does (`mail_index_map_sort`, index.h), and looks a row up in it first. A merge drops the
+  merge does (`mail_index_map_sort`, index.h; a later duplicate wins), built on the first window
+  that needs it and dropped with the summaries; a row is looked up in the `.idx` first, then in
+  it. A `.idx.new` whose header count isn't 0 is one the sync discards, and is not read. A merge drops the
   `.idx` record of a message that is no longer `STORED` (`ix_stored`, sync.c:1704), so a row still
   `DELETE`- or `MOVE`-marked may have no summary: it shows as a row with no record (next item).
   Both files are written by any shell (fs-layout.md §7), so each is validated before use: header
   UIDVALIDITY equal to the state's, `mail_index_size_ok()`, every record parses
-  (`mail_index_rec_parse()`), `.idx` UIDs strictly increasing; a file that fails is ignored whole.
+  (`mail_index_rec_parse()`), `.idx` UIDs strictly increasing. As built: a header, UIDVALIDITY or
+  size that fails, or `.idx` UIDs out of order in the part read, give no summaries from that file
+  (a card read error is the call's failure, not "no index"); a single record that doesn't parse, or
+  doesn't name the row's UID, costs only its own row. A record is used only if it names the row's
+  UID, so a hostile file can give "no summary", never another message's.
   Files are opened and closed per window: the reader holds no file at rest, so `sd unmount` is
   never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
 - **A message with no index record** (a folder synced before #961, or an index that doesn't parse)
@@ -205,7 +211,8 @@ slots are taken); it lives as `mail read`'s does until the shell's end (`mime_vi
 
 **`g` conflicts**: the list's go-to-first-row is `g` (list.c:464) and the program's keys are only
 looked at after its own (:370), so `g` could never be reply-all. PR 1 lets a list's program claim
-`g` and `G` (`list_init()` refuses them today); Home and End stay, as does the pager's `<`.
+`g` and `G` (`list_init()` doesn't validate the key string, so today a program that names them is
+accepted and the keys silently never fire); Home and End stay, as does the pager's `<`.
 
 ## 6. Memory (decision 5)
 
@@ -218,7 +225,7 @@ looked at after its own (:370), so `g` could never be reply-all. PR 1 lets a lis
 | At rest | host (`fshost_t` and row scratch) | 8.8 KB + 1.3 KB at 80 columns | internal |
 | | `fslist_t` | 2.1 KB | internal |
 | | `reader_t`: paths, a 4 KB read piece, one file handle | about 6 KB *est.* | `FS_HEAP_FILES` (it embeds a handle) |
-| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 64 x 176 B | 32 + 4 + 11 = 47 KB | `HEAP_BULK` |
+| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 64 x 176 B, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 11 + 16 = 63 KB | `HEAP_BULK` |
 | Reading | render (`view_t` + `mime_parse_t`), until the file is written | 28.5 KB | internal, plain |
 | | pager (state, 16 KB window, handle) | 2.4 + 16 + 0.7 KB | internal |
 | Syncing | capture block | 4 KB | `HEAP_BULK` |
@@ -231,8 +238,8 @@ The records are plain data filled from `reader_t`'s read piece, so they are `HEA
 `FS_HEAP_FILES` (which is for blocks that embed a handle or are `fs_read()`'s target); both are PSRAM
 here.
 
-Resident on the Plus 2 W: about 18 KB of SRAM and 47 KB of PSRAM, at any cap. On the Pico 2 W
-about 65 KB of SRAM *est.* (the user: it doesn't shape the design; the refusals below say it).
+Resident on the Plus 2 W: about 18 KB of SRAM and 63 KB of PSRAM, at any cap. On the Pico 2 W
+about 81 KB of SRAM *est.* (the `.idx.new` map is always allocated, so a reload never allocates) (the user: it doesn't shape the design; the refusals below say it).
 The reader holds no `list_job_t`, so the audit's finding that it would sit on 20-67 KB while a sync
 needs 171-236 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
 lower it.
@@ -243,7 +250,7 @@ may help)`, N including the 64 KB reserve (the wording of mail_cmd.c's sync chec
 
 | Action | Said | Need *est.* |
 |---|---|---|
-| open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 65 KB) |
+| open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 81 KB) |
 | read | "to read this message" | render 28.5 + pager 19 = 47 KB + reserve |
 | reply | "to reply" | 62 KB + reserve |
 | send | "to send" | the command's own sum (mail_send.c:1116) |
@@ -354,3 +361,28 @@ change later.
    `mail sync` does, so a Sent folder opened with `mail open <account> Sent` syncs itself.
 5. **After `d` the cursor moves to the next row**, as mutt's does, so several messages are
    deleted with several `d`s; on the last row it stays. `u` leaves the cursor where it is.
+6. **`u` stays the pager's in the message view.** A message that is open is never marked deleted
+   (the reader doesn't read one), so the client takes `d`, `N`, `F`, `J`, `K` and Left, and not `u`.
+   *Lost:* nothing the user can reach; `u` in the list undeletes.
+7. **A folder never synced opens only for INBOX (PR 6); every folder with PR 7.** `$` arrives
+   with PR 7, so until then a never-synced folder other than INBOX was refused with the command
+   that makes it. PR 7 lifts the refusal: the list opens empty with "not synced yet: $ syncs
+   <folder>", on a path made from the name typed (`/` between levels) that has no state, and
+   when the first sync makes the folder, where the server's delimiter puts it, the mailbox is
+   pointed there (`mailbox_retarget()`).
+8. **The words that name `$`** ("not on the card: $ fetches it", "not synced yet: $ syncs ...") are
+   the design's and are in the status row before `$` acts. PR 6 said `mail sync` instead until `$`
+   existed; PR 7 puts `$` back. An empty list is read again every 2 s (the list has no key for
+   it: another shell's sync, or a read that failed once, would be a dead end), only while the card
+   is the same and no job of the reader's runs.
+9. **`s` asks for the folder as typed text** (`list_ask()`, at most 64 bytes, the last answer to
+   start from; a failed one stays to be mended), not from a list of the server's folders: the
+   reader has no list of them (it would need a login), and `mail move` already checks the name
+   against LIST. A longer name is for `mail move`. *Lost:* completing a name.
+10. **A job's words are its last line.** A sync's or a move's result, or its refusal (busy, no
+    network, "not enough free memory for a sync"), is the last line the command printed, said on
+    the message line; a stopped one says "sync stopped; what it downloaded is kept" or
+    "stopped". The capture's own block (4 KB for a sync) is the first thing a short memory
+    refuses ("not enough free memory for its output"), before the sync's admission with its
+    figures can say its own. While a job runs the list still moves (j, k, Home, End, search) and
+    only the program's keys wait.

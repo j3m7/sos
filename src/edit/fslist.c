@@ -86,8 +86,10 @@ static void view_result(fshost_t *h, void *self, int result) {
 }
 
 static void view_stop(fshost_t *h, void *self, bool cancel) {
-    (void)h;
-    ((fslist_t *)self)->cancelled = cancel;
+    fslist_t *v = self;
+    v->cancelled = cancel;
+    if (v->client->stop)
+        v->client->stop(h, v, v->arg, cancel);
 }
 
 static void view_free(void *self) {

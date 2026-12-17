@@ -20,6 +20,8 @@
 //   Tab    on to the next "unread" (bold) row, round the end
 //   a      three new items come in at the top
 //   e      a question in the bottom row ("Note: "): the answer comes back as a message
+//   w      the file editor on top, on listdemo.txt in the current directory (made if it isn't
+//          there); how it ended comes back as the list's message
 //   s      a "sync": two new items at the top every 300 ms, ten times, while the list is used
 //          (a search goes on over them); Enter waits while it runs, Ctrl-C stops it
 
@@ -34,6 +36,8 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "edit/edit.h"
+#include "edit/fsedit.h"
 #include "edit/fslist.h"
 #include "edit/fspager.h"
 #include "shell/keys.h"
@@ -65,6 +69,7 @@ typedef struct {
     unsigned next;                      // the next new item's number
     unsigned tagged;                    // how many are
     unsigned opened;                    // the item whose details are open, or being deleted
+    bool editing;                       // the editor is open on top: its result is not a details one
     int sync_left;
     uint64_t sync_at;
     uint16_t items[];                   // row i's number, with TAGGED
@@ -342,7 +347,6 @@ static void demo_open(fshost_t *h, fslist_t *v, void *arg, size_t i) {
 static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, bool tagged) {
     demo_t *d = arg;
     list_t *l = fslist_list(v);
-    (void)h;
     if (key == 'a') {
         if (!arrive(d, 3))
             list_message(l, "no room for more items");
@@ -364,6 +368,13 @@ static void demo_key(fshost_t *h, fslist_t *v, void *arg, int key, size_t i, boo
     }
     if (key == 'g' || key == 'G') {
         list_message(l, "g and G are the program's here: Home and End go to the ends");
+        return;
+    }
+    if (key == 'w') {
+        char why[160];
+        d->editing = edit_file_show(h, "listdemo.txt", why, sizeof(why));
+        if (!d->editing)
+            list_message(l, why);
         return;
     }
     if (key == 'e') {
@@ -463,6 +474,16 @@ static uint64_t demo_step(fshost_t *h, fslist_t *v, void *arg) {
 static void demo_result(fshost_t *h, fslist_t *v, void *arg, int result) {
     demo_t *d = arg;
     (void)h;
+    if (d->editing) {                   // the editor's result is FSEDIT_* flags, not a details one
+        d->editing = false;
+        static const char *const ended[] = {
+            "listdemo.txt: closed, nothing changed", "listdemo.txt: saved",
+            "listdemo.txt: closed, changes dropped",
+            "listdemo.txt: saved, then changed and dropped",
+        };
+        list_message(fslist_list(v), ended[result & (FSEDIT_SAVED | FSEDIT_DISCARDED)]);
+        return;
+    }
     if (result != DELETED)
         return;
     char msg[40];
@@ -515,7 +536,7 @@ void listdemo_command(shell_t *sh, int argc, char **argv) {
         for (size_t i = 0; i < rows; i++)
             d->items[i] = (uint16_t)(i + 1);
         list_source_t src = {.count = demo_count, .row = demo_row, .attr = demo_attr, .ctx = d};
-        d->view = fslist_new(&demo_client, d, "listdemo", src, "tdasevgG");
+        d->view = fslist_new(&demo_client, d, "listdemo", src, "tdasevgGw");
     }
     if (!d || !d->view) {
         shell_eprintf(sh, "listdemo: out of memory\n");

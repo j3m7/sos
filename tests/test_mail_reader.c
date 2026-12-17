@@ -1,0 +1,1983 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/mail/reader.c: the mail reader's list, a message read in the pager, the keys that change a
+// message, and `$` (a sync) and `s` (a move) (docs/design/mail-reader.md §3 to §7), through the
+// file layer over its card in memory (src/fs/fs_mem.c; over ext4 as its twin). What is real: the
+// full-screen host, the list and the pager (src/edit), the mailbox, change.c, the render
+// (mime_view.c), the capture they run under (shell_core.c: a real shell, started on a fake
+// channel and stepped with shell_poll(), with the keys typed into it as a terminal sends them),
+// and the commands' own code the reader runs: mail_cmd.c's sync and move, the sync engine and the
+// IMAP session, which reach the fake IMAP server (mail_fake_server.c) through a stand-in for TLS
+// (mail_reader_net.c). What is the test's own: the terminal side of the host (fsterm.c is the tiny
+// terminal of termemu.h, so a test sees what is on the screen), the accounts' store (the names the
+// test gives; mail_store_load() answers for the fake server), the card's presence (so a card
+// pulled out is a flag, and the card layer's calls can be counted while it is "out"), the clock,
+// and the memory (heap_free(): `low_memory` leaves the admission a few KB).
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/heap.h"
+#include "core/heaptag.h"
+#ifdef SOS_MAIL_PSRAM
+#include "core/psheap.h"
+#endif
+#include "core/loopwake.h"
+#include "edit/edit.h"
+#include "edit/fshost.h"
+#include "edit/fsterm.h"
+#include "files/files.h"
+#include "files/holds.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
+#include "mail/change.h"
+#include "mail/imap.h"
+#include "mail/index.h"
+#include "mail/mail_cmd.h"
+#include "mail/mailkey.h"
+#include "mail/mailbox.h"
+#include "mail/maildir.h"
+#include "mail/state.h"
+#include "mail/store.h"
+#include "shell/complete.h"
+#include "shell/keys.h"
+#include "shell/shell.h"
+#include "time/tzshow.h"
+#include "mail_reader_net.h"
+#include "stub_glob_fs.h"
+#include "termemu.h"
+#include "test.h"
+
+#define ACCOUNT "work"
+#define MAILDIR "/var/mail/work"
+#define STATE   "/var/mail/_state/work/INBOX.state"
+#define IDX     "/var/mail/_state/work/INBOX.idx"
+#define UV      77u
+
+// --- the board's side ----------------------------------------------------------------------------
+
+static uint64_t fake_now_us;
+uint64_t shell_now_us(void) {
+    return fake_now_us;
+}
+
+static bool low_memory;
+size_t heap_free(void) {
+    return low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
+}
+
+// The card: present or pulled out, and which one (files_card_last() is the one mounted last).
+static bool mounted = true;
+static uint32_t card_id = 1;
+static unsigned mounts_asked;
+bool sdcard_mounted(void) {
+    return mounted;
+}
+uint32_t sdcard_generation(void) {
+    return card_id;
+}
+bool sdcard_mount(shell_t *sh) {
+    (void)sh;
+    mounts_asked++;
+    return mounted;
+}
+files_card_t files_card(void) {
+    return mounted ? card_id : 0;
+}
+files_card_t files_card_last(void) {
+    return card_id;
+}
+bool files_card_changed(files_card_t card) {
+    return !mounted || card != card_id;
+}
+const fs_cred_t *files_cred(const shell_t *sh) {
+    (void)sh;
+    return &FS_USER;
+}
+void files_cat(shell_t *sh, const char *who, const char *arg) {
+    (void)sh; (void)who; (void)arg;
+}
+void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)len;
+    heap_release(HEAP_EDIT, text);
+}
+bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
+    (void)sh; (void)name; (void)text; (void)len;
+    return false;
+}
+bool login_gate(shell_t *sh, const char *cmd);
+bool login_gate(shell_t *sh, const char *cmd) {
+    (void)sh; (void)cmd;
+    return false;
+}
+complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn, void *arg) {
+    (void)sh; (void)dir; (void)fn; (void)arg;
+    return COMPLETE_DIR_NONE;
+}
+
+// The mail lock is mail_cmd.c's own (the reader's jobs take it there). Whether it is taken now:
+// asking takes it, so the answer is checked and given back.
+static bool lock_held(void) {
+    if (!mail_lock_take())
+        return true;
+    mail_lock_release();
+    return false;
+}
+
+// The memory admission is mail_cmd.c's own, over heap_free(): `low_memory` leaves a few KB.
+
+// The accounts' store (store.c): the names the test gives, all valid.
+static const char *accounts[4];
+static unsigned n_accounts;
+static unsigned n_broken;                   // files that don't parse, besides
+bool mail_store_exists(const char *name) {
+    for (unsigned i = 0; i < n_accounts; i++)
+        if (!strcmp(name, accounts[i]))
+            return true;
+    return false;
+}
+const char *mail_store_each(mail_store_fn fn, void *arg) {
+    if (!n_accounts && !n_broken)
+        return "";
+    for (unsigned i = 0; i < n_accounts; i++) {
+        mail_account_t a;
+        memset(&a, 0, sizeof(a));
+        snprintf(a.from, sizeof(a.from), "%s@example.com", accounts[i]);
+        fn(accounts[i], &a, NULL, arg);
+    }
+    for (unsigned i = 0; i < n_broken; i++)
+        fn("broken", NULL, "not a valid account file", arg);
+    return NULL;
+}
+
+// What mail_cmd.c's jobs ask of the store besides the names: the account itself, for the fake
+// IMAP server behind TLS (mail_reader_net.c). Adding, changing and removing are `mail add`'s and
+// the other commands': nothing here runs them.
+const char mail_store_oom[] = "out of memory";
+const char *mail_store_load(const char *name, mail_account_t *a) {
+    if (!mail_store_exists(name))
+        return "no such account";
+    memset(a, 0, sizeof(*a));
+    snprintf(a->name, sizeof(a->name), "%s", name);
+    snprintf(a->host, sizeof(a->host), "imap.example.com");
+    a->port = READER_IMAP_PORT;
+    snprintf(a->smtp, sizeof(a->smtp), "smtp.example.com");
+    a->smtp_port = 465;
+    snprintf(a->user, sizeof(a->user), "me@example.com");
+    snprintf(a->from, sizeof(a->from), "me@example.com");
+    a->cap = 500;
+    return mailkey_seal(a, "secret pw", 9);
+}
+const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
+    (void)who; (void)a;
+    return "not in this test";
+}
+const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
+                                bool *changed) {
+    (void)who; (void)name; (void)append; (void)changed;
+    return "not in this test";
+}
+const char *mail_store_remove(const fs_cred_t *who, const char *name) {
+    (void)who; (void)name;
+    return "not in this test";
+}
+void edit_command(shell_t *sh, int argc, char **argv) {
+    (void)sh; (void)argc; (void)argv;
+}
+uint64_t time_us_64(void);
+uint64_t time_us_64(void) {
+    return fake_now_us;
+}
+
+// --- the terminal side of the host --------------------------------------------------------------
+
+static int size_rows = 24, size_cols = 80;      // what the terminal answers to a size query
+static unsigned frames;
+static bool detached;                           // the SSH channel was replaced and is not drawn to
+void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
+void fsterm_ask_size(fsterm_t *t) { (void)t; }
+bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
+    (void)sh; (void)t;
+    if (key != KEY_ATTACHED)
+        return false;
+    screen_invalidate(scr);
+    return true;
+}
+bool fsterm_resized(fsterm_t *t, int key) { (void)t; (void)key; return false; }
+bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
+    (void)sh; (void)t;
+    if (key != KEY_CURSOR_POS)
+        return false;
+    *rows = size_rows;
+    *cols = size_cols;
+    return true;
+}
+bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
+    (void)sh; (void)t;
+    *log_waiting = 0;
+    return !detached;
+}
+void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
+    (void)sh; (void)t;
+    static char out[65536];
+    frames++;
+    while (!screen_drawn(scr)) {
+        size_t n = screen_draw(scr, out, sizeof(out));
+        CHECK(n > 0);
+        t_feed(out, n);
+    }
+}
+void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
+void fsterm_finish_row(shell_t *sh, screen_t *scr) { (void)sh; (void)scr; }
+uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) { (void)sh; (void)t; return UINT64_MAX; }
+
+// --- a real shell on a fake channel --------------------------------------------------------------
+
+typedef struct {
+    const char *in;
+    size_t in_len, in_pos;
+    char out[8192];
+    size_t out_len;
+} fake_t;
+
+static fake_t fake;
+static shell_t sh;
+
+static int fake_read(void *ctx, char *buf, int len) {
+    fake_t *f = ctx;
+    size_t n = f->in_len - f->in_pos;
+    if (n > (size_t)len)
+        n = (size_t)len;
+    if (!n)
+        return 0;
+    memcpy(buf, f->in + f->in_pos, n);
+    f->in_pos += n;
+    return (int)n;
+}
+
+static void fake_write(void *ctx, const char *buf, int len) {
+    fake_t *f = ctx;
+    if (f->out_len + (size_t)len + 1 >= sizeof(f->out))
+        f->out_len = 0;                         // a long run's prompts: only the end matters
+    memcpy(f->out + f->out_len, buf, (size_t)len);
+    f->out_len += (size_t)len;
+    f->out[f->out_len] = '\0';
+}
+
+static int term_columns;                        // the channel's: 0 a terminal, -1 none (ssh -T)
+static int fake_columns(void *ctx) {
+    (void)ctx;
+    return term_columns;
+}
+
+static const shell_io_t io_ssh = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .crlf = true, .columns = fake_columns,
+};
+
+// The `mail` command, as run_mail() hands over to the reader (mail_cmd.c; test_mail_cmd.c tests
+// that dispatch): `mail` and `mail open <account> [<folder>]`.
+#include "mail/reader.h"
+static bool mail_cmd_called;
+bool shell_execute(shell_t *s, int argc, char **argv) {
+    if (strcmp(argv[0], "mail"))
+        return false;
+    mail_cmd_called = true;
+    if (argc == 1)
+        mail_reader_run(s, NULL, NULL);
+    else if (argc >= 3 && !strcmp(argv[1], "open"))
+        mail_reader_run(s, argv[2], argc == 4 ? argv[3] : NULL);
+    return true;
+}
+static const shell_cmd_t t_mail[] = {{"mail", NULL, NULL, NULL, 0}, {0}};
+static const shell_cmd_t *const t_tables[] = {t_mail, NULL};
+const shell_cmd_t *const *shell_command_tables(const shell_t *s) {
+    (void)s;
+    return t_tables;
+}
+const shell_cmd_t *const *shell_all_tables(void) {
+    return t_tables;
+}
+
+// One pass of the main loop, with `in` typed first (NULL: nothing).
+static void poll(const char *in) {
+    fake.in = in;
+    fake.in_len = in ? strlen(in) : 0;
+    fake.in_pos = 0;
+    fake_now_us += 5000;
+    reader_net_step();
+    shell_poll(&sh);
+}
+
+// Passes until whatever the reader runs without a key has finished.
+static void settle(void) {
+    for (int i = 0; i < 60; i++)
+        poll(NULL);
+}
+
+// Keys as a terminal sends them, then the passes they set going.
+static void keys(const char *s) {
+    poll(s);
+    settle();
+}
+
+#define ERASE "\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f"        // what a text prompt starts with
+#define LEFT  "\x1b[D"
+#define RIGHT "\x1b[C"
+#define CTRLC "\x03"
+#define CTRLL "\x0c"                              // redraw: clears the pager's help line
+
+// The terminal answers the host's size query (a cursor position report, which the stub of
+// fsterm_size_key() reads as `rows` x `cols`): the host is already running.
+static void resize(int rows, int cols) {
+    size_rows = rows;
+    size_cols = cols;
+    t_reset(rows, cols);
+    keys("\x1b[1;1R");
+}
+
+// --- the folder on the card ------------------------------------------------------------------------
+
+static mail_rec_t recs[MAIL_STATE_MAX];
+static unsigned nrecs;
+static mail_index_rec_t irecs[MAIL_STATE_MAX];
+static unsigned nidx;
+static bool state_trash;
+static uint32_t state_uv = UV;              // the UIDVALIDITY the state file says
+
+static void mkdirs(const char *path) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    for (char *s = p + 1; *s; s++) {
+        if (*s == '/') {
+            *s = '\0';
+            (void)fs_mkdir(&FS_SYSTEM, p);
+            *s = '/';
+        }
+    }
+    (void)fs_mkdir(&FS_SYSTEM, p);
+}
+
+#ifdef SOS_MAIL_PSRAM
+// The Plus 2 W's build (test_mail_reader_psram): the reader's blocks, the mailbox's and the file
+// layer's buffers that are HEAP_BULK on that board are taken from a pool, as there.
+#define POOL (512 * 1024)
+static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
+#endif
+
+static void fresh(void) {
+#ifdef SOS_MAIL_PSRAM
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+#endif
+    memset(&sh, 0, sizeof(sh));
+    memset(&fake, 0, sizeof(fake));
+    fs_mem_reset();
+    fs_mem_set_capacity(16u << 20);
+    fs_init(fs_mem_own_lock(false));
+    mkdirs("/var/tmp");
+    mkdirs(MAILDIR "/cur");
+    mkdirs("/var/mail/_state/work");
+    mounted = true;
+    card_id = 1;
+    while (lock_held())
+        mail_lock_release();
+    low_memory = false;
+    frames = 0;
+    detached = false;
+    mail_cmd_called = false;
+    n_accounts = n_broken = 0;
+    accounts[n_accounts++] = ACCOUNT;
+    nrecs = nidx = 0;
+    state_trash = false;
+    state_uv = UV;
+    size_rows = 24;
+    size_cols = 80;
+    term_columns = 0;
+    fake_now_us = 1000000;
+    tzshow_source(NULL);
+    t_reset(24, 80);
+    stub_glob_fs_set(NULL);
+    fake_imap_free(&reader_imap);
+    fake_imap_init(&reader_imap);
+    reader_imap.uidvalidity = UV;
+    reader_imap_opens = 0;
+    reader_reads_per_step = 0;
+    reader_net_down = false;
+    shell_init(&sh, &io_ssh, &fake);
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+}
+
+static const char *msg_path(uint32_t uid, unsigned flags, char *out, size_t cap) {
+    CHECK(mail_maildir_path(MAILDIR, uid, UV, flags & 0x1f, out, cap));
+    return out;
+}
+
+static void rec(uint32_t uid, unsigned state, unsigned flags) {
+    recs[nrecs++] = (mail_rec_t){.uid = uid, .size = 100, .flags = (uint16_t)flags,
+                                 .state = (uint8_t)state, .name_flags = (uint8_t)(flags & 0x1f)};
+}
+
+static void idx_add(uint32_t uid) {
+    mail_index_rec_t *x = &irecs[nidx++];
+    memset(x, 0, sizeof(*x));
+    x->uid = uid;
+    x->s.has_date = true;
+    x->s.date = 1764547200 + 3600 * (int64_t)uid;       // 2025-12-01 00:00 UTC, an hour apart
+    snprintf(x->s.from, sizeof(x->s.from), "Ana%u", (unsigned)uid);
+    snprintf(x->s.subject, sizeof(x->s.subject), "Subject %u", (unsigned)uid);
+}
+
+// The last index record's sender and subject, as another party wrote them.
+static void idx_text(const char *from, const char *subject) {
+    snprintf(irecs[nidx - 1].s.from, sizeof(irecs[0].s.from), "%s", from);
+    snprintf(irecs[nidx - 1].s.subject, sizeof(irecs[0].s.subject), "%s", subject);
+}
+
+static void put_message(uint32_t uid, unsigned flags) {
+    char path[160], text[512];
+    snprintf(text, sizeof(text),
+             "From: Ana%u <ana@example.com>\r\nTo: me@example.com\r\nSubject: Subject %u\r\n"
+             "Date: Mon, 01 Dec 2025 00:00:00 +0000\r\nMessage-ID: <m%u@example.com>\r\n"
+             "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+             "Body of message %u\r\nsecond line of %u\r\n",
+             (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid);
+    CHECK_EQ(fs_mem_put(msg_path(uid, flags, path, sizeof(path)), text, strlen(text)), FS_OK);
+}
+
+static void write_state(void) {
+    static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    st.n = nrecs;
+    st.uidvalidity = state_uv;
+    st.trash = state_trash;
+    size_t n = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(n > 0);
+    CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
+}
+
+static void write_index(void) {
+    static uint8_t buf[MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * MAIL_STATE_MAX];
+    mail_index_header_write(buf, UV, nidx);
+    for (unsigned i = 0; i < nidx; i++)
+        mail_index_rec_write(&irecs[i], buf + MAIL_INDEX_HEADER + (size_t)i * MAIL_INDEX_RECORD);
+    CHECK_EQ(fs_mem_put(IDX, buf, MAIL_INDEX_HEADER + (size_t)nidx * MAIL_INDEX_RECORD), FS_OK);
+}
+
+// `n` messages, UIDs 1 to n, none read, each with its file and its index record.
+static void folder(unsigned n) {
+    for (uint32_t u = 1; u <= n; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+}
+
+// The state as the card has it now: the record of `uid`, or NULL.
+static mail_rec_t *state_rec(uint32_t uid) {
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    static mail_rec_t r[MAIL_STATE_MAX];
+    static mail_fstate_t st;
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(STATE, buf, sizeof(buf), &n), FS_OK);
+    st = (mail_fstate_t){.cap = MAIL_STATE_MAX, .r = r};
+    CHECK(mail_fstate_parse(buf, n, &st) == NULL);
+    return mail_fstate_find(&st, uid);
+}
+
+static bool exists(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+static bool file_of(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    char path[160];
+    return r && exists(msg_path(uid, r->name_flags, path, sizeof(path)));
+}
+
+// --- what is on the screen -------------------------------------------------------------------------
+
+static bool shows(int row, const char *what) {
+    return strstr(t_line(row), what) != NULL;
+}
+
+// The screen row that holds `what`, or -1.
+static int row_with(const char *what) {
+    for (int r = 0; r < t_rows; r++)
+        if (shows(r, what))
+            return r;
+    return -1;
+}
+
+// The row the cursor (reverse video) is on, or -1.
+static int cursor_row(void) {
+    for (int r = 0; r < t_rows - 1; r++)
+        if (t_rev[r][0] || t_rev[r][1])
+            return r;
+    return -1;
+}
+
+static bool bold(int row) {
+    return (t_attr[row][5] & T_BOLD) != 0;
+}
+
+static bool dim(int row) {
+    return (t_attr[row][5] & T_DIM) != 0;
+}
+
+// The card holds (stub_sdcard_gen.c): held now, and given back twice.
+extern int stub_holders, stub_bad_releases;
+
+// The screen, for a failing test to show.
+__attribute__((unused)) static void dump(void) {
+    for (int r = 0; r < t_rows; r++)
+        fprintf(stderr, "|%s\n", t_line(r));
+}
+
+// The reader's blocks are all back, and nothing holds the card or the mail lock.
+static void nothing_left(void) {
+    CHECK(!lock_held());
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+}
+
+// `mail` typed at the prompt (or `mail open ...`), the reader's first frame drawn.
+static void run_mail(const char *line) {
+    char typed[160];
+    snprintf(typed, sizeof(typed), "%s\r", line);
+    keys(typed);
+}
+
+static void quit(void) {
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+}
+
+// --- tests ---------------------------------------------------------------------------------------
+
+TEST(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread) {
+    fresh();
+    rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    rec(2, MAIL_REC_STORED, 0);
+    rec(3, MAIL_REC_STORED, IMAP_FLAG_SEEN | IMAP_FLAG_FLAGGED);
+    rec(4, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    for (uint32_t u = 1; u <= 4; u++) {
+        idx_add(u);
+        put_message(u, recs[u - 1].flags);
+    }
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(mail_cmd_called);
+    CHECK(shows(0, "Subject 4"));
+    CHECK(shows(1, "Subject 3"));
+    CHECK(shows(2, "Subject 2"));
+    CHECK(shows(3, "Subject 1"));
+    CHECK_EQ(row_with("Subject 5"), -1);
+    CHECK(shows(0, "Dec  1 04:00"));                    // the date column, in the saved zone
+    CHECK(shows(0, "Ana4"));
+    CHECK(strncmp(t_line(1), " F  ", 4) == 0);          // flagged, seen
+    CHECK(strncmp(t_line(2), "N   ", 4) == 0);          // not seen
+    CHECK(!bold(0) && !bold(1) && bold(2) && !bold(3)); // unread is bold
+    CHECK_EQ(cursor_row(), 2);                          // the first one not read
+    CHECK(shows(t_rows - 1, "work INBOX"));             // the title heads the status row
+    CHECK(shows(t_rows - 1, "3/4"));
+#ifdef SOS_MAIL_PSRAM
+    CHECK(psheap_used_bytes() > 0);                     // the mailbox's block is in the pool
+#endif
+    quit();
+#ifdef SOS_MAIL_PSRAM
+    CHECK_EQ(psheap_used_bytes(), 0);                   // and out of it again
+#endif
+    nothing_left();
+}
+
+
+// The flags a record shows now, with its pending change applied (what `mail list` shows).
+static unsigned eff(uint32_t uid) {
+    mail_rec_t *r = state_rec(uid);
+    CHECK(r != NULL);
+    return r ? mail_change_seen_flags(r->flags, r->pending) : 0;
+}
+
+// --- reading -------------------------------------------------------------------------------------
+
+TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames) {
+    fresh();
+    folder(3);
+    char old_path[160], new_path[160];
+    msg_path(3, 0, old_path, sizeof(old_path));
+    msg_path(3, IMAP_FLAG_SEEN, new_path, sizeof(new_path));
+    CHECK(exists(old_path) && !exists(new_path));
+    run_mail("mail");
+    keys("\r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(1, "From: Ana3"));                      // the render's header block
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(CTRLL);                                        // (the pager's first status is its help)
+    CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // the status row names the message
+    CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read: seen, as `mail read` does it
+    CHECK(!exists(old_path) && exists(new_path));       // ... and the file under its new name
+    CHECK_EQ(state_rec(3)->name_flags & IMAP_FLAG_SEEN, IMAP_FLAG_SEEN);
+    CHECK(!lock_held());                                     // the render gave the mail lock back
+    char text[4096];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get("/var/tmp/mail-view-0.txt", text, sizeof(text) - 1, &n), FS_OK);
+    text[n < sizeof(text) ? n : sizeof(text) - 1] = '\0';
+    CHECK(strstr(text, "Body of message 3") != NULL);
+    keys("q");                                          // back to the list
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(0, "Subject 3") && !bold(0));           // no longer bold
+    CHECK(bold(1) && bold(2));
+    keys("q");
+    nothing_left();
+}
+
+TEST(left_in_the_message_view_goes_back_and_right_in_the_list_reads) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys(RIGHT);                                        // the right arrow reads, as Enter
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(LEFT);                                         // the left arrow is back, not a scroll
+    CHECK_EQ(row_with("Body of message 3"), -1);
+    CHECK(shows(0, "Subject 3"));
+    CHECK(shell_raw_mode(&sh));
+    keys("\r");
+    keys(RIGHT);                                        // a column to the right, not a way out
+    CHECK(shows(t_rows - 1, "work INBOX 1/3"));         // still the message, scrolled sideways
+    keys("q");
+    keys(LEFT);                                         // in the list, with nothing under it: no-op
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_keys_of_the_message_view_act_in_the_list) {
+    fresh();
+    folder(4);
+    run_mail("mail");
+    keys("\r");                                         // 4
+    keys("d");                                          // deleted: back to the list, row dim
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ(row_with("Body of message 4"), -1);
+    CHECK((state_rec(4)->state & MAIL_REC_DELETE) != 0 && !file_of(4));
+    CHECK(dim(0));
+    CHECK_EQ(cursor_row(), 1);                          // on to the next, as mutt's d
+    keys("\r");                                         // 3
+    keys("F");
+    CHECK(eff(3) & IMAP_FLAG_FLAGGED);
+    CHECK(strncmp(t_line(1), " F", 2) == 0);
+    keys("\r");
+    keys("N");                                          // 3 again, unread now
+    CHECK(!(eff(3) & IMAP_FLAG_SEEN));
+    CHECK(bold(1));
+    CHECK_EQ(cursor_row(), 1);                          // N and F leave the cursor where it is
+    keys("q");
+    nothing_left();
+}
+
+TEST(j_and_k_read_the_next_and_the_previous_message) {
+    fresh();
+    folder(4);
+    rec(5, MAIL_REC_DELETE, IMAP_FLAG_SEEN);            // a marked row between: skipped
+    idx_add(5);
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK(shows(0, "Subject 5") && dim(0));             // newest first: the marked one on top
+    CHECK_EQ(cursor_row(), 1);                          // the first unread, not the marked one
+    keys("\r");                                         // 4
+    CHECK(row_with("Body of message 4") >= 0);
+    keys(CTRLL);
+    CHECK(shows(t_rows - 1, "2/5"));
+    keys("J");                                          // 3
+    CHECK(row_with("Body of message 3") >= 0);
+    keys(CTRLL);
+    CHECK(shows(t_rows - 1, "3/5"));
+    CHECK(eff(3) & IMAP_FLAG_SEEN);                     // read on the way
+    keys("K");                                          // 4 again
+    CHECK(row_with("Body of message 4") >= 0);
+    keys("K");                                          // nothing above but the marked one
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(shows(t_rows - 1, "no earlier messages"));
+    CHECK_EQ(cursor_row(), 1);                          // the cursor is on the message left
+    keys("\r");
+    keys("J");                                          // 3, 2, 1, then the end
+    keys("J");
+    keys("J");
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("J");
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(shows(t_rows - 1, "no more messages"));
+    CHECK_EQ(cursor_row(), 4);                          // on message 1
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_message_that_fails_to_render_says_so_and_leaves_the_lock_free) {
+    fresh();
+    folder(2);
+    char path[160];
+    run_mail("mail");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, msg_path(2, 0, path, sizeof(path))), FS_OK);
+    keys("\r");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(t_rows - 1, "mail read:"));             // what the render said, on the line
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(!lock_held());
+    keys("j");                                          // and the list goes on
+    keys("\r");
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(ctrl_c_stops_a_render_under_way) {
+    fresh();
+    folder(2);
+    // A body of 400 KB: 100 steps of the render, a pass each.
+    char path[160];
+    static char big[400 * 1024];
+    memset(big, 'x', sizeof(big));
+    for (size_t i = 70; i < sizeof(big); i += 71)
+        big[i] = '\n';
+    static const char head[] = "From: Ana <ana@example.com>\r\nSubject: big\r\n"
+                               "Content-Type: text/plain\r\n\r\n";
+    static char all[sizeof(big) + sizeof(head)];
+    memcpy(all, head, sizeof(head) - 1);
+    memcpy(all + sizeof(head) - 1, big, sizeof(big));
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");
+    poll(NULL);
+    poll(NULL);
+    CHECK(lock_held());                                      // the render holds it while it reads
+    CHECK(shows(t_rows - 1, "reading: Ctrl-C stops it"));
+    poll("d");                                          // a key of the program's waits
+    poll(NULL);
+    CHECK(shows(t_rows - 1, "reading: wait, or Ctrl-C stops it"));
+    poll(CTRLC);
+    settle();
+    CHECK(!lock_held());
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(t_rows - 1, "stopped"));
+    CHECK_EQ(row_with("xxxxx"), -1);                    // no pager
+    keys("\r");                                         // read again, to the end this time
+    for (int i = 0; i < 2000 && lock_held(); i++)             // a render of 400 KB takes its passes
+        poll(NULL);
+    settle();
+    CHECK(row_with("xxxxx") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_session_ending_ends_a_render_and_an_open_message) {
+    fresh();
+    folder(2);
+    static char big[200 * 1024];
+    memset(big, 'y', sizeof(big));
+    char path[160];
+    static const char head[] = "From: Ana <ana@example.com>\r\nSubject: big\r\n"
+                               "Content-Type: text/plain\r\n\r\n";
+    static char all[sizeof(big) + sizeof(head)];
+    memcpy(all, head, sizeof(head) - 1);
+    memcpy(all + sizeof(head) - 1, big, sizeof(big));
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");                                         // the render under way
+    poll(NULL);
+    CHECK(lock_held());
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+    fresh();                                            // and with the message open
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+TEST(a_message_with_only_its_header_stored_reads_as_mail_read_does_and_stays_unseen) {
+    fresh();
+    rec(1, MAIL_REC_STORED | MAIL_REC_HEADER_ONLY, 0);
+    idx_add(1);
+    put_message(1, 0);
+    write_state();
+    write_index();
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("(stored as its header only") >= 0);
+    CHECK(row_with("Subject: Subject 1") >= 0 || row_with("Subject 1") >= 0);
+    CHECK(!(eff(1) & IMAP_FLAG_SEEN));                  // not marked: the body wasn't read
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_busy_mail_lock_or_low_memory_says_so_and_changes_nothing) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    CHECK(mail_lock_take());                            // another shell's mail command
+    keys("\r");
+    CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    keys("d");
+    CHECK(shows(t_rows - 1, "busy: a mail command is running in another shell"));
+    CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    CHECK(lock_held());                                 // not the reader's to release
+    mail_lock_release();
+    low_memory = true;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "not enough free memory to read this message"));
+    CHECK(!(eff(2) & IMAP_FLAG_SEEN));                  // refused before anything was changed
+    low_memory = false;
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+
+// --- the keys of the list --------------------------------------------------------------------------
+
+TEST(d_marks_the_message_and_moves_on_u_brings_it_back_and_nothing_is_printed) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    size_t out0 = fake.out_len;
+    CHECK_EQ(cursor_row(), 0);
+    keys("d");                                          // 3 is marked; the cursor goes to 2
+    CHECK((state_rec(3)->state & MAIL_REC_DELETE) != 0);
+    CHECK(dim(0));
+    CHECK_EQ(cursor_row(), 1);
+    CHECK(shows(0, "D "));                              // the marked row's flag column
+    keys("k");                                          // back up to it
+    CHECK(shows(t_rows - 1, "deleted: u undeletes"));   // what the status row says of it
+    keys("u");
+    CHECK(!(state_rec(3)->state & MAIL_REC_DELETE));
+    CHECK(!file_of(3));                                 // the file went with the mark: the next
+    CHECK(shows(t_rows - 1, "not on the card: $ fetches it"));    // sync brings it back
+    CHECK(!dim(0));
+    CHECK_EQ(cursor_row(), 0);                          // u stays
+    keys("ju");                                         // nothing to bring back on 2
+    CHECK(shows(t_rows - 1, "that message isn't marked deleted"));
+    keys("k");
+    keys("G");                                          // the last row: d leaves the cursor on it
+    keys("d");
+    CHECK((state_rec(1)->state & MAIL_REC_DELETE) != 0);
+    CHECK_EQ(cursor_row(), 2);
+    CHECK_EQ(fake.out_len, out0);                       // nothing went to the shell's output
+    keys("q");
+    nothing_left();
+}
+
+TEST(n_and_f_toggle_the_flags_and_the_row_shows_them) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    CHECK(bold(0));
+    keys("N");                                          // an unread message: read
+    CHECK(eff(2) & IMAP_FLAG_SEEN);
+    CHECK(!bold(0));
+    keys("N");
+    CHECK(!(eff(2) & IMAP_FLAG_SEEN));
+    CHECK(bold(0));
+    keys("F");
+    CHECK(eff(2) & IMAP_FLAG_FLAGGED);
+    CHECK(strncmp(t_line(0), "NF", 2) == 0);
+    keys("F");
+    CHECK(!(eff(2) & IMAP_FLAG_FLAGGED));
+    CHECK_EQ(cursor_row(), 0);                          // neither moves the cursor
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_marked_row_refuses_the_keys_but_u_in_the_words_the_design_gives) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    keys("dk");                                         // 2 marked, back on it
+    keys("N");
+    CHECK(shows(t_rows - 1, "deleted: u undeletes"));
+    CHECK(!(eff(2) & IMAP_FLAG_SEEN));
+    keys("F");
+    CHECK(shows(t_rows - 1, "deleted: u undeletes"));
+    keys("d");
+    CHECK(shows(t_rows - 1, "deleted: u undeletes"));
+    keys("\r");                                         // and no reading it
+    CHECK(shows(t_rows - 1, "deleted: u undeletes"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(!lock_held() && shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_message_not_on_the_card_says_where_to_fetch_it_and_is_not_read) {
+    fresh();
+    rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    rec(2, 0, 0);                                       // known to the index, not fetched
+    idx_add(1);
+    idx_add(2);
+    put_message(1, IMAP_FLAG_SEEN);
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK_EQ(cursor_row(), 0);
+    CHECK(shows(t_rows - 1, "not on the card: $ fetches it"));
+    keys("\r");
+    CHECK_EQ(row_with("Body of message"), -1);
+    CHECK(shows(t_rows - 1, "not on the card: $ fetches it"));
+    keys("d");
+    CHECK(shows(t_rows - 1, "not on the card: $ fetches it"));
+    CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    keys("j\r");
+    CHECK(row_with("Body of message 1") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_change_made_elsewhere_refreshes_the_list_and_the_cursor_stays_on_its_message) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("j");                                          // on 2
+    CHECK(shows(cursor_row(), "Subject 2"));
+    // Two messages arrive (a sync in another shell): the rows move down, the cursor with 2.
+    for (uint32_t u = 4; u <= 5; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+    keys("F");                                          // a change reloads the list
+    CHECK_EQ(row_with("Subject 5"), 0);
+    CHECK(shows(cursor_row(), "Subject 2"));
+    CHECK(eff(2) & IMAP_FLAG_FLAGGED);
+    // The message under the cursor goes (expunged by a sync): the cursor stays by index.
+    nrecs = 0;
+    nidx = 0;
+    folder(1);
+    keys("F");
+    CHECK(shows(t_rows - 1, "that message is gone"));
+    CHECK(shows(0, "Subject 1"));
+    CHECK_EQ(row_with("Subject 2"), -1);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_reset_since_the_list_was_made_refuses_the_change_in_words) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    nrecs = nidx = 0;
+    folder(2);
+    // The folder's UIDVALIDITY changes under the reader: the state says another one.
+    static mail_rec_t one[1];
+    (void)one;
+    static uint8_t buf[MAIL_STATE_FILE_MAX];
+    static mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
+    st.n = nrecs;
+    st.uidvalidity = UV + 1;
+    size_t n = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(n > 0);
+    CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
+    keys("F");
+    CHECK(shows(t_rows - 1, "the folder was reset since; the list is refreshed"));
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(d_in_trash_asks_before_deleting_for_good) {
+    fresh();
+    state_trash = true;
+    folder(2);
+    run_mail("mail");
+    keys("d");
+    CHECK(shows(t_rows - 1, "delete permanently? (y/N)"));
+    keys("n");
+    CHECK(file_of(2));
+    CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    keys("d");
+    keys("y");
+    CHECK((state_rec(2)->state & MAIL_REC_DELETE) != 0);
+    CHECK((state_rec(2)->state & MAIL_REC_PERMANENT) != 0);
+    keys("q");
+    nothing_left();
+}
+
+TEST(tab_goes_to_the_next_unread_message_and_says_when_there_is_none) {
+    fresh();
+    rec(1, MAIL_REC_STORED, 0);
+    rec(2, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    rec(3, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    rec(4, MAIL_REC_STORED, 0);
+    for (uint32_t u = 1; u <= 4; u++) {
+        idx_add(u);
+        put_message(u, recs[u - 1].flags);
+    }
+    write_state();
+    write_index();
+    run_mail("mail");
+    CHECK(shows(cursor_row(), "Subject 4"));
+    keys("\t");
+    CHECK(shows(cursor_row(), "Subject 1"));
+    keys("\t");                                         // wraps to the first one again
+    CHECK(shows(cursor_row(), "Subject 4") || shows(cursor_row(), "Subject 1"));
+    keys("N");                                          // whichever row it is on is read now
+    keys("\t");
+    keys("N");
+    keys("\t");
+    CHECK(shows(t_rows - 1, "no unread messages"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_without_messages_says_why_and_still_opens) {
+    fresh();
+    write_state();                                      // a synced INBOX of no messages
+    write_index();
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("no messages") >= 0);
+    keys("\r");
+    keys("d");
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+    fresh();                                            // never synced: INBOX opens empty
+    (void)fs_remove(&FS_SYSTEM, STATE);
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    keys("q");
+    nothing_left();
+    fresh();                                            // a state that doesn't parse
+    CHECK_EQ(fs_mem_put(STATE, "garbage", 7), FS_OK);
+    run_mail("mail");
+    CHECK(row_with("the folder's state isn't valid; sync it again") >= 0);
+    keys("q");
+    nothing_left();
+}
+
+// --- the command and its refusals ----------------------------------------------------------------
+
+static const char *shell_error(void) {
+    return fake.out;
+}
+
+TEST(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open) {
+    fresh();
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail open work");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(shows(0, "Subject 2"));
+    CHECK(shows(t_rows - 1, "work INBOX"));
+    keys("q");
+    nothing_left();
+    run_mail("mail open nobody");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: nobody: no such account (mail accounts lists them)"));
+    run_mail("mail open Work");                         // names are lower case
+    CHECK(!shell_raw_mode(&sh));
+    run_mail("mail open work Archive");                 // never synced: opens empty, $ makes it
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("not synced yet: $ syncs Archive") >= 0);
+    keys("q");
+    nothing_left();
+    run_mail("mail open work INBOX");
+    CHECK(shell_raw_mode(&sh));
+    keys("q");
+    nothing_left();
+}
+
+TEST(mail_with_no_account_or_a_broken_one_says_so) {
+    fresh();
+    n_accounts = 0;
+    run_mail("mail");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: no mail account (mail add <name>)"));
+    fresh();
+    n_accounts = 0;
+    n_broken = 1;
+    run_mail("mail");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "no mail account that works (mail accounts says why)"));
+    nothing_left();
+}
+
+TEST(mail_refuses_without_a_card_and_when_the_memory_is_short) {
+    fresh();
+    folder(1);
+    mounted = false;
+    run_mail("mail");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(mounts_asked > 0);
+    mounted = true;
+    low_memory = true;
+    run_mail("mail");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "not enough free memory to open INBOX"));
+    low_memory = false;
+    nothing_left();
+}
+
+TEST(several_accounts_show_their_list_first_and_enter_opens_one) {
+    fresh();
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("work") >= 0 && row_with("home") >= 0);
+    CHECK(shows(t_rows - 1, "mail accounts"));
+    keys("\r");                                         // the first: work
+    CHECK(shows(0, "Subject 2"));
+    CHECK(shows(t_rows - 1, "work INBOX"));
+    keys(LEFT);                                         // back to the accounts
+    CHECK(row_with("home") >= 0);
+    keys("q");                                          // q leaves the reader whole
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+// --- the card -----------------------------------------------------------------------------------
+
+TEST(a_card_pulled_out_keeps_the_rows_it_showed_and_touches_nothing) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    mounted = false;
+    unsigned calls[FS_MEM_OPS];
+    for (int i = 0; i < FS_MEM_OPS; i++)
+        calls[i] = fs_mem_calls((fs_mem_op_t)i);
+    keys("j");                                          // moves over rows it has
+    CHECK(shows(t_rows - 1, "the card isn't mounted"));
+    CHECK(shows(0, "Subject 3"));                       // still on the screen
+    keys("\r");
+    CHECK(shows(t_rows - 1, "the card isn't mounted (sd mount)"));
+    keys("d");
+    CHECK(shows(t_rows - 1, "the card isn't mounted (sd mount)"));
+    keys("N");
+    CHECK(shows(t_rows - 1, "the card isn't mounted (sd mount)"));
+    for (int i = 0; i < FS_MEM_OPS; i++)
+        CHECK_EQ(fs_mem_calls((fs_mem_op_t)i), calls[i]);
+    mounted = true;                                     // put back: it works again
+    keys("N");
+    CHECK(shows(t_rows - 1, "") && (eff(2) & IMAP_FLAG_SEEN));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_card_replaced_closes_the_reader_with_the_card_layers_words) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    card_id = 2;                                        // another card, mounted
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    keys("j");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: the card changed"));
+    nothing_left();
+    fresh();                                            // and during a message
+    folder(3);
+    run_mail("mail");
+    keys("\r");
+    card_id = 2;
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    keys("d");                                          // a key of the list, from the pager
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: the card changed"));
+    CHECK(!(state_rec(3)->state & MAIL_REC_DELETE));    // the change was not made on the new card
+    nothing_left();
+}
+
+// --- narrow and tall screens -------------------------------------------------------------------
+
+TEST(the_rows_follow_the_width_the_date_goes_first_then_the_sender_shortens) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    resize(24, 100);
+    CHECK(shows(0, "Dec  1 03:00") && shows(0, "Ana3") && shows(0, "Subject 3"));
+    resize(24, 40);                                     // the date goes first
+    CHECK(!shows(0, "Dec") && shows(0, "Ana3") && shows(0, "Subject 3"));
+    CHECK(strncmp(t_line(2), "N ", 2) == 0);            // the flags stay
+    resize(24, 20);                                     // the subject is what is left, cut
+    CHECK(shows(0, "Subject") && !shows(0, "Dec"));
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ(cursor_row(), 0);
+    keys("\r");                                         // the pager at 20 columns
+    CHECK(row_with("Body of") >= 0);
+    keys("q");
+    resize(24, 100);                                    // and wide again
+    CHECK(shows(0, "Dec  1 03:00"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    detached = true;                                    // the SSH channel is gone, the job stays
+    unsigned seen = frames;
+    keys("\r");
+    CHECK(!lock_held());                                     // the render finished and let go
+    CHECK(eff(2) & IMAP_FLAG_SEEN);
+    CHECK_EQ(frames, seen);                             // nothing was drawn meanwhile
+    detached = false;
+    keys(CTRLL);                                        // the terminal is back
+    CHECK(frames > seen);
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+// --- `$` and `s`: the sync and the move, against the fake IMAP server ---------------------------
+
+static void server_add(uint32_t uid);
+
+// Messages in the folder's Maildir on the card.
+static unsigned count_cur(void) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    unsigned n = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur"), FS_OK);
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0])
+        n++;
+    fs_closedir(&d);
+    return n;
+}
+
+// The server holds messages 1..n as the card's folder(n) does, "Subject <uid>", every one unseen,
+// and a folder to move to.
+static void server(unsigned n) {
+    fake_imap_free(&reader_imap);
+    fake_imap_init(&reader_imap);
+    reader_imap.uidvalidity = UV;
+    reader_imap.caps = FAKE_CAP_MOVE | FAKE_CAP_UIDPLUS | FAKE_CAP_SPECIALUSE;
+    CHECK(fake_imap_add_box(&reader_imap, "Archive", false) != NULL);
+    for (uint32_t u = 1; u <= n; u++)
+        server_add(u);
+}
+
+static void server_add(uint32_t uid) {
+    char subject[32], id[40];
+    snprintf(subject, sizeof(subject), "Subject %u", (unsigned)uid);
+    snprintf(id, sizeof(id), "<m%u@example.com>", (unsigned)uid);
+    fake_imap_add_id(&reader_imap, uid, 0, subject, id);
+}
+
+// Passes until the reader's job has ended (the lock is the job's, so it tells), then the ones the
+// end sets going.
+static void job_ends(void) {
+    for (int i = 0; i < 20000 && lock_held(); i++)
+        poll(NULL);
+    CHECK(!lock_held());
+    settle();
+}
+
+// The bottom row says `what` (a message or the status).
+static bool says(const char *what) {
+    bool ok = shows(t_rows - 1, what);
+    if (!ok) {
+        printf("expected on the bottom row: %s\n", what);
+        dump();
+    }
+    return ok;
+}
+
+// The sync of a folder the card has (messages 1..3) while the server has two more.
+TEST(a_sync_brings_new_mail_above_and_the_cursor_stays_on_its_message) {
+    fresh();
+    folder(3);
+    server(5);
+    reader_reads_per_step = 1;                          // many passes: the list is used meanwhile
+    run_mail("mail");
+    size_t out0 = fake.out_len;
+    keys("j");                                          // on Subject 2
+    CHECK_EQ(cursor_row(), 1);
+    CHECK(shows(1, "Subject 2"));
+    poll("$");
+    poll(NULL);
+    CHECK(lock_held());                                 // the job's
+    CHECK(says("syncing"));                             // the progress is the status row
+    poll("j");                                          // the list moves while it runs...
+    poll(NULL);
+    CHECK(shows(cursor_row(), "Subject 1"));
+    poll("\r");                                         // ...but opens nothing on top
+    poll(NULL);
+    CHECK(says("syncing: wait, or Ctrl-C stops it"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    poll("k");
+    CHECK(lock_held());
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(2, "Subject 3"));
+    CHECK(shows(3, "Subject 2") && shows(4, "Subject 1"));
+    CHECK(shows(cursor_row(), "Subject 2"));            // by UID, on the same screen row it was
+    CHECK_EQ(cursor_row(), 3);
+    CHECK_EQ(count_cur(), 5u);
+    CHECK_EQ(fake.out_len, out0);                       // nothing reached the terminal
+    keys("d");                                          // the reader is usable at once
+    CHECK(shows(3, "D"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_message_gone_from_the_server_goes_and_the_list_says_so) {
+    fresh();
+    folder(3);
+    server(3);
+    fake_imap_drop(&reader_imap, 3);
+    run_mail("mail");
+    CHECK(shows(0, "Subject 3"));                       // the cursor is on it
+    keys("$");
+    job_ends();
+    CHECK(says("the message you were on is gone; INBOX: 0 new, 1 removed"));
+    CHECK(row_with("Subject 3") < 0);
+    CHECK(shows(0, "Subject 2") && shows(1, "Subject 1"));
+    CHECK_EQ(cursor_row(), 0);                          // the same index
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_never_synced_is_filled_by_the_sync_inbox_and_another) {
+    fresh();
+    server(3);
+    run_mail("mail");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    keys("$");
+    job_ends();
+    CHECK(says("INBOX: 3 new"));
+    CHECK(shows(0, "Subject 3") && shows(2, "Subject 1"));
+    CHECK_EQ(cursor_row(), 0);                          // on the first unread
+    keys("q");
+    nothing_left();
+    fresh();                                            // a folder that isn't INBOX
+    server(2);
+    run_mail("mail open work Archive");
+    CHECK(shell_raw_mode(&sh));
+    CHECK(row_with("not synced yet: $ syncs Archive") >= 0);
+    keys("$");
+    job_ends();
+    CHECK(says("Archive: 2 new"));
+    CHECK(shows(0, "Subject 2") && shows(1, "Subject 1"));
+    keys("j" "d");                                      // changes go to that folder's state
+    CHECK(shows(1, "D"));
+    keys("q");
+    run_mail("mail open work INBOX");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);    // and not to INBOX's
+    keys("q");
+    nothing_left();
+}
+
+TEST(ctrl_c_stops_a_sync_wherever_it_is_and_the_lock_and_the_list_are_free) {
+    static const int passes[] = {0, 1, 3, 8, 20, 26, 30, 34, 38, 42, 120};
+    for (unsigned k = 0; k < sizeof(passes) / sizeof(passes[0]); k++) {
+        fresh();
+        folder(2);
+        server(8);
+        reader_reads_per_step = 1;                      // a sync of many passes
+        run_mail("mail");
+        poll("$");
+        for (int i = 0; i < passes[k]; i++)
+            poll(NULL);
+        bool running = lock_held();
+        keys(CTRLC);
+        CHECK(!lock_held());
+        if (running)
+            CHECK(says("sync stopped; what it downloaded is kept"));
+        CHECK(shell_raw_mode(&sh));
+        if (count_cur() > 2) {                          // what it had downloaded is on the list,
+            char top[16];                               // from the index a stopped sync leaves
+            snprintf(top, sizeof(top), "Subject %u", count_cur());
+            CHECK(shows(0, top));
+        }
+        keys("j");                                      // the reader is usable
+        keys("k");
+        CHECK(!lock_held());
+        reader_reads_per_step = 0;
+        keys("$");                                      // and the next sync finishes the folder
+        job_ends();
+        CHECK(says("INBOX:"));
+        CHECK(shows(0, "Subject 8") && shows(7, "Subject 1"));
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(a_sync_with_the_lock_taken_or_no_network_or_no_memory_says_why_and_changes_nothing) {
+    fresh();
+    folder(2);
+    server(4);
+    run_mail("mail");
+    CHECK(mail_lock_take());                            // another shell's mail command
+    keys("$");
+    CHECK(says("busy: a mail command is running in another shell"));
+    CHECK(lock_held());                                 // still theirs
+    mail_lock_release();
+    CHECK_EQ(reader_imap_opens, 0u);
+    reader_net_down = true;                             // no network
+    keys("$");
+    job_ends();
+    CHECK(says("connection refused"));
+    CHECK(!lock_held());
+    CHECK(row_with("Subject 3") < 0);
+    reader_net_down = false;
+    low_memory = true;                                  // no memory: the sync's own sentence
+    keys("$");
+    job_ends();
+    CHECK(says("not enough free memory"));
+    CHECK(!lock_held());
+    CHECK_EQ(reader_imap_opens, 1u);                    // the network attempt, and nothing since
+    low_memory = false;
+    keys("$");                                          // all of it is fine afterwards
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_reader) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    size_t out0 = fake.out_len;
+    keys("j");                                          // on Subject 2 (the message, UID 2)
+    CHECK(shows(cursor_row(), "Subject 2"));
+    // Another shell's sync brings two newer messages: every number `mail list` shows has changed
+    // by two, and this reader hasn't looked yet.
+    for (uint32_t u = 4; u <= 5; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+    keys("s");
+    CHECK(says("Move to folder:"));
+    keys("Archive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(2)->state & MAIL_REC_MOVE);         // message 2, by its UID
+    CHECK(!(state_rec(3)->state & MAIL_REC_MOVE) && !(state_rec(1)->state & MAIL_REC_MOVE));
+    CHECK(row_with("Subject 2") < 0);                   // the row left the list
+    CHECK(shows(0, "Subject 5") && shows(3, "Subject 1"));   // and the other shell's mail is here
+    CHECK(!lock_held());
+    CHECK_EQ(fake.out_len, out0);
+    keys("$");                                          // the next sync does it on the server
+    job_ends();
+    CHECK(says("INBOX:") && strstr(t_line(t_rows - 1), "1 moved"));
+    CHECK_EQ(reader_imap.nops, 1u);
+    CHECK_EQ(reader_imap.ops[0].uid, 2u);
+    CHECK(!strcmp(reader_imap.ops[0].to, "Archive"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("\r");                                         // read Subject 3
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("s");                                          // the pager closes, the list asks
+    CHECK(says("Move to folder:"));
+    keys("Archive\r");
+    job_ends();
+    CHECK(says("moved to Archive"));
+    CHECK(state_rec(3)->state & MAIL_REC_MOVE);
+    CHECK(shows(0, "Subject 2"));
+    keys("s");                                          // the last answer is there to accept
+    CHECK(says("Move to folder: Archive"));
+    keys("\x03");                                       // Ctrl-C: nothing is moved
+    CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+    CHECK(!lock_held());
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_move_that_is_refused_says_so_and_the_row_stays) {
+    fresh();
+    folder(3);
+    server(3);
+    run_mail("mail");
+    keys("d" "k" "s");                                  // a marked row isn't moved either
+    CHECK(says("deleted: u undeletes"));
+    keys("j");
+    keys("sNowhere\r");                                 // a folder the server doesn't list
+    job_ends();
+    CHECK(says("no such folder on the server"));
+    CHECK(shows(0, "Subject 3"));
+    CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+    keys("s" ERASE "INBOX\r");                          // the folder it is in (the last answer is
+                                                        // there to mend a mistake in)
+    job_ends();
+    CHECK(says("that's the folder the message is in"));
+    keys("s" ERASE "\r");                               // no name
+    CHECK(says("no folder given"));
+    CHECK(!lock_held());
+    // The folder was reset (another shell's sync) between `s` and the answer.
+    keys("s");
+    CHECK(says("Move to folder:"));
+    state_uv = UV + 1;
+    write_state();
+    keys(ERASE "Archive\r");
+    job_ends();
+    CHECK(says("the folder was reset since"));
+    CHECK(!lock_held());
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_session_ending_or_q_ends_a_running_sync_and_a_move_and_leaves_the_lock_free) {
+    for (int how = 0; how < 3; how++) {                 // the session ends, q, Ctrl-C in a move
+        fresh();
+        folder(2);
+        server(8);
+        reader_reads_per_step = 1;
+        run_mail("mail");
+        if (how == 2) {
+            poll("sArchive\r");
+            poll(NULL);
+        } else {
+            poll("$");
+            for (int i = 0; i < 28; i++)                // some of it downloaded
+                poll(NULL);
+        }
+        CHECK(lock_held());
+        if (how == 0) {
+            shell_end(&sh);
+            CHECK(!shell_raw_mode(&sh));
+        } else if (how == 1) {
+            keys("q");                                  // the list closes, the sync is ended
+            CHECK(!shell_raw_mode(&sh));
+        } else {
+            keys(CTRLC);
+            CHECK(shell_raw_mode(&sh));
+            CHECK(says("stopped"));
+            CHECK(shows(0, "Subject 2"));               // nothing moved
+            CHECK(!(state_rec(2)->state & MAIL_REC_MOVE));
+            keys("q");
+        }
+        nothing_left();
+        if (how < 2)
+            CHECK(count_cur() > 2);                     // what it downloaded stays on the card
+    }
+}
+
+TEST(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach) {
+    fresh();
+    folder(2);
+    server(4);
+    run_mail("mail");
+    poll("$");
+    detached = true;
+    unsigned seen = frames;
+    job_ends();
+    CHECK_EQ(frames, seen);                             // nothing drawn while away
+    detached = false;
+    keys(CTRLL);
+    CHECK(frames > seen);
+    CHECK(shows(0, "Subject 4"));                       // the list is as the sync left it
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so) {
+    fresh();
+    folder(2);
+    server(8);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    poll("$");
+    for (int i = 0; i < 10; i++)
+        poll(NULL);
+    mounted = false;                                    // out: the sync fails on its own
+    job_ends();
+    CHECK(shows(0, "Subject 2") || shows(0, "Subject 1"));
+    CHECK(!lock_held());
+    mounted = true;
+    keys("$");                                          // back: the same card, a sync works
+    job_ends();
+    CHECK(says("INBOX:"));
+    reader_reads_per_step = 1;
+    poll("$");
+    for (int i = 0; i < 10; i++)
+        poll(NULL);
+    card_id = 2;                                        // another card
+    job_ends();
+    CHECK(!shell_raw_mode(&sh) || says("the card changed"));
+    card_id = 1;
+    if (shell_raw_mode(&sh))
+        keys("q");
+    stub_bad_releases = 0;                              // the sync's holds ended on a card that
+    nothing_left();                                     // wasn't there: the stub counts those
+}
+
+TEST(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again) {
+    fresh();
+    folder(3);
+    server(3);
+    CHECK(fake_imap_add_box(&reader_imap, "Trash", true) != NULL);
+    run_mail("mail");
+    keys("d");                                          // Subject 3: its file goes, the row is dim
+    CHECK(dim(0) && !file_of(3));
+    keys("$");
+    job_ends();
+    CHECK(says("INBOX: 0 new") && strstr(t_line(t_rows - 1), "1 moved to Trash"));
+    CHECK_EQ(reader_imap.nops, 1u);
+    CHECK_EQ(reader_imap.ops[0].uid, 3u);
+    CHECK(!strcmp(reader_imap.ops[0].to, "Trash"));
+    CHECK(row_with("Subject 3") < 0);                   // nothing of it is left to undelete
+    keys("dk");                                         // Subject 2 now: marked, then undeleted
+    CHECK(dim(0) || dim(1));
+    keys("u");
+    CHECK(row_with("not on the card: $ fetches it") >= 0);
+    CHECK_EQ(count_cur(), 1u);
+    keys("$");                                          // the next sync downloads it again
+    job_ends();
+    CHECK(says("INBOX: 1 new"));
+    CHECK_EQ(count_cur(), 2u);
+    CHECK(row_with("not on the card") < 0);
+    keys("q");
+    nothing_left();
+}
+
+// --- what the review asked for ---------------------------------------------------------------------
+
+TEST(h_in_the_message_view_says_the_readers_keys_not_the_pagers) {
+    fresh();
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    keys("h");
+    CHECK(shows(t_rows - 1, "d delete, N unread, F flag, s move, J/K other, q back"));
+    CHECK(!shows(t_rows - 1, "d/u half"));
+    CHECK(row_with("Body of message 2") >= 0);          // still the message
+    CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    keys("?");
+    CHECK(shows(t_rows - 1, "d delete"));
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it) {
+    fresh();
+    (void)fs_remove(&FS_SYSTEM, STATE);
+    run_mail("mail");
+    CHECK(row_with("not synced yet: $ syncs INBOX") >= 0);
+    unsigned reads = fs_mem_calls(FS_MEM_OPEN);
+    poll(NULL);
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), reads);         // not before its time
+    folder(3);                                          // another shell's sync
+    fake_now_us += 2500000;
+    poll(NULL);
+    settle();
+    CHECK(shows(0, "Subject 3"));
+    CHECK_EQ(row_with("not synced yet"), -1);
+    CHECK_EQ(cursor_row(), 0);                          // on the first unread
+    CHECK(!lock_held());
+    // With rows it is not read again; with the card out it isn't either.
+    reads = fs_mem_calls(FS_MEM_OPEN);
+    fake_now_us += 5000000;
+    settle();
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), reads);
+    keys("q");
+    nothing_left();
+    fresh();
+    (void)fs_remove(&FS_SYSTEM, STATE);
+    run_mail("mail");
+    mounted = false;
+    unsigned calls = 0;
+    for (int i = 0; i < FS_MEM_OPS; i++)
+        calls += fs_mem_calls((fs_mem_op_t)i);
+    fake_now_us += 5000000;
+    settle();
+    for (int i = 0; i < FS_MEM_OPS; i++)
+        calls -= fs_mem_calls((fs_mem_op_t)i);
+    CHECK_EQ(calls, 0);
+    mounted = true;
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_account_list_tells_a_card_out_or_replaced_in_the_card_words) {
+    fresh();
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail");
+    mounted = false;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "the card isn't mounted (sd mount)"));
+    CHECK(row_with("home") >= 0);                       // still the list of accounts
+    mounted = true;
+    card_id = 2;
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    keys("j");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: the card changed"));
+    nothing_left();
+    fresh();                                            // the folder over it: said once
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    CHECK(shows(0, "Subject 2"));
+    card_id = 2;
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    keys("j");
+    keys("j");
+    CHECK(!shell_raw_mode(&sh));
+    const char *at = strstr(shell_error(), "mail: the card changed");
+    CHECK(at != NULL);
+    CHECK(at && strstr(at + 1, "mail: the card changed") == NULL);
+    nothing_left();
+}
+
+TEST(without_a_terminal_the_reader_is_refused) {
+    fresh();
+    folder(1);
+    term_columns = -1;                                  // ssh -T host mail
+    run_mail("mail");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: the reader needs a terminal"));
+    CHECK_EQ(frames, 0);
+    run_mail("mail open work");
+    CHECK(!shell_raw_mode(&sh));
+    term_columns = 0;
+    nothing_left();
+}
+
+TEST(the_session_ending_with_the_accounts_the_list_and_the_pager_open_frees_all) {
+    fresh();
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    shell_end(&sh);
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+TEST(a_message_that_vanishes_under_the_open_pager_is_said_gone_for_every_key) {
+    static const char keys_of[] = {'d', 'N', 'J', 'K'};
+    for (unsigned k = 0; k < sizeof(keys_of); k++) {
+        fresh();
+        folder(3);
+        run_mail("mail");
+        keys("\r");                                     // 3
+        nrecs = nidx = 0;                               // a sync took 3 away (and 2 for J)
+        for (uint32_t u = 1; u <= (keys_of[k] == 'J' ? 1u : 2u); u++) {
+            rec(u, MAIL_REC_STORED, 0);
+            idx_add(u);
+            put_message(u, 0);
+        }
+        write_state();
+        write_index();
+        char key[2] = {keys_of[k], 0};
+        keys(key);
+        CHECK(shell_raw_mode(&sh));
+        CHECK_EQ(row_with("Body of message"), -1);      // back in the list
+        if (keys_of[k] == 'K')                          // the list is as it was drawn: nothing above
+            CHECK(shows(t_rows - 1, "no earlier messages"));
+        else                                            // the change or the read found it gone
+            CHECK(shows(t_rows - 1, "that message is gone"));
+        CHECK(!(state_rec(1)->state & MAIL_REC_DELETE));
+        CHECK(!lock_held());
+        keys("q");
+        nothing_left();
+    }
+    fresh();                                            // J reads the next one that is still there
+    folder(3);
+    run_mail("mail");
+    keys("\r");
+    nrecs = nidx = 0;
+    for (uint32_t u = 1; u <= 2; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+    keys("J");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_hostile_sender_and_subject_reach_the_row_as_plain_cells) {
+    fresh();
+    rec(1, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    idx_add(1);
+    idx_text("\x1b[31mred\x1b[0m \xc2\x9b" "31m", "\x1b]0;title\x07 bad \xff\xfe\xc3 end");
+    put_message(1, IMAP_FLAG_SEEN);
+    rec(2, MAIL_REC_STORED, IMAP_FLAG_SEEN);
+    idx_add(2);
+    char long_from[300], long_subject[300];
+    memset(long_from, 'W', sizeof(long_from) - 1);
+    long_from[sizeof(long_from) - 1] = '\0';
+    memset(long_subject, 'S', sizeof(long_subject) - 1);
+    long_subject[sizeof(long_subject) - 1] = '\0';
+    idx_text(long_from, long_subject);
+    put_message(2, IMAP_FLAG_SEEN);
+    write_state();
+    write_index();
+    for (int cols = 20; cols <= 100; cols += 40) {
+        run_mail("mail");
+        resize(24, cols);
+        for (int r = 0; r < 3; r++) {
+            for (const char *c = t_line(r); *c; c++)
+                CHECK((unsigned char)*c >= 0x20 && (unsigned char)*c != 0x7f);
+        }
+        CHECK_EQ(cursor_row(), 0);
+        CHECK(!bold(1));                                // no stray attribute from the escapes
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(a_failed_render_does_not_fail_the_readers_job) {
+    fresh();
+    folder(2);
+    char path[160];
+    run_mail("mail");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, msg_path(2, 0, path, sizeof(path))), FS_OK);
+    keys("\r");
+    CHECK(shows(t_rows - 1, "mail read:"));
+    CHECK(!sh.job.failed);
+    keys("q");
+    CHECK(!sh.job.failed);
+    nothing_left();
+}
+
+TEST(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock) {
+    fresh();
+    folder(2);
+    char path[160];
+    static char big[400 * 1024];
+    memset(big, 'x', sizeof(big));
+    for (size_t i = 70; i < sizeof(big); i += 71)
+        big[i] = '\n';
+    static const char head[] = "From: Ana <ana@example.com>\r\nSubject: big\r\n"
+                               "Content-Type: text/plain\r\n\r\n";
+    static char all[sizeof(big) + sizeof(head)];
+    memcpy(all, head, sizeof(head) - 1);
+    memcpy(all + sizeof(head) - 1, big, sizeof(big));
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");
+    poll(NULL);
+    CHECK(lock_held());
+    card_id = 2;                                        // replaced under the render
+    fake.out_len = 0;
+    fake.out[0] = '\0';
+    poll(NULL);
+    settle();
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(shell_error(), "mail: the card changed"));
+    nothing_left();
+    fresh();                                            // pulled: the render's reads end
+    folder(2);
+    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    run_mail("mail");
+    poll("\r");
+    poll(NULL);
+    CHECK(lock_held());
+    mounted = false;
+    for (int i = 0; i < 4000 && lock_held(); i++)
+        poll(NULL);
+    CHECK(!lock_held());                                     // whichever way the render ended
+    mounted = true;
+    for (int i = 0; i < 3 && shell_raw_mode(&sh); i++)
+        keys("q");
+    CHECK(!shell_raw_mode(&sh));
+    // stub_sdcard_gen.c drops the holds when the card goes out, so the render's own release after
+    // it counts there as a second one: not a fault of the reader's.
+    stub_bad_releases = 0;
+    nothing_left();
+}
+
+TEST_MAIN(
+    RUN(mail_opens_the_only_account_with_the_newest_first_and_the_cursor_on_the_first_unread);
+    RUN(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renames);
+    RUN(left_in_the_message_view_goes_back_and_right_in_the_list_reads);
+    RUN(the_keys_of_the_message_view_act_in_the_list);
+    RUN(j_and_k_read_the_next_and_the_previous_message);
+    RUN(a_message_that_fails_to_render_says_so_and_leaves_the_lock_free);
+    RUN(ctrl_c_stops_a_render_under_way);
+    RUN(the_session_ending_ends_a_render_and_an_open_message);
+    RUN(a_message_with_only_its_header_stored_reads_as_mail_read_does_and_stays_unseen);
+    RUN(a_busy_mail_lock_or_low_memory_says_so_and_changes_nothing);
+    RUN(d_marks_the_message_and_moves_on_u_brings_it_back_and_nothing_is_printed);
+    RUN(n_and_f_toggle_the_flags_and_the_row_shows_them);
+    RUN(a_marked_row_refuses_the_keys_but_u_in_the_words_the_design_gives);
+    RUN(a_message_not_on_the_card_says_where_to_fetch_it_and_is_not_read);
+    RUN(a_change_made_elsewhere_refreshes_the_list_and_the_cursor_stays_on_its_message);
+    RUN(a_folder_reset_since_the_list_was_made_refuses_the_change_in_words);
+    RUN(d_in_trash_asks_before_deleting_for_good);
+    RUN(tab_goes_to_the_next_unread_message_and_says_when_there_is_none);
+    RUN(a_folder_without_messages_says_why_and_still_opens);
+    RUN(mail_open_names_the_account_and_the_folder_and_refuses_what_it_cannot_open);
+    RUN(mail_with_no_account_or_a_broken_one_says_so);
+    RUN(mail_refuses_without_a_card_and_when_the_memory_is_short);
+    RUN(several_accounts_show_their_list_first_and_enter_opens_one);
+    RUN(a_card_pulled_out_keeps_the_rows_it_showed_and_touches_nothing);
+    RUN(a_card_replaced_closes_the_reader_with_the_card_layers_words);
+    RUN(the_rows_follow_the_width_the_date_goes_first_then_the_sender_shortens);
+    RUN(a_sync_brings_new_mail_above_and_the_cursor_stays_on_its_message);
+    RUN(a_message_gone_from_the_server_goes_and_the_list_says_so);
+    RUN(a_folder_never_synced_is_filled_by_the_sync_inbox_and_another);
+    RUN(ctrl_c_stops_a_sync_wherever_it_is_and_the_lock_and_the_list_are_free);
+    RUN(a_sync_with_the_lock_taken_or_no_network_or_no_memory_says_why_and_changes_nothing);
+    RUN(s_moves_the_message_by_uid_though_the_list_has_been_renumbered_under_the_reader);
+    RUN(s_from_the_message_view_asks_in_the_list_and_remembers_the_folder);
+    RUN(a_move_that_is_refused_says_so_and_the_row_stays);
+    RUN(the_session_ending_or_q_ends_a_running_sync_and_a_move_and_leaves_the_lock_free);
+    RUN(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach);
+    RUN(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so);
+    RUN(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again);
+    RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
+    RUN(h_in_the_message_view_says_the_readers_keys_not_the_pagers);
+    RUN(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it);
+    RUN(the_account_list_tells_a_card_out_or_replaced_in_the_card_words);
+    RUN(without_a_terminal_the_reader_is_refused);
+    RUN(the_session_ending_with_the_accounts_the_list_and_the_pager_open_frees_all);
+    RUN(a_message_that_vanishes_under_the_open_pager_is_said_gone_for_every_key);
+    RUN(a_hostile_sender_and_subject_reach_the_row_as_plain_cells);
+    RUN(a_failed_render_does_not_fail_the_readers_job);
+    RUN(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock);
+)

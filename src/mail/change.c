@@ -26,13 +26,15 @@ static const char STATE_BAD[] = "the folder's state isn't valid; sync it again";
 static const char NO_SUCH[] = "no such message here";
 static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
+static const char NOT_DELETED[] = "that message isn't marked deleted";
 
 // Not final: the card may read it at the next try (a kept \Answered mark waits, #915).
 static const char UNREADABLE[] = "the folder's state can't be opened now";
 
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
-           why == RESET;
+           why == RESET ||
+           why == NOT_DELETED;
 }
 
 typedef struct {
@@ -116,11 +118,7 @@ static bool step(const mail_change_t *c, unsigned k) {
 
 static bool file_of(const mail_change_t *c, const loaded_t *l, uint32_t uid, unsigned flags,
                     char *out) {
-    char name[MAIL_FILE_NAME_MAX + 1];
-    if (!mail_maildir_name(uid, l->st.uidvalidity, flags & 0x1f, name, sizeof(name)))
-        return false;
-    int k = snprintf(out, PATH_MAX_, "%s/cur/%s", c->maildir, name);
-    return k > 0 && k < PATH_MAX_;
+    return mail_maildir_path(c->maildir, uid, l->st.uidvalidity, flags, out, PATH_MAX_);
 }
 
 unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending) {
@@ -197,6 +195,10 @@ static const char *take_away(const mail_change_t *c, uint32_t uid, uint8_t state
     mail_rec_t *r = l ? stored(l, uid, &why) : NULL;
     if (!r)
         goto out;
+    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
+        why = RESET;
+        goto out;
+    }
     if (uidvalidity && l->st.uidvalidity != uidvalidity) {
         why = "the folder changed since the question; nothing deleted";
         goto out;
@@ -232,6 +234,36 @@ const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
     if (!uidvalidity)
         return "the folder changed since the question; nothing deleted";
     return take_away(c, uid, MAIL_REC_DELETE | MAIL_REC_PERMANENT, 0, uidvalidity);
+}
+
+const char *mail_change_undelete(const mail_change_t *c, uint32_t uid) {
+    const char *why = NULL;
+    loaded_t *l = load(c->who, c->state_file, &why);
+    if (!l)
+        return why;
+    mail_rec_t *r = mail_fstate_find(&l->st, uid);
+    if (!r || !(r->state & MAIL_REC_DELETE)) {
+        why = r ? NOT_DELETED : NO_SUCH;
+        goto out;
+    }
+    if (c->uidvalidity && l->st.uidvalidity != c->uidvalidity) {
+        why = RESET;
+        goto out;
+    }
+    // No bit says where the message is: the next sync downloads it again (sync.c file_due()),
+    // its flags as the server has them. The file went with the delete, so there is nothing else
+    // to do here.
+    r->state = 0;
+    r->move_to = 0;
+    r->pending = 0;
+    if (!step(c, 1)) {
+        why = "cut";
+        goto out;
+    }
+    why = save(c, l);
+out:
+    heap_release(HEAP_MAIL, l);
+    return why;
 }
 
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target) {

@@ -561,10 +561,12 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/outbox.c
+    src/mail/reader.c
     src/mail/reply.c
     src/mail/reply_mark.c
     src/mail/session.c
