@@ -37,6 +37,12 @@ set(ZLIB_ROOT    "<deps-dir>/zlib")
 export PICO_SDK_PATH="<deps-dir>/pico-sdk"
 ```
 
+The host tests need **e2fsprogs** on the machine (`pacman -S e2fsprogs`, `apt install
+e2fsprogs`), for `e2fsck` and `mkfs.ext4`. Every test over ext4 checks the images it writes with
+`e2fsck -fn`, and the shape check's tests make Linux's volumes with `mkfs.ext4`; without either,
+configuring `tests/` stops with an error naming the package rather than leaving the ext4 tests
+out. CI installs it (`.github/actions/setup/action.yml`).
+
 The SD card driver and FatFs aren't submodules: they are copies in the repository
 (`lib/sdcard`, `lib/fatfs`; [design/sd-vendor.md](design/sd-vendor.md)), so there's nothing to
 clone or point at for them. An `SDCARD_ROOT` left in an older `local.cmake` is ignored.
@@ -1657,23 +1663,26 @@ far it gets (`none`, `auth`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` ch
 record them again when it fails. The `ssh` and `sftp` targets run on the same harness.
 
 `mail_sync` drives the mail sync engine (`src/mail/sync.c`) against a hostile IMAP server
-(`tests/mail_fake_server.c`, shared with `test_mail_sync`) on a FatFs RAM card (#430). The
-input chooses a folder (UIDs, sizes, flags, UIDVALIDITY), up to three syncs with changes in
-between (new mail, expunges, a new UIDVALIDITY, a lost or damaged state file, a stop part way),
-and one byte per server answer that makes it lie: bodies larger or shorter than announced, data
-for the wrong message or section, no EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines,
-dropped connections. Between syncs it can also rename a message's file to other flags or copy
-it beside itself. After every sync it aborts unless the files in `cur/` are within their
-messages' limits, the sync's byte cap held, `tmp/` is empty after a finished sync, every stored
-record's file is there under its name, and nothing was written outside the folder and its
-state. After a complete sync `cur/` must hold exactly the stored records' files (within the
-cap) and every listed message must keep its file; a listing that saw an EXPUNGE must mark the
-sync unreliable, and an unreliable sync deletes nothing. The file's header lists every check.
-`FMS_DEBUG=1` prints each sync and each lie, to read a crash. Its `seed-*` inputs come from
-`seeds.py`; the `crash-*` ones are engine issues it found (fixed by #436 and #438).
+(`tests/mail_fake_server.c`, shared with `test_mail_sync`) through the file layer on its card in
+memory (`src/fs/fs_mem.c`, which answers as ext4 does; #430). The input chooses a folder (UIDs,
+sizes, flags, UIDVALIDITY), up to three syncs with changes in between (new mail, expunges, a new
+UIDVALIDITY, a lost or damaged state file, a stop part way), and one byte per server answer that
+makes it lie: bodies larger or shorter than announced, data for the wrong message or section, no
+EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines, dropped connections. Between syncs it
+can also rename a message's file to other flags or copy it beside itself. After every sync it
+aborts unless the files in `cur/` are within their messages' limits, the sync's byte cap held,
+`tmp/` is empty after a finished sync, every stored record's file is there under its name, nothing
+was written outside the folder and its state, and the card kept room to spare (a full card is no
+lie of the server's). After a complete sync `cur/` must hold exactly the stored records' files
+(within the cap) and every listed message must keep its file; a listing that saw an EXPUNGE must
+mark the sync unreliable, and an unreliable sync deletes nothing. The file's header lists every
+check. `FMS_DEBUG=1` prints each sync and each lie, to read a crash. Its `seed-*` inputs come from
+`seeds.py`; the `crash-*` ones are engine issues it found (fixed by #436 and #438). The sync on a
+real ext4 volume, cut after every write, is `test_mail_sync`'s twin's (`mail_sync_ext4`): lwext4
+with an `e2fsck` at each reset is too slow to fuzz on.
 
 `mail_push` drives phase 2d's push (`src/mail/sync.c` with `src/mail/change.c`) on the same
-fake server and RAM card. The input picks the server's capabilities (MOVE, UIDPLUS,
+fake server and card in memory. The input picks the server's capabilities (MOVE, UIDPLUS,
 SPECIAL-USE), a Trash (marked `\Trash` or known only by name, or none), move targets (one a
 255-byte name of quotes and backslashes), and up to four syncs. Before each later sync it makes
 local changes through the real `mail_change_*()` calls (flags, deletes, permanent deletes with
