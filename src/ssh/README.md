@@ -40,7 +40,9 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 ## `sshd.c`: SOS's side
 
 - **`sshd_start()`** creates the server once Wi-Fi is up and at least one key is trusted. Login
-  needs one of the trusted keys from the settings; any user name is accepted.
+  needs one of the trusted keys from the settings; any user name is accepted. Each key is
+  listed for users in the settings (`config_key_listed()` answers for one), which login doesn't
+  read yet.
 - **`sshd_poll()`** calls `ssh_server_service()` and serves each session. A new login gets a
   fresh shell (an `ssh_shell_t` from `detach.h`, allocated under `HEAP_SHELL` at login and freed
   when the session ends) whose `shell_io_t` reads and writes the session channel (`admin` is
@@ -220,7 +222,7 @@ at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come bac
 
 ## Commands
 
-`ssh_cmd.c` holds the `key`, `ssh` and `attach` commands (`key_command()`, `ssh_command()`,
-`attach_command()`, and their Tab words; `attach` offers the caller's `d<n>` and session
-numbers). `setup` adds a key with `key_add_line()`. `shell/shell.c` lists them in its command
+`ssh_cmd.c` holds the `user`, `key`, `ssh` and `attach` commands (`user_command()`,
+`key_command()`, `ssh_command()`, `attach_command()`, and their Tab words; `attach` offers the
+caller's `d<n>` and session numbers). `setup` adds a key for root with `key_add_line()`. `shell/shell.c` lists them in its command
 table (docs/design/build-features.md §4.1).

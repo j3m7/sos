@@ -18,8 +18,10 @@
 // the defaults. Lines are "name = value"; '#' starts a comment line. Names: wifi_ssid and
 // wifi_password (may repeat: up to 5 networks, in the order preferred; each wifi_ssid starts a
 // network and the wifi_password after it, if any, is its password), wifi_powersave (on|off),
-// hostname, ssh_user (retired: accepted and ignored), ssh_key (an authorized_keys line; may
-// repeat), nts_server, nts_sync_hours, tz (a zone's IANA name, looked up in the bundle given to
+// hostname, ssh_user (retired: accepted and ignored), ssh_key (the users, comma-separated, and
+// an authorized_keys line: `root,alice ssh-ed25519 AAAA... laptop`; may repeat. A name other
+// than root makes that user, in the order the file names them; the same key on two lines is one
+// key for both lines' users; a line with no users is refused), nts_server, nts_sync_hours, tz (a zone's IANA name, looked up in the bundle given to
 // mkconfig_set_bundle(); "utc" for none).
 // Returns NULL, or a message (in errbuf) naming the line.
 const char *mkconfig_parse(char *text, sos_config_t *cfg, char *errbuf, size_t errlen);

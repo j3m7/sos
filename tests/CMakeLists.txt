@@ -578,7 +578,7 @@ add_test(NAME config COMMAND test_config)
 add_executable(test_keysector test_keysector.c)
 target_include_directories(test_keysector PRIVATE ${SOS_ROOT}/src)
 add_test(NAME keysector COMMAND test_keysector)
-# The same code as -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON test images build it (#372): schema 13.
+# The same code as -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON test images build it (#372): schema 14.
 add_executable(test_config_bump test_config_bump.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_config_bump PRIVATE ${SOS_ROOT}/src)
@@ -914,6 +914,16 @@ target_compile_definitions(test_mkconfig PRIVATE MKCONFIG_NO_MAIN
     TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle")
 target_include_directories(test_mkconfig PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/tools/host)
 add_test(NAME mkconfig COMMAND test_mkconfig)
+
+# The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
+# stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
+add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_test(NAME user_cmd COMMAND test_user_cmd)
 
 # src/shell/termtext.c: outside text made safe for the terminal (C0/C1 controls, UTF-8).
 add_executable(test_termtext test_termtext.c ${SOS_ROOT}/src/shell/termtext.c)

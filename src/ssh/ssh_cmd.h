@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-// The `key` and `ssh` commands (shell/shell.c lists them).
+// The `key`, `user` and `ssh` commands (shell/shell.c lists them).
 
 #ifndef SOS_SSH_CMD_H
 #define SOS_SSH_CMD_H
@@ -10,14 +10,19 @@
 
 #include "shell/shell.h"
 
-void key_command(shell_t *sh, char *args);      // `key [list] | key add [line] | key del <n>`
+// `key [list] | key add <users> [line] | key del <n> [user]`
+void key_command(shell_t *sh, char *args);
+// `user [list] | user add <name> | user del <name>`
+void user_command(shell_t *sh, char *args);
 void ssh_command(shell_t *sh, char *args);      // `ssh`: SSH server status
 void attach_command(shell_t *sh, int argc, char **argv);   // `attach [d<n> | <n>]`
 extern const shell_values_t attach_labels;      // what Tab offers after `attach`
 extern const shell_word_t key_words[];          // what Tab offers after `key`
+extern const shell_word_t user_words[];         // ... and after `user`
 
-// Parse and add one authorized_keys line (`key add`, `setup`). Returns true if the key was
-// added.
-bool key_add_line(shell_t *sh, const char *line);
+// Parse and add one authorized_keys line for the users in `users` (names, comma-separated, root
+// among them), `key add` and `setup`. A key already trusted gains the users. Returns true if
+// the key was added or gained one, false (and the failed job status) if not.
+bool key_add_line(shell_t *sh, const char *line, const char *users);
 
 #endif

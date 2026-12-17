@@ -23,7 +23,7 @@ const config_tlv_field_t config_tlv_fields[] = {
     {2, CONFIG_TLV_STR, 0, F(wifi[0].password)},
     {3, CONFIG_TLV_STR, 0, F(hostname)},
     {4, CONFIG_TLV_RETIRED, 0, 0, 0},               // the SSH user name, retired in schema 12
-    {5, CONFIG_TLV_KEY, 0, F(keys)},
+    {5, CONFIG_TLV_OLD_KEY, 0, 0, 0},               // a trusted key before users (schema 13): dropped
     {6, CONFIG_TLV_U16, 0, F(ntp_sync_hours)},
     {7, CONFIG_TLV_STR, 0, F(ntp_server)},
     {8, CONFIG_TLV_BYTES, CONFIG_TLV_KM_NO, F(certs_hash)},
@@ -52,14 +52,20 @@ const config_tlv_field_t config_tlv_fields[] = {
     {31, CONFIG_TLV_U16, 0, F(ext4_group_kb)},
     {32, CONFIG_TLV_U16, 0, F(ext4_group_ms)},
     {33, CONFIG_TLV_U8, 0, F(ext4_group_blocks)},
+    // Users and the keys listed for them (schema 13, docs/design/users.md §4.3).
+    {34, CONFIG_TLV_USER, 0, F(users)},
+    {35, CONFIG_TLV_U16, 0, F(next_uid)},
+    {36, CONFIG_TLV_KEY, 0, F(keys)},
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
 _Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 64,
                "the decoder's seen-mask has 64 bits");
 
-// Value bytes of one list entry at most: a key (blob length, blob, comment), a network (SSID
-// length, SSID, passphrase).
-#define KEY_VALUE_MAX (1 + CONFIG_KEY_BLOB_MAX + CONFIG_KEY_COMMENT_MAX)
+// Value bytes of one list entry at most: a key (blob length, blob, comment length, comment, its
+// uids), a user (uid, name), a network (SSID length, SSID, passphrase).
+#define KEY_VALUE_MAX (1 + CONFIG_KEY_BLOB_MAX + 1 + CONFIG_KEY_COMMENT_MAX + \
+                       2 * CONFIG_KEY_USERS_MAX)
+#define USER_VALUE_MAX (2 + CONFIG_USER_NAME_MAX)
 #define NET_VALUE_MAX (1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX)
 
 // May a field with this tag be stored in a record of this kind?
@@ -104,8 +110,10 @@ size_t config_tlv_worst_case(void) {
         case CONFIG_TLV_STR:   n += 4 + f->size - 1u; break;
         case CONFIG_TLV_BYTES: n += 4 + (size_t)f->size; break;
         case CONFIG_TLV_KEY:   n += CONFIG_MAX_KEYS * (4 + KEY_VALUE_MAX); break;
+        case CONFIG_TLV_USER:  n += CONFIG_MAX_USERS * (4 + USER_VALUE_MAX); break;
         case CONFIG_TLV_NET:   n += CONFIG_WIFI_EXTRA * (4 + NET_VALUE_MAX); break;
-        case CONFIG_TLV_RETIRED: break;             // never written
+        case CONFIG_TLV_RETIRED:
+        case CONFIG_TLV_OLD_KEY: break;             // never written
         default:               n += 4 + int_size(f->kind); break;
         }
     }
@@ -114,8 +122,15 @@ size_t config_tlv_worst_case(void) {
 
 // --- decoding -----------------------------------------------------------------------------------
 
+static uint16_t get_u16(const uint8_t *p) {
+    return (uint16_t)get_le(p, 2);
+}
+
 int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c,
-                      unsigned *repaired) {
+                      unsigned *repaired, config_dropped_t *dropped) {
+    config_dropped_t none = {0};
+    if (!dropped)
+        dropped = &none;
     uint8_t *base = (uint8_t *)c;
     uint64_t seen = 0;
     size_t at = 0;
@@ -143,11 +158,19 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
         if (f->tag != tag)
             return CONFIG_TLV_BAD;          // a known field under other flags
         size_t idx = (size_t)(f - config_tlv_fields);
-        bool list = f->kind == CONFIG_TLV_KEY || f->kind == CONFIG_TLV_NET;
+        bool list = f->kind == CONFIG_TLV_KEY || f->kind == CONFIG_TLV_NET ||
+                    f->kind == CONFIG_TLV_USER || f->kind == CONFIG_TLV_OLD_KEY;
         if (!list) {
             if (seen & (1ull << idx))
                 return CONFIG_TLV_BAD;      // twice: which one?
             seen |= 1ull << idx;
+        }
+        if (f->kind == CONFIG_TLV_OLD_KEY && allowed(tag, sealed)) {
+            // A key from before users: nothing says whom it was for, so it goes (§4.4). As many
+            // as a record could hold; more is a malformed list, as it was.
+            if (++dropped->old_keys > CONFIG_MAX_KEYS)
+                return CONFIG_TLV_BAD;
+            continue;
         }
         if (!allowed(tag, sealed) || f->kind == CONFIG_TLV_RETIRED)
             continue;                       // dropped: never held here, or no longer used
@@ -165,20 +188,42 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
             else
                 memcpy(dst, v, l);
             break;
+        case CONFIG_TLV_USER: {
+            if (c->user_count >= CONFIG_MAX_USERS)
+                return CONFIG_TLV_BAD;
+            // uid (u16), then the name: 1 to 16 bytes, no NUL. Whether the name and the uid are
+            // allowed is for config.c (users_repair), which sees them all.
+            if (l < 3 || l > USER_VALUE_MAX || memchr(v + 2, 0, l - 2)) {
+                *repaired |= CONFIG_REPAIRED_FIELDS;
+                dropped->bad_users++;
+                break;
+            }
+            config_user_t *u = &c->users[c->user_count++];
+            u->uid = get_u16(v);
+            memcpy(u->name, v + 2, l - 2);
+            break;
+        }
         case CONFIG_TLV_KEY: {
             if (c->key_count >= CONFIG_MAX_KEYS)
                 return CONFIG_TLV_BAD;
+            // Blob length, blob, comment length, comment, then the uids (u16 each, 1 to 8).
             size_t bl = l ? v[0] : 0;
-            size_t cl = l > bl ? l - 1 - bl : 0;
-            if (!l || bl < 1 || bl > CONFIG_KEY_BLOB_MAX || 1 + bl > l ||
-                cl > CONFIG_KEY_COMMENT_MAX || memchr(v + 1 + bl, 0, cl)) {
+            size_t cl = l > 1 + bl ? v[1 + bl] : 0;
+            size_t rest = l >= 2 + bl + cl ? l - 2 - bl - cl : 0;
+            if (!l || bl < 1 || bl > CONFIG_KEY_BLOB_MAX || cl > CONFIG_KEY_COMMENT_MAX ||
+                rest < 2 || rest % 2 || rest / 2 > CONFIG_KEY_USERS_MAX ||
+                memchr(v + 2 + bl, 0, cl)) {            // (the checks before it keep it inside v)
                 *repaired |= CONFIG_REPAIRED_FIELDS;
+                dropped->bad_keys++;
                 break;
             }
             config_key_t *k = &c->keys[c->key_count++];
             k->len = (uint16_t)bl;
             memcpy(k->blob, v + 1, bl);
-            memcpy(k->comment, v + 1 + bl, cl);
+            memcpy(k->comment, v + 2 + bl, cl);
+            k->uid_count = (uint8_t)(rest / 2);
+            for (unsigned i = 0; i < k->uid_count; i++)
+                k->uids[i] = get_u16(v + 2 + bl + cl + 2 * i);
             break;
         }
         case CONFIG_TLV_NET: {
@@ -276,19 +321,39 @@ size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_
             if (!all_zero(src, f->size))
                 put(&w, f->tag, src, f->size, NULL, 0);
             break;
+        case CONFIG_TLV_USER:
+            for (unsigned n = 0; n < c->user_count && n < CONFIG_MAX_USERS; n++) {
+                const config_user_t *u = &c->users[n];
+                size_t nl = strnlen(u->name, CONFIG_USER_NAME_MAX);
+                if (!nl)
+                    continue;
+                uint8_t uid[2] = { (uint8_t)u->uid, (uint8_t)(u->uid >> 8) };
+                put(&w, f->tag, uid, sizeof(uid), u->name, nl);
+            }
+            break;
         case CONFIG_TLV_KEY:
             for (unsigned k = 0; k < c->key_count && k < CONFIG_MAX_KEYS; k++) {
                 const config_key_t *key = &c->keys[k];
-                if (key->len < 1 || key->len > CONFIG_KEY_BLOB_MAX)
+                if (key->len < 1 || key->len > CONFIG_KEY_BLOB_MAX || key->uid_count < 1 ||
+                    key->uid_count > CONFIG_KEY_USERS_MAX)
                     continue;
-                uint8_t head[1 + CONFIG_KEY_BLOB_MAX];
-                head[0] = (uint8_t)key->len;
-                memcpy(head + 1, key->blob, key->len);
-                put(&w, f->tag, head, 1u + key->len, key->comment,
-                    strnlen(key->comment, CONFIG_KEY_COMMENT_MAX));
+                uint8_t v[KEY_VALUE_MAX];
+                size_t at = 0, cl = strnlen(key->comment, CONFIG_KEY_COMMENT_MAX);
+                v[at++] = (uint8_t)key->len;
+                memcpy(v + at, key->blob, key->len);
+                at += key->len;
+                v[at++] = (uint8_t)cl;
+                memcpy(v + at, key->comment, cl);
+                at += cl;
+                for (unsigned u = 0; u < key->uid_count; u++) {
+                    v[at++] = (uint8_t)key->uids[u];
+                    v[at++] = (uint8_t)(key->uids[u] >> 8);
+                }
+                put(&w, f->tag, v, at, NULL, 0);
             }
             break;
         case CONFIG_TLV_RETIRED:
+        case CONFIG_TLV_OLD_KEY:
             break;
         case CONFIG_TLV_NET:
             for (unsigned n = 1; n < CONFIG_WIFI_NETS && c->wifi[n].ssid[0]; n++) {

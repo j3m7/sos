@@ -158,10 +158,14 @@ connection's peak with it.
 Two layers:
 
 - **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the
-  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, up to 8 trusted keys, the NTS
-  settings, the approved root-certificate hash, the console password's verifier, the time zone,
+  settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, the users (root, uid 0, is
+  implicit; up to 7 others with uids from 1000 that are never reused, `next_uid`), up to 8
+  trusted keys each listed for one or more users, the NTS settings, the approved root-certificate hash, the console password's verifier, the time zone,
   the calibrations, and so on. It also has the checks and parsers for each field, such as
-  `config_key_parse()` for an `authorized_keys` line.
+  `config_key_parse()` for an `authorized_keys` line, `config_user_add()`/`config_user_remove()`
+  and `config_key_add()`/`config_key_remove_user()` for the users and the keys' lists of them,
+  and `config_key_listed()` for "is this key listed for this user". A stored user or key that
+  breaks a rule is dropped by itself (`config_load_dropped()` counts them for the boot log).
   - **A/B slots:** a record goes into one of two flash slots, with a sequence number and a CRC.
     Each save goes to the slot that doesn't hold the current record, so a power cut mid-save
     leaves the previous version.
@@ -198,7 +202,7 @@ Two layers:
     use there, and with both slots newer it is refused (`config_newer_present()` says why).
     The upgrade save at boot is skipped when the other slot is newer, since it would replace
     the only copy older images can read. Test builds with `-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON`
-    write schema 13 (min 13), to put a board in this state without an older image (#372).
+    write schema 14 (min 14), to put a board in this state without an older image (#372).
   - **Sealed or plain:** the header's `FLAG_SEALED`. A sealed payload is a nonce, the
     ciphertext and a tag. `config.c` seals through `sealer_t` (`sealer.h`) and has no
     cryptography in it: the device plugs in AES-256-GCM (`seal.c`), the tests a fake, the

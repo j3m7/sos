@@ -26,13 +26,21 @@
 // check that they are refused.
 #define CONFIG_RAW_SSID_MAX 32
 #define CONFIG_RAW_USER_MAX 32
+// A trusted key as that layout held it, before keys were listed for users.
+typedef struct {
+    uint16_t len;
+    uint8_t blob[CONFIG_KEY_BLOB_MAX];
+    char comment[CONFIG_KEY_COMMENT_MAX + 1];
+} config_raw_key_t;
+_Static_assert(sizeof(config_raw_key_t) == 172, "schema 10's key entry is frozen");
+
 typedef struct {
     char wifi_ssid[CONFIG_RAW_SSID_MAX + 1];
     char wifi_password[CONFIG_PASSWORD_MAX + 1];
     char hostname[CONFIG_HOSTNAME_MAX + 1];
     char ssh_user[CONFIG_RAW_USER_MAX + 1];         // retired (schema 12): read, never used
     uint8_t key_count;
-    config_key_t keys[CONFIG_MAX_KEYS];
+    config_raw_key_t keys[CONFIG_MAX_KEYS];
     uint16_t ntp_sync_hours;
     char ntp_server[CONFIG_NTP_SERVER_MAX + 1];
     uint8_t certs_hash[CONFIG_CERTS_HASH_LEN];
@@ -160,28 +168,60 @@ static bool fixture_zero(const void *p, size_t len) {
     return true;
 }
 
+// The two keys the generator sets, the first parsed from its line (by index, 0 or 1).
+static void fixture_key(unsigned index, config_key_t *k) {
+    if (index == 0)
+        CHECK(config_key_parse("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJK3YOM3IDvlmN1xnYQm8HBTPfNlEa0F"
+                               "yWLOgTLqQt+x alice@laptop", k) == NULL);
+    else
+        CHECK(config_key_parse("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYA"
+                               "AABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJ"
+                               "ql5W6m/HevYH2MLYXoo94v8= bob@desk", k) == NULL);
+}
+
+// The schema 13 fixtures' users and keys (tools/make-config-fixtures.py): alice (1000) and bob
+// (1001), next uid 1002; the first key listed for root and alice, the second for bob.
+static void fixture_check_users13(const sos_config_t *c) {
+    CHECK_EQ(c->user_count, 2);
+    CHECK_EQ(c->users[0].uid, 1000);
+    CHECK(!strcmp(c->users[0].name, "alice"));
+    CHECK_EQ(c->users[1].uid, 1001);
+    CHECK(!strcmp(c->users[1].name, "bob"));
+    CHECK(fixture_zero(&c->users[2], sizeof(c->users) - 2 * sizeof(c->users[0])));
+    CHECK_EQ(c->next_uid, 1002);
+    CHECK_EQ(c->key_count, 2);
+    config_key_t k;
+    for (unsigned i = 0; i < 2; i++) {
+        fixture_key(i, &k);
+        CHECK_EQ(c->keys[i].len, k.len);
+        CHECK_MEM(c->keys[i].blob, k.blob, k.len);
+        CHECK(!strcmp(c->keys[i].comment, k.comment));
+    }
+    CHECK_EQ(c->keys[0].uid_count, 2);
+    CHECK_EQ(c->keys[0].uids[0], 0);
+    CHECK_EQ(c->keys[0].uids[1], 1000);
+    CHECK_EQ(c->keys[1].uid_count, 1);
+    CHECK_EQ(c->keys[1].uids[0], 1001);
+    CHECK(fixture_zero(&c->keys[2], sizeof(c->keys) - 2 * sizeof(c->keys[0])));
+}
+
+// Every fixture but the schema 13 one predates users, or is a newer firmware's with the old
+// keys (tag 5): those keys had no users, so they are gone (docs/design/users.md §4.4).
+static void fixture_check_keyless(const sos_config_t *c) {
+    CHECK_EQ(c->key_count, 0);
+    CHECK(fixture_zero(c->keys, sizeof(c->keys)));
+    CHECK_EQ(c->user_count, 0);
+    CHECK(fixture_zero(c->users, sizeof(c->users)));
+    CHECK_EQ(c->next_uid, 0);
+}
+
 // The configuration fixture (length, sealed) loads to: every field the record holds as the
 // generator set it, every later field at its default; sealed-only fields only in a sealed
-// record, console_password only in a plain one.
+// record, console_password only in a plain one. Not the users and keys (above).
 static void fixture_check_config(const sos_config_t *c, uint16_t length, bool sealed) {
     CHECK(!strcmp(c->wifi[0].ssid, "fixture-net"));
     CHECK(!strcmp(c->wifi[0].password, "correct horse"));
     CHECK(!strcmp(c->hostname, "fixture"));
-    CHECK_EQ(c->key_count, 2);
-    config_key_t k;
-    CHECK(config_key_parse("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJK3YOM3IDvlmN1xnYQm8HBTPfNlEa0F"
-                           "yWLOgTLqQt+x alice@laptop", &k) == NULL);
-    CHECK_EQ(c->keys[0].len, k.len);
-    CHECK_MEM(c->keys[0].blob, k.blob, k.len);
-    CHECK(!strcmp(c->keys[0].comment, "alice@laptop"));
-    CHECK(config_key_parse("ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYA"
-                           "AABBBBJYwefdIfYjG5Vfsih2eq16zeCC4jakEGQKVYqHlpaPeH1gxQ8yWgi4r8BeoggJ"
-                           "ql5W6m/HevYH2MLYXoo94v8= bob@desk", &k) == NULL);
-    CHECK_EQ(c->keys[1].len, k.len);
-    CHECK_MEM(c->keys[1].blob, k.blob, k.len);
-    CHECK(!strcmp(c->keys[1].comment, "bob@desk"));
-    CHECK(fixture_zero(&c->keys[2], sizeof(c->keys) - 2 * sizeof(c->keys[0])));
-
     bool has = FIXTURE_HAS(length, ntp_sync_hours);
     CHECK_EQ(c->ntp_sync_hours, has ? 24 : 0);
     has = FIXTURE_HAS(length, ntp_server);

@@ -17,9 +17,13 @@ client prints on first connection, then log in:
 ssh <device-ip>
 ```
 
-- Only public-key login is accepted, with one of the trusted keys. The user name doesn't
-  matter: any name logs in with a trusted key, and the name is only shown (`ssh`, `who`, the
-  log). The keys are what decide who gets in.
+- Only public-key login is accepted, with one of the trusted keys. Each key is listed for one
+  or more users (`key list` shows them; `user` lists the users, `user add` makes one, `key add
+  <users>` trusts a key for them, `key del <n> <user>` stops listing it for one). For now the
+  user name given at login doesn't matter: any name logs in with a trusted key, and the name is
+  only shown (`ssh`, `who`, the log). The keys are what decide who gets in, and everyone who
+  gets in has the same rights; the users a key is listed for are kept in the configuration for
+  [a later change](design/users.md) that checks the name against them.
 - The Ed25519 host key is generated on the device when it is first set up and stored sealed,
   in two copies: in the last 4 KB flash sector (the key sector) and in a sector of its own, so
   a power cut while it's written leaves one whole copy. It survives reflashing. The private
@@ -128,7 +132,8 @@ Rules:
   for room to hold its output counts as idle) for 30 minutes, when it runs
   `exit` or `logout` that you typed ahead before the drop, when its key is removed with `key
   del`, when the SSH server stops, and at reboot. Nothing survives a reboot.
-- `key del` also ends that key's live sessions, shells and SFTP, at once: their clients are
+- `key del <n>` also ends that key's live sessions, shells and SFTP, at once (so does `user del`
+  for a key it removes with its last user): their clients are
   disconnected and their shells ended, not detached (`sshd: key removed, ending <name>` in the
   log).
 - `ssh` lists detached shells under the sessions (`  d1 laptop  detached  12m  running  fetch

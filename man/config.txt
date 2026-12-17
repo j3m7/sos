@@ -5,12 +5,13 @@ SYNOPSIS
     config
     config reset        (console only)
 
-    DESCRIPTION 'config' shows what is saved: hostname, whether a console
-    password is set, the Wi-Fi networks, the number of trusted keys, the NTS
-    server, the periodic sync, and the RTC and chip temperature calibrations.
-    Changes made by 'setup', 'wifi', 'key', 'hostname', 'timectl', 'temp cal'
-    and 'passwd' are saved in flash immediately, survive reflashing, and only
-    the console can make them.
+DESCRIPTION
+    'config' shows what is saved: hostname, whether a console password is
+    set, the Wi-Fi networks, the users (root and any others), the number of
+    trusted keys, the NTS server, the periodic sync, and the RTC and chip
+    temperature calibrations. Changes made by 'setup', 'wifi', 'user', 'key',
+    'hostname', 'timectl', 'temp cal' and 'passwd' are saved in flash
+    immediately, survive reflashing, and only the console can make them.
 
     The record is stored sealed under a key derived from the board's root
     secret, in two alternating flash sectors with a sequence number and CRC, so
@@ -25,17 +26,21 @@ SYNOPSIS
     erases it. A stored setting that is out of range loads as its default and
     the rest as stored (the boot log says so). Records from firmware older
     than the current field format aren't read: the board starts unconfigured.
-    Firmware from before this scheme can't read the new records.
+    Firmware from before this scheme can't read the new records. A record
+    saved before users existed (schema 12) loads with everything but its
+    trusted keys: a key then had no user, so they are dropped, the boot log
+    says how many, and SSH is off until 'key add root <line>' (or
+    provisioning) trusts one.
 
     'config reset' erases everything, after you type 'yes': no Wi-Fi network,
-    no trusted keys (so no SSH), no console password, hostname 'sos'. It also
-    destroys the owner secret: the SSH host key becomes unreadable and a new
-    one is made at the next setup (clients will warn), and SD cards this board
-    encrypted can then only be read on a PC with the key shown when each was
-    formatted; setting the board up again does not bring them back. The
-    command says so before asking. A mounted encrypted card is unmounted. Set
-    the board up again with 'setup', or provision it from the development
-    machine (ninja provision).
+    no users but root, no trusted keys (so no SSH), no console password,
+    hostname 'sos'. It also destroys the owner secret: the SSH host key
+    becomes unreadable and a new one is made at the next setup (clients will
+    warn), and SD cards this board encrypted can then only be read on a PC
+    with the key shown when each was formatted; setting the board up again
+    does not bring them back. The command says so before asking. A mounted
+    encrypted card is unmounted. Set the board up again with 'setup', or
+    provision it from the development machine (ninja provision).
 
 SEE ALSO
-    setup, wifi, key, hostname, time, passwd, rootsecret, sd
+    setup, wifi, key, user, hostname, time, passwd, rootsecret, sd

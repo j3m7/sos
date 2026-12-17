@@ -930,11 +930,11 @@ if (SOS_TEST_WIFI_STA_FAIL)
     message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
 endif()
 # Test builds only (#372): -DSOS_TEST_CONFIG_SCHEMA_BUMP=ON makes the image read and write
-# configuration schema 13 / min_schema 13 (core/config.h), so that every normal image keeps its
+# configuration schema 14 / min_schema 14 (core/config.h), so that every normal image keeps its
 # records as a newer firmware's: the downgrade-guard state, for board runs, without flashing an
 # image below the board floor. Refused without SOS_TEST_COMMANDS and in release builds; the
 # image says so at boot and in `version`. Back up the config sectors before flashing it.
-option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 13 (guard-state board runs)" OFF)
+option(SOS_TEST_CONFIG_SCHEMA_BUMP "TEST ONLY: write config schema 14 (guard-state board runs)" OFF)
 if (SOS_TEST_CONFIG_SCHEMA_BUMP)
     if (NOT SOS_TEST_COMMANDS)
         message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP needs SOS_TEST_COMMANDS=ON (test builds only)")
@@ -943,7 +943,7 @@ if (SOS_TEST_CONFIG_SCHEMA_BUMP)
         message(FATAL_ERROR "SOS_TEST_CONFIG_SCHEMA_BUMP is refused in ${CMAKE_BUILD_TYPE} builds")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_CONFIG_SCHEMA_BUMP=1)
-    message(WARNING "SOS: TEST BUILD: this image writes config schema 13 (SOS_TEST_CONFIG_SCHEMA_BUMP); "
+    message(WARNING "SOS: TEST BUILD: this image writes config schema 14 (SOS_TEST_CONFIG_SCHEMA_BUMP); "
                     "normal images will keep its records and not load them")
 endif()
 
