@@ -8,7 +8,9 @@
 // of the two rights it is (§8.2) and at what step 3 and 5 do with it:
 //
 //   require_root / require_console   the helpers (shell/rights.c): refuse and say so
-//   is_root / is_console             the predicates, for code with a message of its own
+//   is_root / is_console             the predicates, for code with a message of its own; is_root
+//                                    counts shell_user_is_root() too, the rule they and the file
+//                                    credential share (shell.h, users.md §7)
 //   channel                          reads of `io->console`: the channel, not the user (the lock,
 //                                    the log hold, the logout rule, the cron session name)
 //
@@ -124,7 +126,8 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     if (!code)
         return 0;
     count_t c = {{0}, count_in(code, "shell_require_root("), count_in(code, "shell_require_console("),
-                 count_in(code, "shell_is_root("), count_in(code, "shell_is_console("),
+                 count_in(code, "shell_is_root(") + count_in(code, "shell_user_is_root("),
+                 count_in(code, "shell_is_console("),
                  count_in(code, "io->console") + count_in(code, ".console = ")};
     flags_t g = {{0}, count_in(code, "SHELL_ROOT"), count_in(code, "SHELL_CONSOLE"),
                  count_in(code, "shell_rights(")};
@@ -166,8 +169,9 @@ static const count_t expected[] = {
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
-    // The file layer reads the channel (shell_is_console(), not root: step 3 changes that).
-    {"files/files.c", 0, 0, 0, 1, 0},
+    // The file credential: files_cred() gives the user and the channel to files_cred_of(), which
+    // asks shell_user_is_root(), the one rule that step 5 changes for shells and SFTP both.
+    {"files/files.c", 0, 0, 1, 1, 0},
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold

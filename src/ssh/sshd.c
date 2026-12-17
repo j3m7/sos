@@ -28,6 +28,7 @@
 #include "core/settings.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
+#include "ssh/sftp_fs.h"
 #endif
 #include "ssh/detach.h"
 #include "ssh/ssh_login.h"
@@ -176,6 +177,24 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
     return false;
 }
 
+#if SOS_HAVE_FILES
+// Around each SFTP step (pico-sshd's sftp_step_cb): the session it serves is named to the SFTP
+// file functions, which answer as that user (docs/design/users.md §7). Whether its login is still
+// valid is looked up here, at the start of the step and before any file call: a session whose
+// key was never recorded, or has been removed from its user since the last pass, gets none
+// (sftp_fs.h), and sshd_poll() ends it. This closes the pass in which a handshake that has
+// just finished serves the requests the client sent behind it, before sshd_poll() has checked
+// the login (session_login_ok()).
+static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
+    (void)ctx;
+    if (!ss)
+        sftp_fs_serving_end();
+    else
+        sftp_fs_serving(ss->auth_user,
+                        ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len));
+}
+#endif
+
 // --- public API --------------------------------------------------------------
 
 static void free_shell(ssh_shell_t *s, const char *reason);
@@ -210,6 +229,9 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     server->auth_cb = auth_cb;
     server->auth_verified_cb = verified_cb;
     server->auth_cb_ctx = NULL;
+#if SOS_HAVE_FILES
+    server->sftp_step_cb = sftp_step_cb;
+#endif
     server->log_cb = log_cb;
     server->banner = banner;
     // Every key a client offers counts as a try, including ones it only asks about, so keep

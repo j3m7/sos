@@ -279,7 +279,54 @@ TEST(trusted_sessions_untouched) {
     CHECK(slot_shell[0] != NULL);
 }
 
+// --- the session an SFTP step serves (docs/design/users.md §7) ---------------------------------
+
+// pico-sshd calls the step hook with the session before each SFTP step and with NULL after it. It
+// names the session's user to the file functions and says whether its login is valid then: the
+// check is made at the start of the step, before any file call, where sshd_poll()'s check has not
+// run yet (the pass in which the handshake finishes).
+TEST(an_sftp_step_names_its_user_and_whether_the_login_is_valid) {
+    reset();
+    CHECK(server->sftp_step_cb != NULL);
+    uint16_t alice = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;      // key A: root and alice
+    login(0, key_a, sizeof(key_a), true, 31);
+    sessions[0].auth_user = alice;
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[0]);
+    CHECK(stub_sftp_serving && stub_sftp_valid && stub_sftp_uid == alice);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+    CHECK(!stub_sftp_serving);
+
+    sessions[0].auth_user = 0;                               // root: key A is listed for root
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[0]);
+    CHECK(stub_sftp_serving && stub_sftp_valid && stub_sftp_uid == 0);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+
+    // The key was removed from the configuration since the last pass: not valid, and not served.
+    set_keys(false);
+    sessions[0].auth_user = 0;
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[0]);
+    CHECK(stub_sftp_serving && !stub_sftp_valid);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+
+    // No key recorded (a login that never was one): not valid either.
+    reset();
+    login(1, key_b, sizeof(key_b), true, 32);
+    sessions[1].auth_key_len = 0;
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[1]);
+    CHECK(stub_sftp_serving && !stub_sftp_valid);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+    // A user the key isn't listed for.
+    login(2, key_b, sizeof(key_b), true, 33);
+    sessions[2].auth_user = 1000;
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[2]);
+    CHECK(stub_sftp_serving && !stub_sftp_valid && stub_sftp_uid == 1000);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+}
+
 int main(void) {
+    RUN(an_sftp_step_names_its_user_and_whether_the_login_is_valid);
     RUN(key_del_ends_its_shell);
     RUN(key_del_ends_its_sftp);
     RUN(key_del_of_a_key_ends_every_users_sessions_on_it);

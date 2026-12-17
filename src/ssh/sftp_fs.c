@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// File functions for wolfSSH's SFTP server on the SD card, through the file layer (src/fs) as
-// FS_USER, SFTP's cred (docs/design/ext4.md §4.1). Compared with wolfSSH's FatFs port: reads and
+// File functions for wolfSSH's SFTP server on the SD card, through the file layer (src/fs) as the
+// credential of the session being served (docs/design/users.md §7, ext4.md §4.1). Compared with wolfSSH's FatFs port: reads and
 // writes go to the requested offset, "create" doesn't fail on an existing file, open files are
 // allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being written
 // is synced about once a second (files_sync_if_due()), so `ls` shows an upload's progress and a
-// reset loses at most the last second of it. Every change also passes files_write_allowed(), as
-// the layer's own check (the same rule for FS_USER) comes after it.
+// reset loses at most the last second of it. Every change also passes the layer's write rule,
+// fs_may_change(), with that credential first: the layer's own check comes after it.
 
 #include "ssh/sftp_fs.h"
 
@@ -19,9 +19,46 @@
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/samepath.h"
+#include "fs/fs.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
+
+// --- whose files these are (docs/design/users.md §7) --------------------------------------------
+
+// wolfSSH's file calls carry no session. The SSH server (sshd.c) names the session it is
+// serving around each SFTP step (it serves one at a time, from the main loop), and every call
+// below is that session's user's: files_cred_of(uid, false), the credential of a user with no
+// shell. The server says in the same call whether the session's login is still valid (the key
+// still listed for its user), checked at the start of the step, so a step is never served for a
+// login that was never or is no longer good: its calls all fail. With no session named (a test,
+// or a call from outside a step) the calls take the unprivileged credential, as before.
+static bool serving;
+static bool serving_valid;
+static uint16_t serving_uid;
+
+void sftp_fs_serving(uint16_t uid, bool login_valid) {
+    serving = true;
+    serving_valid = login_valid;
+    serving_uid = uid;
+}
+
+void sftp_fs_serving_end(void) {
+    serving = false;
+}
+
+const fs_cred_t *sftp_fs_cred(void) {
+    if (!serving)
+        return &FS_USER;
+    return serving_valid ? files_cred_of(serving_uid, false) : NULL;
+}
+
+// May the session being served change `path`? The write rule with its credential. False too for
+// a session that may not be served at all (sftp_fs_cred() NULL).
+static bool may_change(const char *path) {
+    const fs_cred_t *who = sftp_fs_cred();
+    return who && fs_may_change(who, path);
+}
 
 // sftp_fs.h's open flags are FatFs's FA_* values, as wolfSSH's FatFs port passed them; these are
 // their bits by FatFs's names, which sftp_fs.h's flags combine.
@@ -99,7 +136,8 @@ int sftp_fs_open(const char *path, int flags) {
         return -1;
     // Checked on the flags the layer gets: any that may change the card needs the right.
     unsigned fl = layer_flags(flags);
-    if ((fl & (FS_O_WRITE | FS_O_CREATE)) && !files_write_allowed(NULL, path))
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!who || ((fl & (FS_O_WRITE | FS_O_CREATE)) && !may_change(path)))
         return -1;
     if (files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
         return -1;                  // too many open handles
@@ -109,7 +147,7 @@ int sftp_fs_open(const char *path, int flags) {
         // DMA target: the FIL inside (psram.md §3.2)
         fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
-        if (!f || !p || fs_open(f, &FS_USER, path, fl) != FS_OK) {
+        if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {
             heap_release(HEAP_NET, f);
             heap_release(HEAP_NET, p);
             return -1;
@@ -157,8 +195,8 @@ static bool seek(fs_file_t *f, uint64_t pos) {
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset) {
     fs_file_t *f = get(fd);
     size_t n;
-    if (!f || len < 0)
-        return -1;
+    if (!f || len < 0 || !sftp_fs_cred())
+        return -1;                  // (an open handle of a session that may not be served too)
     uint64_t pos = offset_of(offset);
     // At or past the end: nothing, and no seek, which on a handle open for writing as well
     // would extend the file (#521, audit F114).
@@ -207,7 +245,7 @@ static int write_at(int fd, const unsigned char *buf, int len, const unsigned in
 }
 
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset) {
-    if (!get(fd) || len < 0)
+    if (!get(fd) || len < 0 || !sftp_fs_cred())
         return -1;
     int r = write_at(fd, buf, len, offset);
     size_of(fd);                    // what the write made of it, failed or not
@@ -220,7 +258,8 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
 // fs_stat_t (288 bytes) is on the stack only while it runs (as stage.c's kind_at()).
 static __attribute__((noinline)) int entry_kind(const char *path) {
     fs_stat_t st;
-    if (fs_stat(&FS_USER, path, &st) != FS_OK || !st.name[0])
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!who || fs_stat(who, path, &st) != FS_OK || !st.name[0])
         return -1;
     return st.kind == FS_KIND_DIR;
 }
@@ -232,34 +271,34 @@ static __attribute__((noinline)) int entry_kind(const char *path) {
 // layer's fs_remove() takes either (#521, audit F119).
 
 int sftp_fs_remove(const char *path) {
-    if (!files_write_allowed(NULL, path) || entry_kind(path) != 0)
+    if (!may_change(path) || entry_kind(path) != 0)
         return -1;
-    return fs_remove(&FS_USER, path) == FS_OK ? 0 : -1;
+    return fs_remove(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_rename(const char *from, const char *to) {
-    if (!files_write_allowed(NULL, from) || !files_write_allowed(NULL, to))
+    if (!may_change(from) || !may_change(to))
         return -1;
     // A directory moved into itself would be lost (#492). The same entry under another spelling
     // (a change of case) is a rename in place, as FatFs does it.
     samepath_t same = samepath_move(from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
-    return fs_rename(&FS_USER, from, to, 0) == FS_OK ? 0 : -1;
+    return fs_rename(sftp_fs_cred(), from, to, 0) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_mkdir(const char *path) {
-    if (!files_write_allowed(NULL, path))
+    if (!may_change(path))
         return WS_PERMISSIONS;
-    return fs_mkdir(&FS_USER, path) == FS_OK ? 0 : -1;
+    return fs_mkdir(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_rmdir(const char *path) {
-    if (!files_write_allowed(NULL, path))
+    if (!may_change(path))
         return WS_PERMISSIONS;
     if (entry_kind(path) != 1)
         return -1;
-    return fs_remove(&FS_USER, path) == FS_OK ? 0 : -1;
+    return fs_remove(sftp_fs_cred(), path) == FS_OK ? 0 : -1;
 }
 
 int sftp_fs_close(int fd) {
@@ -286,8 +325,9 @@ int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session) {
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i])
             continue;
-        // FS_USER: SFTP's cred (ext4.md §4.1); a listing reads, which no rule limits yet.
-        if (fs_opendir(dir, &FS_USER, path) != FS_OK)
+        // The session's cred (users.md §7); a listing reads, which no rule limits yet.
+        const fs_cred_t *who = sftp_fs_cred();
+        if (!who || fs_opendir(dir, who, path) != FS_OK)
             return -1;
         dir_session[i] = session;
         return 0;
@@ -313,7 +353,7 @@ int sftp_fs_dirs_open(void) {
 
 // The path may be changed and is an entry (entry_kind(): the root is refused too).
 static bool changeable(const char *path) {
-    return path && files_write_allowed(NULL, path) && entry_kind(path) >= 0;
+    return path && may_change(path) && entry_kind(path) >= 0;
 }
 
 int sftp_fs_setstat_check(const char *path) {
@@ -359,7 +399,7 @@ int sftp_fs_settime(const char *path, uint32_t mtime) {
         return -1;
     if (!fs_time_ok(mtime))
         return 0;
-    return fs_set_times(&FS_USER, path, mtime) == FS_OK ? 0 : -1;
+    return fs_set_times(sftp_fs_cred(), path, mtime) == FS_OK ? 0 : -1;
 }
 
 // The handle stays open, so this isn't fs_close_at(): a later write stamps the file again, as on
