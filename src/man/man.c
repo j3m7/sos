@@ -81,12 +81,22 @@
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
 #define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
-#define MAN_FROM_INBOX                                                                         \
-    "tools/man-install.sh <host> puts the archive on the card from the repository, then\n"    \
-    "'man install --from " CARD_INBOX "/man.tgz' on the console installs it\n"
-#define MAN_HOW_TO_INSTALL                                                                     \
-    "no manual pages on the card: 'man install' downloads them from GitHub (the board needs\n" \
-    "the network); or " MAN_FROM_INBOX
+// How to install from a file when the board can't download: the archive goes in the inbox over
+// SFTP (every user writes it), and root moves it into /var/conf, where --from takes it from
+// (users.md §8.1). Not one call: shell_eprintf() formats at most 255 bytes.
+static void from_hint(shell_t *sh) {
+    shell_eprintf(sh, "tools/man-install.sh <host> puts the archive on the card (in " CARD_INBOX
+                      "), then on the console:\n");
+    shell_eprintf(sh, "  mv " CARD_INBOX "/man.tgz " CARD_CONF "/man.tgz\n"
+                      "  man install --from " CARD_CONF "/man.tgz\n"
+                      "  rm " CARD_CONF "/man.tgz\n");
+}
+
+static void how_to_install(shell_t *sh) {
+    shell_eprintf(sh, "no manual pages on the card: 'man install' downloads them from GitHub (the "
+                      "board needs\nthe network); or ");
+    from_hint(sh);
+}
 
 
 static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
@@ -230,7 +240,7 @@ static bool archive_url(char *url, size_t url_cap) {
 static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, "man install: no pages for this firmware (%s) on GitHub; build from a "
                       "pushed commit, or install from a file on the console:\n", sos_version);
-    shell_eprintf(sh, MAN_FROM_INBOX);
+    from_hint(sh);
     shell_job_failed(sh);
 }
 
@@ -934,6 +944,13 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         shell_job_failed(sh);
         return;
     }
+    // The file's pages go into /sys with nobody's say but the file's: it must be where only root
+    // writes (users.md §8.1), the resolved path as the file layer will read it.
+    if (!path_is_root_only(src)) {
+        shell_eprintf(sh, "man install --from: %.64s: " PATH_ROOT_ONLY_WHY "\n", arg);
+        shell_job_failed(sh);
+        return;
+    }
     if (!sdcard_mount(sh))
         return;
     // DMA target: embeds fs_file_ts, with FatFs's FIL in them (psram.md §3.2)
@@ -1142,18 +1159,18 @@ static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
         install(sh, false);
     else
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
 }
 
 static void offer_install(shell_t *sh) {
     if (shell_output_piped(sh)) {           // `man x | head`: no question in a pipeline
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
         shell_job_failed(sh);
         return;
     }
     char url[128];
     if (!archive_url(url, sizeof(url))) {    // nothing to download for this build
-        shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+        how_to_install(sh);
         shell_job_failed(sh);
         return;
     }
@@ -1252,7 +1269,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
                     return true;            // then the user's own pages
                 }
                 if (!j->count) {            // (have_pages() saw some: gone meanwhile)
-                    shell_eprintf(sh, MAN_HOW_TO_INSTALL);
+                    how_to_install(sh);
                     return list_done(sh, j);
                 }
                 qsort(j->names, j->count, sizeof(j->names[0]), by_name);

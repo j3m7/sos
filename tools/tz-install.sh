@@ -6,13 +6,14 @@
 # /var/inbox/zones.bundle: tools/tz-install.sh [user@]<host>. The board must trust your SSH key
 # (`key add`). Then, on the board's console:
 #
-#   timectl zone install --from /var/inbox/zones.bundle
+#   mv /var/inbox/zones.bundle /var/conf/
+#   timectl zone install --from /var/conf/zones.bundle
 #
-# checks it, puts it in /sys/tz/zones.bundle and removes the inbox file. /sys can't be written
-# over SFTP, and only the console may name the source of what goes there
-# (docs/design/fs-layout.md §3.1). The other way is `timectl zone install` on the board, which
-# downloads it from GitHub. Then `timectl zone <name>` on the console sets the zone (or takes its
-# new rule).
+# checks it, puts it in /sys/tz/zones.bundle and removes the /var/conf file. SFTP can't write /sys
+# or /var/conf, where only root writes, and `timectl zone install --from` takes its file only from
+# there (docs/design/users.md §8.1): the console moves the upload in. The other way is
+# `timectl zone install` on the board, which downloads it from GitHub. Then `timectl zone <name>`
+# on the console sets the zone (or takes its new rule).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,4 +32,5 @@ then
     exit 1
 fi
 echo "put tzdata $(cat tz/VERSION) in /var/inbox/zones.bundle on $host; now, on its console:"
-echo "  timectl zone install --from /var/inbox/zones.bundle"
+echo "  mv /var/inbox/zones.bundle /var/conf/"
+echo "  timectl zone install --from /var/conf/zones.bundle"

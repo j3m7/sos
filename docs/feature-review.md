@@ -444,9 +444,10 @@ Keep one SSH session open beside the console.
 1. **[console]** `man`
    You should see: the list of pages. If it says there are none, `man install` and check it
    downloads them (needs GitHub's root trusted; if it fails at the TLS handshake, note it and use
-   `tools/man-install.sh $B` from **[host]**: it copies the archive to `/var/inbox/man.tgz`,
-   then `man install --from /var/inbox/man.tgz` on the console installs it and leaves the
-   file there).
+   `tools/man-install.sh $B` from **[host]**: it copies the archive to `/var/inbox/man.tgz`;
+   on the console `mv /var/inbox/man.tgz /var/conf/man.tgz`, `man install --from
+   /var/conf/man.tgz` installs it (`--from` takes a file only from `/sys` or `/var/conf`) and
+   leaves the file there: `rm /var/conf/man.tgz`).
    You should see, for `man install`: `downloading <url>`, `downloaded 71 KB; checking`,
    `74 pages checked; installing`, then `74 pages installed in /sys/man`.
 2. `man intro`

@@ -6,11 +6,15 @@
 # /var/inbox/man.tgz: tools/man-install.sh [user@]<host>. The board must trust your SSH key
 # (`key add`). Then, on the board's console:
 #
-#   man install --from /var/inbox/man.tgz
+#   mv /var/inbox/man.tgz /var/conf/man.tgz
+#   man install --from /var/conf/man.tgz
+#   rm /var/conf/man.tgz
 #
-# installs the pages into /sys/man (the inbox file stays: remove it, or keep it). /sys can't be written over SFTP,
-# and only the console may name the source of what goes there (docs/design/fs-layout.md §3.1).
-# The other way is `man install` on the board, which downloads the archive from GitHub.
+# installs the pages into /sys/man. SFTP can't write /sys or /var/conf, where only root writes, and
+# `man install --from` takes its file only from there (docs/design/users.md §8.1): the console
+# moves the upload in, installs from it and removes it (`mv` replaces nothing, so a copy left
+# there would stop the next upload). The other way is `man install` on the board, which downloads
+# the archive from GitHub.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,4 +36,6 @@ then
     exit 1
 fi
 echo "put the archive in /var/inbox/man.tgz on $host; now, on its console:"
-echo "  man install --from /var/inbox/man.tgz"
+echo "  mv /var/inbox/man.tgz /var/conf/man.tgz"
+echo "  man install --from /var/conf/man.tgz"
+echo "  rm /var/conf/man.tgz"

@@ -32,6 +32,7 @@
 #include "core/version.h"
 #include "files/files.h"
 #include "files/gz.h"
+#include "files/path.h"
 #include "files/sdcard.h"
 #include "net/http.h"
 #include "shell/shell.h"
@@ -291,7 +292,7 @@ static void serve(const void *data, size_t len) {
 static void start(void) {
     fs_mem_reset();
     fs_init(fs_mem_own_lock(false));           // stage.c's calls go through the layer to this card
-    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
+    files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -467,7 +468,8 @@ TEST(a_404_says_how_else) {
     answer_status = 404;
     tz("install");
     nothing_installed("no zone bundle for this firmware (0123456789ab) on GitHub");
-    CHECK(strstr(out, "timectl zone install --from") != NULL);
+    CHECK(strstr(out, "mv " CARD_INBOX "/zones.bundle " CARD_CONF "/ and 'timectl zone install --from "
+                      CARD_CONF "/zones.bundle'\n") != NULL);
     CHECK_EQ(http_starts, 1);
     finish();
 }
@@ -510,19 +512,19 @@ TEST(an_install_replaces_the_cards_bundle) {
 
 TEST(from_a_plain_or_gzipped_file) {
     start();
-    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-    tz("install --from " CARD_INBOX "/zones.bundle");
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_CONF "/zones.bundle");
     CHECK(installed());
-    CHECK(!exists(CARD_INBOX "/zones.bundle"));
-    CHECK(strstr(out, "removed " CARD_INBOX "/zones.bundle") != NULL);
+    CHECK(!exists(CARD_CONF "/zones.bundle"));
+    CHECK(strstr(out, "removed " CARD_CONF "/zones.bundle") != NULL);
     CHECK_EQ(http_starts, 0);
     finish();
     start();
     expected_sha[0] ^= 1;                               // --from isn't checked against the hash
-    write_file(CARD_INBOX "/zones.bundle.gz", bundle_gz.data, bundle_gz.len);
-    tz("install --from " CARD_INBOX "/zones.bundle.gz");
+    write_file(CARD_CONF "/zones.bundle.gz", bundle_gz.data, bundle_gz.len);
+    tz("install --from " CARD_CONF "/zones.bundle.gz");
     CHECK(installed());
-    CHECK(!exists(CARD_INBOX "/zones.bundle.gz"));
+    CHECK(!exists(CARD_CONF "/zones.bundle.gz"));
     CHECK_EQ(failed_calls, 0);
     finish();
 }
@@ -548,27 +550,100 @@ TEST(from_a_file_read_and_removed_as_the_consoles) {
     finish();
 }
 
-// The root, which FatFs read no entry for, in f_stat()'s words; a ':', FatFs's drive prefix
-// (FR_INVALID_DRIVE then), is an invalid name through the layer (decision 25); a directory is no
-// such file.
+// A path that can't be root-only, or a directory, is refused or says what it is: the root (which
+// FatFs read no entry for) and a ':' (FatFs's drive prefix) aren't in /sys or /var/conf, and the
+// refusal comes before the card is read; a directory there is no such file.
 TEST(from_the_root_a_colon_or_a_directory_is_refused) {
-    char want[96];
+    char want[160];
     start();
     tz("install --from /");
-    snprintf(want, sizeof(want), "timectl zone install: /: invalid name\n");
+    snprintf(want, sizeof(want), "timectl zone install --from: /: " PATH_ROOT_ONLY_WHY "\n");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(creds_asked, 0);
     finish();
     start();
-    tz("install --from " CARD_INBOX "/a:b");
-    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX "/a:b: invalid name\n");
+    tz("install --from " CARD_CONF "/a:b");
+    snprintf(want, sizeof(want), "timectl zone install --from: " CARD_CONF "/a:b: "
+                                 PATH_ROOT_ONLY_WHY "\n");
     CHECK(strstr(out, want) != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
     start();                                            // a directory: no such file
-    tz("install --from " CARD_INBOX);
-    snprintf(want, sizeof(want), "timectl zone install: " CARD_INBOX ": no such file\n");
+    tz("install --from " CARD_CONF);
+    snprintf(want, sizeof(want), "timectl zone install: " CARD_CONF ": no such file\n");
     CHECK(strstr(out, want) != NULL);
+    finish();
+}
+
+// users.md §8.1: --from takes a file only from /sys or /var/conf, where only root writes, the
+// path as it resolves (the working directory, "..", a trailing '/'): a file anywhere else, the
+// inbox included, is refused with the same words, read and removed by no one, and nothing is
+// installed. The cases that are in /sys or /var/conf still work.
+TEST(from_takes_a_file_only_from_sys_or_var_conf) {
+    const char *outside[] = {
+        "/var/inbox/zones.bundle", "/zones.bundle", "/tmp/zones.bundle", "/var/zones.bundle",
+        "/var/confx/zones.bundle", "/var/conf.old/zones.bundle", "/sysx/zones.bundle",
+        "/var/conf/../zones.bundle", "/var/conf/../inbox/zones.bundle", "/sys/../zones.bundle",
+        "/var/conf/../../zones.bundle", "../zones.bundle", "zones.bundle", "/0:/var/conf/z",
+        "/var/inbox/../../var/conf/../zones.bundle",
+    };
+    for (unsigned i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+        start();
+        files_make_dirs(&FS_SYSTEM, "/var/inbox", true);
+        write_file("/var/inbox/zones.bundle", bundle.data, bundle.len);
+        write_file("/zones.bundle", bundle.data, bundle.len);
+        write_file("/var/zones.bundle", bundle.data, bundle.len);
+        char line[160];
+        snprintf(line, sizeof(line), "install --from %s", outside[i]);
+        tz(line);
+        if (!strstr(out, PATH_ROOT_ONLY_WHY)) {
+            printf("not refused: %s\n", outside[i]);
+            CHECK(0);
+        }
+        CHECK(!installed());
+        CHECK(exists("/var/inbox/zones.bundle"));       // not read as a source, not removed
+        CHECK(exists("/zones.bundle"));
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(creds_asked, 0);
+        finish();
+    }
+    // From /sys and /var/conf, spelled any way that stays there: {working directory, name}.
+    static const char *const inside[][2] = {
+        {"/", CARD_CONF "/zones.bundle"},
+        {"/", "/var//conf/./zones.bundle"}, {"/", "/var/conf/x/../zones.bundle"},
+        {"/", "/var/conf/zones.bundle/"}, {"/", "/sys/x/zones.bundle"},
+        {"/", "/sys/../sys/x/zones.bundle"}, {CARD_CONF, "zones.bundle"},
+        {CARD_CONF "/x", "../zones.bundle"}, {CARD_CONF, "./x/zones.bundle"},
+        {"/tmp", "../var/conf/zones.bundle"}, {CARD_SYS, "x/zones.bundle"},
+    };
+    for (unsigned i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
+        start();
+        files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
+        files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
+        files_make_dirs(&FS_SYSTEM, "/tmp", true);
+        write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+        write_file(CARD_CONF "/x/zones.bundle", bundle.data, bundle.len);
+        write_file(CARD_SYS "/x/zones.bundle", bundle.data, bundle.len);
+        snprintf(sh.cwd, sizeof(sh.cwd), "%s", inside[i][0]);
+        char line[160];
+        snprintf(line, sizeof(line), "install --from %s", inside[i][1]);
+        tz(line);
+        if (strstr(out, PATH_ROOT_ONLY_WHY) || !installed()) {
+            printf("refused or not installed: %s from %s\n%s", inside[i][1], inside[i][0], out);
+            CHECK(0);
+        }
+        finish();
+    }
+    // The working directory counts before the check: from /tmp a relative name is in /tmp.
+    start();
+    files_make_dirs(&FS_SYSTEM, "/tmp", true);
+    write_file("/tmp/zones.bundle", bundle.data, bundle.len);
+    strcpy(sh.cwd, "/tmp");
+    tz("install --from zones.bundle");
+    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
+    CHECK(!installed());
+    CHECK(exists("/tmp/zones.bundle"));
     finish();
 }
 
@@ -577,8 +652,8 @@ TEST(from_the_root_a_colon_or_a_directory_is_refused) {
 // whole, and one of 156 is a long line, which no bundle starts with. A longer line is skipped
 // whole: one line, not one per piece.
 static void install_text(const char *text) {
-    write_file(CARD_INBOX "/t.bundle", text, strlen(text));
-    tz("install --from " CARD_INBOX "/t.bundle");
+    write_file(CARD_CONF "/t.bundle", text, strlen(text));
+    tz("install --from " CARD_CONF "/t.bundle");
 }
 
 TEST(lines_are_read_as_f_gets_read_them) {
@@ -605,44 +680,44 @@ TEST(lines_are_read_as_f_gets_read_them) {
 
 TEST(from_a_bad_gzipped_file_installs_nothing_and_keeps_it) {
     start();
-    write_file(CARD_INBOX "/cut.gz", bundle_gz.data, bundle_gz.len - 9);
-    tz("install --from " CARD_INBOX "/cut.gz");
+    write_file(CARD_CONF "/cut.gz", bundle_gz.data, bundle_gz.len - 9);
+    tz("install --from " CARD_CONF "/cut.gz");
     nothing_installed("not a zone bundle (");
-    CHECK(exists(CARD_INBOX "/cut.gz"));
+    CHECK(exists(CARD_CONF "/cut.gz"));
     finish();
     start();
     uint8_t *big = noise(GZ_CAP + 1);
     big[0] = 0x1f, big[1] = 0x8b;                       // gzip's magic, past the gzipped cap
-    write_file(CARD_INBOX "/big.gz", big, GZ_CAP + 1);
-    tz("install --from " CARD_INBOX "/big.gz");
+    write_file(CARD_CONF "/big.gz", big, GZ_CAP + 1);
+    tz("install --from " CARD_CONF "/big.gz");
     nothing_installed("over 16 KB gzipped: not a zone bundle");
-    CHECK(exists(CARD_INBOX "/big.gz"));
+    CHECK(exists(CARD_CONF "/big.gz"));
     finish();
     free(big);
     start();
     uint8_t *zeros = calloc(1, SIZE_CAP + 1);
     blob_t bomb = gzip_of(zeros, SIZE_CAP + 1);
-    write_file(CARD_INBOX "/bomb.gz", bomb.data, bomb.len);
-    tz("install --from " CARD_INBOX "/bomb.gz");
+    write_file(CARD_CONF "/bomb.gz", bomb.data, bomb.len);
+    tz("install --from " CARD_CONF "/bomb.gz");
     nothing_installed("over 64 KB unpacked");
     finish();
     free(bomb.data);
     free(zeros);
     start();                                            // too little heap for the decoder
     heap_free_now = HEAP_RESERVE + GZ_HEAP - 1;
-    write_file(CARD_INBOX "/zones.bundle.gz", bundle_gz.data, bundle_gz.len);
-    tz("install --from " CARD_INBOX "/zones.bundle.gz");
+    write_file(CARD_CONF "/zones.bundle.gz", bundle_gz.data, bundle_gz.len);
+    tz("install --from " CARD_CONF "/zones.bundle.gz");
     nothing_installed("not enough memory to unpack");
-    CHECK(exists(CARD_INBOX "/zones.bundle.gz"));
+    CHECK(exists(CARD_CONF "/zones.bundle.gz"));
     finish();
 }
 
 TEST(from_a_file_that_is_not_a_bundle_installs_nothing) {
     start();
-    write_file(CARD_INBOX "/notes.txt", "my notes\n", 9);
-    tz("install --from " CARD_INBOX "/notes.txt");
+    write_file(CARD_CONF "/notes.txt", "my notes\n", 9);
+    tz("install --from " CARD_CONF "/notes.txt");
     nothing_installed("what came isn't a zone bundle");
-    CHECK(exists(CARD_INBOX "/notes.txt"));
+    CHECK(exists(CARD_CONF "/notes.txt"));
     finish();
 }
 
@@ -653,8 +728,8 @@ TEST(from_a_file_that_is_not_a_bundle_installs_nothing) {
 TEST(the_check_reads_a_bounded_number_of_lines_per_step) {
     start();
     clock_tick = 10000;                                 // half of tzzone.c's TZZONE_STEP_US
-    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-    tz("install --from " CARD_INBOX "/zones.bundle");
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_CONF "/zones.bundle");
     CHECK(installed());
     CHECK(steps_run >= 598 / 32);
     CHECK_EQ(failed_calls, 0);
@@ -683,8 +758,8 @@ TEST(a_64_kb_bundle_installs_in_steps) {
         n += (size_t)k;
         zones++;
     }
-    write_file(CARD_INBOX "/big.bundle", big, n);
-    tz("install --from " CARD_INBOX "/big.bundle");
+    write_file(CARD_CONF "/big.bundle", big, n);
+    tz("install --from " CARD_CONF "/big.bundle");
     char want[96];
     snprintf(want, sizeof(want), "tzdata 2099z, %u zones, in " TZZONE_BUNDLE "\n", zones);
     CHECK(strstr(out, want) != NULL);
@@ -701,10 +776,10 @@ TEST(a_64_kb_bundle_installs_in_steps) {
 static void ctrl_c_at_every_step(bool from) {
     start();
     if (from)
-        write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+        write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
     clock_tick = 10000;
     answer_chunk = 2048;
-    tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+    tz(from ? "install --from " CARD_CONF "/zones.bundle" : "install");
     int total = steps_run;
     CHECK(installed() && total > 10);
     finish();
@@ -712,15 +787,15 @@ static void ctrl_c_at_every_step(bool from) {
     for (int k = 1; k <= total; k++) {
         start();
         if (from)
-            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+            write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
         clock_tick = 10000;
         answer_chunk = 2048;
         cancel_at = k;
-        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        tz(from ? "install --from " CARD_CONF "/zones.bundle" : "install");
         bool in = exists(TZZONE_BUNDLE);
         CHECK(!in || installed());                      // never part of one
         if (from)
-            CHECK(exists(CARD_INBOX "/zones.bundle") || installed());
+            CHECK(exists(CARD_CONF "/zones.bundle") || installed());
         installs += in;
         finish();
     }
@@ -741,22 +816,22 @@ TEST(a_read_error_during_the_check_installs_nothing) {
         clock_tick = 10000;
         answer_chunk = 2048;
         if (from)
-            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+            write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+        tz(from ? "install --from " CARD_CONF "/zones.bundle" : "install");
         int total = steps_run;
         finish();
         start();
         clock_tick = 10000;
         answer_chunk = 2048;
         if (from)
-            write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
+            write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
         fail_reads_at = total - 8;                      // inside the scan: it ends 3 steps early
         before_step = fail_reads;
-        tz(from ? "install --from " CARD_INBOX "/zones.bundle" : "install");
+        tz(from ? "install --from " CARD_CONF "/zones.bundle" : "install");
         nothing_installed("reading the staged bundle: the card failed a read or write (sd shows "
                           "the counts); the card's is unchanged");
         if (from)
-            CHECK(exists(CARD_INBOX "/zones.bundle"));
+            CHECK(exists(CARD_CONF "/zones.bundle"));
         finish();
     }
 }
@@ -769,8 +844,8 @@ TEST(a_refused_commit_installs_nothing) {
     write_file(TZZONE_BUNDLE, "old\n", 4);
     fs_file_t busy;
     CHECK_EQ(fs_open(&busy, &FS_SYSTEM, TZZONE_BUNDLE, FS_O_READ), FS_OK);
-    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-    tz("install --from " CARD_INBOX "/zones.bundle");
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_CONF "/zones.bundle");
     char want[64];
     snprintf(want, sizeof(want), TZZONE_BUNDLE ": in use by another command");
     CHECK(strstr(out, want) != NULL);
@@ -779,7 +854,7 @@ TEST(a_refused_commit_installs_nothing) {
     fs_close(&busy);
     fs_stat_t st;
     CHECK(fs_stat(&FS_SYSTEM, TZZONE_BUNDLE, &st) == FS_OK && st.size == 4);
-    CHECK(exists(CARD_INBOX "/zones.bundle"));
+    CHECK(exists(CARD_CONF "/zones.bundle"));
     finish();
 }
 
@@ -795,8 +870,8 @@ static void install_with_saved(const char *name, const char *rule) {
     start();
     snprintf(config.tz_name, sizeof(config.tz_name), "%s", name);
     snprintf(config.tz_rule, sizeof(config.tz_rule), "%s", rule);
-    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-    tz("install --from " CARD_INBOX "/zones.bundle");
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_CONF "/zones.bundle");
     CHECK(installed());
     CHECK(strstr(out, "timectl zone install: tzdata 2026f, 598 zones, in " TZZONE_BUNDLE "\n") !=
           NULL);
@@ -830,8 +905,8 @@ TEST(the_report_on_the_saved_zone) {
     snprintf(config.tz_rule, sizeof(config.tz_rule), "%s", madrid);
     clock_tick = 10000;
     before_step = set_zone_at_step_3;
-    write_file(CARD_INBOX "/zones.bundle", bundle.data, bundle.len);
-    tz("install --from " CARD_INBOX "/zones.bundle");
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    tz("install --from " CARD_CONF "/zones.bundle");
     CHECK(installed());
     CHECK(strstr(out, "the zone was changed during the install; 'timectl zone' shows it\n") != NULL);
     CHECK(strstr(out, "unchanged") == NULL);
@@ -854,6 +929,7 @@ TEST_MAIN(
     RUN(from_a_plain_or_gzipped_file);
     RUN(from_a_file_read_and_removed_as_the_consoles);
     RUN(from_the_root_a_colon_or_a_directory_is_refused);
+    RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);

@@ -62,6 +62,11 @@ bool path_is_protected(const char *path);
 // safe.
 bool path_is_root_only(const char *path);
 
+// The refusal's tail for a command that names a file it trusts (`man install --from`, `timectl
+// zone install --from`, users.md §8.1): "<command>: <name>: " PATH_ROOT_ONLY_WHY "\n".
+#define PATH_ROOT_ONLY_WHY                                                                     \
+    "the file must be in /sys or /var/conf, where only root writes: copy it there first"
+
 // Is `path` an entry in the log directory (/sys/log/<name>) as FatFs will follow it: the same
 // spellings path_is_protected() takes for /sys, and "log" compared the same way? For
 // fs/fat/logreaders.c, which decides by it whether a reader of the file holds a lock slot. False

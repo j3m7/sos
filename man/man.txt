@@ -70,13 +70,18 @@ DESCRIPTION
     without it.
 
     'man install --from <file>' installs a page archive that is already on
-    the card, such as /var/inbox/man.tgz, into /sys/man; the file stays.
-    Console only: it names the source of the pages. The way to get the
-    archive there is tools/man-install.sh <host> on the development machine,
-    which copies man/pages.tar.gz over SFTP to /var/inbox/man.tgz; then, on
-    the console:
+    the card into /sys/man; the file stays. Console only: it names the
+    source of the pages, and takes it only from /sys or /var/conf, where only
+    root writes (a file anywhere else is refused: 'the file must be in /sys
+    or /var/conf ... copy it there first'). The way to get the archive there
+    is tools/man-install.sh <host> on the development machine, which copies
+    man/pages.tar.gz over SFTP to /var/inbox/man.tgz; then, on the console:
 
-        man install --from /var/inbox/man.tgz
+        mv /var/inbox/man.tgz /var/conf/man.tgz
+        man install --from /var/conf/man.tgz
+        rm /var/conf/man.tgz
+
+    (mv replaces nothing, so the copy is removed when done.)
 
     An archive of your own is made the same way, from a directory of pages:
     tar czf my.tgz -C <dir> ls.txt cat.txt ... (names, not '.').
@@ -100,7 +105,8 @@ FILES
     /sys/man/<topic>.txt   the installed pages
     /sys/man.tgz           the archive of the last complete install
     /var/man/<topic>.txt   your own pages
-    /var/inbox/man.tgz     where tools/man-install.sh puts the archive
+    /var/inbox/man.tgz     where tools/man-install.sh puts the archive; the
+                           console moves it to /var/conf for --from
 
 SEE ALSO
     help, more, intro, tar

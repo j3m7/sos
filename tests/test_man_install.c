@@ -34,6 +34,7 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gz.h"
+#include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
 #include "man/man.h"
@@ -292,7 +293,7 @@ static shell_t sh;
 static void start(void) {
     fs_mem_reset();
     fs_init(fs_mem_own_lock(false));           // stage.c's calls go through the layer to this card
-    files_make_dirs(&FS_SYSTEM, CARD_INBOX, true);
+    files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -565,8 +566,9 @@ TEST(a_404_tries_nothing_else) {
     CHECK_EQ(http_starts, 1);
     CHECK(strstr(last_url, "/main/") == NULL);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab) on GitHub") != NULL);
-    CHECK(strstr(out, "'man install --from " CARD_INBOX "/man.tgz' on the console installs it\n")
-          != NULL);                                     // the whole hint, not cut
+    CHECK(strstr(out, "  mv " "/var/inbox" "/man.tgz " CARD_CONF "/man.tgz\n"
+                      "  man install --from " CARD_CONF "/man.tgz\n"
+                      "  rm " CARD_CONF "/man.tgz\n") != NULL);   // the whole hint, not cut
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);
@@ -580,7 +582,7 @@ TEST(a_dirty_build_asks_nothing) {
     man("install");
     CHECK_EQ(http_starts, 0);
     CHECK(strstr(out, "no pages for this firmware (0123456789ab-dirty)") != NULL);
-    CHECK(strstr(out, "on the console installs it\n") != NULL);
+    CHECK(strstr(out, "  man install --from " CARD_CONF "/man.tgz\n") != NULL);
     CHECK_EQ(failed_calls, 1);
     finish();
 }
@@ -606,29 +608,29 @@ TEST(a_download_past_the_cap_stops) {
 // archive --from installs and stays too (#979).
 TEST(from_a_file_that_is_not_an_archive) {
     start();
-    write_file(CARD_INBOX "/notes.txt", "my notes\nnothing like a page\n");
-    man("install --from " CARD_INBOX "/notes.txt");
-    CHECK(strstr(out, CARD_INBOX "/notes.txt: not in gzip format: nothing installed") != NULL);
-    CHECK(exists(CARD_INBOX "/notes.txt"));
+    write_file(CARD_CONF "/notes.txt", "my notes\nnothing like a page\n");
+    man("install --from " CARD_CONF "/notes.txt");
+    CHECK(strstr(out, CARD_CONF "/notes.txt: not in gzip format: nothing installed") != NULL);
+    CHECK(exists(CARD_CONF "/notes.txt"));
     static uint8_t just_text[] = "just text\n";
     blob_t text = {just_text, 10};
     blob_t gz = gzip_of(text);                          // gzipped, but not a tar
-    put_file(CARD_INBOX "/text.gz", gz);
-    man("install --from " CARD_INBOX "/text.gz");
+    put_file(CARD_CONF "/text.gz", gz);
+    man("install --from " CARD_CONF "/text.gz");
     CHECK(strstr(out, "nothing installed") != NULL);
     free(gz.data);
     blob_t none = tgz_of(NULL, 0);                      // a tar with no entry at all
-    put_file(CARD_INBOX "/none.tgz", none);
-    man("install --from " CARD_INBOX "/none.tgz");
+    put_file(CARD_CONF "/none.tgz", none);
+    man("install --from " CARD_CONF "/none.tgz");
     CHECK(strstr(out, "no <topic>.txt in it: not a page archive") != NULL);
     free(none.data);
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(failed_calls, 3);
-    put_file(CARD_INBOX "/man.tgz", pages);
-    man("install --from " CARD_INBOX "/man.tgz");
-    CHECK(strstr(out, "checking " CARD_INBOX "/man.tgz\n2 pages checked; installing\n") != NULL);
+    put_file(CARD_CONF "/man.tgz", pages);
+    man("install --from " CARD_CONF "/man.tgz");
+    CHECK(strstr(out, "checking " CARD_CONF "/man.tgz\n2 pages checked; installing\n") != NULL);
     CHECK(strstr(out, "2 pages installed") != NULL);
-    CHECK(file_is(CARD_INBOX "/man.tgz", pages));       // the source stays (#979)
+    CHECK(file_is(CARD_CONF "/man.tgz", pages));       // the source stays (#979)
     CHECK(file_is(CARD_MAN_ARCHIVE, pages));            // and is kept
     CHECK_EQ(http_starts, 0);
     CHECK_EQ(staged_left(), 0);
@@ -676,10 +678,10 @@ TEST(an_install_keeps_the_archive) {
     CHECK(file_is(CARD_MAN_ARCHIVE, pages));
     CHECK(!exists(CARD_SYS "/man.bundle"));
     blob_t other = TGZ({"ls.txt", '0', "NAME\n    ls - other\n", 0});
-    put_file(CARD_INBOX "/man.tgz", other);
-    man("install --from " CARD_INBOX "/man.tgz");
+    put_file(CARD_CONF "/man.tgz", other);
+    man("install --from " CARD_CONF "/man.tgz");
     CHECK(file_is(CARD_MAN_ARCHIVE, other));
-    CHECK(exists(CARD_INBOX "/man.tgz"));
+    CHECK(exists(CARD_CONF "/man.tgz"));
     man("install --from " CARD_MAN_ARCHIVE);
     CHECK(strstr(out, "1 page installed") != NULL);
     CHECK(file_is(CARD_MAN_ARCHIVE, other));
@@ -711,9 +713,9 @@ TEST(a_failed_kept_copy) {
         old_pages();
         if (had)
             put_file(CARD_MAN_ARCHIVE, pages);
-        put_file(CARD_INBOX "/man.tgz", arc);
+        put_file(CARD_CONF "/man.tgz", arc);
         kept_writes_ok = 1;                             // the second write fails
-        man("install --from " CARD_INBOX "/man.tgz");
+        man("install --from " CARD_CONF "/man.tgz");
         CHECK(strstr(out, "writing " CARD_MAN_ARCHIVE ": ") != NULL);
         CHECK(strstr(out, "(the archive won't be kept)") != NULL);
         CHECK(strstr(out, "3 pages installed") != NULL);
@@ -866,8 +868,8 @@ TEST(a_download_with_another_hash_installs_nothing) {
     CHECK(untouched() && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);
-    put_file(CARD_INBOX "/man.tgz", pages);             // --from isn't checked (console only)
-    man("install --from " CARD_INBOX "/man.tgz");
+    put_file(CARD_CONF "/man.tgz", pages);             // --from isn't checked (console only)
+    man("install --from " CARD_CONF "/man.tgz");
     CHECK(strstr(out, "2 pages installed") != NULL);
     finish();
 }
@@ -884,8 +886,8 @@ TEST(too_little_heap_installs_nothing) {
     CHECK(untouched() && !exists(CARD_MAN_ARCHIVE));
     CHECK_EQ(staged_left(), 0);
     CHECK_EQ(failed_calls, 1);
-    put_file(CARD_INBOX "/man.tgz", pages);
-    man("install --from " CARD_INBOX "/man.tgz");
+    put_file(CARD_CONF "/man.tgz", pages);
+    man("install --from " CARD_CONF "/man.tgz");
     CHECK(strstr(out, "not enough memory to unpack") != NULL);
     CHECK(untouched());
     finish();
@@ -930,13 +932,13 @@ TEST(a_plain_install_removes_nothing) {
 // removes exactly those, from GitHub and --from (either order) alike.
 TEST(clean_asks_then_removes_the_listed_pages) {
     static const char *const ways[] = {"install --clean",
-                                       "install --clean --from " CARD_INBOX "/man.tgz",
-                                       "install --from " CARD_INBOX "/man.tgz --clean"};
+                                       "install --clean --from " CARD_CONF "/man.tgz",
+                                       "install --from " CARD_CONF "/man.tgz --clean"};
     for (int w = 0; w < 3; w++) {
         start();
         old_pages();
         serve(pages);
-        put_file(CARD_INBOX "/man.tgz", pages);
+        put_file(CARD_CONF "/man.tgz", pages);
         man(ways[w]);
         CHECK(strstr(out, "2 pages installed") != NULL);
         CHECK(strstr(out, "pages in " CARD_MAN_DIR " not in this archive:\n") != NULL);
@@ -1104,14 +1106,83 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
     CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
     man("");
     CHECK(strstr(out, "  ls ") != NULL && strstr(out, "  cat ") != NULL);
-    put_file(CARD_INBOX "/man.tgz", pages);
-    man("install --from " CARD_INBOX "/man.tgz");       // console only, read as its cred
+    put_file(CARD_CONF "/man.tgz", pages);
+    man("install --from " CARD_CONF "/man.tgz");       // console only, read as its cred
     CHECK(strstr(out, "2 pages installed") != NULL);
     creds_as_user = false;
     man("install --clean");
     answer("yes");
     CHECK(strstr(out, "man install: removed 2 old pages: ") != NULL);
     CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
+    finish();
+}
+
+// users.md §8.1: --from takes an archive only from /sys or /var/conf, where only root writes,
+// the path as it resolves; anywhere else, the inbox included, is refused with the same words as
+// `timectl zone install --from`, and nothing is read, installed or removed.
+TEST(from_takes_a_file_only_from_sys_or_var_conf) {
+    const char *outside[] = {
+        "/var/inbox/man.tgz", "/man.tgz", "/tmp/man.tgz", "/var/man.tgz", "/var/confx/man.tgz",
+        "/var/conf.old/man.tgz", "/sysx/man.tgz", "/var/conf/../man.tgz",
+        "/var/conf/../inbox/man.tgz", "/sys/../man.tgz", "/var/conf/../../man.tgz", "../man.tgz",
+        "man.tgz", "/0:/var/conf/man.tgz", "/var/inbox/../../var/conf/../man.tgz", "/",
+    };
+    for (unsigned i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+        start();
+        old_pages();
+        files_make_dirs(&FS_SYSTEM, "/var/inbox", true);
+        put_file("/var/inbox/man.tgz", pages);
+        put_file("/man.tgz", pages);
+        put_file("/var/man.tgz", pages);
+        char line[160];
+        snprintf(line, sizeof(line), "install --from %s", outside[i]);
+        man(line);
+        if (!strstr(out, PATH_ROOT_ONLY_WHY) || !strstr(out, "man install --from: ")) {
+            printf("not refused: %s\n%s", outside[i], out);
+            CHECK(0);
+        }
+        CHECK(untouched() && !exists(CARD_MAN_ARCHIVE));
+        CHECK(exists("/var/inbox/man.tgz") && exists("/man.tgz"));
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(staged_left(), 0);
+        finish();
+    }
+    // The same archive from /var/conf and /sys, spelled any way that stays there: {cwd, name}.
+    static const char *const inside[][2] = {
+        {"/", CARD_CONF "/man.tgz"}, {"/", "/var//conf/./man.tgz"},
+        {"/", "/var/conf/x/../man.tgz"}, {"/", "/sys/x/man.tgz"}, {"/", "/sys/../sys/x/man.tgz"},
+        {CARD_CONF, "man.tgz"}, {CARD_CONF "/x", "../man.tgz"}, {"/tmp", "../var/conf/man.tgz"},
+        {CARD_SYS, "x/man.tgz"},
+    };
+    for (unsigned i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
+        start();
+        files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
+        files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
+        files_make_dirs(&FS_SYSTEM, "/tmp", true);
+        put_file(CARD_CONF "/man.tgz", pages);
+        put_file(CARD_SYS "/x/man.tgz", pages);
+        snprintf(sh.cwd, sizeof(sh.cwd), "%s", inside[i][0]);
+        char line[160];
+        snprintf(line, sizeof(line), "install --from %s", inside[i][1]);
+        man(line);
+        if (strstr(out, PATH_ROOT_ONLY_WHY) || !strstr(out, "2 pages installed")) {
+            printf("refused or not installed: %s from %s\n%s", inside[i][1], inside[i][0], out);
+            CHECK(0);
+        }
+        finish();
+    }
+    // A relative name is taken from the working directory before the check.
+    start();
+    files_make_dirs(&FS_SYSTEM, "/tmp", true);
+    put_file("/tmp/man.tgz", pages);
+    strcpy(sh.cwd, "/tmp");
+    man("install --from man.tgz");
+    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
+    CHECK(exists("/tmp/man.tgz") && !exists(CARD_MAN_ARCHIVE));
+    // --clean with it: the question isn't asked for a refused file.
+    man("install --clean --from /tmp/man.tgz");
+    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
+    CHECK_EQ(asks, 0);
     finish();
 }
 
@@ -1132,8 +1203,8 @@ TEST(a_partial_install_never_cleans) {
     CHECK(strstr(out, "1 entry refused: nothing installed") != NULL);
     CHECK(strstr(out, "not in this archive") == NULL);
     free(skips.data);
-    write_file(CARD_INBOX "/notes.txt", "my notes\n");  // not an archive
-    man("install --clean --from " CARD_INBOX "/notes.txt");
+    write_file(CARD_CONF "/notes.txt", "my notes\n");  // not an archive
+    man("install --clean --from " CARD_CONF "/notes.txt");
     CHECK(strstr(out, "not in gzip format") != NULL);
     answer_status = 404;
     man("install --clean");
@@ -1238,9 +1309,9 @@ TEST(a_from_file_past_the_cap_is_refused) {
     size_t big = 256 * 1024 + 1;
     uint8_t *body = calloc(1, big);
     memcpy(body, pages.data, pages.len);
-    put_file(CARD_INBOX "/big.tgz", (blob_t){body, big});
-    man("install --from " CARD_INBOX "/big.tgz");
-    CHECK(strstr(out, CARD_INBOX "/big.tgz: over 256 KB: not a page archive: nothing installed")
+    put_file(CARD_CONF "/big.tgz", (blob_t){body, big});
+    man("install --from " CARD_CONF "/big.tgz");
+    CHECK(strstr(out, CARD_CONF "/big.tgz: over 256 KB: not a page archive: nothing installed")
           != NULL);
     CHECK(strstr(out, "checking") == NULL);
     CHECK(!exists(CARD_MAN_DIR) && !exists(CARD_MAN_ARCHIVE));
@@ -1336,6 +1407,7 @@ TEST_MAIN(
     RUN(clean_asks_then_removes_the_listed_pages);
     RUN(clean_answers_only_its_own_question_on_its_card);
     RUN(clean_from_ssh_installs_without_it);
+    RUN(from_takes_a_file_only_from_sys_or_var_conf);
     RUN(a_partial_install_never_cleans);
     RUN(many_old_pages_over_two_questions);
     RUN(a_stop_or_card_change_before_the_pages_installs_nothing);

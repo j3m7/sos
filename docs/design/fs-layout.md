@@ -73,7 +73,7 @@ What this note fixes:
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
 │   ├── man/                 the user's own manual pages, <topic>.txt (#979)
-│   ├── inbox/               files uploaded for a console install (man.bundle, zones.bundle)
+│   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle)
 │   └── tmp/                 staging for /var/mail and /var/lua
 └── everything else          the user's own files
 ```
@@ -156,10 +156,13 @@ be made to write something the caller chose:
 - **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from
   a non-console shell. Reviews check this for every new one. The console may supply one: the
   host tools' offline route (§8) uses `man install --from <file>` and
-  `time zone install --from <file>`, which are console-only.
+  `time zone install --from <file>`, which are console-only, and take the file only from `/sys`
+  or `/var/conf`, where only root writes (users.md §8.1): a file another user could have
+  written would otherwise be installed under root's name.
 
 Content from anywhere else, a newer tzdata or pages for an unpushed build, comes in by the
-console's `--from` route, where the person at the console names the file.
+console's `--from` route, where the person at the console names a file in `/sys` or
+`/var/conf`.
 
 ## 4. Writing and replacing files
 
@@ -355,14 +358,17 @@ The PR that lands the move says so.
     1. Upload the file over SFTP into `/var/inbox` (SSH-writable, made by the skeleton):
        `man/pages.tar.gz` → `/var/inbox/man.tgz`, `tz/zones.bundle` →
        `/var/inbox/zones.bundle`.
-    2. Print the console command to finish: `man install --from /var/inbox/man.tgz`, or
-       `time zone install --from /var/inbox/zones.bundle`.
+    2. Print the console commands to finish: `mv /var/inbox/man.tgz /var/conf/man.tgz`, `man
+       install --from /var/conf/man.tgz` (and `rm /var/conf/man.tgz`), or `mv
+       /var/inbox/zones.bundle /var/conf/`, `timectl zone install --from
+       /var/conf/zones.bundle`. The inbox is writable by every shell, so `--from` refuses a file
+       there (users.md §8.1); the console moves it to `/var/conf` first.
 
     The `--from` forms are console-only (§3.1). They check the file exactly as a download is
-    checked, install it through `/sys/tmp`, and delete the inbox file. `/var/inbox` gets a
+    checked, install it through `/sys/tmp`, and delete the file (the `/var/conf` one). `/var/inbox` gets a
     line in §2's tree. Pages then always arrive as the one file (the gzipped tar since #991);
     `man-install.sh` no longer copies single `.txt` files. (Since #979 `man install --from`
-    leaves the inbox file in place.)
+    leaves its source file in place.)
   - `tools/board/smoke.py`.
 - **Docs and man pages that name the paths:**
   - docs/files.md, docs/system.md (and its stale line 135: "nothing is stored under it yet"
