@@ -1824,22 +1824,16 @@ add_test(NAME fsck_repair COMMAND test_fsck_repair --except exfat_random_damage
 set_tests_properties(fsck_repair_exfat_random fsck_repair_exfat_long_dir
     fsck_repair fsck tzrule PROPERTIES COST 100)
 
-# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them
-# (src/fs/fat/logreaders.c), over real FatFs with its calls wrapped as in the firmware.
-add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c fsck_disk.c
+# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them, through
+# the file layer over its card in memory (FS_MEM_SRC) and over ext4 as its twin.
+add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/fs/fat/logreaders.c ${SOS_ROOT}/src/fs/fat/fclose_wrap.c
     ${SOS_ROOT}/src/lua/lua_held.c ${SOS_ROOT}/src/files/tail.c
-    ${FS_FAT_SRC})
-target_include_directories(test_logreaders_cmds BEFORE PRIVATE ${FATFS_DIR} ${SDCARD_DIR}/include)
+    ${FS_MEM_SRC})
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
-target_link_libraries(test_logreaders_cmds PRIVATE fatfs_host)
-target_link_options(test_logreaders_cmds PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-    -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
-    -Wl,--wrap=f_lseek -Wl,--wrap=f_gets)
 add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
 # src/man/man.c's install through the file layer over its card in memory (FS_MEM_SRC, room for
 # 256 entries: /sys/man's 70 old pages; over ext4 as its twin), with a scripted HTTP client: the
@@ -2674,6 +2668,7 @@ sos_ext4_twin(test_tail)
 sos_ext4_twin(test_du)
 sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
+sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 if (TARGET test_tz_install)
