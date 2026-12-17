@@ -47,6 +47,7 @@ typedef struct {
     char type;                  // the type letter as found
     uint64_t size;              // the data that follows (0 for links, devices, directories)
     int64_t mtime;              // seconds since 1970 (UTC), from the header
+    bool dated;                 // false: the header's date can't be read, and mtime is 0
     uint64_t offset;            // where its header starts in the archive
     const char *refused;        // non-NULL: the parser couldn't take its name (static text)
     char name[TAR_NAME_MAX];    // as the archive has it: pax path, GNU long name, prefix/name

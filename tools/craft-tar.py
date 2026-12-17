@@ -115,6 +115,24 @@ checksum(h)
 d[0:512] = h
 save(p, d)
 
+# Dates that can't be read (#1330): junk in the field, and a base-256 number over 2^63, on a
+# directory and two files; beside them a date that can, the date 0 (1970, as `tar --mtime=@0`
+# writes), and a directory given twice, dated and then not.
+zero, zdata = entry("nd/zero.txt", b"zero\n")
+zero.mtime = 0
+p = write("nodate.tar", [entry("nd", type_=tarfile.DIRTYPE), entry("nd/junk.txt", b"junk\n"),
+                         entry("nd/big.txt", b"big\n"), entry("nd/kept.txt", b"kept\n"),
+                         (zero, zdata), entry("twice", type_=tarfile.DIRTYPE),
+                         entry("twice", type_=tarfile.DIRTYPE)], fmt=tarfile.USTAR_FORMAT)
+d = blocks(p)
+for at, field in ((0, b"zzzzzzzzzzz\0"), (512, b"0000000x003\0"),
+                  (1536, b"\x80\x7f" + b"\xff" * 10), (5120, b"zzzzzzzzzzz\0")):
+    h = d[at:at + 512]
+    h[136:148] = field
+    checksum(h)
+    d[at:at + 512] = h
+save(p, d)
+
 # A checksum as the signed sum (old tars), on a name with bytes over 127 (UTF-8).
 p = write("signed.tar", [entry("café.txt", b"signed\n")], fmt=tarfile.USTAR_FORMAT)
 d = blocks(p)
