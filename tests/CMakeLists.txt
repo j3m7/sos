@@ -1809,9 +1809,26 @@ add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_se
 target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
     ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+set_target_properties(test_mail_cmd_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
 add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
+# The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
+# handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
+add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c
+    mail_fake_server.c
+    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/src/files/stage.c
+    ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/namehash.c
+    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
+    ${FS_MEM_SRC})
+target_include_directories(test_mail_cmd_psram_pico2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_mail_cmd_psram_pico2 PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
+    FS_MEM_ENTRIES=4096 SOS_FS_EXT4=1)
+target_link_libraries(test_mail_cmd_psram_pico2 PRIVATE wolfcrypt_host)
+add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
 
 # tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
@@ -2703,6 +2720,7 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
+target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_mime_view PRIVATE stub_shell_waits.c)
