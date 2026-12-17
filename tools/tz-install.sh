@@ -11,7 +11,8 @@
 #      place, so a copy cut short leaves no half bundle;
 #   2. has root run `timectl zone install --from /var/conf/zones.bundle` over one `ssh -T` session
 #      (the board checks the bundle, puts it in /sys/tz/zones.bundle and removes the /var/conf
-#      file once it is in place; after a failure the file stays, and the next run replaces it);
+#      file once it is in place; after a failure the file stays, and the next run replaces it; if the
+#      install could not be run at all (the second login failed), the file is removed again);
 #   3. checks that the board said the bundle was installed, and exits non-zero if not.
 #
 # No other user can have changed a file in /var/conf, so there is no hash to check. With any other
@@ -23,7 +24,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target=${1:?usage: tools/tz-install.sh root@<host>}
 # The name ssh will log in with: the one given, or the one its config picks for the host.
-login=$(ssh -G "$target" 2>/dev/null | awk '$1 == "user" { print $2; exit }')
+# A failing `ssh -G` (no ssh, a name it can't read) says so and stops: it is not "another login".
+if ! sshcfg=$(ssh -G "$target" 2>&1); then
+    echo "tz-install: ssh -G $target failed: $sshcfg" >&2
+    exit 2
+fi
+login=$(awk '$1 == "user" { print $2; exit }' <<<"$sshcfg")
 if [[ $login != root ]]; then
     echo "tz-install: the bundle goes to /sys/tz through /var/conf, which only root may write." >&2
     echo "Log in as root: tools/tz-install.sh root@${target#*@}" >&2
@@ -32,6 +38,20 @@ if [[ $login != root ]]; then
 fi
 host=${target#*@}
 tools/tz-bundle.sh --check
+# What a failure leaves in /var/conf, taken away again (best effort: the connection may be what
+# failed; the lines with a `-` go on past an error). The bundle itself stays after a failed
+# install (see above), but not when the install was never run.
+cleanup() {
+    sftp -b - "root@$host" >/dev/null 2>&1 <<'SFTP' || true
+-rm /var/conf/zones.bundle.part
+SFTP
+}
+cleanup_all() {
+    sftp -b - "root@$host" >/dev/null 2>&1 <<'SFTP' || true
+-rm /var/conf/zones.bundle.part
+-rm /var/conf/zones.bundle
+SFTP
+}
 # Written beside it and renamed into place; the rm and mkdir lines may fail (nothing there yet).
 if ! sftp -b - "root@$host" <<'SFTP'
 -mkdir /var
@@ -42,9 +62,16 @@ rename /var/conf/zones.bundle.part /var/conf/zones.bundle
 SFTP
 then
     echo "tz-install: couldn't put the bundle in /var/conf on $host" >&2
+    cleanup                                 # a `.part` the put left
     exit 1
 fi
 echo "put tzdata $(cat tz/VERSION) in /var/conf/zones.bundle on $host; installing it:"
-exec tools/board/rootrun.py "root@$host" \
+status=0
+tools/board/rootrun.py "root@$host" \
     "timectl zone install --from /var/conf/zones.bundle" \
-    "timectl zone install: tzdata $(cat tz/VERSION), [0-9]+ zones, in /sys/tz/zones.bundle"
+    "timectl zone install: tzdata $(cat tz/VERSION), [0-9]+ zones, in /sys/tz/zones.bundle" ||
+    status=$?
+if [[ $status -eq 2 ]]; then                # rootrun never got to run it (the login failed)
+    cleanup_all
+fi
+exit "$status"

@@ -21,7 +21,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target=${1:?usage: tools/man-install.sh root@<host>}
 # The name ssh will log in with: the one given, or the one its config picks for the host.
-login=$(ssh -G "$target" 2>/dev/null | awk '$1 == "user" { print $2; exit }')
+# A failing `ssh -G` (no ssh, a name it can't read) says so and stops: it is not "another login".
+if ! sshcfg=$(ssh -G "$target" 2>&1); then
+    echo "man-install: ssh -G $target failed: $sshcfg" >&2
+    exit 2
+fi
+login=$(awk '$1 == "user" { print $2; exit }' <<<"$sshcfg")
 if [[ $login != root ]]; then
     echo "man-install: the pages go to /sys/man through /var/conf, which only root may write." >&2
     echo "Log in as root: tools/man-install.sh root@${target#*@}" >&2
@@ -33,7 +38,16 @@ tools/man-bundle.sh --check >/dev/null 2>&1 || {
     echo "man/pages.tar.gz is out of date: run tools/man-bundle.sh first" >&2
     exit 1
 }
-# Written beside it and renamed into place; the rm and mkdir lines may fail (nothing there yet).
+# What a failure leaves in /var/conf, taken away again (best effort: the connection may be what
+# failed; the lines with a `-` go on past an error).
+cleanup() {
+    sftp -b - "root@$host" >/dev/null 2>&1 <<'SFTP' || true
+-rm /var/conf/man.tgz.part
+-rm /var/conf/man.tgz
+SFTP
+}
+# Written beside it and renamed into place, so a copy cut short leaves no half archive under the
+# real name; the rm and mkdir lines may fail (nothing there yet).
 if ! sftp -b - "root@$host" <<'SFTP'
 -mkdir /var
 -mkdir /var/conf
@@ -43,10 +57,17 @@ rename /var/conf/man.tgz.part /var/conf/man.tgz
 SFTP
 then
     echo "man-install: couldn't put the archive in /var/conf on $host" >&2
+    cleanup                                 # a `.part` the put left, or the old archive's gap
     exit 1
 fi
 # The install, then the copy removed: `man install --from` keeps the file, and a copy left there
-# would be installed again by the next --from of the same name.
-exec tools/board/rootrun.py "root@$host" \
+# would be installed again by the next --from of the same name. Its own rm line does that; if the
+# second connection never got to run it (a login that failed), the copy is removed from here.
+status=0
+tools/board/rootrun.py "root@$host" \
     "man install --from /var/conf/man.tgz" 'man install: [0-9]+ pages? installed in /sys/man' \
-    "rm /var/conf/man.tgz" ""
+    "rm /var/conf/man.tgz" "" || status=$?
+if [[ $status -ne 0 ]]; then
+    cleanup
+fi
+exit "$status"

@@ -7,8 +7,11 @@
 
 Each <line> is typed into one `ssh -T` session (boardio.Ssh: a line is sent when the previous one
 has ended, which is when the board shows its prompt, not after a guess at how long it takes), and
-what it printed must match the regular expression <expect> (an empty one: it must print nothing
-that looks like a refusal or an error). Every line is run, even after one that failed, so a
+what it printed must match the regular expression <expect>. An empty <expect> means the line must
+print nothing at all: the commands it is for (`rm`) say nothing when they work, and a refusal
+or an error is told in whatever words the firmware has for it ("needs root", "only on the serial
+console", "not allowed to change this path", "no such file"), which no list of them would
+keep up with. Every line is run, even after one that failed, so a
 cleanup line at the end still cleans up; the exit status says whether they all did what they were
 expected to.
 
@@ -26,9 +29,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 LINE_TIMEOUT = 180                  # a download and an install take a while
-# What an empty <expect> forbids: the board's own words for not doing it.
-FAILED = re.compile(r"needs root|nothing installed|not installed|refused|failed|error|"
-                    r"no such|not found|busy:|unknown command", re.I)
 
 
 def main(argv):
@@ -54,7 +54,7 @@ def main(argv):
             print(f"{host}# {line}")
             if out:
                 print(out)
-            good = bool(re.search(expect, out, re.M)) if expect else not FAILED.search(out)
+            good = bool(re.search(expect, out, re.M)) if expect else not out.strip()
             if not good:
                 print(f"rootrun: not what was expected from {line!r}"
                       + (f" (wanted /{expect}/)" if expect else ""), file=sys.stderr)
