@@ -873,13 +873,15 @@ static void status(shell_t *sh) {
 }
 
 void psram_command(shell_t *sh, char *args) {
+    // Root's, on any channel, the bare status too (the word is SHELL_ROOT: shell_dispatch() refuses
+    // it first; this is the second layer).
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, "psram");
+        return;
+    }
     char *w1 = args ? strtok(args, " ") : NULL, *w2 = w1 ? strtok(NULL, " ") : NULL;
     if (!w1) {
         status(sh);
-        return;
-    }
-    if (!shell_is_root(sh)) {              // as pin: SHELL_ROOT only hides it from Tab
-        shell_refuse_root(sh, "psram");
         return;
     }
     if (!psram_is_available() || !heap_pool_ready(HEAP_POOL_PSRAM)) {
