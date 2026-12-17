@@ -84,7 +84,7 @@ add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 find_program(PYTHON3_EXE python3)
 if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
-    # tools/lint-console-only.py: a SHELL_ADMIN command's page marks it console only (#542).
+    # tools/lint-console-only.py: a SHELL_ROOT command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
     # tools/lint-fs-headers.py: FatFs's and lwext4's headers stay inside src/fs (#1198), on the
     # tree and on planted files.
@@ -952,13 +952,31 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 
 # The `user` and `key` commands (src/ssh/ssh_cmd.c) over the real configuration code, in a
 # stand-in shell: forms, gates, refusals, the key lists (docs/design/users.md §9).
-add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c
+add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
     ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
 target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
+
+# A tripwire over the sources: every rights gate (shell_require_root(), shell_require_console(),
+# the predicates and the channel reads) is counted per file, so one added or moved is classified
+# on purpose (docs/design/users.md §8).
+add_executable(test_gates test_gates.c)
+target_include_directories(test_gates PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(test_gates PRIVATE SRC_DIR="${SOS_ROOT}/src")
+add_test(NAME gates COMMAND test_gates)
+
+# The SSH login decision (src/ssh/ssh_login.c) over the real configuration code: name against key,
+# and what keeps a session alive when keys and users change (docs/design/users.md §5).
+add_executable(test_ssh_login test_ssh_login.c ${SOS_ROOT}/src/ssh/ssh_login.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
+    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+target_include_directories(test_ssh_login PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_test(NAME ssh_login COMMAND test_ssh_login)
 
 # src/shell/termtext.c: outside text made safe for the terminal (C0/C1 controls, UTF-8).
 add_executable(test_termtext test_termtext.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -2338,19 +2356,31 @@ if (TARGET wolfcrypt_host)
     # header (tests/stubs/sshd), with the real pico-sshd.h.
     sos_fuzz(hostrec ${SOS_ROOT}/src/ssh/hostkey_record.c)
     sos_fuzz_use(hostrec LINK wolfcrypt_host)
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
     # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
     add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     target_include_directories(test_sshd_keydel BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
         ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
     target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
     add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
+    # Who may attach to, list and see the command of a detached shell or another session: the
+    # same user with the same key (docs/design/users.md §5.4), over the same stand-ins.
+    add_executable(test_sshd_attach test_sshd_attach.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
+        ${SOS_ROOT}/src/ssh/ssh_login.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
+    target_include_directories(test_sshd_attach BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
+        ${SOS_ROOT}/src/ssh/pico-sshd/include ${CMAKE_CURRENT_SOURCE_DIR}/fuzz
+        ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
+    target_link_libraries(test_sshd_attach PRIVATE wolfcrypt_host)
+    add_test(NAME sshd_attach COMMAND test_sshd_attach)
 endif()
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a

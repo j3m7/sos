@@ -183,12 +183,12 @@ bool files_card_changed(files_hold_t hold) {
 }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
 
-// A shell's cred, as files.c gives it: the console's for an admin shell, else a user's. With
+// A shell's cred, as files.c gives it: the console's for the console, else a user's. With
 // creds_as_user, the console's shell too is a user's (a test that man.c asks as the shell where
 // it should, and as the system where it should).
 static bool creds_as_user;
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh->io->admin && !creds_as_user ? &FS_CONSOLE : &FS_USER;
+    return sh->io->console && !creds_as_user ? &FS_CONSOLE : &FS_USER;
 }
 static char shown[256];                 // the page edit_view_file() was given
 void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh, (void)who, (void)arg; }
@@ -286,7 +286,7 @@ void http_close(http_req_t *r) { (void)r; }
 
 // --- helpers -------------------------------------------------------------------------------------
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
+static const shell_io_t io_console = {.name = "console", .console = true};
 static shell_t sh;
 
 static void start(void) {
@@ -500,7 +500,7 @@ static char *noise(size_t len, unsigned seed) {
     return t;
 }
 
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 
 static void answer(const char *text) {
     out_len = 0;

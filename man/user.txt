@@ -29,9 +29,13 @@ DESCRIPTION
     (the record keeps the next one): 'config reset' and provisioning start at
     1000 again.
 
-    Users are kept in the saved configuration. Today they change nothing at
-    login: any user name is accepted with any trusted key, and everyone who
-    gets in has the same rights.
+    Users are kept in the saved configuration. The login name picks the user:
+    'ssh alice@<device-ip>' logs in as alice if alice is a user and the key
+    is listed for her ('key list'); an unknown name, or a key not listed for
+    the name, is refused with the same words. 'user del' ends the user's open
+    sessions at once. For now what a session may do doesn't depend on the
+    user: root over SSH has what any SSH session has, and configuration
+    changes stay on the console.
 
 SEE ALSO
     key, setup, config, ssh

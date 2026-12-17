@@ -47,7 +47,7 @@ typedef struct {
 } entry_t;
 
 typedef struct {
-    shell_t sh;                     // the runner: bound to cron_io, admin = false
+    shell_t sh;                     // the runner: bound to cron_io, console = false
     shell_sub_t sub;                // the entry's line, an inner line (#685)
     char what[SHELL_LINE_MAX + 1];  // the line, for messages (sub.line is split into words)
     bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
@@ -412,7 +412,7 @@ static const shell_io_t cron_io = {
     .write = cron_write,
     .logout = NULL,
     .crlf = false,
-    .admin = false,
+    .console = false,
     .write_space = cron_space,
     .columns = cron_columns,
 };
@@ -512,7 +512,7 @@ static void task_start(unsigned n) {
     char shown[WHAT_SHOWN + 1];
     what_shown(e->what, shown, sizeof(shown));
     // Bulk (docs/design/psram.md §5), though it embeds a shell (§3.3 keeps shells internal): this
-    // one is never typed into (cron_io reads nothing, admin false), its line is the table's from
+    // one is never typed into (cron_io reads nothing, console false), its line is the table's from
     // the card, and its output goes to the log through out[], so nothing secret enters it:
     // shell_end()'s wipe is every shell's teardown, here of buffers nothing typed into. No member
     // is a file's buffer (§3.2), and it is used on the main loop only, a Lua task's script on
@@ -994,7 +994,7 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 return why;
             }
     }
-    const char *bad = shell_sub_check_as(false, what, why, size);
+    const char *bad = shell_sub_check_as(0, what, why, size);
     if (bad)
         return bad;
     snprintf(text, sizeof(text), "%s", what);
@@ -1215,7 +1215,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
                           "on | off]  (man cron)\n");
         return;
     }
-    if (!shell_require_admin(sh))
+    if (!shell_require_root(sh))
         return;
     if (!strcmp(sub, "add")) {
         add(sh, argc, argv);
@@ -1279,9 +1279,9 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
 }
 
 static const shell_word_t cron_words[] = {
-    {"status", NULL, 0}, {"stop", NULL, 0},     {"add", NULL, SHELL_ADMIN},
-    {"del", NULL, SHELL_ADMIN}, {"run", NULL, SHELL_ADMIN}, {"enable", NULL, SHELL_ADMIN},
-    {"disable", NULL, SHELL_ADMIN}, {"on", NULL, SHELL_ADMIN}, {"off", NULL, SHELL_ADMIN},
+    {"status", NULL, 0}, {"stop", NULL, 0},     {"add", NULL, SHELL_ROOT},
+    {"del", NULL, SHELL_ROOT}, {"run", NULL, SHELL_ROOT}, {"enable", NULL, SHELL_ROOT},
+    {"disable", NULL, SHELL_ROOT}, {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT},
     {NULL, NULL, 0},
 };
 

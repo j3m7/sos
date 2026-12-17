@@ -333,7 +333,7 @@ cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)
 ```
 
 `cron status` and `cron stop` are allowed over SSH (decided): they change nothing stored. The
-rest is console-only, checked by the commands and flagged `SHELL_ADMIN` on their words for Tab.
+rest is console-only, checked by the commands and flagged `SHELL_ROOT` on their words for Tab.
 
 ## 10. Log rotation
 

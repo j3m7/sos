@@ -328,12 +328,12 @@ its own working directory (`shell_t.cwd`).
   file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
   changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
   `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
-  take `/var/conf` along), which need the console (`sh->io->admin`). SFTP and Lua pass no shell
+  take `/var/conf` along), which need the console (`shell_is_console()`). SFTP and Lua pass no shell
   (`NULL`), so they're refused there. The log writer, `man install` and `timectl zone install`
   write `/sys` through FatFs directly, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
 - **`files_cred(sh)`:** the same rule for the file layer (`src/fs`), which checks it inside every
-  change: `FS_CONSOLE` for an admin shell, `FS_USER` for any other and for no shell. While
+  change: `FS_CONSOLE` for the console, `FS_USER` for any other and for no shell. While
   callers move onto the layer (#1196) they keep their own `files_write_allowed()` check first,
   so their refusals say what they said.
 - **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and

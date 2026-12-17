@@ -4,9 +4,9 @@
 // The `key`, `user` and `ssh` commands (moved from shell/shell.c, docs/design/build-features.md
 // §4.1; users and the keys listed for them: docs/design/users.md §4, §9).
 //
-// Login does not look at a key's users yet: any login name is accepted with a key that is listed
-// for at least one user, which every stored key is. The users are kept and shown, so that keys
-// are provisioned for them now.
+// The login name selects the user and the key must be listed for it (ssh_login.c, users.md §5):
+// what `key add`, `key del` and `user del` change here decides who logs in, and a session whose
+// key is no longer listed for its user ends at sshd's next pass.
 
 #include "ssh/ssh_cmd.h"
 
@@ -130,7 +130,7 @@ void user_command(shell_t *sh, char *args) {
         }
         user_list(sh);
     } else if ((!strcmp(sub, "add") || !strcmp(sub, "del")) && name && !extra) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         if (!strcmp(sub, "add"))
             user_add(sh, name);
@@ -316,11 +316,11 @@ void key_command(shell_t *sh, char *args) {
     if (!sub || !strcmp(sub, "list")) {
         key_list(sh);
     } else if (!strcmp(sub, "add")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         key_add(sh, rest);
     } else if (!strcmp(sub, "del")) {
-        if (!shell_require_admin(sh))
+        if (!shell_require_root(sh))
             return;
         key_del(sh, rest);
     } else {
@@ -385,9 +385,9 @@ static const shell_values_t other_users = SHELL_VALUES_INIT(tab_other_users);
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t key_words[] = {
-    W("list"), {"add", SHELL_VALUES_OF(user_names), SHELL_ADMIN},
-    {"del", SHELL_VALUES_OF(key_numbers), SHELL_ADMIN}, END};
+    W("list"), {"add", SHELL_VALUES_OF(user_names), SHELL_ROOT},
+    {"del", SHELL_VALUES_OF(key_numbers), SHELL_ROOT}, END};
 const shell_word_t user_words[] = {
-    W("list"), {"add", NULL, SHELL_ADMIN}, {"del", SHELL_VALUES_OF(other_users), SHELL_ADMIN}, END};
+    W("list"), {"add", NULL, SHELL_ROOT}, {"del", SHELL_VALUES_OF(other_users), SHELL_ROOT}, END};
 #undef W
 #undef END

@@ -7,7 +7,7 @@ SYNOPSIS
 DESCRIPTION
     Shows the message in every other shell at once, as
 
-        [wall 14:02 CET alice@laptop/2] message
+        [wall 14:02 CET alice/2] message
 
     and says how many shells it was sent to. The sender is named with its slot
     ('who' lists them), so two names that look alike are told apart. A long

@@ -115,7 +115,7 @@ void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
 
 #define SECTORS (1u << 18)      // 128 MB
 
-static const shell_io_t io_ssh = {.name = "ssh", .admin = false};
+static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 static fsck_disk_t *disk;
 

@@ -70,7 +70,7 @@ static const shell_io_t held_io = {
     .write = held_write,
     .logout = held_logout,
     .crlf = false,
-    .admin = true,                  // still the console's command, with the console's rights
+    .console = true,                // still the console's command, with the console's rights
     .write_space = held_write_space,
     .columns = held_columns,
 };

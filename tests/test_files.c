@@ -280,8 +280,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     }
 }
 
-static const shell_io_t io_console = {.name = "console", .admin = true};
-static const shell_io_t io_ssh_files = {.name = "ssh", .admin = false};
+static const shell_io_t io_console = {.name = "console", .console = true};
+static const shell_io_t io_ssh_files = {.name = "ssh", .console = false};
 static shell_t sh;
 
 // rm -r's check of other shells' working directories (rm.c): this one alone.

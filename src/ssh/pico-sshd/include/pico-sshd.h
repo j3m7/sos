@@ -33,6 +33,8 @@
    - ssh_server_service(): all wolfSSH work runs in thread context.
    - CS_CLOSING state for graceful disconnect; timing statistics.
    - Refused connections get an SSH disconnect message ("too many connections").
+   - A login is decided where the signature has been verified: auth_verified_cb can refuse it
+     and names the user, kept in ssh_session_t.auth_user beside auth_key.
    - Limits on connections that don't log in: a shorter grace time when every slot is in use,
      and a per-address penalty. */
 
@@ -67,6 +69,8 @@ extern "C"
 
 #define MAX_LOGIN_LENGTH 32
 #define SSH_AUTH_KEY_MAX 128       /* largest client public key recorded (ECDSA P-256 is 104) */
+#define SSH_AUTH_USER_NONE 0xFFFF  /* ssh_session_t.auth_user with no login: the application's
+                                      users must not use it */
 #define MAX_SERVER_PKEYS 3
 
 
@@ -115,6 +119,9 @@ typedef struct ssh_session_t {
 	uint8_t auth_key[SSH_AUTH_KEY_MAX];  /* public key (SSH wire format) whose signature
 	                                        logged the user in; empty if too long */
 	uint16_t auth_key_len;             /* 0 = none */
+	uint16_t auth_user;                /* the user the login was made as, as the application's
+	                                      auth_verified_cb named it; SSH_AUTH_USER_NONE
+	                                      without a login */
 	uint8_t auth_tries;                /* Count of failed authentication attempts */
 	uint32_t session_id;               /* unique per login (server->logins at login time) */
 	volatile bool work_pending;        /* (irq) input arrived, data acknowledged, or a poll
@@ -208,6 +215,13 @@ struct ssh_server_t {
 	int (*auth_cb)(void* ctx, const byte *login, word32 login_len,
 		const byte *auth, word32 auth_len, int auth_type);
 	void *auth_cb_ctx;
+	/* Called after wolfSSH has verified a public key request's signature, with its login name
+	   (login_len bytes, not terminated) and key: true lets the login through, with *user the
+	   user it is for (kept in ssh_session_t.auth_user beside the key); false refuses it. This
+	   is the decision; auth_cb only tells the client which keys to sign with. Without it every
+	   login fails. */
+	bool (*auth_verified_cb)(void *ctx, const byte *login, word32 login_len,
+		const byte *key, word32 key_len, uint16_t *user);
 	void (*log_cb)(int priority, const char *format, ...)
 		__attribute__((format(printf, 2, 3)));
 	/* Call back to determine if incoming connection should be allowed */
