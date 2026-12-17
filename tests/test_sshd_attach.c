@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/ssh/sshd.c: who may attach to, list and see the command of a detached shell or another
+// session (docs/design/users.md §5.4). Every one of those was "the same key" and is now "the same
+// user with the same key": one key listed for alice and bob must not let either at the other's
+// shells. sshd.c runs behind fuzz_sshd_auth.c's stand-ins (as test_sshd_keydel.c does), with the
+// real detach.c. Each test names the sites it covers.
+
+#include "fuzz/fuzz_sshd_auth.c"
+
+#include "test.h"
+
+static const uint8_t key_a[] = "key-a-blob", key_b[] = "key-b-blob";
+static uint16_t alice_uid, bob_uid;
+
+// Key A is listed for alice and bob, key B for bob alone.
+static void reset(void) {
+    sshd_stop();
+    memset(&cfg, 0, sizeof(cfg));
+    CHECK(config_user_add(&cfg, "alice", &alice_uid) == NULL);
+    CHECK(config_user_add(&cfg, "bob", &bob_uid) == NULL);
+    config_key_t a = {.len = sizeof(key_a), .uid_count = 2};
+    memcpy(a.blob, key_a, sizeof(key_a));
+    snprintf(a.comment, sizeof(a.comment), "laptop");
+    a.uids[0] = alice_uid;
+    a.uids[1] = bob_uid;
+    CHECK(config_key_add(&cfg, &a) == NULL);
+    config_key_t b = {.len = sizeof(key_b), .uid_count = 1};
+    memcpy(b.blob, key_b, sizeof(key_b));
+    snprintf(b.comment, sizeof(b.comment), "desktop");
+    b.uids[0] = bob_uid;
+    CHECK(config_key_add(&cfg, &b) == NULL);
+    static const uint8_t no_key[1];
+    if (!sshd_start(no_key, sizeof(no_key)))
+        abort();
+    now = 1000000000;
+    stub_disconnects = 0;
+    memset(stub_disconnected, 0, sizeof(stub_disconnected));
+    memset(attach_request, 0, sizeof(attach_request));
+    stub_log[0] = stub_printed[0] = stub_eprinted[0] = '\0';
+    stub_last_command = "";
+    stub_worth_keeping = true;                  // every shell is worth keeping
+}
+
+static uint32_t next_id = 100;
+static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_t uid) {
+    ssh_session_t *ss = &sessions[slot];
+    memset(ss, 0, sizeof(*ss));
+    ss->cstate = CS_CONNECT;
+    ss->session_id = next_id++;
+    snprintf(ss->login, sizeof(ss->login), "u%u", slot);
+    memcpy(ss->auth_key, key, len);
+    ss->auth_key_len = (uint16_t)len;
+    ss->auth_user = uid;
+    sshd_poll();
+    CHECK(slot_shell[slot] != NULL);
+    return slot_shell[slot];
+}
+
+// The connection of `slot` drops: its shell is detached.
+static void drop(unsigned slot) {
+    sessions[slot].cstate = CS_CLOSING;
+    sshd_poll();
+    sessions[slot].cstate = CS_NONE;
+    sshd_poll();
+}
+
+static void forget_output(void) { stub_printed[0] = stub_eprinted[0] = '\0'; }
+
+// Bob's shell on key A is detached (d1) running "make all".
+static void bob_detached(void) {
+    reset();
+    login(0, key_a, sizeof(key_a), bob_uid);
+    drop(0);
+    CHECK_EQ(detach_count(), 1);
+    CHECK_EQ(detach_get(0)->uid, bob_uid);
+    stub_last_command = "make all";
+}
+
+// Site: the login greeting's list (list_detached() from session_start()).
+TEST(the_greeting_lists_only_the_same_users_detached_shells) {
+    bob_detached();
+    forget_output();
+    login(1, key_a, sizeof(key_a), alice_uid);      // alice, the same key
+    CHECK(strstr(stub_printed, "logged in as alice (key laptop)"));
+    CHECK(!strstr(stub_printed, "make all"));
+    CHECK(!strstr(stub_printed, "attach with"));
+    forget_output();
+    login(2, key_a, sizeof(key_a), bob_uid);        // bob, the same key
+    CHECK(strstr(stub_printed, "detached: d1  make all"));
+    CHECK(strstr(stub_printed, "attach with 'attach d<n>'"));
+}
+
+TEST(the_greeting_lists_nothing_for_the_same_user_on_another_key) {
+    bob_detached();
+    forget_output();
+    login(1, key_b, sizeof(key_b), bob_uid);        // bob, but key B
+    CHECK(strstr(stub_printed, "logged in as bob (key desktop)"));
+    CHECK(!strstr(stub_printed, "make all"));
+}
+
+// Sites: `attach` (the list), `attach d<n>`, and the completion words (sshd_attach_values()).
+TEST(attach_and_its_words_know_only_the_same_users_detached_shells) {
+    bob_detached();
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
+    forget_output();
+    sshd_attach(&alice->sh, NULL);
+    CHECK(strstr(stub_eprinted, "attach: no detached shells of yours"));
+    CHECK(!strstr(stub_printed, "make all"));
+    forget_output();
+    sshd_attach(&alice->sh, "d1");
+    CHECK(strstr(stub_eprinted, "no detached shell d1 of yours"));
+    CHECK_EQ(attach_request[1], 0);
+    forget_output();
+    sshd_attach(&bob->sh, NULL);
+    CHECK(strstr(stub_printed, "d1  make all"));
+    CHECK(!strstr(stub_eprinted, "attach:"));
+    sshd_attach(&bob->sh, "d1");
+    CHECK_EQ(attach_request[2], 1);
+}
+
+static unsigned words_seen;
+static char words[64];
+static void word(const char *label, const char *text, void *arg) {
+    (void)arg; (void)text;
+    words_seen++;
+    snprintf(words + strlen(words), sizeof(words) - strlen(words), "%s;", label);
+}
+
+TEST(the_words_of_attach_are_the_same_users) {
+    bob_detached();
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
+    words_seen = 0;
+    words[0] = '\0';
+    sshd_attach_values(&alice->sh, word, NULL);
+    CHECK_EQ(words_seen, 0);
+    sshd_attach_values(&bob->sh, word, NULL);
+    CHECK_EQ(words_seen, 1);
+    CHECK(!strcmp(words, "d1;"));
+}
+
+// Sites: `attach <n>` (the list of other live sessions, the refusal, the request) and the words.
+TEST(attach_takes_over_only_the_same_users_live_session) {
+    reset();
+    ssh_shell_t *bob1 = login(0, key_a, sizeof(key_a), bob_uid);
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    ssh_shell_t *bob2 = login(2, key_a, sizeof(key_a), bob_uid);
+    stub_last_command = "make all";
+    forget_output();
+    sshd_attach(&alice->sh, NULL);                  // she sees neither of bob's
+    CHECK(strstr(stub_eprinted, "no detached shells of yours"));
+    CHECK(!strstr(stub_printed, "make all"));
+    forget_output();
+    sshd_attach(&alice->sh, "1");
+    sshd_attach(&alice->sh, "3");
+    CHECK(strstr(stub_eprinted, "'1' is neither d<n> nor a session of yours"));
+    CHECK(strstr(stub_eprinted, "'3' is neither d<n> nor a session of yours"));
+    CHECK_EQ(attach_request[1], 0);
+    words_seen = 0;
+    words[0] = '\0';
+    sshd_attach_values(&alice->sh, word, NULL);
+    CHECK_EQ(words_seen, 0);
+    forget_output();
+    sshd_attach(&bob2->sh, NULL);                   // bob's other session is listed
+    CHECK(strstr(stub_printed, "on session 1"));
+    sshd_attach_values(&bob2->sh, word, NULL);
+    CHECK(!strcmp(words, "1;"));
+    sshd_attach(&bob2->sh, "1");
+    CHECK_EQ(attach_request[2], -1);
+    // And the takeover happens: session 1's client is told, its slot is free of the shell, and
+    // the shell is bob's, on slot 3.
+    sshd_poll();
+    CHECK(stub_disconnected[0]);
+    CHECK(slot_shell[0] == NULL && slot_shell[2] == bob1);
+    CHECK(!strcmp(bob1->sh.user, "bob"));
+    CHECK(!strcmp(bob1->who, "bob/3"));
+    CHECK(slot_shell[1] == alice);
+}
+
+// Site: the re-check in session_attach(), a pass after the request.
+TEST(a_request_for_a_shell_that_is_not_the_users_is_refused_when_it_runs) {
+    bob_detached();
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    forget_output();
+    attach_request[1] = 1;                          // as if d1 had been alice's when she asked
+    sshd_poll();
+    CHECK(strstr(stub_printed, "attach: it has gone in the meantime"));
+    CHECK_EQ(detach_count(), 1);
+    CHECK(slot_shell[1] == alice);
+    // The same request from bob is carried out: the detached shell takes his slot.
+    ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
+    ssh_shell_t *d1 = detach_get(0);
+    attach_request[2] = 1;
+    sshd_poll();
+    CHECK_EQ(detach_count(), 0);
+    CHECK(slot_shell[2] == d1 && d1 != bob);
+    CHECK(!strcmp(d1->who, "bob/3"));
+}
+
+// Site: what `ssh` shows of a detached shell's command line (sshd_status()).
+static shell_t console_shell;
+static const shell_io_t console_io = {.name = "console", .console = true};
+
+TEST(ssh_shows_a_detached_commands_to_its_user_and_the_console_only) {
+    bob_detached();
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    ssh_shell_t *bob = login(2, key_a, sizeof(key_a), bob_uid);
+    forget_output();
+    sshd_status(&alice->sh);
+    CHECK(strstr(stub_printed, "d1 bob/1 (laptop)"));       // it is listed (the state, not the command)
+    CHECK(!strstr(stub_printed, "make all"));
+    forget_output();
+    sshd_status(&bob->sh);
+    CHECK(strstr(stub_printed, "d1 bob/1 (laptop)"));
+    CHECK(strstr(stub_printed, "make all"));
+    memset(&console_shell, 0, sizeof(console_shell));
+    console_shell.io = &console_io;
+    shell_set_user(&console_shell, SHELL_UID_ROOT, "root");
+    forget_output();
+    sshd_status(&console_shell);
+    CHECK(strstr(stub_printed, "make all"));
+    // bob on his other key: the same user, the key is not the shell's.
+    forget_output();
+    ssh_shell_t *bob_b = login(0, key_b, sizeof(key_b), bob_uid);
+    forget_output();
+    sshd_status(&bob_b->sh);
+    CHECK(!strstr(stub_printed, "make all"));
+}
+
+// Site: the freeing of a detached shell once its key is no longer listed for its user is in
+// test_sshd_keydel.c and test_ssh_detach.c; here, the other half: a shell attached by its own
+// user goes on, with the user it has.
+TEST(an_attached_shell_keeps_its_user) {
+    bob_detached();
+    ssh_shell_t *bob = login(1, key_a, sizeof(key_a), bob_uid);
+    ssh_shell_t *d1 = detach_get(0);
+    sshd_attach(&bob->sh, "d1");
+    sshd_poll();
+    CHECK(slot_shell[1] == d1);
+    CHECK(!strcmp(d1->sh.user, "bob") && d1->uid == bob_uid);
+    CHECK_EQ(detach_count(), 0);
+}
+
+int main(void) {
+    RUN(the_greeting_lists_only_the_same_users_detached_shells);
+    RUN(the_greeting_lists_nothing_for_the_same_user_on_another_key);
+    RUN(attach_and_its_words_know_only_the_same_users_detached_shells);
+    RUN(the_words_of_attach_are_the_same_users);
+    RUN(attach_takes_over_only_the_same_users_live_session);
+    RUN(a_request_for_a_shell_that_is_not_the_users_is_refused_when_it_runs);
+    RUN(ssh_shows_a_detached_commands_to_its_user_and_the_console_only);
+    RUN(an_attached_shell_keeps_its_user);
+    sshd_stop();
+    printf("%d checks, %d failed\n", test_checks, test_failures);
+    return test_failures != 0;
+}

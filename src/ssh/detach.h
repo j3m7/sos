@@ -6,7 +6,7 @@
 
 // Detached SSH shells (docs/design/ssh-detach.md): a shell whose connection dropped while it had
 // something worth keeping goes on running here, writing into a ring, until a new login with the
-// same key attaches to it. No pico-sdk or wolfSSH in here: sshd.c does the session side, and
+// same user with the same key attaches to it. No pico-sdk or wolfSSH in here: sshd.c does the session side, and
 // tests/test_ssh_detach.c drives this on the host. Time is passed in, in microseconds.
 
 #include <stdbool.h>
@@ -48,8 +48,9 @@ typedef struct {
 typedef void (*ssh_shell_free_fn)(ssh_shell_t *s, const char *reason);
 void detach_set_free(ssh_shell_free_fn fn);
 
-// Whether this login key is s's.
-bool detach_key_matches(const ssh_shell_t *s, const uint8_t *key, size_t len);
+// Whether this login is s's: the same user and the same key. A key listed for two users
+// attaches to neither's shells but its own user's (docs/design/users.md §5.4).
+bool detach_login_matches(const ssh_shell_t *s, uint16_t uid, const uint8_t *key, size_t len);
 
 // The shell is worth keeping when its connection drops (design §2): a job runs (a full-screen
 // program included), input typed ahead waits, or a question is open.

@@ -18,8 +18,8 @@ void detach_set_free(ssh_shell_free_fn fn) {
     free_shell = fn;
 }
 
-bool detach_key_matches(const ssh_shell_t *s, const uint8_t *key, size_t len) {
-    return s->key_len && len == s->key_len && !memcmp(s->key, key, len);
+bool detach_login_matches(const ssh_shell_t *s, uint16_t uid, const uint8_t *key, size_t len) {
+    return s->key_len && s->uid == uid && len == s->key_len && !memcmp(s->key, key, len);
 }
 
 bool detach_wanted(const ssh_shell_t *s) {

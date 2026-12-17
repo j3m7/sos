@@ -992,22 +992,33 @@ TEST(a_detach_short_of_the_reserve_still_gets_its_ring) {
 
 // --- keys and freeing all --------------------------------------------------------------------
 
-TEST(key_matches) {
+TEST(a_login_matches_with_the_same_user_and_the_same_key) {
     setup();
-    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    ssh_shell_t *s = new_shell_as("alice", &fk[0], 1, 1000);
     uint8_t k[SSH_KEY_BLOB_MAX];
     memcpy(k, s->key, s->key_len);
-    CHECK(detach_key_matches(s, k, s->key_len));
-    CHECK(!detach_key_matches(s, k, (size_t)s->key_len - 1));
-    CHECK(!detach_key_matches(s, k, (size_t)s->key_len + 1));
+    CHECK(detach_login_matches(s, 1000, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1001, k, s->key_len));       // the same key, another user
+    CHECK(!detach_login_matches(s, 0, k, s->key_len));          // root, the same key
+    CHECK(!detach_login_matches(s, 1000, k, (size_t)s->key_len - 1));
+    CHECK(!detach_login_matches(s, 1000, k, (size_t)s->key_len + 1));
     k[31] ^= 1;
-    CHECK(!detach_key_matches(s, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, k, s->key_len));
     k[31] ^= 1;
     k[0] ^= 0x80;
-    CHECK(!detach_key_matches(s, k, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, k, s->key_len));
     s->key_len = 0;                                 // no key recorded: nothing matches
-    CHECK(!detach_key_matches(s, k, 0));
-    CHECK(!detach_key_matches(s, k, 32));
+    CHECK(!detach_login_matches(s, 1000, k, 0));
+    CHECK(!detach_login_matches(s, 1000, k, 32));
+    drop(s);
+    finish();
+}
+
+TEST(root_matches_only_root) {
+    setup();
+    ssh_shell_t *s = new_shell_as("root", &fk[0], 1, 0);
+    CHECK(detach_login_matches(s, 0, s->key, s->key_len));
+    CHECK(!detach_login_matches(s, 1000, s->key, s->key_len));
     drop(s);
     finish();
 }
@@ -1288,7 +1299,8 @@ TEST_MAIN(
     RUN(ctrl_d_and_direct_logout_free);
     RUN(pool_full_of_busy_shells_refuses);
     RUN(pool_full_oldest_idle_makes_room);
-    RUN(key_matches);
+    RUN(a_login_matches_with_the_same_user_and_the_same_key);
+    RUN(root_matches_only_root);
     RUN(free_all_frees_everything);
     RUN(rebind_keeps_the_session);
     RUN(background_notices_wait_for_attach);

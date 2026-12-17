@@ -418,7 +418,7 @@ static void session_dropped(unsigned i) {
         const char *why;
         if (detach_shell(s, time_us_64(), &why)) {
             // The state only: `dmesg` is open to every key, and the command line is shown
-            // only to its own key and the console (sshd_status(); #522, audit F109).
+            // only to its own user and key and the console (sshd_status(); #522, audit F109).
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s)",
                     i + 1, s->who, detach_state(s));
             return;
@@ -429,13 +429,13 @@ static void session_dropped(unsigned i) {
     free_shell(s, NULL);
 }
 
-// One line per detached shell of this key, for the login notice and `attach`.
+// One line per detached shell of this user and key, for the login notice and `attach`.
 static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *prefix) {
     unsigned shown = 0;
     uint64_t now = time_us_64();
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
         const ssh_shell_t *d = detach_get(n);
-        if (!d || !detach_key_matches(d, self->key, self->key_len))
+        if (!d || !detach_login_matches(d, self->uid, self->key, self->key_len))
             continue;
         char ago[16];
         duration(ago, sizeof(ago), now - d->detached_us);
@@ -518,7 +518,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
         if (t && !detach_wanted(t))
             t = NULL;
     }
-    if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+    if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
         shell_hide_input(&self->sh);
         shell_printf(&self->sh, "attach: it has gone in the meantime\n");
         shell_show_input(&self->sh);
@@ -689,7 +689,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
         for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
             const ssh_shell_t *t = slot_shell[k];
             if (!t || t == self || !detach_wanted(t) ||
-                !detach_key_matches(t, self->key, self->key_len))
+                !detach_login_matches(t, self->uid, self->key, self->key_len))
                 continue;
             shell_printf(sh, "%-3u %-36s on session %u from %s, %s\n", k + 1,
                          shell_last_command(&t->sh), k + 1, t->from, detach_state(t));
@@ -704,7 +704,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
         unsigned long n = strtoul(arg + 1, &end, 10);
         const ssh_shell_t *t = n >= 1 && n <= SOS_SSH_MAX_DETACHED && !*end && arg[1]
                                    ? detach_get((unsigned)n - 1) : NULL;
-        if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+        if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
             shell_eprintf(sh, "attach: no detached shell %s of yours ('attach' lists them)\n", arg);
             shell_job_failed(sh);
             return;
@@ -719,7 +719,7 @@ void sshd_attach(shell_t *sh, const char *arg) {
     if (t == self) {
         shell_eprintf(sh, "attach: that is this session\n");
         shell_job_failed(sh);
-    } else if (!t || !detach_key_matches(t, self->key, self->key_len)) {
+    } else if (!t || !detach_login_matches(t, self->uid, self->key, self->key_len)) {
         shell_eprintf(sh, "attach: '%s' is neither d<n> nor a session of yours ('attach' lists "
                           "them)\n", arg);
         shell_job_failed(sh);
@@ -738,14 +738,15 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg) {
     char label[8];
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
         const ssh_shell_t *d = detach_get(n);
-        if (d && detach_key_matches(d, self->key, self->key_len)) {
+        if (d && detach_login_matches(d, self->uid, self->key, self->key_len)) {
             snprintf(label, sizeof(label), "d%u", n + 1);
             fn(label, shell_last_command(&d->sh), arg);
         }
     }
     for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
         const ssh_shell_t *t = slot_shell[k];
-        if (t && t != self && detach_wanted(t) && detach_key_matches(t, self->key, self->key_len)) {
+        if (t && t != self && detach_wanted(t) &&
+            detach_login_matches(t, self->uid, self->key, self->key_len)) {
             snprintf(label, sizeof(label), "%u", k + 1);
             fn(label, shell_last_command(&t->sh), arg);
         }
@@ -808,7 +809,7 @@ void sshd_status(shell_t *sh) {
                      secs / 60, secs % 60);
     }
 
-    // Detached shells: what they run only to the console and to their own key.
+    // Detached shells: what they run only to the console and to the same user with the same key.
     const ssh_shell_t *self = shell_of(sh);
     uint64_t now = time_us_64();
     for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++) {
@@ -819,7 +820,8 @@ void sshd_status(shell_t *sh) {
         duration(t, sizeof(t), now - d->detached_us);
         key_label(d->key, d->key_len, label, sizeof(label));
         snprintf(name, sizeof(name), "%s (%s)", d->who, label);     // the user, the key's label
-        bool mine = shell_is_root(sh) || (self && detach_key_matches(d, self->key, self->key_len));
+        bool mine = shell_is_root(sh) ||
+                    (self && detach_login_matches(d, self->uid, self->key, self->key_len));
         shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, name, "detached", t,
                      detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
     }

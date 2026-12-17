@@ -57,7 +57,9 @@ __attribute__((unused)) static unsigned stub_disconnects;
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
 // What shells were told (shell_printf) and the last name and slot chat was given.
-__attribute__((unused)) static char stub_printed[1024];
+__attribute__((unused)) static char stub_printed[4096];
+__attribute__((unused)) static char stub_eprinted[1024];       // what went to stderr
+__attribute__((unused)) static const char *stub_last_command = "";   // a shell's last command line
 __attribute__((unused)) static char stub_chat_name[CONFIG_USER_NAME_MAX + 1];
 __attribute__((unused)) static unsigned stub_chat_slot;
 
@@ -190,7 +192,7 @@ void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ctx = ctx;
 }
 bool shell_worth_keeping(const shell_t *sh) { (void)sh; return stub_worth_keeping; }
-const char *shell_last_command(const shell_t *sh) { (void)sh; return ""; }
+const char *shell_last_command(const shell_t *sh) { (void)sh; return stub_last_command; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
 void shell_raw_key(shell_t *sh, int key) { (void)sh; (void)key; }
@@ -214,6 +216,8 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {     // attach's messages
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     check_text(line, sizeof(line) - 1);
+    size_t used = strlen(stub_eprinted);
+    snprintf(stub_eprinted + used, sizeof(stub_eprinted) - used, "%s", line);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
