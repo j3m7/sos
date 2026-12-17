@@ -3,7 +3,7 @@
 //
 // Unit tests for src/files/sums.c: sha1sum, sha256sum and sha512sum run from typed lines the
 // way the shell runs them, with wolfCrypt built for the host. sums.c reads through the file layer
-// (src/fs), here over its card in memory (src/fs/fs_mem.c, an exFAT card as the FatFs backend
+// (src/fs), here over its card in memory (src/fs/fs_mem.c, an ext4 card as the ext4 backend
 // shows it), opened to read only and never written, listed or changed. Digests against FIPS 180
 // vectors; -c with each result, names relative to the list, --ignore-missing, waiting for output
 // room, Ctrl-C, and the files released at the end. The SHA-256 block (files/sha256hw.c over

@@ -4,7 +4,7 @@
 // Unit tests for src/ssh/sftp_fs.c, the SFTP server's file functions, with the real
 // src/files/files.c behind them: when an upload's file is synced (files_sync_if_due(), #224),
 // and that reads and errors behave as before. The card is the file layer's backend in memory
-// (src/fs/fs_mem.c, an exFAT card as SOS's FatFs backend shows it, with FatFs's lock): its
+// (src/fs/fs_mem.c, an ext4 card as SOS's ext4 backend shows it): its
 // counts say how often the layer synced, its failures stand in for the card's, and the clock
 // moves only when a test moves it.
 
@@ -76,7 +76,7 @@ static int writes(void) {
 
 static void setup(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(true));     // with FatFs's lock, as the firmware's backend
+    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
     now = 5 * SECOND;
     fs_mem_put("/old", "hello", 5);
 }
@@ -400,18 +400,10 @@ TEST(remove_and_rmdir_check_the_type) {
 // --- SETSTAT and FSETSTAT (#676) ----------------------------------------------------------------
 
 #define T_2025 1764590405u          // 2025-12-01 12:00:05 UTC
-#ifdef SOS_EXT4_TWIN_TEST
 #define MTIME_2025 T_2025          // ext4 keeps the second
-#else
-#define MTIME_2025 (T_2025 - 1)    // as FAT keeps it, in 2-second steps: 12:00:04
-#endif
 
 // A time the card can't hold: FAT's dates start in 1980, ext4's 32-bit times end in 2038.
-#ifdef SOS_EXT4_TWIN_TEST
 #define UNHELD 0x80000000u          // 2038-01-19 03:14:08 UTC
-#else
-#define UNHELD 100u                 // 1970
-#endif
 #define T_1975 157766400u           // 1975-01-01 00:00:00 UTC
 
 TEST(settime_sets_the_modification_time) {
@@ -437,19 +429,11 @@ TEST(settime_before_1980) {
     setup();
     CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);
     CHECK_EQ(sftp_fs_settime("/old", T_1975), 0);
-#ifdef SOS_EXT4_TWIN_TEST
     CHECK_EQ(card_mtime("/old"), T_1975);
-#else
-    CHECK_EQ(card_mtime("/old"), MTIME_2025);
-#endif
     int fd = sftp_fs_open("/old", SFTP_FS_WRITE);
     CHECK_EQ(sftp_fs_fsettime(fd, T_1975 + 2), 0);
     CHECK_EQ(sftp_fs_close(fd), 0);
-#ifdef SOS_EXT4_TWIN_TEST
     CHECK_EQ(card_mtime("/old"), T_1975 + 2);
-#else
-    CHECK_EQ(card_mtime("/old"), MTIME_2025);
-#endif
 }
 
 // A handle's file is synced first, so the close (which stamps a modified file) leaves the time.

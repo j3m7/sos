@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A card in memory for the targets that run wolfSSH's SFTP server over SOS's file functions
-// (#296): the file layer's backend in memory (src/fs/fs_mem.c, an exFAT card as SOS's FatFs
-// backend shows it, with FatFs's lock), behind an oracle. Every backend call that would change
+// (#296): the file layer's backend in memory (src/fs/fs_mem.c, an ext4 card as SOS's ext4
+// backend shows it), behind an oracle. Every backend call that would change
 // the card aborts if FatFs would take its path as a protected one (/sys, /var itself, /var/conf;
 // docs/design/fs-layout.md §3; paths read as fat_model.h reads them), before it acts and
 // whatever it returns. A rename of a directory into itself aborts: FatFs would lose the tree

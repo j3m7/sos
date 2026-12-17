@@ -9,8 +9,8 @@
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, rmdir, and under one
 // op byte mkdir and SETSTAT/FSETSTAT's: setstat_check, settime, truncate by path; ftruncate,
 // fsettime, fsetstat_check by handle, #676), each a byte and its arguments from the input, run
-// against the file layer's backend in memory (src/fs/fs_mem.c, an exFAT card as SOS's FatFs
-// backend shows it, with FatFs's lock; a small one, so a client can fill it), with the real
+// against the file layer's backend in memory (src/fs/fs_mem.c, an ext4 card as SOS's ext4
+// backend shows it; a small one, so a client can fill it), with the real
 // src/files/files.c and path.c behind sftp_fs.c. An op byte may make the card fail its next write
 // and its next sync (fs_mem_fail()). Checked:
 //   - nothing that changes the card reaches the backend with a protected path on the exFAT
@@ -49,7 +49,7 @@ static void check_unprotected(const char *path, bool new_name) {
         abort();                          // a client changed a protected path
 }
 
-static const fs_backend_t *mem;         // fs_mem's own-lock table
+static const fs_backend_t *mem;         // fs_mem's table
 static fs_backend_t checked;            // the same, with the checks in front
 
 static fs_err_t c_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
@@ -74,6 +74,12 @@ static fs_err_t c_rename(const char *from, const char *to) {
     return mem->rename(from, to);
 }
 
+static fs_err_t c_replace(const char *from, const char *to) {
+    check_unprotected(from, false);
+    check_unprotected(to, true);
+    return mem->replace(from, to);
+}
+
 static fs_err_t c_set_times(const char *path, int64_t mtime) {
     check_unprotected(path, false);
     return mem->set_times(path, mtime);
@@ -92,12 +98,13 @@ static fs_err_t c_set_owner(const char *path, uint16_t uid, uint16_t gid) {
 static void card_reset(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CAPACITY);
-    mem = fs_mem_own_lock(true);        // FatFs's lock, as the firmware's backend
+    mem = fs_mem_own_lock(false);       // no lock of its own, as ext4: the layer referees
     checked = *mem;
     checked.open = c_open;
     checked.mkdir = c_mkdir;
     checked.remove = c_remove;
     checked.rename = c_rename;
+    checked.replace = c_replace;
     checked.set_times = c_set_times;
     checked.set_mode = c_set_mode;
     checked.set_owner = c_set_owner;
