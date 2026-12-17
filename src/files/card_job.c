@@ -252,6 +252,7 @@ static void finish(shell_t *sh) {
     bool failed = j->failed;
     const char *name = j->ops->name;
     const char *last = j->ops->last;
+    void (*after)(shell_t *, bool) = j->ops->after;
     uint32_t dropped = j->log_dropped;
     job = NULL;
     owner = NULL;
@@ -269,7 +270,9 @@ static void finish(shell_t *sh) {
             if (verdict[0])
                 shell_printf(sh, "%s\n", verdict);
         }
-        shell_printf(sh, "%s\n", last ? last : "the card stays unmounted: 'sd mount' mounts it again");
+        if (!after)
+            shell_printf(sh, "%s\n",
+                         last ? last : "the card stays unmounted: 'sd mount' mounts it again");
     }
     if (dropped)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s (%lu of its log lines dropped)",
@@ -278,12 +281,17 @@ static void finish(shell_t *sh) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", name, summary);
     if (verdict[0])
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s: %s", name, verdict);
+    if (after)
+        after(sh, failed);
 }
 
 static void draw_progress(shell_t *sh, const card_job_t *j) {
     if (!progline_due(&prog, sh))
         return;
+    // Read on core 0 while core 1 writes them: a torn pair is one frame off, never past 100%.
     uint64_t done = j->done, total = j->total;
+    if (done > total)
+        total = done;
     unsigned pct = total ? (unsigned)(done * 100 / total) : 0;
     char head[128], tail[48] = "", a[PROGLINE_FMT], b[PROGLINE_FMT], c[PROGLINE_FMT];
     char pass[40] = "";
@@ -320,6 +328,15 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
     card_job_t *j = job;
     if (!j || owner != sh)
         return false;
+    if (cancel && j->ops->no_stop) {
+        // The job goes on without this shell (card_job_poll() finishes it), and says so once.
+        if (!shell_ending(sh)) {
+            progline_clear(&prog, sh);
+            shell_eprintf(sh, "%s\n", j->ops->no_stop);
+        }
+        owner = NULL;
+        return false;
+    }
     if (cancel) {
         core1_stop();
         if (!shell_ending(sh)) {
@@ -394,6 +411,8 @@ bool card_job_progress(char *buf, size_t len) {
         return false;
     }
     uint64_t done = j->done, total = j->total;
+    if (done > total)
+        total = done;
     int n = snprintf(buf, len, "%s, %llu/%llu %s (%u%%)", j->ops->name, (unsigned long long)done,
                      (unsigned long long)total, j->ops->unit,
                      total ? (unsigned)(done * 100 / total) : 0u);
