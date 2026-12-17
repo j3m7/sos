@@ -183,7 +183,7 @@ add_test(NAME version COMMAND test_version)
 # tests/fsck_disk.c through the firmware's backend (tests/fs_fat_unwrapped.c: its __real_ calls
 # without the wraps). Each test gives its backend to fs_init() where it sets its card up.
 set(FS_LAYER_SRC ${SOS_ROOT}/src/fs/fs.c ${SOS_ROOT}/src/fs/fs_table.c)
-# FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an exFAT card as the FatFs
+# FS_MEM_SRC: the layer over its in-memory backend (src/fs/fs_mem.c), an ext4 card as the ext4
 # backend shows it, with test hooks (fs_mem.h).
 set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 set(FS_FAT_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_fat.c ${SOS_ROOT}/src/fs/fs_fat_fold.c
@@ -2639,15 +2639,14 @@ if (E2FSCK_EXE AND MKFS_EXT4_EXE)
     add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
     add_test(NAME fs_ext4_cuts_rewrites_smallest
         COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
-    # The differential test (#1268): the same random calls through the layer on FatFs and on
-    # lwext4, each on its RAM disk, compared call by call (tests/test_fs_diff.c). ctest runs a
-    # fixed set of seeds; --seeds, --from and --steps for longer runs by hand.
-    add_executable(test_fs_diff test_fs_diff.c ${FS_FAT_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_ext4.c)
+    # The differential test (#1268, decision 51): the same random calls through the layer on the
+    # backend in memory and on lwext4 (an ext4 RAM disk), compared call by call
+    # (tests/test_fs_diff.c): what holds fs_mem.c to ext4's rules. ctest runs a fixed set of
+    # seeds; --seeds, --from and --steps for longer runs by hand.
+    add_executable(test_fs_diff test_fs_diff.c ${FS_EXT4_TEST_SOURCES} ${SOS_ROOT}/src/fs/fs_mem.c)
     target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/src)
-    target_link_libraries(test_fs_diff PRIVATE fatfs_host sos_ext4_host)
-    target_link_options(test_fs_diff PRIVATE -Wl,--wrap=f_close -Wl,--wrap=f_open
-        -Wl,--wrap=f_unlink -Wl,--wrap=f_rename -Wl,--wrap=f_truncate -Wl,--wrap=f_read
-        -Wl,--wrap=f_lseek -Wl,--wrap=f_gets -Wl,--wrap=get_fattime)
+    target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
+    target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
     add_test(NAME fs_diff COMMAND test_fs_diff)
     # Allocation failures: every allocation of the workload failed in turn (test_ext4_nomem.c).
     # A by-hand tool, not a test (decision 32, docs/design/ext4.md §12): built, not run by ctest.
@@ -2749,8 +2748,8 @@ target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 # place of src/fs/fs_mem.c: fs_mem.h's hooks over the lwext4 backend on an ext4 RAM disk, every
 # image checked with e2fsck -fn. Made last, so that each twin has every source its test was given;
 # arguments after the target are the test's own. SOS_EXT4_TWIN_TEST is defined in the twins, for
-# the few checks that differ by backend in a way the test can't read from the layer
-# (fs_name_fold() tells names apart).
+# the few checks that differ by backend in a way the test can't read from the layer (the order
+# of a listing, lost+found).
 function(sos_ext4_twin t)
     if (NOT TARGET sos_ext4_host)
         return()

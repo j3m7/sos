@@ -119,9 +119,9 @@ static const char *got(const char *path) {
     return buf;
 }
 
-// The backend's rules, by what it says (fs_name_fold(), after setup()): over ext4, whose names
-// are case-sensitive, names, errors, times and identities are Linux's; over FatFs and the memory
-// backend, exFAT's.
+// The backend's rules, by what it says (fs_name_fold(), after setup()): over ext4 and the memory
+// backend, whose names are case-sensitive, names, errors, times and identities are Linux's; over
+// FatFs, exFAT's.
 static bool ext4_rules(void) {
     return fs_name_fold('a') == 'a';
 }
@@ -783,10 +783,14 @@ TEST(remove_names) {
     CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);
     // A directory open for listing goes all the same: FatFs's lock knows the handle by the
     // directory's own first cluster, which f_unlink() never asks about, and the layer's table
-    // holds only files.
+    // holds only files. Over ext4 and the memory backend its handle then reads nothing more.
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+    if (ext4_rules()) {
+        fs_stat_t gone;
+        CHECK_EQ(fs_readdir(&d, &gone), FS_STALE);
+    }
     CHECK_EQ(fs_closedir(&d), FS_OK);
     CHECK(!exists("/e"));
 }
@@ -819,15 +823,16 @@ TEST(rename_names) {
     CHECK(exists("/e/A2"));
 }
 
-// FS_RENAME_REPLACE: over ext4 a file replaces a file in one step; a backend that can't says
-// FS_INVAL and changes nothing.
+// FS_RENAME_REPLACE: over ext4 and the memory backend a file replaces a file in one step; a
+// backend that can't (FatFs, and the memory backend with a lock of its own, which stands in for
+// it) says FS_INVAL and changes nothing.
 TEST(rename_replace) {
     setup();
     put("/a", "1");
     put("/b", "2");
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
-    if (!ext4_rules()) {
+    if (!ext4_rules() || hook_own_lock()) {
         CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_INVAL);
         CHECK_EQ(fs_rename(&FS_USER, "/a", "/c", FS_RENAME_REPLACE), FS_INVAL);
         CHECK(!strcmp(got("/a"), "1"));
@@ -1588,7 +1593,7 @@ TEST(volume_unmount_and_mount) {
 
     const char *kind = "x", *refusal = "x";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
-    CHECK(!strcmp(kind, "exFAT"));
+    CHECK(!strcmp(kind, "ext4"));
     CHECK(!strcmp(refusal, ""));                // set, not left as it was
     CHECK(fs_card_id() != 0);
     CHECK(fs_card_id() != before);              // a new card, even the same one again
@@ -1660,11 +1665,11 @@ TEST(volume_mount_refused) {
     setup();
     CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
     fs_unmount();
-    hook_refuse("FAT32");
+    hook_refuse("not an ext4 volume");
     fs_why_t why = { 0 };
     const char *kind = "x", *refusal = "";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNT_REFUSED);
-    CHECK(!strcmp(refusal, "FAT32"));
+    CHECK(!strcmp(refusal, "not an ext4 volume"));
     CHECK(!strcmp(kind, ""));
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOCARD);
@@ -1682,7 +1687,7 @@ TEST(volume_mount_refused) {
 // leaves it unmounted; too little work memory changes nothing.
 TEST(volume_format) {
     setup();
-    CHECK(!strcmp(fs_format_kind(), "exFAT"));
+    CHECK(!strcmp(fs_format_kind(), "ext4"));
     size_t need = fs_format_work();
     CHECK(need > 0);
     CHECK_EQ(hook_put("/a.txt", "hello", 5), FS_OK);
@@ -1717,7 +1722,7 @@ TEST(volume_space) {
     fs_volume_t v;
     fs_why_t why = { 0 };
     CHECK_EQ(fs_volume(&v, 0, &why), FS_OK);
-    CHECK(!strcmp(v.kind, "exFAT"));
+    CHECK(!strcmp(v.kind, "ext4"));
     CHECK_EQ(v.total, 1000000);
     CHECK(v.unit > 0);
     CHECK_EQ(v.free_bytes, 0);                  // not asked for

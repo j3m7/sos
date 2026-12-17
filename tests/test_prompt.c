@@ -9,6 +9,7 @@
 
 #include "edit/prompt.h"
 #include "edit/screen.h"
+#include "rowscratch.h"
 #include "shell/keys.h"
 #include "test.h"
 
@@ -25,10 +26,10 @@ static void type(const char *s) {
         CHECK_EQ(prompt_key(&p, (unsigned char)*s), PROMPT_TYPING);
 }
 
+// The row, rendered into a block of exactly the bytes a screen that wide may use (rowscratch.h).
 static const char *row(size_t cols) {
-    static char out[SCREEN_ROW_BYTES];
-    size_t n = prompt_row(&p, out, 0, cols);
-    out[n] = '\0';
+    static char out[SCREEN_ROW_BYTES + 1];
+    TIGHT_ROW(out, cols, prompt_row(&p, tight, 0, cols));
     return out;
 }
 
@@ -352,7 +353,37 @@ TEST(a_message_or_a_choice_has_no_cursor) {
     CHECK(!prompt_cursor(&p, 80, &col));
 }
 
+// The row scratch is as big as the width in use needs, no more (#1332; rowscratch.h gives the
+// tests one of exactly that size): the bottom line with a label, text or message of the
+// characters that take the most bytes a column (four bytes with two four-byte marks each) fits at
+// every width.
+TEST(worst_case_rows_fit_the_scratch_of_their_width) {
+    static const int widths[] = {1, 19, 20, 21, 33, 80, 132, 399, 400};
+    char worst[PROMPT_MSG_MAX + 16];
+    size_t n = 0;
+    while (n + 12 < sizeof(worst)) {
+        memcpy(worst + n, "\xf0\x9d\x90\x80\xf0\x9d\x85\xa7\xf0\x9d\x85\xa7", 12);
+        n += 12;
+    }
+    worst[n] = '\0';
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++) {
+        size_t cols = (size_t)widths[w];
+        prompt_init(&p);
+        prompt_message(&p, worst);
+        row(cols);
+        prompt_ask(&p, "Search: ", worst, PROMPT_TEXT_MAX, 0);
+        row(cols);
+        prompt_key(&p, KEY_HOME);
+        row(cols);
+        prompt_close(&p);
+        prompt_choose(&p, worst, "yn");     // a choice's question
+        row(cols);
+        prompt_close(&p);
+    }
+}
+
 TEST_MAIN(
+    RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(typing_then_enter_gives_the_text);
     RUN(an_empty_enter_is_an_answer_too);
     RUN(backspace_takes_a_whole_character);

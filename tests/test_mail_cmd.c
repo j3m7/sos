@@ -1059,18 +1059,11 @@ TEST(folders_case_groups_and_a_cut_name) {
     longname[sizeof(longname) - 1] = '\0';
     CHECK(fake_imap_add_box(&W.imap, longname, false) != NULL);
     CHECK(MAIL("mail", "folders", ACCOUNT));
-    static const char clash[] = "  (not kept on the card: the same name as another folder apart "
-                                "from case (FAT can't keep both))";
-#ifdef SOS_EXT4_TWIN_TEST
-    (void)clash;                                        // ext4 keeps case: three folders
+    // The card keeps case: three folders, and no word of a clash.
+    CHECK(strstr(W.out, "apart from case") == NULL);
     CHECK(folder_line("Work", ""));
     CHECK(folder_line("work", ""));
     CHECK(folder_line("WORK", ""));
-#else
-    CHECK(folder_line("Work", clash));
-    CHECK(folder_line("work", clash));
-    CHECK(folder_line("WORK", clash));
-#endif
     CHECK(folder_line("Mail", ""));
     CHECK(strstr(W.out, "(not kept on the card: the server's name is too long)") != NULL);
     CHECK_EQ(W.failed, 0u);
@@ -1729,7 +1722,6 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
-#ifdef SOS_EXT4_TWIN_TEST
     // Over ext4 a listing is in hash order (docs/design/ext4.md §15): the good mark is among the
     // first sync's four or the second's, and either way the stuck ones don't hold it back.
     bool first = stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync");
@@ -1739,13 +1731,6 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     CHECK(stub_said(first ? "replies sent earlier: 0 marked \\Answered, 4 for a later sync"
                           : "replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
-#else
-    CHECK(stub_said("replies sent earlier: 0 marked \\Answered, 5 for a later sync"));
-    W.out_len = 0;
-    W.out[0] = '\0';
-    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
-    CHECK(stub_said("replies sent earlier: 1 marked \\Answered, 4 for a later sync"));
-#endif
     CHECK(strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL);
     fs_close(&held);
     CHECK_EQ(files_in(KEPT_DIR), (unsigned)MAIL_ANSWERED_PER_SYNC);
