@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Is the card the one a question was about? `sd format` and `sd check fix` ask, and the card
-// can be swapped before the answer (card detect is paused while they run: #559). The card's
+// Is the card the one a question was about? `sd format` asks, and the card can be swapped
+// before the answer (card detect is paused while it runs: #559). The card's
 // CID (its identification register, read at initialization) is kept when the question is asked
 // and compared after the card is read again. The questions, and `sd info`, also name the card by
 // its CID and its size (the CSD's sector count), which need no volume or encryption header and

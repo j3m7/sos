@@ -486,13 +486,6 @@ set(SOS_SOURCES_FILES
     src/edit/fsedit.c
     src/man/man.c
     src/man/man_topic.c
-    src/files/fsck.c
-    src/files/fsck_check.c
-    src/files/fsck_check_board.c
-    src/files/fsck_exfat.c
-    src/files/fsck_plan.c
-    src/files/namehash.c            # the repeated-name check's key (#999)
-    src/files/fsck_repair.c
     src/files/gz.c
     src/files/gzip.c
     src/files/gzw.c
@@ -998,9 +991,9 @@ endif()
 # with a card. -DSOS_FS_FATFS=ON builds the card as exFAT through FatFs instead, as every image
 # was before, until phase 4 deletes that backend and this option with it (step 5). The `ext4`
 # test command's image (SOS_EXT4_TEST) is a FatFs one too: the command holds the card the ext4
-# backend would mount. FatFs's code is linked either way (`sd check`'s exFAT checker and the
-# commands that reach it) until phase 4 takes it out; in an ext4 image nothing mounts the card
-# with it. The C code still sees SOS_FS_EXT4, defined in an ext4 image.
+# backend would mount. FatFs's code is compiled either way until phase 4 takes it out; in an ext4
+# image nothing calls it since `sd check`'s exFAT checker went (step 3), so the linker leaves it
+# out. The C code still sees SOS_FS_EXT4, defined in an ext4 image.
 #
 # The option is a new name, not the old SOS_FS_EXT4 with its default turned: a build directory
 # configured while that was off holds the OFF in its cache, which a changed default can't tell

@@ -142,11 +142,9 @@ DESCRIPTION
                     meanwhile, so large blocks use the heap, except a 'lua
                     -p' script's limit (mem limit lua-psram), left free and
                     untested so such a script can run. Holds no gate
-        sd-check    'sd check' on a card unmounted by hand ('sd unmount'): WARN
-                    on problems, FAIL on clusters two files share or that are
-                    used but marked free (the next write can overwrite a file;
-                    'sd check fix' first). SKIP on a mounted card. The card
-                    stays unmounted; 'sd mount' mounts it again
+        sd-check    SKIP, 'not checked: not in the ext4 build yet': the check
+                    of the card's file system on the board is still to come
+                    ('sd check' reports what the mount found)
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs

@@ -899,18 +899,16 @@ N is 1 to 100000000; 1 is the next write. Arming again replaces what was armed a
 the count. These commands are root's: the console, or `ssh root@<host>`.
 
 **What counts as a write:** each write request that reaches the card driver, from any user
-of the card: FatFs (files, the log writer, `sd format`, `sd test`), the encrypted card's
-header writes, and repair. On a plain card a multi-sector FatFs write is one write. On an
+of the card: the file system (files, the log writer, `sd format`, `sd test`) and the
+encrypted card's header writes. On a plain card a multi-sector FatFs write is one write. On an
 encrypted card it is one write per chunk of up to 8 sectors, since the layer encrypts a
-chunk at a time. Repair writes single sectors, so there N counts sectors. A check
-(`sd check`) never writes. While the card is mounted, the log writer's writes land in the
+chunk at a time. While the card is mounted, the log writer's writes land in the
 count too, so the N that hits a given `cp` varies from run to run: read the count with
 `sd fault`.
 
 **fail:** the write returns `SD_BLOCK_DEVICE_ERROR_WRITE` without reaching the driver. If the
 encrypted layer split a FatFs write into chunks, the chunks before it are on the card. The
-fault fires once, as a single bad write would, so that repair's stop-at-first-error can be
-seen and the card can be used afterwards. The log gets a `sd: fault: write N ... failed on
+fault fires once, as a single bad write would, so that the card can be used afterwards. The log gets a `sd: fault: write N ... failed on
 purpose` line.
 
 **reboot:** first, an open multi-block write is closed and the card finishes programming
@@ -925,7 +923,7 @@ the reset.
 What a real power cut can do and this can't: lose the write the card was still programming,
 or tear a sector in half (design §10.4, "Not simulated").
 
-**read:** the read request (one per FatFs or checker read reaching the driver, of any size)
+**read:** the read request (one per file system read reaching the driver, of any size)
 returns `SD_BLOCK_DEVICE_ERROR_CRC` to its caller without reaching the driver, logged as
 `sd: fault: reading N sectors at S failed on purpose`. A read changes nothing on the card, so
 there is nothing to repair afterwards; FatFs reports the error to the command that read.
@@ -1527,10 +1525,7 @@ the NTP target's stand-in AEAD accepts any tag, so the encrypted fields are fuzz
 `certbundle` (`/var/conf/tls/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/var/conf/tls/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
 provisioning can write; the target writes a valid CRC around the fuzzed bytes), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
-tokenizer: a typed line split into words, quotes removed in place), `fsck` (the card
-checker, on a sparse disk image: `tests/fuzz/fsck_image.h`; each input is checked with two
-window sizes, which must agree), `fsck_exfat` (a card's exFAT boot region, directory entries
-and up-case table, as the checker's exFAT parts read them), `sums` (a checksum list for
+tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
 each input is decoded in one piece and in pieces, which must agree) and `tar` (what `tar tf` and
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target

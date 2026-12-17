@@ -33,8 +33,8 @@ carried over to R0.15. Remove when FatFs here is R0.16 patch 2 or later.
 - exFAT: fewer than 256 clusters (`MIN_EXFAT`) is refused, as more than `MAX_EXFAT` already was.
 
 Patch 2's third change, to the exFAT label read in `f_getlabel()`, isn't carried: SOS builds
-with `FF_USE_LABEL 0`. `src/files/fsck.c` and `fsck_exfat.c` refuse the same volumes, as
-`mount_volume()` does.
+with `FF_USE_LABEL 0`. (SOS's exFAT checker, `src/files/fsck.c` and `fsck_exfat.c`, refused the
+same volumes as `mount_volume()` does, until ext4 phase 4's step 3 removed it.)
 
 ### `source/ff.c`: an exFAT directory stretched by two or more clusters at once (#1083)
 
