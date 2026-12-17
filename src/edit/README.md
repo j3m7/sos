@@ -127,17 +127,48 @@ for it); sending each frame as the channel's free space allows (`shell_write_spa
 console, counting the log messages held while the job runs (`shell_raw_mode()`, `log_pending()`),
 once a second, for the status bar; and giving the screen back at the end.
 
+## `fsedit.c`: the editor as a view (#965)
+
+The editor (`editor.c`) as a view of the host, for any program: the view's callbacks (a key, a
+new size, the held log count, free) and how much memory the text gets. What the text is and
+where Ctrl-S puts it belong to its **client**, through two callbacks (`fsedit_client_t`):
+
+- **`save`**, on Ctrl-S: the client reads the text with `editor_export()` into the host's
+  terminal buffer (lent for the call), a piece at a time, stores it where it likes, and answers
+  with `fsedit_saved(ok, message)`. A failed save leaves the text "modified", so quitting warns
+  and Ctrl-S tries again.
+- **`closed`**, once, after the view and its memory are gone: how it ended, as two flags.
+  `FSEDIT_SAVED`: a save went through at least once. `FSEDIT_DISCARDED`: changes made since the
+  last save were dropped (Ctrl-Q twice, or the session went away, which `cancelled` tells
+  apart). Neither: nothing was changed. The same flags are the host's result for the view
+  underneath, which gets them after `closed`.
+
+A client makes the view (`fsedit_new()`), gives it its text (`fsedit_open()` returns the buffer
+to fill, so a file is read straight in with no second copy, then `fsedit_opened()`; or
+`fsedit_open_text()` for text already in RAM), and shows it: `fsedit_run()` as a command's first
+view, or `fsedit_show()` over the view on top now. Until it is shown the view is the client's to
+give back (`fsedit_discard()`), and `closed` isn't called.
+
+- **Memory:** the text's buffer is allocated whole when it is opened, for the text plus 32 KB
+  of typing room, so it never has to grow while typing (a realloc would hold the old and the new
+  block together) and a small text costs little while an editor sits open. The room is less when
+  the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake needs), and
+  if no block of that size can be had the room is halved, down to 1 KB. Typing past the room
+  says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
+  or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
+  client (`fsedit_why_text()`).
+- **The limit** is `EDITOR_MAX_TEXT` (128 KB), or less if the client says so (the most a mail
+  body may be, say). A text with under 1 KB left to its limit opens with what is left.
+- The view's block and the text's are zeroed when given back; a command takes the host's memory
+  first (`fshost_new()`), so the text is sized with it gone.
+
 ## `edit.c`: the `edit` command
 
-- Reads the file whole, straight into the editor's buffer (`editor_open()`, so there's never a
-  second copy), then runs the editor as the host's first view (`fshost_run()`).
-- **Memory:** the buffer is allocated whole when the file is opened, for the file plus 32 KB of
-  typing room (`GROWTH`), so it never has to grow while typing (a realloc would hold the old and
-  the new block together) and a small file costs little while an editor sits open. The room is
-  less when the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake
-  needs), and if no block of that size can be had the room is halved, down to 1 KB. Typing past
-  the room says so; save and open again for more. A file that leaves less than 1 KB of room, or
-  more than `EDITOR_MAX_TEXT`, is refused with the sizes.
+The file client of `fsedit.c`: the path, the read, what a leftover `<file>.~edit` means, and the
+save.
+
+- Reads the file whole, straight into the editor's buffer (`fsedit_open()`, so there's never a
+  second copy), then runs the editor as the host's first view (`fsedit_run()`).
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through `files_write_allowed()` (so `/sys` and `/var/conf` are console-only), into `<file>.~edit`,

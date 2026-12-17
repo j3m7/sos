@@ -369,7 +369,7 @@ the source constants):
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
 | Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now: `f_read` fills both (§3.2), so a move needs a bounce read first. The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
-| Editor, pager | the editor's state (`edit_t` 11 KB), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
+| Editor, pager | the editor's file state (`edit.c`'s `edit_t`, with its `FIL`; the editor itself is `fsedit.c`'s `fsedit_t` since #965), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |

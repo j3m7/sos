@@ -276,8 +276,8 @@ TEST(a_size_past_four_gigabytes_is_too_big) {
 }
 
 static const char *message(void) {
-    // The editor's status message lives in its editor_t, first in edit_t (edit.c): the host's
-    // first view (fshost.c).
+    // The editor's status message lives in its editor_t, first in the editor's view (fsedit.c):
+    // the host's first view (fshost.c).
     const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
     return ed->prompt.msg;
 }
