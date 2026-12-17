@@ -2410,4 +2410,10 @@ and nothing else.
 To settle in the pull request that meets it: whether `du`'s figure equals the blocks an ext4
 card loses (extents and index blocks are the card's, not the file's); whether `tar xf -f` over
 ext4 still passes through an `.old` name; what refuses `rmdir /` over ext4 and what `tail /`
-says there. (Settled in the second: the in-memory card lists in the order of its slots, above.)
+says there. (Settled in the second: the in-memory card lists in the order of its slots, above.
+Settled in the fourth: `tar xf -f` over ext4 still passes through `.old`, since the three steps
+of `files_install_part()` are the layer's whatever the card; `test_tar`'s
+`a_254_byte_names_temporary_and_old_name_are_cut` runs them on the twin too, a `.old` already
+there included. What refuses `rmdir /` over ext4 is the backend's remove, which refuses
+any path that names a directory by itself (`FS_INVAL`), the root among them: `test_sftp_fs`'s
+`the_root_is_no_entry_to_change`, on the in-memory card and the twin.)

@@ -411,6 +411,9 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/dir"), FS_OK);          // a directory's, by its path
+    CHECK_EQ(sftp_fs_settime("/dir", T_2025 + 2), 0);
+    CHECK_EQ(card_mtime("/dir"), T_2025 + 2);
     // A time the card can't hold: accepted, the date left (as tar does; scp -p would say
     // "Failure").
     CHECK_EQ(sftp_fs_settime("/old", UNHELD), 0);
@@ -447,6 +450,14 @@ TEST(fsettime_syncs_then_sets_the_time) {
     CHECK_EQ(card_mtime("/up"), MTIME_2025);
     CHECK_EQ(sftp_fs_close(fd), 0);
     CHECK_EQ(card_mtime("/up"), MTIME_2025);                // the close stamped nothing
+    // The control: a write after the time stamps the file again at its close, as on Unix.
+    fs_mem_set_time(T_2025 + 500);
+    fd = sftp_fs_open("/up", SFTP_FS_WRITE);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025), 0);
+    CHECK_EQ(put(fd, "!", 3), 1);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(card_mtime("/up"), T_2025 + 500);
+    CHECK_EQ(sftp_fs_settime("/up", T_2025), 0);
     fd = sftp_fs_open("/up", SFTP_FS_WRITE);
     fs_mem_fail(FS_MEM_SYNC, 1, FS_IO);
     CHECK_EQ(sftp_fs_fsettime(fd, T_2025 + 86400), -1);    // a failed sync fails it
@@ -475,6 +486,32 @@ TEST(truncate_cuts_or_extends_with_zeros) {
     CHECK_EQ(writes(), before);
     CHECK_EQ(card_get("/old"), 4);
     CHECK(files_busy() == false);                           // its handle is closed
+}
+
+// A long file cut short and then extended across many blocks: what was past the cut doesn't come
+// back, the added bytes are zeros to the last one.
+TEST(truncate_extends_a_cut_file_with_zeros_only) {
+    setup();
+    static unsigned char big[100000];
+    memset(big, 0xa5, sizeof(big));
+    CHECK_EQ(fs_mem_put("/f.bin", big, sizeof(big)), FS_OK);
+    CHECK_EQ(sftp_fs_truncate("/f.bin", 10), 0);
+    CHECK_EQ(card_get("/f.bin"), 10);
+    CHECK_EQ(sftp_fs_truncate("/f.bin", 70000), 0);
+    fs_file_t f;
+    size_t n = 0, zeros = 0;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/f.bin", FS_O_READ), FS_OK);
+    CHECK_EQ((long)fs_size(&f), 70000);
+    memset(big, 0x5a, sizeof(big));
+    CHECK_EQ(fs_read(&f, big, sizeof(big), &n), FS_OK);
+    CHECK_EQ((long)n, 70000);
+    for (size_t i = 0; i < 10; i++)
+        CHECK_EQ(big[i], 0xa5);
+    for (size_t i = 10; i < n; i++)
+        zeros += big[i] == 0;
+    CHECK_EQ((long)zeros, 70000 - 10);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(files_busy() == false);
 }
 
 TEST(ftruncate_needs_a_handle_open_for_writing) {
@@ -517,15 +554,64 @@ TEST(setstat_checks_the_path) {
     CHECK_EQ(sftp_fs_fsetstat_check(-1), -1);
 }
 
-// The root has no entry: FatFs's f_stat() refuses it, and so do SETSTAT and RMDIR, though the
-// layer's fs_stat() answers it (a directory, unnamed).
+// What the root holds and what it is, as text: each entry's name, kind, size, time and identity
+// in the order listed, then the root's own time. The same text before and after means nothing
+// in the root changed.
+static const char *root_text(void) {
+    static char text[2][1024];
+    static unsigned turn;
+    char *out = text[turn++ % 2];
+    size_t len = 0;
+    out[0] = 0;
+    fs_dir_t d;
+    fs_stat_t st;
+    if (fs_opendir(&d, &FS_SYSTEM, "/") != FS_OK)
+        return "no root";
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0] && len < sizeof(text[0]))
+        len += (size_t)snprintf(out + len, sizeof(text[0]) - len, "%s %d %llu %lld %u.%u\n",
+                                st.name, (int)st.kind, (unsigned long long)st.size,
+                                (long long)st.mtime, (unsigned)st.id.ino, (unsigned)st.id.gen);
+    fs_closedir(&d);
+    if (fs_stat(&FS_SYSTEM, "/", &st) == FS_OK && len < sizeof(text[0]))
+        snprintf(out + len, sizeof(text[0]) - len, "/ %lld\n", (long long)st.mtime);
+    return out;
+}
+
+// The root has no entry to change: SETSTAT, RMDIR and REMOVE of it fail, though the layer's
+// fs_stat() answers it (a directory, unnamed). An SFTP RMDIR or REMOVE with an empty path comes
+// to this: wolfSSH resolves "" against the session's start path, "/" (test_wolfssh_host checks
+// that), where upstream wolfSSH on a POSIX file system removes its start directory (#296). What
+// was in the root is as it was, and so is the root; on a card with nothing on it too.
 TEST(the_root_is_no_entry_to_change) {
     setup();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/empty"), FS_OK);
+    const char *before = root_text();
+    CHECK(strstr(before, "old ") != NULL && strstr(before, "empty ") != NULL);
+    now += 3 * SECOND;                      // a change would carry another time
+    fs_mem_set_time(1800000000);
     CHECK_EQ(sftp_fs_setstat_check("/"), -1);
     CHECK_EQ(sftp_fs_settime("/", T_2025), -1);
+    CHECK(sftp_fs_rmdir("/") != 0);         // RMDIR ""
+    CHECK(sftp_fs_remove("/") != 0);        // REMOVE ""
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);  // the card's refusal: the root named by itself
+    CHECK(!strcmp(root_text(), before));
+    CHECK_EQ(card_get("/old"), 5);
+    CHECK(!memcmp(got, "hello", 5));
+    // The control: the same calls do remove what a real path names.
+    CHECK_EQ(sftp_fs_rmdir("/empty"), 0);
+    CHECK_EQ(sftp_fs_remove("/old"), 0);
+    CHECK(!card_has("/empty") && !card_has("/old"));
+    // A card with nothing put on it: its root is no more removable for being empty.
+    fs_mem_reset();
+    fs_init(fs_mem_own_lock(false));
+    before = root_text();
     CHECK(sftp_fs_rmdir("/") != 0);
     CHECK(sftp_fs_remove("/") != 0);
-    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    CHECK(!strcmp(root_text(), before));
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, "/"), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
 }
 
 TEST_MAIN(
@@ -552,6 +638,7 @@ TEST_MAIN(
     RUN(settime_before_1980);
     RUN(fsettime_syncs_then_sets_the_time);
     RUN(truncate_cuts_or_extends_with_zeros);
+    RUN(truncate_extends_a_cut_file_with_zeros_only);
     RUN(ftruncate_needs_a_handle_open_for_writing);
     RUN(setstat_checks_the_path);
     RUN(the_root_is_no_entry_to_change);

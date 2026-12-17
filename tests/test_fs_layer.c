@@ -554,6 +554,68 @@ TEST(trailing_separator) {
     CHECK_EQ(fs_stat(&FS_USER, "/m", &st), FS_NOENT);
 }
 
+// A path that names a directory itself: the root by any spelling, and a directory by "." after
+// it. ".." goes up by the text (ext4's reading): "/d/.." is the root. Such a path is the
+// directory, unnamed (the name is a listing's); ".." after a name that isn't there finds no
+// path, and after a file is refused as not a directory. (FatFs on exFAT reads ".." as staying: test_fs_fat's own until step 5.)
+TEST(directories_named_by_themselves) {
+    setup();
+    if (!ext4_rules())
+        return;
+    put("/d/f", "x");
+    fs_stat_t root, d, st;
+    CHECK_EQ(fs_stat(&FS_USER, "/", &root), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/d", &d), FS_OK);
+    static const struct {
+        const char *path;
+        bool root;
+    } paths[] = {
+        { "/", true }, { "//", true }, { "/.", true }, { "/d/..", true }, { "/..", true },
+        { "/d/../d/..", true }, { "\\", true }, { "/d/.", false }, { "/d/", false },
+        { "/d/./", false },
+    };
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        const fs_stat_t *want = paths[i].root ? &root : &d;
+        memset(&st, 0x55, sizeof st);
+        CHECK_EQ(fs_stat(&FS_USER, paths[i].path, &st), FS_OK);
+        CHECK_EQ(st.kind, FS_KIND_DIR);
+        CHECK_EQ(st.name[0], 0);
+        CHECK(st.id.ino == want->id.ino && st.id.gen == want->id.gen);
+        CHECK_EQ(st.mode, want->mode);
+        CHECK_EQ(st.size, want->size);
+        CHECK_EQ(st.mtime, want->mtime);
+    }
+    CHECK_EQ(fs_stat(&FS_USER, "/d/../d", &st), FS_OK);         // up and down: named again
+    CHECK(!strcmp(st.name, "d") && st.id.ino == d.id.ino);
+    CHECK_EQ(fs_stat(&FS_USER, "/x/..", &st), FS_NOPATH);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/f/..", &st), FS_NOTDIR);
+    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_INVAL);
+}
+
+// An open to append without FS_O_CREATE: a missing file isn't made, a directory is refused, and
+// a file that is there is opened at its end, beside a reader of it, and what it writes goes
+// after what was there.
+TEST(append_without_create) {
+    setup();
+    put("/sys/log/x", "ab");
+    fs_file_t f, r;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/new", FS_O_WRITE | FS_O_APPEND), FS_NOENT);
+    CHECK(!exists("/sys/log/new"));
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log/dir"), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/dir", FS_O_WRITE | FS_O_APPEND), FS_ISDIR);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/sys/log/x", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/sys/log/x", FS_O_WRITE | FS_O_APPEND), FS_OK);
+    CHECK_EQ(fs_tell(&f), 2);
+    char buf[4];
+    size_t n;
+    CHECK_EQ(fs_read(&r, buf, sizeof buf, &n), FS_OK);
+    CHECK_EQ(n, 2);
+    CHECK_EQ(fs_write(&f, "c", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK(!strcmp(got("/sys/log/x"), "abc"));
+}
+
 // A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
 // 2-second steps.
 TEST(times) {
@@ -1797,6 +1859,8 @@ TEST_MAIN(
     RUN(file_id);
     RUN(dir_id);
     RUN(trailing_separator);
+    RUN(directories_named_by_themselves);
+    RUN(append_without_create);
     RUN(times);
     RUN(close_at);
     RUN(stat_kinds);
