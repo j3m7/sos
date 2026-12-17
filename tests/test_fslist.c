@@ -371,15 +371,19 @@ static bool pass(void) {
 }
 
 // The folder of `n` messages as a command's first view, its first frame out.
-static void open_folder_with(size_t n, const fslist_client_t *client) {
+static void open_folder_keys(size_t n, const fslist_client_t *client, const char *keys) {
     reset(n);
     host = fshost_new();
-    view = fslist_new(client, &folder, "inbox", folder_source(), "tdmxap");
+    view = fslist_new(client, &folder, "inbox", folder_source(), keys);
     CHECK(host && view);
     view_block = view;
     fslist_run(view, host, &sh);
     CHECK(job != NULL);
     pass();
+}
+
+static void open_folder_with(size_t n, const fslist_client_t *client) {
+    open_folder_keys(n, client, "tdmxap");
 }
 
 static void open_folder(size_t n) {
@@ -483,6 +487,45 @@ TEST(the_programs_keys_come_with_the_row) {
     CHECK(!(t_attr[1][0] & T_BOLD));
     key('z');                               // not one of its keys, nor the list's
     CHECK_EQ(folder.keys, 1);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// A program may take g and G for itself (reply to all, say): it gets them with the row, and the
+// list's go to the first and last row stay on Home and End. A program that doesn't has them as
+// ever.
+TEST(g_and_capital_g_are_the_programs_when_it_claims_them) {
+    open_folder_keys(30, &folder_client, "tgG");
+    type("jj");
+    key('g');
+    CHECK_EQ(folder.keys, 1);
+    CHECK_EQ(folder.key, 'g');
+    CHECK_EQ(folder.key_row, 2);                    // told with the row; the list did not move
+    CHECK(!folder.key_tagged);
+    CHECK(strstr(status(), "3/30") != NULL);
+    key('G');
+    CHECK_EQ(folder.keys, 2);
+    CHECK_EQ(folder.key, 'G');
+    CHECK_EQ(folder.key_row, 2);
+    CHECK(strstr(status(), "3/30") != NULL);
+    type(";G");                                     // for the tagged rows, as any key
+    CHECK_EQ(folder.keys, 3);
+    CHECK(folder.key_tagged);
+    key(KEY_END);
+    CHECK_EQ(folder.keys, 3);                       // the list's own
+    CHECK(strstr(status(), "30/30") != NULL);
+    CHECK(!strcmp(t_line(22), "  message 030"));
+    key(KEY_HOME);
+    CHECK_EQ(folder.keys, 3);
+    CHECK(strstr(status(), "1/30") != NULL);
+    CHECK(!strcmp(t_line(0), "  message 001"));
+    CHECK(!job(&sh, job_arg, true));
+
+    open_folder(30);                                // not claimed: the list's, never the program's
+    key('G');
+    CHECK(strstr(status(), "30/30") != NULL);
+    key('g');
+    CHECK(strstr(status(), "1/30") != NULL);
+    CHECK_EQ(folder.keys, 0);
     CHECK(!job(&sh, job_arg, true));
 }
 
@@ -894,6 +937,7 @@ TEST_MAIN(
     RUN(the_result_of_what_a_row_opened_comes_back);
     RUN(enter_on_an_empty_list_is_not_passed_on);
     RUN(the_programs_keys_come_with_the_row);
+    RUN(g_and_capital_g_are_the_programs_when_it_claims_them);
     RUN(a_key_for_the_tagged_rows_says_so);
     RUN(the_programs_question_is_answered_through_the_view);
     RUN(q_closes_it_with_result_0);
