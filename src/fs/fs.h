@@ -61,9 +61,11 @@ typedef struct {
     int code;
 } fs_why_t;
 
-// Who asks (§4.1). The layer uses it for today's rule only: a protected path
-// (path_is_protected()) is changed only with FS_CRED_ROOT or FS_CRED_SYSTEM. `owner` says
-// whose handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
+// Who asks (§4.1; docs/design/users.md §7 for whose credential is whose). The layer uses it for
+// today's rule only: a protected path (path_is_protected()) is changed only with FS_CRED_ROOT or
+// FS_CRED_SYSTEM, the flags, never the uid; nothing reads `uid` and `gid` yet, and the backends
+// don't record them on a file they make. `owner` says whose handles an open makes (§4.6 rule
+// 4): core 0's for everything in phase 2.
 typedef struct {
     uint16_t uid, gid;
     uint8_t flags;                      // FS_CRED_*
@@ -73,12 +75,18 @@ typedef struct {
 #define FS_CRED_ROOT    0x01            // root's: may change protected paths (users.md §7)
 #define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same
 #define FS_OWNER_CORE0  0
+#define FS_UID_NOBODY   65534           // the unprivileged credential's uid and gid (users.md §7)
 
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
 extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
 // FS_ROOT's old name, until the tests (and the branches in review) that still use it have moved.
 #define FS_CONSOLE FS_ROOT
+
+// May `who` change `path`: false for a protected path unless `who` has FS_CRED_ROOT or
+// FS_CRED_SYSTEM. The rule every changing call below checks itself; the file commands and SFTP
+// ask it first, through files_write_allowed(), to word their refusals.
+bool fs_may_change(const fs_cred_t *who, const char *path);
 
 // Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL
 // only if it is missing (FS_EXIST otherwise: every `.part`), with TRUNC emptied if it is there.

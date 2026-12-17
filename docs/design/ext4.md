@@ -141,8 +141,9 @@ typedef struct {
     uint8_t flags;                        // FS_CRED_ROOT, FS_CRED_SYSTEM
     uint8_t owner;                        // whose handles these are (§4.6, rule 4)
 } fs_cred_t;
-extern const fs_cred_t FS_ROOT;        // the file commands in an admin shell (the console)
-extern const fs_cred_t FS_USER;           // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_ROOT;           // root's: the file commands on the console
+extern const fs_cred_t FS_USER;           // "nobody": Lua scripts, cron's runner, no shell
+// Whose credential is whose, a record per user: users.md §7 (files_cred(), files_cred_of()).
 extern const fs_cred_t FS_SYSTEM;         // the firmware writing from fixed sources
 
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
