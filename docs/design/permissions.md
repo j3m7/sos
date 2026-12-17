@@ -1,12 +1,10 @@
 # Keeping users apart: design note
 
-Status (2026-12-17): **a design, nothing built.** The user decided the ten questions of §2 on
-2026-12-17. Three answers differ from what the first draft recommended (2, 4 and 5); §2.1
-says what follows from them, and which of that the user has confirmed. An independent review of
-the first draft against the code found two holes and a number of gaps, fixed in the text
-(§17). It follows [users.md](users.md), which gave the board named users and a root user and
-left ordinary users with everything an SSH session had before (its §10). It is the
-"Permissions" phase of [ext4.md](ext4.md) §8.
+Status (2026-12-17): **a design, nothing built.** The user decided the ten questions of §2,
+and then the nine points that followed from them (§2.1), on 2026-12-17. Three independent
+reviews of the text against the code are folded in (§17). It follows [users.md](users.md),
+which gave the board named users and a root user and left ordinary users with everything an
+SSH session had before (its §10). It is the "Permissions" phase of [ext4.md](ext4.md) §8.
 
 Most of it needs ext4 to be the only file system (ext4.md §8, phase 4): exFAT stores no owner
 and no mode. §15 says which steps don't wait for that.
@@ -48,50 +46,42 @@ The user's, 2026-12-17.
 | 1 | Where a user's files live, and what is private | A home directory per user, `/home/<name>`, that only its user may enter (0700). New files stay 0644 and new directories 0755: what is in a home is private by where it is. The top of the card becomes root's; `/var/inbox` is the one shared place (§5) |
 | 2 | The path rule for `/sys` and `/var/conf` | It goes. Unix's model is the whole protection: owners, modes and the execute flag. A file runs if whoever runs it may execute it, wherever it is; users.md decision 8's rule about where root's scripts must be is dropped (§7) |
 | 3 | Who a Lua script is | The user who started it, with that user's rights and never root's. A script root or the console starts, and the boot script, stay "nobody" (§8) |
-| 4 | Scheduled tasks | A table per user: each user schedules tasks of their own, which run as that user (§8.1) |
-| 5 | Whose a mail account is | One user's. Users add accounts of their own; root may add one for anyone (§9) |
-| 6 | `reboot` and `poweroff` | Root's. A task in root's own schedule may still restart the board |
-| 7 | Reading the log | Root's: the files in `/sys/log` and `dmesg`. A script in root's own schedule may still read it |
+| 4 | Scheduled tasks | A table per user: each user schedules tasks of their own, which run as that user, root's as root (§8.1) |
+| 5 | Whose a mail account is | One user's. Users add accounts of their own, as many as they like, each with names of their own (§9) |
+| 6 | `reboot` and `poweroff` | Root's. A task in root's own schedule runs as root, so it may |
+| 7 | Reading the log | Root's: the files in `/sys/log` and `dmesg` |
 | 8 | What every user still sees of the others | As today: `who`, `ssh` (names, session numbers, addresses), `user`, `key list`, `config`, `wall` and `chat` |
 | 9 | A plain card whose owners were written under another configuration | Root only until root runs `sd adopt` (§6) |
 | 10 | Room kept for root | One of the 3 SSH sessions; the last part of the card's space and file count; the last files of the open-file table (§11). No shares between ordinary users |
 
-### 2.1 What follows from the three
+### 2.1 What followed, and its answers
 
 The first draft recommended keeping the path rule (2), root managing every scheduled task
-(4) and root naming each account's owner (5). The answers went the other way.
+(4) and root naming each account's owner (5). The answers went the other way, and each
+brought choices of its own. The user's, 2026-12-17:
 
-Confirmed by the user (2026-12-17), on decision 2:
+On decision 2:
 
 - **Unix's model wins**: it is well worn, with established practice and ways of checking.
   No rule of SOS's own stands beside owners, modes and the execute flag.
 - **users.md decision 8's first rule is dropped.** A root shell's `sh <file>` ran a file
-  only from `/sys` or `/var/conf`. Root now runs any file that has an execute flag, as in
-  Unix, and looking at it first is root's job. The two trees were more like a shell's
-  `PATH`, places where commands are expected to be, than a protection.
+  only from `/sys` or `/var/conf`. Root now runs any file that has an execute flag, and
+  looking at it first is root's job. The two trees were more like a shell's `PATH`, places
+  where commands are expected to be, than a protection.
 - **A tool that checks the card's owners and modes** (a Lua script that walks it and
   reports what is odd) is the Unix answer to wrong modes. It is out of scope here.
 
-Taken by this note and not yet confirmed:
-
-- **From 2: what needs the execute flag.** `sh <file>`, `lua <file>`, a scheduled entry's
-  script and the boot script. A module loaded by `require` and a file given to an install
-  are read, not run, and need read only (§3).
-- **From 2: nothing runs after the upgrade until it is marked.** No file on a card from
-  before has an execute flag. Every script, the boot script and scheduled scripts included,
-  needs one `chmod +x` by its owner (root, on such a card: §6).
-- **From 4: limits.** An ordinary user has at most 4 entries and the ordinary users together
-  12 of the table's 16, so root always has 4. A user's entry runs for 10 minutes at most
-  (today's default; root may set up to a day). First figures.
-- **From 4: a user's task writes its output to `cron.log` in the user's home**, not to the
-  log, which its user can't read (7).
-- **From 4: root's own entries stay "nobody"**, as today, with the two exceptions of 6 and 7.
-- **From 5: account names are the board's**, not each user's: two users can't both have an
-  account called `work`, and the refusal tells the second that the name is taken.
-- **From 5: limits.** An ordinary user has at most 2 accounts (a first figure); the board,
-  16.
-- **From 5: root can use every account** and read its mail, as root can read every file
-  (§12). A user who adds an account trusts root with it.
+| # | Point | Decided |
+|---|---|---|
+| 1 | What needs the execute flag | Scripts only: `sh <file>`, `lua <file>`, a scheduled entry's script, the boot script. A module loaded by `require` and a file given to an install are read, not run (§3) |
+| 2 | Scripts that are there at the upgrade | Nothing runs until it is marked: no file on a card from before has an execute flag, and root marks what should run after looking at it (§6) |
+| 3 | Scheduled entries | At most 4 for an ordinary user, and 12 of the table's 16 for the ordinary users together, so root always has 4 |
+| 4 | How long a user's task runs | 10 minutes at most, today's default; root's up to a day, as today |
+| 5 | A user's task's output | `cron.log` in the user's home; the board's log gets one line per run |
+| 6 | Whose rights root's entries run with | Root's, as in Unix. A Lua task stays "nobody" (decision 3). This reverses users.md §8.3 ("cron's runner is unprivileged") |
+| 7 | Mail account names | Each user's own: the accounts and their mail are in a directory per user under `/var/mail`, so two users can both have `work` (§9) |
+| 8 | How many accounts | No limit: the count of accounts is a matter of card space, which decision 10 covers. The listing's cap of 16 goes; `mail accounts` becomes a job |
+| 9 | Root and a user's account | Root can use any account, as root can do anything on the board |
 
 ## 3. The model
 
@@ -109,6 +99,11 @@ Unix's, cut down to what the board has.
 - **A new file is 0644, a new directory 0755**, or private (0600, 0700) where the caller asks
   (a flag on the open). A file that is to get some other mode is made private and widened,
   never made wide and narrowed.
+- **Nothing is made writable by group or others**: a fixed mask of 022, Unix's usual, on
+  every file and directory that anything makes, a copy, an extracted archive and an upload
+  included, whatever mode the source had. Only an explicit `chmod` widens that. Without it
+  a file root copied from a user's would stay writable by that user (review, §17). There is
+  no command to change the mask.
 - **Who asks is one of three classes**, tested in this order: the owner (the credential's uid
   is the file's), the group (its gid is the file's), everyone else. Each class has its three
   bits.
@@ -130,20 +125,36 @@ Unix's, cut down to what the board has.
 - **Root passes every test but one.** Root is the credential's flag (`FS_CRED_ROOT`), never
   uid 0 (users.md §7). The firmware's own credential (`FS_CRED_SYSTEM`) passes too. As in
   Unix, root runs a file only if at least one of its three execute flags is set.
-- **A script needs read and execute for whoever it runs as.** That is the user for a
-  user's shell, script or task; root for `sh <file>` in a root shell; and "nobody" for
-  what runs as nobody (§8): a Lua script root starts, a script in root's schedule, the boot
-  script, which therefore need read and execute for others.
+- **A script needs read and execute for whoever it runs as** (§8's table): the user, for a
+  user's shell, script or task; root, for `sh <file>` in a root shell or in root's
+  schedule; and "nobody" for a Lua script root starts, a Lua task of root's schedule and
+  the boot script. Those three therefore need read and execute for others, and so does
+  every directory on the way to them: root's `lua /home/alice/x.lua` fails, since "nobody"
+  can't enter alice's home, where root's `sh` of the same file works. What runs as "nobody"
+  is readable by everyone and holds no secret.
+- **This is stricter than Unix in one place**: Unix's `sh file` needs read only, and the
+  flag is for running a file by its name. SOS has no running by name, so the flag is asked
+  where the file is named to `sh` and `lua` (`lua -b` and `lua -p` are `lua <file>`).
+- **The flag marks, it doesn't wall.** Whoever can read a file can still feed it to an
+  interpreter another way (`lua -e` with the file's text, or `require`). The flag says what
+  its owner meant to be run; rights come from who runs, never from the file.
 - **A new file has no execute flag** (0644). An upload, a download or a file an editor made
   doesn't run until its owner says so with `chmod +x`. `cp`, `tar` and an SFTP upload carry
-  the flag the source had (§5, §10).
+  the flag the source had (§5, §10), as Unix's do; root's copy of a user's script is
+  therefore marked as the user marked it.
+- **A missing execute flag has its own answer**, `FS_NOEXEC` ("not marked to run: chmod
+  +x"), given only when the read right is there, so it tells nothing about a file the
+  caller can't read. `lua <file>` and `lua -b` test it at the command, where the user sees
+  the answer; a script that starts later (a task, the boot) says it in its user's
+  `cron.log` or in the log.
 - **A script gets nothing from its owner.** There is no set-uid: a script has the rights of
   whoever runs it, whoever wrote it. What can go wrong is only what someone chooses to run.
 - **What is read isn't run.** A Lua module loaded with `require`, a file given to
   `man install --from` or `timectl zone install --from`, and a file a script itself loads
   need read, as a library does in Unix.
 - **Checked when a file is opened**, as in Unix. An open file stays usable after a `chmod`.
-  The handle keeps no user.
+  The handle keeps no user. A running script is the exception, because neither interpreter
+  holds its file open (§4): a `chmod -x` or a change of owner stops it at its next read.
 - **No links** (ext4.md §4.7, decided): the layer makes none and follows none. That decision
   was taken for this note: with no links, one path names one file, nobody can point a name at
   another user's file, and a private directory is private for everything below it.
@@ -160,7 +171,7 @@ Unix's, cut down to what the board has.
 |---|---|
 | Any call that names a path | execute on every directory on the way |
 | `fs_open()` to read | read on the file |
-| `fs_open()` to run (a flag of the open, for the four uses of §3) | read and execute on the file |
+| `fs_open()` to run (a flag of the open) | read and execute on the file |
 | `fs_open()` to write, append or truncate a file that exists | write on the file |
 | `fs_open()` that creates; `fs_mkdir()` | write and execute on the directory it goes into |
 | `fs_opendir()` | read and execute on the directory. Unix lists names with read alone; SOS's listing gives each entry's size and date with its name, which is what execute is for, so it asks for both |
@@ -186,6 +197,16 @@ Unix's, cut down to what the board has.
   lwext4's own call would empty a file and then refuse; and the layer asks the table whether
   a file is busy before it calls the backend (`file_open()`, `clear_to_change()`), so a user
   would learn from "busy" that a file they can't reach exists and is open.
+- **"To run" is asked at two places, at every read.** `sh` opens its script again for every
+  line (`script_read_at()`, `src/files/script_fs.c`), in its check pass and in its run
+  pass, and tells a changed file by its identity, size and time. Lua's first core reads the
+  script for the second in pieces through the read that `sos.read` and `require` also use
+  (`lua_held.c`), drops the handle after two idle seconds and opens by path again. Neither
+  has one handle to test once. So: the run flag is tested at each of those opens; the
+  identity both compare gains the owner and the mode, so a file swapped, given away or
+  unmarked between two reads stops the script; Lua's read carries "this is the script" and
+  the starter's credential, and the first piece's identity goes with every later piece, as
+  `sos.lines` does today. §14's lint names exactly these two places.
 - **No gap between the test and the act.** Every call that names a path runs whole on the
   first core, and lwext4 resolves the path again inside the same call; nothing else runs
   between.
@@ -210,9 +231,9 @@ Unix's, cut down to what the board has.
 | `/sys/tmp`, `/var/conf/tmp` | root | 0700 | |
 | `/var`, `/var/conf`, `/var/conf/tls` | root | 0755 | |
 | `/var/conf/cron.tab` | root | 0600 | Each user's lines are theirs to see (§8.1) |
-| `/var/conf/mail` | root | 0700 | An account's file names its server and login; the firmware writes it for the account's owner (§9) |
-| `/var/mail` and its `_state`, `_drafts`, `_out`, `_saved` | root | 0755 | |
-| an account's own directory in each of those | the account's user (root, for an account not given to one) | 0700 | §9 |
+| `/var/conf/mail`, `/var/conf/mail/<uid>` | root | 0700 | An account's file names its server and login; the firmware writes it for the account's owner (§9) |
+| `/var/mail` | root | 0755 | |
+| `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
 | `/var/lua`, `/var/lua/lib`, `/var/man` | root | 0755 | Root alone changes the boot script, the shared modules and the added manual pages |
 | `/var/inbox` | root | 1777 | Stays the shared place: anyone leaves a file there, only its owner removes it |
 | `/var/tmp` | root | 0755 | Was open to all |
@@ -220,21 +241,20 @@ Unix's, cut down to what the board has.
 | `/lost+found` | root | 0700 | lwext4's format makes it 0777 |
 
 - **`sd format` makes this**, where it makes today's skeleton (`stage_make_layout()`), which
-  gains the directories it doesn't make today (`/home`, `/var/man`, mail's `_drafts`, `_out`
-  and `_saved`).
-- **Every mount puts it right.** At mount the firmware looks at each directory of the table,
-  each account's directories and each user's two, and sets its owner and mode if they
+  gains `/home` and `/var/man`.
+- **Every mount puts it right.** At mount the firmware looks at each directory of the table
+  and each user's three (home, mail, staging), and sets its owner and mode if they
   differ: a few dozen lookups, and a write only where something is wrong. A card from before
   this note therefore needs no conversion. Everything on it is root's: files 0644,
   directories 0755, and the card's top and `/lost+found` 0777 (lwext4's format), which the
   mount narrows. What users had at the top of the card stays there, readable, until root
-  hands it out with `chown` or moves it; the mail of every account is closed to all but root
-  from the first mount, until root gives the account to a user (§9).
-- **Homes.** `user add` makes the home and the staging directory if a card is mounted; a
-  mount makes them for every user who has none. A shell and an SFTP session start in the
+  hands it out with `chown` or moves it; the mail that is there becomes root's (§9).
+- **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
+  makes them for every user who has none. A shell and an SFTP session start in the
   user's home (`/` when there is no card, and for root, as today), and `cd` alone goes
   there. `scp file alice@sos:` lands in alice's home.
-- **A home whose owner is someone else is left alone**, and the log says so. That is the
+- **A home whose owner is someone else is left alone**, and the log says so; the same for
+  the mail and staging directories. That is the
   case of `user del alice` followed by `user add alice`: the new alice has a new uid (uids
   aren't used twice) and can't enter the old one's home until root decides (`chown -R`, or
   `rm -r`).
@@ -242,6 +262,10 @@ Unix's, cut down to what the board has.
   be. The command says so.
 - **A user's own Lua modules** stay possible: a script already searches its own directory
   before `/var/lua/lib` (`src/lua/lua_script.c`), so they lie beside the script, in the home.
+  The other side of that: a script kept in a directory where others may make files
+  (`/var/inbox`) loads whatever module someone puts beside it, with the rights of whoever
+  runs it. It is Unix's "." in the `PATH`. Scripts belong in a home or in root's trees, and
+  `cron add` says so when a script's directory is writable by someone else.
 - **Staging is per user.** Mail writes each file in a staging directory and moves it into
   place, and at every mount the firmware finishes or undoes what a power cut interrupted
   (`stage_sweep()`), reading from each staged set a record that names its target. Today
@@ -254,9 +278,10 @@ Unix's, cut down to what the board has.
 - **Files that must stay private while they are written.** Two patterns make a new file and
   would drop a mode on the way; each is fixed where modes start being stored (§15, step 3):
   - a file saved through a `.part` and a rename (the editor, `cp` over a file, an install)
-    is made private and takes the mode of the file it replaces before it moves into place;
-  - `cp` gives the copy the source's read, write and execute bits; the copy's owner is who
-    copied.
+    is made private and takes the mode of the file it replaces before it moves into place:
+    `cp` onto a script that is there keeps that script's mode, as Unix's does;
+  - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
+    owner is who copied.
 
 ## 6. A card from another configuration
 
@@ -277,9 +302,10 @@ recovery key.
 - **`sd adopt`** (root) shuts the former users' doors, then writes the id:
   - a home is kept only if a user of this configuration has both its name and its owner's
     uid; every other home is given to root, the directory itself, which stays 0700;
-  - every mail account's directories are given to root, and the account is root's (its
-    password's seal doesn't open under this configuration anyway, §9);
-  - every scheduled entry that isn't root's is removed (§8.1);
+  - a user's mail directory goes the way of that uid's home, kept or given to root (the
+    passwords' seals don't open under another configuration in any case, §9);
+  - every scheduled entry is switched off, root's too, and those that aren't root's are
+    removed (§8.1): root's now run as root, so root looks before it switches them on;
   - every staging directory is emptied;
   - it lists what it kept and what it took, for root to hand out (`chown -R`, `mail owner`)
     or remove.
@@ -291,14 +317,16 @@ recovery key.
 - **What stays loose:** files of former users in `/var/inbox`, and whatever root had handed
   out at the top of the card. `sd adopt` names the top-level entries that aren't root's.
 - **A card with no id at all** is one from before owners (or one made on a computer). On
-  it "root's" says nothing about who wrote a file: every file was made as uid 0. Two things
-  keep that harmless. No file on it has an execute flag, so nothing runs until root marks
-  it; and `sd adopt` says so, naming the boot script and listing `/var/lua/lib`, whose
-  modules only need to be readable to load into every user's scripts and which any user
-  could write before. Root looks at them, or removes them.
-- **The boot script doesn't run on a card that isn't adopted.** It starts three seconds
-  after the board does, before root could look at anything.
-- Until it is adopted a card runs only root's scheduled entries, and no user's.
+  it "root's" says nothing about who wrote a file: every file was made as uid 0. `sd adopt`
+  says so, naming the boot script and listing `/var/lua/lib`, whose modules only need to be
+  readable to load into every user's scripts and which any user could write before. Root
+  looks at them, or removes them. On a card from before, no file has an execute flag, so
+  nothing runs until root marks it (§2.1, point 2).
+- **Nothing runs from a card that isn't adopted**: no scheduled entry, root's or anyone's,
+  and no boot script, which would start three seconds after the board does. A card from a
+  computer or from another board can carry files marked to run, and entries that would run
+  as root. "Nobody" is an ordinary credential and is refused like the rest, so a Lua script
+  reads nothing from such a card either.
 - The first mount after the upgrade therefore asks root for one `sd adopt`. Nothing else is
   asked of an existing board.
 
@@ -316,13 +344,14 @@ mount).
   | Only root changes `/sys` and `/var/conf` (`fs_may_change()`) | Their owner is root and their mode gives others no write |
   | A root shell's `sh <file>` runs a file only from those two trees (users.md decision 8) | Root runs any file with an execute flag (§3) |
   | A scheduled entry's script must be in those two trees (`cron add`) | It must be readable and executable by whoever the entry runs as (§8.1) |
-  | `man install --from` and `timectl zone install --from` take a file only from those two trees (users.md §8.1) | From anywhere root can read |
+  | `man install --from` and `timectl zone install --from` take a file only from those two trees (users.md §8.1) | From anywhere root can read. The zone install removes the file it was given when it is done, as today, wherever that is |
   | The boot script and the modules in `/var/lua/lib`: no protection | `/var/lua` is root's (§5); the boot script needs its execute flag |
 
 - **Root looks at what root runs.** Nothing stops root from running a script that a user
-  wrote and marked executable, in that user's home or anywhere. That is Unix's rule, and
-  the one place it matters is `sh <file>` in a root shell: a Lua script root starts runs as
-  "nobody" (decision 3), so only `sh` gives a file's lines root's rights.
+  wrote and marked executable, in that user's home or anywhere. That is Unix's rule. It
+  matters in two places, where a file's lines get root's rights: `sh <file>` in a root
+  shell, and a command line or `sh` script in root's schedule (§8.1). A Lua script root
+  starts or schedules runs as "nobody" (decision 3).
 - **No search path.** Nothing here finds a command by its name in a directory. That is
   what the `user-commands` branch does (users.md decision 13), and where a `PATH` and its
   practice (root's has only root's directories) would belong.
@@ -352,10 +381,17 @@ mount).
 | An SFTP session | Its user's (as built) |
 | A Lua script a user starts | That user's, without root's flag (decision 3) |
 | A Lua script root or the console starts; the boot script | "Nobody" (uid 65534), as today |
-| A user's scheduled task | That user's (§8.1) |
-| A task in root's own schedule | "Nobody", as today, with the two exceptions below |
+| A user's scheduled task, a command line or a Lua task | That user's (§8.1) |
+| A command line or `sh` script in root's schedule | Root's (§2.1, point 6) |
+| A Lua task in root's schedule | "Nobody" |
 | The firmware (the log, the layout, mail's account files, the manual and zone installs' fixed paths) | The system's |
 
+- **One mapping, used everywhere a script starts:** a Lua script gets the credential of the
+  shell that starts it, with root's turned into "nobody". That covers `lua <file>` typed in
+  a shell, a `lua` line inside a script that `sh` runs, and both inside a scheduled entry,
+  whose runner shell is the entry's user.
+- **The credential is kept in the job**, not looked up from the shell when it is needed: a
+  `lua -b` script and a scheduled one have no shell, or outlive theirs.
 - **The system's credential is for paths the firmware names itself.** A path that a user
   typed, or that came from a file a user can write, is opened with that user's credential,
   never the system's: otherwise a command becomes a way to read through the firmware what
@@ -368,22 +404,23 @@ mount).
   script is running and whose, since only one runs at a time on the board; its path and
   arguments are for its starter and root.
 - **`user del`**: the user's sessions end (as built) and their jobs with them; a Lua script
-  and a mail session of theirs are stopped; their scheduled entries are removed; their mail
-  accounts become root's (§9); the credential record that anything late may still point at
-  becomes "nobody"'s, so nothing runs on with a removed user's files.
+  and a mail session of theirs are stopped; their scheduled entries are removed; their
+  home and their mail stay, under the uid's number (§5, §9); the credential record that
+  anything late may still point at becomes "nobody"'s, so nothing runs on with a removed
+  user's files.
 - **A user with no credential record doesn't log in.** The table holds 16 uids since the
   board started and gives out "nobody"'s when it is full (`files_cred_of()`): harmless
   today, but with owners that user would lose their own files and gain "nobody"'s. The
   login is refused, saying the board needs a restart; 16 is 7 users and 9 removals.
-- **"Nobody" is one owner.** What a script of root's, the boot script and a task of root's
-  schedule write, they write as uid 65534, and each can change what the others wrote.
-- **Two named exceptions, not root's rights.** A line of root's own schedule may be
-  `reboot` or `poweroff`, and a script that root's schedule or the boot starts may call
-  `sos.reboot` and `sos.dmesg`. Root wrote the line, and the script is where root put it,
-  under root's modes. The two commands' gates and the two calls ask "root, or started by root's
-  schedule or the boot" by name; the runner's shell gets no other command of root's, and
-  `cron add` goes on refusing every other line that needs root (users.md §13). A user's
-  entry and a user's script get neither.
+- **"Nobody" is one owner.** What a Lua script of root's, the boot script and a Lua task of
+  root's schedule write, they write as uid 65534, and each can change what the others
+  wrote.
+- **One named exception for Lua.** A script that root's schedule or the boot starts may
+  call `sos.reboot` and `sos.dmesg`, which `reboot` and the log being root's would
+  otherwise take from every script: a nightly restart and a health script are written in
+  Lua today. The two calls ask "started by root's schedule or the boot" by name; the
+  script is "nobody" in everything else. A user's script gets neither.
+
 ### 8.1 Scheduled tasks
 
 Decision 4. Today root alone adds entries, every task runs as "nobody", and anyone lists
@@ -410,30 +447,36 @@ the table and stops the running task ([cron.md](cron.md)).
 - **Limits.** An ordinary user has at most 4 entries, and the ordinary users together 12, so
   4 are always root's to use. A user's entry has the default time limit, 10 minutes, or
   less; root's may have up to a day, as today.
-- **A user's task runs as that user**: the runner's shell is bound to the entry's user, so
-  the line has that user's commands and files and no more. A Lua task has no runner shell
-  (`cron_port_lua_start()`): the entry's uid goes with the start, to `lua_host_start_bg()`,
-  and the script gets that user's credential as one started by hand does (§8). A task in
-  root's schedule runs as "nobody", as today (§8), so it can't reach what is root's alone:
-  a mail account that is synced on a schedule is a user's, synced by that user's entry.
+- **A task runs as its entry's user**: the runner's shell is bound to that user, so the line
+  has that user's commands and files and no more, and starts in that user's home (the
+  runner's directory is `/` today, so a user's `sh tasks/x.sh` would have meant
+  `/tasks/x.sh`). A Lua task has no runner shell (`cron_port_lua_start()`): the entry's uid
+  goes with the start, to `lua_host_start_bg()`, and the script gets its credential by §8's
+  mapping.
+- **Root's entries run as root** (§2.1, point 6), as in Unix, where today every entry runs
+  as "nobody" and `cron add` refuses a line that needs root (users.md §8.3, §13). A line of
+  root's may be anything root may type. What that costs: a script in root's schedule that
+  someone else can change is a way to root, kept shut by its owner and mode alone, and by
+  those of the directories above it. `cron add` says so when it sees one (below).
 - **The entry's user must be a user**, tested each time the table is read and each time an
   entry starts, not only at `user del`: the table is on the card, and a card can be away
   when a user is removed. An entry whose uid is nobody's now is dropped and logged.
-- **The two exceptions of §8 go by whose entry it is**, not by the channel: today the test
-  for a task's `reboot` is "this is cron's shell" (`cron_reboot_refused()`), which a user's
-  task would pass.
-- **What a line may be** is checked when it is added and each time it runs, as its user: a
-  line that needs root is refused, as today. A script it names (`sh <file>`, `lua <file>`)
-  must be readable and executable by whoever the entry runs as (§3), wherever it is; that
-  replaces "in `/sys` or `/var/conf`" for root's entries. A user who schedules a script
-  that someone else can change has given that someone their rights at every run: Unix says
-  the same of a crontab, and the tool of §2.1 can look for it.
+- **What a line may be** is tested each time it runs, as its user: a user's line that needs
+  root is refused, and a script it names (`sh <file>`, `lua <file>`) must be readable and
+  executable by whoever it runs as (§3), wherever it is. `cron add` makes the same test,
+  with the same directory to start from, so that a mistake shows at once; the test that
+  counts is the one at the run. Whoever schedules a script that someone else can change
+  has given that someone their rights at every run: Unix says the same of a crontab.
+  `cron add` warns when the script, or a directory on the way to it, is writable by anyone
+  but the entry's user and root; it doesn't refuse.
 - **Output.** A user's task, a Lua task included, appends its output to `cron.log` in the
   user's home, as the user; past 64 KB the file becomes `cron.log.1` and a new one starts.
   The log gets one line for each run, with the entry, its user and how it ended, and none
   of the output. Root's tasks write to the log as today.
-- **An entry switched off after a crash** (the marker that names the task running at a
-  watchdog reset, cron.md) says so in its user's list, since its user can't read the log.
+- **What a user can't read in the log is said to the user**: an entry switched off after a
+  crash (the marker that names the task running at a watchdog reset, cron.md) and a run
+  that was refused or skipped show in the user's own list, and a refusal goes to
+  `cron.log`.
 - **Turns.** One task runs at a time on the board. Today an entry that comes due while
   any task runs is skipped (`due()`), which was fair while every entry was root's: with
   users' entries, one user's task every minute would make root's entries skip. So an entry
@@ -442,69 +485,67 @@ the table and stops the running task ([cron.md](cron.md)).
   user's time limit. An entry that comes due again while it still waits is skipped once and
   logged.
 - **What ends a user's entries:** `user del` removes them. `sd adopt` removes every entry
-  that isn't root's, and a card not yet adopted runs none of them (§6): the table is on the
-  card, and its uids are the card's.
+  that isn't root's and switches root's off, and a card not yet adopted runs none at all
+  (§6): the table is on the card, and its uids are the card's.
 - **The record:** root's changes to the table are recorded as today, and say whose entry it
   was. A user's change to their own entries is logged with who made it.
 
 ## 9. Mail
 
-Decision 5. Today root adds an account and every user then uses every account.
+Decision 5, and §2.1's points 7 to 9. Today root adds an account and every user then uses
+every account; accounts and mail are in one set of directories for the board.
 
-- **An account has an owner**, a uid in its file (`/var/conf/mail/<name>`).
+- **A directory per user.** A user's account files are in `/var/conf/mail/<uid>/`, and
+  everything else of theirs in `/var/mail/<uid>/`, which is the user's, 0700, and holds
+  today's shape one level down: `<name>/` (the Maildir), `_state/<name>/`,
+  `_drafts/<name>/`, `_out/<name>/`, `_saved/<name>/`. Root's are under uid 0. One closed
+  directory keeps all of a user's mail private, and mail goes on making what it needs
+  inside it with the caller's credential, as today.
+- **Names are each user's own.** Two users can both have an account `work`. A user names
+  only their own accounts; another user's doesn't exist for them.
 - **Anyone adds an account, for themselves**: `mail add <name>` asks its questions and the
-  account is the caller's. Root may add one for another user (`mail add <name> <user>`) and
-  give one away (`mail owner <name> <user>`). `mail remove` and `mail sent` are the owner's
-  and root's, where all three are root's today.
-- **Limits.** An ordinary user has at most 2 accounts and the board 16. Neither is enforced
-  today: adding is unlimited, and 16 is only how many the listing reports
-  (`mail_store_each()`), in the directory's order. Both are tested at `mail add`, and a
-  listing filters by owner before it counts.
-- **Names are the board's.** An account's name is its file's and its directories' name, so
-  it is unique on the board. `mail add` with a name that is taken says so, whoever has it.
-- **Every mail command** that names or picks an account takes only the caller's own; root
-  takes any. `mail accounts` lists the caller's; root sees all, with their owners. The
-  owner is read from the account's file, never taken from the command; a file that can't
-  be read has no owner and is root's. An account that isn't the caller's answers as one
-  that isn't there. The test
-  is inside the store's calls (`mail_store_load()` and the others take `who`), which read
-  the account files with the system's credential today: a command, or the reader, can't
-  forget it.
-- **The account's file is the firmware's to write.** `/var/conf/mail` is root's and closed.
-  The store writes there with the system's credential for the user, to a name it has
-  checked (`mail_name_ok()`) and found free or the caller's own: the one place where the
-  system's credential acts on a name a user typed, and §14's lint lists it as that.
-- **The files follow.** The account's directories under `/var/mail` (its Maildir, state,
-  drafts, sent record and saved messages) belong to the user, 0700. `mail add` and
-  `mail owner` make them, since `/var/mail` itself is root's; today mail makes some of them
-  when first needed. Mail already works there with the caller's credential, so the layer's
-  test and the command's agree.
-- **`mail add` over directories that are there** (an account removed and added again under
-  its name; `mail remove` leaves the mail) takes them only if they are the caller's. Root
-  may give them with the account. Otherwise it is refused, saying the name is taken.
+  account is the caller's. `mail remove` and `mail sent` are the owner's too, where all
+  three are root's today.
+- **No limit on how many** (§2.1, point 8): accounts are a matter of card space. The cap of
+  16 in `mail_store_each()` bounds how long `mail accounts` holds the board, reading every
+  account's file in one go; the listing becomes a job that does a little each pass of the
+  main loop, as `ls` is, and the cap goes.
+- **Root uses any account** (§2.1, point 9), naming it `<user>/<name>`, or `<uid>/<name>`
+  for a user who is gone: every mail command, and `mail add <user>/<name>` for an account
+  made on a user's behalf. `mail accounts` shows root everyone's.
+- **`mail owner <user>/<name> <user>`** (root) gives an account to another user: its file
+  and directories move into that user's, its files are given (one inode written per
+  message, as a card job with its count shown), and its password is sealed again. Refused
+  if that user has an account of the name.
+- **The store finds the directory from the caller.** `mail_store_load()` and the store's
+  other calls take `who` and build the path from its uid; only root's may carry another.
+  They read and write account files with the system's credential, as today: the uid comes
+  from the session and the name is checked (`mail_name_ok()`), so nothing a user types
+  chooses a directory. §14's lint lists it as the firmware acting for a user.
 - **The password's seal binds the owner.** The sealed password's associated data (the
   fields `mailseal.h` binds today: the name, both servers and ports, the login, the sender)
-  gains the owner's uid, as version 3 of the account file. The
-  key stays one per board. An owner therefore counts only under the configuration that
-  sealed it: on a card from another configuration no seal opens, and the account is root's
-  (§6). It also means an owner edited in the file on a computer opens nothing.
+  gains the owner's uid, as version 3 of the account file. The key stays one per board. An
+  account file copied or moved into another user's directory on a computer opens nothing,
+  and on a card from another configuration no seal opens at all (§6).
+- **What is there at the upgrade** becomes root's: the first mount moves the board's
+  account files and mail directories into uid 0's (renames of directories, no file is
+  copied). Root gives each to its user with `mail owner`, which seals a version 2 password
+  again without asking for it.
 - **One question at a time.** `mail add` and `mail remove` each ask, and the board keeps
   one such question's state for each (users.md §8.1). Now that every user may ask, one user
   could hold them shut for the rest. Today's rule (a question idle for 5 minutes may be
   taken over, root from root) goes by the last key typed, which a key every four minutes
   defeats. For an ordinary user's question the clock is the question's age: 5 minutes after
   it started, anyone who asks takes its place. Root's keep today's rule.
-- **An account from before** (version 2) reads as root's. `mail owner` seals its password
-  again under the new owner, without asking for it, and gives the account's directories and
-  everything in them to the user: one inode written per message, as a card job with its
-  count shown.
-- **`user del`** makes the user's accounts root's, the same way. Their mail is not removed.
+- **`user del`** leaves the user's mail where it is. Root reaches it by the uid's number,
+  and gives it away or removes it.
 - **One mail session at a time** on the board stays (§12). The refusal names no account.
 - **Nothing in `mail add` was safe only because root ran it** (review, §17): it takes any
   server and port already, and a certificate the board doesn't trust is refused with a hint
   to ask root.
-- The mail reader being built now ([mail-reader.md](mail-reader.md)) works through the same
-  store and the same commands, so it gets these rules without a part of its own.
+- **The mail reader being built now** ([mail-reader.md](mail-reader.md)) reaches accounts
+  and mail through the store and mail's own path helpers, so it follows; the paths under
+  them change, which its session needs to know before step 7.
 
 ## 10. Commands
 
@@ -516,8 +557,8 @@ chmod [-R] <mode> <path>...   (the owner, root) 644, or u+w, go-r, a=r, +x
 chown [-R] <user>[:<user>] <path>...   (root) a new owner, and group
 sd adopt                      (root) take this card's owners as this configuration's (§6)
 mail add <name>               an account of the caller's (was root's)
-mail add <name> <user>        (root) an account for that user
-mail owner <name> <user>      (root) give an account to another user
+mail ... <user>/<name>        (root) any mail command, on that user's account
+mail owner <user>/<name> <user>   (root) give an account to another user
 mail remove, mail sent        the owner's, and root's (were root's)
 cron, cron add, del, ...      the caller's own entries (were root's; the list was open)
 cron add -u <user> ...        (root) an entry for that user
@@ -525,17 +566,17 @@ cron add -u <user> ...        (root) an entry for that user
 
 - **`ls`** without `-l` is as today.
 - **`sh <file>` and `lua <file>`** refuse a file that whoever runs it may not execute,
-  saying that `chmod +x` marks it. Nothing else decides what may run.
+  saying that `chmod +x` marks it (§3).
 - **Root's changes are recorded** (users.md §8.4): `chown`, a `chmod` by root of a file that
-  isn't root's, `sd adopt`, `mail owner`, and what root does to another user's account or
-  scheduled entry.
+  isn't root's, `sd adopt`, `mail owner`, what root does to another user's account or
+  scheduled entry, and every change to root's own schedule, as today.
 - **SFTP** reports each file's real mode, owner and group, where it says 0755 for everything
   today. A client's `chmod` is carried out for the owner and root; a change of owner is
   refused to anyone but root (both are silently ignored today). An upload takes the mode the
-  client sends, less write for group and others, so a file that was private on the laptop is
-  private on the board.
+  client sends under the mask of §3, so a file that was private on the laptop is private on
+  the board, and a script that was marked there is marked here.
 - **`tar`**: an archive records each file's mode and owner. Extracting gives every file to
-  whoever extracts, with the archive's read, write and execute bits and no others. A date
+  whoever extracts, with the archive's bits under the mask of §3. A date
   it can't set on a directory that was there and isn't the extractor's is passed over
   quietly.
 
@@ -543,14 +584,14 @@ Gates that move (decisions 4 to 7):
 
 | Command | Today | Becomes |
 |---|---|---|
-| `reboot`, `poweroff` | anyone | root; and a line of a scheduled task (§8) |
+| `reboot`, `poweroff` | anyone | root (a line of root's schedule runs as root) |
 | `lua stop` | anyone, any script | the script's starter; root |
 | `cron` (the list), `cron status`, `cron stop` | anyone, every entry | the caller's own entries; root, all |
 | `cron add`, `del`, `enable`, `disable`, `run` | root | the caller's own entries; root, all |
 | `mail add`, `mail remove`, `mail sent` | root | the account's owner; root |
 | every other `mail` command | anyone, every account | the account's owner; root |
 | `dmesg` | anyone | root |
-| Lua's `sos.reboot`, `sos.dmesg` | any script | a script root scheduled (a task, the boot script; §8) |
+| Lua's `sos.reboot`, `sos.dmesg` | any script | a script root's schedule or the boot starts (§8) |
 
 What stays open to every user: `who`, `ssh`, `user`, `key list`, `config`, `wall`, `chat`,
 `logger` (rate limited, and named), `sd info`, `load`, `mem`, `uptime`, `temp`, `power`,
@@ -584,14 +625,16 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   time: a Lua script, a mail session, a scheduled task. A user's task is stopped at its
   time limit and takes turns with the others' (§8.1); beyond that, root can stop each.
 - **Knowing who is there.** Every user sees the other users' names, sessions and addresses
-  (decision 8), and `wall` reaches everyone. The name of a mail account is known to anyone
-  who tries to add one of that name.
+  (decision 8), and `wall` reaches everyone.
 - **Root.** Nothing here limits root, or the serial console. Root reads every home and every
   account's mail, and may use every account, a user's own included; nothing records a read:
   the record is of changes (users.md §8.4).
 - **A wrong mode in root's trees.** With the path rule gone (decision 2), a file or
   directory under `/sys` or `/var/conf` that root leaves writable is writable.
-- **What root chooses to run.** Root may run any executable file, a user's included (§7).
+- **What root chooses to run, and to schedule.** Root may run any executable file, a
+  user's included (§7), and a script in root's schedule that someone else can change is a
+  way to root (§8.1).
+- **A script in a shared directory** loads the modules someone else puts beside it (§5).
 - **A user's own mistakes.** `chmod 777` on a home, a script run from another user's
   directory, a key shared between two people.
 
@@ -621,24 +664,37 @@ To be measured in step 3, before the test is switched on, and again after:
 - **Host, the layer:** every row of §4 as three users (alice, bob, root) on the in-memory
   backend and on ext4, with the test that compares the two backends call by call
   (`test_fs_diff`) run under an ordinary credential as well as root's.
-- **Host, the rest:** the layout and its repair at mount; homes made at `user add` and at
-  mount, and a home with the wrong owner left alone; a forged staging set, swept as its
-  directory's user and refused; a file made private that is never seen wider; the card's id
-  (missing, another, ours) and `sd adopt`, with a new user who has a former user's number; the
-  reserves, with users holding every file they can; the login refused when the credential
-  table is full; the two named exceptions, and a task's line that asks for any other command
-  of root's; a mail account added by a user and by root, the limits, a taken name, the seal's
-  refusal after the owner is edited, the move of an old account, and a user's idle question
-  ending; the scheduled table with entries of two users and root (each sees and changes only
-  their own, the limits, the turns, the output file, a line or a script that isn't allowed, at
-  adding and at running); the execute flag as a table of who runs what (a user, root with no
-  flag set and with one, a script that runs as nobody) for `sh`, `lua`, a scheduled script and
-  the boot script, and a module that needs read only; a Lua script's file calls as its
-  starter; `user del` with a job, a script, a task and an account; the gates of §10 in the
-  three-actor test that users.md §12 built.
+- **Host, the layout:** its repair at mount; a user's three directories made at `user add`
+  and at mount, and one with the wrong owner left alone; a forged staging set, swept as its
+  directory's user and refused; a file made private that is never seen wider; the mask on a
+  copy, an extracted archive and an upload of a 0777 file, by a user and by root; `cp` onto
+  a script that is there.
+- **Host, the card's id:** missing, another, ours; `sd adopt` with a new user who has a
+  former user's number; a card that isn't adopted and carries files marked to run and
+  entries of root's: nothing runs.
+- **Host, running:** the execute flag as a table of who runs what (a user, root with no
+  flag set and with one, a script that runs as nobody, "nobody" and the directories on the
+  way) for `sh`, `lua`, `lua -b`, a scheduled script and the boot script, and a module that
+  needs read only; `FS_NOEXEC` only where the read right is there; a script swapped, given
+  away or unmarked between two lines of `sh`, and between two pieces of Lua's read with the
+  handle dropped; `lua -b` after its shell has gone; a `lua` line inside an `sh` script
+  inside an entry, of a user's and of root's; a script in a shared directory with a module
+  put beside it; a Lua script's file calls as its starter.
+- **Host, schedules:** entries of two users and root (each sees and changes only their own;
+  the limits; the turns, with root's entry waiting behind a user's task; the output file;
+  a user's line that needs root, at adding and at running; a line of root's that needs
+  root, which runs; the warning for a script someone else can write; an entry whose user
+  is gone); `user del` with a job, a script, a task and an account.
+- **Host, mail:** accounts of the same name for two users; a user naming another's; root
+  naming any; `mail owner`, and the seal's refusal after a file is moved between users'
+  directories; the old shape moved at mount; a long listing as a job; a user's question
+  ending by its age.
+- **Host, the rest:** the reserves, with users holding every file they can; the login
+  refused when the credential table is full; the gates of §10 in the three-actor test that
+  users.md §12 built.
 - **Lint:** every use of a fixed credential (`FS_SYSTEM`, `FS_ROOT`, `FS_USER`) is on a list
-  with its reason; a new one fails until it is added. So is every place that runs a file
-  from the card: each must open it "to run" (§4).
+  with its reason; a new one fails until it is added. So are the places that run a file
+  from the card, the two of §4: each opens it "to run".
 - **Board:** two users and root on a board with an ext4 card. Each user tries the other's
   home through every door: the shell's file commands, wildcards and Tab, the editor, `tar`,
   `fetch` into a file, SFTP and `scp`, a Lua script, a scheduled task of their own, and
@@ -652,9 +708,10 @@ holds for files after step 6 and whole after step 8; until then each step closes
 
 Not waiting for ext4:
 
-1. **The gates** for `reboot`, `poweroff`, `dmesg`, `lua stop` and `lua ps` (§10), with the
-   two named exceptions (§8). Until step 6 a user can still read the log's files directly;
-   the commands are closed first because they are independent.
+1. **The gates** for `reboot`, `poweroff`, `dmesg`, `lua stop` and `lua ps` (§10), with
+   root's scheduled lines running as root (§8.1) and the exception for Lua (§8), so that a
+   scheduled restart keeps working. Until step 6 a user can still read the log's files
+   directly; the commands are closed first because they are independent.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
 
 After ext4 phase 4 (ext4 the only file system, the boards' cards reformatted):
@@ -671,16 +728,20 @@ After ext4 phase 4 (ext4 the only file system, the boards' cards reformatted):
 6. **The test on** (§3, §4), the execute flag with it, and the path rule off (§7), in one
    change, so that at no commit do the rules that rested on the path rule rest on nothing.
    The board tools and tests that write at the top of the card as an ordinary user move to
-   its home, and those that run a script mark it first. The second
-   measurements, and the board run of §14 for files. Mail's directories are not yet in the
-   mount's repair: until step 7 mail is shared, as today.
-7. **Mail's owners, and accounts of a user's own** (§9), with the account directories'
-   repair at mount.
+   its home, and those that run a script mark it first. The second measurements, and the
+   board run of §14 for files. Mail keeps today's shape and is shared, as today, until
+   step 7.
+7. **Mail per user** (§9): the directories per user and the move of what is there, accounts
+   of a user's own, root's naming of any, `mail owner`, the listing as a job. The session
+   building the mail reader is told before this step starts.
 8. **A schedule per user** (§8.1).
 
 - **Between steps 3 and 6 the board shows modes it doesn't enforce**: a home says 0700 and
   anyone reads it. No release is cut between those steps, and until step 6 `ls -l` and
   `chmod` end with a line saying modes are stored and not yet checked.
+- **Step 1 makes root's scheduled lines root's** before owners exist, while the path rule
+  still keeps their scripts in `/sys` and `/var/conf`. That rule goes in step 6, with the
+  test on.
 - **Users get their new commands** (`mail add`, `cron add`) **only after the test is on**
   and the card has its id. The first order had them before: a user's own mail and a task's
   output would have been written where everyone reads, and a card moved from another board
@@ -688,30 +749,37 @@ After ext4 phase 4 (ext4 the only file system, the boards' cards reformatted):
 
 ## 16. What this changes in other notes
 
+Each is changed in the step that builds it, not before.
+
 - **users.md §10** ("what doesn't change") is what this note ends, line by line.
+- **users.md decision 8, and §8.1, §8.3**: "only a file in `/sys` or `/var/conf`", for a
+  root shell's `sh`, a scheduled script and the `--from` installs, is dropped (§7). The
+  rest of decision 8 stands: Lua never has root's rights, with the one exception of §8.
+- **users.md §7, §8.3 and §13** ("cron's runner keeps the unprivileged credential", "cron
+  is unchanged", "`cron add` refuses a line that needs root, and a script outside
+  `/var/conf` and `/sys`"): root's entries run as root, a user's as the user (§8.1).
 - **users.md §7**: a Lua script a user starts is no longer "nobody" (decision 3); a removed
-  user's credential record becomes "nobody"'s where the note says it stays "with no rights".
-- **ext4.md §4.1**: as it says, modes replace the path rule (decision 2).
-- **users.md decision 8 and §8.1, §8.3**: "only a file in `/sys` or `/var/conf`", for a root
-  shell's `sh`, a scheduled script and the `--from` installs, is dropped (§7; confirmed,
-  §2.1). The rest of decision 8 stands: Lua never has root's rights.
-- **users.md §8.1**: "mail accounts" and "scheduled tasks" leave the list of what is root's
-  (decisions 4 and 5).
-- **cron.md**: entries have users, a user's task runs as that user and writes its output to
-  a file, and the list is no longer open (§8.1).
-- **fs-layout.md**: "everything else on the card is the user's own" becomes "is root's to
-  hand out"; `/home` is new; `/var/lua` and `/var/man` are root's to change.
-- **users.md §8.3 and §13**: "Lua never has root's rights" and "`cron add` refuses a line
-  that needs root" get the two named exceptions of §8 (`reboot` and `poweroff` in a task's
-  line; `sos.reboot` and `sos.dmesg` in a script root scheduled). Without them, making those
-  root's (decisions 6 and 7) would take away a nightly restart and a health script.
-- **fs-layout.md §3**: staging "with the same protection as its target" becomes one staging
-  directory per user (§5).
-- **ext4.md §12, decision 7** ("a card stays with its board"): `sd adopt` is a way for a
-  plain card not to (decision 9).
+  user's credential record becomes "nobody"'s where the note says it stays "with no
+  rights"; "nothing checks owners or modes yet" ends.
+- **users.md §8.1**: "mail accounts" and "scheduled tasks" leave the list of what is
+  root's.
 - **users.md §13**, open items: the session kept for root is here (§11). The idle limit for
   root's SSH sessions, a detached root shell's rights and a pin left driven are about root,
   not about users apart, and stay there.
+- **ext4.md §4.1**: as it says, modes replace the path rule. **§12, decision 7** ("a card
+  stays with its board"): `sd adopt` is a way for a plain card not to.
+- **cron.md**: §3.2 (a script's path must be root-only), §4 (only the console writes the
+  table and its scripts), §6.1 (the skip rule, the runner's directory), §6.2 (the
+  refusals), §9 (the commands, `cron stop` for any session).
+- **fs-layout.md**: "everything else on the card is the user's own" becomes "is root's to
+  hand out"; `/home` and the directories per user are new; `/var/lua` and `/var/man` are
+  root's to change; staging "with the same protection as its target" (§3) becomes one
+  staging directory per user; §3.1's `--from` paragraph.
+- **email-sync.md and mail's other notes**: where accounts and mail are (§9).
+- **Words in the code and the manual that state the old rules**: `PATH_ROOT_ONLY_WHY` and
+  the hints built on it, `man sh`, `man cron`, `man mail`, `tools/man-install.sh` and
+  `tools/tz-install.sh`, and the READMEs of `files`, `fs`, `ssh`, `edit`, `lua`, `tls`,
+  `cron` and `mail`.
 
 ## 17. The review of the draft (2026-12-17)
 
@@ -723,7 +791,7 @@ text answers it:
 | The sweep of the shared staging directory, run as the system at every mount, moves a forged set into another user's mail or into `/var/lua` | Staging per user, swept as that user (§5) |
 | `sd adopt` listed only owners that are no user now, so a new user with an old number kept a former user's home | It gives homes and mail to root unless name and number both match (§6) |
 | Nothing can make a file with a mode: a private file would exist as 0644 first | The create takes owner and mode in one transaction (§3) |
-| A task's `reboot` and a script's `sos.reboot` and `sos.dmesg` contradict users.md, with no mechanism | Two named exceptions (§8, §16) |
+| A task's `reboot` and a script's `sos.reboot` and `sos.dmesg` contradict users.md, with no mechanism | Root's lines run as root (§8.1); one named exception for Lua (§8) |
 | A full credential table turns a user into "nobody" | That login is refused (§8) |
 | Users can fill the open-file table, and the card's inodes, and so stop the log | Reserves (§11) |
 | "Busy" is answered before "not allowed" | The test comes first (§4) |
@@ -742,10 +810,10 @@ and 5), and a second review read §6, §7, §8.1, §9 and the plan as rewritten 
 |---|---|
 | An entry due while a task runs is skipped today, so one user's task every minute would starve root's; a user's `cron run` ignores `cron off` | Entries wait their turn, root's first; `run` obeys `off` (§8.1) |
 | A user's Lua task has no runner shell to bind to a user, and its output goes to the log | The uid goes with the start; the output to the user's file (§8.1) |
-| The test for a task's `reboot` is "cron's shell", which a user's task passes | By whose entry it is (§8.1) |
+| A rule keyed on "this is cron's shell" would hold for a user's task too | The runner is its entry's user, and rights follow that (§8.1) |
 | Entries outlive their user when the card is away at `user del`; user text goes into root's table | Tested at every read and start; control characters refused (§8.1) |
 | The table's `.part` and `.old` would be readable; the list and `status` show every entry | Private files; filtered by owner (§8.1) |
-| "16 accounts, as today" is a listing cap, not a limit | Enforced at `mail add` (§9) |
+| "16 accounts, as today" is a listing cap, not a limit | No limit; the listing becomes a job (§9) |
 | The idle rule for a question is defeated by a key every four minutes | A user's question goes by its age (§9) |
 | Users' new commands came before the test was on and before the card's id | The plan's order (§15) |
 | The commands' own checks, SFTP's, and three readings of `FS_ACCES` weren't named | §7 |
@@ -759,4 +827,25 @@ for the group bits). The user then dropped that test with the rule it stood in f
 Unix's model has none. What remains of the three is in §6 (the boot script doesn't run on a
 card that isn't adopted).
 
-Not reviewed: §3's execute flag and §7 as rewritten after that decision.
+A third review read §3's execute flag and §7 as rewritten after that decision:
+
+| Found | Answer |
+|---|---|
+| Lua has no "open to run": the second core's script comes through the read that `sos.read` and `require` use, as "nobody", with the handle dropped after two idle seconds | The read carries "this is the script" and the starter's credential, tested at every open (§4) |
+| `cp` and `tar` carried the source's write bits, so root's copy of a user's 0666 file stayed writable by the user | A fixed mask of 022 on everything made (§3) |
+| `sh` opens its script again for every line, and what it compares ignores mode and owner | Tested at every read; owner and mode join the comparison (§3, §4) |
+| "No file has an execute flag" is false for a card from a computer or another board; "nobody" is an ordinary credential | Nothing runs from a card that isn't adopted (§6) |
+| A script in a directory others can write loads the module someone puts beside it | Said plainly; `cron add` warns (§5, §8.1) |
+| A missing execute flag would be reported only in the log, which its user can't read | `FS_NOEXEC`, tested at the command, and said in the user's list and file (§3, §8.1) |
+| Who "whoever it runs as" is, for `lua -b`, nested scripts and root's Lua | One mapping, kept in the job (§8) |
+| A scheduled line's paths start from `/` | From the entry's user's home (§8.1) |
+| `cp` onto a file that is there: two bullets disagreed | The file's mode stays (§5) |
+| `sh f` needing the flag is stricter than Unix; the flag is no wall | Both said (§3) |
+
+Checked and found sound: nothing else on the card is run as commands or code (no startup
+file, no `source`, `dofile` and `loadfile` are absent, the table's lines and the install
+bundles are read as data), and the two `--from` installs hold their source open across
+their steps.
+
+Not reviewed: the answers to §2.1's points 6 to 8 (root's entries as root, mail in a
+directory per user, no limit on accounts) as written into §8, §8.1 and §9.
