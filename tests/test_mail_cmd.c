@@ -97,7 +97,7 @@ static void world(bool append) {
     a.cap = 500;
     a.sent_append = append;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // what both fake servers take
-    const char *err = mail_store_add(&FS_CONSOLE, &a);
+    const char *err = mail_store_add(&FS_ROOT, &a);
     if (err)
         printf("mail_store_add: %s\n", err);
     CHECK(err == NULL);
@@ -1158,8 +1158,8 @@ TEST(add_on_the_console) {
 // One question at a time (users.md §8.1): `mail add` and `mail remove` keep one question's state
 // (the form, the name to remove), so while a root shell has one open a second root shell's is
 // refused, saying who has it, and changes nothing; the first's answers go on to the end. Two root
-// shells here are two consoles, which the table counts as root (shell_is_root()), as step 5's
-// root over SSH will be.
+// shells here are the console and root over SSH, `root/2`: the first asks, the second is refused,
+// and the other way round.
 static const char *const busy_says =
     "mail add: busy: console has a question open: try again when it is answered";
 
@@ -1167,6 +1167,7 @@ TEST(a_second_add_is_refused_while_the_first_is_asking) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.console = true;
+    W.other_ssh = true;
     stub_begin(false, 3, (const char *[]){"mail", "add", "new1"});
     CHECK(W.sh.ask.fn != NULL);
     unsigned asked = W.asked;
@@ -1194,9 +1195,26 @@ TEST(a_second_add_is_refused_while_the_first_is_asking) {
     stub_done();
 }
 
+// The other way round: root over SSH has the question, and the console is told who (`root/2`).
+TEST(root_over_ssh_holds_the_question_and_the_console_is_refused) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.ssh_root = true;
+    stub_begin(false, 3, (const char *[]){"mail", "add", "new1"});
+    CHECK(W.sh.ask.fn != NULL);
+    W.sh.slot = 2;
+    W.other_ssh = false;                                // the second is the console
+    stub_begin(true, 3, (const char *[]){"mail", "add", "new2"});
+    CHECK(stub_said("mail add: busy: root/2 has a question open: try again when it is answered"));
+    CHECK(W.other.ask.fn == NULL);
+    W.sh.ask.fn = NULL;
+    stub_done();
+}
+
 TEST(a_second_remove_is_refused_while_the_first_is_asking) {
     world(false);
     W.console = true;
+    W.other_ssh = true;
     stub_begin(false, 3, (const char *[]){"mail", "remove", ACCOUNT});
     CHECK(W.sh.ask.fn != NULL);
     stub_begin(true, 3, (const char *[]){"mail", "remove", ACCOUNT});
@@ -1213,7 +1231,6 @@ TEST(a_second_remove_is_refused_while_the_first_is_asking) {
     stub_done();
 }
 
-// Not on the console: refused before any question.
 // #527 (F047): a name that was another mailbox before (mail remove keeps the state on the card)
 // gets that mailbox's sync state removed at mail add, its pending changes counted; the same
 // mailbox, or a state from before the stamp, keeps it.
@@ -1345,7 +1362,7 @@ TEST(tab_offers_the_accounts_on_the_card) {
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
-    CHECK(mail_store_remove(&FS_CONSOLE, ACCOUNT) == NULL);
+    CHECK(mail_store_remove(&FS_ROOT, ACCOUNT) == NULL);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
@@ -1357,7 +1374,7 @@ static void change_the_account(void) {
     snprintf(a.from, sizeof(a.from), "other@example.com");
     a.cap = 500;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
 }
 
 // The store's writes go as their cred (ext4.md §4.6 rule 9): the accounts are in the protected
@@ -1370,16 +1387,16 @@ TEST(store_writes_go_as_their_cred) {
     snprintf(a.name, sizeof(a.name), "t2");
     CHECK(mail_store_add(&FS_USER, &a) != NULL);
     CHECK(!mail_store_exists("t2"));
-    CHECK(mail_store_add(&FS_CONSOLE, &a) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
     CHECK(mail_store_exists("t2"));
     bool changed = true;
     CHECK(mail_store_set_sent(&FS_USER, "t2", true, &changed) != NULL && !changed);
     CHECK(mail_store_load("t2", &a) == NULL && !a.sent_append);
-    CHECK(mail_store_set_sent(&FS_CONSOLE, "t2", true, &changed) == NULL && changed);
+    CHECK(mail_store_set_sent(&FS_ROOT, "t2", true, &changed) == NULL && changed);
     CHECK(mail_store_load("t2", &a) == NULL && a.sent_append);
     CHECK(mail_store_remove(&FS_USER, "t2") != NULL);
     CHECK(mail_store_exists("t2"));
-    CHECK(mail_store_remove(&FS_CONSOLE, "t2") == NULL);
+    CHECK(mail_store_remove(&FS_ROOT, "t2") == NULL);
     CHECK(!mail_store_exists("t2"));
     memset(&a, 0, sizeof(a));
 }
@@ -1397,13 +1414,68 @@ TEST(send_refused_when_the_account_changed) {
     stub_done();
 }
 
-TEST(add_refused_over_ssh) {
+// An ordinary user's `mail add` is refused before any question, over SSH and on the console's
+// channel alike; root over SSH asks, and the account is made (its password typed at a question
+// the shell does not echo: users.md §8.1).
+TEST(add_refused_to_an_ordinary_user) {
     stub_reset();
     stub_answers(8, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK_EQ(W.asked, 0u);
-    CHECK(stub_said("only on the serial console"));
+    CHECK(stub_said("mail add: needs root: log in as root (ssh root@<host>) or use the serial "
+                    "console"));
     CHECK(!mail_store_exists("new1"));
+    stub_done();
+}
+
+TEST(add_by_root_over_ssh) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.ssh_root = true;                                  // not the console: root over SSH
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(W.asked > 0u);
+    CHECK(W.secret_asked);                              // the password is asked secret (no echo)
+    CHECK(!stub_said("needs root"));
+    CHECK(mail_store_exists("new1"));
+    stub_done();
+}
+
+// The other account changes are root's too: an ordinary user's `mail remove` and `mail sent` are
+// refused before any question, saying so, and the account stays as it was; root over SSH gets
+// them (the console, root's other channel, is the second pass of each).
+TEST(remove_and_sent_refused_to_an_ordinary_user) {
+    world(false);
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(stub_said("mail remove: needs root"));
+    CHECK(W.sh.ask.fn == NULL && W.asked == 0u);
+    CHECK(mail_store_exists(ACCOUNT));
+    stub_done();
+    world(false);
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(stub_said("mail sent: needs root"));
+    mail_account_t a;
+    CHECK(mail_store_load(ACCOUNT, &a) == NULL && !a.sent_append);
+    memset(&a, 0, sizeof(a));
+    stub_done();
+}
+
+TEST(remove_and_sent_by_root_over_ssh) {
+    world(false);
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(!stub_said("needs root"));
+    mail_account_t a;
+    CHECK(mail_store_load(ACCOUNT, &a) == NULL && a.sent_append);
+    memset(&a, 0, sizeof(a));
+    stub_done();
+    world(false);
+    W.ssh_root = true;
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(!stub_said("needs root"));
+    CHECK(!mail_store_exists(ACCOUNT));
     stub_done();
 }
 
@@ -1549,7 +1621,7 @@ static void call_sweep(void (*setup)(void), int argc, const char *const *argv) {
 
 static void synced_console(void) {
     synced();
-    W.console = true;                       // mail sent is the console's
+    W.ssh_root = true;                      // mail sent is root's, over SSH too
 }
 
 TEST(sent_short_of_memory) {               // mail_store_set_sent(): the account rewritten
@@ -2749,7 +2821,11 @@ TEST_MAIN(
     FREED(RUN(tab_offers_the_accounts_on_the_card));
     FREED(RUN(store_writes_go_as_their_cred));
     FREED(RUN(send_refused_when_the_account_changed));
-    FREED(RUN(add_refused_over_ssh));
+    FREED(RUN(add_refused_to_an_ordinary_user));
+    FREED(RUN(add_by_root_over_ssh));
+    FREED(RUN(remove_and_sent_refused_to_an_ordinary_user));
+    FREED(RUN(remove_and_sent_by_root_over_ssh));
+    FREED(RUN(root_over_ssh_holds_the_question_and_the_console_is_refused));
     FREED(RUN(add_cancelled_at_the_password));
     FREED(RUN(add_login_refused));
     FREED(RUN(sync_short_of_memory));

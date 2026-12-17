@@ -34,7 +34,7 @@ bool fsops_latched(void);
 // the next zeros of `sd fsops prealloc`.
 void fsops_poll(void);
 // `sd fsops [all]`: the counters, the log file's state and the last 20 records (all: every one
-// still in RAM). `sd fsops prealloc <MB>` (console only): make the log file, that many MB of
+// still in RAM). `sd fsops prealloc <MB>` (root's): make the log file, that many MB of
 // zeros, written in the background; the records then overwrite it in place, so the trace
 // allocates no clusters while a soak runs. Without the file the records stay in RAM only.
 void fsops_command(shell_t *sh, const char *arg, const char *arg2);

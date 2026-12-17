@@ -14,6 +14,17 @@
 static ssh_shell_t *detached[SOS_SSH_MAX_DETACHED];
 static ssh_shell_free_fn free_shell;
 
+static void (*identity_fn)(const shell_t *sh, char *out, size_t len);
+
+void detach_set_identity(void (*fn)(const shell_t *sh, char *out, size_t len)) {
+    identity_fn = fn;
+}
+
+static void detached_identity(const shell_t *sh, char *out, size_t len) {
+    if (identity_fn)
+        identity_fn(sh, out, len);
+}
+
 void detach_set_free(ssh_shell_free_fn fn) {
     free_shell = fn;
 }
@@ -122,6 +133,7 @@ const shell_io_t detach_io = {
     .room_wake = detached_room_wake,
     .columns = detached_columns,
     .detached = true,
+    .identity = detached_identity,
 };
 
 // --- detaching and attaching -------------------------------------------------------------------

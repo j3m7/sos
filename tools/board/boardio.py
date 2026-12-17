@@ -12,7 +12,16 @@ import subprocess
 import termios
 import time
 
-PROMPT = "sos> "
+# The command prompt: "sos> " in an ordinary shell, "sos# " in a root shell (docs/design/users.md,
+# decision 12). The console is root, and so is an `ssh root@<host>` login; a login as another user
+# gets "sos> ". Match it with PROMPT_RE, never with a literal "sos> ".
+PROMPT_RE = r"sos[>#] "
+PROMPT_LEN = 5
+
+
+def ends_with_prompt(text):
+    """True if `text` ends with either prompt."""
+    return re.search(PROMPT_RE + r"\Z", text) is not None
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>78]|\x07")
 
 
@@ -251,11 +260,12 @@ class _Channel:
             self.write(keys)
         # After keys (the pager's q), the prompt may follow the last screen line directly.
         start = "" if keys else r"(?:^|\n)"
-        text = self.wait_for(start + re.escape(PROMPT) + r"$", timeout)
+        text = self.wait_for(start + PROMPT_RE + r"$", timeout)
         # A prompt that arrives with more output after it isn't the end: keep reading briefly.
         text += clean(self.drain(quiet=0.3, limit=1.0))
-        if text.endswith(PROMPT):
-            text = text[: -len(PROMPT)]
+        if ends_with_prompt(text):
+            self.last_prompt = text[-PROMPT_LEN:]       # "sos> " or "sos# ": who the shell is
+            text = text[: -PROMPT_LEN]
         lines = text.split("\n")
         # Drop the echoed command line, wherever the line editor put it.
         for i, l in enumerate(lines[:3]):
@@ -287,16 +297,16 @@ class Console(_Channel):
         """Logs in once. A wrong password is not retried: answers are counted and delayed."""
         self.drain(quiet=0.5, limit=3.0)
         self.write("\r")
-        seen = self.wait_for(r"Password: ?$|" + re.escape(PROMPT) + "$", 10)
-        if seen.endswith(PROMPT):
+        seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
+        if ends_with_prompt(seen):
             return
         self.write(self.password + "\r")
-        self.wait_for(re.escape(PROMPT) + r"$", 15)
+        self.wait_for(PROMPT_RE + r"$", 15)
         self.drain(quiet=1.0, limit=10.0)               # the log held while locked, redrawn prompt
         time.sleep(1.0)
         self.write("\r")
-        seen = self.wait_for(r"Password: ?$|" + re.escape(PROMPT) + "$", 10)
-        if not seen.endswith(PROMPT):
+        seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
+        if not ends_with_prompt(seen):
             raise Error("the console locked again right after login")
 
     def close(self):
@@ -339,7 +349,7 @@ class Ssh(_Channel):
         # A board refuses a name that is no user, and a key not listed for it, with the same
         # "Permission denied" (docs/design/users.md §5.1): say what to look at, not just that
         # the prompt never came.
-        text = self.wait_for(r"(?:" + re.escape(PROMPT) + r"$|Permission denied[^\n]*)", 20)
+        text = self.wait_for(r"(?:" + PROMPT_RE + r"$|Permission denied[^\n]*)", 20)
         if "Permission denied" in text:
             name = self._login_name()
             picked = "" if self.user else f"Without --user, ssh logs in as {name!r}. "

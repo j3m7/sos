@@ -3,11 +3,11 @@
 //
 // The `mail` command (docs/design/email-sync.md; man/mail.txt): accounts so far (phase 2a):
 //   mail accounts          the accounts on the card (never their passwords)
-//   mail add <name>        console only: asks for the server, user, From and app password, logs
+//   mail add <name>        root's: asks for the server, user, From and app password, logs
 //                          in to check them, then seals the password and saves the account
 //   mail check <name>      log in with the stored password and out again
 //   mail folders <name>    the account's folders (LIST, STATUS), and which can't be kept on the card
-//   mail remove <name>     console only: delete the account file (the mail on the card stays)
+//   mail remove <name>     root's: delete the account file (the mail on the card stays)
 
 #ifndef SOS_MAIL_CMD_H
 #define SOS_MAIL_CMD_H

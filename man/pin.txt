@@ -2,12 +2,12 @@ NAME
     pin - read and set the board's GPIO pins
 
 SYNOPSIS
-    pin                                 (console only)
-    pin <n>                             (console only)
-    pin <n> in [up | down | none]       (console only)
-    pin <n> out 0 | 1                   (console only)
-    pin <n> toggle                      (console only)
-    pin <n> watch                       (console only)
+    pin                                 (root)
+    pin <n>                             (root)
+    pin <n> in [up | down | none]       (root)
+    pin <n> out 0 | 1                   (root)
+    pin <n> toggle                      (root)
+    pin <n> watch                       (root)
 
 DESCRIPTION
     'pin' alone lists every pin, one line each: its function (sio for plain
@@ -37,10 +37,19 @@ DESCRIPTION
     Lua's pins. 'pin' shows them and reads them, but refuses to change
     them, naming the owner.
 
-    The pins 'pin' changed go back to input with no pull when the console
-    locks ('logout', or the idle or disconnect lock), so a forgotten output
-    doesn't stay driven. On a console with no password, which never locks,
-    they stay until the board restarts.
+    The pins 'pin' changed at the console go back to input with no pull when
+    the console locks ('logout', or the idle or disconnect lock), so a
+    forgotten output doesn't stay driven. On a console with no password,
+    which never locks, they stay until the board restarts. A pin set by root
+    over SSH is not taken back by the console's lock: it stays as set until
+    set again or until the board restarts. Only one 'pin watch' runs at a
+    time (the watch is shared, also inside a pipeline or a background job):
+    a second says 'pin: busy: <who> is watching GP<n>: try again when it
+    stops (Ctrl-C there, or kill its job)'. A watch ends when its session
+    detaches, so a dropped connection does not keep it from the others. A
+    watch in a job stopped with Ctrl-Z for 5 seconds or more may be taken by
+    another session's 'pin watch': the stopped one ends when it is continued.
+    Every change of a pin, but not a watch, goes in the log with who made it.
 
     A '*' after a 1 marks a pin held only by the internal pull-down: on the
     RP2350 (erratum E9), such a pin can read 1 after it was driven high,
@@ -50,9 +59,9 @@ DESCRIPTION
     Digital only: analogue reads, PWM and I2C belong with Lua's hardware
     access, later.
 
-CONSOLE ONLY
-    The whole command, reading included: it changes the hardware, which a
-    remote session shouldn't be able to do.
+ROOT ONLY
+    The whole command, reading included: it changes the hardware, which only
+    root may do (the console, or a login as root over SSH).
 
 SEE ALSO
     sd, power

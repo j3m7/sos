@@ -25,7 +25,8 @@
 typedef struct {
     // The shell. out: everything printed (stdout and stderr together, in order); err: stderr only.
     shell_t sh;
-    shell_t other;                  // a second shell, always the console (stub_begin(true, ...))
+    shell_t other;                  // a second root shell (stub_begin(true, ...)): the console, or
+                                    // root over SSH as `root/2` with W.other_ssh
     char out[STUB_OUT_MAX];
     size_t out_len;
     char err[STUB_OUT_MAX];
@@ -34,7 +35,9 @@ typedef struct {
     unsigned nanswers, answered;
     unsigned asked;                 // questions asked
     bool secret_asked;              // a question asked with `secret`
-    bool console;                   // the shell is the serial console (io->console); else SSH
+    bool console;                   // the shell is the serial console (io->console), as root; else SSH
+    bool ssh_root;                  // not the console: root over SSH (else an ordinary user's)
+    bool other_ssh;                 // `other` is root over SSH, slot 2, not the console
     unsigned failed;                // shell_job_failed() calls
     // The servers behind TLS: imap at STUB_IMAP_PORT, smtp at STUB_SMTP_PORT.
     fake_imap_t imap;
@@ -111,7 +114,8 @@ bool stub_mail(unsigned max_steps, int argc, const char *const *argv);
 #define MAIL_STEPS(n, ...) stub_mail(n, (int)(sizeof((const char *[]){__VA_ARGS__}) / sizeof(char *)), \
                                     (const char *[]){__VA_ARGS__})
 // Start a command and step nothing: its first question, if it asks one, stays open. On the
-// second shell (`other`, a console too: two root shells) or on `sh` (console or SSH as W.console).
+// second shell (`other`: two root shells; the console, or root over SSH with W.other_ssh) or on `sh`
+// (the console, root over SSH, or an ordinary user over SSH: W.console, W.ssh_root).
 void stub_begin(bool other, int argc, const char *const *argv);
 // Go on stepping a command stub_mail() left running (it returned false), as stub_mail() does.
 bool stub_continue(unsigned max_steps);

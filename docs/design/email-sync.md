@@ -1,5 +1,11 @@
 # Email phase 2: IMAP client, Maildir sync and accounts (design note)
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-11-30): **implemented**; #374 closed. Phase 2 merged and board-tested on dev-1:
 2a #400 (0a5b3c1) and #407 (1ba11b5), 2b #419 (bdde377), 2c #427 (3145fdc) and #436 (2d44771),
 2d #441 (32ef63c) and #444 (b5e519a), card guard #449 (25176e5), batched UID FETCH #450

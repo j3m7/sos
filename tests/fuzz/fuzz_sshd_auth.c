@@ -231,6 +231,7 @@ void sftp_fs_serving(uint16_t uid, bool login_valid) {
     stub_sftp_valid = login_valid;
 }
 void sftp_fs_serving_end(void) { stub_sftp_serving = false; }
+void sftp_fs_set_change_hook(sftp_fs_change_fn fn) { (void)fn; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 void mime_view_forget(const shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.

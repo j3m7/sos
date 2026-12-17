@@ -356,13 +356,6 @@ static const shell_io_t io_ssh = {.name = "ssh", .read = chan_read, .write = cha
 static chan_t con_chan, ssh_chan;
 static shell_t con, ssh;
 
-bool shell_require_root(shell_t *s) {
-    if (s->io->console)
-        return true;
-    shell_eprintf(s, "only on the serial console\n");
-    return false;
-}
-
 // The fake commands' state.
 static int slow_steps;
 static char slow_reason[64];
@@ -440,7 +433,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     return false;
 }
 
-static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_ROOT}, {"show", NULL, 0},
+static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show", NULL, 0},
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
@@ -643,37 +636,37 @@ TEST(add_checks) {
     struct {
         const char *line, *said;
     } refused[] = {
-        {"cron add every 1m -- admincmd", "cron: admincmd: only on the serial console"},
+        {"cron add every 1m -- admincmd", "cron: admincmd: needs root"},
         {"cron add every 1m -- conf reset", "cron: conf reset: only on the serial console"},
-        {"cron add every 1m -- 'say a | admincmd'", "cron: admincmd: only on the serial console"},
+        {"cron add every 1m -- 'say a | admincmd'", "cron: admincmd: needs root"},
         {"cron add every 1m -- screen", "cron: screen runs only at the prompt: not in a script"},
         {"cron add every 1m -- 'say a | more'", "cron: more needs the screen"},
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
         {"cron add every 1m -- nosuch", "cron: nosuch: unknown command"},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
-        {"cron add every 1m -- lua x.lua", "cron: x.lua: not in a console-only path"},
-        {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in a console-only"},
+        {"cron add every 1m -- lua x.lua", "cron: x.lua: not in /var/conf or /sys"},
+        {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in /var/conf or /sys"},
         {"cron add every 1m -- lua -e 'print(1)'", "cron: a Lua task is 'lua <file>', nothing else"},
         {"cron add every 1m -- lua", "cron: a Lua task is 'lua <file>', nothing else"},
         // No arguments for a cron script (#1135): the line is `lua <file>` alone.
         {"cron add every 1m -- lua /var/conf/x.lua 10",
          "cron: a Lua task is 'lua <file>', nothing else"},
         {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", "cron: a Lua task is 'lua <file>'"},
-        {"cron add every 1m -- lua ps", "cron: ps: not in a console-only path"},
+        {"cron add every 1m -- lua ps", "cron: ps: not in /var/conf or /sys"},
         {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- 'say x | lua -e dofile(1)'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- 'say x | grep lua | lua'", "cron: a Lua task is 'lua <file>'"},
         {"cron add every 1m -- sh /var/lua/x.sh",
-         "cron: /var/lua/x.sh: not in a console-only path (/var/conf, /sys)"},
-        {"cron add every 1m -- sh x.sh", "cron: x.sh: not in a console-only path"},
-        {"cron add every 1m -- sh /var/conf/../lua/x.sh", "not in a console-only path"},
-        {"cron add every 1m -- sh 0:/tmp/x.sh", "not in a console-only path"},
-        {"cron add every 1m -- sh /tmp/a:b.sh", "not in a console-only path"},
-        {"cron add every 1m -- sh /var", "cron: /var: not in a console-only path"},
-        {"cron add every 1m -- lua /tmp/a:b.lua", "not in a console-only path"},
-        {"cron add every 1m -- lua /var", "cron: /var: not in a console-only path"},
+         "cron: /var/lua/x.sh: not in /var/conf or /sys, where only root writes"},
+        {"cron add every 1m -- sh x.sh", "cron: x.sh: not in /var/conf or /sys"},
+        {"cron add every 1m -- sh /var/conf/../lua/x.sh", "not in /var/conf or /sys"},
+        {"cron add every 1m -- sh 0:/tmp/x.sh", "not in /var/conf or /sys"},
+        {"cron add every 1m -- sh /tmp/a:b.sh", "not in /var/conf or /sys"},
+        {"cron add every 1m -- sh /var", "cron: /var: not in /var/conf or /sys"},
+        {"cron add every 1m -- lua /tmp/a:b.lua", "not in /var/conf or /sys"},
+        {"cron add every 1m -- lua /var", "cron: /var: not in /var/conf or /sys"},
         {"cron add every 1m -- sh", "cron: sh needs a file"},
-        {"cron add every 1m -- 'say a | sh /tmp/x'", "cron: /tmp/x: not in a console-only path"},
+        {"cron add every 1m -- 'say a | sh /tmp/x'", "cron: /tmp/x: not in /var/conf or /sys"},
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
         {"cron add every 0m -- say a", "cron: every 0m: minutes 1-1440"},
         {"cron add every 1m limit=0 -- say a", "cron: limit=0: minutes 1-1440"},
@@ -692,10 +685,10 @@ TEST(add_checks) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- conf show", "entry 2 added"));
 
     // Over SSH: status and stop only.
-    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "only on the serial console"));
-    CHECK(says(&ssh, &ssh_chan, "cron del 1", "only on the serial console"));
-    CHECK(says(&ssh, &ssh_chan, "cron off", "only on the serial console"));
-    CHECK(says(&ssh, &ssh_chan, "cron run 1", "only on the serial console"));
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "needs root: log in as root"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 1", "needs root: log in as root"));
+    CHECK(says(&ssh, &ssh_chan, "cron off", "needs root: log in as root"));
+    CHECK(says(&ssh, &ssh_chan, "cron run 1", "needs root: log in as root"));
     CHECK(says(&ssh, &ssh_chan, "cron status", "cron: on"));
     CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: no task is running"));
 
@@ -703,6 +696,31 @@ TEST(add_checks) {
     for (int i = 3; i <= CRON_MAX; i++)
         CHECK(says(&con, &con_chan, "cron add every 1h -- say a", "added"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- say a", "cron: the table is full (16 entries)"));
+    cron_reset();
+}
+
+// Root over SSH edits the table as the console does (users.md §8.1), and a task it adds still
+// runs unprivileged: a line that needs root or the console is refused for it as for the console.
+TEST(root_over_ssh_edits_the_table) {
+    fresh();
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- sh /var/conf/ok.sh", "entry 1 added"));
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- admincmd", "cron: admincmd: needs root"));
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- conf reset",
+               "cron: conf reset: only on the serial console"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok2.sh", "entry 2 added"));
+    CHECK(in_log("cron: entry 1 added: every 1m 'sh /var/conf/ok.sh', by root\n"));   // its user
+    CHECK(in_log("cron: entry 2 added: every 1m 'sh /var/conf/ok2.sh', by root on the console\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron disable 1", "disabled"));
+    CHECK(in_log("cron: entry 1 disabled, by root\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron enable 1", "enabled"));
+    CHECK(in_log("cron: entry 1 enabled, by root\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 1", "deleted"));
+    CHECK(in_log("cron: entry 1 deleted: every 1m 'sh /var/conf/ok.sh', by root\n"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 2", "deleted"));
+    CHECK(says(&ssh, &ssh_chan, "cron", "cron: no entries"));
+    shell_set_user(&ssh, 1000, "alice");                // and an ordinary user still may not
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "needs root"));
     cron_reset();
 }
 
@@ -863,7 +881,7 @@ TEST(a_script_task) {
     // The script's check runs on the runner's own (non-admin) shell: an admin line refuses it.
     CHECK(run_now(1));
     pass(3);
-    CHECK(in_log("cron 1: sh: /var/conf/s.sh:3: admincmd: only on the serial console; nothing ran"));
+    CHECK(in_log("cron 1: sh: /var/conf/s.sh:3: admincmd: needs root; nothing ran"));
     CHECK(!strstr(logged, "cron 1: one"));
     CHECK(in_log("cron: entry 1 'sh /var/conf/s.sh' ended: failed"));
     // A script stopped by the limit says at which line.
@@ -894,7 +912,7 @@ TEST(output_rate_limit_and_long_lines) {
     CHECK(run_now(2));
     CHECK(in_log("cron 2: 000000000"));
     CHECK(in_log("0000007\n"));
-    CHECK(log_lines == 4);                              // started, two parts, ended
+    CHECK(log_lines == 5);          // the record of the run asked, started, two parts, ended
     cron_reset();
 }
 
@@ -1239,8 +1257,8 @@ TEST(a_bad_table_file) {
     cron_reset();
     log_clear();
     cron_poll();
-    CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: only on the serial console; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: /tmp/x.sh: not in a console-only path"));
+    CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
+    CHECK(in_log("cron: /var/conf/cron.tab:2: /tmp/x.sh: not in /var/conf or /sys"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua <file>', nothing else"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
     CHECK(in_log("cron: 1 entry loaded"));
@@ -1274,7 +1292,7 @@ TEST(a_bad_table_file) {
 TEST(a_lua_task) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua t2.lua", "not in a console-only"));
+    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua t2.lua", "not in /var/conf or /sys"));
     CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua /sys/t2.lua", "entry 2 added"));
     log_clear();
     pass(55);                                           // 10:01
@@ -1472,7 +1490,7 @@ TEST(entries_due_together_run_in_turn) {
     CHECK(in_log("cron: entry 4 skipped: entry 1 is still running"));
     pass(60);                                           // 11:17: 1 ends, then 4 runs
     CHECK(in_log("cron 4: five"));
-    CHECK(!strstr(logged, "four"));
+    CHECK(!strstr(logged, "cron 4: four"));
     cron_reset();
 
     // Two at boot: both, in turn.
@@ -1707,6 +1725,7 @@ TEST_MAIN(
     RUN(add_list_and_file);
     RUN(a_backslash_is_kept);
     RUN(add_checks);
+    RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(one_task_at_a_time);
     RUN(cron_run_queues_the_task_for_the_next_poll);

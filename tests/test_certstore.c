@@ -80,7 +80,7 @@ static void card_write(size_t len) {
 }
 
 static void card_remove(void) {
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CERTSTORE_FILE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CERTSTORE_FILE), FS_OK);
 }
 
 // What the reads saw: how many, and the most of HEAP_CERTS in the pool as one started (the
@@ -356,7 +356,7 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     char args2[] = "approve";
     certstore_command(&sh2, args2);
     CHECK(strstr(out, "tls roots approve: busy: console has a question open: try again when it "
-                      "is answered\n") != NULL);
+                      "is answered (or taken over: in 5:00 it has been idle for 5 minutes)\n") != NULL);
     CHECK(job_failed);
     CHECK(sh2.ask.fn == NULL && sh.ask.fn == first);
     CHECK(!approved());
@@ -375,6 +375,58 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     CHECK(strstr(out, "busy") == NULL);
     sh.ask.fn = NULL;
     asked = NULL;
+}
+
+// `tls roots approve` and `forget` are root's, on any channel: an ordinary user's shell, over SSH
+// or on the console's channel, is refused with what would work, is asked nothing, and the saved
+// approval is as it was. Root over SSH approves and forgets.
+TEST(approve_and_forget_are_roots_on_any_channel) {
+    static const shell_io_t io_ssh = {.name = "ssh", .console = false};
+    const char *names[] = {"root_a", NULL};
+    for (int who = 0; who < 3; who++) {
+        memset(config.certs_hash, 0, sizeof(config.certs_hash));
+        card_put(names);
+        static shell_t u;
+        memset(&u, 0, sizeof(u));
+        u.io = who == 2 ? &io_console : &io_ssh;
+        u.uid = who == 0 ? 0 : 1000;
+        snprintf(u.user, sizeof(u.user), "%s", who == 0 ? "root" : "alice");
+        nth_bind(&u);
+        out[0] = '\0';
+        job_failed = false;
+        asked = NULL;
+        char args[] = "approve";
+        certstore_command(&u, args);
+        if (who == 0) {
+            CHECK(asked != NULL);
+            char yes[] = "yes";
+            u.ask.fn = NULL;
+            asked(&u, yes, NULL);
+            CHECK(approved());
+            out[0] = '\0';
+            char fg[] = "forget";
+            certstore_command(&u, fg);
+            CHECK(!approved());
+            CHECK(strstr(out, "needs root") == NULL);
+        } else {
+            CHECK(asked == NULL);
+            CHECK(!approved());
+            CHECK(strstr(out, "tls roots: needs root: log in as root (ssh root@<host>) or use "
+                              "the serial console\n") != NULL);
+            pin_as_is();
+            out[0] = '\0';
+            char fg[] = "forget";
+            certstore_command(&u, fg);
+            CHECK(approved());                          // still pinned: nothing forgotten
+            CHECK(strstr(out, "needs root") != NULL);
+            CHECK(strstr(out, "forgotten") == NULL);
+        }
+    }
+    asked = NULL;
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    nth_clear();
+    nth_bind(&sh);
+    nth_bind(&sh2);
 }
 
 TEST(approve_refuses_device_cert) {
@@ -497,7 +549,7 @@ TEST(info_is_cached_until_something_changes) {
     CHECK(!strcmp(again.state, first.state) && again.count == first.count && again.used);
     // Each change reads it again, once.
     int64_t mtime = 1735689600;                          // rewritten in place, same size
-    CHECK_EQ(fs_set_times(&FS_CONSOLE, CERTSTORE_FILE, mtime), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, CERTSTORE_FILE, mtime), FS_OK);
     certstore_info(&again);
     certstore_info(&again);
     CHECK_EQ(card_opens(), before + 2);
@@ -517,7 +569,7 @@ TEST(info_is_cached_until_something_changes) {
     const char *two[] = {"root_a", "inter_a", NULL};
     card_put(two);
     certstore_info(&again);
-    CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it on the console"));
+    CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it as root"));
     certstore_info(&again);
     CHECK_EQ(card_opens(), before + 6);
     // Approved again: a new pinned hash, read again; then cached.
@@ -567,7 +619,7 @@ TEST(a_file_on_the_way_is_no_file) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     card_write(0);
     card_remove();
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CARD_TLS_DIR), FS_OK);
     CHECK_EQ(fs_mem_put(CARD_TLS_DIR, "x", 1), FS_OK);
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -578,7 +630,7 @@ TEST(a_file_on_the_way_is_no_file) {
     approve();
     CHECK(job_failed);
     CHECK(strstr(out, CERTSTORE_FILE ": no such file\n") != NULL);
-    CHECK_EQ(fs_remove(&FS_CONSOLE, CARD_TLS_DIR), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, CARD_TLS_DIR), FS_OK);
 }
 
 // `tls roots`'s figures from the file itself, not certstore_info()'s cache: as after a card change.
@@ -707,6 +759,7 @@ int main(void) {
     RUN(load_root_refuses_non_ca);
     RUN(approve_ca_file);
     RUN(a_second_approve_is_refused_while_the_first_is_asking);
+    RUN(approve_and_forget_are_roots_on_any_channel);
     RUN(approve_refuses_device_cert);
     RUN(approve_refuses_no_keycertsign);
     RUN(approve_serial_zero_root);

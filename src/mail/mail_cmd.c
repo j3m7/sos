@@ -213,7 +213,7 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
         char ps[8] = "";                        // tls roots add checks port 443 unless told
         if (port != 443)
             snprintf(ps, sizeof(ps), ":%u", port);
-        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' on the console "
+        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' as root "
                           "(man tls)\n", host, ps);
     }
     shell_job_failed(sh);
@@ -332,8 +332,8 @@ static void logged_in(shell_t *sh, login_job_t *j) {
                  j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
     claim_state(sh, &j->a, cw);
     heap_release(HEAP_MAIL, cw);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s added (%s, user %s)", j->a.name,
-            j->a.host, j->a.user);
+    shell_log_change(sh, "mail: account %s added (%s, user %s)", j->a.name,
+                     j->a.host, j->a.user);
 }
 
 // The domain EHLO falls back to: the From address's, else "localhost".
@@ -769,7 +769,7 @@ static void got_host(shell_t *sh, char *answer, void *arg) {
 
 static void mail_add(shell_t *sh, const char *name) {
     if (!shell_is_root(sh)) {
-        fail(sh, "mail add", NULL, "only on the serial console (the password is typed there)");
+        shell_refuse_root(sh, "mail add");
         return;
     }
     if (!mail_name_ok(name)) {
@@ -1841,7 +1841,7 @@ static void mail_accounts(shell_t *sh) {
         return;
     }
     if (c.n == 0)
-        shell_printf(sh, "no accounts (mail add <name> on the console)\n");
+        shell_printf(sh, "no accounts (mail add <name> as root)\n");
     else if (c.n == MAIL_ACCOUNTS_MAX)
         shell_printf(sh, "(the first %d files; there may be more in %s)\n", MAIL_ACCOUNTS_MAX,
                      MAIL_ACCTS_DIR);
@@ -1858,7 +1858,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
             fail(sh, "mail remove", name, err);
         else {
             shell_printf(sh, "mail: account '%s' removed\n", name);
-            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s removed", name);
+            shell_log_change(sh, "mail: account %s removed", name);
         }
     } else {
         shell_printf(sh, "mail remove: nothing removed\n");
@@ -1867,7 +1867,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
 
 static void mail_remove(shell_t *sh, const char *name) {
     if (!shell_is_root(sh)) {
-        fail(sh, "mail remove", NULL, "only on the serial console");
+        shell_refuse_root(sh, "mail remove");
         return;
     }
     if (!mail_store_exists(name)) {
@@ -1887,11 +1887,11 @@ static void mail_remove(shell_t *sh, const char *name) {
 }
 
 // mail sent <name> server|append: who files the copy of a sent message (email-send.md §5.3).
-// Console only, like the other account changes; no question: either value is safe to set.
+// Root only, like the other account changes; no question: either value is safe to set.
 static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     bool append = !strcmp(how, "append");
     if (!shell_is_root(sh)) {
-        fail(sh, "mail sent", NULL, "only on the serial console");
+        shell_refuse_root(sh, "mail sent");
         return;
     }
     if (!append && strcmp(how, "server") != 0) {
@@ -1909,7 +1909,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
         return;
     }
     shell_printf(sh, "account '%s' now has sent=%s\n", name, how);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "mail: account %s set to sent=%s", name, how);
+    shell_log_change(sh, "mail: account %s set to sent=%s", name, how);
 }
 
 // mail save <name> <n> <part> [-f] [<folder>]: -f anywhere after the part.

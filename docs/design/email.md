@@ -1,5 +1,11 @@
 # Email on the board: feasibility study
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-12-16): phases 1 to 4 of §7 are built, and #374 is closed. Phase 1, the IMAP
 parser and command builder (#375, #379); phase 2, the IMAP client, Maildir sync and accounts,
 designed in [email-sync.md](email-sync.md) (2a #400 and #407, 2b #419, 2c #427, #436 and #438,

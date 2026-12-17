@@ -1,5 +1,11 @@
 # Trusting the clock: design note (#488)
 
+> **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
+> serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
+> `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
+> console's alone. Where this note gives a reason that needed the console ("SSH can't
+> ..."), read it for an ordinary user's SSH session.
+
 Status (2026-12-01): final; built in PR #638, and #488 is closed. The user decided §7 on 2026-12-01: all four as
 recommended, the 7-day window for §3.4, and a console `time set` as the last resort (§3.6).
 

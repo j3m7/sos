@@ -679,8 +679,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
     wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
     certstore_pin(sh, hash);
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "config: %s: added %s for %s", CERTSTORE_FILE,
-            cn_or(p->cn), p->host);
+    shell_log_change(sh, "config: %s: added %s for %s", CERTSTORE_FILE,
+                     cn_or(p->cn), p->host);
     shell_eprintf(sh, "added: TLS uses it from the next connection\n");
 out:
     heap_release(HEAP_CERTS, out);
@@ -736,7 +736,7 @@ static bool parse_target(const char *s, add_job_t *j) {
 // The command up to its job: false, after saying why, when it doesn't start.
 static bool certadd_start(shell_t *sh, char *args) {
     if (!shell_is_root(sh)) {
-        shell_eprintf(sh, "trusted certificates can only be changed on the serial console\n");
+        shell_refuse_root(sh, "tls roots add");
         return false;                   // certadd_command() fails it: `&&` doesn't go on (#542)
     }
     char *argv[3] = {NULL};

@@ -43,7 +43,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   `card_read()` reads the volume, decrypted on an encrypted card. These helpers
   (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
   block hooks directly, as the library's FatFs glue does, so sdcard.c includes no `diskio.h`.
-- **`sd check`** ([design](../../docs/design/sd-check.md)): console only, refused while the
+- **`sd check`** ([design](../../docs/design/sd-check.md)): root, refused while the
   card is mounted or files are held. It sets `checking` for the whole check: `sdcard_mount()`
   and `sdcard_mount_retry()` then return false without touching the card, and the other `sd`
   subcommands refuse. It unmounts the layer's volume (`fs_unmount()`: nothing left for a path
@@ -80,7 +80,7 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   `sdcard_hold_end()`, since core 1 may be inside the cipher. `_end()` leaves the card as
   `sd check` does, unmounted by hand by the job's command. Beside it, the ext4 test's
   `sdcard_ext4_test_*` (test builds), which ext4 folds into it.
-- **`sd` command:** card information, a benchmark, and, on the console only, the SPI clock,
+- **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, at the
   end), unmounting, checking and repairing.
 - **File dates:** the library's `get_fattime()` and `time()` read the RP2350's always-on timer,
@@ -350,7 +350,7 @@ its own working directory (`shell_t.cwd`).
   need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
   may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
-  `psram` (console-only commands) their shell's cred, and `mail add`'s account store
+  `psram` (root commands) their shell's cred, and `mail add`'s account store
   `FS_ROOT` (root's flagged credential).
 - **`files_install_part()`** and **`samepath`** look names up and rename them through the layer
   (`files_install_part()` with `files_cred(sh)`); `samepath_stat_t` holds an `fs_stat_t`.
