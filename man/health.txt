@@ -188,7 +188,7 @@ THE LED
     "led: card", "led: heartbeat", ...). The LED is the Wi-Fi chip's: a
     board whose Wi-Fi chip didn't start has no LED (#546).
 
-CONSOLE ONLY
+ROOT ONLY
     'health run' runs the boot and background checks now, one after the
     other, and prints each result as it comes; 'health run <name>' runs one
     check. 'health full' runs every check, including the slow ones (ram,
@@ -201,7 +201,7 @@ TEST BUILDS
     that prints raw samples of the TRNG (default 1,000,000) for NIST's
     SP 800-90B entropy tool on a PC (tools/board/trng-dump.py reads them).
     The samples are read fresh for the dump and never used for a key.
-    Console only; Ctrl-C stops it.
+    Root only; Ctrl-C stops it.
 
 SEE ALSO
     led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,

@@ -13,7 +13,7 @@ DESCRIPTION
     X1, Let's Encrypt) and, optionally, extra ones from the card in
     /var/conf/tls/roots.pem: a PEM bundle (text between the certificates is
     fine) or DER certificates, up to 64 KB and 32 certificates. The file is
-    used only while it is exactly the file approved on the console. Once the
+    used only while it is exactly the file approved by root. Once the
     clock is set, a root that has expired is skipped (and logged once); the
     others still work. Each connection reads the file as it starts: it needs
     the file's size free in one piece, plus 16 KB, or it is refused with
@@ -101,11 +101,12 @@ DESCRIPTION
 
       1. Upload it with SFTP: 'mkdir incoming' (once; a new card has no
          /incoming), then 'put roots.pem incoming/roots.pem'. Or download it
-         with 'fetch' on the console, straight to /var/conf/tls/roots.pem.
-      2. On the console: 'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
+         with 'fetch' as root, straight to /var/conf/tls/roots.pem. (Root's
+         SFTP may put it straight there too, and step 2 goes.)
+      2. As root: 'mv /incoming/roots.pem /var/conf/tls/roots.pem'.
          ('sd format' makes /var/conf/tls; on a card formatted before, first
          'mkdir /var', 'mkdir /var/conf', 'mkdir /var/conf/tls' as needed.)
-      3. On the console: 'tls roots approve'. It lists each certificate
+      3. As root: 'tls roots approve'. It lists each certificate
          (common name, key type, whether it is a CA, expiry, SHA-256
          fingerprint), checks TLS can use it, and after 'yes' trusts exactly
          that file; its SHA-256 is saved with the configuration. Only CA
@@ -113,7 +114,7 @@ DESCRIPTION
          certificate is refused, since as a root it would vouch for any host
          name. Add the CA that issued it instead.
 
-    Only the console can change anything under /var/conf, under any
+    Only root can change anything under /var/conf, under any
     spelling. A changed file isn't used until approved again: TLS then logs
     a warning once and uses the built-in roots alone, as it does when the
     file or the card is missing. A private key, or any PEM block other than

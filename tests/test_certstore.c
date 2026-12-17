@@ -517,7 +517,7 @@ TEST(info_is_cached_until_something_changes) {
     const char *two[] = {"root_a", "inter_a", NULL};
     card_put(two);
     certstore_info(&again);
-    CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it on the console"));
+    CHECK(!again.used && again.why && !strcmp(again.why, "SHA-256 differs; re-approve it as root"));
     certstore_info(&again);
     CHECK_EQ(card_opens(), before + 6);
     // Approved again: a new pinned hash, read again; then cached.

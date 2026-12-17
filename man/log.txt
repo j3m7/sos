@@ -53,8 +53,8 @@ DESCRIPTION
     also becomes <name>.1, clock or not.
 
     Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, Lua)
-    but changed with file commands only on the console, so a session that
-    gets in can't erase its traces.
+    but changed with file commands only by root, so a session that
+    gets in as an ordinary user can't erase its traces.
 
 SEE ALSO
     dmesg, logger, sd

@@ -5,9 +5,9 @@
 // path, so a store moves by changing one line. Two trees:
 //
 //   /sys        system data, which SOS manages: the logs, the manual pages, the time zone bundle.
-//               SSH, SFTP and Lua can read it but never write it (files/path.h).
+//               Everyone can read it; only root writes it (files/path.h).
 //   /var        the owner's settings and data. /var/conf (settings: trusted roots, mail
-//               accounts) is console-only; /var/mail, /var/lua and /var/inbox are writable from
+//               accounts) is root's; /var/mail, /var/lua and /var/inbox are writable from
 //               any shell. `--from` installs take their file from /sys or /var/conf only.
 //
 // Everything else on the card is the user's own. SOS mounts exFAT cards only, whose entries have
@@ -28,7 +28,7 @@
 
 // --- /var -------------------------------------------------------------------------------------
 #define CARD_VAR            "/var"
-#define CARD_CONF           CARD_VAR "/conf"        // settings: console-only
+#define CARD_CONF           CARD_VAR "/conf"        // settings: root only
 #define CARD_TLS_DIR        CARD_CONF "/tls"
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // one file per account (src/mail/)

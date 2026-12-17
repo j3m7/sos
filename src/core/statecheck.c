@@ -406,7 +406,7 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
         return;
     }
     if (c->var_log == STATECHECK_PATH_FILE) {
-        result(out, HEALTH_WARN, CARD_LOG_DIR " is a file: no log files; rm it on the console");
+        result(out, HEALTH_WARN, CARD_LOG_DIR " is a file: no log files; rm it as root");
         return;
     }
     if (c->var_log == STATECHECK_PATH_ERROR || c->certs == STATECHECK_PATH_ERROR) {
@@ -414,7 +414,7 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
         return;
     }
     if (c->certs == STATECHECK_PATH_FILE) {
-        result(out, HEALTH_WARN, CARD_TLS_DIR " is a file: remove it with rm on the console");
+        result(out, HEALTH_WARN, CARD_TLS_DIR " is a file: remove it with rm as root");
         return;
     }
     char head[32];

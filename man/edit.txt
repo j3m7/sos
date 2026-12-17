@@ -86,7 +86,7 @@ NOTES
     editor waits behind the lock and redraws after the next login. Log
     messages aren't printed on the console while the editor runs there: the
     status bar counts them and they appear when you quit. Files under /sys
-    and /var/conf can be opened from SSH but only saved from the console.
+    and /var/conf can be opened by any user but only saved by root.
 
 SEE ALSO
     more, cat, echo

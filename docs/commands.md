@@ -12,9 +12,14 @@ can set it. When only some forms are restricted, they are marked in the first co
 The same shell runs on the serial console (USB, mirrored on UART0) and in each SSH session. 'help'
 lists the commands this channel may use, 'man' lists these pages, and 'man <topic>' shows one.
 
-Console only means the command is refused over SSH. Anything that changes the configuration or
-other protected state needs physical access to the console. A command marked "console only to
-change" can still show its value from SSH.
+A command is open to any user ('any'), needs root ('root'), or works on the serial console only
+('console only'); 'man <command>' marks each form with (root) or (console only), and an unmarked
+form is open to all. Root is the user 'root', over SSH ('ssh root@<host>') or at the console:
+anything that changes the configuration or other protected state needs root, and an ordinary user
+is told so. Console only is the short list that root over SSH may not do either, because it needs
+someone at the device (setup, config reset, passwd, rootsecret forget and burn, poweroff --halt). A
+command marked "root to change" still shows its value to any user. The prompt is 'sos# ' in a root
+shell and 'sos> ' in any other.
 
 Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands typed in this
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
@@ -66,11 +71,11 @@ the screen and the terminal's scrollback too.
 
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
-and a second Tab lists them; words only the console takes are offered only there. Some values are
-offered too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the
-key numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS
-servers after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on
-the card after 'man'.
+and a second Tab lists them; words this shell may not run are not offered. Some values are offered
+too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the key
+numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS servers
+after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on the card
+after 'man'.
 
 After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after a '>' or '>>' on
 any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
@@ -91,9 +96,20 @@ offered. At the chat prompt it completes /who, /quit and the names in the room. 
 it completes names of globals and table fields ('string.fo'). Tab does nothing at a password or any
 other question.
 
+A command that asks a question keeps one question open at a time (the commands that change the
+configuration, 'key add', 'mail add', 'sd format', ...): a second asker is refused with 'busy:
+<who> has a question open: try again when it is answered' and how long until the question may be
+taken over. A question with nothing typed for 5 minutes is taken over by another root shell that
+asks for the same command: the first is cancelled as if Ctrl-C had been typed and told who took it
+and why, and the taker is told whose question it took. Only root shells take over, and only from a
+question of the same command.
+
 The console asks for its password before taking any command, once one is set, and locks itself
 again on logout, when the USB terminal disconnects and after 10 minutes with nothing typed; a
-command still running goes on, and what it prints is shown after the next login (see logout).
+command still running goes on, and what it prints is shown after the next login (see logout). The
+lock is the console's: a root login over SSH has no password to ask for and is not locked by idle
+time; the key vouches for it, and it ends with the connection, or at once when its key stops being
+listed ('key del').
 
 Paths given to the file commands are relative to the shell's working directory ('cd', 'pwd') unless
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file
@@ -133,7 +149,7 @@ pasted are left out.
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
 | `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
-| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` | any | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
+| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>` *(root)*<br>`cron del <n>` *(root)*<br>`cron run <n>` *(root)*<br>`cron enable <n> \| disable <n>` *(root)*<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |

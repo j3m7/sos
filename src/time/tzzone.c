@@ -412,7 +412,7 @@ static void place_report_zone(shell_t *sh, const place_t *p) {
     } else if (!strcmp(p->found.rule, c->tz_rule)) {
         shell_eprintf(sh, "the rule for %s is unchanged\n", c->tz_name);
     } else {
-        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'timectl zone %s' on the console "
+        shell_eprintf(sh, "the rule for %s is now %s (saved: %s); 'timectl zone %s' as root "
                           "takes it\n", c->tz_name, p->found.rule, c->tz_rule, c->tz_name);
     }
 }

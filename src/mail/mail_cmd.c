@@ -213,7 +213,7 @@ static void tls_failed(shell_t *sh, login_job_t *j) {
         char ps[8] = "";                        // tls roots add checks port 443 unless told
         if (port != 443)
             snprintf(ps, sizeof(ps), ":%u", port);
-        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' on the console "
+        shell_eprintf(sh, "mail: to trust its root, run 'tls roots add %s%s' as root "
                           "(man tls)\n", host, ps);
     }
     shell_job_failed(sh);
@@ -1776,7 +1776,7 @@ static void mail_accounts(shell_t *sh) {
         return;
     }
     if (c.n == 0)
-        shell_printf(sh, "no accounts (mail add <name> on the console)\n");
+        shell_printf(sh, "no accounts (mail add <name> as root)\n");
     else if (c.n == MAIL_ACCOUNTS_MAX)
         shell_printf(sh, "(the first %d files; there may be more in %s)\n", MAIL_ACCOUNTS_MAX,
                      MAIL_ACCTS_DIR);

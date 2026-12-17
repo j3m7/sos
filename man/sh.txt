@@ -71,8 +71,8 @@ WORKING DIRECTORY
 
 RIGHTS
     A script runs with the rights of the shell that runs it: each line is
-    checked as if typed there. A root shell (today only the serial console
-    is one) runs a script only from /sys or /var/conf, where only root
+    checked as if typed there. A root shell (the console, or a login as root
+    over SSH) runs a script only from /sys or /var/conf, where only root
     writes. From anywhere else it refuses, and says to copy the file there
     first:
 

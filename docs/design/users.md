@@ -1,9 +1,9 @@
 # Users and root: design note
 
-Status (2026-12-17): **steps 1 to 4 of §13 are built** (the record and the commands, §4 and §9;
-login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
-credential, §7; the rules that narrow, §8.1 and §8.3); everyone's rights are as they were or
-narrower, and step 5 is not built. The user
+Status (2026-12-17): **all five steps of §13 are built** (the record and the commands, §4 and
+§9; login by user, the shell's identity, and the names shown, §5, §6 and part of §9; the file
+credential, §7; the rules that narrow, §8.1 and §8.3; and the gates, §8.1, §8.4 and the prompt).
+Root over SSH has root's rights; §13 step 5 says what the build showed wrong in this note. The user
 decided every question of §2 on 2026-12-16, the last after a review of the note against the code
 (§3). Nothing is open.
 This note covers identity only: who a session is, and what root may do over SSH. Keeping
@@ -273,18 +273,15 @@ Two things this makes possible for the first time, and their rules:
   question's state in one place, because only the console could ask. A second one started
   while the first is open is refused, saying who has it. Every other command whose gate
   moves is checked for the same when it moves.
-- **`--from` and a shared card.** `man install --from` and `timectl zone install --from` take
-  a file from `/var/inbox`, which every user can write, and install it unchecked. They take a
+- **`--from` and a shared card.** `man install --from` and `timectl zone install --from` took
+  a file from `/var/inbox`, which every user can write, and installed it unchecked. They take a
   file only from `/sys` or `/var/conf`, as `sh` does in a root shell (§8.3). Root puts it
-  there over SFTP once step 5 gives SFTP root's file rights. Until then only the console writes
-  there, so the host tools (`tools/man-install.sh`, `tools/tz-install.sh`) upload into
-  `/var/inbox` as before, print the file's SHA-256, and print what the console does next, in
-  this order: `mv` the file to `/var/conf` FIRST (after it no other user can change it), then
-  `sha256sum` it there and compare with the printed hash (if it differs, `rm` it and upload
-  again), and only then `--from` it. The place by itself does not exclude a file another user
-  wrote: a user can put a file of the known name in the inbox before the move. The hash check
-  does, until step 5. After step 5 the tools can upload straight into `/var/conf` when the SFTP
-  session is root's, which needs no hash check, and `/var/inbox` is no longer needed for it.
+  there over SFTP (step 5): `tools/man-install.sh root@<host>` and `tools/tz-install.sh
+  root@<host>` upload beside the final name, rename into place, run the install over `ssh -T`
+  (`tools/board/rootrun.py`) and, for the manual, remove the file; with a login that isn't
+  root's they say root is needed. The interim workflow (upload to `/var/inbox`, print a hash,
+  `mv`, `sha256sum` on the console) is gone from the tools, the firmware's hints, the manual
+  and the docs.
 
 ### 8.2 Stays on the console
 
@@ -398,3 +395,43 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    session's slot for it).
 5. **The gates** (§8.1): root over SSH gets root's rights; the prompt; the record of changes;
    the manual pages, the lint and the docs.
+
+   **Built 2026-12-17.** `shell_user_is_root(uid)` is uid 0 on any channel; everything built on
+   it follows (the shell's commands, the file credential, SFTP's). §8.2's list is
+   `shell_require_console()`/`SHELL_CONSOLE`; every other gate is `shell_require_root()`/
+   `SHELL_ROOT`, and the refusals say what would work (log in as root, or the serial console).
+   The prompt is `sos# ` in a root shell and `sos> ` in any other (`shell_prompt()`). The record
+   of changes is `shell_log_change()` (`src/shell/record.c`): one line, `<what>, by <who>`, where
+   who is `root on the console`, or `<user> (SHA256:<fp> <key comment>) from <address>` for SSH,
+   built by one helper from the session's `identity` hook; SFTP reports root's changes in
+   protected paths through the same helper. Idle question takeover (§8.1's one question at a
+   time): a question with nothing typed for 5 minutes is taken over by another root shell asking
+   for the same command; the holder is cancelled as by Ctrl-C and told who took it. The man pages'
+   marks, `tools/lint-console-only.py` and `docs/commands.md` take any, root, console only.
+
+   What the build showed the note had wrong or left out:
+   - *The log line is 160 bytes with its time*, so a record whose tail is an SSH key's
+     fingerprint, comment and address does not always fit; the record then goes on two lines (the
+     first ends `by <user> (key and address on the next line)`, the second starts `by <who>:`)
+     rather than raising `LOG_LINE_MAX`, which is the core log's.
+   - *`pin`*: only pins the console set go back to input when the console locks; a pin root set
+     over SSH stays driven, since that lock is not its. The watch is one shared struct, so a
+     second `pin watch` is refused with the holder's name.
+   - *The console's idle lock is the console's*: a root SSH session is never locked by idle time.
+     This note's §10 should not be read as saying otherwise (open item, below).
+   - *`sd format`* of an encrypted card shows the card's key once, and §8.1 makes `sd` root's, so
+     the key now goes to a root SSH terminal (inside the encrypted session). The code comment that
+     said formatting was console only was wrong and is corrected. Open: whether to keep the key
+     display on the console (recommended: refuse an encrypted `sd format` over SSH, or show no key
+     there).
+   - *File commands in a root shell* (`cp`, `mv`, `rm`, `tee`, `echo >`, `edit`, `tar x`, `fetch`
+     into `/sys` or `/var/conf`) are not in the record: the allow check
+     (`files_write_allowed()`) runs several times per command, so the record needs a
+     once-per-command hook. SFTP's changes by root in protected paths are recorded. Open.
+   - *Root SSH sessions have no limit on idle time*, and a detached root shell keeps its rights
+     for the 30 minutes `attach` allows. Recommended: an idle limit for root logins (the same 10
+     minutes as the console), as its own change.
+   - *Lua and cron stay unprivileged* as §8.3 says: a cron task runs with an ordinary user's
+     rights, so `cron add` refuses a line that needs root, and a script outside `/var/conf` and
+     `/sys`.
+

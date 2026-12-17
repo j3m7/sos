@@ -666,8 +666,8 @@ and why the other doesn't. It notes runs made on different boards or with differ
 ## Mail board run
 
 `tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
-account on the console, then checks `mail check`, `mail accounts`, the console-only refusals over
-SSH and a wrong password. It also checks that the app password appears nowhere: not in any
+account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
+root for an ordinary login, what stays on the console for `--user root`) and a wrong password. It also checks that the app password appears nowhere: not in any
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
 adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
 with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
@@ -779,8 +779,8 @@ chunks instead of 62, and four headers take about 4.3 KB of the 32 KB), and tar'
 block pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
-(found by trying allocations). Sizes may have a fraction (`7.5`). The commands work on the
-console only, like configuration changes.
+(found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell
+only, like configuration changes.
 
 For example, `sd format`'s encrypted path asks for the card's 7.5 KB block only after the
 question, and after its 32 KB work buffer: `mem hold 34`, `sd unmount`, `mem hold leave 3`,

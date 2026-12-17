@@ -925,7 +925,7 @@ TEST(the_report_on_the_saved_zone) {
     finish();
     install_with_saved("Europe/Madrid", "CET-1");
     CHECK(strstr(out, "the rule for Europe/Madrid is now CET-1CEST,M3.5.0,M10.5.0/3 (saved: "
-                      "CET-1); 'timectl zone Europe/Madrid' on the console takes it\n") != NULL);
+                      "CET-1); 'timectl zone Europe/Madrid' as root takes it\n") != NULL);
     finish();
     install_with_saved("Nowhere/Land", "UTC0");
     CHECK(strstr(out, "it has no zone Nowhere/Land; the saved rule stays in use\n") != NULL);

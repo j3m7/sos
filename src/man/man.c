@@ -239,7 +239,7 @@ static bool archive_url(char *url, size_t url_cap) {
 // (Two calls: shell_eprintf() formats at most 255 bytes.)
 static void no_pages_for_this_build(shell_t *sh) {
     shell_eprintf(sh, "man install: no pages for this firmware (%s) on GitHub; build from a "
-                      "pushed commit, or install from a file on the console:\n", sos_version);
+                      "pushed commit, or install from a file:\n", sos_version);
     from_hint(sh);
     shell_job_failed(sh);
 }

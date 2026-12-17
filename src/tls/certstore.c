@@ -173,7 +173,7 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     if (memcmp(h, settings()->certs_hash, sizeof(h))) {
         heap_release(HEAP_CERTS, *buf);
         *buf = NULL;
-        *why = "SHA-256 differs; re-approve it on the console";
+        *why = "SHA-256 differs; re-approve it as root";
         return ST_CHANGED;
     }
     return ST_OK;
@@ -525,7 +525,7 @@ static void cmd_status(shell_t *sh) {
     if (info.not_approved && info.missing)
         shell_printf(sh, "          nothing to approve: " HOW_TO_ADD);
     else if (info.not_approved)
-        shell_printf(sh, "          'tls roots approve' on the console trusts the file\n");
+        shell_printf(sh, "          'tls roots approve' as root trusts the file\n");
     else {
         shell_printf(sh, "pinned:   ");
         print_hex(sh, settings()->certs_hash, 8);

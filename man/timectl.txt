@@ -25,7 +25,7 @@ DESCRIPTION
     without an RTC time, the clock stays unset.
 
     'timectl' shows the date and time and where it came from (RTC, NTS, SNTP or
-    the console) and whether it is verified, the RTC's reading,
+    set by hand) and whether it is verified, the RTC's reading,
     backup-battery state and crystal load, the calibration, the drift the
     last sync measured, the last sync with its correction and round trip, a
     failed attempt and when it is retried, the server and the periodic
@@ -108,8 +108,8 @@ TIME ZONES
     may stand for '_'). The name is looked up in /sys/tz/zones.bundle on
     the card, and the name and the zone's rule (a POSIX TZ string such as
     CET-1CEST,M3.5.0,M10.5.0/3) are saved, so local time shows with the card
-    out too. A name that isn't found gets the closest ones, and on the
-    console Tab completes the names from the card ('timectl zone Europe/Ma'
+    out too. A name that isn't found gets the closest ones, and in a
+    root shell Tab completes the names from the card ('timectl zone Europe/Ma'
     and Tab). 'timectl zone utc' clears it. Then 'timectl' adds a line:
 
         local:  2026-11-27 14:03:05 CET (UTC+01:00, Europe/Madrid)
@@ -130,35 +130,25 @@ TIME ZONES
     whether the saved zone's rule changed.
     It works from any shell, SSH included, on purpose: the source is a fixed
     URL in the firmware, so the caller can't choose what is written, and
-    only 'timectl zone <name>' on the console changes the setting. The bundle
+    only 'timectl zone <name>' (root) changes the setting. The bundle
     is built from IANA's signed tzdata releases.
 
-    'timectl zone install --from <file>' (console only: it names the source of
+    'timectl zone install --from <file>' (root only: it names the source of
     the bundle) installs a bundle that is already on the card, in /sys or
     /var/conf (where only root writes: from anywhere else it says 'the file
-    must be in /sys or /var/conf ... copy it there first'), plain or gzipped
-    (zones.bundle.gz): it is checked as a download is (but not against the
-    firmware's SHA-256), put in /sys/tz/zones.bundle, and the file is
-    removed. That place alone doesn't say whose file it is. From a computer,
-    tools/tz-install.sh <host> copies the bundle over SFTP to
-    /var/inbox/zones.bundle (every user can write the inbox) and prints its
-    SHA-256. Then, on the console, in this order:
+    must be in /sys or /var/conf, where only root writes: copy it there
+    first'), plain or gzipped (zones.bundle.gz): it is checked as a download
+    is (but not against the firmware's SHA-256), put in /sys/tz/zones.bundle,
+    and the file is removed. From a computer, as root:
 
-        mv /var/inbox/zones.bundle /var/conf/
-        sha256sum /var/conf/zones.bundle
+        tools/tz-install.sh root@<host>
 
-    The move comes first: afterwards no other user can change the file. The
-    second command prints the hash and the name as typed, two spaces apart:
-
-        <the hash the tool printed>  /var/conf/zones.bundle
-
-    If it differs, 'rm /var/conf/zones.bundle' and upload again. If it is the
-    same:
-
-        timectl zone install --from /var/conf/zones.bundle
-
-    The hash check, not the place, is what excludes a file another user put
-    in the inbox, until root can upload straight into /var/conf.
+    It checks the bundle is current, copies tz/zones.bundle over SFTP as
+    root to /var/conf/zones.bundle (written beside, then renamed into
+    place), runs 'timectl zone install --from /var/conf/zones.bundle' in
+    one SSH session, checks the board said 'timectl zone install: tzdata
+    <release>, <n> zones', and fails if not. With a login that isn't root's
+    it says root is needed and stops.
 
     Only what is shown changes, and each time shown names its zone: chat and
     wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and

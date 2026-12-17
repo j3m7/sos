@@ -2588,7 +2588,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
     if (!p->halt) {
         if (lost)
             shell_job_failed(sh);
-        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' on the console or "
+        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
                          "'reboot' brings the card back)\n");
         return false;
     }

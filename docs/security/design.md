@@ -333,6 +333,33 @@ in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image 
 in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
 function up. Boot is about 1.3 ms longer, the time the TRNG takes.
 
+## Who may change what: root and the console (users.md)
+
+The login name decides the rights ([users.md](../design/users.md) §8). **Root** is uid 0: the
+serial console, and an SSH login as `root` with a key listed for it. Root may change the
+configuration and system files; any other user, a Lua script and a cron task may read but not
+change them. A few things stay on the **serial console** even for root over SSH, because they
+need someone at the device: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`,
+`poweroff --halt`. So a stolen key listed for root can reconfigure the board and read what root
+reads, but cannot reset it to a new owner, burn OTP, or halt it. What this adds to the threat
+model:
+
+- **A key listed for root is as strong as the console password** for everything but that list.
+  List root's keys with care; `key del` ends a key's open sessions at once.
+- **A root SSH session is not locked by idle time**: the console locks after 10 minutes, and a
+  root login stays root until it ends or its key is removed. A terminal left open is root.
+- **Every change root makes is recorded** in the auth log with who made it: the user, the key's
+  fingerprint and comment, and the address (the console: `by root on the console`). Passwords,
+  secrets and private keys are never written to the log. Reading, refused commands and
+  test-build commands are not recorded. SFTP records root's changes in protected paths; the
+  file commands of a root shell (`cp`, `mv`, `rm`, `tee`, `echo >`, `edit`, `tar x`, `fetch` into
+  `/sys` or `/var/conf`) are **not recorded yet**: the check that allows them is called several
+  times per command, so recording there needs a once-per-command hook (an open item).
+- **A root SSH session sees what the console sees**, including the key an encrypted `sd format`
+  shows once: it travels inside the encrypted session, to whoever holds the root key.
+- Two root shells that ask the same question (`key add`, `mail add`, `sd format`, ...) cannot
+  both have it open; one idle for 5 minutes is taken over by the other and told so.
+
 ## Other protections in the firmware
 
 - **Wrong-password count across reboots (#82).** The delay after wrong console passwords is

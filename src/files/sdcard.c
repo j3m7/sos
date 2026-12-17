@@ -900,7 +900,7 @@ static bool last_mount_no_card;         // the last mount found no card (sdcard_
 static bool unmounted_by_hand;
 // What set it, for the refusal: "sd unmount", "sd check" or "sd check fix".
 static const char *by_hand_cause = "sd unmount";
-#define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' on the serial console mounts " \
+#define BY_HAND_FMT "the card was unmounted by '%s': 'sd mount' as root mounts " \
                     "it again"
 
 // Leave the unmounted card as `sd unmount` does: its key forgotten, and initialized afresh at
