@@ -125,6 +125,7 @@ files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
+bool files_change_allowed(shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 // Who the shell is to the layer: what the test sets, and which shell asked.
 static const fs_cred_t *cred = &FS_USER;
 static const shell_t *cred_asked_by;
@@ -192,7 +193,7 @@ TEST(someone_elses_tilde_edit_survives_a_save) {
     CHECK(strstr(message(), "is in the way") != NULL);
     CHECK(!strcmp(text_of("/x.~edit"), "mine, not a leftover\n"));
     CHECK(!strcmp(text_of("/x"), "old\n"));
-    CHECK_EQ(fs_remove(&FS_CONSOLE, "/x.~edit"), FS_OK);   // moved away: the save goes through
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x.~edit"), FS_OK);   // moved away: the save goes through
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     CHECK(!strcmp(text_of("/x"), "Nold\n"));
@@ -351,7 +352,7 @@ TEST(a_short_write_says_the_card_is_full) {
 }
 
 // The layer is asked as the shell's cred (files_cred(sh)): a protected path that only the
-// console may change is saved with FS_CONSOLE and refused by the layer itself with FS_USER, even
+// console may change is saved with FS_ROOT and refused by the layer itself with FS_USER, even
 // where files_write_allowed() (stubbed here to allow everything) would let it through.
 TEST(the_card_is_reached_as_the_shells_cred) {
     reset();
@@ -364,7 +365,7 @@ TEST(the_card_is_reached_as_the_shells_cred) {
     CHECK(!strcmp(message(), "not saved: read-only"));
     CHECK(!strcmp(text_of("/sys/x"), "old\n"));
     CHECK(!there("/sys/x.~edit"));
-    cred = &FS_CONSOLE;
+    cred = &FS_ROOT;
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     CHECK(!strcmp(text_of("/sys/x"), "Uold\n"));

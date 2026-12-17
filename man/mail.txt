@@ -3,7 +3,7 @@ NAME
 
 SYNOPSIS
     mail accounts
-    mail add <name>                       (console only)
+    mail add <name>                       (root)
     mail check <name>
     mail folders <name>
     mail sync <name> [<folder>]
@@ -17,8 +17,8 @@ SYNOPSIS
     mail drafts <name>
     mail reply [-a] <name> <n> [<folder>]
     mail send <name> <draft>
-    mail sent <name> server|append        (console only)
-    mail remove <name>                    (console only)
+    mail sent <name> server|append        (root)
+    mail remove <name>                    (root)
 
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding
@@ -220,10 +220,11 @@ SENDING
     both depend on it.
 
 WHERE ACCOUNTS ARE KEPT
-    Each account is a file, /var/conf/mail/<name>, on the SD card. Only the
-    console may change /var/conf (and /var itself): over SSH and SFTP they
-    can be read but not written, so a session that gets in can't point an
-    account at another server. The mail is kept in /var/mail/<name>/ as a
+    Each account is a file, /var/conf/mail/<name>, on the SD card. Only
+    root may change /var/conf (and /var itself): other users' shells and
+    SFTP can read it but not write it, so a session that gets in as an
+    ordinary user can't point an account at another server. The mail is
+    kept in /var/mail/<name>/ as a
     Maildir (INBOX there, other folders as /var/mail/<name>/.<folder>/),
     one file per message in cur/, and what sync knows about each folder in
     /var/mail/_state/<name>/. Any shell may change those: deleting them
@@ -238,8 +239,11 @@ WHERE ACCOUNTS ARE KEPT
     password unopenable. 'mail add' refuses until the board has been set
     up and its configuration saved.
 
-CONSOLE ONLY
-    'mail add', 'mail sent' and 'mail remove'.
+ROOT ONLY
+    'mail add', 'mail sent' and 'mail remove': they change the accounts,
+    and 'mail add' asks for the account's password (no echo; over SSH it
+    travels inside the encrypted session). Each is recorded in the auth log
+    with who made it.
 
     One question at a time, each kind by itself: while another shell has a
     'mail add' question open, a second 'mail add' says 'busy: <who> has a

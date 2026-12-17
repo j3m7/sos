@@ -4,8 +4,8 @@ NAME
 SYNOPSIS
     man
     man <topic>
-    man install [--clean]               (--clean: console only)
-    man install [--clean] --from <file> (console only)
+    man install [--clean]               (--clean: root)
+    man install [--clean] --from <file> (root)
 
 DESCRIPTION
     'man' lists the pages on the card with a line on each, your own pages
@@ -25,10 +25,10 @@ DESCRIPTION
     needs the network): one file, man/pages.tar.gz, from the commit this
     firmware was built from, and from nowhere else, so the pages match it.
     A firmware built from a commit that isn't on GitHub (or from a changed
-    tree) gets none: install them with --from on the console. It works from
-    any shell, SSH included: /sys is otherwise changed only on the console,
-    but the source is fixed in the firmware, so the caller can't choose what
-    is written. It needs about 72 KB free on the card for the download.
+    tree) gets none: install them with --from as root. It works from any
+    shell, an ordinary user's included: /sys is otherwise changed only by
+    root, but the source is fixed in the firmware, so the caller can't choose
+    what is written. It needs about 72 KB free on the card for the download.
 
     The archive is a gzipped tar of <topic>.txt files ('tar tzf' lists it).
     'man install' downloads it to the card first and installs nothing until
@@ -58,7 +58,7 @@ DESCRIPTION
     set of pages, so after a hand-made archive with only some pages, the
     others count as old.
 
-    'man install --clean' (console only, as it removes pages from /sys)
+    'man install --clean' (root, as it removes pages from /sys)
     installs, then lists those pages and asks 'Remove these? Type 'yes''.
     Only 'yes' removes them; any other answer, or Ctrl-C, removes none. It
     lists at most 64 at a time: run it again for the rest. Nothing is listed
@@ -68,37 +68,27 @@ DESCRIPTION
     during the removal stops it and says which went; the next --clean
     removes the rest. While another shell has a --clean question open, a
     second --clean says 'busy: <who> has a question open' (<who> is
-    'console', or a login's 'name/slot') and does nothing. From SSH, --clean
-    is refused and the install goes on without it.
+    'console', or a login's 'name/slot') and does nothing. For an ordinary
+    user --clean is refused and the install goes on without it.
 
     'man install --from <file>' installs a page archive that is already on
-    the card into /sys/man; the file stays. Console only: it names the
-    source of the pages, and takes it only from /sys or /var/conf, where only
-    root writes (a file anywhere else is refused: 'the file must be in /sys
-    or /var/conf ... copy it there first'). That place alone doesn't say
-    whose file it is. The way to get the archive there is
-    tools/man-install.sh <host> on the development machine, which copies
-    man/pages.tar.gz over SFTP to /var/inbox/man.tgz (every user can write
-    the inbox) and prints the archive's SHA-256. Then, on the console, in
-    this order:
+    the card into /sys/man; the file stays. Root only: it names the source
+    of the pages, and takes it only from /sys or /var/conf, where only root
+    writes (a file anywhere else is refused: 'the file must be in /sys or
+    /var/conf, where only root writes: copy it there first'). The way to
+    get the archive there is, on the development machine:
 
-        mv /var/inbox/man.tgz /var/conf/man.tgz
-        sha256sum /var/conf/man.tgz
+        tools/man-install.sh root@<host>
 
-    The move comes first: afterwards no other user can change the file. The
-    second command prints the hash and the name as typed, two spaces apart:
-
-        <the hash the tool printed>  /var/conf/man.tgz
-
-    If it differs, 'rm /var/conf/man.tgz' and upload again. If it is the
-    same:
-
-        man install --from /var/conf/man.tgz
-        rm /var/conf/man.tgz
-
-    (mv replaces nothing, so the copy is removed when done.) The hash check,
-    not the place, is what excludes a file another user put in the inbox,
-    until root can upload straight into /var/conf.
+    It checks man/pages.tar.gz is current, copies it over SFTP as root to
+    /var/conf/man.tgz (written beside, then renamed into place), runs
+    'man install --from /var/conf/man.tgz' and 'rm /var/conf/man.tgz' in
+    one SSH session, checks the board said 'man install: <n> pages
+    installed in /sys/man', and fails if not. It needs a root login (the
+    board must trust your key for root: 'key add root <key>'); with any
+    other login it says so and stops. By hand, as root: put the file in
+    /var/conf (SFTP as root), 'man install --from /var/conf/man.tgz', then
+    'rm /var/conf/man.tgz' (--from keeps the file).
 
     An archive of your own is made the same way, from a directory of pages:
     tar czf my.tgz -C <dir> ls.txt cat.txt ... (names, not '.').
@@ -122,8 +112,8 @@ FILES
     /sys/man/<topic>.txt   the installed pages
     /sys/man.tgz           the archive of the last complete install
     /var/man/<topic>.txt   your own pages
-    /var/inbox/man.tgz     where tools/man-install.sh puts the archive; the
-                           console moves it to /var/conf for --from
+    /var/conf/man.tgz      where tools/man-install.sh puts the archive for
+                           --from (and removes it after)
 
 SEE ALSO
     help, more, intro, tar

@@ -238,16 +238,34 @@ static bool begin(shell_t *sh, int argc, const char *const *argv) {
     return true;
 }
 
-void stub_begin(bool other, int argc, const char *const *argv) {
-    if (other)
-        W.other.io = &console_io;
+// Who the shell is: the console is root; over SSH it is root or an ordinary user (alice), by
+// W.ssh_root, as a login's user is (docs/design/users.md §6).
+static void set_user(shell_t *sh, uint16_t uid, const char *name) {    // shell_set_user()
+    sh->uid = uid;
+    snprintf(sh->user, sizeof(sh->user), "%s", name);
+}
+
+static void as_the_user(void) {
+    W.sh.io = W.console ? &console_io : &ssh_io;
+    if (W.console || W.ssh_root)
+        set_user(&W.sh, SHELL_UID_ROOT, "root");
     else
-        W.sh.io = W.console ? &console_io : &ssh_io;
+        set_user(&W.sh, 1000, "alice");
+}
+
+void stub_begin(bool other, int argc, const char *const *argv) {
+    if (other) {
+        W.other.io = W.other_ssh ? &ssh_io : &console_io;
+        set_user(&W.other, SHELL_UID_ROOT, "root");
+        W.other.slot = W.other_ssh ? 2 : 0;
+    } else {
+        as_the_user();
+    }
     begin(other ? &W.other : &W.sh, argc, argv);
 }
 
 static bool run(unsigned max_steps, unsigned cancel_at, int argc, const char *const *argv) {
-    W.sh.io = W.console ? &console_io : &ssh_io;
+    as_the_user();
     int n = argc;
     stub_most_holders = 0;
     if (!begin(&W.sh, argc, argv))
@@ -304,6 +322,8 @@ void stub_reset(void) {
     W.nanswers = W.answered = W.asked = W.failed = 0;
     W.secret_asked = false;
     W.console = false;
+    W.ssh_root = false;
+    W.other_ssh = false;
     W.imap_opens = W.smtp_opens = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
     W.reads_per_step = 0;
@@ -394,7 +414,7 @@ void files_release(files_hold_t hold) {
 
 // files.c's rule: the console's cred for the console, else a user's.
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io && sh->io->console ? &FS_CONSOLE : &FS_USER;
+    return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
 }
 
 // As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.

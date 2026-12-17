@@ -6,9 +6,10 @@ SYNOPSIS
     ?
 
 DESCRIPTION
-    Prints one line per command with a few words on each. Commands that only
-    the console may run are listed only on the console. For the full story on
-    a command, 'man <command>'.
+    Prints one line per command with a few words on each. Commands this
+    shell may not run (root's, for an ordinary user; the console's, for an
+    SSH session) are not listed. For the full story on a command, 'man
+    <command>'.
 
 SEE ALSO
     intro, man

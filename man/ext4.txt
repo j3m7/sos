@@ -2,14 +2,14 @@ NAME
     ext4 - measure lwext4 on the card (test builds)
 
 SYNOPSIS
-    ext4                                     (console only)
-    ext4 format [1k] [MB]                    (console only)
-    ext4 mount | umount                      (console only)
-    ext4 files <n> | small <n>               (console only)
-    ext4 write <MB> [KB]                     (console only)
-    ext4 fill <percent>                      (console only)
-    ext4 load [next [n]] | verify | raw <MB> (console only)
-    ext4 set <setting> <value>               (console only)
+    ext4                                     (root)
+    ext4 format [1k] [MB]                    (root)
+    ext4 mount | umount                      (root)
+    ext4 files <n> | small <n>               (root)
+    ext4 write <MB> [KB]                     (root)
+    ext4 fill <percent>                      (root)
+    ext4 load [next [n]] | verify | raw <MB> (root)
+    ext4 set <setting> <value>               (root)
 
 DESCRIPTION
     Testing only: in an image built with SOS_TEST_COMMANDS and

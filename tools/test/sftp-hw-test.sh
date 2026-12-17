@@ -142,7 +142,9 @@ echo "4. files in use during a download"
 sleep 4
 client=$(pgrep -n -x sftp)
 out=$(shell "sd unmount" "rm /$d/big.bin")
-check "unmount refused during a download" 'grep -q "files are open" <<<"$out"' "$out"
+# Root is told the card's files are open; an ordinary login is told `sd unmount` needs root
+# before the card is looked at (the dispatch gate, docs/design/users.md §8).
+check "unmount refused during a download" 'grep -Eq "files are open|sd unmount: needs root" <<<"$out"' "$out"
 check "rm of the file being downloaded refused" 'grep -q "in use by another command" <<<"$out"' "$out"
 
 # Kill the client mid-transfer: the device notices once the requests it has queued are served
@@ -152,9 +154,15 @@ wait 2>/dev/null
 released=
 for i in 1 2 3 4 5 6; do
     sleep 2.5
-    # Over SSH `sd unmount` says "files are open" while any are, and otherwise that it's a
-    # console command (it never unmounts from here).
-    if grep -q "serial console" < <(shell "sd unmount"); then
+    # A rename of the file says "in use" while the client's handle is still open and works once
+    # it is released (and is undone at once). Not `sd unmount`: for root that would unmount the
+    # card, and an ordinary login's only says it needs root.
+    # Released needs positive evidence: the new name in a listing (a line with a size before
+    # it, not the typed command), and no "in use". An empty answer (the login failed, ssh
+    # dropped) is not a release.
+    out=$(shell "mv $d/big.bin $d/big.probe" "ls $d")
+    if grep -Eq '[0-9]+ +.*big\.probe$' <<<"$out" && ! grep -q "in use" <<<"$out"; then
+        shell "mv $d/big.probe $d/big.bin" >/dev/null
         released=$((i * 5 / 2))
         break
     fi

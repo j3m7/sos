@@ -109,17 +109,14 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 `man` lists the manual pages and `man <topic>` reads one in the pager: one page per command,
 written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. A board
 without them is offered a download: `man install` fetches them from this repository on GitHub over
-HTTPS, matching the firmware's commit, from any shell. Without the network,
-`tools/man-install.sh <host>` copies the archive over SFTP to `/var/inbox/man.tgz` and prints its
-SHA-256. On the console, in this order: `mv /var/inbox/man.tgz /var/conf/man.tgz`, then
-`sha256sum /var/conf/man.tgz`, which must print the same hash and the name as typed; only then
-`man install --from /var/conf/man.tgz` (it takes a file only from `/sys` or `/var/conf`), then
-`rm /var/conf/man.tgz`. The move comes first because every user can write the inbox and only root
-`/var/conf`; the place by itself does not tell whose file it is, the hash does, until root can
-upload straight into `/var/conf` (users.md §13, step 5). The archive is checked whole
+HTTPS, matching the firmware's commit, from any shell. Without the network, as root:
+`tools/man-install.sh root@<host>` copies the archive over SFTP to `/var/conf/man.tgz`, runs
+`man install --from /var/conf/man.tgz` (it takes a file only from `/sys` or `/var/conf`, where only
+root writes) and `rm /var/conf/man.tgz` over SSH, and fails unless the board says the pages were
+installed. The archive is checked whole
 before any page is written, so a failed download or a bad archive installs nothing (#991). A
 complete install keeps its archive as `/sys/man.tgz` and removes no page: it counts the pages its
-archive no longer has (a command removed or renamed), and `man install --clean` on the console
+archive no longer has (a command removed or renamed), and `man install --clean` (root)
 lists them and removes them after you type `yes`. Your own pages go in `/var/man/<topic>.txt`: `man <topic>` looks there
 after `/sys/man`, `man` lists them as local pages, and no install touches them. See
 [man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).

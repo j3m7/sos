@@ -3,12 +3,12 @@ NAME
 
 SYNOPSIS
     wifi
-    wifi set | add | remove <n> | prefer <n> | connect     (console only)
-    wifi country <XX> | worldwide                          (console only)
-    wifi power [on | off]                            (change: console only)
+    wifi set | add | remove <n> | prefer <n> | connect     (root)
+    wifi country <XX> | worldwide                          (root)
+    wifi power [on | off]                            (change: root)
     wifi stats [chip]
-    wifi iovar <name> [<value>]                            (console only)
-    wifi keepalive on | off                                (console only)
+    wifi iovar <name> [<value>]                            (root)
+    wifi keepalive on | off                                (root)
 
 DESCRIPTION
     'wifi' lists the saved networks, numbered in the order they are preferred,

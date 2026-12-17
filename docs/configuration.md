@@ -26,18 +26,18 @@ the line takes typing, Backspace and Tab only (no history keys, no Ctrl-R). Ctrl
 screen, Ctrl-T swaps two characters and Ctrl-R searches the history (`man intro`).
 
 `help` lists the commands. [docs/commands.md](commands.md) is the full reference, and marks
-which commands work only on the console. The greeting above the first prompt (and after each SSH
+which commands need root or work only on the serial console. The greeting above the first prompt (and after each SSH
 login) names the commit the firmware was built from, e.g. `SOS 9332d0364fb3`; `version` shows it
 too, with `-dirty` if the build had uncommitted changes, followed by the board's serial number
 and the RP2350 chip revision.
 
 ## Configuration
 
-The Wi-Fi network, hostname and trusted public keys are set on the serial console
-(USB or UART) and saved in flash. On a new board, connect to the console and run `setup`:
+The Wi-Fi network, hostname and trusted public keys are set by root, on the serial console
+(USB or UART) or in an SSH login as root (`ssh root@<host>`), and saved in flash. On a new board, connect to the console and run `setup`:
 
 ```
-sos> setup
+sos# setup
 New console password (8 to 64 characters):         (not echoed; asked twice)
 Wi-Fi network (SSID): my-network
 Wi-Fi password (empty for an open network):        (not echoed)
@@ -136,9 +136,13 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 
 ### How the configuration is applied and stored
 
-- **Changes only on the console.** SSH sessions can view the configuration but not change it,
-  so a remote session can't lock itself out. The console is the one channel that may change it, behind its
-  password; a root login over SSH is refused the same changes for now.
+- **Changes need root.** Any user can view the configuration; changing it needs a root shell:
+  the console (behind its password) or `ssh root@<host>`, whose prompt is `sos# `. An ordinary
+  user's shell, a Lua script and a cron task are refused. A few changes are the serial console's
+  alone, root over SSH included, because they need someone at the device: `setup`, `config reset`,
+  `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`. A root login that changes the
+  network or the keys can lock itself out; the console can't. Every change root makes is
+  recorded in the auth log with who made it and from where (`dmesg`, `/sys/log/auth.log`).
 - Changes apply immediately: a new key works for the next login, `wifi set` reconnects.
 - Wi-Fi connects in the background, retries after failures (wrong password, network not
   found) and reconnects if the link drops; the console is usable throughout. The first
@@ -186,7 +190,8 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
     skipped, since it would replace the only old copy.
   - Records from before users (schema 12 and older) load with every setting but their trusted
     keys: a key then had no user, so the keys are dropped (the boot log says how many) and the
-    board has no SSH until `key add root <line>` on the console, or provisioning, trusts one.
+    board has no SSH until `key add root <line>` on the console, or provisioning, trusts one (the key
+    is then root's login: `ssh root@<host>`).
     The record with users is schema 13, and firmware from before it doesn't use it.
   - A record from newer firmware loads if it says this firmware may use it, and the settings
     this firmware doesn't know are kept and written back with every save. Otherwise (or if it

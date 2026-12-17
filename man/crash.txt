@@ -2,8 +2,8 @@ NAME
     crash - stop the firmware on purpose, to test the reset reporting
 
 SYNOPSIS
-    crash fault | stack | panic | hang      (console only)
-    crash brownout | canary                 (console only, test builds)
+    crash fault | stack | panic | hang      (root)
+    crash brownout | canary                 (root, test builds)
 
 DESCRIPTION
     Testing only. Stops the firmware with a hard fault (a bad memory access),

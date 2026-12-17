@@ -166,8 +166,8 @@ TEST(paths_fatfs_reads_otherwise) {
     CHECK_EQ(fs_stat(&FS_USER, "/f:x", &st), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "/f\001x", FS_O_READ), FS_INVAL);
     // (the console's cred: path_is_protected() refuses FS_USER a path it can't read)
-    CHECK_EQ(fs_open(&f, &FS_CONSOLE, "/g:x", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    CHECK_EQ(fs_rename(&FS_CONSOLE, "/f", "/a:b", 0), FS_INVAL);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/g:x", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/f", "/a:b", 0), FS_INVAL);
     CHECK_EQ(fs_stat(&FS_USER, "\\f", &st), FS_OK);                   // FatFs's other separator
 }
 

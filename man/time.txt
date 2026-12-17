@@ -30,8 +30,8 @@ DESCRIPTION
     clock: the time 'fg' finally reports includes the time it was stopped.
 
     'time' changes nothing about what may run: the command after it is
-    checked as it would be alone, so a console-only command is refused
-    over SSH as usual (and the time line then says failed). Only 'time'
+    checked as it would be alone, so a command that needs root or the console
+    is refused as usual (and the time line then says failed). Only 'time'
     typed unquoted as the line's first word counts: 'time' in quotes is
     not the prefix. Tab after 'time' completes a command name.
 

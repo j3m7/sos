@@ -672,8 +672,8 @@ and why the other doesn't. It notes runs made on different boards or with differ
 ## Mail board run
 
 `tools/board/mail-test.py` runs `mail` on a board with a dedicated test account. It adds the
-account on the console, then checks `mail check`, `mail accounts`, the console-only refusals over
-SSH and a wrong password. It also checks that the app password appears nowhere: not in any
+account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
+root for an ordinary login, what stays on the console for `--user root`) and a wrong password. It also checks that the app password appears nowhere: not in any
 output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
 adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
 with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
@@ -785,8 +785,8 @@ chunks instead of 62, and four headers take about 4.3 KB of the 32 KB), and tar'
 block pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
-(found by trying allocations). Sizes may have a fraction (`7.5`). The commands work on the
-console only, like configuration changes.
+(found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell
+only, like configuration changes.
 
 For example, `sd format`'s encrypted path asks for the card's 7.5 KB block only after the
 question, and after its 32 KB work buffer: `mem hold 34`, `sd unmount`, `mem hold leave 3`,
@@ -803,7 +803,7 @@ shows which poll an idle board spends its time in, and which one made the longes
 `load` reports only as a maximum. Each section runs from its mark in `main.c` (`LOOP_SECTION`,
 the removal trace's names, plus `POLL_MARK` for stretches the trace doesn't name) to the next
 mark, or to the pass's end. The counts start at boot; `load polls reset` starts them again, so
-one scenario can be measured without a reboot. Both run on the serial console only.
+one scenario can be measured without a reboot. Both are root's: the console, or `ssh root@<host>`.
 
 Reading the table disturbs it: printing it is a long pass of its own (about 150 ms on the USB
 console), counted in `console` from then on, so after a first read the `longest` column mostly
@@ -831,8 +831,8 @@ them. Interrupt time is counted in whichever section it lands in, as `load` coun
 A Plus 2 W test image built with `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON` on a `plus2w`
 preset has `psram`, the phase 0 measurements of the PSRAM design
 ([psram.md §8](design/psram.md#8-phase-0-measurements)). Every `plus2w` image sets the PSRAM up
-at boot since #1119; this option adds the command only. Console only (bare `psram` works
-anywhere). Each step holds the main loop (SSH and the network wait), so not for a board in use.
+at boot since #1119; this option adds the command only. Root's, on the console or over SSH, bare
+`psram` too. Each step holds the main loop (SSH and the network wait), so not for a board in use.
 
 | Command | What it does |
 |---|---|
@@ -866,7 +866,7 @@ board measurements of lwext4 ([ext4.md §9](design/ext4.md#9-phase-1-measurement
 holds the card the ext4 backend would mount, so this image's own file system is FatFs. It
 formats the
 card's first partition as ext4 through the card layer (encrypted on an encrypted card), so
-afterwards SOS's own mount refuses the card until `sd format`. Console only; `sd unmount` first.
+afterwards SOS's own mount refuses the card until `sd format`. Root's (the console, or `ssh root@<host>`); `sd unmount` first.
 Not for a board in use. The full list of words is in `src/fs/ext4_test_board.h`.
 
 | Command | What it does |
@@ -911,7 +911,7 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault off` | Disarms both and stops counting. |
 
 N is 1 to 100000000; 1 is the next write. Arming again replaces what was armed and restarts
-the count. These commands work on the console only.
+the count. These commands are root's: the console, or `ssh root@<host>`.
 
 **What counts as a write:** each write request that reaches the card driver, from any user
 of the card: FatFs (files, the log writer, `sd format`, `sd test`), the encrypted card's
@@ -953,7 +953,7 @@ in the master DRBG's seed setup (the `trng` check's: one every 256 clk_sys cycle
 Neumann corrector and the block's autocorrelation test off, 4 blocks per read, interrupts off
 about 1.3 ms per read), go to the output only, and are never used for a key. The default is
 1,000,000 samples (SP 800-90B's minimum), rounded up to whole lines of 384. It runs as a job
-(Ctrl-C stops it) on the console only, like the other `health` commands.
+(Ctrl-C stops it) and is root's, like `health run`: the console, or `ssh root@<host>`.
 
 [tools/board/trng-dump.py](../tools/board/trng-dump.py) runs it on a board's USB console and
 writes one byte per sample (0 or 1). It refuses a capture that isn't whole (a missing, repeated
@@ -1144,7 +1144,7 @@ the extra reads of each removal, so it doesn't belong in an image for normal use
 ## Test commands: SD card read timing
 
 The test image also has `sd rbench`, which times card reads (#1005, used for #357's
-large-directory numbers). It only reads, and works on the console only.
+large-directory numbers). It only reads, and is root's (the console, or `ssh root@<host>`).
 
 | Command | What it does |
 |---|---|
@@ -1190,7 +1190,7 @@ address and ends in a hard fault instead.
 
 ## Test commands: the RTC crystal's load
 
-`timectl load 7` and `timectl load 12.5` (console only) set the PCF8523's crystal load (CAP_SEL;
+`timectl load 7` and `timectl load 12.5` (root's) set the PCF8523's crystal load (CAP_SEL;
 see [RTC crystal load](time.md#rtc-crystal-load)) without a reflash, so a board run can show the
 bit and put it back. `timectl load` shows the load in force and the build's. The change is logged
 (`rtc: crystal load set to 7 pF (was 12.5 pF), by test command`) and makes the next sync a new

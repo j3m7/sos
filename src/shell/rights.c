@@ -2,18 +2,41 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What a command that needs rights says to a shell without them (shell.h, docs/design/users.md
-// §6.1). Pure C over shell_is_root() and shell_is_console(), so the host tests run the same
+// §6.1, §12). Pure C over shell_is_root() and shell_is_console(), so the host tests run the same
 // functions the commands call.
+//
+// A refusal says what would work: for what needs root, a login as root or the console; for what
+// only the console may do (§8.2), the console, whoever the user is.
+
+#include <stdio.h>
 
 #include "shell/shell.h"
 
-// Configuration changes need a root shell, and for now only the console is one. (The multi-step
-// flows that keep their state in statics refuse a second asker: question.c.)
+#define NEEDS_ROOT "needs root: log in as root (ssh root@<host>) or use the serial console"
+#define NEEDS_CONSOLE "only on the serial console (not over SSH, root or not)"
+
+void shell_refuse_root(shell_t *sh, const char *what) {
+    if (what)
+        shell_eprintf(sh, "%s: " NEEDS_ROOT "\n", what);
+    else
+        shell_eprintf(sh, "this " NEEDS_ROOT "\n");
+    shell_job_failed(sh);
+}
+
+void shell_refuse_console(shell_t *sh, const char *what) {
+    if (what)
+        shell_eprintf(sh, "%s: " NEEDS_CONSOLE "\n", what);
+    else
+        shell_eprintf(sh, "this works " NEEDS_CONSOLE "\n");
+    shell_job_failed(sh);
+}
+
+// Configuration changes need a root shell: the console's, or a login as root over SSH. (The
+// multi-step flows that keep their state in statics refuse a second asker: question.c.)
 bool shell_require_root(shell_t *sh) {
     if (shell_is_root(sh))
         return true;
-    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-    shell_job_failed(sh);
+    shell_refuse_root(sh, NULL);
     return false;
 }
 
@@ -21,7 +44,6 @@ bool shell_require_root(shell_t *sh) {
 bool shell_require_console(shell_t *sh) {
     if (shell_is_console(sh))
         return true;
-    shell_eprintf(sh, "configuration can only be changed on the serial console\n");
-    shell_job_failed(sh);
+    shell_refuse_console(sh, NULL);
     return false;
 }

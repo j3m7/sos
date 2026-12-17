@@ -28,11 +28,11 @@ bool path_join(const char *dir, const char *name, char *out, size_t n);
 // otherwise), invalid UTF-8, or over 255 UTF-16 units (FF_MAX_LFN).
 const char *path_name_check(const char *name);
 
-// The protected paths, which only the console may change (files_write_allowed();
+// The protected paths, which only root may change (files_write_allowed();
 // docs/design/fs-layout.md §3, core/cardpaths.h):
 // - /sys and everything in it: system data (the logs, so a session that gets in can't erase its
 //   own traces; the manual pages; the time zone bundle). SOS's own commands write it from any
-//   shell, but only from fixed sources (fs-layout.md §3.1); file commands only on the console.
+//   shell, but only from fixed sources (fs-layout.md §3.1); file commands only by root.
 // - /var itself, whose renaming or removal would take /var/conf along. The rest of /var (mail,
 //   Lua scripts, the inbox) isn't protected: syncing mail from SSH writes it.
 // - /var/conf and everything in it: the owner's settings (trusted roots, mail accounts), so a
@@ -55,7 +55,7 @@ bool path_is_protected(const char *path);
 
 // True only if `path` (absolute) is in /sys or /var/conf (or is one of them) as FatFs resolves it
 // on an exFAT card, ".." taken both ways as above: the places only root writes
-// (files_write_allowed(); today only the console is root), said positively. Unlike
+// (files_write_allowed(): root is the console and a login as root), said positively. Unlike
 // path_is_protected(), whose doubt means "refuse the write", this one's doubt means no: a ':' or
 // a control character anywhere, /var itself, or a path too long to check is false. So is one that
 // starts with '\' rather than '/', although FatFs would take it as absolute too: refusing is

@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCHEMA = 1
 DIR = "/bench"                      # on the card: made at the start, removed at the end
-PROMPT = boardio.PROMPT
+PROMPT_RE = boardio.PROMPT_RE
 
 
 class Skip(Exception):
@@ -185,7 +185,7 @@ def timed(ch, line, timeout=120.0):
             stopped = True
             try:
                 ch.write("\x03")
-                ch.wait_for(re.escape(PROMPT) + r"$", 60)
+                ch.wait_for(PROMPT_RE + r"$", 60)
             except (boardio.Error, OSError):
                 stopped = False
             raise boardio.Error(f"timeout: {line!r} gave no prompt in {timeout:.0f} s"
@@ -199,8 +199,8 @@ def timed(ch, line, timeout=120.0):
             raise boardio.Error(f"{line!r}: connection closed")
         raw += data
         tail = boardio.clean(raw[-64:].decode("utf-8", "replace"))
-        done = time.monotonic() if tail.endswith(PROMPT) else None
-    text = boardio.clean(raw.decode("utf-8", "replace"))[: -len(PROMPT)]
+        done = time.monotonic() if boardio.ends_with_prompt(tail) else None
+    text = boardio.clean(raw.decode("utf-8", "replace"))[: -boardio.PROMPT_LEN]
     lines = text.split("\n")
     for i, l in enumerate(lines[:3]):               # the echoed line, as boardio.run() drops it
         if l.rstrip().endswith(line.rstrip()):
@@ -357,6 +357,27 @@ class Bench:
 
     def out(self, line, timeout=60.0):
         return timed(self.ssh, line, timeout)[1]
+
+    # A root shell runs a script only from /sys or /var/conf, where only root writes (users.md
+    # §8.3), and the bench's files are on the card's ordinary space, put there over SFTP by
+    # whoever logged in. So `sh <file>` is tried as it is, which is what an ordinary login runs;
+    # a root login is refused that, and then the script is copied to /var/conf for the run (the
+    # copy is root's act; it is not timed) and removed after. The first refusal is remembered.
+    SCRIPT_REFUSAL = "a root shell runs scripts only from /sys or /var/conf"
+
+    def script(self, path, timeout=120.0):
+        """(seconds, output) of `sh <path>`, for either kind of login."""
+        staged = f"/var/conf/bench-{os.path.basename(path)}"
+        if not getattr(self, "script_in_conf", False):
+            secs, out = self.run(f"sh {path}", timeout)
+            if self.SCRIPT_REFUSAL not in out:
+                return secs, out
+            self.script_in_conf = True
+        self.out(f"cp {path} {staged}")
+        try:
+            return self.run(f"sh {staged}", timeout)
+        finally:
+            self.out(f"rm {staged}")
 
     def sftp(self):
         return Sftp(self.target, getattr(self.a, "sftp_program", None) or "sftp")

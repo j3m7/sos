@@ -3,7 +3,7 @@
 //
 // The card-job frame (docs/design/card-jobs.md §5): a long job on the unmounted card (`sd scan`
 // first), run as a task on core 1 (core/core1.h) and as a shell job on core 0 that shows what it
-// says. One job at a time, console only, `&` allowed.
+// says. One job at a time, root's (the console or an SSH login as root), `&` allowed.
 //
 // On core 0, from the job's command:
 //

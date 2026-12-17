@@ -15,7 +15,7 @@
 #include "mail/account.h"
 
 #define MAIL_DIR       CARD_MAIL            // the mail itself (docs/design/fs-layout.md §2)
-#define MAIL_ACCTS_DIR CARD_MAIL_ACCOUNTS   // settings, under the console-only /var/conf
+#define MAIL_ACCTS_DIR CARD_MAIL_ACCOUNTS   // settings, under the protected /var/conf (root's)
 #define MAIL_STATE_DIR CARD_MAIL_STATE      // sync state: <this>/<account>/<folder>.state
 #define MAIL_ACCOUNTS_MAX 16                // files mail_store_each() reports at most (adding has
                                             // no limit: email-sync.md §2)

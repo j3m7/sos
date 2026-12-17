@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The account files on the card (see store.h), through the file layer (src/fs). They are the
-// console's settings, in the protected /var/conf. Writes come only from console-only commands
+// board's settings, in the protected /var/conf. Writes come only from root's commands
 // (`mail add`, `mail remove`, `mail sent`: mail_cmd.c refuses them elsewhere) and go as the shell
 // that asked (`who`, its files_cred(): FS_ROOT). Reads are SOS's own, of its settings for the
 // mail service, whichever shell's or job's mail needs them (send, sync, check, list), so they go
@@ -85,7 +85,7 @@ bool mail_store_exists(const char *name) {
     return mail_name_ok(name) && sdcard_mount(NULL) && there(path);
 }
 
-// Only `mail add` writes an account, and only on the console (mail_cmd.c's mail_add()).
+// Only `mail add` writes an account, and only for root (mail_cmd.c's mail_add()).
 static const char *make_dir(const fs_cred_t *who, const char *path) {
     fs_err_t rc = files_make_dirs(who, path, true);
     return rc == FS_OK ? NULL : fs_strerror(rc);
