@@ -451,7 +451,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "                  offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
-        shell_printf(sh, "sd check          check the unmounted card's file system (reads only)\n");
+        shell_printf(sh, "sd check          report the card's file system state\n");
 #ifdef SOS_FS_EXT4
         shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
                          "(sd group: shows)\n");
