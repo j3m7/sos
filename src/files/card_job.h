@@ -15,7 +15,8 @@
 // card_job_stop_asked() before each block. The driver's own log lines come through sd_log()'s
 // sink (files/sdcard.h) into the job's log ring. Before returning, run sets job->failed,
 // job->summary and maybe job->verdict. The frame prints and logs them, frees the memory, and
-// ends the hold, leaving the card unmounted by hand; ops->last is the last line.
+// ends the hold, leaving the card unmounted by hand; ops->last is the last line, or ops->after
+// does core 0's part (the format's mount).
 //
 // A cancel (Ctrl-C, `kill`, the session's end) asks the task to stop. If it hasn't within
 // CARD_JOB_STOP_WAIT_MS (one driver call on a card that stopped answering can take ~18 s),

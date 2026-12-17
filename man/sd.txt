@@ -195,7 +195,7 @@ DESCRIPTION
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
     /var/inbox and the staging directories). SSH sessions pause until the
-    format finishes.
+    format finishes (but see below for an ext4 card).
 
     In an image whose card is ext4 (SOS_FS_EXT4), the format runs on core 1
     like 'sd scan': SSH and the console keep going, 'sd' shows its progress

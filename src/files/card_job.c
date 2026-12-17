@@ -288,7 +288,10 @@ static void finish(shell_t *sh) {
 static void draw_progress(shell_t *sh, const card_job_t *j) {
     if (!progline_due(&prog, sh))
         return;
+    // Read on core 0 while core 1 writes them: a torn pair is one frame off, never past 100%.
     uint64_t done = j->done, total = j->total;
+    if (done > total)
+        total = done;
     unsigned pct = total ? (unsigned)(done * 100 / total) : 0;
     char head[128], tail[48] = "", a[PROGLINE_FMT], b[PROGLINE_FMT], c[PROGLINE_FMT];
     char pass[40] = "";
@@ -408,6 +411,8 @@ bool card_job_progress(char *buf, size_t len) {
         return false;
     }
     uint64_t done = j->done, total = j->total;
+    if (done > total)
+        total = done;
     int n = snprintf(buf, len, "%s, %llu/%llu %s (%u%%)", j->ops->name, (unsigned long long)done,
                      (unsigned long long)total, j->ops->unit,
                      total ? (unsigned)(done * 100 / total) : 0u);

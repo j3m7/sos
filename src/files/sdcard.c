@@ -1791,13 +1791,40 @@ static const card_job_ops_t format_ops = {
     .unit = "sectors",
     .unit_bytes = 512,
     .run = format_run,
-    .no_stop = "sd format can't be stopped part way: it goes on, and the card is mounted when it "
-               "ends",
+    .no_stop = "sd format can't be stopped part way: it goes on, and 'dmesg' says how it ended",
     .after = format_after,
 };
 
+// Why a format can't run as a card job now (core 1 busy, a job holding the card), or NULL:
+// asked before the question and again before the card is unmounted.
+static const char *format_busy(void) {
+    static char why[64];
+    if (card_job_name())
+        snprintf(why, sizeof(why), "the card is in use by %s", card_job_name());
+    else if (core1_running())
+        snprintf(why, sizeof(why), "core 1 is running %s: try again when it ends",
+                 core1_task_name());
+    else
+        return NULL;
+    return why;
+}
+
+// After a refusal that wrote nothing: the card as it was, for the quiet retry to mount again
+// (the hold's end left it unmounted by hand).
+static void format_abandon(card_job_t *job, bool by_hand) {
+    card_job_abandon(job);
+    unmounted_by_hand = by_hand;
+}
+
 // Core 0, from the answer `yes`, with nothing holding the card or its files.
 static void format_as_job(shell_t *sh) {
+    const char *busy = format_busy();
+    if (busy) {
+        shell_eprintf(sh, "not formatted: %s\n", busy);
+        shell_job_failed(sh);
+        return;
+    }
+    bool by_hand = unmounted_by_hand;
     fs_unmount();
     card.state.mounted = false;
     crypt_off();
@@ -1807,28 +1834,32 @@ static void format_as_job(shell_t *sh) {
     if (!job)
         return;
     if (!cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
-        card_job_abandon(job);
+        format_abandon(job, by_hand);
         shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
                           "shown back, or run sd format again)\n");
         shell_job_failed(sh);
         return;
     }
     if (!(format_plain ? start_plain(sh) : start_encrypted(sh))) {
-        card_job_abandon(job);
+        format_abandon(job, by_hand);
         shell_job_failed(sh);
         return;
     }
     ext4_card_group_apply(settings());
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: formatting the card as %s%s",
            fs_format_kind(), format_plain ? "" : ", encrypted");
-    // The key before the long part: a Ctrl-C lets the format go on without this shell.
-    if (!format_plain)
-        show_new_key(sh);
     job->total = format_estimate(job->sectors);
     format_job = job;
     card_job_run(sh, job);
-    if (!card_job_name())
-        format_job = NULL;                  // refused at the start (said)
+    if (!card_job_name()) {
+        format_job = NULL;                  // refused at the start (said): nothing formatted
+        sdcrypt_wipe(new_key, sizeof(new_key));
+        return;
+    }
+    // The key as the task starts, before the long part: a Ctrl-C lets the format go on without
+    // this shell. Core 1 never reads new_key (the layer holds its own copy).
+    if (!format_plain)
+        show_new_key(sh);
 }
 #endif
 
@@ -1953,6 +1984,14 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     }
     if (files_in_use(sh))
         return;
+#ifdef SOS_FS_EXT4
+    const char *busy = format_busy();   // refused before the question, not after its `yes`
+    if (busy) {
+        shell_eprintf(sh, "%s\n", busy);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     format_plain = mode && !strcmp(mode, "plain");
     if ((mode && !format_plain) || extra) {
         shell_printf(sh, "usage: sd format [plain]\n");
@@ -2018,7 +2057,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         shell_printf(sh, "This erases the whole card (all partitions) and formats it as %s,\n",
                      fs_format_kind());
         shell_printf(sh, "encrypted with a new key that this device keeps. A PC can't read it.\n");
+#ifdef SOS_FS_EXT4
+        shell_printf(sh, "The card's key is shown once, as the format starts: store it\n");
+#else
         shell_printf(sh, "The card's key is shown once, when the format finishes: store it\n");
+#endif
         shell_printf(sh, "offline for recovery. It's the only way to read the card after this\n");
         shell_printf(sh, "board's configuration is erased (`config reset`) or provisioned again:\n");
         shell_printf(sh, "either locks the cards the board encrypted before.\n");
@@ -2026,7 +2069,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         shell_printf(sh, "until new data overwrites them: for a card that held private files\n");
         shell_printf(sh, "unencrypted, use a new card instead.\n");
     }
+#ifdef SOS_FS_EXT4
+    shell_printf(sh, "It runs on core 1; Ctrl-C gives the prompt back but doesn't stop it.\n");
+#else
     shell_printf(sh, "SSH sessions pause until it's done.\n");
+#endif
     say_card(sh, CARD_SAY_ASK, false);          // which card, even one that can't be opened (#663)
     shell_ask(sh, "Erase the card? Type 'yes': ", false, on_format_confirm, NULL);
 }
