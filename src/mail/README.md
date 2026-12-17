@@ -138,6 +138,22 @@ the records, rows, cache and `.idx.new` map `HEAP_BULK`; `mailbox_open_need()` s
 takes, for a refusal in words. `mail_folder_resolve()` and `mail_folder_maildir()`
 (`mail_read.c`) find a folder from what the user typed, as `mail list` does.
 
+## Entries for the mail reader (#967)
+
+The reader (docs/design/mail-reader.md §4) runs the commands' own code, so each job has one
+implementation. The jobs run under `shell_capture_call()` (`shell.h`): their output goes to the
+capture and a failure is the capture's. `mail_sync_run()` and `mail_move_run()` (`mail_cmd.c`)
+are the bodies of `mail sync <account> <folder>` and `mail move`, the latter by UID and the
+folder's UIDVALIDITY (the command resolves its number to those at its start, before the login);
+`mail_sync_progress()` reads the running sync's counts. `mail_reply_make()` and `mail_send_make()`
+(`mail_send.c`) are `mail reply` and `mail send` with a callback where the command opens the
+editor or asks its question; `mail_send_answer()` and `mail_send_drop()` take the answer. In a
+captured run `mime_view.c` and `mail_reply_make()` treat the output as no line with stages
+(`shell_captured_for_view()`), so the render's `done` may start the quote step. `mail_compose_make()`
+is direct: a reason string, no words, no lock, no editor. `mail_msg_path_uid()` and
+`mail_msg_uid()` (`mail_read.c`) name a message by UID. `mail_admission()` says a refusal for
+memory in words, before the lock is taken.
+
 ## `answered.c`: reply marks kept for later (#915)
 
 After a sent reply, `mail_send.c` applies `\\Answered` once SMTP is closed. When that fails for

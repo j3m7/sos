@@ -348,15 +348,15 @@ static const char *account_why(const char *name) {
 }
 
 // compose_draft() with its work space: the draft made, its path into `path`. NULL, or why not;
-// *what as there.
+// *what as there, which may point into `name`, the caller's room for the draft's name.
 static const char *compose_make(const fs_cred_t *who, const char *account, const char *draft,
-                                char path[OUTBOX_PATH_MAX], const char **what) {
+                                char path[OUTBOX_PATH_MAX], const char **what,
+                                char name[MAIL_DRAFT_NAME_MAX + 1]) {
     *what = account;
     // Off the stack; small (1.3 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return "out of memory";
-    char name[MAIL_DRAFT_NAME_MAX + 1];
     const char *why = compose_draft(who, account, draft, w, path, what, name);
     heap_release(HEAP_MAIL, w);
     return why;
@@ -365,23 +365,24 @@ static const char *compose_make(const fs_cred_t *who, const char *account, const
 const char *mail_compose_make(shell_t *sh, const char *account, const char *draft,
                               char path[OUTBOX_PATH_MAX]) {
     const char *what;
+    char name[MAIL_DRAFT_NAME_MAX + 1];
     const char *why = compose_names(account, draft, &what);
     if (why)
         return why;
     if (!sdcard_mount(NULL))
         return "the card isn't mounted (sd mount)";
     why = account_why(account);
-    return why ? why : compose_make(files_cred(sh), account, draft, path, &what);
+    return why ? why : compose_make(files_cred(sh), account, draft, path, &what, name);
 }
 
 void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
-    char path[OUTBOX_PATH_MAX];
+    char path[OUTBOX_PATH_MAX], name_buf[MAIL_DRAFT_NAME_MAX + 1];
     const char *what;
     const char *why = compose_names(account, draft, &what);
     if (!why && !account_there(sh, "mail compose", account))
         return;                                 // said
     if (!why)
-        why = compose_make(files_cred(sh), account, draft, path, &what);
+        why = compose_make(files_cred(sh), account, draft, path, &what, name_buf);
     if (why) {
         fail(sh, "mail compose", what, why);
         return;
