@@ -19,9 +19,10 @@ Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows 
 `INBOX`.
 `fuzz_mail_folder` checks that the mapping can be undone (so two server names never share a
 directory) and that a mapped name never holds a separator. `mail_folder_same()` says when FAT
-would take two mapped names for one: it folds case with FatFs's own `ff_wtoupper()`, and
-`test_mail_folder_fatfs` checks it against a real exFAT image for every case pair in
-FatFs's table. `mail folders` leaves both of such a pair out rather than mix them.
+would take two mapped names for one: it folds case with FatFs's own `ff_wtoupper()`
+(`test_mail_folder_fatfs`, which checked it against a real exFAT image, went with FatFs in
+docs/design/ext4.md §17, step 5). `mail folders` leaves both of such a pair out rather than
+mix them.
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 

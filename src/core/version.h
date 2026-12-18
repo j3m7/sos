@@ -9,7 +9,7 @@
 //
 // It names the SOS commit only. Libraries taken from outside the tree (WOLFSSL_ROOT, WOLFSSH_ROOT,
 // LUA_ROOT in local.cmake) aren't covered, so two images with the same clean hash can still
-// differ in those libraries. The SD driver and FatFs are in the tree (lib/sdcard, lib/fatfs).
+// differ in those libraries. The SD driver and lwext4 are in the tree (lib/sdcard, lib/lwext4).
 extern const char *const sos_version;     // in the image after "SOS-COMMIT=" (tools/flash.sh)
 
 // Where that commit stands among the release tags (vMAJOR.MINOR.PATCH, docs/building.md): `git

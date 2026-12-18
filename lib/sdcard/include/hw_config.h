@@ -32,10 +32,7 @@ size_t sd_get_num();
 Parameter `num` must be less than sd_get_num(). */
 sd_card_t* sd_get_by_num(size_t num);
 
-/* See http://elm-chan.org/fsw/ff/doc/config.html#str_volume_id */
-#if FF_STR_VOLUME_ID
-extern const char* VolumeStr[FF_VOLUMES]; /* User defined volume ID */
-#endif
+/* Changed by SOS (lib/sdcard/SOS-CHANGES.md): no VolumeStr; numeric drive prefixes only. */
 
 #ifdef __cplusplus
 }

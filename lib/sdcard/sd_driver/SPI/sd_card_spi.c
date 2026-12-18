@@ -172,7 +172,7 @@
 #include <stdarg.h>
 //
 #include "crc.h"
-#include "diskio.h" /* Declarations of disk functions */  // Needed for STA_NOINIT, ...
+#include "sd_status.h"  // Changed by SOS (lib/sdcard/SOS-CHANGES.md): was diskio.h
 #include "hw_config.h"  // Hardware Configuration of the SPI and SD Card "objects"
 #include "my_debug.h"
 #include "delays.h"
