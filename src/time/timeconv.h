@@ -126,6 +126,9 @@ void timeconv_format_load(char *buf, unsigned len, uint8_t load);
 // The calibration and the load: "no cal, 12.5 pF"; the calibration alone if the load is 0.
 void timeconv_format_setup(char *buf, unsigned len, int steps, uint8_t load);
 void timeconv_format_span(char *buf, unsigned len, uint32_t s);
+// The time left before something, rounded up so it never reads short: "45s", "90m", "23h 59m",
+// "24h", "29d 23h". Two units from 2 h up, so a day-long countdown visibly moves each minute.
+void timeconv_format_countdown(char *buf, unsigned len, uint64_t s);
 // A rate in ppm with one decimal, the ".0" dropped: "92", "-13.4", "114.5".
 void timeconv_format_ppm(char *buf, unsigned len, int64_t mppm);
 

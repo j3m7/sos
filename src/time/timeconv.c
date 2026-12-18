@@ -248,6 +248,29 @@ void timeconv_format_span(char *buf, unsigned len, uint32_t s) {
         snprintf(buf, len, "%lu d", (unsigned long)(s / 86400));
 }
 
+void timeconv_format_countdown(char *buf, unsigned len, uint64_t s) {
+    // Rounded up first, so 7199 s reads "2h", not "120m".
+    uint64_t m = (s + 59) / 60;
+    if (s < 120) {
+        snprintf(buf, len, "%llus", (unsigned long long)s);
+    } else if (m < 120) {
+        snprintf(buf, len, "%llum", (unsigned long long)m);
+    } else if (m < 2880) {
+        if (m % 60)
+            snprintf(buf, len, "%lluh %llum", (unsigned long long)(m / 60),
+                     (unsigned long long)(m % 60));
+        else
+            snprintf(buf, len, "%lluh", (unsigned long long)(m / 60));
+    } else {
+        uint64_t h = (s + 3599) / 3600;
+        if (h % 24)
+            snprintf(buf, len, "%llud %lluh", (unsigned long long)(h / 24),
+                     (unsigned long long)(h % 24));
+        else
+            snprintf(buf, len, "%llud", (unsigned long long)(h / 24));
+    }
+}
+
 void timeconv_format(int64_t t, char *buf, unsigned buflen) {
     timeconv_cal_t cal;
     timeconv_to_cal(t, &cal);
