@@ -266,7 +266,8 @@ ustar with pax records for long names (mode 0644 for files, 0755 for directories
 card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
 - **Skipped and said:** the archive itself, files being written (open for writing elsewhere,
-  e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. A path with `..` is refused.
+  e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. A path with `..` is
+  refused.
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.

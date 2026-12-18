@@ -15,8 +15,8 @@ DESCRIPTION
     keeps dates in UTC; they are shown in the board's time zone with its name
     ('14:03 CET'; 'UTC' with no zone set, see 'timectl zone'). Every entry
     has a date, a file still being written ('tee', '>', 'cp', an SFTP upload)
-    too: its size and date are what the card has for it. A date of 0 is
-    shown as 1970-01-01.
+    too: its size and date are what the card has for it. A date of 0
+    (1970-01-01 00:00 UTC) is shown like any other.
 
     SOS uses ext4 cards ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory
