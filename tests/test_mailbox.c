@@ -362,6 +362,14 @@ TEST(windows_over_gaps_and_at_both_ends) {
     for (size_t first = 0; first < 300; first += 37)
         expect_window(first, 64);
     expect_window(290, 64);                             // past the end: what there is
+    // A screen at its tallest (SCREEN_ROWS_MAX rows, one of them the status row): every row of
+    // the frame has its summary, not only the first 64.
+    expect_window(0, SCREEN_ROWS_MAX - 1);
+    expect_window(60, SCREEN_ROWS_MAX - 1);
+    expect_window(101, SCREEN_ROWS_MAX - 1);            // down to the oldest
+    expect_window(0, MAILBOX_WINDOW_MAX);
+    CHECK(mailbox_window(mb, 0, 1000));                 // more than a window holds: what fits
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, MAILBOX_WINDOW_MAX - 1));
     CHECK(mailbox_window(mb, 300, 10) && mailbox_window(mb, 5000, 64) && mailbox_window(mb, 0, 0));
 }
 
@@ -377,8 +385,13 @@ TEST(a_row_is_cached_once_a_window_covered_it) {
     CHECK_EQ(open_box(), MAILBOX_OK);
     CHECK(!mailbox_row_cached(mb, 0) && !mailbox_row_cached(mb, 199));
     CHECK(mailbox_window(mb, 0, 20));
-    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19) && mailbox_row_cached(mb, 63));
-    CHECK(!mailbox_row_cached(mb, 64) && !mailbox_row_cached(mb, 199));
+    // The rows asked for, and the slack after them (none before the first row).
+    const size_t kept = 20 + MAILBOX_WINDOW_SLACK;
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19) && mailbox_row_cached(mb, kept - 1));
+    CHECK(!mailbox_row_cached(mb, kept) && !mailbox_row_cached(mb, 199));
+    // A row no window covered doesn't say a sync would help: its record is there, unread.
+    CHECK(has(kept - 1, "S") && !has(kept - 1, "summary"));
+    CHECK(has(kept, "(summary not read)") && !has(kept, "no summary"));
     CHECK(!mailbox_row_cached(mb, 200) && !mailbox_row_cached(mb, SIZE_MAX));   // not rows
     mailbox_drop_summaries(mb);
     CHECK(!mailbox_row_cached(mb, 0));
@@ -569,7 +582,7 @@ TEST(the_new_index_is_read_once_until_summaries_are_dropped) {
     unsigned before = fs_mem_calls(FS_MEM_READ);
     CHECK(mailbox_window(mb, 80, 20));                  // the map is there: the records only
     CHECK(has(80, "S20x") && has(99, "S1x"));
-    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 64);
+    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 20 + MAILBOX_WINDOW_SLACK);     // one a row kept
 }
 
 TEST(two_thousand_records_cost_a_few_reads_a_window) {
@@ -583,15 +596,20 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
     write_index();
     CHECK_EQ(open_box(), MAILBOX_OK);
     CHECK_EQ(mailbox_rows(mb), MAIL_STATE_MAX);
-    const size_t firsts[] = {0, 1000, 1936, 1999, 517};
-    const size_t counts[] = {64, 40, 64, 1, 64};
-    for (unsigned k = 0; k < 5; k++) {
+    const size_t firsts[] = {0, 1000, 1936, 1999, 517, 1200};
+    const size_t counts[] = {64, 40, 64, 1, 64, SCREEN_ROWS_MAX - 1};
+    for (unsigned k = 0; k < 6; k++) {
         unsigned before = fs_mem_calls(FS_MEM_READ);
         CHECK(mailbox_window(mb, firsts[k], counts[k]));
         unsigned reads = fs_mem_calls(FS_MEM_READ) - before;
-        // The header, the search (11 reads), a piece or three; none for the one row the window
-        // before already held.
-        CHECK(k == 3 ? reads == 0 : reads >= 2 && reads <= 1 + 11 + 4);
+        // The header, the search (11 reads), a 4 KB piece for every 23 rows kept (the rows asked
+        // for and the slack, and one more where they straddle a piece); none for the one row the
+        // window before already held. A screen at its tallest: 9 or 10 pieces.
+        size_t kept = counts[k] + MAILBOX_WINDOW_SLACK;
+        if (kept > MAILBOX_WINDOW_MAX)
+            kept = MAILBOX_WINDOW_MAX;
+        unsigned pieces = (unsigned)(kept / 23 + 2);
+        CHECK(k == 3 ? reads == 0 : reads >= 2 && reads <= 1 + 11 + pieces);
         for (size_t i = firsts[k]; i < firsts[k] + counts[k]; i++) {
             char want[16];
             snprintf(want, sizeof(want), "S%ux", (unsigned)mailbox_uid(mb, i));
@@ -600,13 +618,13 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
         // The same window again, and one row down: from the cache, no read.
         before = fs_mem_calls(FS_MEM_READ);
         CHECK(mailbox_window(mb, firsts[k], counts[k]));
-        if (firsts[k] + 1 + counts[k] <= MAIL_STATE_MAX && counts[k] < 64)
+        if (firsts[k] + 1 + counts[k] <= MAIL_STATE_MAX && counts[k] < MAILBOX_WINDOW_MAX - 1)
             CHECK(mailbox_window(mb, firsts[k] + 1, counts[k]));
         CHECK_EQ(fs_mem_calls(FS_MEM_READ), before);
     }
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), fs_mem_calls(FS_MEM_CLOSE));
     // The state was read in 4 KB pieces: 8 reads and a header, not a record at a time.
-    CHECK(fs_mem_calls(FS_MEM_READ) < 100);
+    CHECK(fs_mem_calls(FS_MEM_READ) < 200);
 }
 
 TEST(the_cache_follows_uids_not_rows) {
@@ -654,7 +672,8 @@ TEST(a_card_that_fails_in_a_window_says_so) {
     // The 1st read of a window is the .idx's header: a card error is not "not our index".
     fs_mem_fail(FS_MEM_READ, 1, FS_IO);
     CHECK(!mailbox_window(mb, 0, 64));
-    CHECK(has(0, "(no summary"));                       // no cache: no summaries, no crash
+    // No cache: no summaries, no crash, and not the words for a message the index lacks.
+    CHECK(has(0, "(summary not read)") && !has(0, "no summary"));
     CHECK(mailbox_window(mb, 0, 64));                   // and the next try reads again
     CHECK(has(0, "S300x"));
     mailbox_drop_summaries(mb);
@@ -977,10 +996,10 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
     rec(1, MAIL_REC_STORED, 0);
     write_state(UV);
     size_t need = mailbox_open_need();
-    CHECK(need >= HEAP_RESERVE + 4096 && need <= HEAP_RESERVE + 80 * 1024);
+    CHECK(need >= HEAP_RESERVE + 4096 && need <= HEAP_RESERVE + 104 * 1024);
     size_t before = heap_tag_used(HEAP_MAIL);
     CHECK_EQ(open_box(), MAILBOX_OK);
-    CHECK(heap_tag_used(HEAP_MAIL) >= before + 47 * 1024);   // the three bulk blocks and the rest
+    CHECK(heap_tag_used(HEAP_MAIL) >= before + 70 * 1024);   // the three bulk blocks and the rest
     for (int i = 0; i < 5; i++)
         CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
     size_t held = heap_tag_used(HEAP_MAIL);

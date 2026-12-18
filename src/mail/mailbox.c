@@ -24,7 +24,8 @@
 #define PIECE 4096                  // the state file is read in pieces of this many bytes
 
 _Static_assert(PIECE % MAIL_STATE_RECORD == 0, "a piece holds whole state records");
-_Static_assert(MAILBOX_WINDOW_MAX == LIST_SCAN_ROWS, "a window is what a search reads at once");
+_Static_assert(MAILBOX_WINDOW_MAX >= LIST_SCAN_ROWS, "a window holds what a search reads at once");
+_Static_assert(MAILBOX_WINDOW_MAX >= SCREEN_ROWS_MAX, "a window holds every row of a frame");
 
 typedef struct {
     uint32_t uid[MAILBOX_WINDOW_MAX];       // descending, as the rows were
@@ -540,9 +541,14 @@ bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
         all = cache_find(mb, mailbox_uid(mb, first + i)) >= 0;
     if (all)
         return true;
-    // The cache takes 64 rows when there are that many, the ones asked for in the middle, so
-    // the next few rows of a scroll are here too.
-    size_t cnt = mb->rows_n < MAILBOX_WINDOW_MAX ? mb->rows_n : MAILBOX_WINDOW_MAX;
+    // The cache takes the rows asked for and MAILBOX_WINDOW_SLACK more when there are that many
+    // (and room for them), the ones asked for in the middle, so the next few rows of a scroll
+    // are here too.
+    size_t cnt = n + MAILBOX_WINDOW_SLACK;
+    if (cnt > MAILBOX_WINDOW_MAX)
+        cnt = MAILBOX_WINDOW_MAX;
+    if (cnt > mb->rows_n)
+        cnt = mb->rows_n;
     size_t mid = first + n / 2, from = mid > cnt / 2 ? mid - cnt / 2 : 0;
     if (from + cnt > mb->rows_n)
         from = mb->rows_n - cnt;
@@ -619,5 +625,7 @@ void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, si
         n = put_cell(out, cap, n, date, lay.date);
     }
     n = put_cell(out, cap, n, s ? s->from : "", lay.sender);
-    list_cell(out, cap, n, s ? s->subject : "(no summary: $ builds it)", lay.subject);
+    // Not cached is not "no summary": no window covered the row, or its read failed.
+    const char *none = k < 0 ? "(summary not read)" : "(no summary: $ builds it)";
+    list_cell(out, cap, n, s ? s->subject : none, lay.subject);
 }

@@ -63,8 +63,11 @@ change.c:45).
   delete drops the message's unpushed flag changes; the sync's push removes a pushed `DELETE`
   record, so **nothing can be undeleted after a sync**; and a due record that fell out of the
   newest `cap` is pruned by the listing (`step_prune`, sync.c:1238), not downloaded.
-- **Summaries:** only the rows of the last `window(first, n)` (up to 64, `LIST_SCAN_ROWS`), in a
-  cache of 64 x 176 B. The index has two files and the reader reads both. `<folder>.idx` is sorted
+- **Summaries:** only the rows of the last `window(first, n)` and up to 64 more around them, in a
+  cache of 200 x 181 B (a 176 B summary with its UID and whether the index had it). 200 is
+  `SCREEN_ROWS_MAX`: a frame's window is the rows on the screen, up to 199 of them, and a search
+  step's is 64 (`LIST_SCAN_ROWS`). The first build kept 64, so a terminal taller than 65 rows
+  showed no summary below its 64th row (#1404). The index has two files and the reader reads both. `<folder>.idx` is sorted
   by UID: one binary search for the newest row's UID (at most 11 one-record reads at 2000), then
   one or two sequential reads down to the oldest. `<folder>.idx.new` holds what a sync downloaded
   since the last merge, **unsorted, newest first, perhaps a partial last record**; a sync that
@@ -86,6 +89,8 @@ change.c:45).
   never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
 - **A message with no index record** (a folder synced before #961, or an index that doesn't parse)
   shows the date column `-` and `(no summary: $ builds it)` as its subject; Enter still reads it.
+  A row whose summary was not read (the window's read failed) says `(summary not read)` instead:
+  a sync is not what it is missing.
   The sync's index pass backfills missing records (sync.c, `PH_IX_FILL`), so one sync repairs it.
   *Lost:* `mail list`'s fallback of scanning each message's header (mail_read.c:306): up to 10 KB
   of reads per row, which a 64-row search window must not do in one step.
@@ -225,7 +230,7 @@ accepted and the keys silently never fire); Home and End stay, as does the pager
 | At rest | host (`fshost_t` and row scratch) | 8.8 KB + 1.3 KB at 80 columns | internal |
 | | `fslist_t` | 2.1 KB | internal |
 | | `reader_t`: paths, a 4 KB read piece, one file handle | about 6 KB *est.* | `FS_HEAP_FILES` (it embeds a handle) |
-| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 64 x 176 B, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 11 + 16 = 63 KB | `HEAP_BULK` |
+| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 200 x 181 B, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 36 + 16 = 88 KB | `HEAP_BULK` |
 | Reading | render (`view_t` + `mime_parse_t`), until the file is written | 28.5 KB | internal, plain |
 | | pager (state, 16 KB window, handle) | 2.4 + 16 + 0.7 KB | internal |
 | Syncing | capture block | 4 KB | `HEAP_BULK` |
@@ -238,8 +243,8 @@ The records are plain data filled from `reader_t`'s read piece, so they are `HEA
 `FS_HEAP_FILES` (which is for blocks that embed a handle or are `fs_read()`'s target); both are PSRAM
 here.
 
-Resident on the Plus 2 W: about 18 KB of SRAM and 63 KB of PSRAM, at any cap. On the Pico 2 W
-about 81 KB of SRAM *est.* (the `.idx.new` map is always allocated, so a reload never allocates) (the user: it doesn't shape the design; the refusals below say it).
+Resident on the Plus 2 W: about 18 KB of SRAM and 88 KB of PSRAM, at any cap. On the Pico 2 W
+about 106 KB of SRAM *est.* (the `.idx.new` map is always allocated, so a reload never allocates) (the user: it doesn't shape the design; the refusals below say it).
 The reader holds no `list_job_t`, so the audit's finding that it would sit on 20-67 KB while a sync
 needs 171-236 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
 lower it.
@@ -250,7 +255,7 @@ may help)`, N including the 64 KB reserve (the wording of mail_cmd.c's sync chec
 
 | Action | Said | Need *est.* |
 |---|---|---|
-| open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 81 KB) |
+| open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 106 KB) |
 | read | "to read this message" | render 28.5 + pager 19 = 47 KB + reserve |
 | reply | "to reply" | 62 KB + reserve |
 | send | "to send" | the command's own sum (mail_send.c:1116) |

@@ -1253,6 +1253,28 @@ TEST(the_rows_follow_the_width_the_date_goes_first_then_the_sender_shortens) {
     nothing_left();
 }
 
+// A screen at its tallest shows more rows than a search step reads (64): each has its summary,
+// at the top of the folder and at its end (#1404: the rows below the 64th had none).
+TEST(a_tall_screen_shows_the_summary_of_every_row) {
+    fresh();
+    folder(300);
+    run_mail("mail");
+    resize(SCREEN_ROWS_MAX, 80);
+    const int rows = SCREEN_ROWS_MAX - 1;               // the last one is the status row
+    for (int r = 0; r < rows; r++)
+        CHECK(shows(r, "Subject") && !shows(r, "summary"));
+    CHECK(shows(0, "Subject 300") && shows(rows - 1, "Subject 102"));
+    keys("G");                                          // the oldest message on the last row
+    for (int r = 0; r < rows; r++)
+        CHECK(shows(r, "Subject") && !shows(r, "summary"));
+    CHECK(shows(0, "Subject 199") && shows(rows - 1, "Ana1 "));
+    keys("k");                                          // a row up: the same screen, no row lost
+    CHECK(shows(0, "Subject 199") && shows(rows - 1, "Ana1 ") && cursor_row() == rows - 2);
+    resize(24, 80);
+    keys("q");
+    nothing_left();
+}
+
 TEST(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back) {
     fresh();
     folder(2);
@@ -3150,6 +3172,7 @@ TEST_MAIN(
     RUN(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach);
     RUN(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so);
     RUN(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again);
+    RUN(a_tall_screen_shows_the_summary_of_every_row);
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(h_in_the_message_view_says_the_readers_keys_not_the_pagers);
     RUN(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it);

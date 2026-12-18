@@ -36,8 +36,8 @@
 // Memory (§6), all under HEAP_MAIL: the block with the paths, one 4 KB read piece and a file
 // handle is FS_HEAP_FILES (it embeds a handle and is fs_read()'s target); the records (2000 x
 // 16 B, whatever the folder holds, so a reload never allocates), the row map (2000 x 2 B), the
-// summary cache (64 x 176 B) and the .idx.new's UID map (2000 x 8 B, filled only when a
-// stopped sync left one) are HEAP_BULK: 64 KB.
+// summary cache (200 x 181 B: a screen's rows at its tallest) and the .idx.new's UID map
+// (2000 x 8 B, filled only when a stopped sync left one) are HEAP_BULK: 88 KB.
 
 #ifndef SOS_MAIL_MAILBOX_H
 #define SOS_MAIL_MAILBOX_H
@@ -59,8 +59,13 @@ typedef enum {
     MAILBOX_BAD_PATH,           // mailbox_open() only: a path too long; *mb is NULL
 } mailbox_result_t;
 
-// The most rows mailbox_window() keeps summaries for (list.h's LIST_SCAN_ROWS).
-#define MAILBOX_WINDOW_MAX 64
+// The most rows mailbox_window() keeps summaries for: every row of the tallest screen
+// (screen.h's SCREEN_ROWS_MAX, which a frame's window can ask for), and so more than a search
+// step's rows (list.h's LIST_SCAN_ROWS).
+#define MAILBOX_WINDOW_MAX 200
+// The rows kept beyond the ones asked for, half before and half after, so that scrolling a few
+// rows doesn't read again (fewer when the window is near MAILBOX_WINDOW_MAX rows itself).
+#define MAILBOX_WINDOW_SLACK 64
 
 // The bytes mailbox_open() takes from SRAM now, the free memory the caller must leave
 // (heap_reserve()) included: for `heap_admits(need)` and the refusal "not enough free memory to
@@ -120,9 +125,10 @@ bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap);
 
 // --- summaries and text ----------------------------------------------------------------------
 
-// The rows asked for next are [first, first + n), n at most MAILBOX_WINDOW_MAX: reads the index
-// for them unless the cache has them all, keeping 64 rows around them when n is smaller, so
-// scrolling a few rows doesn't read again. One binary search by UID in the .idx, then sequential
+// The rows asked for next are [first, first + n), n at most MAILBOX_WINDOW_MAX (a list never
+// asks for more: a screen's rows, or a search step's): reads the index for them unless the cache
+// has them all, keeping up to MAILBOX_WINDOW_SLACK more rows around them, so scrolling a few rows
+// doesn't read again. One binary search by UID in the .idx, then sequential
 // reads in 4 KB pieces up to the window's newest UID; for the rows it has none for, the
 // .idx.new (read whole the first time, into a map by UID). Each file is closed again. A file
 // that is missing, or isn't this folder's (header, UIDVALIDITY, size), or an .idx whose UIDs
@@ -163,8 +169,10 @@ mailbox_layout_t mailbox_row_layout(unsigned cols);
 
 // Row `row` as the list's text (list_source_t.row): flags, date, sender, subject in the
 // columns of mailbox_row_layout(cols), each by list_cell(), the whole at most `cap` bytes. The
-// summary comes from the cache (mailbox_window() first); a row with none shows "-" for the date
-// and "(no summary: $ builds it)" for the subject.
+// summary comes from the cache (mailbox_window() first); a row the index has none for shows "-"
+// for the date and "(no summary: $ builds it)" for the subject, and a row the cache was never
+// asked for (no window covered it, or its read failed) "(summary not read)": a sync is not what
+// that one is missing.
 void mailbox_row_text(const mailbox_t *mb, size_t row, char *out, size_t cap, size_t cols);
 
 #endif
