@@ -526,6 +526,15 @@ add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_R
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
+# And over a PSRAM pool, as the Plus 2 W has (psram.md §3.3, #1167): a plain file's text in the
+# pool, a protected file's in SRAM however spelled, the room from the pool, a full pool's fallback.
+get_target_property(edit_cmd_srcs test_edit_cmd SOURCES)
+add_executable(test_edit_cmd_psram ${edit_cmd_srcs} ${SOS_PSHEAP_SRC})
+target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
+target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release)
+add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
 
 # src/edit/edit.c's edit_file_show(): the file editor opened on top of a list in the full-screen
 # host, over the file layer's card in memory: the file as saved, how the editor ended as the
@@ -585,6 +594,16 @@ target_include_directories(test_fspager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 target_link_options(test_fspager PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
     -Wl,--wrap=heap_alloc_or_reclaim_in)
 add_test(NAME fspager COMMAND test_fspager)
+# And over a PSRAM pool (psram.md §5, #1162, #1167): a file's window in the pool, the view in SRAM,
+# a full pool's fallback, and the pager's cases with their windows in the pool.
+get_target_property(fspager_srcs test_fspager SOURCES)
+add_executable(test_fspager_psram ${fspager_srcs} ${SOS_PSHEAP_SRC})
+target_include_directories(test_fspager_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_fspager_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_FSPAGER_PSRAM=1)
+target_link_options(test_fspager_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
+    -Wl,--wrap=heap_alloc_or_reclaim_in)
+add_test(NAME fspager_psram COMMAND test_fspager_psram)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.

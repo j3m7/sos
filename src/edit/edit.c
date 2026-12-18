@@ -270,7 +270,10 @@ static __attribute__((noinline)) void refuse(const say_t *to, const char *path,
 // so do the messages here. False after saying why: the view is the caller's to discard.
 static bool read_file(const say_t *to, edit_t *e, fsedit_t *v, const char *path, size_t size) {
     fsedit_why_t why;
-    char *fill = fsedit_open(v, e->path, size, 0, &why);
+    // The text in the pool but for a protected path (/sys, /var/conf, or a spelling
+    // path_is_protected() doubts): those stay in SRAM (psram.md §3.3). The editor has no
+    // save-as: the path it opened is the one it saves, so the choice holds for the session.
+    char *fill = fsedit_open(v, e->path, size, 0, !path_is_protected(e->path), &why);
     if (!fill) {
         refuse(to, e->path, &why);
         return false;
@@ -376,7 +379,7 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
 // The file side and the view of one editor, the state zeroed. False, with nothing left, if
 // memory is short.
 static bool session_new(edit_t **e, fsedit_t **v) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
+    // SRAM: small (376 bytes: the path and a handle) and wiped at the end (psram.md §3.3, §5)
     *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(**e));
     *v = *e ? fsedit_new(&edit_client, *e) : NULL;
     if (*e && !*v)

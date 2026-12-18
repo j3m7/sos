@@ -469,7 +469,7 @@ TEST(size_limit) {
 }
 
 TEST(open_in_two_steps_with_a_lower_limit) {
-    char *fill = editor_open(&ed, "two.txt", 6, 2000);
+    char *fill = editor_open(&ed, "two.txt", 6, 2000, false);
     scratch_for(&ed.scr, 80);
     CHECK(fill != NULL);
     memcpy(fill, "ab\r\ncd", 6);
@@ -485,10 +485,10 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     CHECK(strstr(ed.prompt.msg, "2000 bytes") != NULL);
     editor_free(&ed);
 
-    CHECK(editor_open(&ed, "big.txt", 2001, 2000) == NULL);    // over the limit
+    CHECK(editor_open(&ed, "big.txt", 2001, 2000, false) == NULL);    // over the limit
     scratch_for(&ed.scr, 80);
     editor_free(&ed);                       // safe after a refusal
-    CHECK(editor_open(&ed, "max.txt", 10, EDITOR_MAX_TEXT * 2) != NULL);
+    CHECK(editor_open(&ed, "max.txt", 10, EDITOR_MAX_TEXT * 2, false) != NULL);
     scratch_for(&ed.scr, 80);
     CHECK_EQ(ed.limit, EDITOR_MAX_TEXT);    // never more than the compile-time most
     editor_free(&ed);
@@ -946,7 +946,7 @@ TEST(typing_ends_the_selection_and_edits_as_usual) {
 }
 
 TEST(paste_over_the_limit_is_refused_whole) {
-    char *fill = editor_open(&ed, "t", 6, 10);
+    char *fill = editor_open(&ed, "t", 6, 10, false);
     scratch_for(&ed.scr, 80);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
@@ -1083,7 +1083,7 @@ TEST(undo_is_lost_by_an_edit_or_a_copy) {
 // paste) only puts back room the cut (or the undo) freed. The guard is checked by hand: a record
 // whose text no longer fits is refused whole, the text and the record left as they were.
 TEST(undo_that_no_longer_fits_is_refused_whole) {
-    char *fill = editor_open(&ed, "t", 6, 8);
+    char *fill = editor_open(&ed, "t", 6, 8, false);
     scratch_for(&ed.scr, 80);
     memcpy(fill, "abcdef", 6);
     editor_opened(&ed);
@@ -1358,7 +1358,7 @@ TEST(replace_utf8_and_crlf) {
 }
 
 static void open_limited(const char *text, size_t limit) {
-    char *fill = editor_open(&ed, "t", strlen(text), limit);
+    char *fill = editor_open(&ed, "t", strlen(text), limit, false);
     scratch_for(&ed.scr, 80);
     memcpy(fill, text, strlen(text));
     editor_opened(&ed);

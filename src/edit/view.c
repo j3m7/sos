@@ -247,8 +247,9 @@ static pager_source_t file_source(view_t *v) {
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
+    // SRAM: small (1.9 KB) and read on every key and redraw (the pager's screen state; psram.md
+    // §3.4, §5). The window it pages from is the pool's (pager.c).
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_FAST, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 
@@ -276,7 +277,7 @@ bool edit_view_file_show(fshost_t *h, shell_t *sh, const char *path, const char 
                          const fspager_client_t *client, void *arg) {
     // A message on the view under, not the shell's error output: the screen is the host's.
     char msg[PROMPT_MSG_MAX];
-    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_FAST, sizeof(*v));      // SRAM, as above
     if (!v) {
         snprintf(msg, sizeof(msg), "%s: out of memory", name);
         fshost_message(h, msg);
@@ -337,8 +338,9 @@ void view_command(shell_t *sh, int argc, char **argv) {
 #endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
+    // SRAM: small (1.9 KB) and read on every key and redraw (the pager's screen state; psram.md
+    // §3.4, §5). The window it pages from is the pool's (pager.c).
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_FAST, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 
@@ -352,8 +354,9 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
+    // SRAM: small (1.9 KB) and read on every key and redraw (the pager's screen state; psram.md
+    // §3.4, §5). The window it pages from is the pool's (pager.c).
+    view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_FAST, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 
@@ -368,7 +371,9 @@ bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 void edit_view(shell_t *sh, const char *name, const char *text, size_t len) {
-    char *copy = heap_alloc(HEAP_EDIT, len ? len : 1);
+    // Only copied from (into the pager's window): the pool on a board with one, with no
+    // reserve kept on a fallback, as before (psram.md §5).
+    char *copy = heap_alloc_bulk_unreserved(HEAP_EDIT, len ? len : 1);
     if (!copy) {
         shell_eprintf(sh, "%s: out of memory\n", name);
 

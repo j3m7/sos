@@ -257,7 +257,11 @@ give back (`fsedit_discard()`), and `closed` isn't called.
   of typing room, so it never has to grow while typing (a realloc would hold the old and the new
   block together) and a small text costs little while an editor sits open. The room is less when
   the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake needs), and
-  if no block of that size can be had the room is halved, down to 1 KB. Typing past the room
+  if no block of that size can be had the room is halved, down to 1 KB. On a board with a PSRAM
+  pool (the Plus 2 W) a text the client allows there (`fsedit_open()`'s `bulk`; `edit` allows any
+  path but a protected one, docs/design/psram.md §3.3) goes to the pool, its room sized from the
+  pool's largest free block (or SRAM's above the reserve, if more: a full pool falls back);
+  wiped when freed, as in SRAM. Typing past the room
   says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
   or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
   client (`fsedit_why_text()`).
@@ -356,7 +360,9 @@ save.
 - **Memory:** about 20 KB while it runs on an 80-column terminal (5 KB more on the widest),
   whatever the file's size (the 16 KB window, the host's row scratch and terminal buffer, the
   file handle); small enough that it doesn't apply
-  the editor's heap reserve check. `edit_view()` holds the copy of the text besides.
+  the editor's heap reserve check. `edit_view()` holds the copy of the text besides. On a board
+  with a PSRAM pool the window and that copy are the pool's (docs/design/psram.md §5); the view's
+  own block stays in SRAM, read on every key and redraw.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
   a binary opened by mistake, reads itself again on each keystroke: slow, but correct.

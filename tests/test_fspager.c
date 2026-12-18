@@ -19,6 +19,7 @@
 #include "edit/fshost.h"
 #include "edit/fslist.h"
 #include "edit/fspager.h"
+#include "edit/pager.h"
 #include "edit/fsterm.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -26,6 +27,9 @@
 #include "fs/fs_mem.h"
 #include "shell/keys.h"
 #include "termemu.h"
+#ifdef SOS_FSPAGER_PSRAM
+#include "core/psheap.h"
+#endif
 #include "test.h"
 
 // --- the rest of the board ---------------------------------------------------------------------
@@ -618,6 +622,68 @@ TEST(more_is_the_same_pager_with_no_client) {
     CHECK_EQ(holds, 0);
 }
 
+#ifdef SOS_FSPAGER_PSRAM
+// --- over a PSRAM pool, as on the Plus 2 W (test_fspager_psram; psram.md §5, #1162, #1167) -----
+
+#define POOL (1u << 20)
+static _Alignas(16) uint8_t region[POOL];
+static void *fill[64];
+
+// The window of a file source is the pool's; the view's own block (1.9 KB, hot) stays in SRAM.
+TEST(more_reads_a_file_into_a_window_in_the_pool) {
+    reset();
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    size_t fb = heap_bulk_fallbacks();
+    make_big_file("/big.txt", 2000);
+    char a0[] = "more", a1[] = "/big.txt";
+    char *argv[] = {a0, a1};
+    view_command(&sh, 2, argv);
+    CHECK(job != NULL);
+    pass();
+    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;    // view_t starts with it
+    CHECK_EQ(heap_pool_of(pg), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_PSRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK(!strcmp(t_line(0), "line 00001 of the message"));
+    key('G');
+    CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
+    key('g');
+    CHECK(!strcmp(t_line(0), "line 00001 of the message"));
+    key('q');
+    CHECK(!running);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    psheap_reset_for_test();
+}
+
+// A full pool: the window falls back to SRAM (counted), and the pager reads the same.
+TEST(a_full_pool_puts_the_window_in_sram) {
+    reset();
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
+    size_t fb = heap_bulk_fallbacks();
+    make_big_file("/big.txt", 2000);
+    char a0[] = "more", a1[] = "/big.txt";
+    char *argv[] = {a0, a1};
+    view_command(&sh, 2, argv);
+    CHECK(job != NULL);
+    pass();
+    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
+    CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    key('G');
+    CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
+    key('q');
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+    psheap_reset_for_test();
+}
+#endif
+
 TEST_MAIN(
     RUN(the_file_is_shown_on_top_of_the_list_and_q_goes_back);
     RUN(the_client_is_offered_each_key_before_the_pager);
@@ -636,4 +702,16 @@ TEST_MAIN(
     RUN(no_memory_for_the_view_is_said_and_the_caller_keeps_its_state);
     RUN(a_full_stack_refuses_with_the_host_message_and_gives_everything_back);
     RUN(more_is_the_same_pager_with_no_client);
+#ifdef SOS_FSPAGER_PSRAM
+    RUN(more_reads_a_file_into_a_window_in_the_pool);
+    RUN(a_full_pool_puts_the_window_in_sram);
+    // The pager's cases again with their windows in the pool.
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    RUN(the_file_is_shown_on_top_of_the_list_and_q_goes_back);
+    RUN(a_scan_running_keeps_the_keys_from_the_client);
+    RUN(a_search_being_typed_is_the_pagers);
+    RUN(more_is_the_same_pager_with_no_client);
+    psheap_reset_for_test();
+#endif
 )

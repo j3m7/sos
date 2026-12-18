@@ -23,6 +23,9 @@
 #include "fs/fs_mem.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_EDIT_PSRAM
+#include "core/psheap.h"
+#endif
 #include "test.h"
 
 // --- the card: the layer's in memory (src/fs/fs_mem.c) ------------------------------------------
@@ -133,7 +136,8 @@ const fs_cred_t *files_cred(const shell_t *s) {
     cred_asked_by = s;
     return cred;
 }
-size_t heap_free(void) { return 512 * 1024; }
+static size_t heap_free_now;                // what heap_free() says: reset() sets 512 KB
+size_t heap_free(void) { return heap_free_now; }
 
 // --- helpers ----------------------------------------------------------------------------------
 
@@ -147,6 +151,7 @@ static void reset(void) {
     job = NULL;
     cred = &FS_USER;
     cred_asked_by = NULL;
+    heap_free_now = 512 * 1024;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     fs_mem_set_time(CLOCK);
@@ -293,7 +298,12 @@ void __real_heap_release(heap_tag_t tag, void *p);
 void __wrap_heap_release(heap_tag_t tag, void *p);
 void __wrap_heap_release(heap_tag_t tag, void *p) {
     if (p && release_mark) {
-        size_t n = malloc_usable_size(p), m = strlen(release_mark);
+#ifdef SOS_EDIT_PSRAM
+        size_t n = heap_pool_of(p) == HEAP_POOL_PSRAM ? psheap_usable(p) : malloc_usable_size(p);
+#else
+        size_t n = malloc_usable_size(p);
+#endif
+        size_t m = strlen(release_mark);
         for (size_t i = 0; i + m <= n; i++)
             if (!memcmp((char *)p + i, release_mark, m)) {
                 released_marked++;
@@ -379,6 +389,132 @@ TEST(the_root_is_an_invalid_name) {
     CHECK(strstr(out, "edit: /: invalid name") != NULL);
 }
 
+// The open editor's text block.
+static const char *text_block(void) {
+    const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
+    return ed->buf;
+}
+
+#ifndef SOS_EDIT_PSRAM
+// A board without a pool (the Pico 2 W): the text is SRAM, asked for as before (no bulk request,
+// so no fallback is counted).
+TEST(with_no_pool_the_text_is_sram_as_before) {
+    reset();
+    put("/notes.txt", "plain\n", DAY + 2 * HOUR);
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(edit("/notes.txt"));
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    quit();
+}
+#else
+// --- over a PSRAM pool, as on the Plus 2 W (test_edit_cmd_psram; psram.md §3.3, #1167) ---------
+
+#define POOL (1u << 20)
+static _Alignas(16) uint8_t region[POOL];
+static void *fill[64];
+
+static void pool_up(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+static void pool_fill(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
+}
+
+static void pool_empty(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+
+// A file outside /sys and /var/conf: its text in the pool, saved and wiped as in SRAM.
+TEST(a_plain_files_text_is_in_the_pool) {
+    reset();
+    pool_up();
+    put("/notes.txt", "plain\n", DAY + 2 * HOUR);
+    size_t fb = heap_bulk_fallbacks();
+    CHECK(edit("/notes.txt"));
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_PSRAM);
+    CHECK(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM) >= 32 * 1024);  // the text and its room
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    key('N');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK(!strcmp(text_of("/notes.txt"), "Nplain\n"));
+    quit();
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    psheap_reset_for_test();
+}
+
+// /var/conf and /sys: SRAM, whatever the spelling typed (it is resolved first: "//var/./conf",
+// a cwd inside it). path_is_protected()'s doubt counts as protected too (test_path).
+TEST(a_protected_files_text_stays_in_sram) {
+    reset();
+    pool_up();
+    cred = &FS_ROOT;
+    put("/var/conf/wifi.conf", "ssid=x\n", DAY + 2 * HOUR);
+    put("/sys/motd", "hi\n", DAY + 2 * HOUR);
+    const char *spellings[] = {"/var/conf/wifi.conf", "//var/./conf/../conf/wifi.conf",
+                               "/sys/motd", "conf/wifi.conf"};
+    for (size_t i = 0; i < sizeof(spellings) / sizeof(spellings[0]); i++) {
+        strcpy(sh.cwd, i == 3 ? "/var" : "/");
+        CHECK(edit(spellings[i]));
+        CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_SRAM);
+        CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+        quit();
+    }
+    psheap_reset_for_test();
+}
+
+// The room is sized from the pool: a plain file opens with SRAM short of its reserve, where a
+// protected one is refused for memory, as both were before.
+TEST(the_room_is_the_pools_for_a_plain_file) {
+    reset();
+    pool_up();
+    cred = &FS_ROOT;
+    put("/notes.txt", "plain\n", DAY + 2 * HOUR);
+    put("/var/conf/a.conf", "k=v\n", DAY + 2 * HOUR);
+    heap_free_now = heap_reserve() + 512;   // under MIN_ROOM above the reserve
+    CHECK(edit("/notes.txt"));
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_PSRAM);
+    quit();
+    CHECK(!edit("/var/conf/a.conf"));
+    CHECK(strstr(out, "not enough free memory to edit it") != NULL);
+    psheap_reset_for_test();
+}
+
+// A full pool: the text falls back to SRAM (counted), within SRAM's room above the reserve, and
+// the save and the wipe are as ever.
+TEST(a_full_pool_falls_back_to_sram) {
+    reset();
+    pool_up();
+    pool_fill();
+    put("/notes.txt", "line\nMark-7731\n", DAY + 2 * HOUR);
+    size_t fb = heap_bulk_fallbacks();
+    release_mark = "Mark-7731";
+    released_marked = 0;
+    CHECK(edit("/notes.txt"));
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    key('x');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    quit();
+    CHECK_EQ(released_marked, 0);
+    release_mark = NULL;
+    // And with SRAM short too: refused, in the same words as without a pool.
+    heap_free_now = heap_reserve() + 512;
+    CHECK(!edit("/notes.txt"));
+    CHECK(strstr(out, "not enough free memory to edit it") != NULL);
+    pool_empty();
+    psheap_reset_for_test();
+}
+#endif
+
 TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
@@ -391,4 +527,18 @@ TEST_MAIN(
     RUN(a_short_write_says_the_card_is_full);
     RUN(the_card_is_reached_as_the_shells_cred);
     RUN(the_root_is_an_invalid_name);
+#ifndef SOS_EDIT_PSRAM
+    RUN(with_no_pool_the_text_is_sram_as_before);
+#else
+    RUN(a_plain_files_text_is_in_the_pool);
+    RUN(a_protected_files_text_stays_in_sram);
+    RUN(the_room_is_the_pools_for_a_plain_file);
+    RUN(a_full_pool_falls_back_to_sram);
+    // And the cases above, which ran first over a pool that wasn't set up, again over one.
+    pool_up();
+    RUN(nothing_of_the_text_is_left_in_what_is_given_back);
+    RUN(someone_elses_tilde_edit_survives_a_save);
+    RUN(a_short_write_says_the_card_is_full);
+    psheap_reset_for_test();
+#endif
 )

@@ -120,7 +120,11 @@ bool editor_init(editor_t *ed, const char *name, const char *text, size_t len);
 // this editor may hold, at most EDITOR_MAX_TEXT, and is allocated whole at once. NULL if `len`
 // (the file's bytes as stored, CRs included) is over the limit or memory is short; editor_free()
 // is safe after either outcome, and nothing else may be called in between.
-char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit);
+// `bulk`: the text may go to the PSRAM pool, on a board with one (HEAP_BULK: a full pool falls
+// back to SRAM, keeping HEAP_RESERVE). The caller's choice, by what the text is: `edit` allows
+// it for any path but a protected one (edit.c; docs/design/psram.md §3.3). Otherwise SRAM, as
+// editor_init()'s always is. Wiped before it is freed either way.
+char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit, bool bulk);
 void editor_opened(editor_t *ed);
 void editor_free(editor_t *ed);             // the clipboard too
 

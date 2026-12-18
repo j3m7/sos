@@ -72,10 +72,13 @@ fsedit_t *fsedit_new(const fsedit_client_t *client, void *arg);
 // HEAP_RESERVE is left free (a TLS handshake needs about this much, docs/tls.md), and if no block
 // that size can be had (the heap is fragmented) the room is halved, down to 1 KB, before giving
 // up. A text with under 1 KB left to its limit opens with what is left.
+// `bulk`: the text may go to the PSRAM pool (editor_open()); then the room is what the pool's
+// largest free block holds, or SRAM's above the reserve if that is more (a full pool falls back).
 // NULL with `why` filled: the view can be opened again (on other text) or discarded.
-char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, fsedit_why_t *why);
+char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, bool bulk,
+                  fsedit_why_t *why);
 void fsedit_opened(fsedit_t *v);
-// Both steps, for text in RAM (copied). False with `why` filled.
+// Both steps, for text in RAM (copied), in SRAM. False with `why` filled.
 bool fsedit_open_text(fsedit_t *v, const char *name, const char *text, size_t len, size_t limit,
                       fsedit_why_t *why);
 // The refusal in words, without a name before it: "too big to edit (140 KB, 128 KB at most)".
