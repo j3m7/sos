@@ -1109,7 +1109,7 @@ TEST(usage_dirs_memory_one_at_a_time) {
 #define C_TIME (5 << 11 | 6 << 5 | 3)
 #define C_T0   1772600766
 
-// A file or directory as a finished one is: dated (a file without a date is being written).
+// A file or directory dated C_T0.
 static bool card_mk(const char *path, bool dir, const void *data, size_t len) {
     return card_put_at(path, dir, data, len, C_T0);
 }
@@ -1336,7 +1336,7 @@ TEST(cf_skips) {
     setup();
     static tt_entry_t e[32];
     size_t n = c_tree(e);
-    // Being written: no date yet, or locked by FatFs while open for writing; the archive itself
+    // Being written: open for writing (a file of date 0 is not: it goes in); the archive itself
     // (an old one replaced with -f, and the .part); a directory that can't be read on.
     card_add("/t/new.log", false, "growing", 7);
     card_mk("/t/open.log", false, "open", 4);
@@ -1346,7 +1346,7 @@ TEST(cf_skips) {
     run("tar cf t/self.tar t");
     CHECK_HAS("tar: t/self.tar: already exists (-f replaces it)\n");
     run("tar cf t/self.tar t -f");
-    // Over ext4 new.log's date of 0 is 1970-01-01, a date (fs_dated()): archived, not skipped.
+    // new.log's date of 0 is 1970-01-01, a date: archived, not skipped.
     e[n++] = (tt_entry_t){"t/new.log", false, (const uint8_t *)"growing", 7, 0};
     CHECK(!strstr(out, "t/new.log: being written"));
     CHECK_HAS("tar: t/open.log: being written, skipped\n");

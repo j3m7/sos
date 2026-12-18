@@ -107,10 +107,6 @@ bool fs_time_ok(int64_t mtime) {
     return backend && backend->time_ok && backend->time_ok(mtime);
 }
 
-bool fs_dated(int64_t mtime) {
-    return mtime != 0 || fs_time_ok(0);
-}
-
 static int record_free(void) {
     for (int i = 0; i < FS_HANDLES; i++)
         if (!records[i].cookie)

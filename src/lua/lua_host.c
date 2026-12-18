@@ -312,7 +312,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const char *path, lua_stat_t *
     fs_err_t err = fs_stat(&FS_USER, path, &fst);
     if (err == FS_OK)
         *st = (lua_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
-                            .dated = fs_dated(fst.mtime) };
+                            .dated = true };
     return err;
 }
 
@@ -394,8 +394,7 @@ static void serve_stat(void) {
     if (!strcmp(path, "/")) {                   // the root: a directory, no size or time
         st.dir = true;
     } else {
-        // A directory's size is 0, and over FatFs a time of 0 is none (a file not closed yet),
-        // as its FILINFO gave them; over ext4 0 is a date (fs_dated()).
+        // A directory's size and time as the card has them; a time of 0 is a date, 1970-01-01.
         fs_err_t err = stat_at(path, &st);
         if (err != FS_OK) {
             req_error(fs_strerror(err));

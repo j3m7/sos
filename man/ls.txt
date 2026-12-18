@@ -13,10 +13,10 @@ DESCRIPTION
     as failed. A job: it does a little work per pass of the main loop, so the
     console, SSH and the watchdog keep going, and Ctrl-C stops it. The card
     keeps dates in UTC; they are shown in the board's time zone with its name
-    ('14:03 CET'; 'UTC' with no zone set, see 'timectl zone'). A file that is
-    still being written ('tee', '>', 'cp', an SFTP upload) and hasn't been
-    synced yet shows size 0, with 'being written' in place of the date; after
-    a sync, the size and date as of that sync.
+    ('14:03 CET'; 'UTC' with no zone set, see 'timectl zone'). Every entry
+    has a date, a file still being written ('tee', '>', 'cp', an SFTP upload)
+    too: its size and date are what the card has for it. A date of 0
+    (1970-01-01 00:00 UTC) is shown like any other.
 
     SOS uses ext4 cards ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory

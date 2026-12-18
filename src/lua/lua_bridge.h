@@ -188,8 +188,8 @@ extern lua_req_t lua_req;
 // Neither is at `to` now: a download keeps its .part (#519).
 #define LUA_REQ_RENAME_REMOVED (-3)
 
-// LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC); dated: time is a
-// date (fs_dated(), decided on core 0: over FatFs a time of 0 is none, over ext4 it's 1970).
+// LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC), 0 included;
+// dated: there is a time (every file and directory has one; the root, given no stat, none).
 typedef struct {
     uint64_t size;
     int64_t time;

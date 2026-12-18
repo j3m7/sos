@@ -65,11 +65,11 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   the exact bytes: `cat a > b` copies, `cat f | grep x` matches the real bytes
   ([design](design/terminal-sink.md)).
 - **A file being written is synced once a second.** `tee`, `> file`, `cp` and SFTP uploads sync
-  the file they write at most once a second while it grows, so `ls` shows its size and a reset
-  loses at most the last second; until the first sync `ls` shows `being written` in place of the
-  date. For `tee` and `> file` that holds while the stream pauses too (a slow server, a quiet
-  `ping`): what was written is synced within a second, with no further output needed. A
-  `> file` line isn't slowed by a slow SSH client, since nothing goes to the terminal.
+  the file they write at most once a second while it grows, so a reset loses at most the last
+  second. `ls` shows such a file's size and date as the card has them. For `tee` and `> file`
+  that holds while the stream pauses too (a slow server, a quiet `ping`): what was written is
+  synced within a second, with no further output needed. A `> file` line isn't slowed by a slow
+  SSH client, since nothing goes to the terminal.
 - **Open files are protected:** a file that a running command has open can't be deleted or
   renamed, and the card can't be formatted or unmounted meanwhile.
 - A file name with spaces is quoted or escaped, as in a Unix shell: `cat 'my file'`,
@@ -265,9 +265,9 @@ given without a leading `/`; directories are taken whole, up to 16 levels deep. 
 ustar with pax records for long names (mode 0644 for files, 0755 for directories, owner 0, the
 card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
-- **Skipped and said:** the archive itself, files being written (what `ls` shows as `being
-  written`, or open for writing elsewhere, e.g. an SFTP upload or `tee`), unreadable files,
-  paths that don't exist. A path with `..` is refused.
+- **Skipped and said:** the archive itself, files being written (open for writing elsewhere,
+  e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. A path with `..` is
+  refused.
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.

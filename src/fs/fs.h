@@ -116,7 +116,7 @@ typedef struct {
 typedef struct {
     uint64_t size;                      // a directory's: the space it takes (over FatFs 0,
                                         //   as f_stat() gives it; fs_dir_size() has it)
-    int64_t mtime;                      // UTC seconds; 0: none yet
+    int64_t mtime;                      // UTC seconds; 0 is a date, 1970-01-01
     fs_id_t id;
     uint16_t mode, uid, gid;
     uint8_t kind;                       // fs_kind_t, in one byte
@@ -275,12 +275,6 @@ void fs_close_owner(uint8_t owner);             // everything an owner has open 
 // local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
 // fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
 bool fs_time_ok(int64_t mtime);
-// Whether `mtime` from fs_stat() or fs_readdir() is a date, not "none": 0 is none only on a
-// backend that can't hold it (FatFs: a file made and not yet synced, which `ls` shows as
-// "being written"). Over ext4 0 is 1970-01-01, the date of every entry in an archive made with
-// `tar --mtime=@0` (as the man pages' bundle was): shown and archived as it is (decision of
-// 2026-12-14, ls shows ext4's dates as they are).
-bool fs_dated(int64_t mtime);
 
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
