@@ -184,10 +184,10 @@ PATTERNS
     In a path, '*' matches any run of characters (none too) and '?' one
     character, within one part of the path: 'cat /sys/log/*.log',
     'sha256sum backup/*', 'ls */'. The shell replaces the word with the names
-    on the card that match, sorted, before the command runs. Case counts, as
-    when a name is opened, and a name starting with '.' matches
-    only a pattern starting with '.'. A pattern ending in '/' matches only
-    directories.
+    on the card that match, sorted by their bytes (capitals before lower
+    case: B.log before a.log), before the command runs. Case counts, as when
+    a name is opened, and a name starting with '.' matches only a pattern
+    starting with '.'. A pattern ending in '/' matches only directories.
 
     Patterns are expanded only where a path is expected: the paths of cat, cd,
     cp, du, edit, grep, gunzip, gzip, head, ls, mkdir, more, mv, rm, sha1sum,
