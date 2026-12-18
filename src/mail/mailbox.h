@@ -36,8 +36,9 @@
 // Memory (§6), all under HEAP_MAIL: the block with the paths, one 4 KB read piece and a file
 // handle is FS_HEAP_FILES (it embeds a handle and is fs_read()'s target); the records (2000 x
 // 16 B, whatever the folder holds, so a reload never allocates), the row map (2000 x 2 B), the
-// summary cache (200 x 181 B: a screen's rows at its tallest) and the .idx.new's UID map
-// (2000 x 8 B, filled only when a stopped sync left one) are HEAP_BULK: 88 KB.
+// summary cache (181 B a row kept: 64 rows, 12 KB, at the least, and 264, 48 KB, at the most;
+// mailbox_open()'s caller says) and the .idx.new's UID map (2000 x 8 B, filled only when a
+// stopped sync left one) are HEAP_BULK: 64 KB to 100 KB.
 
 #ifndef SOS_MAIL_MAILBOX_H
 #define SOS_MAIL_MAILBOX_H
@@ -59,31 +60,35 @@ typedef enum {
     MAILBOX_BAD_PATH,           // mailbox_open() only: a path too long; *mb is NULL
 } mailbox_result_t;
 
-// The most rows mailbox_window() keeps summaries for: every row of the tallest screen
-// (screen.h's SCREEN_ROWS_MAX, which a frame's window can ask for), and so more than a search
-// step's rows (list.h's LIST_SCAN_ROWS).
-#define MAILBOX_WINDOW_MAX 200
+// The rows a mailbox keeps summaries for, which mailbox_open()'s caller chooses (`keep`): no
+// window may ask for more, since a row outside the last window has no summary to show.
+// MAILBOX_KEEP_MIN is a search step's rows (list.h's LIST_SCAN_ROWS), and so the list of a
+// 65-row screen: what a caller whose HEAP_BULK is SRAM takes, with its screen held to those rows
+// (the reader on a board without PSRAM). MAILBOX_KEEP_MAX is the list of the tallest screen
+// (screen.h's SCREEN_ROWS_MAX, less its status row) with the rows around it: for a caller whose
+// bulk memory is PSRAM.
+#define MAILBOX_KEEP_MIN 64
+#define MAILBOX_KEEP_MAX 264
 // The rows kept beyond the ones asked for, half before and half after, so that scrolling a few
-// rows doesn't read again. Fewer when the window is near MAILBOX_WINDOW_MAX rows itself: from
-// 137 rows on there is room for less, and a screen at its tallest (199 rows) has one, so each
-// line it scrolls reads its 200 rows again (the header, the search and 9 or 10 pieces of 4 KB).
-// None for a window of exactly LIST_SCAN_ROWS rows, which is a search's step (and the frame of
-// a 65-row screen, as before).
+// rows doesn't read again; fewer where `keep` has no room for them (a 24-row screen's list in a
+// mailbox that keeps 64 has 41). None for a window of exactly LIST_SCAN_ROWS rows, which is a
+// search's step (and the frame of a 65-row screen).
 #define MAILBOX_WINDOW_SLACK 64
 
-// The bytes mailbox_open() takes from SRAM now, the free memory the caller must leave
+// The bytes mailbox_open(keep) takes from SRAM now, the free memory the caller must leave
 // (heap_reserve()) included: for `heap_admits(need)` and the refusal "not enough free memory to
 // open INBOX (<need> KB needed, <free> KB free)". Less on a board whose PSRAM pool has room for
 // the bulk blocks.
-size_t mailbox_open_need(void);
+size_t mailbox_open_need(size_t keep);
 
 // Open the folder whose Maildir is `maildir` and whose state file is `state_file` (both copied;
 // files are read as `who`, which must outlive the mailbox), and read its state. Unless
 // MAILBOX_NO_MEMORY or MAILBOX_BAD_PATH, *mb is a mailbox: with MAILBOX_NOT_SYNCED,
 // MAILBOX_INVALID or MAILBOX_UNREADABLE its list is empty (the reader says why, and a sync and
-// mailbox_reload() fill it).
+// mailbox_reload() fill it). `keep`: the rows it keeps summaries for, taken as MAILBOX_KEEP_MIN
+// at least and MAILBOX_KEEP_MAX at most; the caller asks mailbox_window() for no more.
 mailbox_result_t mailbox_open(mailbox_t **mb, const fs_cred_t *who, const char *maildir,
-                              const char *state_file);
+                              const char *state_file, size_t keep);
 // Read the state again, into the same blocks (nothing allocated). The rows and records are those
 // of the file now; the summaries cached are kept (a summary never changes once indexed) unless
 // the folder's UIDVALIDITY changed. After a sync (this shell's or another's) the caller also
@@ -129,10 +134,10 @@ bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap);
 
 // --- summaries and text ----------------------------------------------------------------------
 
-// The rows asked for next are [first, first + n), n at most MAILBOX_WINDOW_MAX (a list never
-// asks for more: a screen's rows, or a search step's): reads the index for them unless the cache
-// has them all, keeping up to MAILBOX_WINDOW_SLACK more rows around them (see there), so scrolling
-// a few rows doesn't read again. One binary search by UID in the .idx, then sequential
+// The rows asked for next are [first, first + n), n at most the mailbox's `keep` (more are cut
+// to it: the rows past them stay unread): reads the index for them unless the cache has them
+// all, keeping up to MAILBOX_WINDOW_SLACK more rows around them (see there), so scrolling a few
+// rows doesn't read again. One binary search by UID in the .idx, then sequential
 // reads in 4 KB pieces up to the window's newest UID; for the rows it has none for, the
 // .idx.new (read whole the first time, into a map by UID). Each file is closed again. A file
 // that is missing, or isn't this folder's (header, UIDVALIDITY, size), or an .idx whose UIDs

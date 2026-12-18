@@ -80,6 +80,29 @@
 #define SEND_CAPTURE  2048          // a send's lines: the report and the copy for Sent
 #define EMPTY_RETRY_US 2000000u     // an empty list is read again this often
 
+// The summaries the list keeps are a row's 181 bytes each of HEAP_BULK (mailbox.h). Where that is
+// PSRAM the reader takes the whole screen, with the rows around it kept for scrolling. On a board
+// without PSRAM (the Pico 2 W) they are SRAM: the list keeps the fewest, and every screen of the
+// reader (the list, a message, the editor on a draft) is held to the rows those cover and the
+// status row, 65 in all, whatever the terminal's height (#1404).
+#define READER_ROWS_SRAM (MAILBOX_KEEP_MIN + 1)
+
+static bool bulk_is_psram(void) {
+    return heap_pool_ready(HEAP_POOL_PSRAM);
+}
+
+static size_t reader_keep(void) {
+    return bulk_is_psram() ? MAILBOX_KEEP_MAX : MAILBOX_KEEP_MIN;
+}
+
+// A host for the reader's screens, or NULL.
+static fshost_t *reader_host(void) {
+    fshost_t *h = fshost_new();
+    if (h && !bulk_is_psram())
+        fshost_max_rows(h, READER_ROWS_SRAM);
+    return h;
+}
+
 // Said to a key while a message is built and waits for its question.
 #define WAIT_ASK "a message is ready to send: answer its question first"
 
@@ -1450,7 +1473,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     bool inbox = !folder || !strcasecmp(folder, "INBOX");
     char what[24];
     snprintf(what, sizeof(what), inbox ? "open INBOX" : "open the folder");
-    if (mail_admission(mailbox_open_need() + READER_SRAM, what, why, cap))
+    if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, what, why, cap))
         return NULL;
     const fs_cred_t *who = files_cred(sh);
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
@@ -1490,7 +1513,7 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     char both[MAIL_NAME_MAX + 1 + 2 * TITLE_MAX];
     snprintf(both, sizeof(both), "%s %s", account, r->shown);
     cut_copy(r->title, sizeof(r->title), both);
-    mailbox_result_t m = mailbox_open(&r->mb, who, maildir, state);
+    mailbox_result_t m = mailbox_open(&r->mb, who, maildir, state, reader_keep());
     if (m == MAILBOX_NO_MEMORY || m == MAILBOX_BAD_PATH) {
         snprintf(why, cap, m == MAILBOX_BAD_PATH ? "the folder's name is too long"
                                                  : "out of memory");
@@ -1618,7 +1641,7 @@ static void failed_with(shell_t *sh, const char *what, const char *why) {
 
 // One folder as the host's first view.
 static void run_folder(shell_t *sh, const char *account, const char *folder) {
-    fshost_t *h = fshost_new();
+    fshost_t *h = reader_host();
     if (!h) {
         failed_with(sh, NULL, "out of memory");
         return;
@@ -1635,7 +1658,7 @@ static void run_folder(shell_t *sh, const char *account, const char *folder) {
 
 // Several accounts: their list is the first view; Enter opens one's INBOX on top.
 static void run_accounts(shell_t *sh, accounts_t *s) {
-    fshost_t *h = fshost_new();
+    fshost_t *h = reader_host();
     s->card = files_card_last();
     list_source_t src = {.count = accounts_count, .row = accounts_row, .ctx = s};
     fslist_t *v = h ? fslist_new(&accounts_client, s, "mail accounts", src, "") : NULL;

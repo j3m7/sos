@@ -115,10 +115,13 @@ static void reset_lists(void) {
     state_trash = false;
 }
 
+// The summaries the mailbox under test keeps: the most (a board with PSRAM) unless a test says.
+static size_t keep = MAILBOX_KEEP_MAX;
+
 static mailbox_result_t open_box(void) {
     mailbox_close(mb);
     mb = NULL;
-    return mailbox_open(&mb, &FS_USER, MAILDIR, STATE);
+    return mailbox_open(&mb, &FS_USER, MAILDIR, STATE, keep);
 }
 
 // Row `row` at `cols` columns, in a block of exactly the screen's bytes (the sanitizer sees an
@@ -213,7 +216,7 @@ TEST(flags_have_the_pending_changes_applied) {
 TEST(the_first_unread_row_and_the_attributes) {
     fresh();
     reset_lists();
-    CHECK_EQ(mailbox_open(&mb, &FS_USER, MAILDIR, STATE), MAILBOX_NOT_SYNCED);
+    CHECK_EQ(mailbox_open(&mb, &FS_USER, MAILDIR, STATE, keep), MAILBOX_NOT_SYNCED);
     CHECK_EQ(mailbox_first_unread(mb), 0);              // none
     mailbox_close(mb);
     mb = NULL;
@@ -367,9 +370,10 @@ TEST(windows_over_gaps_and_at_both_ends) {
     expect_window(0, SCREEN_ROWS_MAX - 1);
     expect_window(60, SCREEN_ROWS_MAX - 1);
     expect_window(101, SCREEN_ROWS_MAX - 1);            // down to the oldest
-    expect_window(0, MAILBOX_WINDOW_MAX);
-    CHECK(mailbox_window(mb, 0, 1000));                 // more than a window holds: what fits
-    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, MAILBOX_WINDOW_MAX - 1));
+    expect_window(0, MAILBOX_KEEP_MAX);
+    CHECK(mailbox_window(mb, 0, 1000));                 // more than it keeps: what fits
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, MAILBOX_KEEP_MAX - 1));
+    CHECK(!mailbox_row_cached(mb, MAILBOX_KEEP_MAX));
     CHECK(mailbox_window(mb, 300, 10) && mailbox_window(mb, 5000, 64) && mailbox_window(mb, 0, 0));
 }
 
@@ -609,11 +613,11 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
         unsigned reads = fs_mem_calls(FS_MEM_READ) - before;
         // The header, the search (11 reads), a 4 KB piece for every 23 rows kept (the rows asked
         // for and the slack, and one more where they straddle a piece): 3 or 4 for a search
-        // step's 64 as before, 9 or 10 for a screen at its tallest. None for the one row the
-        // window before already held.
+        // step's 64 as before, 12 or 13 for a screen at its tallest and the rows around it. None
+        // for the one row the window before already held.
         size_t kept = counts[k] == LIST_SCAN_ROWS ? counts[k] : counts[k] + MAILBOX_WINDOW_SLACK;
-        if (kept > MAILBOX_WINDOW_MAX)
-            kept = MAILBOX_WINDOW_MAX;
+        if (kept > MAILBOX_KEEP_MAX)
+            kept = MAILBOX_KEEP_MAX;
         unsigned pieces = (unsigned)(kept / 23 + 2);
         CHECK(k == 3 ? reads == 0 : reads >= 2 && reads <= 1 + 11 + pieces);
         for (size_t i = firsts[k]; i < firsts[k] + counts[k]; i++) {
@@ -624,8 +628,7 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
         // The same window again, and one row down: from the cache, no read.
         before = fs_mem_calls(FS_MEM_READ);
         CHECK(mailbox_window(mb, firsts[k], counts[k]));
-        // (Where there is slack for a row: a search step has none, the tallest screen one,
-        // before its rows.)
+        // (Where there is slack for a row: a search step has none.)
         if (firsts[k] + 1 + counts[k] <= MAIL_STATE_MAX && kept >= counts[k] + 2)
             CHECK(mailbox_window(mb, firsts[k] + 1, counts[k]));
         CHECK_EQ(fs_mem_calls(FS_MEM_READ), before);
@@ -633,6 +636,36 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), fs_mem_calls(FS_MEM_CLOSE));
     // The state was read in 4 KB pieces: 8 reads and a header, not a record at a time.
     CHECK(fs_mem_calls(FS_MEM_READ) < 100);
+}
+
+// A mailbox that keeps the fewest summaries, as the reader's on a board without PSRAM: 64 rows
+// in all, as before the tall screens (#1404). Its caller holds its screen to those rows; a
+// window that asks for more is cut to them, and the rows past them say they were not read.
+TEST(a_mailbox_that_keeps_the_fewest_has_64_rows_and_says_so_past_them) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 200; u++) {
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+    }
+    write_state(UV);
+    write_index();
+    keep = MAILBOX_KEEP_MIN;
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(mailbox_window(mb, 0, 20));                   // 20 rows and the 44 there is room for
+    CHECK(mailbox_row_cached(mb, 63) && !mailbox_row_cached(mb, 64));
+    CHECK(mailbox_window(mb, 100, 23));                 // a 24-row screen: 41 rows around its 23
+    CHECK(mailbox_row_cached(mb, 79) && mailbox_row_cached(mb, 142));
+    CHECK(!mailbox_row_cached(mb, 78) && !mailbox_row_cached(mb, 143));
+    unsigned before = fs_mem_calls(FS_MEM_READ);
+    CHECK(mailbox_window(mb, 0, MAILBOX_KEEP_MIN));     // the list of a 65-row screen: all of it
+    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 1 + 8 + 4);     // as a window always cost
+    for (size_t i = 0; i < MAILBOX_KEEP_MIN; i++)
+        CHECK(has(i, "S") && !has(i, "summary"));
+    CHECK(mailbox_window(mb, 0, SCREEN_ROWS_MAX - 1));  // a taller one: cut to what it keeps
+    CHECK(has(63, "S137x") && !has(63, "summary"));
+    CHECK(has(64, "(summary not read)") && has(198, "(summary not read)"));
+    keep = MAILBOX_KEEP_MAX;
 }
 
 // A stopped sync's .idx.new alone, and a screen at its tallest: a record read for each row.
@@ -650,7 +683,7 @@ TEST(a_tall_window_reads_a_stopped_syncs_index_too) {
     unsigned before = fs_mem_calls(FS_MEM_READ);
     CHECK(mailbox_window(mb, first, n));
     // The file's header and its 300 records for the map (14 pieces), then a record a row kept.
-    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 1 + 14 + MAILBOX_WINDOW_MAX);
+    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 1 + 14 + MAILBOX_KEEP_MAX);
     for (size_t i = first; i < first + n; i++) {
         char want[16];
         snprintf(want, sizeof(want), "S%ux", (unsigned)mailbox_uid(mb, i));
@@ -1026,11 +1059,27 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
     reset_lists();
     rec(1, MAIL_REC_STORED, 0);
     write_state(UV);
-    size_t need = mailbox_open_need();
-    CHECK(need >= HEAP_RESERVE + 4096 && need <= HEAP_RESERVE + 96 * 1024);
+    // Keeping the fewest summaries (64: a board without PSRAM) it takes what it took before the
+    // tall screens (#1404); keeping the most, 200 rows' more at 181 bytes each. What is asked
+    // for outside the two is taken as the nearer.
+    size_t least = mailbox_open_need(MAILBOX_KEEP_MIN), need = mailbox_open_need(MAILBOX_KEEP_MAX);
+    CHECK(least >= HEAP_RESERVE + 4096 && least <= HEAP_RESERVE + 72 * 1024);
+    CHECK_EQ(need - least, (MAILBOX_KEEP_MAX - MAILBOX_KEEP_MIN) * 181u);
+    CHECK_EQ(mailbox_open_need(0), least);
+    CHECK_EQ(mailbox_open_need(MAILBOX_KEEP_MIN + 1), least + 181);
+    CHECK_EQ(mailbox_open_need(100000), need);
     size_t before = heap_tag_used(HEAP_MAIL);
+    keep = MAILBOX_KEEP_MIN;
     CHECK_EQ(open_box(), MAILBOX_OK);
-    CHECK(heap_tag_used(HEAP_MAIL) >= before + 88 * 1024);   // the four bulk blocks and the rest
+    CHECK(heap_tag_used(HEAP_MAIL) >= before + 64 * 1024);   // the four bulk blocks and the rest
+    CHECK(heap_tag_used(HEAP_MAIL) <= before + 72 * 1024);
+    mailbox_close(mb);
+    mb = NULL;
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
+    keep = MAILBOX_KEEP_MAX;
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    CHECK(heap_tag_used(HEAP_MAIL) >= before + 100 * 1024);
+    CHECK(heap_tag_used(HEAP_MAIL) <= before + 106 * 1024);
     for (int i = 0; i < 5; i++)
         CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
     size_t held = heap_tag_used(HEAP_MAIL);
@@ -1042,14 +1091,14 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
     CHECK_EQ(heap_tag_used(HEAP_MAIL), before);
     free_now = HEAP_RESERVE;                                 // not a byte over the reserve
     mailbox_t *none = (mailbox_t *)&need;
-    CHECK_EQ(mailbox_open(&none, &FS_USER, MAILDIR, STATE), MAILBOX_NO_MEMORY);
+    CHECK_EQ(mailbox_open(&none, &FS_USER, MAILDIR, STATE, keep), MAILBOX_NO_MEMORY);
     CHECK(none == NULL);
     free_now = SIZE_MAX;
     CHECK_EQ(heap_tag_used(HEAP_MAIL), before);              // and nothing left behind
     char longname[400];
     memset(longname, 'a', sizeof(longname) - 1);
     longname[sizeof(longname) - 1] = '\0';
-    CHECK_EQ(mailbox_open(&none, &FS_USER, longname, STATE), MAILBOX_BAD_PATH);
+    CHECK_EQ(mailbox_open(&none, &FS_USER, longname, STATE, keep), MAILBOX_BAD_PATH);
     CHECK(none == NULL);
     mailbox_close(NULL);
 }
@@ -1059,7 +1108,8 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
 TEST(a_mailbox_can_be_pointed_at_the_folder_a_sync_made) {
     fresh();
     reset_lists();
-    CHECK_EQ(mailbox_open(&mb, &FS_USER, "/var/mail/work/.Old", "/var/mail/_state/work/.Old.state"),
+    CHECK_EQ(mailbox_open(&mb, &FS_USER, "/var/mail/work/.Old", "/var/mail/_state/work/.Old.state",
+                          keep),
              MAILBOX_NOT_SYNCED);
     CHECK_EQ(mailbox_rows(mb), 0);
     rec(1, MAIL_REC_STORED, 0);
@@ -1095,6 +1145,7 @@ int main(void) {
     RUN(a_stopped_syncs_new_index_is_read_after_the_index);
     RUN(the_new_index_is_read_once_until_summaries_are_dropped);
     RUN(two_thousand_records_cost_a_few_reads_a_window);
+    RUN(a_mailbox_that_keeps_the_fewest_has_64_rows_and_says_so_past_them);
     RUN(a_tall_window_reads_a_stopped_syncs_index_too);
     RUN(the_cache_follows_uids_not_rows);
     RUN(a_card_that_fails_in_a_window_says_so);

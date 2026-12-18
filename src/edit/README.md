@@ -182,7 +182,9 @@ the mail reader (#967) will be the first command to stack them.
 - **Keys** go to the top view, after the host has taken the terminal's own: a new terminal
   (`KEY_ATTACHED`, the top view redrawn whole), a window change and the size answer. A new size
   goes to every view, so one uncovered later is already laid out for it. Ctrl-L stays a view's
-  key: it asks the host for the size (`fshost_ask_size()`).
+  key: it asks the host for the size (`fshost_ask_size()`). A program may hold its views to
+  fewer rows than the terminal has (`fshost_max_rows()`: the mail reader's 65 on a board without
+  PSRAM, where each row of its list costs memory); the terminal below them stays blank.
 - **Each pass** the host steps the top view, counts the console's held log messages for it, and
   sends as much of its frame as the channel takes. With the frame out and no work now, it makes
   the job's one wait (wake-on-event.md §3.4): the earliest of the view's own time, the terminal's

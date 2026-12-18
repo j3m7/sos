@@ -24,14 +24,28 @@
 #define PIECE 4096                  // the state file is read in pieces of this many bytes
 
 _Static_assert(PIECE % MAIL_STATE_RECORD == 0, "a piece holds whole state records");
-_Static_assert(MAILBOX_WINDOW_MAX >= LIST_SCAN_ROWS, "a window holds what a search reads at once");
-_Static_assert(MAILBOX_WINDOW_MAX >= SCREEN_ROWS_MAX, "a window holds every row of a frame");
+_Static_assert(MAILBOX_KEEP_MIN == LIST_SCAN_ROWS, "the fewest kept is what a search reads at once");
+_Static_assert(MAILBOX_KEEP_MAX >= SCREEN_ROWS_MAX - 1 + MAILBOX_WINDOW_SLACK,
+               "the most kept is every row of a frame and the rows around them");
 
+// The summaries kept: one block, this at its start and then the three arrays, `keep` entries
+// each (cache_bytes()).
 typedef struct {
-    uint32_t uid[MAILBOX_WINDOW_MAX];       // descending, as the rows were
-    uint8_t found[MAILBOX_WINDOW_MAX];      // the index had a record (else s[] is blank)
-    mail_summary_t s[MAILBOX_WINDOW_MAX];
+    mail_summary_t *s;
+    uint32_t *uid;                          // descending, as the rows were
+    uint8_t *found;                         // the index had a record (else s[] is blank)
 } cache_t;
+
+#define CACHE_HEAD ((sizeof(cache_t) + 7u) & ~(size_t)7)    // the summaries hold an int64_t
+
+static size_t keep_of(size_t keep) {
+    return keep < MAILBOX_KEEP_MIN ? MAILBOX_KEEP_MIN : keep > MAILBOX_KEEP_MAX ? MAILBOX_KEEP_MAX
+                                                                                 : keep;
+}
+
+static size_t cache_bytes(size_t keep) {
+    return CACHE_HEAD + keep * (sizeof(mail_summary_t) + sizeof(uint32_t) + sizeof(uint8_t));
+}
 
 struct mailbox {
     const fs_cred_t *who;
@@ -41,6 +55,7 @@ struct mailbox {
     tzrule_t tz;                            // the saved zone when the state was last read
     mail_fstate_t st;                       // st.r is recs
     uint32_t rows_n;
+    uint32_t keep;                          // entries the cache has room for
     uint32_t cached;                        // entries of cache->uid in use
     uint32_t newmap_n;                      // pairs of newmap[] in use (when newmap_built)
     bool newmap_built;                      // the .idx.new has been read since the last drop
@@ -52,9 +67,9 @@ struct mailbox {
     uint8_t piece[PIECE];
 };
 
-size_t mailbox_open_need(void) {
+size_t mailbox_open_need(size_t keep) {
     size_t bulk = MAIL_STATE_MAX * (sizeof(mail_rec_t) + sizeof(uint16_t) + sizeof(mail_index_map_t)) +
-                  sizeof(cache_t);
+                  cache_bytes(keep_of(keep));
     size_t sram = 0;
     if (FS_HEAP_FILES == HEAP_BULK)
         bulk += sizeof(mailbox_t);
@@ -153,8 +168,9 @@ static mailbox_result_t read_state(mailbox_t *mb) {
 }
 
 mailbox_result_t mailbox_open(mailbox_t **out, const fs_cred_t *who, const char *maildir,
-                              const char *state_file) {
+                              const char *state_file, size_t keep) {
     *out = NULL;
+    keep = keep_of(keep);
     if (strlen(maildir) >= MAIL_SYNC_PATH_MAX || strlen(state_file) >= MAIL_SYNC_PATH_MAX)
         return MAILBOX_BAD_PATH;
     mailbox_t *mb = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*mb));
@@ -162,7 +178,7 @@ mailbox_result_t mailbox_open(mailbox_t **out, const fs_cred_t *who, const char 
                                                 MAIL_STATE_MAX * sizeof(mail_rec_t));
     uint16_t *rows = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK,
                                               MAIL_STATE_MAX * sizeof(uint16_t));
-    cache_t *cache = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK, sizeof(*cache));
+    cache_t *cache = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK, cache_bytes(keep));
     mail_index_map_t *newmap = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK,
                                                         MAIL_STATE_MAX * sizeof(*newmap));
     if (!mb || !recs || !rows || !cache || !newmap) {
@@ -179,7 +195,11 @@ mailbox_result_t mailbox_open(mailbox_t **out, const fs_cred_t *who, const char 
     snprintf(mb->state, sizeof(mb->state), "%s", state_file);
     mb->recs = recs;
     mb->rows = rows;
+    cache->s = (mail_summary_t *)(void *)((uint8_t *)cache + CACHE_HEAD);
+    cache->uid = (uint32_t *)(void *)(cache->s + keep);
+    cache->found = (uint8_t *)(cache->uid + keep);
     mb->cache = cache;
+    mb->keep = (uint32_t)keep;
     mb->newmap = newmap;
     mb->st.r = recs;
     mb->st.cap = MAIL_STATE_MAX;
@@ -385,7 +405,7 @@ static bool index_seek(mailbox_t *mb, uint32_t count, uint32_t uid, uint32_t *po
 // can't be read.
 static bool index_fill(mailbox_t *mb, uint32_t count, uint32_t pos, unsigned n) {
     cache_t *c = mb->cache;
-    if (n == 0 || n > MAILBOX_WINDOW_MAX)
+    if (n == 0 || n > mb->keep)
         return true;
     uint32_t newest = c->uid[0], last = 0;
     int k = (int)n - 1;                     // the oldest entry not yet passed
@@ -402,7 +422,7 @@ static bool index_fill(mailbox_t *mb, uint32_t count, uint32_t pos, unsigned n) 
             const uint8_t *p = mb->piece + (size_t)i * MAIL_INDEX_RECORD;
             uint32_t uid = get32(p);
             if (uid <= last) {              // not in order: not an index after all
-                memset(c->found, 0, sizeof(c->found));
+                memset(c->found, 0, mb->keep);
                 return true;
             }
             last = uid;
@@ -429,7 +449,7 @@ static bool index_fill(mailbox_t *mb, uint32_t count, uint32_t pos, unsigned n) 
 // card couldn't be read.
 static bool read_idx(mailbox_t *mb, unsigned cnt) {
     char path[MAIL_SYNC_PATH_MAX];
-    if (cnt == 0 || cnt > MAILBOX_WINDOW_MAX || !mail_index_path(mb->state, false, path, sizeof(path)))
+    if (cnt == 0 || cnt > mb->keep || !mail_index_path(mb->state, false, path, sizeof(path)))
         return true;
     fs_err_t err = fs_open(&mb->f, mb->who, path, FS_O_READ);
     if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
@@ -488,7 +508,7 @@ static bool new_map(mailbox_t *mb) {
 // The entries still without a summary from the .idx.new. False if the card couldn't be read.
 static bool read_new(mailbox_t *mb, unsigned cnt) {
     cache_t *c = mb->cache;
-    if (cnt == 0 || cnt > MAILBOX_WINDOW_MAX)
+    if (cnt == 0 || cnt > mb->keep)
         return true;
     bool missing = false;
     for (unsigned k = 0; k < cnt && !missing; k++)
@@ -532,8 +552,8 @@ static bool read_new(mailbox_t *mb, unsigned cnt) {
 bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
     if (first >= mb->rows_n)
         return true;
-    if (n > MAILBOX_WINDOW_MAX)
-        n = MAILBOX_WINDOW_MAX;
+    if (n > mb->keep)
+        n = mb->keep;                       // (a caller that kept its promise never asks for more)
     if (n > mb->rows_n - first)
         n = mb->rows_n - first;
     bool all = true;
@@ -546,8 +566,8 @@ bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
     // are here too. Not for a search step's rows: a search moves on by whole steps, so the rows
     // around one would be read for nothing, and a step reads what it always did.
     size_t cnt = n == LIST_SCAN_ROWS ? n : n + MAILBOX_WINDOW_SLACK;
-    if (cnt > MAILBOX_WINDOW_MAX)
-        cnt = MAILBOX_WINDOW_MAX;
+    if (cnt > mb->keep)
+        cnt = mb->keep;
     if (cnt > mb->rows_n)
         cnt = mb->rows_n;
     size_t mid = first + n / 2, from = mid > cnt / 2 ? mid - cnt / 2 : 0;

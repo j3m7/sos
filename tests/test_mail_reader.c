@@ -1253,24 +1253,44 @@ TEST(the_rows_follow_the_width_the_date_goes_first_then_the_sender_shortens) {
     nothing_left();
 }
 
-// A screen at its tallest shows more rows than a search step reads (64): each has its summary,
-// at the top of the folder and at its end (#1404: the rows below the 64th had none).
-TEST(a_tall_screen_shows_the_summary_of_every_row) {
+// A terminal at its tallest (#1404: the rows below the 64th showed no summary). With PSRAM the
+// list takes every row and each has its summary, at the top of the folder and at its end.
+// Without it (the Pico 2 W) the reader's screens stop at 65 rows, the ones its 64 summaries
+// cover and the status row, and the terminal below them stays blank: the list, a message on top
+// of it, and the list again.
+TEST(a_tall_terminal_is_all_used_with_psram_and_65_rows_of_it_without) {
     fresh();
     folder(300);
     run_mail("mail");
     resize(SCREEN_ROWS_MAX, 80);
+#ifdef SOS_MAIL_PSRAM
     const int rows = SCREEN_ROWS_MAX - 1;               // the last one is the status row
+#else
+    const int rows = 64;
+#endif
+    char top[24], last[24];
     for (int r = 0; r < rows; r++)
         CHECK(shows(r, "Subject") && !shows(r, "summary"));
-    CHECK(shows(0, "Subject 300") && shows(rows - 1, "Subject 102"));
+    snprintf(last, sizeof(last), "Subject %d", 301 - rows);
+    CHECK(shows(0, "Subject 300") && shows(rows - 1, last));
+    CHECK(shows(rows, "work INBOX") && shows(rows, "1/300"));   // the status row, under the list
+    for (int r = rows + 1; r < SCREEN_ROWS_MAX; r++)
+        CHECK(t_line(r)[strspn(t_line(r), " ")] == '\0');       // nothing below it
     keys("G");                                          // the oldest message on the last row
     for (int r = 0; r < rows; r++)
         CHECK(shows(r, "Subject") && !shows(r, "summary"));
-    CHECK(shows(0, "Subject 199") && shows(rows - 1, "Ana1 "));
+    snprintf(top, sizeof(top), "Subject %d", rows);
+    CHECK(shows(0, top) && shows(rows - 1, "Ana1 "));
     keys("k");                                          // a row up: the same screen, no row lost
-    CHECK(shows(0, "Subject 199") && shows(rows - 1, "Ana1 ") && cursor_row() == rows - 2);
+    CHECK(shows(0, top) && shows(rows - 1, "Ana1 ") && cursor_row() == rows - 2);
+    keys("\r");                                         // a message: the same rows of the terminal
+    CHECK(row_with("Body of message 2") >= 0);
+    for (int r = rows + 1; r < SCREEN_ROWS_MAX; r++)
+        CHECK(t_line(r)[strspn(t_line(r), " ")] == '\0');
+    keys("q");
+    CHECK(shows(0, top) && shows(rows, "work INBOX"));
     resize(24, 80);
+    CHECK(shows(23, "work INBOX"));                     // a terminal under the limit: all of it
     keys("q");
     nothing_left();
 }
@@ -3172,7 +3192,7 @@ TEST_MAIN(
     RUN(a_sync_goes_on_while_the_session_is_detached_and_its_result_is_there_on_attach);
     RUN(a_card_pulled_out_or_replaced_during_a_sync_ends_it_and_the_reader_says_so);
     RUN(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again);
-    RUN(a_tall_screen_shows_the_summary_of_every_row);
+    RUN(a_tall_terminal_is_all_used_with_psram_and_65_rows_of_it_without);
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(h_in_the_message_view_says_the_readers_keys_not_the_pagers);
     RUN(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it);
