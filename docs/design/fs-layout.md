@@ -185,105 +185,70 @@ its target, then moved into place:
 
 The staging directory must not be writable by anyone who can't write the target. Otherwise a
 file staged for `/var/conf` in an SSH-writable `/var/tmp` could be swapped between the write and
-the move (Email Support). FatFs `f_rename` moves a file between directories of one volume, so a
-staged file is moved, not copied.
+the move (Email Support). A rename moves a file between directories of one volume, so a staged
+file is moved, not copied.
 
-**One way to replace a file** (phase 3), replacing the five:
-1. Write `tmp/<n>.new` and close it (the close syncs it).
-2. Write `tmp/<n>.dst`, holding `new` or `replace` (whether the target exists) and the target's
-   path, and close it.
-3. If the target exists, move it to `tmp/<n>.old`.
-4. Move `tmp/<n>.new` to the target.
-5. Delete `tmp/<n>.old`, then `tmp/<n>.dst`.
+**One way to replace a file** (since ext4 phase 4, step 8, #1354):
+1. Write `tmp/<n>.new` and close it.
+2. Rename `tmp/<n>.new` over the target: `fs_rename()` with `FS_RENAME_REPLACE` when the target
+   is there, a plain rename when it isn't (`stage_commit_new()` refuses a target that is there).
 
-`<n>` is a short unique name, so FatFs's lack of rename-over-existing never bites inside `tmp`.
+`<n>` is a short unique name (8 hex digits); `.new` is created only if new. The replace is one
+journal transaction ([ext4.md](ext4.md) §5.2, patch 3): the new file takes the target's name and
+the old file moves to the ext4 backend's removal directory, `/.removing`, which no path reaches.
+The backend removes a short old file just after, in the same call, and a long one (past 1 MB) a
+step at a time in `fs_background()`; whatever a reset leaves there, the next mount's background
+work removes.
 
-`.dst` is written only after `.new` is complete, so a `.dst` means its `.new` was whole when
-the commit began.
+What a cut leaves:
 
-**Writers are serialized by the main loop.** Step 1 may span many passes (a download), but steps
-2-5 run in one call, with nothing yielding between them. Core 1 (Lua) writes the card only
-through core 0. So two replaces of the same target never interleave: each has its own `<n>`,
-and the second commit replaces the first's result (the last writer wins). No lock is needed. A
-store whose writers must not race at all keeps one job at a time, as `man install` and
-`time zone install` already do. The logs don't use this scheme: they append, and rotation
-renames to `.1`.
-
-**The sweep at mount** empties the three staging directories. First it settles each replace a
-`.dst` names, from what a cut can leave:
-
-| Left in `tmp` | Target | Cut after | The sweep |
+| Cut | Target | Staging directory | Removal directory |
 |---|---|---|---|
-| `.new` | (any) | during step 1 | delete `.new`; the target is untouched |
-| `.new` `.dst` (empty) | (any) | inside step 2 | nothing moved yet: delete `.new`, then `.dst` |
-| `.new` `.dst` (`replace`) | present | step 2 | the replace never started: delete `.new`, then `.dst`; keep the target |
-| `.new` `.dst` | missing | step 2 (a new file) or step 3 | finish: step 4, then step 5 |
-| `.dst` `.old` | present | step 4 | step 5: delete `.old`, then `.dst` |
-| `.dst` | present | step 5, between the deletes | delete `.dst` |
-| `.dst` `.old` | missing | — (`.new` vanished: card damage, or a console user deleted it) | put `.old` back as the target, then delete `.dst` |
-| `.new` `.dst` (`new`) | present | **inside** step 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
-| `.new` `.dst` `.old` | present | **inside** step 3 or 4 (see below) | touch nothing; log it; leave it for `sd check fix` |
-| `.old`, no `.dst` | (any) | — (damage) | touch nothing; log it |
+| during step 1 | the old file (or none) | `.new`, maybe part-written | — |
+| before step 2's transaction commits | the old file (or none) | `.new`, or part of it (grouped) | maybe made, empty |
+| after it, before the old file is removed | the new file | — | the old file |
+| after the removal | the new file | — | — |
 
-The last rows exist because FatFs's `f_rename` adds the new directory entry before it removes
-the old one (#357). A cut inside step 3 or step 4 can leave two entries for one file. For
-example, after a cut inside step 4, `.new` and the target share the same clusters. Deleting
-either would free clusters the other still uses. So the sweep leaves those sets, logs
-`staging: <n> needs sd check fix`, and moves on.
+So the target is always the whole old file or the whole new one, and neither directory gathers
+more than one stage's leftovers per cut. The host tests cut the power after every write of a
+commit (below).
 
-Two rows came out of building it (phase 3):
-- **`.dst` records `new` or `replace`.** Without it, a cut inside step 4 of a new file (`.new`
-  and the target on the same clusters, no `.old`) looks exactly like a replace that never
-  started, and deleting `.new` would free the target's clusters.
-- **An empty `.dst`.** A cut inside step 2 can leave `.dst`'s directory entry with no bytes.
-  An empty one with no `.old` means nothing was moved yet. FatFs wrote a file's data before the
-  size in its entry, so there a record with a size was whole; over ext4 it can be part-written
-  (below).
+Until step 8 a replace went through a record (`tmp/<n>.dst`), the target moved aside to
+`tmp/<n>.old`, and a sweep that read the records at mount to finish or undo a cut replace, since
+FatFs's `f_rename` could neither replace its target nor be cut safely (#357). A card written by an
+image from before step 8 can still hold those files; the sweep removes them with the rest and
+acts on none (below).
+
+**Writers are serialized by the main loop.** Step 1 may span many passes (a download), but step
+2 runs in one call. Core 1 (Lua) writes the card only through core 0. So two replaces of the same
+target never interleave: each has its own `<n>`, and the second commit replaces the first's
+result (the last writer wins). No lock is needed. A store whose writers must not race at all keeps
+one job at a time, as `man install` and `time zone install` already do. The logs don't use this
+scheme: they append, and rotation renames to `.1`.
+
+**The sweep at mount** empties the three staging directories, as `FS_SYSTEM`. What it finds there
+is a `.new` a cut left, the `.new`, `.dst` and `.old` files of an image from before step 8, or
+anything else someone put there (`/var/tmp` is SSH-writable). It removes every file and acts on
+none: no record is read, no `.old` put back and no `.new` moved in, since a commit is one rename
+and the target already holds the old file or the new one. Directories inside a staging directory
+are left. It logs nothing for what it removes.
 
 `tests/test_stage.c`'s ext4 twin (`test_stage_ext4`) cuts power on an ext4 RAM disk after each
-write of a commit, with the layer's grouping off, so after each step and inside each rename,
-unlink and close. It also cuts each sweep after each of its writes, then sweeps again. Each cut
-image must pass `e2fsck -fn` (the image a settling sweep leaves is checked for the last cut of
-each run, not for every one). After each sweep the target must read as the whole old file or the
-whole new one, the staging directory must be empty, and a second sweep must change nothing.
-The one set it lets the sweep leave is one whose `.dst` a cut left part-written (stage.c writes
-the record in three calls, and over ext4 each can reach the card alone): the sweep finds that
-record bad and leaves the set, with the target as it was before the commit.
-
-**The sweep trusts `.dst` only within its own tree.** The staging directories are protected, so
-only SOS (or a console user) writes a `.dst`. Even so, the sweep resolves the path inside it
-(`path_resolve()`) and acts only if it is:
-- absolute, with no `..` left after resolving;
-- inside the same protected tree as the staging directory (`/sys/tmp` → `/sys/…`,
-  `/var/conf/tmp` → `/var/conf/…`, `/var/tmp` → `/var/mail/…` or `/var/lua/…`);
-- not inside a staging directory.
-
-Anything else is logged (`staging: <n>: target outside its tree, ignored`) and left in place
-for a console user to look at. `/var/tmp` is SSH-writable, so a `.dst` there can be forged, but
-it can only move files within `/var/mail` and `/var/lua`, which SSH can change anyway.
+write of a commit, with the layer's grouping off and in its default mode, and cuts each sweep
+after each of its writes, then sweeps again. Each cut image must pass `e2fsck -fn`. After each
+sweep the target must read as the whole old file or the whole new one, the staging directory must
+be empty, a second sweep must change nothing, and the removal directory must hold at most the one
+old file, gone once `fs_background()` has run. An old image's leftovers, with the sweep that
+clears them cut after every write, leave every target as it was.
 
 **Limits:**
-- This protects file contents, not FAT's directory consistency. `f_rename` adds the new entry
-  before removing the old (#357), so a cut between the two leaves two entries for one file;
-  `sd check fix` repairs that.
-- **The sweep's work per mount is bounded** (#555), so a staging directory full of files
-  (`/var/tmp` is SSH-writable) can't hold a mount near the watchdog. Per directory and mount:
-  - It reads at most `ENTRIES_MAX`, 512, entries (about 1 ms a directory sector, #357). At 512
-    it can't know the rest, and a set may lie past the cut; settling half a set is unsafe, so no
-    set is settled that mount and only other files (strays) are removed. Exactly 512 entries
-    counts as more: one extra read would tell them apart, not worth it for now.
-  - It settles at most `SETS_MAX`, 32, sets; the rest wait for the next mount.
-  - It removes at most `STRAYS_MAX`, 16, other files.
-  - Staged names (`<n>.new`, `.dst`, `.old`) are never strays: a set not settled this time may
-    hold the only copy of its target (`.old`) or share its clusters (`.new`).
-  - A read error leaves the directory untouched that mount (`staging: <dir> can't be read`): a
-    set seen without its `.old` would look like a replace that never started.
-
-  So a staging directory holding more than 512 staged files never shrinks by itself: SOS writes
-  one set at a time, so only a forged flood (in `/var/tmp`) or damage gets there, and the mount
-  log says `holds more than 512 entries`. Thin it by hand on the console: delete `.new` files
-  whose set has no `.old` and no `.dst` (look at each `.dst` before deleting a set) until under
-  512 are left, and the next mount settles the rest.
+- **The sweep's work per mount is bounded** (#555), so a staging directory full of files can't
+  hold a mount near the watchdog. Per directory and mount it tries at most 16 files
+  (`REMOVE_MAX`), each found by a scan that stops at the first file and reads at most 512 entries
+  (`ENTRIES_MAX`); the rest wait for the next mount, so a flood shrinks by 16 a mount. A file it
+  may not remove is passed over, so it doesn't hold the rest back at every mount; the card
+  failing (`FS_IO`, `FS_ROFS`) ends that directory's sweep for the mount, and a read error does
+  too, logged (`staging: <dir> can't be read; left for the next mount`).
 - The user's own files keep their beside-the-file temporaries. The editor's `.~edit` recovery
   and the `.part` of `fetch`, `gzip` and `tar` stay as they are.
 

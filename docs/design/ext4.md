@@ -393,10 +393,10 @@ costs a rewrite if left for later:
    caller's `stage_t`, with the cred the stage was opened with, and the layout check's result
    and the path that failed come back in a buffer the caller passes (`where`). One static is
    left by design: the name counter. A name must differ from every other stage's, so the
-   counter is shared; a counter per `stage_t` would start again at each stage and stat the
-   names of every open stage first. It is only a hint: a name is used only when none of its
-   files is there, and `.new` is created only if new (`FS_O_EXCL`). Two stages that read the
-   same value can't share a name: the second's open says `FS_EXIST`, and it tries the next.
+   counter is shared; a counter per `stage_t` would start again at each stage and try the
+   names of every open stage first. It is only a hint: `.new` is created only if new
+   (`FS_O_EXCL`). Two stages that read the same value can't share a name: the second's open
+   says `FS_EXIST`, and it tries the next.
    Any other helper that moves onto the layer keeps its state in a struct the caller owns, or
    goes inside the layer under its lock.
 8. **A callback runs with no `fs_*` call in progress.** Where a helper calls its caller back
@@ -663,7 +663,6 @@ Phase 4 deletes; each row is confirmed when it is removed.
 
 | Where | Goes | Stays |
 |---|---|---|
-| `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `tests/` | The FatFs fake | Every behaviour test, on the layer |
 | `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |

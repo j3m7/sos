@@ -667,8 +667,8 @@ static bool load_state(mail_sync_t *y) {
 }
 
 // Write the state through files/stage.h: staged in the tree's staging directory (/var/tmp for
-// /var/mail), then moved into place, so a power cut leaves the old state or the new one, and the
-// sweep at mount settles whatever a cut left.
+// /var/mail), then moved into place in one rename, so a power cut leaves the old state or the new
+// one; the sweep at mount removes what a cut left in staging.
 static bool save_state(mail_sync_t *y) {
     // The index's waiting records first: the state is written over them. (Not while a download's
     // file is open: none is when the state is saved.)
