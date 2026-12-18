@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Paths compared as FatFs resolves them (samepath.h).
+// Paths compared by what the card says they name (samepath.h).
 
 #include "files/samepath.h"
 
@@ -9,18 +9,12 @@
 
 #include "fs/fs.h"
 
-#define SAMEPATH_MAX 256                // as the file commands' paths (FatFs long names: 255)
+#define SAMEPATH_MAX 256                // as the file commands' paths (a name: 255 bytes)
 
-// samepath_stored(), and what it found of the entry (st, if not NULL): its fs_stat_t when every
-// component exists. The root is found, a directory, without a lookup.
-static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t *st) {
+// `path` with its separators made single and no '/' at the end, into out; false if it doesn't
+// fit. A name is its bytes on the card (ext4), so this is the path as the card names it.
+static bool canonical(const char *path, char *out, size_t cap) {
     size_t in = 0, len = 0;
-    bool found = true;                  // every component so far exists
-    if (st) {
-        memset(st, 0, sizeof(*st));
-        st->found = true;
-        st->st.kind = FS_KIND_DIR;
-    }
     if (cap < 2 || path[0] != '/')
         return false;
     out[len++] = '/';
@@ -36,80 +30,62 @@ static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t
         if (len + n >= cap)
             return false;
         memcpy(out + len, path + in, n);
-        out[len + n] = '\0';
-        in += n;
-        // The fs_stat_t goes straight into st: the last component's stays there when every one
-        // was found. A directory named by itself ("." or "..") is answered unnamed: f_stat()
-        // refused it, and it stays as given, not found, as then. The lookups are FS_USER's: the
-        // layer checks no reads yet, and the caller renames with its own cred afterwards; the
-        // user model gives samepath the caller's.
-        fs_stat_t scratch;
-        fs_stat_t *entry = st ? &st->st : &scratch;
-        if (found && fs_stat(&FS_USER, out, entry) == FS_OK && entry->name[0]) {
-            // The entry's identity: its one name as stored (exFAT keeps no 8.3 name).
-            size_t m = strlen(entry->name);
-            if (len + m >= cap)
-                return false;
-            memcpy(out + len, entry->name, m + 1);
-            n = m;
-        } else {
-            found = false;
-        }
         len += n;
+        out[len] = '\0';
+        in += n;
     }
-    if (st)
-        st->found = found;
+    return true;
+}
+
+// canonical(), and what the card has there (st, if not NULL): its fs_stat_t when the path
+// exists, one lookup. The root is found, a directory, without a lookup. The lookup is FS_USER's:
+// the layer checks no reads yet, and the caller renames with its own cred afterwards; the user
+// model gives samepath the caller's.
+static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t *st) {
+    if (st) {
+        memset(st, 0, sizeof(*st));
+        st->found = true;
+        st->st.kind = FS_KIND_DIR;
+    }
+    if (!canonical(path, out, cap))
+        return false;
+    if (st && strcmp(out, "/"))
+        st->found = fs_stat(&FS_USER, out, &st->st) == FS_OK;
     return true;
 }
 
 bool samepath_stored(const char *path, char *out, size_t cap) {
-    return stored_stat(path, out, cap, NULL);
+    return canonical(path, out, cap);
 }
 
-// The last component of an absolute path.
-static const char *last_name(const char *path) {
-    const char *end = path + strlen(path);
-    while (end > path + 1 && end[-1] == '/')
-        end--;
-    const char *p = end;
-    while (p > path && p[-1] != '/')
-        p--;
-    return p;
-}
-
-// The length of the last component (up to a trailing '/').
-static size_t name_len(const char *name) {
-    return strcspn(name, "/");
+// Is the entry found at both paths one file (an inode under two names: a hard link made on a
+// computer)? Only when the card gives identities (fs_stat_t.id: ext4's inode and generation).
+static bool same_inode(const samepath_stat_t *a, const samepath_stat_t *b) {
+    return a->found && b->found && a->st.id.ino && a->st.id.ino == b->st.id.ino &&
+           a->st.id.gen == b->st.id.gen;
 }
 
 samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t *ss,
                               samepath_stat_t *ds) {
     // The one scratch pair (samepath.h: used only inside this call; core 0, never re-entered).
     static char s[SAMEPATH_MAX], d[SAMEPATH_MAX];
-    samepath_stat_t own;                // src's, when the caller doesn't want it
-    samepath_stat_t *sst = ss ? ss : &own;
-    if (ds)
-        memset(ds, 0, sizeof(*ds));
-    if (!stored_stat(src, s, sizeof(s), sst) || !stored_stat(dst, d, sizeof(d), ds)) {
+    samepath_stat_t own, own_d;         // src's and dst's, when the caller doesn't want them
+    samepath_stat_t *sst = ss ? ss : &own, *dst_st = ds ? ds : &own_d;
+    if (!stored_stat(src, s, sizeof(s), sst) || !stored_stat(dst, d, sizeof(d), dst_st)) {
         memset(sst, 0, sizeof(*sst));   // not looked at in full: nothing found
-        if (ds)
-            memset(ds, 0, sizeof(*ds));
+        memset(dst_st, 0, sizeof(*dst_st));
         return SAMEPATH_TOO_LONG;
     }
     if (!strcmp(s, "/"))
         return SAMEPATH_INSIDE;         // everything is below the root
-    // The walk above stat'ed every component of s: the last one's fs_stat_t is the entry's, by
-    // the same names the card stores (no second lookup).
     if (!sst->found)
         return SAMEPATH_APART;          // no source: the rename says so
-    if (!strcmp(s, d)) {
-        // One entry. The same last name as typed for both: nothing to rename.
-        const char *ns = last_name(src), *nd = last_name(dst);
-        size_t n = name_len(ns);
-        return n == name_len(nd) && !memcmp(ns, nd, n) ? SAMEPATH_SAME : SAMEPATH_RESPELLED;
-    }
+    // One entry: the same path, or the same inode under another name.
+    if (!strcmp(s, d) || same_inode(sst, dst_st))
+        return SAMEPATH_SAME;
+    // Below the source directory (one name each: ext4 has no links to directories, and the
+    // layer follows none). Below a file isn't a place: the rename says so, not "into itself".
     size_t n = strlen(s);
-    // Below a file isn't a place: f_rename() says so (FR_NO_PATH), not "into itself".
     if (sst->st.kind == FS_KIND_DIR && !strncmp(s, d, n) && d[n] == '/')
         return SAMEPATH_INSIDE;
     return SAMEPATH_APART;
@@ -128,7 +104,6 @@ const char *samepath_refusal(samepath_t r) {
     case SAMEPATH_TOO_LONG:
         return "path too long";
     case SAMEPATH_APART:
-    case SAMEPATH_RESPELLED:
         break;
     }
     return NULL;

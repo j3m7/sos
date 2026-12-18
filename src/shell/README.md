@@ -100,8 +100,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   After a command or word marked `SHELL_PATH` the words are paths: `complete.c` asks
   `shell_list_dir()` (files.c: only while the card is mounted, at most 256 entries, since the
   main loop waits) for the directory named up to the last `/`, and offers its entries that start
-  with the rest in any ASCII case, as FAT matches names (the typed part is then rewritten in the
-  name's case; commands and words stay exact); a directory ends with `/` instead of a space, and
+  with the rest; a directory ends with `/` instead of a space, and
   `SHELL_DIR` keeps to directories. The line is read with the shell's quoting rules
   (`words_at()` in words.c, up to the cursor): the word starts after the last unquoted space or
   operator, a quote open at the cursor is part of it, and it and the words before it in its
@@ -110,7 +109,8 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   a path. What Tab adds is spelt for the line (`tab_spell()` in shell_core.c): a space, quote,
   `\`, `|` or `>` backslash-escaped outside quotes, raw inside the open quote (`'` as `'\''`
   inside `'...'`, `"` and `\` escaped inside `"..."`), which stays open (no space after a whole
-  match there); the case rewrite changes only the typed letters, so the spelling stays valid.
+  match there). Names match what was typed byte for byte, case included (a name is its bytes on
+  the card).
   A `SHELL_NOSPACE` word (`https://`) ends with nothing instead of a space, and a word list that
   is a `shell_values_t` (`SHELL_VALUES_OF`) comes from a function: key numbers, saved networks,
   hosts. Those values pass the file-name check; their notes (a key's comment, an SSID) show only

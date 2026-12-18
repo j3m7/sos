@@ -111,11 +111,13 @@ TEST(old_name_is_cut_like_part) {
 }
 
 // A name at the limit that ends in the suffix would be cut to itself: one character more is cut,
-// so the temporary is never the file (FAT folds ASCII case, so ".OLD" counts too).
+// so the temporary is never the file. A name is its bytes: ".OLD" is another name than ".old".
 TEST(a_cut_name_is_never_the_name_itself) {
     char p[600], w[600];
-    strcat(rep(p, "/d/", "x", 246), ".OLD");                                 // 253 bytes
+    strcat(rep(p, "/d/", "x", 246), ".old");                                 // 253 bytes
     CHECK(old_name(out, sizeof(out), p) && !strcmp(out, strcat(rep(w, "/d/", "x", 245), ".old")));
+    strcat(rep(p, "/d/", "x", 246), ".OLD");
+    CHECK(old_name(out, sizeof(out), p) && !strcmp(out, strcat(rep(w, "/d/", "x", 246), ".old")));
     strcat(rep(p, "/d/", "x", 245), ".part");
     CHECK(is(p, strcat(rep(w, "/d/", "x", 244), ".part")));
 }

@@ -58,7 +58,6 @@ typedef struct glob_fs {
     // the end, or with fs->why set when the read failed.
     const char *(*next)(struct glob_fs *fs, bool *dir);
     void (*close)(struct glob_fs *fs);
-    glob_fold_fn fold;
     const char *why;            // why a read failed: set by open and next
 } glob_fs_t;
 

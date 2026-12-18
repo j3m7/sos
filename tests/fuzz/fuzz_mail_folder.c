@@ -5,8 +5,6 @@
 // gives "" (INBOX) or "." + levels that pass path_name_check() and hold no '/' or '\'; and the
 // mapping is reversible: undoing the %XX escapes level by level gives back the decoded server
 // name, levels joined with its delimiter (so two server names never share a directory).
-// mail_folder_same() is reflexive, and the same only when the bytes are: ext4 names are their
-// bytes.
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -35,20 +33,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();
         return 0;
     }
-    if (!mail_folder_same(out, out))
-        abort();
-    // Against the name with its ASCII letters' case swapped: the same, both ways round, only
-    // when the bytes are (a name with no letter); ext4 keeps the two as two directories.
-    char swapped[MAIL_FOLDER_MAX + 1];
-    for (size_t i = 0;; i++) {
-        char c = out[i];
-        swapped[i] = (char)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ? c ^ 0x20 : c);
-        if (!c)
-            break;
-    }
-    bool same = strcmp(out, swapped) == 0;
-    if (mail_folder_same(out, swapped) != same || mail_folder_same(swapped, out) != same)
-        abort();
     if (out[0] == '\0')
         return 0;                               // INBOX
     if (out[0] != '.' || strchr(out, '/') || strchr(out, '\\') || path_name_check(out))

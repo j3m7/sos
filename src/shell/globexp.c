@@ -253,9 +253,9 @@ static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash)
     while (ok && (name = fs->next(fs, &is_dir)) != NULL) {
         if (!counted(r, 1))
             ok = false;
-        else if (!strcmp(name, "?") || !strcmp(name, ".") || !strcmp(name, ".."))
-            continue;                       // "?": a name too long for FatFs to return (§3.2)
-        else if ((!dirs || is_dir) && glob_match(comp, name, fs->fold))
+        else if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        else if ((!dirs || is_dir) && glob_match(comp, name))
             ok = push(r, r->b->off[dir], name, strlen(name), slash ? "/" : "");
     }
     if (ok && fs->why) {                    // a read error: never a partial list
@@ -271,7 +271,7 @@ static void sort(run_t *r, int first) {
     for (int i = first + 1; i < r->n; i++) {
         uint16_t o = b->off[i];
         int j = i;
-        for (; j > first && glob_compare(b->names + b->off[j - 1], b->names + o, r->fs->fold) > 0;
+        for (; j > first && glob_compare(b->names + b->off[j - 1], b->names + o) > 0;
              j--)
             b->off[j] = b->off[j - 1];
         b->off[j] = o;
@@ -282,7 +282,7 @@ static void sort(run_t *r, int first) {
 // offsets [first, r->n), sorted. False (r->why set) at a limit or a read error.
 //
 // The parts before the first wildcard are joined as typed. From the first wildcard on, every
-// part is matched by reading its directory, a part without wildcards too (case folded, as an
+// part is matched by reading its directory, a part without wildcards too (by its bytes, as an
 // open would find it), but for "." and "..", joined as typed. GLOB_SCAN_MAX counts the entries
 // read and a fixed price for each directory opened past the first (§4.5). It doesn't count
 // what FatFs reads to find a directory again (its ancestors, from the root) or the deleted

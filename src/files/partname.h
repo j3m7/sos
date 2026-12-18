@@ -87,21 +87,6 @@ static inline bool partname_with(char *out, size_t cap, const char *path, const 
     return true;
 }
 
-// ASCII case folded, as FAT compares names: `a` and `b` name the same file.
-static inline bool partname_same(const char *a, const char *b) {
-    for (;; a++, b++) {
-        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
-        if (x >= 'a' && x <= 'z')
-            x -= 32;
-        if (y >= 'a' && y <= 'z')
-            y -= 32;
-        if (x != y)
-            return false;
-        if (!x)
-            return true;
-    }
-}
-
 // `path` + `suffix`, cut as partname_with() says. A cut name can come out as `path` itself (a
 // name at the limit ending in the suffix): then one character more is cut (one unit and one byte
 // less room, whichever bound cut it), which makes it shorter than `path` and so a different name.
@@ -109,7 +94,7 @@ static inline bool partname_side(char *out, size_t cap, const char *path, const 
     size_t room = PARTNAME_UNITS - strlen(suffix);
     if (!partname_with(out, cap, path, suffix, room, 0))
         return false;
-    return !partname_same(out, path) || partname_with(out, cap, path, suffix, room - 1, 1);
+    return strcmp(out, path) || partname_with(out, cap, path, suffix, room - 1, 1);
 }
 
 // The temporary name for `path` into out[cap]: false if there is none SOS can address, or it

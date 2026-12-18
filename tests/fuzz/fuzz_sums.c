@@ -46,7 +46,7 @@ static void check_line(const char *line, size_t len) {
         MUST(flags == sums_name_flags(e.name));
         // A safe name is relative and has no "..", ':' or control character.
         if (sums_name_safe(e.name)) {
-            MUST(e.name[0] != '/' && e.name[0] != '\\');
+            MUST(e.name[0] != '/');
             MUST(!strchr(e.name, ':') && !(flags & SUMS_NAME_CONTROL) && !strchr(e.name, '\n'));
             MUST(strcmp(e.name, "..") && strncmp(e.name, "../", 3) && !strstr(e.name, "/../"));
         }

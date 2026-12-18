@@ -6,7 +6,7 @@
 // random sequences on a real ext4 image: a rule changed here without the backend's changing
 // fails there, for the calls and names that test draws (its header says which it doesn't). The
 // rules:
-//   - Paths are absolute; '/' and '\' separate, and empty components are skipped. "." stays and
+//   - Paths are absolute; '/' separates, and empty components are skipped. "." stays and
 //     ".." goes up (the root's is the root). A path that ends in one of them, or "/", names a
 //     directory itself: fs_stat() gives it, unnamed, and the attribute calls change it; open,
 //     remove and rename refuse it (FS_INVAL), and mkdir says FS_EXIST. A separator after the
@@ -16,7 +16,7 @@
 //   - A name is its bytes: case counts, and dots and spaces at its end are part of it; up to 255
 //     bytes, and the whole path as the ext4 backend writes it under FS_MEM_PATH_MAX, else
 //     FS_NAMETOOLONG. (The characters no card name may have are the layer's to refuse: fs.c's
-//     path_ok().) No fs_name_fold(): the layer then folds nothing.
+//     path_ok().) '\' is a name's byte like any other.
 //   - A missing directory on the way: FS_NOPATH; a file on the way: FS_NOTDIR. fs_opendir() of a
 //     missing name is FS_NOPATH, of a file FS_NOTDIR.
 //   - "/.removing", the ext4 backend's own directory, and every path into it: FS_ACCES. It is
@@ -238,7 +238,7 @@ static int64_t clock_stamp(void) {
 // --- names and paths ------------------------------------------------------------------------
 
 static bool is_sep(char c) {
-    return c == '/' || c == '\\';
+    return c == '/';
 }
 
 static int find(int dir, const char *name) {
@@ -285,7 +285,7 @@ static fs_err_t walk(const char *path, walk_t *w) {
             p++;
         if (!*p)
             break;
-        size_t n = strcspn(p, "/\\");
+        size_t n = strcspn(p, "/");
         if (w->node == NONE)
             return FS_NOPATH;           // a directory on the way is missing
         if (!is_dir(w->node))

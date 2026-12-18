@@ -836,9 +836,6 @@ static const char *mapped_name(const folders_t *fs, const folder_t *f) {
     return fs->mapped + f->map_off;
 }
 
-static const char same_case[] = "the same name as another folder apart from case (FAT can't keep "
-                                "both)";
-
 static void folders_list(void *ctx, unsigned attrs, char delim, const char *name, size_t n,
                          bool cut) {
     folders_t *fs = ctx;
@@ -904,17 +901,6 @@ static void folders_map(folders_t *fs) {
         memcpy(fs->mapped + fs->mapped_used, out, n);
         fs->mapped_used += n;
     }
-    // Two passes: marking inside the comparison loop would leave the third of Work, work, WORK
-    // eligible (the first pair marked, then skipped in every later pair).
-    bool clash[FOLDERS_MAX] = {false};
-    for (unsigned i = 0; i < fs->n; i++)
-        for (unsigned k = i + 1; k < fs->n; k++)
-            if (!fs->f[i].why && !fs->f[k].why &&
-                mail_folder_same(mapped_name(fs, &fs->f[i]), mapped_name(fs, &fs->f[k])))
-                clash[i] = clash[k] = true;
-    for (unsigned i = 0; i < fs->n; i++)
-        if (clash[i])
-            fs->f[i].why = same_case;
 }
 
 static const char *special(unsigned attrs) {

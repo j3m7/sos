@@ -8,9 +8,9 @@
 // Over a small tree with the protected directories in it, and beside them the names that are
 // the same on exFAT and others here (/SYS, "/sys.", "/var "), names that look like "." and ".."
 // and aren't ("...", ".. ", ". "), and names with bytes past 0x7f, seeded random paths are made
-// of those names, ".", "..", a name that isn't there, both separators, doubled and trailing
-// ones, and now and then a character the layer refuses (anywhere in a name) or no separator at
-// the start. For each:
+// of those names, ".", "..", a name that isn't there, '/' and now and then '\' (a byte of a name,
+// not a separator), doubled and trailing separators, and now and then a character the layer
+// refuses (anywhere in a name) or no '/' at the start. For each:
 //   - the model says nothing reaches the card exactly where the layer says FS_INVAL;
 //   - where the card finds an entry, the model's path names the same entry (by its identity),
 //     and the model calls it protected exactly when it is one of the protected entries, which
@@ -159,13 +159,14 @@ static uint32_t below(uint32_t n) {
 static const char *const names[] = {
     "sys", "var", "conf", "mail", "home", "log", "x", "syslog", "SYS", "sys.", "var ", "..",
     ".", "..", "missing", "", "...", ".. ", ". ", "caf\xc3\xa9", "\xc3\xa9", "\xff", "..",
+    "q\"*<>?|",                                        // FAT refused these: bytes of a name here
 };
 #define NAMES (sizeof names / sizeof *names)
 
-// A character the layer refuses: one of "*:<>?|, DEL, or a control character.
+// A character the layer refuses: ':', DEL, or a control character.
 static char refused_char(void) {
-    uint32_t k = below(8 + 31);
-    return k < 8 ? "\"*:<>?|\x7f"[k] : (char)(k - 8 + 1);
+    uint32_t k = below(2 + 31);
+    return k < 2 ? ":\x7f"[k] : (char)(k - 2 + 1);
 }
 
 static void random_path(char *out, size_t cap) {
@@ -194,13 +195,12 @@ static void random_path(char *out, size_t cap) {
     out[len] = 0;
 }
 
-// p with every ".." name made "." (as a reader that stays would have it), or with every '\'
-// made a letter (as one that doesn't split there would): what the card finds for those tells
-// the paths that are protected only because ".." goes up, or only because '\' separates.
+// p with every ".." name made "." (as a reader that stays would have it): what the card finds
+// for it tells the paths that are protected only because ".." goes up.
 static void without_up(const char *p, char *out) {
     size_t len = 0;
     for (const char *c = p; *c;) {
-        size_t n = strcspn(c, "/\\");
+        size_t n = strcspn(c, "/");
         if (n == 2 && c[0] == '.' && c[1] == '.')
             out[len++] = '.';
         else {
@@ -214,17 +214,10 @@ static void without_up(const char *p, char *out) {
     out[len] = 0;
 }
 
-static void without_backslash(const char *p, char *out) {
-    size_t i = 0;
-    for (; p[i]; i++)
-        out[i] = p[i] == '\\' ? (i ? 'b' : '/') : p[i];
-    out[i] = 0;
-}
-
 // The model and the card agree on what a path names, to read and to change.
 TEST(the_model_names_what_the_card_finds) {
-    unsigned found = 0, found_protected = 0, refused = 0, itself = 0, by_up = 0, by_sep = 0,
-             not_by_up = 0, high = 0, made = 0, made_protected = 0;
+    unsigned found = 0, found_protected = 0, refused = 0, itself = 0, by_up = 0, not_by_up = 0,
+             high = 0, made = 0, made_protected = 0, made_backslash = 0;
     for (uint32_t seed = 1; seed <= SEEDS; seed++) {
         rng = 0x9E3779B97F4A7C15ull * seed + 1;
         char p[200], c[202], q[208];
@@ -277,6 +270,7 @@ TEST(the_model_names_what_the_card_finds) {
             }
             made++;
             made_protected += is;
+            made_backslash += strchr(p, '\\') != NULL;
             if (there)
                 CHECK_EQ(fs_remove(&FS_SYSTEM, c), FS_OK);
             CHECK_EQ(fs_stat(&FS_SYSTEM, p, &at), FS_NOENT);    // and gone by p's reading too
@@ -314,17 +308,15 @@ TEST(the_model_names_what_the_card_finds) {
         without_up(p, q);
         by_up += is && !finds_protected(q);
         not_by_up += !is && finds_protected(q);
-        without_backslash(p, q);
-        by_sep += is && !finds_protected(q);
     }
     // The paths reach every case: found, found protected, refused, a directory by itself, a
     // directory made; and the cases that tell one reading from another: protected only because
-    // ".." goes up, unprotected only because it does, protected only because '\' separates,
-    // a name with a byte past 0x7f.
+    // ".." goes up, unprotected only because it does, a directory made with a '\' in its path
+    // (a byte of a name), a name with a byte past 0x7f.
     printf("  found %u (%u protected, %u by itself, %u with a high byte), refused %u, made %u "
-           "(%u protected)\n  protected only by \"..\" going up %u, unprotected only by it %u, "
-           "protected only by '\\' separating %u\n", found, found_protected, itself, high,
-           refused, made, made_protected, by_up, not_by_up, by_sep);
+           "(%u protected, %u with a '\\')\n  protected only by \"..\" going up %u, unprotected "
+           "only by it %u\n", found, found_protected, itself, high, refused, made,
+           made_protected, made_backslash, by_up, not_by_up);
     CHECK(found > 2000);
     CHECK(found_protected > 300);
     CHECK(refused > 500);
@@ -332,16 +324,19 @@ TEST(the_model_names_what_the_card_finds) {
     CHECK(high > 100);
     CHECK(made > 500);
     CHECK(made_protected > 50);
-    CHECK(by_up >= 20);
+    CHECK(by_up >= 10);
     CHECK(not_by_up >= 20);
-    CHECK(by_sep >= 20);
+    CHECK(made_backslash >= 20);
 }
 
 // The same answer from ext4_model_path_protected(), which the targets call.
 TEST(the_one_call_says_the_same) {
     CHECK(ext4_model_path_protected("/sys"));
     CHECK(ext4_model_path_protected("/sys/log/syslog"));
-    CHECK(ext4_model_path_protected("\\sys\\x"));
+    CHECK(!ext4_model_path_protected("\\sys\\x"));               // not absolute: refused
+    CHECK(!ext4_model_path_protected("/sys\\x"));                // a name in the root
+    CHECK(ext4_model_path_protected("/sys/a\\..\\x"));           // a name in /sys
+    CHECK(ext4_model_path_protected("/sys/q\"*<>?|"));
     CHECK(ext4_model_path_protected("/var"));
     CHECK(ext4_model_path_protected("/var/"));
     CHECK(ext4_model_path_protected("/var/conf/tls/roots.pem"));

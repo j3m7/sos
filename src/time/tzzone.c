@@ -647,7 +647,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
     if (r == PLACE_MORE)
         return true;
     // The file given is the person's (root's: files_cred() is FS_ROOT).
-    if (r == PLACE_DONE && strcasecmp(c->src, TZZONE_BUNDLE) != 0 &&
+    if (r == PLACE_DONE && strcmp(c->src, TZZONE_BUNDLE) != 0 &&
         fs_remove(files_cred(sh), c->src) == FS_OK)
         shell_eprintf(sh, "removed %s\n", c->src);
     return from_end(c);

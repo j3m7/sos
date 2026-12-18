@@ -135,8 +135,8 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
 
 - **Only root can change `/var/conf`**, which holds the settings kept on the card (the
   roots file, mail accounts). Other users' shells and SFTP, Lua and cron can read it but not
-  write, delete or rename anything in it, under any spelling FatFs accepts (`/VAR/Conf.`, `\var\conf`,
-  `/x/../var/conf`).
+  write, delete or rename anything in it, under any spelling the card accepts (`/var//conf`,
+  `/x/../var/conf`; `/VAR/Conf` is another directory).
 - **A changed file isn't used** until it's approved again: TLS then logs a warning once and uses
   the built-in roots alone. The same happens if the file or the card is missing, so NTS keeps
   working without the card.

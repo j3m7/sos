@@ -82,9 +82,6 @@ typedef struct fs_backend {
     // The key of the file at `path` (FS_NOENT or FS_NOPATH when there is none), for the busy
     // checks and the log readers' rule before anything is changed.
     fs_err_t (*key_of)(const char *path, fs_key_t *key);
-    // One character's case fold as the backend compares names (fs_name_fold()); NULL for a
-    // backend whose names are case-sensitive (ext4): then each character is itself.
-    uint32_t (*name_fold)(uint32_t c);
     // The volume (fs_vol.h, fs_volume()). NULL in a backend without them: then fs_mount() fails
     // with FS_NOCARD's words, fs_format() and fs_volume() say FS_NOCARD with them, and the rest
     // do nothing. kind: what format() makes; format_work: the bytes of work memory it needs;

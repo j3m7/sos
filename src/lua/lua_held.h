@@ -81,8 +81,7 @@ void lua_held_release(lua_held_t *h);
 bool lua_held_is_child(const lua_held_t *h, const char *path);
 
 // `path`, an entry of the held directory, was removed. The entry read for the next page (the
-// carry) is dropped if it was that one, or, when the names can't be compared here (not ASCII),
-// the directory is closed to be reopened at its place.
+// carry) is dropped if it was that one: the same bytes, as names compare on the card (ext4).
 void lua_held_removed(lua_held_t *h, const char *path);
 
 // Close an open handle now, keeping the place: the next request opens it again there.

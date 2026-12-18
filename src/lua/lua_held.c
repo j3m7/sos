@@ -56,48 +56,12 @@ void lua_held_idle(lua_held_t *h, uint64_t now_us) {
         lua_held_suspend(h);
 }
 
-// Is `name`, as a script spelled it, the entry `fname`? FatFs matches names without case and
-// drops trailing dots and spaces. Only ASCII is compared here: a name with other bytes that isn't
-// byte for byte the same is NAME_UNSURE.
-typedef enum { NAME_OTHER, NAME_SAME, NAME_UNSURE } name_match_t;
-
-static char ascii_upper(char c) {
-    return c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
-}
-
-static name_match_t name_match(const char *name, const char *fname) {
-    size_t n = strlen(name), f = strlen(fname);
-    if (n == f && !memcmp(name, fname, n))
-        return NAME_SAME;
-    while (n && (name[n - 1] == '.' || name[n - 1] == ' '))
-        n--;
-    for (size_t i = 0; i < n; i++)
-        if ((unsigned char)name[i] >= 0x80)
-            return NAME_UNSURE;
-    for (size_t i = 0; i < f; i++)
-        if ((unsigned char)fname[i] >= 0x80)
-            return NAME_UNSURE;
-    if (n != f)
-        return NAME_OTHER;
-    for (size_t i = 0; i < n; i++)
-        if (ascii_upper(name[i]) != ascii_upper(fname[i]))
-            return NAME_OTHER;
-    return NAME_SAME;
-}
-
 void lua_held_removed(lua_held_t *h, const char *path) {
-    if (!h->has_carry || !lua_held_is_child(h, path))
-        return;
-    switch (name_match(strrchr(path, '/') + 1, h->carry.name)) {
-    case NAME_OTHER:                    // the next page still starts with it
-        break;
-    case NAME_SAME:                     // gone: the open directory is already past it
+    // A name is its bytes (ext4): only the carry's own name removes it, and the open directory
+    // is then already past it. Any other name leaves the carry to start the next page.
+    if (h->has_carry && lua_held_is_child(h, path) &&
+        !strcmp(strrchr(path, '/') + 1, h->carry.name))
         h->has_carry = false;
-        break;
-    case NAME_UNSURE:                   // reopened at `pos`, the card says
-        lua_held_suspend(h);
-        break;
-    }
 }
 
 // Is `path` held as `kind`, on `card`? A held path on another card is let go: LUA_HELD_CARD_CHANGED.

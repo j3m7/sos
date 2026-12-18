@@ -102,13 +102,7 @@ void fs_init(const fs_backend_t *b) {
 }
 
 // Outside the entry pair: it reads only `backend`, which fs_init() sets once at start, and the
-// backend's fold depends on c alone (no card, no state). Callers fold every character of a
-// name, so once the pair holds a mutex (§4.6) it would be taken once a character for nothing.
-uint32_t fs_name_fold(uint32_t c) {
-    return backend && backend->name_fold ? backend->name_fold(c) : c;
-}
-
-// Outside the entry pair, as fs_name_fold(): the backend's answer depends on the time alone.
+// backend's answer depends on the time alone (no card, no state).
 bool fs_time_ok(int64_t mtime) {
     return backend && backend->time_ok && backend->time_ok(mtime);
 }
@@ -217,14 +211,13 @@ static fs_err_t clear_to_change(const char *path, bool yield) {
 }
 
 // The paths every backend refuses alike (ext4.md §15, decision 25): one not absolute, and one
-// with a control character, DEL or one of "*:<>?| (FatFs read a ':' as a drive and cut a path
-// at a control character; the rest FAT can't hold, until phase 4 keeps only the first two).
-// '/' and '\' both separate, in every backend.
+// with a control character, DEL or ':' (FatFs read a ':' as a drive and cut a path at a control
+// character; the refusal stays). Every other byte is a name's: '/' alone separates.
 static bool path_ok(const char *path) {
-    if (*path != '/' && *path != '\\')
+    if (*path != '/')
         return false;
     for (const unsigned char *p = (const unsigned char *)path; *p; p++)
-        if (*p < 0x20 || *p == 0x7F || (*p < 0x80 && strchr("\"*:<>?|", *p)))
+        if (*p < 0x20 || *p == 0x7F || *p == ':')
             return false;
     return true;
 }

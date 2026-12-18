@@ -68,8 +68,8 @@ typedef struct {
 // come from a function (SHELL_VALUES_OF, shell.h) are offered like the others, when they pass
 // the same check as file names.
 //
-// Calls `fn` with each match that starts with the de-quoted text (file names ignoring the case
-// of ASCII letters, as FAT does; words exactly), and returns how many. The matches are given as
+// Calls `fn` with each match that starts with the de-quoted text (byte for byte: a file name is
+// its bytes on the card, case included), and returns how many. The matches are given as
 // they are, unquoted: the caller spells them for the line, `at` saying how (shell_core.c: a
 // space, quote, backslash, '|' or '>' backslash-escaped outside quotes, raw inside the open
 // quote). Words: not SHELL_HIDDEN ones, nor SHELL_ROOT or SHELL_CONSOLE ones unless `granted` has

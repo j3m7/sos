@@ -1519,13 +1519,12 @@ a user's and whose key is listed for that user, byte for byte, and tell an unkno
 unlisted key. `sftp_fs`: what a logged-in SFTP client asks
 of the card (paths, open flags, handles, offsets, lengths), over a card in memory. Nothing that
 changes the card may reach the card with a protected path. The target checks that with its own
-models of how a card reads a path, written apart from `src/files/path.c`: ext4's
-(`tests/fuzz/ext4_model.h`), where `..` goes up and a name is its bytes, and, while FatFs is
-still built, FatFs's on exFAT (`tests/fuzz/fat_model.h`), which has no dot entries, so FatFs
-stays where it is on a `..` (`/var/conf/../x` is `/var/conf/x`). The target's paths are as wolfSSH
+model of how the card reads a path, written apart from `src/files/path.c`: ext4's
+(`tests/fuzz/ext4_model.h`), where `/` alone separates, `..` goes up and a name is its bytes.
+The target's paths are as wolfSSH
 passes them on, with `.` and `..` already removed (`wolfSSH_RealPath()`). `path`: a typed path
 as the shell's file commands take it (`path_resolve()` against the working directory, then
-`path_is_protected()`), checked against the same models, and the argument as typed, unresolved,
+`path_is_protected()`), checked against the same model, and the argument as typed, unresolved,
 which `path_is_protected()` must also keep out (#299). `hostrec`: the host key's record in
 flash, with a stand-in sealer.
 

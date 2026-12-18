@@ -87,16 +87,6 @@ TEST(length) {
     CHECK(map(name, '/') != NULL);
 }
 
-// The card compares names by their bytes (ext4): folders differing only by case are apart.
-TEST(same_only_when_the_bytes_are) {
-    CHECK(mail_folder_same(".Work", ".Work"));
-    CHECK(!mail_folder_same(".Work", ".work"));
-    CHECK(!mail_folder_same(".Work", ".Works"));
-    CHECK(!mail_folder_same(".\xc3\x84rger", ".\xc3\xa4rger"));                   // Ä ä
-    CHECK(!mail_folder_same(".a%2Eb", ".a.b"));
-    CHECK(mail_folder_same("", ""));
-}
-
 // What a sync pushes to, from LIST's packed names (no NUL between them: the #441 board run's bug).
 TEST(picking_trash_and_targets) {
     static const char packed[] = "TrashTrash2[Gmail]/TrashArchiveArch\r\nAll";
@@ -139,7 +129,6 @@ int main(void) {
     RUN(escapes_keep_names_apart);
     RUN(modified_utf7);
     RUN(length);
-    RUN(same_only_when_the_bytes_are);
     RUN(picking_trash_and_targets);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;

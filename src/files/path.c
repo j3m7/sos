@@ -7,18 +7,17 @@
 #include <string.h>
 
 static bool is_sep(char c) {
-    return c == '/' || c == '\\';
+    return c == '/';
 }
 
-// path_resolve(), with ".." going up (dotdot_up) or staying where it is, as FatFs reads it on
-// exFAT, whose directories have no ".." entry.
+// path_resolve(), with ".." going up (dotdot_up) or staying where it is (as FatFs read it on
+// exFAT, whose directories have no ".." entry: path_is_protected() still takes both readings).
 static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool dotdot_up) {
     if (n < 2)
         return false;
     size_t len = 0;                         // out holds "" for "/" while building
-    // '\' separates like '/', as in FatFs: "/var/log/..\x" is "/var/x" here as it is to the
-    // checks, and no ".." reaches FatFs, which on exFAT (no dot entries) would stay in
-    // /var/log instead (#299). Relative paths start from cwd, absolute ones from the root.
+    // '/' alone separates: '\' is a byte of a name, as the card (ext4) reads it. No ".." is
+    // left in the result (#299). Relative paths start from cwd, absolute ones from the root.
     for (int pass = is_sep(path[0]) ? 1 : 0; pass < 2; pass++) {
         const char *p = pass == 0 ? cwd : path;
         while (*p) {
@@ -61,30 +60,12 @@ const char *path_basename(const char *path) {
     return slash ? slash + 1 : path;
 }
 
-// FatFs (ff.c create_name) splits on '/' and '\', recognises "." and ".." only exactly, strips
-// trailing spaces and dots from each name, and compares names case-insensitively. It also takes
-// any control character (< 0x20) as the end of the path.
-// On exFAT, the only format SOS mounts (docs/design/exfat-only.md), dir_find() compares names
-// through ff_wtoupper()'s own table (ffunicode.c; FatFs never loads the volume's up-case table),
-// which folds no non-ASCII character to ASCII: an ASCII name matches only itself, in any case
-// (tests/test_path_fatfs.c checks it against FatFs).
+// The card (ext4) splits a path on '/' alone and takes a name as its bytes: case counts, and
+// dots and spaces at its end are part of it. "." and ".." are only those exactly.
 
-// Is the component c[0..n) the name `want` (lower case ASCII) as FatFs may match them: without
-// trailing spaces and dots, in any case?
+// Is the component c[0..n) the name `want`, byte for byte?
 static bool name_is(const char *c, size_t n, const char *want) {
-    while (n > 0 && (c[n - 1] == ' ' || c[n - 1] == '.'))
-        n--;
-    size_t i = 0;
-    for (; *want; want++, i++) {
-        if (i >= n)
-            return false;
-        unsigned char a = (unsigned char)c[i];
-        if (a >= 'A' && a <= 'Z')
-            a = (unsigned char)(a - 'A' + 'a');
-        if (a != (unsigned char)*want)
-            return false;
-    }
-    return i == n;
+    return strlen(want) == n && !memcmp(c, want, n);
 }
 
 // Is the resolved path `norm` protected? The first two components count: /sys and what's in it;
@@ -107,16 +88,15 @@ bool path_is_protected(const char *path) {
     for (size_t i = 0; i < len; i++) {
         char c = path[i];
         if (c == ':')
-            return true;                        // drive prefix ("0:/sys"); invalid in names
-        // FatFs ends the path at any control character ("/sys\x01" is "/sys" to it), so
-        // what follows wouldn't be what gets checked here: refuse.
+            return true;                        // never a name's (decision 25): refuse
+        // Nor a control character (FatFs ended the path there: "/sys\x01" was "/sys" to it).
         if ((unsigned char)c < 0x20 || c == 0x7f)
             return true;
     }
-    // ".." both ways: as path_resolve() follows it (to the parent) and as FatFs does on exFAT,
-    // whose directories have no ".." entry (it stays: "/var/conf/../x" is /var/conf/x there). A
-    // caller that resolved the path first has no ".." left; one that didn't is checked against
-    // what FatFs will do, and against what a later path_resolve() would make of it (#299).
+    // ".." both ways: as path_resolve() follows it (to the parent) and as FatFs did on exFAT,
+    // whose directories have no ".." entry (it stayed: "/var/conf/../x" was /var/conf/x there). A
+    // caller that resolved the path first has no ".." left; one that didn't is checked both
+    // ways, which refuses more, never less (#299).
     for (int up = 0; up < 2; up++) {
         // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.
         char norm[512] = {0};
@@ -133,7 +113,7 @@ bool path_is_root_only(const char *path) {
         return false;
     for (const char *c = path; *c; c++)
         if (*c == ':' || (unsigned char)*c < 0x20 || *c == 0x7f)
-            return false;                       // a name FatFs would read otherwise
+            return false;                       // never a name's (decision 25)
     for (int up = 0; up < 2; up++) {            // ".." both ways (above)
         char norm[512] = {0};
         if (!resolve("/", path, norm, sizeof(norm), up))
@@ -192,17 +172,15 @@ const char *path_name_check(const char *name) {
         return "empty name";
     if (!strcmp(name, ".") || !strcmp(name, ".."))
         return "not a file name";
-    if (name[len - 1] == ' ' || name[len - 1] == '.')
-        return "ends in a space or a dot";
-    size_t units = 0;                           // UTF-16 code units, as FatFs counts
+    size_t units = 0;                           // UTF-16 code units, as FatFs counted
     for (size_t i = 0; i < len;) {
         unsigned char c = (unsigned char)name[i];
         if (c < 0x20 || c == 0x7f)
             return "has control characters";
-        if (c == '/' || c == '\\')
-            return "has a / or \\";
-        if (strchr("\"*:<>?|", c))
-            return "has a character FAT doesn't allow (\"*:<>?|)";
+        if (c == '/')
+            return "has a /";
+        if (c == ':')
+            return "has a ':'";
         size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3
                  : (c & 0xf8) == 0xf0 ? 4 : 0;
         if (n == 0 || i + n > len)

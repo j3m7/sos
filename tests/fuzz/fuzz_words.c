@@ -16,10 +16,6 @@
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)
 
-static uint32_t fold(uint32_t c) {
-    return c >= 'a' && c <= 'z' ? c - 32 : c;
-}
-
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char line[1024];
     if (size >= sizeof(line))
@@ -76,11 +72,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const char *a = w.v[i], *b = w.v[i + 1];
         if (!a || !b)
             continue;
-        (void)glob_match(a, b, fold);
+        (void)glob_match(a, b);
         if (!glob_has_wildcard(a))
-            MUST(glob_match(a, a, fold));
-        MUST(glob_match("*", a, fold) == (a[0] != '.'));
-        int ab = glob_compare(a, b, fold), ba = glob_compare(b, a, fold);
+            MUST(glob_match(a, a));
+        MUST(glob_match("*", a) == (a[0] != '.'));
+        int ab = glob_compare(a, b), ba = glob_compare(b, a);
         MUST((ab < 0) == (ba > 0) && (ab == 0) == (strcmp(a, b) == 0));
     }
     // Join each segment, as shell_execute() does for its command.

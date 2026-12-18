@@ -8,7 +8,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
@@ -37,10 +36,10 @@
 // share a set: the second's open says FS_EXIST and it tries the next name.
 static unsigned next_name;
 
-// Is `path` `dir` or below it (case-insensitively, as FatFs compares ASCII)?
+// Is `path` `dir` or below it (by its bytes, as the card compares names)?
 static bool under(const char *path, const char *dir) {
     size_t n = strlen(dir);
-    return !strncasecmp(path, dir, n) && (path[n] == '/' || path[n] == '\0');
+    return !strncmp(path, dir, n) && (path[n] == '/' || path[n] == '\0');
 }
 
 const char *stage_dir_for(const char *target) {
@@ -442,7 +441,7 @@ static bool settle(sweep_t *w, const char *tmp, const set_t *s, stage_say_fn fn,
 
 static set_t *set_of(set_t *sets, unsigned *n, const char *name) {
     for (unsigned i = 0; i < *n; i++)
-        if (!strcasecmp(sets[i].name, name))
+        if (!strcmp(sets[i].name, name))
             return &sets[i];
     if (*n == SETS_MAX)
         return NULL;
@@ -456,7 +455,7 @@ static set_t *set_of(set_t *sets, unsigned *n, const char *name) {
 static bool set_file(const char *name) {
     const char *dot = strrchr(name, '.');
     return dot && dot - name == 8 && strlen(dot) == 4 &&
-           (!strcasecmp(dot, ".new") || !strcasecmp(dot, ".dst") || !strcasecmp(dot, ".old"));
+           (!strcmp(dot, ".new") || !strcmp(dot, ".dst") || !strcmp(dot, ".old"));
 }
 
 // The first file in `dir` that isn't a staged file, or false if none (or the directory can't be
@@ -494,7 +493,7 @@ static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *ar
         if (st->kind == FS_KIND_DIR || !set_file(st->name))
             continue;
         const char *dot = strrchr(st->name, '.');
-        bool is_new = !strcasecmp(dot, ".new"), is_dst = !strcasecmp(dot, ".dst");
+        bool is_new = !strcmp(dot, ".new"), is_dst = !strcmp(dot, ".dst");
         char name[12];
         memcpy(name, st->name, 8);
         name[8] = '\0';

@@ -540,21 +540,21 @@ TEST(rm_looks_a_path_up_once) {
         put(name);
     }
     unsigned stats, removes;
-    // A file there: its two components looked up once each (samepath_move_stat(), the working
-    // directory the root, which isn't), then the removal.
+    // A file there: the path looked up once (samepath_move_stat(), the working directory the
+    // root, which isn't), then the removal.
     lookups("rm /big/f0299", &stats, &removes);
-    CHECK_EQ(stats, 2);
+    CHECK_EQ(stats, 1);
     CHECK_EQ(removes, 1);
     CHECK(!exists("/big/f0299"));
     // Not there: the same look, then one more to say why (stat_dir(), as f_stat() said it).
     lookups("rm /big/nosuch", &stats, &removes);
-    CHECK_EQ(stats, 3);
+    CHECK_EQ(stats, 2);
     CHECK_EQ(removes, 0);
     CHECK_OUT("rm: /big/nosuch: no such file\n");
-    // From inside /big: the working directory's one component as well.
+    // From inside /big: the working directory looked up as well.
     strcpy(sh.cwd, "/big");
     lookups("rm f0298", &stats, &removes);
-    CHECK_EQ(stats, 3);
+    CHECK_EQ(stats, 2);
     CHECK_EQ(removes, 1);
     strcpy(sh.cwd, "/");
     card_end();

@@ -8,7 +8,7 @@
 #include <string.h>
 
 // A byte that isn't part of a valid UTF-8 sequence: a value of its own, above every code point,
-// so it equals only the same byte and is never folded.
+// so it equals only the same byte.
 #define GLOB_RAW 0x110000u
 
 // The character at *s, and *s moved past it. *s must not be at the NUL.
@@ -54,11 +54,7 @@ static uint32_t next_char(const char **s) {
     return c;
 }
 
-static uint32_t folded(uint32_t c, glob_fold_fn fold) {
-    return c < GLOB_RAW ? fold(c) : c;
-}
-
-bool glob_match(const char *pattern, const char *name, glob_fold_fn fold) {
+bool glob_match(const char *pattern, const char *name) {
     if (name[0] == '.' && pattern[0] != '.')
         return false;
     const char *p = pattern, *n = name;
@@ -82,7 +78,7 @@ bool glob_match(const char *pattern, const char *name, glob_fold_fn fold) {
         if (*p) {
             const char *pp = p, *nn = n;
             uint32_t a = next_char(&pp), b = next_char(&nn);
-            if (a == b || folded(a, fold) == folded(b, fold)) {
+            if (a == b) {
                 p = pp;
                 n = nn;
                 continue;
@@ -103,10 +99,10 @@ bool glob_has_wildcard(const char *s) {
     return strpbrk(s, "*?") != NULL;
 }
 
-int glob_compare(const char *a, const char *b, glob_fold_fn fold) {
+int glob_compare(const char *a, const char *b) {
     const char *x = a, *y = b;
     while (*x && *y) {
-        uint32_t c = folded(next_char(&x), fold), d = folded(next_char(&y), fold);
+        uint32_t c = next_char(&x), d = next_char(&y);
         if (c != d)
             return c < d ? -1 : 1;
     }

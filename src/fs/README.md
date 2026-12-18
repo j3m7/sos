@@ -84,12 +84,10 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   phase 4). The layer knows an open handle by its address: a copy of one is stale. A file
   handle holds its table key and ticket, whose types are in `fs_types.h`, so `fs.h` doesn't
   include `fs_table.h`: nothing outside the layer reads the table (§4.6, rule 1).
-- **The case fold** (`fs_name_fold()`, decision 28): one character folded as the backend
-  compares names, from its `name_fold`, for callers that must agree with the card on which
-  names are one (`mail_folder_same()`, the shell's patterns) without including `ff.h`. A
-  backend without one (ext4's names are case-sensitive), or no backend yet, gives the character
-  unchanged. It skips the entry pair: it reads only the backend pointer, set once at start, and
-  is called once a character. Phase 4 deletes it with the folding.
+- **Names** are their bytes: case counts, a dot or a space at the end is part of the name, and
+  `/` alone separates (`\` and `"*<>?|` are bytes of a name). The layer refuses a path that
+  isn't absolute or has `:` or a control character in it (`FS_INVAL`, decision 25), in every
+  backend; the case fold (`fs_name_fold()`, decision 28) went in phase 4 (§17, step 7).
 
 ## `fs_gets.c`: one line (pure C)
 
@@ -168,7 +166,7 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   can't swap.
 
 `test_fs_layer_ext4` runs the layer's tests over it on an ext4 RAM disk, `e2fsck -fn` on every
-test's image; the tests split where exFAT's and ext4's rules differ, by `fs_name_fold()`.
+test's image.
 `test_fs_ext4` covers what they can't: read-only after write failures, after each allocation of
 a spread of calls failed in turn (the background removal's among them), after the budget
 refused partway and after damage; the reserve; the volume calls; the background removal,
@@ -225,8 +223,7 @@ directory on the way and `FS_NOTDIR` for a file on the way; `..` goes up; times 
 from 1970 to 2038; a file stamped when it is made and when a handle that changed it syncs or
 closes, a directory whenever an entry in it changes; an identity (a number and a generation)
 from the moment an entry is made, the same from open, stat and a listing; modes and owners kept;
-replace on rename; `/.removing` refused. It has no `name_fold`. The file's head comment lists
-each rule.
+replace on rename; `/.removing` refused. The file's head comment lists each rule.
 
 - **Held to ext4 by a test:** `tests/test_fs_diff.c` runs the same random calls through the
   layer on `fs_mem` and on an ext4 RAM disk and compares them call by call (decision 51). A

@@ -85,10 +85,9 @@ sums_line_kind_t sums_parse_line(char *line, size_t len, const char *tag, size_t
                                  sums_line_t *out);
 
 // May a list name this file? Names are relative to the list's directory: refused are names
-// that are absolute ('/' or '\' first), that have a ".." component (split at '/' and '\', as
-// FatFs splits; also a component of dots and spaces only with two or more dots, which FatFs may
-// take as ".."), and names with ':' (a drive prefix) or a control character (FatFs ends the
-// path there).
+// that are absolute ('/' first), that have a ".." component (split at '/': a name is its bytes,
+// so '\' and "..." or ".. " are a name's), and names with ':' or a control character (names the
+// layer refuses, decision 25).
 bool sums_name_safe(const char *name);
 
 #endif
