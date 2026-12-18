@@ -99,7 +99,7 @@ _Static_assert(!(SFTP_FS_EXCL & (SFTP_FS_READ | SFTP_FS_WRITE | SFTP_FS_CREAT | 
 _Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
                "SFTP_FS_READ, _WRITE are FS_O_READ, _WRITE");
 
-#define SFTP_MAX_OPEN 8         // across all SFTP sessions (the layer: 16 files for everyone)
+#define SFTP_MAX_OPEN 8         // across all SFTP sessions (FS_TABLE_ENTRIES: 16 files in all)
 // Directory handles hold one of the layer's handle records too (FS_HANDLES, fs.h), and count in
 // the same SFTP_MAX_OPEN with the files. A client can't fill it with listings: at most this many
 // in all, and per session.

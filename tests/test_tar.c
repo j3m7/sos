@@ -2238,7 +2238,6 @@ static size_t archive_of(uint8_t *a, size_t cap, const entry_t *e, size_t n) {
     return len + end;
 }
 
-// The date of `path` on the card, -1 for none.
 #define T_ARC 1700000000        // 2023-11-14 22:13:20 UTC: the archives' dates below
 
 // Each directory the run makes from an entry has the archive's date at the end, also when files

@@ -58,7 +58,7 @@
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #if SOS_HAVE_FILES
 // The URL's name: sized for FatFs's 255 UTF-16 units as UTF-8. Kept: a name over ext4's 255
-// bytes but within this still gets path_name_check()'s "too long", as before.
+// bytes but within this still gets path_name_check()'s "too long".
 #define NAME_MAX_UTF8 (255 * 3 + 1)
 #endif
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"

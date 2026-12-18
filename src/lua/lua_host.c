@@ -435,7 +435,8 @@ static void serve_hash_file(void) {
 // - LR_DIR_CLOSE, which lets go only of its own directory.
 // Everything else lets go, so nothing that can make or grow an entry in a held directory
 // runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest), as an open exFAT DIR
-// didn't see entries past the size it opened with (#990). True if an LR_REMOVE keeps it.
+// didn't see entries past the size it opened with (#990). Kept over ext4, whose listing in hash
+// order may or may not show an entry made during it. True if an LR_REMOVE keeps it.
 static bool held_before(void) {
     bool kept_for_remove = lua_req.type == LR_REMOVE && removes_held_child();
     if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&

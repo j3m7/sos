@@ -732,9 +732,10 @@ static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
 // #1101 review: `mail list` takes no mail lock and keeps INBOX.idx open between its steps, so a
 // list paused mid-walk (a pager, a full pipe, a background job) can hold it while a whole sync
 // runs. With .idx open (the layer's open-file table) that sync can't rename .idx away (the
-// merge's commit) or unlink it (a new UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
-// next sync, and leave nothing staged; the list then finishes; and the next sync, with .idx free,
-// makes it right. Run with new mail, and with a new UIDVALIDITY (whose stale .idx no list uses).
+// merge's commit) or unlink it (a new UIDVALIDITY). The sync must still end as it would, leave
+// .idx as it was, keep .idx.new for the next sync, and leave nothing staged; the list then
+// finishes; and the next sync, with .idx free, makes it right. Run with new mail, and with a new
+// UIDVALIDITY (whose stale .idx no list uses).
 TEST(a_sync_while_a_list_holds_the_index) {
     const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
     const char *idx_new = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx.new";

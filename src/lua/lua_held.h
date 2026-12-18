@@ -3,10 +3,11 @@
 //
 // The file or directory a script is reading, held open on core 0 between its requests (#517).
 // sos.read, sos.copy and require read a file in LUA_REQ_DATA chunks, sos.list a directory in
-// pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs then) and seeking
-// to the offset for every chunk, or reading a directory past every entry already sent for every
-// page, made big files slow and listings quadratic. And between two chunks another shell could
-// replace the file, or the card could be swapped, splicing two versions into what the script got.
+// pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs then) and
+// seeking to the offset for every chunk, or reading a directory past every entry already sent for
+// every page, made big files slow and listings quadratic. And between two chunks another shell
+// could replace the file, or the card could be swapped, splicing two versions into what the script
+// got.
 //
 // Now one file (or directory) stays open while consecutive requests name the same path and continue
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.

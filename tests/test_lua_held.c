@@ -295,8 +295,8 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     card_end();
 }
 
-// #1270: a rewrite in place keeps the identity (the inode and generation): the same size with another time is refused. And
-// the generation is compared with the inode.
+// #1270: a rewrite in place keeps the identity (the inode and generation): the same size with
+// another time is refused. And the generation is compared with the inode.
 TEST(a_file_rewritten_in_place_is_refused) {
     card_new();
     CHECK(layer_put_file("/r.txt", 3 * CHUNK, 3, 0));

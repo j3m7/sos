@@ -612,8 +612,9 @@ TEST(reads_give_their_handles_back) {
         CHECK_EQ(certstore_setup_cost(), SRAM_COST(card_len)); // a stat holds no handle either
 }
 
-// A file where the file's directory should be: no file, as a missing one (FS_NOTDIR, #1268). Not approved, there are no extra roots, rather than a file that
-// isn't approved; approve says there is no file.
+// A file where the file's directory should be: no file, as a missing one (FS_NOTDIR, #1268). Not
+// approved, there are no extra roots, rather than a file that isn't approved; approve says there
+// is no file.
 TEST(a_file_on_the_way_is_no_file) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     card_write(0);
