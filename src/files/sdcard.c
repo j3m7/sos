@@ -2401,8 +2401,8 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    // Contiguous sectors from the volume's first. (The line below still names them the root
-    // directory, as the measurements of #1005 did; on the card as it is now they aren't.)
+    // Contiguous sectors from the volume's first (FatFs's root directory sat there in the
+    // measurements of #1005).
     uint32_t start = 0;
     uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     if ((uint64_t)start + n + raw_off > card.state.sectors) {
@@ -2418,7 +2418,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    shell_printf(sh, "%lu sectors from %lu (root directory), %s card, SPI %lu kHz\n",
+    shell_printf(sh, "%lu sectors from %lu (the volume's start), %s card, SPI %lu kHz\n",
                  (unsigned long)n, (unsigned long)start,
                  card_kind == KIND_ENCRYPTED ? "encrypted" : "plain",
                  (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
