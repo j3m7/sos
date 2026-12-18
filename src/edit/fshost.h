@@ -107,7 +107,7 @@ void fshost_discard(fshost_t *h);
 // The most rows of the terminal the host's views use, every one of them (0: the terminal's, up to
 // SCREEN_ROWS_MAX as for any screen): for a program whose memory grows with its rows (the mail
 // reader's list keeps a summary a row). A taller terminal is used from its top, the rows below
-// left blank. Before fshost_run(): the size that arrives later is cut to it.
+// left blank. It cuts the sizes that arrive after it is set, so set it before fshost_run().
 void fshost_max_rows(fshost_t *h, int rows);
 
 // Open a view on top of the current one (from a view's key or step). False, with the reason in

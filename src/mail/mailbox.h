@@ -65,8 +65,8 @@ typedef enum {
 // MAILBOX_KEEP_MIN is a search step's rows (list.h's LIST_SCAN_ROWS), and so the list of a
 // 65-row screen: what a caller whose HEAP_BULK is SRAM takes, with its screen held to those rows
 // (the reader on a board without PSRAM). MAILBOX_KEEP_MAX is the list of the tallest screen
-// (screen.h's SCREEN_ROWS_MAX, less its status row) with the rows around it: for a caller whose
-// bulk memory is PSRAM.
+// (screen.h's SCREEN_ROWS_MAX, less its status row) with the rows around it, 263, and one for a
+// round number: for a caller whose bulk memory is PSRAM.
 #define MAILBOX_KEEP_MIN 64
 #define MAILBOX_KEEP_MAX 264
 // The rows kept beyond the ones asked for, half before and half after, so that scrolling a few

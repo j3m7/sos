@@ -444,7 +444,9 @@ change later.
     holds every screen of the reader (the list, a message, the editor on a draft) to the 64 rows
     those cover and the status row (`fshost_max_rows()`, `READER_ROWS_SRAM`). A taller terminal
     is used from its top and blank below. With PSRAM (`heap_pool_ready()`) the reader takes the
-    terminal's rows and keeps 264 summaries, 36 KB more of PSRAM. *Lost on the Pico 2 W:* the
-    rows of a terminal taller than 65. *Not chosen:* 200 summaries on every board (25 KB more
-    SRAM on the Pico 2 W), or 64 summaries read again as the rows are drawn, the way the pager
-    reads its text (no memory, two to four index reads a frame on a tall screen).
+    terminal's rows and keeps 264 summaries, 36 KB more of PSRAM (if the pool has no room for
+    the blocks they are SRAM, all 100 KB, and the open is admitted or refused on that count).
+    *Lost on the Pico 2 W:* the rows of a terminal taller than 65. *Not chosen:* 200 summaries
+    on every board (25 KB more SRAM on the Pico 2 W), or 64 summaries read again as the rows are
+    drawn, the way the pager reads its text (no memory, two to four index reads a frame on a
+    tall screen).
