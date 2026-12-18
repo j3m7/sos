@@ -19,6 +19,9 @@
 #                                sees them. If the scan fails, every source is checked, and the
 #                                log says why ("scan failed: full check").
 #
+# SOS_TIDY_JOBS: how many clang-tidy runs at once (default: one per core); pr-ready.sh gives
+# half the cores, as the host tests run beside it.
+#
 # The work is a list of (database, file) pairs, a firmware source the host tests also build
 # being read in both: sorted (build-tests, build, build-tidy; then the path), and pair k goes
 # to part (k mod N) + 1. Every pair lands in exactly one part (tools/tidy-shard-check.sh).
@@ -38,6 +41,8 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+jobs=${SOS_TIDY_JOBS:-$(nproc 2>/dev/null || echo 4)}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "tidy: SOS_TIDY_JOBS=$jobs isn't a count" >&2; exit 2; }
 root=$PWD
 
 shard=1 shards=1 list=false
@@ -222,7 +227,6 @@ fi
 out=$(mktemp) err=$(mktemp)
 trap 'rm -f "$out" "$err"' EXIT
 filter="^$root/(src|tools/host)/"
-jobs=$(nproc 2>/dev/null || echo 4)
 common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-option)
 
 # A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1

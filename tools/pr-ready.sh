@@ -4,14 +4,16 @@
 #
 # The checks before a pull request, in one command (`just pr-ready`): is current main merged,
 # then the host tests, lint, clang-tidy on the changed sources and, when firmware changed, the
-# fast feature combinations. Once the host tests are built, their run, lint and clang-tidy go
-# side by side (the suite's last minutes are a few long tests on a few cores); the feature
-# builds, which take every core, come after them. Prints PASS, FAIL or SKIP for each and what the change still needs
+# fast feature combinations. Prints PASS, FAIL or SKIP for each and what the change still needs
 # (a dev-1 run for firmware or flash tooling). docs/development.md, "Before a pull request".
 #
 #   tools/pr-ready.sh [--quick] [--no-fetch]
 #     --quick     skip the feature builds (the slowest step)
 #     --no-fetch  compare with the origin/main already fetched
+#
+# Once the host tests are built, their run, lint and clang-tidy go side by side (the suite's
+# last minutes are a few long tests on a few cores), clang-tidy on half the cores; the feature
+# builds, which take every core, come after them.
 #
 # Exits 0 when nothing failed, 1 otherwise. It changes nothing in the checkout: merging main,
 # committing and flashing stay yours.
@@ -23,7 +25,8 @@ for a in "$@"; do
     case $a in
         --quick) quick=true ;;
         --no-fetch) fetch=false ;;
-        *) sed -n '10,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+        *) sed -n '/^#   tools\/pr-ready.sh/,/^#     --no-fetch/s/^# \{0,1\}//p' "$0" >&2
+           exit 2 ;;
     esac
 done
 
@@ -76,6 +79,8 @@ finish() {
 stop_bg() {
     local p
     for p in "${bg_pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
+    wait
+    rm -f "${bg_logs[@]}"
     exit 130
 }
 trap stop_bg INT TERM
@@ -122,7 +127,8 @@ if [[ ${results[-1]} == PASS* ]]; then
 fi
 start "just lint" just lint
 if $csrc; then
-    start "clang-tidy (changed sources)" tools/tidy-changed.sh "$base"
+    start "clang-tidy (changed sources)" \
+        env SOS_TIDY_JOBS=$((($(nproc) + 1) / 2)) tools/tidy-changed.sh "$base"
 fi
 finish
 $csrc || note SKIP "clang-tidy" "no C source changed"
