@@ -10,7 +10,8 @@
 // with --except first, all but those: tests/CMakeLists.txt can split a slow suite into several
 // ctest cases this way, so that `ctest -j` runs them side by side. Code in TEST_MAIN outside a
 // RUN() (setup) runs every time. A name no RUN() has fails the suite, so a renamed test can't
-// drop out of a split unseen.
+// drop out of a split unseen. A suite with its own main() does the same with test_args() first
+// and test_unknown_names() last.
 
 #ifndef SOS_TEST_H
 #define SOS_TEST_H
@@ -34,6 +35,18 @@ static inline int test_selected(const char *name) {
         }
     }
     return test_except;
+}
+
+// The names a run asks for (main's argc and argv): 0, or 2 for more than test_named[] holds.
+static inline int test_args(int argc, char **argv) {
+    if (argc > (int)sizeof(test_named)) {
+        fprintf(stderr, "%s: too many test names\n", argv[0]);
+        return 2;
+    }
+    test_argc = argc;
+    test_argv = argv;
+    test_except = argc > 1 && !strcmp(argv[1], "--except");
+    return 0;
 }
 
 static inline int test_unknown_names(void) {
@@ -86,13 +99,8 @@ static inline int test_unknown_names(void) {
 
 #define TEST_MAIN(...)                                                                      \
     int main(int argc, char **argv) {                                                       \
-        if (argc > (int)sizeof(test_named)) {                                               \
-            fprintf(stderr, "%s: too many test names\n", argv[0]);                          \
+        if (test_args(argc, argv))                                                          \
             return 2;                                                                       \
-        }                                                                                   \
-        test_argc = argc;                                                                   \
-        test_argv = argv;                                                                   \
-        test_except = argc > 1 && !strcmp(argv[1], "--except");                             \
         __VA_ARGS__                                                                         \
         if (test_unknown_names())                                                           \
             return 2;                                                                       \

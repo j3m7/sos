@@ -370,7 +370,8 @@ without them.
 just test                 # or: just test -R config
 ```
 
-`just test` builds them with Ninja and runs them in parallel (`ctest -j$(nproc)`); by hand:
+`just test` builds them with Ninja and runs them in parallel (`ctest -j$(nproc)`); `just test-build`
+only builds them. By hand:
 
 ```sh
 cmake -G Ninja -S tests -B build-tests && cmake --build build-tests &&

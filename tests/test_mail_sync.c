@@ -6,7 +6,7 @@
 // and a card the sync reaches through the file layer, as in the firmware, and the test looks at
 // and changes through it too. Built two ways: over the layer's card in memory (src/fs/fs_mem.c)
 // and over ext4 (its twin), where the power cuts after each write of the card
-// (the_index_through_power_cuts) also run: the card in memory has no writes to cut between.
+// (the_index_through_power_cuts_*) also run: the card in memory has no writes to cut between.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1901,7 +1901,11 @@ static void ix_setup_stale_new(void) {
 // falls between its steps (the clock here never moves, so a group ends only at a sync). The
 // sync's last writes are flushed before the record is counted, so the cuts reach the merged
 // index: the last cut has it complete.
-static void ix_power_cuts(void (*setup)(void), const char *name) {
+//
+// Every stride-th cut from the first: a long sweep is several tests (each records the sync
+// again, the same writes), so that ctest runs them side by side (tests/CMakeLists.txt).
+static void ix_power_cuts(void (*setup)(void), const char *name, unsigned stride,
+                          unsigned first) {
     fs_ext4_group_t group = fs_ext4_group_get();
     fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_OFF, group.kb, group.ms, group.blocks });
     setup();
@@ -1912,7 +1916,7 @@ static void ix_power_cuts(void (*setup)(void), const char *name) {
     CHECK(total > 200);
     unsigned wrong = 0, wrong_next = 0, unsound = 0;
     skip_damaged = true;
-    for (unsigned k = 0; k <= total; k++) {
+    for (unsigned k = first; k <= total; k += stride) {
         fs_mem_ext4_cut(k);
         if (!fs_mem_ext4_sound() && unsound++ < 3)
             printf("  %s: cut after write %u: e2fsck finds damage\n", name, k);
@@ -1926,17 +1930,29 @@ static void ix_power_cuts(void (*setup)(void), const char *name) {
             printf("  %s: cut after write %u: wrong after the next sync\n", name, k);
     }
     skip_damaged = false;
-    printf("  %s: %u writes, a cut after each\n", name, total);
+    printf("  %s: %u writes, a cut after every %u from %u\n", name, total, stride, first);
     CHECK_EQ(unsound, 0u);
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(wrong_next, 0u);
     fs_ext4_group_set(&group);
 }
 
-TEST(the_index_through_power_cuts) {
-    ix_power_cuts(ix_setup_plain, "first sync");
-    ix_power_cuts(ix_setup_backfill, "backfill and merge");
-    ix_power_cuts(ix_setup_stale_new, "an old .idx.new");
+// One test per sync, the first sync's (the most writes) in two, so that ctest runs them side by
+// side (tests/CMakeLists.txt).
+TEST(the_index_through_power_cuts_even) {
+    ix_power_cuts(ix_setup_plain, "first sync", 2, 0);
+}
+
+TEST(the_index_through_power_cuts_odd) {
+    ix_power_cuts(ix_setup_plain, "first sync", 2, 1);
+}
+
+TEST(the_index_through_power_cuts_in_a_backfill) {
+    ix_power_cuts(ix_setup_backfill, "backfill and merge", 1, 0);
+}
+
+TEST(the_index_through_power_cuts_past_an_old_idx_new) {
+    ix_power_cuts(ix_setup_stale_new, "an old .idx.new", 1, 0);
 }
 #endif
 
@@ -2021,7 +2037,9 @@ TEST(a_sync_goes_as_its_cred) {
     state_file = "/var/mail/_state/work/INBOX.state";
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (test_args(argc, argv))
+        return 2;
     RUN(a_first_sync_and_the_next);
     RUN(the_cap_keeps_the_newest);
     RUN(a_new_uidvalidity_starts_again);
@@ -2078,11 +2096,16 @@ int main(void) {
     RUN(the_index_after_a_stop_anywhere);
     RUN(the_index_after_a_dropped_link);
 #ifdef SOS_EXT4_TWIN_TEST
-    RUN(the_index_through_power_cuts);
+    RUN(the_index_through_power_cuts_even);
+    RUN(the_index_through_power_cuts_odd);
+    RUN(the_index_through_power_cuts_in_a_backfill);
+    RUN(the_index_through_power_cuts_past_an_old_idx_new);
 #endif
     RUN(the_index_after_save_now_anywhere);
     RUN(a_card_change_in_the_index_pass);
     free(y);
+    if (test_unknown_names())
+        return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

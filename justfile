@@ -43,7 +43,11 @@ features-fast:
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R config` (`just test -j1` runs them one at a time)
-test *ctest_args:
+test *ctest_args: test-build
+    ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
+
+# Configure and build the host tests in build-tests/ without running them
+test-build:
     #!/usr/bin/env bash
     set -euo pipefail
     tools/build-dir.sh build-tests
@@ -55,7 +59,6 @@ test *ctest_args:
     fi
     cmake -G Ninja -S tests -B build-tests
     cmake --build build-tests
-    ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
 
 # A worktree for a new branch on this machine's own disk, ready to build (tools/worktree.sh)
 new-worktree branch base="origin/main":

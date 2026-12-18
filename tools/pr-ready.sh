@@ -11,6 +11,10 @@
 #     --quick     skip the feature builds (the slowest step)
 #     --no-fetch  compare with the origin/main already fetched
 #
+# Once the host tests are built, their run, lint and clang-tidy go side by side (the suite's
+# last minutes are a few long tests on a few cores), clang-tidy on half the cores; the feature
+# builds, which take every core, come after them.
+#
 # Exits 0 when nothing failed, 1 otherwise. It changes nothing in the checkout: merging main,
 # committing and flashing stay yours.
 
@@ -21,26 +25,65 @@ for a in "$@"; do
     case $a in
         --quick) quick=true ;;
         --no-fetch) fetch=false ;;
-        *) sed -n '10,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+        *) sed -n '/^#   tools\/pr-ready.sh/,/^#     --no-fetch/s/^# \{0,1\}//p' "$0" >&2
+           exit 2 ;;
     esac
 done
 
 results=()            # "STATUS|step|detail"
 failed=0
 note() { results+=("$1|$2|${3:-}"); [[ $1 == FAIL ]] && failed=1; printf '%-4s  %s  %s\n' "$1" "$2" "${3:-}"; }
-# step <name> <command...>: runs it with its output in a log, PASS or FAIL by its status.
-step() {
-    local name=$1 log
-    shift
-    log=$(mktemp "${TMPDIR:-/tmp}/pr-ready.XXXXXX")
-    [[ -t 1 ]] && printf '....  %s\r' "$name"
-    if "$@" >"$log" 2>&1; then
-        note PASS "$name"
-        rm -f "$log"
+# verdict <name> <status> <log>: PASS or FAIL by the status; the log is kept on a failure.
+verdict() {
+    if (($2 == 0)); then
+        note PASS "$1"
+        rm -f "$3"
     else
-        note FAIL "$name" "($(tail -n 1 "$log" | cut -c1-80); full output: $log)"
+        note FAIL "$1" "($(tail -n 1 "$3" | cut -c1-80); full output: $3)"
     fi
 }
+newlog() { mktemp "${TMPDIR:-/tmp}/pr-ready.XXXXXX"; }
+# step <name> <command...>: runs it with its output in a log, PASS or FAIL by its status.
+step() {
+    local name=$1 log rc=0
+    shift
+    log=$(newlog)
+    [[ -t 1 ]] && printf '....  %s\r' "$name"
+    "$@" >"$log" 2>&1 || rc=$?
+    verdict "$name" "$rc" "$log"
+}
+# start <name> <command...>: step, in the background; finish reports them all in the order
+# started, each as its turn comes.
+bg_names=() bg_pids=() bg_logs=()
+start() {
+    local name=$1 log
+    shift
+    log=$(newlog)
+    # Its own process group (setsid execs in place: a background job of a script isn't a group
+    # leader), so a stop reaches ctest's tests and clang-tidy's workers too.
+    setsid "$@" >"$log" 2>&1 </dev/null &
+    bg_names+=("$name") bg_pids+=($!) bg_logs+=("$log")
+}
+finish() {
+    local i rc
+    for i in "${!bg_pids[@]}"; do
+        [[ -t 1 ]] && printf '....  %s\r' "${bg_names[i]}"
+        rc=0
+        wait "${bg_pids[i]}" || rc=$?
+        verdict "${bg_names[i]}" "$rc" "${bg_logs[i]}"
+    done
+    bg_names=() bg_pids=() bg_logs=()
+}
+# A stop (^C) stops the checks running in the background too: a script's background jobs
+# ignore SIGINT, so they are sent SIGTERM, each to its whole group.
+stop_bg() {
+    local p
+    for p in "${bg_pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
+    wait
+    rm -f "${bg_logs[@]}"
+    exit 130
+}
+trap stop_bg INT TERM
 
 # 1. The branch and main.
 branch=$(git rev-parse --abbrev-ref HEAD)
@@ -76,13 +119,19 @@ done
 echo "      $branch changes ${#changed[@]} path(s) since $(git rev-parse --short=12 "$base")"
 
 # 2. The checks.
-step "just test" just test
-step "just lint" just lint
-if $csrc; then
-    step "clang-tidy (changed sources)" tools/tidy-changed.sh "$base"
-else
-    note SKIP "clang-tidy" "no C source changed"
+# The build first: clang-tidy reads build-tests/ (its compile database and configured headers),
+# and two cmake runs at once in one build directory would race.
+step "host tests build" just test-build
+if [[ ${results[-1]} == PASS* ]]; then
+    start "host tests run" ctest --test-dir build-tests --output-on-failure -j"$(nproc)"
 fi
+start "just lint" just lint
+if $csrc; then
+    start "clang-tidy (changed sources)" \
+        env SOS_TIDY_JOBS=$((($(nproc) + 1) / 2)) tools/tidy-changed.sh "$base"
+fi
+finish
+$csrc || note SKIP "clang-tidy" "no C source changed"
 if $firmware && ! $quick; then
     # The same set as `just features-fast`; waits for another run's machine lock.
     names=$(sed -n 's/^ *tools\/features.sh \(.*\)$/\1/p' <(sed -n '/^features-fast:/,/^$/p' justfile))

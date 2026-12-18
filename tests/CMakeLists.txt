@@ -69,6 +69,23 @@ add_compile_definitions(SOS_CARRIER_ADALOGGER=1 SOS_HAVE_FILES=1)
 set(SOS_PSHEAP_SRC ${SOS_ROOT}/src/core/psheap.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
 set_source_files_properties(${SOS_ROOT}/lib/tlsf/tlsf.c PROPERTIES COMPILE_OPTIONS -w)  # TLSF's own
 
+# A suite too slow for one ctest case, as several that ctest runs side by side (test.h's names):
+#   sos_split_test(<name> <executable> <part>=<test>[,<test>...] ...)
+# makes <name>_<part> for each part, running only its tests, and <name> for all the others
+# (--except). A test renamed or gone fails its case (test.h refuses a name no RUN() has).
+function(sos_split_test name exe)
+    set(all)
+    foreach(p ${ARGN})
+        if (NOT p MATCHES "^([a-z0-9_]+)=([a-z0-9_,]+)$")
+            message(FATAL_ERROR "sos_split_test(${name}): \"${p}\" isn't <part>=<test>,...")
+        endif()
+        string(REPLACE "," ";" tests "${CMAKE_MATCH_2}")
+        add_test(NAME ${name}_${CMAKE_MATCH_1} COMMAND ${exe} ${tests})
+        list(APPEND all ${tests})
+    endforeach()
+    add_test(NAME ${name} COMMAND ${exe} --except ${all})
+endfunction()
+
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
@@ -2408,7 +2425,9 @@ target_link_libraries(test_fs_layer_ext4 PRIVATE sos_ext4_host)
 add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
-add_test(NAME fs_ext4 COMMAND test_fs_ext4)
+# The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
+sos_split_test(fs_ext4 test_fs_ext4 two_failures_0=two_allocation_failures_0
+    two_failures_1=two_allocation_failures_1 two_failures_2=two_allocation_failures_2)
 # Cuts through the layer with calls grouped (#1324, docs/design/ext4.md §16): staged files
 # with deletes among them, appends, and files rewritten in place, cut after every
 # block-device write (test_fs_ext4_cuts.c). The staged workload in each mode and at the
@@ -2544,6 +2563,8 @@ target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 # arguments after the target are the test's own. SOS_EXT4_TWIN_TEST is defined in the twins, for
 # the few checks that differ by backend in a way the test can't read from the layer (the order
 # of a listing, lost+found).
+# sos_ext4_twin(<test target> [NO_TEST] [<argument>...]): NO_TEST for a twin whose ctest cases
+# are made after it (sos_split_test).
 function(sos_ext4_twin t)
     get_target_property(srcs ${t} SOURCES)
     list(FILTER srcs EXCLUDE REGEX "/src/fs/fs_mem\\.c$")
@@ -2557,8 +2578,10 @@ function(sos_ext4_twin t)
     endforeach()
     target_compile_definitions(${t}_ext4 PRIVATE SOS_EXT4_TWIN_TEST=1)
     target_link_libraries(${t}_ext4 PRIVATE sos_ext4_host)
-    string(REGEX REPLACE "^test_" "" name ${t})
-    add_test(NAME ${name}_ext4 COMMAND ${t}_ext4 ${ARGN})
+    if (NOT "${ARGV1}" STREQUAL "NO_TEST")
+        string(REGEX REPLACE "^test_" "" name ${t})
+        add_test(NAME ${name}_ext4 COMMAND ${t}_ext4 ${ARGN})
+    endif()
 endfunction()
 sos_ext4_twin(test_sums)
 sos_ext4_twin(test_certstore)
@@ -2600,5 +2623,14 @@ sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
-sos_ext4_twin(test_mail_sync)
-sos_ext4_twin(test_stage)
+# Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
+# two (its even and odd cuts), beside the rest.
+sos_ext4_twin(test_mail_sync NO_TEST)
+sos_split_test(mail_sync_ext4 test_mail_sync_ext4
+    cuts_first_even=the_index_through_power_cuts_even
+    cuts_first_odd=the_index_through_power_cuts_odd
+    cuts_backfill=the_index_through_power_cuts_in_a_backfill
+    cuts_old_new=the_index_through_power_cuts_past_an_old_idx_new)
+# The replace sweep (about 50 s) beside the rest (about 45 s).
+sos_ext4_twin(test_stage NO_TEST)
+sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
