@@ -170,8 +170,8 @@ int sftp_fs_open(const char *path, int flags) {
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
             continue;
-        // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-        fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(fs_file_t));
+        // Small (80 B): stays in SRAM, not worth the pool (psram.md §5); HEAP_NET is never bulk
+        fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_FAST, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
         if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {
             heap_release(HEAP_NET, f);

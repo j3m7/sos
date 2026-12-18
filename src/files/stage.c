@@ -317,8 +317,8 @@ static unsigned sweep_dir(sweep_t *w, const char *dir, stage_say_fn fn, void *ar
 }
 
 unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    sweep_t *w = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*w));
+    // Small (624 B): stays in SRAM, not worth the pool (psram.md §5)
+    sweep_t *w = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*w));
     if (!w) {
         if (fn)
             fn("staging: out of memory; the sweep waits for the next mount", arg);

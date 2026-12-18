@@ -604,15 +604,12 @@ static bool add_step(shell_t *sh, void *arg, bool cancel) {
 // --- write and approve (§4.5) --------------------------------------------------------------------
 
 // A block a file call reaches: the stage, with its handle, and the new file's text, which
-// fs_write() reads. Bulk (docs/design/psram.md §5) where the file layer takes PSRAM
-// (FS_BUFFERS_IN_PSRAM: ext4), with no reserve kept as for the job (heap_alloc_bulk_unreserved());
-// else a DMA target, internal (§3.2).
+// fs_write() reads. Bulk (docs/design/psram.md §5): the file layer takes PSRAM buffers (fs/fs.h,
+// FS_HEAP_FILES). Unlike FS_HEAP_FILES's blocks, which keep the reserve when they fall back to
+// SRAM, these keep none, as the job doesn't (heap_alloc_bulk_unreserved()): they took none before
+// they moved, and `tls roots add` is not admitted.
 static void *file_alloc(size_t n) {
-#if FS_BUFFERS_IN_PSRAM
     return heap_alloc_bulk_unreserved(HEAP_CERTS, n);
-#else
-    return heap_alloc_in(HEAP_CERTS, HEAP_INTERNAL, n);
-#endif
 }
 
 // The new file, staged and put in place by one rename: a power cut leaves the old file or the new

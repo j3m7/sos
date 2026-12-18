@@ -37,9 +37,9 @@
 #include "cert_tags.h"
 #include "shell_nth_stub.h"
 
-// Where the file layer takes PSRAM buffers (FS_BUFFERS_IN_PSRAM, as over ext4), the stage and the
-// new file's text are bulk too: in the pool, when the board has one and it has room.
-#if defined(SOS_CERTS_PSRAM) && FS_BUFFERS_IN_PSRAM
+// The file layer takes PSRAM buffers (fs/fs.h), so the stage and the new file's text are bulk
+// too: in the pool, when the board has one and it has room.
+#if defined(SOS_CERTS_PSRAM)
 #define FILE_IN_POOL true
 #else
 #define FILE_IN_POOL false

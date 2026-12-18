@@ -589,8 +589,8 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    fetch_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
+    fetch_job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");
         bigjob_end(shell_job_owner(sh));

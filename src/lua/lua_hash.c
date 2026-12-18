@@ -119,8 +119,8 @@ static void close_file(void) {
 
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    file = heap_alloc_in(HEAP_LUA, HEAP_INTERNAL, sizeof(*file));
+    // Small (80 B): stays in SRAM, not worth the pool (psram.md §5)
+    file = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*file));
     if (!file)
         return "not enough memory";
     fs_err_t err = fs_open(file, &FS_USER, path, FS_O_READ);
