@@ -3,14 +3,14 @@
 //
 // Moving a directory into itself (#492, audit F058/F059/F078), through the file layer over its
 // card in memory (src/fs/fs_mem.c), and over ext4 as test_samepath_ext4 (tests/fs_mem_ext4.c).
-// src/files/samepath.c compares the source and the destination by the names the card stores; mv
+// src/files/samepath.c compares the source and the destination by what the card says they name; mv
 // (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse a directory
 // moved into itself, a file onto itself and a path past the buffers before the card sees them.
 // sos.rename (src/lua/lua_host.c, core 0) asks the same samepath_move(); it has no host build.
 //
 // Both cards keep ext4's rules: a name is its bytes, so another case or a trailing dot names
-// another entry, not this one (FatFs's respellings went with it, docs/design/ext4.md §18). These
-// cases are the judge of samepath.c when it compares by inode instead (§17, step 7).
+// another entry, not this one (docs/design/ext4.md §18); samepath.c compares paths, and the
+// card's identities (fs_stat_t.id) for one file under two names (§17, step 7).
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -27,6 +27,9 @@
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "test.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include <ext4.h>
+#endif
 
 // --- what files.c and sftp_fs.c use besides the layer --------------------------------------------
 
@@ -278,10 +281,9 @@ TEST(stat_is_what_lookup_says) {
     CHECK(tree_intact());
 }
 
-// Each path looked up once (#1011): in a large directory every lookup is a scan on the card
-// (over ext4 a hash lookup, still a read). samepath_move() looks each of its two paths up one
-// component at a time, and mv uses what it found instead of looking again. The counts are the
-// card's stats.
+// Each path looked up once (#1011): every lookup is a read on the card (over ext4 a hash lookup).
+// samepath_move() looks each of its two paths up once, whole, and mv uses what it found instead
+// of looking again. The counts are the card's stats.
 static unsigned stats_of(void (*fn)(void)) {
     unsigned s0 = fs_mem_calls(FS_MEM_STAT);
     unsigned o0 = fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR);
@@ -302,11 +304,31 @@ TEST(each_path_is_looked_up_once) {
         snprintf(name, sizeof(name), "/big/f%04d", i);
         put(name, 1);
     }
-    CHECK_EQ(stats_of(hit_miss), 4);       // two components of each path, once each
-    CHECK_EQ(stats_of(hit_hit), 4);
-    CHECK_EQ(stats_of(mv_hit_miss), 4);     // mv takes samepath's look, not its own again
+    CHECK_EQ(stats_of(hit_miss), 2);       // each path, once
+    CHECK_EQ(stats_of(hit_hit), 2);
+    CHECK_EQ(stats_of(mv_hit_miss), 2);     // mv takes samepath's look, not its own again
     CHECK(exists("/big/new") && !exists("/big/f0039"));
 }
+
+#ifdef SOS_EXT4_TWIN_TEST
+// One file under two names (a hard link, as a computer makes them; SOS makes none): the same
+// inode, so the same entry. mv and cp refuse it as the same file rather than replace one name
+// with the other (which would leave neither, or truncate it).
+TEST(one_inode_under_two_names_is_the_same) {
+    card();
+    CHECK_EQ(ext4_flink("/docs/n.txt", "/other/m.txt"), EOK);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/other/m.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/other/m.txt", "/docs/n.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move("/docs/n.txt", "/other/x.txt"), SAMEPATH_APART);
+    CHECK(!strcmp(run("mv", "/", "docs/n.txt", "other/m.txt"),
+                  "mv: docs/n.txt: source and destination are the same\n"));
+    CHECK(!strcmp(run("cp", "/", "docs/n.txt", "other/m.txt"),
+                  "cp: source and destination are the same\n"));
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, "/docs/n.txt", &st) == FS_OK && st.size == 50);
+    CHECK(fs_stat(&FS_SYSTEM, "/other/m.txt", &st) == FS_OK && st.size == 50);
+}
+#endif
 
 TEST_MAIN(
     RUN(paths_compared_as_stored);
@@ -314,4 +336,7 @@ TEST_MAIN(
     RUN(sftp_rename_refuses_into_itself);
     RUN(stat_is_what_lookup_says);
     RUN(each_path_is_looked_up_once);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(one_inode_under_two_names_is_the_same);
+#endif
 )

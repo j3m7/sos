@@ -116,7 +116,7 @@ typedef struct {
 typedef struct {
     uint64_t size;                      // a directory's: the space it takes (over FatFs 0,
                                         //   as f_stat() gives it; fs_dir_size() has it)
-    int64_t mtime;                      // UTC seconds; 0: none yet
+    int64_t mtime;                      // UTC seconds; 0 is a date, 1970-01-01
     fs_id_t id;
     uint16_t mode, uid, gid;
     uint8_t kind;                       // fs_kind_t, in one byte
@@ -276,28 +276,11 @@ fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
 fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
-// One character's case fold as the mounted backend compares names (decision 28): two names that
-// differ in case are one name on the card when their code points, one by one, fold alike. Over
-// FatFs a code point in the Basic Multilingual Plane goes through FatFs's up-case table
-// (ff_wtoupper()) and one above U+FFFF stays itself, as exFAT compares names; a backend whose
-// names are case-sensitive (ext4) gives c unchanged, as does the layer before fs_init(). For
-// callers that must agree with the card on which names are the same (mail_folder_same(), the
-// shell's patterns), so that they need no file system's header. Phase 4 makes names
-// case-sensitive and deletes the folding (§6). It reads no card, and any code point (or a stray
-// byte's value) is a valid argument.
-uint32_t fs_name_fold(uint32_t c);
-
 // Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
 // fs_set_times() would otherwise refuse with FS_INVAL: over FatFs 1980 to 2107 (FAT's dates, in
 // local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
 // fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
 bool fs_time_ok(int64_t mtime);
-// Whether `mtime` from fs_stat() or fs_readdir() is a date, not "none": 0 is none only on a
-// backend that can't hold it (FatFs: a file made and not yet synced, which `ls` shows as
-// "being written"). Over ext4 0 is 1970-01-01, the date of every entry in an archive made with
-// `tar --mtime=@0` (as the man pages' bundle was): shown and archived as it is (decision of
-// 2026-12-14, ls shows ext4's dates as they are).
-bool fs_dated(int64_t mtime);
 
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
 // with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR

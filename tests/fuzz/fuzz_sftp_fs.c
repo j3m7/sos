@@ -14,13 +14,9 @@
 // src/files/files.c and path.c behind sftp_fs.c. An op byte may make the card fail its next write
 // and its next sync (fs_mem_fail()). Checked:
 //   - nothing that changes the card reaches the backend with a protected path, as either
-//     card reads it. Both checks are written apart from src/files/path.c. On ext4
-//     (tests/fuzz/ext4_model.h, from the layer's check and the ext4 backend's walk): '\' as
-//     '/', "." staying, ".." going up, names by their bytes. On exFAT while FatFs is still
-//     built (tests/fuzz/fat_model.h, from how FatFs itself reads a path): a drive prefix, '\'
-//     as '/', the end at a control character, "." and ".." staying (no dot entries on exFAT),
-//     trailing spaces and dots dropped, ASCII case folded. Paths arrive as wolfSSH passes them
-//     on (take_path());
+//     card reads it, a check written apart from src/files/path.c (tests/fuzz/ext4_model.h, from
+//     the layer's check and the ext4 backend's walk): '/' alone separating, "." staying, ".."
+//     going up, names by their bytes. Paths arrive as wolfSSH passes them on (take_path());
 //   - every buffer stays in bounds (each is allocated at its exact size) and results are in
 //     range: a handle 0..7 or -1, no more bytes than asked for;
 //   - every handle the input leaves open closes, and then nothing holds the card (files_busy()).
@@ -40,17 +36,16 @@
 #include "ssh/sftp_fs.h"
 
 #include "ext4_model.h"
-#include "fat_model.h"
 #include "fuzz.h"
 
 #define CAPACITY 4096u                  // the card's bytes for files
 
-// --- the card: fs_mem, its calls that change it checked first (both models) -------------------
+// --- the card: fs_mem, its calls that change it checked first ---------------------------------
 
-// Nothing that changes the card may reach the backend with a protected path: as the ext4 card
-// reads it, and as the exFAT card would.
-static void check_unprotected(const char *path, bool new_name) {
-    if (ext4_model_path_protected(path) || fat_path_protected(path, new_name))
+// Nothing that changes the card may reach the backend with a protected path, as the ext4 card
+// reads it.
+static void check_unprotected(const char *path) {
+    if (ext4_model_path_protected(path))
         abort();                          // a client changed a protected path
 }
 
@@ -59,44 +54,44 @@ static fs_backend_t checked;            // the same, with the checks in front
 
 static fs_err_t c_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
     if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
-        check_unprotected(path, false);
+        check_unprotected(path);
     return mem->open(f, path, flags, key);
 }
 
 static fs_err_t c_mkdir(const char *path) {
-    check_unprotected(path, false);
+    check_unprotected(path);
     return mem->mkdir(path);
 }
 
 static fs_err_t c_remove(const char *path) {
-    check_unprotected(path, false);
+    check_unprotected(path);
     return mem->remove(path);
 }
 
 static fs_err_t c_rename(const char *from, const char *to) {
-    check_unprotected(from, false);
-    check_unprotected(to, true);
+    check_unprotected(from);
+    check_unprotected(to);
     return mem->rename(from, to);
 }
 
 static fs_err_t c_replace(const char *from, const char *to) {
-    check_unprotected(from, false);
-    check_unprotected(to, true);
+    check_unprotected(from);
+    check_unprotected(to);
     return mem->replace(from, to);
 }
 
 static fs_err_t c_set_times(const char *path, int64_t mtime) {
-    check_unprotected(path, false);
+    check_unprotected(path);
     return mem->set_times(path, mtime);
 }
 
 static fs_err_t c_set_mode(const char *path, unsigned mode) {
-    check_unprotected(path, false);
+    check_unprotected(path);
     return mem->set_mode(path, mode);
 }
 
 static fs_err_t c_set_owner(const char *path, uint16_t uid, uint16_t gid) {
-    check_unprotected(path, false);
+    check_unprotected(path);
     return mem->set_owner(path, uid, gid);
 }
 
@@ -152,15 +147,21 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 // for the shell's paths, fuzz_path.c). Returns false where wolfSSH refuses the request.
 #define WOLFSSH_PATH 256                // GetAndCleanPath()'s buffers: WOLFSSH_MAX_FILENAME
 
+// wolfSSH's own separators (port.h, WOLFSSH_SFTP_DELIM): it splits a client's path on '\\' too,
+// so no '\\' reaches sftp_fs.c from a client.
+static bool wolfssh_sep(char c) {
+    return c == '/' || c == '\\';
+}
+
 static bool wolfssh_realpath(const char *in, char *out, size_t n) {
     size_t len = 1;
     out[0] = '/';
     out[1] = '\0';
     while (*in) {
-        while (fat_sep(*in))
+        while (wolfssh_sep(*in))
             in++;
         const char *seg = in;
-        while (*in && !fat_sep(*in))
+        while (*in && !wolfssh_sep(*in))
             in++;
         size_t slen = (size_t)(in - seg);
         if (slen == 0 || (slen == 1 && seg[0] == '.'))

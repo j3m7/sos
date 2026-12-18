@@ -8,16 +8,16 @@
 //   - Paths, walked here before lwext4 sees them (walk()). lwext4 makes the missing directories
 //     of a create, says EOK to a mkdir of a directory that exists, and can make a directory and
 //     then fail on the rest of the path, which leaves the card refusing writes (#1266). So every
-//     path is read here first: '/' and '\' separate, empty components and "." are skipped, ".."
+//     path is read here first: '/' separates, empty components and "." are skipped, ".."
 //     goes up by the path's text (as lwext4 reads it), a name over 255 bytes is FS_NAMETOOLONG, a
 //     missing directory on the way FS_NOPATH and a file on the way FS_NOTDIR. lwext4 gets the
 //     path back in canonical form ("/a/b"), and only calls whose answer is known: a create of a
 //     name that is missing in a directory that is there, a removal of a name that is there.
-//     Names are case-sensitive (name_fold NULL). A path that names a directory itself (the
-//     root, or one ending in '/', "." or "..") is refused by open, remove and rename
-//     (FS_INVAL) and is FS_EXIST to mkdir, as in the other backends. A missing name with a '/'
-//     after it can only become a directory, as on Linux: mkdir makes it, a create is FS_ISDIR, a
-//     file renamed onto it FS_NOTDIR.
+//     A name is its bytes: case counts, and '\' and dots or spaces at its end are a name's. A
+//     path that names a directory itself (the root, or one ending in '/', "." or "..") is
+//     refused by open, remove and rename (FS_INVAL) and is FS_EXIST to mkdir, as in the other
+//     backends. A missing name with a '/' after it can only become a directory, as on Linux:
+//     mkdir makes it, a create is FS_ISDIR, a file renamed onto it FS_NOTDIR.
 //   - Links and special files (§4.7): listed and stat'd as they are, never followed (the walk
 //     reads entries, and goes on only through directories), refused by open (FS_INVAL),
 //     removed and renamed as names.
@@ -488,7 +488,7 @@ typedef struct {
 } at_t;
 
 static bool is_sep(char c) {
-    return c == '/' || c == '\\';
+    return c == '/';
 }
 
 // The entry `name` (`len` bytes) in directory `dir`.
@@ -557,7 +557,7 @@ static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
             p++;
         if (!*p)
             break;
-        size_t n = strcspn(p, "/\\");
+        size_t n = strcspn(p, "/");
         if (!at->ino)
             return FS_NOPATH;                   // a directory on the way is missing
         if (at->type != EXT4_DE_DIR)
@@ -1819,5 +1819,4 @@ const fs_backend_t fs_ext4_backend = {
     .space = e_space,
     .card_id = e_card_id,
     .key_of = e_key_of,
-    .name_fold = NULL,
 };

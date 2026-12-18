@@ -78,8 +78,8 @@ bool gzw_done(const gzw_t *w);
 void gzw_end(gzw_t *w);
 
 // gzip's output name for the input `name` (a path or a bare name): "<x>" gives "<x>.gz". False
-// if `name` already ends in ".gz" or ".tgz" (any case: FAT names are case-insensitive), ends in
-// "/", or the result doesn't fit in `out` (size `n`).
+// if `name` already ends in ".gz" or ".tgz" (in any case: ".GZ" too), ends in "/", or the
+// result doesn't fit in `out` (size `n`).
 bool gzw_output_name(const char *name, char *out, size_t n);
 
 // Does `name` end in ".gz" or ".tgz" (any case)? gzip refuses those.

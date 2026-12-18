@@ -390,11 +390,10 @@ TEST(a_hash_still_moves_while_someone_types) {
     CHECK(steps < 1000000 / 4096 + 10);
 }
 
-// A '\\' separates like '/' (FatFs, path_resolve()), so the file 'a\\b' names is /a/b; the
-// name is still said as typed, escaped.
+// A '\\' is a byte of a name, so 'a\\b' names the file a\b; the name is said escaped.
 TEST(names_with_backslash_are_escaped_and_control_characters_refused) {
     setup();
-    card_add("/a/b", "abc");
+    card_add("/a\\b", "abc");
     run("sha256sum 'a\\b'");
     CHECK_OUT("\\" ABC256 "  a\\\\b\n");
     char line[64];
@@ -703,7 +702,7 @@ TEST(check_bsd_lines_for_each_algorithm) {
 
 TEST(check_escaped_names) {
     setup();
-    card_add("/a/b", "abc");
+    card_add("/a\\b", "abc");
     card_add("/SUMS", "\\" ABC256 "  a\\\\b\n\\" ABC256 "  new\\nline\n");
     run("sha256sum -c SUMS");
     CHECK_OUT("\\a\\\\b: OK\n\\new\\nline: unsafe path\n1 OK, 1 unsafe\n");

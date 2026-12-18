@@ -14,8 +14,8 @@
 #endif
 #include "shell/script.h"
 
-// Is `path` `top` itself or below it, as the card names them (another case, a trailing dot:
-// samepath.h)? A path too long to compare counts as inside.
+// Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
+// compare counts as inside.
 bool rm_cwd_within(const char *top, const char *path) {
     samepath_t r = samepath_move(top, path);
     return r != SAMEPATH_APART;

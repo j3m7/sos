@@ -113,13 +113,13 @@ bool tar_finish(tar_t *t);
 
 // --- names (§6.3) --------------------------------------------------------------------------------
 
-// The name `name` from an archive, made into the relative path to create on FAT, in `out` (size
-// `n`). Leading '/'s are removed (*stripped set, else left alone); '.' and empty components are
-// dropped. Returns NULL if the name may be used (out may be "": the target directory itself), or
-// why not: "unsafe path" (a ".." component), "name too long" (a component over 255 UTF-16 units,
-// or the result over `n`), or "not a valid FAT name" (any other component path_name_check()
-// refuses: FAT's forbidden characters, control characters, a trailing space or dot, a '\',
-// invalid UTF-8).
+// The name `name` from an archive, made into the relative path to create on the card, in `out`
+// (size `n`). Leading '/'s are removed (*stripped set, else left alone); '.' and empty
+// components are dropped. Returns NULL if the name may be used (out may be "": the target
+// directory itself), or why not: "unsafe path" (a ".." component), "name too long" (a component
+// over 255 UTF-16 units, or the result over `n`), or "not a valid name" (any other component
+// path_name_check() refuses: a ':', control characters, invalid UTF-8). A '\\' is a name's byte,
+// as on the card: "a\\..\\b" is one name.
 const char *tar_name_clean(const char *name, char *out, size_t n, bool *stripped);
 
 // What a refused or skipped entry of kind `kind` (type letter `type`) is said to be, when its

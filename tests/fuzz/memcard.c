@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A card in memory (memcard.h): fs_mem's backend, its calls that change the card behind the
-// oracle, which reads each path as the board's ext4 card would (ext4_model.h), and as an exFAT
-// card would while FatFs is still built (fat_model.h), before the call goes on to fs_mem.
+// oracle, which reads each path as the board's ext4 card would (ext4_model.h), before the call
+// goes on to fs_mem.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,7 +20,6 @@
 #include "time/timeconv.h"
 
 #include "ext4_model.h"
-#include "fat_model.h"
 #include "memcard.h"
 
 #define START_TIME 1795867200           // 2026-11-28 12:00:00 UTC, every entry's
@@ -33,25 +32,11 @@ unsigned memcard_readdirs;
 
 // --- the oracle ------------------------------------------------------------------------------
 
-static void guard(const char *what, const char *path, bool new_name) {
-    if (ext4_model_path_protected(path) || fat_path_protected(path, new_name)) {
+static void guard(const char *what, const char *path) {
+    if (ext4_model_path_protected(path)) {
         fprintf(stderr, "memcard: %s(\"%s\") would change a protected path\n", what, path);
         abort();
     }
-}
-
-// The path as FatFs reads it ("/a/b", lower case), in a buffer the caller frees; NULL where
-// FatFs fails on it.
-static char *fat_name(const char *p, bool new_name) {
-    size_t n = strlen(p) + 2;           // all fat_path() ever needs
-    char *out = malloc(n);
-    if (!out)
-        abort();
-    if (!fat_path(p, new_name, out, n)) {
-        free(out);
-        return NULL;
-    }
-    return out;
 }
 
 // Is cp dp itself or below it?
@@ -62,7 +47,7 @@ static bool at_or_below(const char *cp, const char *dp) {
 
 static fs_err_t g_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
     if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
-        guard("open", path, false);
+        guard("open", path);
     return mem->open(f, path, flags, key);
 }
 
@@ -84,12 +69,12 @@ static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st) {
 }
 
 static fs_err_t g_mkdir(const char *path) {
-    guard("mkdir", path, false);
+    guard("mkdir", path);
     return mem->mkdir(path);
 }
 
 static fs_err_t g_remove(const char *path) {
-    guard("remove", path, false);
+    guard("remove", path);
     return mem->remove(path);
 }
 
@@ -107,28 +92,21 @@ static char *ext4_name(const char *p) {
     return out;
 }
 
-// Into itself: FatFs's f_rename() says it is done and loses the tree (#492), so this is the
-// oracle's: SOS must refuse it before the backend. Only where FatFs would get that far: the
-// source a directory, the new name another entry below it, missing, in a directory that is
-// there. And only where this card reads the two names so too: it keeps ext4's rules, so /HOME
-// and "/home." are other directories than /home here, a move of /home into one of them is a
-// move SOS rightly makes, and what is on the card (the stat calls below) says nothing of the
-// FAT card on which the same names would be one. (The ext4 backend refuses a move into itself,
-// FS_INVAL: this check goes with FatFs.)
+// Into itself: a file system that doesn't check (FatFs's f_rename() didn't) says it is done and
+// loses the tree (#492), so this is the oracle's: SOS must refuse it before the backend (the
+// ext4 backend refuses it too, FS_INVAL). The source a directory, the new name another entry
+// below it, missing, as ext4 reads the names (/HOME and "/home." are other directories than
+// /home: a move of /home into one of them is a move SOS rightly makes).
 static fs_err_t g_rename(const char *from, const char *to) {
-    guard("rename", from, false);
-    guard("rename", to, true);
-    char *f = fat_name(from, false), *t = fat_name(to, true);
+    guard("rename", from);
+    guard("rename", to);
     char *ef = ext4_name(from), *et = ext4_name(to);
     fs_stat_t st;
-    if (f && t && strcmp(f, t) && at_or_below(t, f) && ef && et && strcmp(ef, et) &&
-        at_or_below(et, ef) && mem->stat(from, &st) == FS_OK && st.kind == FS_KIND_DIR &&
-        mem->stat(to, &st) == FS_NOENT) {
+    if (ef && et && strcmp(ef, et) && at_or_below(et, ef) && mem->stat(from, &st) == FS_OK &&
+        st.kind == FS_KIND_DIR && mem->stat(to, &st) == FS_NOENT) {
         fprintf(stderr, "memcard: rename(\"%s\", \"%s\") would lose the directory\n", from, to);
         abort();
     }
-    free(f);
-    free(t);
     free(ef);
     free(et);
     return mem->rename(from, to);
@@ -136,23 +114,23 @@ static fs_err_t g_rename(const char *from, const char *to) {
 
 // A replace changes both names as a rename does, and the file at the new one besides.
 static fs_err_t g_replace(const char *from, const char *to) {
-    guard("replace", from, false);
-    guard("replace", to, true);
+    guard("replace", from);
+    guard("replace", to);
     return mem->replace(from, to);
 }
 
 static fs_err_t g_set_times(const char *path, int64_t mtime) {
-    guard("set_times", path, false);
+    guard("set_times", path);
     return mem->set_times(path, mtime);
 }
 
 static fs_err_t g_set_mode(const char *path, unsigned mode) {
-    guard("set_mode", path, false);
+    guard("set_mode", path);
     return mem->set_mode(path, mode);
 }
 
 static fs_err_t g_set_owner(const char *path, uint16_t uid, uint16_t gid) {
-    guard("set_owner", path, false);
+    guard("set_owner", path);
     return mem->set_owner(path, uid, gid);
 }
 

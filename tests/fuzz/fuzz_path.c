@@ -15,11 +15,9 @@
 //     buffer gives the same result or false, and false where the result doesn't fit;
 //   - when path_is_protected() lets a resolved path through, the card doesn't act on a
 //     protected path for it: not the ext4 card (tests/fuzz/ext4_model.h: written apart from
-//     path.c, from the layer's check and the ext4 backend's walk), and not an exFAT card while
-//     FatFs is still built (tests/fuzz/fat_model.h, from ff.c), as a path to change and as an
-//     f_rename's new name;
+//     path.c, from the layer's check and the ext4 backend's walk);
 //   - the same for the argument as typed, unresolved: path_is_protected() reads ".." both ways
-//     (up, as ext4 does; staying, as FatFs does on exFAT), so a caller that hands the card a
+//     (up, as ext4 does; staying, as FatFs did on exFAT), so a caller that hands the card a
 //     path without resolving it is still kept out (#299).
 
 #include <stdlib.h>
@@ -28,7 +26,6 @@
 #include "files/path.h"
 
 #include "ext4_model.h"
-#include "fat_model.h"
 #include "fuzz.h"
 
 #define PATH_LEN       256              // src/files/files.c
@@ -59,10 +56,10 @@ static char *resolve(const char *cwd, const char *arg, size_t n) {
     return r;
 }
 
-// Absolute, normalized: "/" or "/a/b", no empty, "." or ".." names, and no '\\', which FatFs
-// would split on (#299).
+// Absolute, normalized: "/" or "/a/b", no empty, "." or ".." names (#299). A '\\' is a byte of
+// a name, as on the card.
 static void check_normal(const char *p) {
-    if (p[0] != '/' || strchr(p, '\\'))
+    if (p[0] != '/')
         abort();
     if (!p[1])
         return;
@@ -75,11 +72,9 @@ static void check_normal(const char *p) {
     }
 }
 
-// Would either card act on a protected path for p: ext4, or exFAT through FatFs (as a path to
-// change, or as a rename's new name)?
+// Would the card (ext4) act on a protected path for p?
 static bool card_protected(const char *p) {
-    return ext4_model_path_protected(p) || fat_path_protected(p, false) ||
-           fat_path_protected(p, true);
+    return ext4_model_path_protected(p);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {

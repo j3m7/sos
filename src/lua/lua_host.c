@@ -312,7 +312,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const char *path, lua_stat_t *
     fs_err_t err = fs_stat(&FS_USER, path, &fst);
     if (err == FS_OK)
         *st = (lua_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
-                            .dated = fs_dated(fst.mtime) };
+                            .dated = true };
     return err;
 }
 
@@ -329,11 +329,9 @@ static void serve_rename(void) {
     }
     if (!req_may_write(to))
         return;
-    // One entry under two spellings (another case, a trailing dot): with replace, the unlink would
-    // delete it. A directory into itself: FatFs would lose the tree (#492).
+    // One entry (the same path, or one inode under two names): with replace, the unlink would
+    // delete it. A directory into itself (#492).
     samepath_t same = samepath_move(from, to);
-    if (same == SAMEPATH_RESPELLED)
-        same = SAMEPATH_SAME;
     const char *refused = samepath_refusal(same);
     if (refused) {
         req_error(refused);
@@ -368,7 +366,7 @@ static void serve_rename(void) {
     }
 }
 
-// sos.copy's first question: do `from` and `to` name one entry (another case, a trailing dot)?
+// sos.copy's first question: do `from` and `to` name one entry (samepath.h)?
 // Copying a file onto itself would truncate it (the first write creates `to` anew).
 static void serve_same(void) {
     char from[LUA_PATH_MAX], to[LUA_PATH_MAX];
@@ -384,7 +382,7 @@ static void serve_same(void) {
         req_error("path too long");
         return;
     }
-    lua_req.result = same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED;
+    lua_req.result = same == SAMEPATH_SAME;
 }
 
 // sos.stat: size, kind and time; LUA_REQ_NOT_FOUND if there's nothing at the path.
@@ -396,8 +394,7 @@ static void serve_stat(void) {
     if (!strcmp(path, "/")) {                   // the root: a directory, no size or time
         st.dir = true;
     } else {
-        // A directory's size is 0, and over FatFs a time of 0 is none (a file not closed yet),
-        // as its FILINFO gave them; over ext4 0 is a date (fs_dated()).
+        // A directory's size and time as the card has them; a time of 0 is a date, 1970-01-01.
         fs_err_t err = stat_at(path, &st);
         if (err != FS_OK) {
             req_error(fs_strerror(err));

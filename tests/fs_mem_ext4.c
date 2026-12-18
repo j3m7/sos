@@ -478,7 +478,7 @@ const fs_backend_t fs_mem_backend = {
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
     .set_times = w_set_times, .time_ok = w_time_ok, .set_mode = w_set_mode,
     .set_owner = w_set_owner,
-    .space = w_space, .card_id = w_card_id, .key_of = w_key_of, .name_fold = NULL,
+    .space = w_space, .card_id = w_card_id, .key_of = w_key_of,
     .kind = "ext4", .format_work = 0, .no_card = { "card not ready", 19 },
     .mount = w_mount, .unmount = w_unmount, .format = w_format, .volume = w_volume,
     .card_event = w_card_event,

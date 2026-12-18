@@ -399,7 +399,7 @@ TEST(entries_say_what_the_fatfs_port_said) {
     stat_path(7, "/t/missing");
     open_read(8, "/t/ro.txt");
     fstat_second(9);
-    stat_path(10, "/t/undated.txt");
+    stat_path(10, "/t/zero.txt");
     stat_path(11, "/t/notime.txt");
     stat_path(12, "/u");
     sh_begin(SH_LOGGED_IN);
@@ -410,10 +410,10 @@ TEST(entries_say_what_the_fatfs_port_said) {
     // whatever they are (fs_fat.c's fat_stat()), and fs_mem.c none, so the two are files as the
     // others, which their lines below still check.
     static const char *const files[] = {"/t/arc.txt", "/t/noarc.txt", "/t/ro.txt",
-                                        "/t/undated.txt", "/t/notime.txt", "/u"};
+                                        "/t/zero.txt", "/t/notime.txt", "/u"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
         CHECK_EQ(fs_mem_put(files[i], "hello\n", 6 - i), FS_OK);
-    memcard_set_date("/t/undated.txt", 0, 0);
+    memcard_set_date("/t/zero.txt", 0, 0);
     memcard_set_date("/t/notime.txt", 0, TIME_12_00);
     send_all();
     CHECK_EQ(sh_reached(), SH_SFTP);
@@ -427,10 +427,10 @@ TEST(entries_say_what_the_fatfs_port_said) {
     fs_stat_t sub;
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/t/sub", &sub), FS_OK);
     CHECK(sub.size > 0);
-    // A date of 0: SFTP's "no date" (1979-11-30, what the port's mktime() made of it) over FAT;
-    // over ext4 0 is 1970-01-01, a date, sent as it is (fs_dated(); decision of 2026-12-14).
-#define NO_DATE "0"
-#define NO_DATE_LS "Jan  1 00:00"
+    // A date of 0 is 1970-01-01, sent as it is (decision of 2026-12-14; the port sent 1979-11-30,
+    // what its mktime() made of FAT's date 0).
+#define ZERO_DATE "0"
+#define ZERO_DATE_LS "Jan  1 00:00"
     char sub_line[256], sub_attrs[96], listing[1024];
     snprintf(sub_attrs, sizeof(sub_attrs),
              "flags=13 size=%llu perm=040755 atime=1795867200 mtime=1795867200",
@@ -439,8 +439,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
              "sub|drwxr-xr-x   ?          0          0 %8llu Nov 28 12:00 sub|%s\n",
              (unsigned long long)sub.size, sub_attrs);
     snprintf(listing, sizeof(listing), "%s%s",
-        "undated.txt|-rwxr-xr-x   ?          0          0        3 " NO_DATE_LS " undated.txt|"
-        "flags=13 size=3 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE "\n"
+        "zero.txt|-rwxr-xr-x   ?          0          0        3 " ZERO_DATE_LS " zero.txt|"
+        "flags=13 size=3 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n"
         // the port: -r--r--r--, perm=0100444
         "ro.txt|-rwxr-xr-x   ?          0          0        4 Nov 28 12:00 ro.txt|"
         "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200\n"
@@ -451,8 +451,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
         "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n",
         sub_line);
     static const char notime[] =
-        "notime.txt|-rwxr-xr-x   ?          0          0        2 " NO_DATE_LS " notime.txt|"
-        "flags=13 size=2 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE "\n";
+        "notime.txt|-rwxr-xr-x   ?          0          0        2 " ZERO_DATE_LS " notime.txt|"
+        "flags=13 size=2 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n";
     // Both replies' entries as one set: in hash order, which name the second reply holds
     // depends on the order.
     static char both[4096], want[4096], got_sorted[4096], want_sorted[4096];
@@ -485,10 +485,10 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK(reply(102, 8) != NULL);           // OPEN: a HANDLE
     attrs_reply(9, text, sizeof(text));     // FSTAT; the port: perm=0100444
     CHECK_STR_EQ(text, "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200");
-    attrs_reply(10, text, sizeof(text));    // no date: what mktime() made of it
-    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE);
+    attrs_reply(10, text, sizeof(text));    // a date of 0: 1970-01-01
+    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(11, text, sizeof(text));    // the port: atime=mtime=312811200
-    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=" NO_DATE " mtime=" NO_DATE);
+    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
     sh_end();

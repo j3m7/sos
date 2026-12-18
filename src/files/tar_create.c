@@ -16,13 +16,12 @@
 // taken twice; GNU tar has the same race.
 //
 // Skipped with a note, the archive still made: the archive itself and its .part, a file being
-// written (no date in its directory entry yet, as `ls` shows it, or busy because it is open for
-// writing: FatFs's lock), anything that can't be opened or read, names too long for the reader
-// (TAR_NAME_MAX), directories deeper than LEVELS, paths given that don't exist. A file that
-// shrinks while it is read is padded with zeros to the size its header gave. The archive is
-// written to <archive>.part and put in place with files_install_part() at the end, replacing an
-// existing one only with -f. Ctrl-C, a write error or a full card deletes the .part; so does an
-// archive with nothing in it.
+// written (busy because it is open for writing: the layer refuses a second open), anything that
+// can't be opened or read, names too long for the reader (TAR_NAME_MAX), directories deeper than
+// LEVELS, paths given that don't exist. A file that shrinks while it is read is padded with zeros
+// to the size its header gave. The archive is written to <archive>.part and put in place with
+// files_install_part() at the end, replacing an existing one only with -f. Ctrl-C, a write error
+// or a full card deletes the .part; so does an archive with nothing in it.
 //
 // Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
 // line on a terminal without v, and one log line at the end, also when stopped.
@@ -42,7 +41,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 #include "pico/stdlib.h"
 
@@ -208,7 +206,7 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // --- entries -----------------------------------------------------------------------------------
 
 // What the walk and the paths given need of an entry, from the layer's fs_stat_t: the date (UTC
-// seconds; over FatFs 0 is none, a file being written: fs_dated()) and the kind.
+// seconds; 0 is one, 1970-01-01) and the kind.
 typedef struct {
     int64_t mtime;
     bool dir;
@@ -271,16 +269,11 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 // The file j->abs: checked, opened, its header; its data follows in later pieces. False if the
 // job must stop.
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
-    if (!strcasecmp(j->abs, j->arc) || !strcasecmp(j->abs, j->part)) {
+    if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
         skip(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }
-    // Being written: made and not yet synced, so its directory entry has no date yet (mtime 0
-    // over FatFs), the test `ls` makes. Over ext4 0 is a date (fs_dated()).
-    if (!fs_dated(e->mtime)) {
-        skip(sh, j, j->rel, "being written, skipped");
-        return true;
-    }
+    // Being written: open for writing, which the layer refuses to open a second time (FS_BUSY).
     fs_err_t err = fs_open(&j->in, files_cred(sh), j->abs, FS_O_READ);
     if (err != FS_OK) {
         skip(sh, j, j->rel, err == FS_BUSY ? "being written, skipped" : fs_strerror(err));

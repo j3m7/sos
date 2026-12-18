@@ -1608,11 +1608,9 @@ target_link_libraries(test_lua_dir PRIVATE lua_host)
 add_test(NAME lua_dir COMMAND test_lua_dir)
 
 
-# src/mail/folder.c: folder names on the card; case folding is the file layer's
-# (fs_name_fold()), the identity with no backend, as over ext4.
+# src/mail/folder.c: folder names on the card.
 add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c
-    ${FS_LAYER_SRC})
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
 # src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
@@ -2102,10 +2100,10 @@ endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/files/path.c ${FS_LAYER_SRC})
+    ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/files/path.c ${FS_LAYER_SRC})
+    ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
 # src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
 # its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
@@ -2180,7 +2178,7 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
-# result: ext4 (tests/fuzz/ext4_model.h) and, while FatFs is built, exFAT (tests/fuzz/fat_model.h).
+# result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
 sos_fuzz(psheap ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})    # the PSRAM pool (TLSF)
 sos_fuzz_use(psheap INCLUDE ${SOS_ROOT}/lib/tlsf)

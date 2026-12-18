@@ -19,8 +19,8 @@ DESCRIPTION
     one name ('ambiguous destination'). A pattern that matches one source
     gives the two-path form: 'mv *.cfg new' with one match renames it to
     new, and with several needs new to be a directory. A directory can't be
-    moved into itself or below itself (mv /a /a/b is refused). Names ignore
-    case, so mv docs Docs renames docs in place to Docs; mv d d is refused.
+    moved into itself or below itself (mv /a /a/b is refused). Case counts:
+    mv docs Docs renames docs to Docs; mv d d is refused.
     A file a running command has open can't be moved. Only root may
     move anything into or out of /sys or /var/conf, or move /var itself. A
     name already taken is refused ('already exists'): mv doesn't replace

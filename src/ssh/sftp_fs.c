@@ -309,8 +309,8 @@ int sftp_fs_remove(const char *path) {
 int sftp_fs_rename(const char *from, const char *to) {
     if (!may_change(from) || !may_change(to))
         return -1;
-    // A directory moved into itself would be lost (#492). The same entry under another spelling
-    // (a change of case) is a rename in place, as FatFs does it.
+    // A directory moved into itself would be lost (#492). Onto itself: the card's rename does
+    // nothing, as rename(2).
     samepath_t same = samepath_move(from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;

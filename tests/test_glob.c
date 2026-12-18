@@ -9,18 +9,8 @@
 #include "shell/glob.h"
 #include "test.h"
 
-// ASCII and Latin-1 letters only: enough to see that the fold is the one used, and that it's
-// applied per code point (é, U+00E9, folds to É, U+00C9).
-static uint32_t fold(uint32_t c) {
-    if (c >= 'a' && c <= 'z')
-        return c - 32;
-    if (c >= 0xe0 && c <= 0xfe && c != 0xf7)
-        return c - 32;
-    return c;
-}
-
 static bool match(const char *pattern, const char *name) {
-    return glob_match(pattern, name, fold);
+    return glob_match(pattern, name);
 }
 
 TEST(star_and_question) {
@@ -65,11 +55,16 @@ TEST(star_and_question) {
     }
 }
 
-TEST(case_is_folded) {
-    CHECK(match("README", "readme"));
-    CHECK(match("*.LOG", "boot.log"));
-    CHECK(match("b?OT.*", "BOOT.txt"));
-    CHECK(match("caf\xc3\xa9*", "CAF\xc3\x89.txt"));           // café* against CAFÉ.txt
+// A name is its bytes on the card (ext4): case counts, as it does when a name is opened.
+TEST(case_counts) {
+    CHECK(match("README", "README"));
+    CHECK(!match("README", "readme"));
+    CHECK(!match("*.LOG", "boot.log"));
+    CHECK(match("*.log", "boot.log"));
+    CHECK(match("B?OT.*", "BOOT.txt"));
+    CHECK(!match("b?OT.*", "BOOT.txt"));
+    CHECK(!match("caf\xc3\xa9*", "CAF\xc3\x89.txt"));          // café* against CAFÉ.txt
+    CHECK(match("caf\xc3\xa9*", "caf\xc3\xa9.txt"));
     CHECK(!match("cafe*", "caf\xc3\xa9.txt"));                   // é isn't e
 }
 
@@ -110,22 +105,22 @@ static int sign(int x) {
 }
 
 TEST(order_of_matches) {
-    CHECK(sign(glob_compare("a", "b", fold)) == -1);
-    CHECK(sign(glob_compare("B", "a", fold)) == 1);              // folded: a before B
-    CHECK(sign(glob_compare("a", "ab", fold)) == -1);            // the shorter first
-    CHECK(sign(glob_compare("ab", "a", fold)) == 1);
-    CHECK(glob_compare("same", "same", fold) == 0);
-    // Equal when folded: byte order decides, so the order is total and stable.
-    CHECK(sign(glob_compare("A.txt", "a.txt", fold)) == -1);
-    CHECK(sign(glob_compare("a.txt", "A.txt", fold)) == 1);
-    // By code point, not byte: é (U+00E9) folds to É (U+00C9), after Z (U+005A).
-    CHECK(sign(glob_compare("\xc3\xa9", "z", fold)) == 1);
-    CHECK(sign(glob_compare("-r", "a", fold)) == -1);            // names with - sort first
+    CHECK(sign(glob_compare("a", "b")) == -1);
+    CHECK(sign(glob_compare("B", "a")) == -1);                   // by code point: B before a
+    CHECK(sign(glob_compare("a", "ab")) == -1);                  // the shorter first
+    CHECK(sign(glob_compare("ab", "a")) == 1);
+    CHECK(glob_compare("same", "same") == 0);
+    CHECK(sign(glob_compare("A.txt", "a.txt")) == -1);
+    CHECK(sign(glob_compare("a.txt", "A.txt")) == 1);
+    CHECK(sign(glob_compare("\xc3\xa9", "z")) == 1);             // é (U+00E9) after z
+    CHECK(sign(glob_compare("\xff", "\xf4\x8f\xbf\xbf")) == 1);   // a stray byte after U+10FFFF
+    CHECK(sign(glob_compare("\xfe", "\xff")) == -1);              // stray bytes by their value
+    CHECK(sign(glob_compare("-r", "a")) == -1);                  // names with - sort first
 }
 
 TEST_MAIN(
     RUN(star_and_question);
-    RUN(case_is_folded);
+    RUN(case_counts);
     RUN(question_is_one_code_point);
     RUN(dot_names);
     RUN(wildcard_test);

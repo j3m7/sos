@@ -92,8 +92,7 @@ static void card_put(const char *path, const char *name) {
 }
 
 // Both cards this runs on tell names apart by case (a name differing only in case is a file of
-// its own, and tar's clash check, which asks the layer's fs_name_fold(), finds none) and stamp a
-// directory whenever an entry in it changes.
+// its own: a name is its bytes) and stamp a directory whenever an entry in it changes.
 
 // The longest path the card takes: the ext4 backend stops at FS_EXT4_PATH_MAX - 1 bytes, and the
 // card in memory with it.
@@ -848,7 +847,7 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
     CHECK_HAS("  /abs.txt\n");
-    CHECK_HAS("  ctl?.txt  (not a valid FAT name)\n");
+    CHECK_HAS("  ctl?.txt  (not a valid name)\n");
     CHECK_HAS("  cdev  (character device skipped)\n");
     CHECK_HAS("  bdev  (block device skipped)\n");
     CHECK_HAS("/../../long-up.txt  (unsafe path)\n");
@@ -887,10 +886,10 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: ../evil.txt: unsafe path\n");
     CHECK_HAS("tar: removing leading / from names\n");
     CHECK_HAS("tar: ok/../../up.txt: unsafe path\n");
-    CHECK_HAS("tar: bad:name.txt: not a valid FAT name\n");
-    CHECK_HAS("tar: trail.: not a valid FAT name\n");
-    CHECK_HAS("tar: ctl?.txt: not a valid FAT name\n");
-    CHECK_HAS("tar: back\\..\\slash.txt: not a valid FAT name\n");
+    CHECK_HAS("tar: bad:name.txt: not a valid name\n");
+    CHECK_HAS("tar: ctl?.txt: not a valid name\n");
+    CHECK_NOT("trail.");                    // a name is its bytes: a trailing dot is the name's,
+    CHECK_NOT("slash.txt");                 // and '\' a byte of it ("back\..\slash.txt": one name)
     CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: sl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: cdev: character device skipped\n");
@@ -898,12 +897,14 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: fifo: FIFO skipped\n");
     CHECK_HAS("/../../long-up.txt: unsafe path\n");
     CHECK_NOT("README.TXT");
-    CHECK_HAS("7 files, 3 directories, 12 skipped: ");    // same.txt twice
+    CHECK_HAS("9 files, 3 directories, 10 skipped: ");    // same.txt twice
     CHECK(card_text("/t/README.TXT", "second\n"));
     CHECK(card_text("/t/abs.txt", "abs\n"));
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
     CHECK(card_text("/t/Readme.txt", "first\n"));
     CHECK(card_text("/t/same.txt", "two\n"));          // the later one wins
+    CHECK(card_has("/t/trail.") && !card_has("/t/trail"));
+    CHECK(card_has("/t/back\\..\\slash.txt") && !card_has("/t/slash.txt"));
     CHECK(card_text("/t/certs/evil.pem", "not a certificate\n"));   // only /certs was ever special
     CHECK(!card_has("/evil.txt") && !card_has("/up.txt") && !card_has("/t/hl"));
     CHECK(!card_has("/t/sl") && !card_has("/t/cdev") && !card_has("/long-up.txt"));
@@ -1108,7 +1109,7 @@ TEST(usage_dirs_memory_one_at_a_time) {
 #define C_TIME (5 << 11 | 6 << 5 | 3)
 #define C_T0   1772600766
 
-// A file or directory as a finished one is: dated (a file without a date is being written).
+// A file or directory dated C_T0.
 static bool card_mk(const char *path, bool dir, const void *data, size_t len) {
     return card_put_at(path, dir, data, len, C_T0);
 }
@@ -1335,7 +1336,7 @@ TEST(cf_skips) {
     setup();
     static tt_entry_t e[32];
     size_t n = c_tree(e);
-    // Being written: no date yet, or locked by FatFs while open for writing; the archive itself
+    // Being written: open for writing (a file of date 0 is not: it goes in); the archive itself
     // (an old one replaced with -f, and the .part); a directory that can't be read on.
     card_add("/t/new.log", false, "growing", 7);
     card_mk("/t/open.log", false, "open", 4);
@@ -1345,7 +1346,7 @@ TEST(cf_skips) {
     run("tar cf t/self.tar t");
     CHECK_HAS("tar: t/self.tar: already exists (-f replaces it)\n");
     run("tar cf t/self.tar t -f");
-    // Over ext4 new.log's date of 0 is 1970-01-01, a date (fs_dated()): archived, not skipped.
+    // new.log's date of 0 is 1970-01-01, a date: archived, not skipped.
     e[n++] = (tt_entry_t){"t/new.log", false, (const uint8_t *)"growing", 7, 0};
     CHECK(!strstr(out, "t/new.log: being written"));
     CHECK_HAS("tar: t/open.log: being written, skipped\n");
@@ -1690,9 +1691,9 @@ TEST(xf_looks_names_up_few_times) {
 }
 
 // In a directory the run made, a new name isn't looked up before its file is written (#681): a
-// name differing only in case from one written before is caught when the rename finds the name
-// taken, and skipped. The same name twice is known from the paths this run made, so it's checked
-// before writing as before, and the later one wins. No .part is left either way.
+// name differing only in case from one written before is another file. The same name twice is
+// known from the paths this run made, so it's checked before writing as before, and the later
+// one wins. No .part is left either way.
 TEST(xf_decides_at_the_rename_in_a_new_directory) {
     setup();
     static uint8_t a[16 << 10];
@@ -2455,8 +2456,8 @@ static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *con
     return n + end;
 }
 
-// Past one block (512 hashes) and the next, a case clash and a repeated name are still known,
-// whichever block remembers the first one.
+// Past one block (512 hashes) and the next, a repeated name is still known, whichever block
+// remembers the first one; a name differing only in case is another file.
 TEST(xf_remembers_paths_across_blocks) {
     setup();
     static uint8_t a[1300 * 1024];
@@ -2485,7 +2486,7 @@ TEST(xf_remembers_at_most_4096_paths) {
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
     CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
-              "only with -f, and case clashes aren't caught\n");
+              "only with -f\n");
     CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
     CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
     CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
@@ -2529,7 +2530,7 @@ TEST(xf_remembers_what_the_heap_allows) {
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
     CHECK_HAS("tar: too many names to remember (1024): from here an existing file is replaced "
-              "only with -f, and case clashes aren't caught\n");
+              "only with -f\n");
     CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
     CHECK_HAS("1102 files, 1 directories, 1 skipped: ");

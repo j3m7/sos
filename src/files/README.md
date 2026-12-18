@@ -253,11 +253,11 @@ its own working directory (`shell_t.cwd`).
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
   (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
-  entry's UTC seconds, a file being written as one with none), `cat` and `cp` read and write
-  `fs_file_t` handles in their jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and
-  `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`,
-  `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for it. Each command
-  still checks `files_write_allowed()` first, and words a failure with `fs_strerror()`.
+  entry's UTC seconds, 0 included), `cat` and `cp` read and write `fs_file_t` handles in their
+  jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and `mkdir`, `mv`, `cp`'s
+  `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`, `fs_remove()` and `fs_open()`.
+  `pipe_file_open()` takes the line's shell for it. Each command still checks
+  `files_write_allowed()` first, and words a failure with `fs_strerror()`.
   `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
@@ -445,9 +445,9 @@ includes, no SOS warnings).
   `<name>.part`, until `STEP_US`. Each file is renamed into place by `files_install_part()`
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
-  is never a target. Case clashes: the paths this run created are kept as sorted 64-bit hashes;
-  when a path exists, the name the card has stored for it (a stat per component) is looked up
-  there. The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
+  is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
+  made is replaced without `-f` (a name is its bytes: one differing only in case is another
+  file). The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
   dates a directory again afterwards (ext4.md decision 21). An entry whose date the parser
@@ -475,11 +475,10 @@ includes, no SOS warnings).
   `fs_dir_t`, the entries read from it and its path's length, at most 16 levels; at most 4
   directories are open at a time, because FatFs counts open subdirectories in its 16-entry lock
   table (SFTP alone may hold 8): a level closed to make room is opened again on the way back and
-  read past what it gave. Skips the archive and its `.part`, files being written (no date yet,
-  the test `ls` uses, or `FS_BUSY` at the open), unreadable files. The card through the file
-  layer, as the shell (`files_cred(sh)`). Output to `<archive>.part`, put in place by
-  `files_install_part()`. FAT dates are UTC on the card (the library's `get_fattime()` calls
-  `localtime_r()` with no zone set), so they go into the headers unconverted. `tests/test_tar.c`
+  read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
+  the open), unreadable files. The card through the file layer, as the shell
+  (`files_cred(sh)`). Output to `<archive>.part`, put in place by `files_install_part()`. The
+  card's dates are UTC, so they go into the headers unconverted. `tests/test_tar.c`
   makes archives on the card in memory, has GNU tar and bsdtar list and extract them, and extracts
   them again with `tar xf`.
 - **`tar c` to the output** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 4; #350):
@@ -533,18 +532,16 @@ the old file or the new one, whole, and runs `e2fsck -fn` on every cut image.
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
   resolved against the working directory.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
-  `/var` itself, `/var/conf` and what's in it) the way FatFs would read it. `\` separates like
-  `/`, names match case-insensitively (FatFs folds all of Unicode, but nothing into ASCII, so
-  ASCII folding is enough for the protected names), and trailing spaces and dots are ignored.
-  So `/SYS.`, `\var\conf\x` and `/docs/../sys/x` are all protected. `..` is read both ways: as
-  `path_resolve()` goes up and as FatFs stays put on exFAT, which has no `..` entries. exFAT
-  keeps no 8.3 aliases, so there are no other names to check.
-- **Fails closed:** a path too long to check, or one with a drive prefix (`:`), counts as
-  protected.
+  `/var` itself, `/var/conf` and what's in it) the way the card reads it: `/` alone separates,
+  and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so
+  `//sys/x` and `/docs/../sys/x` are protected. `..` is read both ways: as `path_resolve()` goes
+  up and as FatFs stayed put on exFAT, which has no `..` entries; that only refuses more.
+- **Fails closed:** a path too long to check, or one with a `:` or a control character (names the
+  layer refuses), counts as protected.
 - **`path_name_check()`** checks one name that came from outside (the name a download's URL
   suggests, each component of a name in a tar archive) before anything is created under it: not empty,
-  `.` or `..`, no `/`, `\`, control characters (C1 too) or `"*:<>?|`, not ending in a space
-  or a dot (FatFs would drop them), valid UTF-8, at most 255 UTF-16 units.
+  `.` or `..`, no `/`, `:` or control characters (C1 too), valid UTF-8, at most 255 UTF-16
+  units. `\`, `"*<>?|` and a space or dot at the end are a name's bytes like any other.
 
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 

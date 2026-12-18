@@ -855,7 +855,8 @@ TEST(removal_directory_is_hidden) {
     CHECK_EQ(fs_rename(&FS_USER, "/.removing", "/h", 0), FS_ACCES);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/d/../.removing", &st), FS_ACCES);
-    CHECK_EQ(fs_stat(&FS_USER, "\\.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(&FS_USER, "//.removing", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(&FS_USER, "/\\.removing", &st), FS_NOENT);   // '\' is a name byte
     CHECK_EQ(fs_set_times(&FS_USER, "/.removing", 1600000000), FS_ACCES);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d/.removing"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/d/.removing", &st), FS_OK);
