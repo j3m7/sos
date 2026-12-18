@@ -18,15 +18,15 @@ for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2
 with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
 step 2's table of what becomes of each test.
 
-Status of phase 4 (2026-12-18): its ten steps are done, and ext4 is the card's only file
-system: FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the
-FatFs backend and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer's
-FAT rules, the "being written" rule and FatFs's lock in step 7 (#1409, #1413, #1414), and
-`stage.c`'s record in step 8 (#1417). Step 9 swept the documents, manual and board tools (#1422)
-and the sources (#1423). Step 10 measured the boards (§9.6, 2026-12-18): both run ext4, dev-1
-included; the switch added about 22 KB to the image (54 KB in all with other work merged); the stack check passes on both, the mail step
-232 bytes under 6 KB at its closest. The Pico 2 W's upload fault (#1334) is still open and not
-phase 4's.
+Status of phase 4 (2026-12-18): its ten steps are done, and ext4 is the card's only file system:
+FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the FatFs backend
+and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer's FAT rules, the
+"being written" rule and FatFs's lock in step 7 (#1409, #1413, #1414), and `stage.c`'s record in
+step 8 (#1417). Step 9 swept the documents, manual and board tools (#1422) and the sources (#1423).
+Step 10 measured the boards (§9.6, 2026-12-18): both run ext4, dev-1 included; the switch added
+about 22 KB to the image (54 KB in all with other work merged); the stack check passes on both, the
+mail step 232 bytes under 6 KB at its closest. The Pico 2 W's upload fault (#1334) is still open and
+not phase 4's.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -1385,16 +1385,17 @@ the FatFs image, and neither card can run it now, so there is no "before" to set
 | `mail-test.py --folders --sync --changes --send --append --reply` | 110 of 111 (the clock sync: below) | 111 of 111 |
 | §9.5's other cases | 10 of 10 (8, and two run again, below) | 10 of 10 |
 
-On dev-1 two things failed that are not the firmware's. `mail-test.py`'s clock-sync case failed
-once with a TLS read error from time.cloudflare.com, and `timectl sync` by hand on the console
-worked at once afterwards (authenticated, the clock stepped 154 ms). And the two cases of §9.5's script that use the console after its long SFTP and
-`tar` cases found it locked: on dev-1 those cases take over 10 minutes, the console's idle lock
-(`SOS_CONSOLE_IDLE_LOCK_MIN`), so the script typed its command at the password prompt. Run on
-their own, both passed.
+On dev-1 two things failed that are not the firmware's. `mail-test.py`'s clock-sync case failed once
+with a TLS read error from time.cloudflare.com, and `timectl sync` by hand on the console worked at
+once afterwards (authenticated, the clock stepped 154 ms; read on the console, not logged). And the
+two cases of §9.5's script that use the console after its long SFTP and `tar` cases found it locked:
+on dev-1 those cases take over 10 minutes, the console's idle lock (`SOS_CONSOLE_IDLE_LOCK_MIN`), so
+the script typed its command at the password prompt. Run on their own, both passed.
 
 **The upload fault (#1334)** is still there on dev-1: 16 of 24 uploads failed during a 600-file
 removal, lwext4's peak 64,544 of 65,536 bytes, the card writable after. On dev-3 the removal took
-about 20 s, so only 4 uploads ran, all of them fine. The figures are on the issue, which is not phase 4's.
+about 20 s, so only 4 uploads ran, all of them fine. The figures are on the issue, which is not
+phase 4's.
 
 **The stack check** (§9.4), on Release images built with `-DSOS_TEST_COMMANDS=ON`: floors from
 5 runs over SSH with no traffic, then 10 traced `tar` runs under full traffic (the deepest
@@ -1431,11 +1432,11 @@ traffic (§9.5).
 | `sd mount` and `sd info` | 4,196 + 1,008 = 5,204 | 4,196 + 976 = 5,172 |
 | Highest reading, Release image | 5,224 | 4,904 |
 
-All are under 6 KB (6,144 bytes). The mail step is still the closest: 232 bytes under on dev-1,
-264 on dev-3. dev-1's deepest chain is the cyw43 receive interrupt over an AES-XTS sector
-decryption of the encrypted card; dev-3's is the same interrupt over lwext4's block lookup in a directory's index.
-dev-3's card had one of Gmail's two roots, not both (§9.4's item 4); every mail run passed on
-the chain the server sent.
+All are under 6 KB (6,144 bytes). The mail step is still the closest: 232 bytes under on dev-1, 264
+on dev-3. dev-1's deepest chain is the cyw43 receive interrupt over an AES-XTS sector decryption of
+the encrypted card; dev-3's is the same interrupt over lwext4's block lookup in a directory's index.
+dev-3's card had one of Gmail's two roots, not both (§9.4's item 4); every mail run passed on the
+chain the server sent.
 
 **Read-ahead on dev-1**, its merged form (§9.5 timed the first form on dev-1 with a test image,
 and left the merged form and dev-1's stack with it unmeasured): main's image against the same image
@@ -1788,8 +1789,9 @@ On phase 4's plan (§17, 2026-12-16):
     the default ext4 image. dev-1 has already run the ext4 build through the suite and the
     stack check (§9.5), and until its switch it keeps its own FatFs image and exFAT card. The
     cost: the Pico 2 W's part of steps 5 to 9 is checked on the host and by CI's builds alone
-    until then. *Later (2026-12-18):* the user moved dev-1 to ext4 with #1334 still open, after
-    their own adjustments for it, and asked for the tests: §9.6. The fault remains on the board
+    until then. *Later (2026-12-18):* the user gave permission to move dev-1 to ext4 and run the
+    tests with #1334 still open, after calibrating dev-1 themselves to get ext4 working on it:
+    §9.6. The fault remains on the board
     (16 of 24 uploads failed in §9.6's run) and is tracked by #1334 alone.
 51. **The in-memory backend stays and takes ext4's rules.** `fs_mem.c` remains the fast card
     most host tests use, changed to behave as `fs_ext4.c` does and held to it by the
@@ -2197,7 +2199,8 @@ is done when dev-1 has too. *Done 2026-12-18* (§9.6).
   that fail during a large removal on the Pico 2 W (#1334), its 8-block cache (#1331), the
   cost of a listing in hash order (#1335). `tar x`'s 1970 date (#1330) has been fixed since.
   One of them ties in: dev-1's switch, in step 10, waits for the upload fault's fix (decision
-  §12, 50). *Later:* it didn't (the note at 50). The soak (#1329) comes after this phase and the PSRAM work (decision §12, 47).
+  §12, 50). *Later:* it didn't (the note at 50). The soak (#1329) comes after this phase and
+  the PSRAM work (decision §12, 47).
 
 **What there is to remove**, counted on that commit:
 
