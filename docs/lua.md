@@ -728,7 +728,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   slows core 0 too. Refused without PSRAM, never silently run in the heap. `lua ps` ends with `state
   in PSRAM` or `state in SRAM` and the limit; `/var/lua/autorun.lua` uses the heap, and a cron
   script too unless its line has `-p`. While the `psram-march` health check runs it leaves the
-  default limit free in the pool, or a running script's own when `-m` gave it more.
+  default limit free in the pool, or a running script's own when `-m` gave it more (a SKIP, "all
+  kept for a Lua script's limit", when that is every free byte).
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack

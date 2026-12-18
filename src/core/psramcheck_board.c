@@ -199,8 +199,11 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
 #if SOS_HAVE_LUA
         // The default limit, or a running script's own when `lua -p -m` gave it more (#1137).
-        // A new script asking more than the default while the march runs may be refused at the
-        // start ("not enough free PSRAM"), as one would be with the pool that full.
+        // The whole limit, not what the script has yet to take (limit - used): that would leave
+        // more to test but needs the used bytes from core 1, and the limit is the promise. When
+        // the kept bytes cover the free pool the check is a SKIP that says so. A new script
+        // asking more than the default while the march runs may be refused at the start ("not
+        // enough free PSRAM"), as one would be with the pool that full.
         m->r.kept = memlimit_get(MEMLIMIT_LUA_PSRAM);
         if (lua_host_psram_limit() > m->r.kept)
             m->r.kept = lua_host_psram_limit();

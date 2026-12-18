@@ -509,7 +509,8 @@ or the other. With the state in PSRAM:
   limit. One parser (`lua/lua_opts.c`, pure, in every build) serves the `lua` command and cron,
   whose Lua task is now `lua [-p] [-m <size>] <file>`. `lua ps` shows the limit. The
   `psram-march` health check leaves the default free in the pool, or a running `-p` script's own
-  limit when it is larger. `/var/lua/autorun.lua` keeps the default. So #1169 only picks the
+  whole limit when it is larger (not limit − used, which would need core 1's count); when that
+  covers every free byte the check is a SKIP that says so. `/var/lua/autorun.lua` keeps the default. So #1169 only picks the
   default for `lua -p`, from its figures.
 - **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
   after M4's figures). The pool is chosen when the script starts and every block of its state

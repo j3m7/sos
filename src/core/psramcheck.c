@@ -69,7 +69,13 @@ void psramcheck_judge_march(const psramcheck_march_t *in, health_result_t *out) 
         return;
     }
     if (!in->tested) {
-        set(out, HEALTH_SKIP, "pool free %u KB: nothing to take", kb(in->free_before));
+        // All the free bytes kept for a `lua -p` script's limit (a running one's, when `lua -m`
+        // gave it more than the default, #1137) is not a pool without room: say which it was.
+        if (in->kept && in->free_before <= in->kept + PSRAMCHECK_STEP)
+            set(out, HEALTH_SKIP, "%u KB free, all kept for a Lua script's limit (%u KB)",
+                kb(in->free_before), kb(in->kept));
+        else
+            set(out, HEALTH_SKIP, "pool free %u KB: nothing to take", kb(in->free_before));
         return;
     }
     set(out, HEALTH_PASS, "%u KB of %u KB free in %lu.%lu s: no faults", kb(in->tested),
