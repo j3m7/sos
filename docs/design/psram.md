@@ -19,9 +19,9 @@ in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1), and the
 user, 2026-12-18: a draft is not a secret, §3.3), then the editor's text (by path, §3.3) and the
 pager's window (#1167, PR #1429, with what #1162 left; the editor's and viewers' own structures
 stay in SRAM, small and read on every redraw). Phase 5: `lua -m <size>`, a script's limit for one
-run, in the `lua` command and cron's Lua tasks (#1137, §6).
-Open: phase 5's other limits, Lua's PSRAM default (#1169) and tar's paths (#1171), with #1170
-closed as not planned; and the
+run, in the `lua` command and cron's Lua tasks (#1137, §6), and `lua -p`'s default raised to 2 MB
+(#1169, the user's pick from §8.1's figures).
+Open: phase 5's other limit, tar's paths (#1171), with #1170 closed as not planned; and the
 uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
 second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
 design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
@@ -407,7 +407,7 @@ the source constants):
 
 | Area | What | Size | Class |
 |---|---|---|---|
-| Lua | the script's state (`lua_mem.c`, one `lua_Alloc`) | up to 128 KB today | bulk (§6) |
+| Lua | the script's state (`lua_mem.c`, one `lua_Alloc`) | up to 128 KB in SRAM; 2 MB with `lua -p` (#1169), 16 KB to 8 MB with `lua -m` | bulk (§6) |
 | Lua | core 1's stack; the 6 KB request/output block shared with core 0 | 32 KB; 6 KB | fast |
 | zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | the inflate window bulk, its state fast; **deflate fast** (measured below, #1125) |
 | tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
@@ -498,10 +498,10 @@ or the other. With the state in PSRAM:
 
 - **The start check** (`lua_mem_start_check`) needs SRAM for core 1's stack and the 6 KB block,
   above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
-- **The limit** (`MEMLIMIT_LUA`, 128 KB, `core/memlimit.h`) becomes a per-pool constant: 128 KB in SRAM, as now,
-  and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
-  costs (§5, §10.1; the experiment is #1169). PSRAM mode exists for its higher limit, so the
-  steps aim well past SRAM's.
+- **The limit** (`MEMLIMIT_LUA`, 128 KB, `core/memlimit.h`) becomes a per-pool constant: 128 KB
+  in SRAM, as now, and in PSRAM (`MEMLIMIT_LUA_PSRAM`) 128 KB at first, then raised by experiment
+  (§5, §10.1). *Built:* #1169 measured 128 KB to 8 MB (§8.1) and the user picked **2 MB** as
+  `lua -p`'s default (2026-12-18, §10.3 answer 14).
 - **A limit per run** (#1137, the user's answer 11 in §10.3): `lua -m <size>` (bytes, or `K` or
   `M`; `MEMLIMIT_LUA_MIN` to `MEMLIMIT_LUA_MAX`, 16 KB to 8 MB) replaces the pool's default for
   that run, with or without `-p`, for any user; nothing is saved. It only caps the script: the
@@ -510,8 +510,8 @@ or the other. With the state in PSRAM:
   whose Lua task is now `lua [-p] [-m <size>] <file>`. `lua ps` shows the limit. The
   `psram-march` health check leaves the default free in the pool, or a running `-p` script's own
   whole limit when it is larger (not limit − used, which would need core 1's count); when that
-  covers every free byte the check is a SKIP that says so. `/var/lua/autorun.lua` keeps the default. So #1169 only picks the
-  default for `lua -p`, from its figures.
+  covers every free byte the check is a SKIP that says so. `/var/lua/autorun.lua` keeps the
+  default. So #1169 only picked the default for `lua -p`, from its figures (2 MB).
 - **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
   after M4's figures). The pool is chosen when the script starts and every block of its state
   comes from it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
@@ -611,12 +611,13 @@ survives that; this checks it with the real users).
   deaf to SRAM's pressure (`dirtable_env_t.own_pool`), so an SRAM shortage no longer drops them
   (dir-table.md §3.5). The Pico 2 W keeps them in SRAM as before.
 - **2c, `lua -p`:** a script's state in the PSRAM pool when asked (§6), under `MEMLIMIT_LUA_PSRAM`
-  (`mem limit lua-psram`, 128 KB). **The pool gets its own pressure** (§4.3): `heap_pressure_in()`
-  and `heap_reclaim_in()` take a pool; a `lua -p` script refused PSRAM, or a start short of it,
-  makes the tables in the pool give theirs back (`dirtable_pool_pressure()`, `_reclaim()`), and
-  never touches SRAM's. Without it a script could be refused PSRAM held by the tables' cache.
-  A script in PSRAM has no fallback, unlike every pool user before it, so `psram-march` (`health
-  full`) now leaves the script's limit free and untested instead of taking the whole pool.
+  (`mem limit lua-psram`, 128 KB then; 2 MB since #1169). **The pool gets its own pressure** (§4.3):
+  `heap_pressure_in()` and `heap_reclaim_in()` take a pool; a `lua -p` script refused PSRAM, or a
+  start short of it, makes the tables in the pool give theirs back (`dirtable_pool_pressure()`,
+  `_reclaim()`), and never touches SRAM's. Without it a script could be refused PSRAM held by the
+  tables' cache. A script in PSRAM has no fallback, unlike every pool user before it, so
+  `psram-march` (`health full`) now leaves the script's limit free and untested instead of taking
+  the whole pool.
 - **Later, with the user (#1170, closed as not planned: the tables go with FatFs):** the directory tables' budget on the Plus. Out of SRAM, the 32 KB
   `DT_BUDGET` no longer has SRAM's reason; `mem limit dirtable` measures a larger one (phase 5).
 
@@ -1008,13 +1009,13 @@ Core 0 meanwhile: `sha256sum` of a 1 MB file beside a looping script on core 1 (
 - Any busy script already slows core 0 about 3.5× on main; 2c doesn't change that. A `-p` script
   slows it about 1.5× more, about 5× against core 0 alone: well under M4's 10×, since a real
   script computes between its PSRAM accesses.
-- Not taken: SSH echo and transfer beside each benchmark, and `load`'s longest pass. #1169 takes
-  the echo and the pass at each step of the limit.
+- Not taken: SSH echo and transfer beside each benchmark, and `load`'s longest pass. #1169 took
+  the echo and the pass at each step of the limit (below).
 - Four benchmarks back to back reach the 128 KB limit: lauxlib's buffer growth calls the
   allocator with no emergency collection (stock Lua 5.4); the benchmark's background loop
   collected between them. Nothing to do with the pool.
 - **Decision (user, 2026-12-08):** merge `lua -p` as opt-in, SRAM the default (§10.2, answer 8,
-  confirmed). The limit stays 128 KB until #1169 measures larger ones.
+  confirmed). The limit stayed 128 KB until #1169 measured larger ones (below): 2 MB since.
 
 **The phase 2 scenario** (run 2026-12-10 for #1159; dev-3, Release images, over SSH only). §5's
 `tar x` scenario: three SSH sessions open, one extracting a gzipped archive of 2,000 64-byte
@@ -1167,6 +1168,43 @@ the whole window (the editor's open and find, the pager's jumps and search, whic
 as it is, over the 10 % line, an explicit exception; the user watches the editor and pager in use
 and reverts if it becomes an issue. Merged as PR #1429 (`8079471f`).
 
+**Phase 5: `lua -p`'s default limit (#1169, 2026-12-18).** A Release image of PR #1430 (`ffdefe7d`,
+`lua -m` built), dev-3 in one session with `~/slop/psram-m2/p1169_limit.py`:
+
+- Each script fills half its limit with live 1 KB strings, then does a fixed amount of work
+  (strings, tables, JSON, garbage) with a full collection after each part. The "once" form was
+  run 4 rounds in alternating order; times are medians.
+- Then, beside the same script looping in the background: core 0's `sha256sum` of 1 MB (3 runs),
+  SSH echo (60 characters), `load`'s longest pass over the last whole minute, and `health run
+  psram-march`.
+- The pool before the run: 147,888 B in use of 8,388,600 B.
+
+| | none | SRAM 128K (`lua`) | `-p -m 128K` | `-p -m 512K` | `-p -m 2M` | `-p -m 8M` |
+|---|---|---|---|---|---|---|
+| script, fixed work (s) | | 36.4 | 67.2 | 53.3 | 52.5 | 56.9 |
+| live set / peak (KB) | | 45 / 127 | 47 / 127 | 193 / 511 | 755 / 1,840 | 3,425 / 4,741 |
+| core 0 `sha256sum` 1 MB (s) | 1.26 | 4.78 | 5.72 | 6.07 | 6.01 | 5.99 |
+| SSH echo p50 / p90 (ms) | 16.6 / 28.2 | 21.7 / 33.4 | 23.0 / 31.1 | 27.4 / 45.5 | 23.4 / 58.4 | 22.8 / 64.3 |
+| `load`'s longest pass (ms) | 51 | 152 | 270 | 268 | 225 | 227 |
+| `psram-march` | | PASS, 49.4 s | PASS, 53.5 s | PASS, 51.6 s | PASS, 4,428 of 7,258 KB, 37.2 s | SKIP, "3653 KB free, all kept for a Lua script's limit (8192 KB)" |
+
+- **Script time:** at 128 KB a PSRAM script spends its time collecting garbage near its limit;
+  from 512 KB up it takes 52-57 s.
+- **Core 0 beside it:** the same at every PSRAM limit.
+- **SSH echo:** p90 rose with the limit, but each figure is a single 60-character run.
+- **What grows with the limit:** the PSRAM one script may hold. At 8 MB, while the script runs,
+  the march tests nothing.
+- **Checks:** no bulk request fell back to SRAM; heap-sum and the PSRAM walk passed. Smoke
+  passed 114/114 on dev-3, and on dev-1 (no PSRAM) as the control, with its option checks.
+- **Two faults in the measurement script, not the firmware:**
+  - its "script outlived the march" check failed for the shorter limits: the 150 s loop ended
+    normally during the 37-53 s march, and its log line shows it finished whole;
+  - its `load` pattern missed the pass figure ("N ms max"), which was read from the transcript
+    and the pattern fixed.
+
+*The user's pick* (2026-12-18): **2 MB** as `lua -p`'s default (`MEMLIMIT_LUA_PSRAM_DEFAULT`, §10.3
+answer 14). While no script runs, `psram-march` now keeps that 2 MB free and tests the rest.
+
 ## 9. Testing
 
 - **Host:** the PSRAM allocator and `heap_alloc_in` over a buffer standing in for PSRAM
@@ -1226,7 +1264,7 @@ and reverts if it becomes an issue. Merged as PR #1429 (`8079471f`).
    mode that offers higher memory limits for tasks that really need it." So a script's state is in
    **SRAM by default**, and **in PSRAM when `lua` is invoked in PSRAM mode** (`lua -p`, §6), with
    the higher PSRAM limit. This replaces answer 6. Confirmed after M5 (2026-12-08, §8.1): `lua -p`
-   merged as opt-in, its limit 128 KB until #1169.
+   merged as opt-in, its limit 128 KB until #1169 (2 MB since, answer 14).
 
 ### 10.3 Answers (user, 2026-12-18, finishing the effort)
 
@@ -1248,6 +1286,9 @@ and reverts if it becomes an issue. Merged as PR #1429 (`8079471f`).
     them: those jobs stay in SRAM (the user's choice) and #1172 is closed (§8.1, phase 4).
 13. **The ext4 soak** (#1329), planned "after the PSRAM work": not run in this effort; it stays
     open.
+14. **`lua -p`'s default limit** (#1169), from §8.1's figures: **2 MB** (2026-12-18). As fast as
+    512 KB and 8 MB on every measure, 16 times the old room, and about 5 MB of the pool left for
+    the rest and for `psram-march` to test.
 
 ## 11. Risks
 

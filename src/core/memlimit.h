@@ -35,7 +35,7 @@ typedef enum {
 #define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
-#define MEMLIMIT_LUA_PSRAM_DEFAULT    (128u * 1024u)  // today's, raised by experiment (§5, §6)
+#define MEMLIMIT_LUA_PSRAM_DEFAULT    (2u * 1024u * 1024u)  // the user's pick from #1169 (§8.1)
 #define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
 #define MEMLIMIT_TAR_PATHS_DEFAULT    4096u
 #define MEMLIMIT_TAR_PATHS_MIN        512u

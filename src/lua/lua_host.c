@@ -1406,8 +1406,8 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
-    // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in either for now
-    // (`mem limit lua` / `lua-psram` in a test build; §6: PSRAM's is #1169's). The limit only
+    // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM, 2 MB in PSRAM
+    // (#1169; `mem limit lua` / `lua-psram` in a test build). The limit only
     // caps the script: the reserve and the pool's room still hold (lua_mem.c).
     lua_job.mem_limit = limit ? limit : memlimit_get(psram ? MEMLIMIT_LUA_PSRAM : MEMLIMIT_LUA);
     lua_job.psram = psram;

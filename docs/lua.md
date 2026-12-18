@@ -440,7 +440,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |
 | `core1_stack.peak`, `core1_stack.size` | core 1's stack, which the running script uses |
-| `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB, or what `lua -m` gave) |
+| `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB, 2 MB with `lua -p`, or what `lua -m` gave) |
 
 **`sos.version()`**
 
@@ -697,15 +697,15 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   script may allocate up to 128 KB ("not enough memory" beyond). Core 1 gets a 32 KB stack from
   the heap when the first script runs, and pauses while core 0 writes flash.
 - **A limit per run (`lua -m <size>`, #1137):** `-m` before any form that starts a script sets its
-  limit for this run instead of 128 KB: bytes, or KB or MB with `K` or `M` after the number
-  (`lua -m 512K big.lua`, `lua -p -m 2M big.lua`, `lua -m 64K` for the prompt), from 16 KB to
-  8 MB (memlimit.h's range; "lua: -m: the size must be from 16K to 8M" beyond). Any user may give
-  it and it isn't saved. `-p` and `-m` go in either order, each once. The limit only caps the
-  script: the reserve below still holds whatever it is, so in the heap a larger `-m` helps only as
-  far as the free memory goes, and in PSRAM (`-p`) the pool's free bytes are the room. `lua ps`
-  ends with the limit (`state in PSRAM, limit 2 MB`), and `sos.mem().script.limit` gives it to the
-  script. `/var/lua/autorun.lua` runs with the default; a cron task takes `-p` and `-m` on its line
-  (`lua -p -m 2M /var/conf/big.lua`, `man cron`).
+  limit for this run instead of the default (128 KB; 2 MB with `-p`, #1169): bytes, or KB or MB with
+  `K` or `M` after the number (`lua -m 512K big.lua`, `lua -p -m 8M big.lua`, `lua -m 64K` for the
+  prompt), from 16 KB to 8 MB (memlimit.h's range; "lua: -m: the size must be from 16K to 8M"
+  beyond). Any user may give it and it isn't saved. `-p` and `-m` go in either order, each once. The
+  limit only caps the script: the reserve below still holds whatever it is, so in the heap a larger
+  `-m` helps only as far as the free memory goes, and in PSRAM (`-p`) the pool's free bytes are the
+  room. `lua ps` ends with the limit (`state in PSRAM, limit 2 MB`), and `sos.mem().script.limit`
+  gives it to the script. `/var/lua/autorun.lua` runs with the default; a cron task takes `-p` and
+  `-m` on its line (`lua -p -m 4M /var/conf/big.lua`, `man cron`).
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if core 1's stack (when core 1 is parked,
   as one free block), the 6 KB request and output buffers and 24 KB for its state (a Lua state
@@ -720,16 +720,16 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   be refused ("not enough memory") for that moment.
 - **PSRAM mode (`lua -p`, Pico Plus 2 W; docs/design/psram.md §6):** `-p` before any form that
   starts a script puts the script's whole state in the PSRAM pool, under its own limit (`lua-psram`,
-  128 KB for now, or what `-m` gives; #1169 picks the default from measurements). Every block comes
-  from the pool and stays there (no fallback to the heap), growth is judged against the pool's free
-  bytes (it has no reserve). The start check asks the heap for core 1's stack and the 6 KB block,
-  above the reserve as always, and the pool for the 24 KB state. Scripts default to the heap (the
-  user's choice, after phase 0's measurements): PSRAM is slower, and a script chasing pointers there
-  slows core 0 too. Refused without PSRAM, never silently run in the heap. `lua ps` ends with `state
-  in PSRAM` or `state in SRAM` and the limit; `/var/lua/autorun.lua` uses the heap, and a cron
-  script too unless its line has `-p`. While the `psram-march` health check runs it leaves the
-  default limit free in the pool, or a running script's own when `-m` gave it more (a SKIP, "all
-  kept for a Lua script's limit", when that is every free byte).
+  2 MB, the user's pick from #1169's figures, or what `-m` gives). Every block comes from the pool
+  and stays there (no fallback to the heap), growth is judged against the pool's free bytes (it has
+  no reserve). The start check asks the heap for core 1's stack and the 6 KB block, above the
+  reserve as always, and the pool for the 24 KB state. Scripts default to the heap (the user's
+  choice, after phase 0's measurements): PSRAM is slower, and a script chasing pointers there slows
+  core 0 too. Refused without PSRAM, never silently run in the heap. `lua ps` ends with `state in
+  PSRAM` or `state in SRAM` and the limit; `/var/lua/autorun.lua` uses the heap, and a cron script
+  too unless its line has `-p`. While the `psram-march` health check runs it leaves the default
+  limit free in the pool, or a running script's own when `-m` gave it more (a SKIP, "all kept for a
+  Lua script's limit", when that is every free byte).
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
