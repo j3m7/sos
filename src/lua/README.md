@@ -163,13 +163,13 @@ Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4
 `fs_strerror()`.
 
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
-over `lua_held.c` on a FatFs image: `tests/test_lua_dir.c`) on a page function `lua_core1.c`
-gives it: one `LR_LIST` each. A page goes on from a *place* in the directory (`fs_dir_tell()`
-after the last entry, `lua_held_list()`), carried by core 1 with the directory's identity
-(`fs_dir_id()`), so a loop that removes entries skips none and nested loops each keep their own. A
-directory opened again (after idle, another request, the other loop of a nested pair) goes to
-its place with `fs_dir_seek()` (over FatFs `ffx_dir_seek()`, SOS's change to
-`lib/fatfs/source/ff.c`, #1036): by the cluster chain, not by reading every entry before it.
+over `lua_held.c` on the layer's card in memory and over ext4: `tests/test_lua_dir.c`) on a page
+function `lua_core1.c` gives it: one `LR_LIST` each. A page goes on from a *place* in the
+directory (`fs_dir_tell()` after the last entry, `lua_held_list()`), carried by core 1 with the
+directory's identity (`fs_dir_id()`), so a loop that removes entries skips none and nested loops
+each keep their own. A directory opened again (after idle, another request, the other loop of a
+nested pair) goes to its place with `fs_dir_seek()` (over FatFs it was `ffx_dir_seek()`, SOS's
+change to FatFs, #1036), not by reading every entry before it.
 The place goes back to the layer as it came out of it, all 64
 bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/ext4.md §15), and
 one the layer refuses ends the listing. `sos.dir`'s iterator is

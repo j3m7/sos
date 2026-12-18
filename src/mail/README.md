@@ -12,8 +12,9 @@ them there. Changes (delete, move, flags) come with 2d. What exists now:
 
 `mail_folder_map()` turns a server's folder name (modified UTF-7, with its hierarchy delimiter)
 into a Maildir++ directory name: `INBOX` is the Maildir itself (""), other folders `.` + levels
-joined with `.`, with `%`, `.`, the bytes FAT refuses, controls and a space at either end of a
-level written as `%XX`, then `path_name_check()`. It knows nothing of where the Maildir is.
+joined with `.`, with `%`, `.`, the bytes Windows and FAT names refuse (`\/:*?"<>|`), controls and
+a space at either end of a level written as `%XX`, then `path_name_check()`. It knows nothing of
+where the Maildir is.
 INBOX's children keep INBOX as their first level (`.INBOX.Sub`), apart from a top-level `Sub`;
 Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows them under
 `INBOX`.
@@ -66,7 +67,7 @@ then moved to `cur/`; a message already in `cur/` under its exact name is adopte
 through `files/stage.h` (staged in `/var/tmp`, put in place by one rename); Ctrl-C saves it
 as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
-test on a FatFs card in RAM.
+test over the layer's card in memory and over ext4.
 
 The summary index (#961, `index.h`): each download's Date, From and Subject are scanned as it is
 written (`summary.c`), and its record is appended to `<folder>.idx.new` just before the next
@@ -98,8 +99,8 @@ during which the server expunged messages or shrank EXISTS deletes nothing that 
 `state.c` is the per-folder state file (src/mail/state.h has the layout), parsed strictly since
 `/var/mail` is writable from any shell (`fuzz_mail_state`: what parses writes back the same).
 `maildir.c` names message files `<uid>.<uidvalidity>.sos;2,<flags>` (';' for ':', which FAT
-refuses); the flags are those at download and the name never changes (P2), so the record keeps
-them (`name_flags`) to find the file.
+refused, and the layer refuses too); the flags are those at download and the name never changes
+(P2), so the record keeps them (`name_flags`) to find the file.
 
 ## `change.c` and the push: changes made here (2d)
 
@@ -338,8 +339,8 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 - **`outbox.c`** (pure C over the file layer and wolfCrypt; `test_mail_outbox` on a RAM card with
   the fake SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
   - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
-  - The draft is held open for the whole build, so the layer's open-file table (and FatFs's lock
-    beneath it) refuses anyone writing it meanwhile.
+  - The draft is held open for the whole build, so the layer's open-file table refuses anyone
+    writing it meanwhile.
   - The build leaves an `outbox_env_t`: what the confirmation shows and what `RCPT TO` uses,
     plus the `.eml`'s size and SHA-256.
   - The SMTP body source hashes the file again on the way, and its check refuses the final dot

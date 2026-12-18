@@ -5,12 +5,12 @@ SYNOPSIS
     sync
 
 DESCRIPTION
-    On an ext4 card, calls that write share one commit of the file system's
-    journal (see 'sd', WRITE GROUPING): a file's data goes to the card as it
-    is written, but the bookkeeping that makes it part of the file (its
-    size, its name, the blocks it uses) waits for the commit, which comes
-    within a second or 256 KB by default. After a power cut the card is as
-    the last commit left it.
+    Calls that write share one commit of the journal of the card's file
+    system, ext4 (see 'sd', WRITE GROUPING): a file's data goes to the card
+    as it is written, but the bookkeeping that makes it part of the file
+    (its size, its name, the blocks it uses) waits for the commit, which
+    comes within a second or 256 KB by default. After a power cut the card
+    is as the last commit left it.
 
     'sync' commits now. When it returns without a message, everything
     written before it is on the card: files written, made, renamed and

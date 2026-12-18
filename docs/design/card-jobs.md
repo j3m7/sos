@@ -13,7 +13,7 @@ straight, never the file layer, whose entry pair is no lock yet. A format can't 
 way: a cancel gives the prompt back, and the job goes on with no shell, mounting the card when it
 ends (the frame's `no_stop` and `after`). Its progress is an estimate of what `ext4_mkfs()` writes
 (the inode tables, the journal, the bitmaps), and every block it writes is core 1's heartbeat.
-The FatFs build formats on core 0 as before, until ext4 phase 4 removes it.
+The FatFs build formatted on core 0 as before, until ext4 phase 4 removed it (step 5, PR #1402).
 
 The note was reviewed once by a different agent on 2026-12-14, with its
 findings folded in (among them §3.1: core 1 is never reset while a task runs). It came out
