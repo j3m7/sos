@@ -140,8 +140,10 @@ DESCRIPTION
                     45 s for 8 MB.
                     FAIL on a wrong read or broken lists. The pool is full
                     meanwhile, so large blocks use the heap, except a 'lua
-                    -p' script's limit (mem limit lua-psram), left free and
-                    untested so such a script can run. Holds no gate
+                    -p' script's limit (mem limit lua-psram, or a running
+                    script's own 'lua -m'), left free and untested so such a
+                    script can run; SKIP when that is all the free memory.
+                    Holds no gate
         sd-check    SKIP, 'not checked: not in the ext4 build yet': the check
                     of the card's file system on the board is still to come
                     ('sd check' reports what the mount found)

@@ -7,6 +7,7 @@
 #ifndef SOS_LUA_HOST_H
 #define SOS_LUA_HOST_H
 
+#include "lua/lua_opts.h"
 #include "shell/shell.h"
 
 // `lua <file>` or `lua -e <code>`: run a script on core 1 as a job of this shell. `lua` alone:
@@ -23,13 +24,18 @@ void lua_host_poll(bool main_loop);
 // How long the running script has been running, in seconds; 0 if none runs. For the `core1`
 // health check.
 uint32_t lua_host_job_seconds(void);
+// The running script's limit when its state is in the PSRAM pool (`lua -p`, perhaps with -m), else
+// 0: what the psram-march check leaves free so that it keeps growing (#1131, #1137).
+uint32_t lua_host_psram_limit(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
-// with `tag` ("cron 3") instead of the path. NULL with *handle set, or why it can't start (a
-// script already runs, not enough memory). Its state by handle until the next one ends: running,
+// with `tag` ("cron 3") instead of the path, with the task's `-p` and `-m` (`opts`, lua_opts.h).
+// NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
+// board without PSRAM). Its state by handle until the next one ends: running,
 // then how it ended. lua_host_bg_stop() asks it to stop, as `lua stop` does; it ends at the next
 // lua_host_poll() passes.
 typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
-const char *lua_host_start_bg(const char *path, const char *tag, uint32_t *handle);
+const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
+                              uint32_t *handle);
 lua_bg_state_t lua_host_bg_state(uint32_t handle);
 void lua_host_bg_stop(uint32_t handle);
 

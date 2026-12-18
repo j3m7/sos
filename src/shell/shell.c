@@ -2938,15 +2938,41 @@ static const shell_word_t sd_words[] = {
     END};
 #endif
 #if SOS_HAVE_LUA
+// -p and -m <size> in either order (lua_opts.h, #1137): -m offers sizes, never paths (a size not
+// listed completes nothing after it), and each option offers the other.
 #if SOS_HAVE_FILES
-static const shell_word_t lua_p_words[] = {W("-e"), {"-b", NULL, SHELL_PATH}, END};
-static const shell_word_t lua_words[] = {
-    W("-e"), {"-b", NULL, SHELL_PATH}, {"-p", lua_p_words, SHELL_PATH}, W("ps"), W("stop"), END};
+#define LUA_FILE_FLAGS SHELL_PATH
+static const shell_word_t lua_pm_words[] = {W("-e"), {"-b", NULL, SHELL_PATH}, END};
 #else // no script files: lua_command() refuses <file> and -b
-static const shell_word_t lua_p_words[] = {W("-e"), END};
-static const shell_word_t lua_words[] = {W("-e"), {"-p", lua_p_words, 0}, W("ps"), W("stop"),
-                                         END};
+#define LUA_FILE_FLAGS 0
+static const shell_word_t lua_pm_words[] = {W("-e"), END};
 #endif
+#define LUA_SIZES(next)                                                                         \
+    (const shell_word_t[]) {                                                                    \
+        {"128K", next, LUA_FILE_FLAGS}, {"512K", next, LUA_FILE_FLAGS},                         \
+            {"2M", next, LUA_FILE_FLAGS}, {"8M", next, LUA_FILE_FLAGS}, END                     \
+    }
+static const shell_word_t lua_p_words[] = {
+    W("-e"),
+#if SOS_HAVE_FILES
+    {"-b", NULL, SHELL_PATH},
+#endif
+    {"-m", LUA_SIZES(lua_pm_words), 0}, END};
+static const shell_word_t lua_m_words[] = {
+    W("-e"),
+#if SOS_HAVE_FILES
+    {"-b", NULL, SHELL_PATH},
+#endif
+    {"-p", lua_pm_words, LUA_FILE_FLAGS}, END};
+static const shell_word_t lua_words[] = {W("-e"),
+#if SOS_HAVE_FILES
+                                         {"-b", NULL, SHELL_PATH},
+#endif
+                                         {"-p", lua_p_words, LUA_FILE_FLAGS},
+                                         {"-m", LUA_SIZES(lua_m_words), 0},
+                                         W("ps"),
+                                         W("stop"),
+                                         END};
 #endif
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {

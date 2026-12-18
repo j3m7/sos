@@ -2,10 +2,10 @@ NAME
     lua - run Lua scripts on the second core
 
 SYNOPSIS
-    lua [-p] <file> [<arg>...]
-    lua [-p] -e <code>
-    lua [-p]
-    lua [-p] -b <file> [<arg>...]
+    lua [-p] [-m <size>] <file> [<arg>...]
+    lua [-p] [-m <size>] -e <code>
+    lua [-p] [-m <size>]
+    lua [-p] [-m <size>] -b <file> [<arg>...]
     lua ps
     lua stop
     <command> | lua <file>
@@ -112,17 +112,27 @@ DESCRIPTION
     which SSH and TLS need: beyond either it gets "not enough memory". A
     script starts only with room for its stack and state above those 64 KB.
 
+    -m <size> sets the limit for this run instead of the default
+    (128 KB, 2 MB with -p): a number of bytes, or of KB or MB with K or M
+    after it (lua -m 512K big.lua), from 16K to 8M. Any user may give it;
+    it is not saved. It only caps the script: the heap's last 64 KB stay
+    out of reach whatever the size, so in the heap a larger -m helps only
+    as far as the free memory goes. With -p the pool is the room
+    (lua -p -m 8M). 'lua ps' shows the limit, and sos.mem().script.limit
+    gives it to the script. The autorun script runs with the default; a
+    cron task takes -m and -p on its line (man cron).
+
     PSRAM MODE: on a board with PSRAM (Pico Plus 2 W), -p before any form
     that starts a script (lua -p <file>, -p -e, -p -b, lua -p for the
     prompt) puts the script's memory in PSRAM instead of the heap: it takes
-    none of the 64 KB SSH and TLS need, and its limit is its own (128 KB for
-    now, to be raised). PSRAM is slower: a script runs slower in it, and
-    while it runs the rest of the system slows too, as both cores share
+    none of the 64 KB SSH and TLS need, and its limit is its own: 2 MB
+    unless -m gives another. PSRAM is slower: a script runs slower in it,
+    and while it runs the rest of the system slows too, as both cores share
     the PSRAM's cache. So use -p for a script that needs the memory, not by
-    default. 'lua ps' says where a script's memory is. On a board without
-    PSRAM, -p is refused ('lua: -p needs PSRAM, and this board has none');
-    it is also refused when PSRAM hasn't 24 KB free ('not enough free PSRAM
-    to start a script in it').
+    default. 'lua ps' says where a script's memory is, and its limit. On a
+    board without PSRAM, -p is refused ('lua: -p needs PSRAM, and this
+    board has none'); it is also refused when PSRAM hasn't 24 KB free ('not
+    enough free PSRAM to start a script in it').
     Full details: docs/lua.md in the repository.
 
 SEE ALSO

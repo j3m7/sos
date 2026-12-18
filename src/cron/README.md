@@ -38,10 +38,12 @@ its output in the log (#673). The design, with the decisions behind it, is
   says so. After any other reset the latched marker is dropped.
 - **The add check.** `cron add` runs `shell_sub_check_as(0, ...)`, the script check against
   no rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
-  exactly `lua <file>`, with the file in those paths too.
-- **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does
-  (`lua_host_start_bg()`, its log lines tagged `cron <n>`), and each pass asks its state by
-  handle (`lua_host_bg_state()`). The limit and `cron stop` ask it to stop
+  exactly `lua [-p] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`
+  command parses them, #1137), with the file in those paths too.
+- **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,
+  with the line's `-p` and `-m` (`lua_host_start_bg()`, its log lines tagged `cron <n>`; `-p` on
+  a board without PSRAM is refused there, and logged as a refused run), and each pass asks its
+  state by handle (`lua_host_bg_state()`). The limit and `cron stop` ask it to stop
   (`lua_host_bg_stop()`, as `lua stop`); the task ends once the script has, or 30 s later
   (`CRON_LUA_GRACE_S`) cron lets the script go, logged and recorded as failed, so a script stuck
   in a long C call doesn't hold the schedule. The tag goes into `start_job()`, set before core 1

@@ -357,6 +357,7 @@ set(SOS_SOURCES
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
+    src/lua/lua_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
