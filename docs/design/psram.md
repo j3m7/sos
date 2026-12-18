@@ -217,9 +217,13 @@ package and under its glitch detector and debug lock (docs/security/). So:
   the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
   (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
   accepts it (the user's answers to questions 6 and 8, §10.1 and §10.2).
-- **The editor's text, by path** (the user, 2026-12-10; #1167): `edit` puts a file's text in the
-  pool unless `path_is_protected()` says the path is in `/sys` or `/var/conf` (the places only the
-  console and root write), or doubts it; those texts stay `HEAP_INTERNAL`. The path is resolved
+- **The editor's text and the pager's window, by path** (the user, 2026-12-10; #1167): `edit` puts
+  a file's text in the pool unless `path_is_protected()` says the path is in `/sys` or `/var/conf`
+  (the places only the console and root write), or doubts it; those texts stay `HEAP_INTERNAL`.
+  The pager does the same with a file's window (`more`, `man`, `mail read`, a file shown over a
+  list: `view.c` decides by the file's path, not the name shown; a path not absolute counts as
+  protected). A text in RAM paged with `edit_view()` goes to the pool whatever it is: a caller
+  with protected text must not use it. The path is resolved
   first, so any spelling of a protected file counts. The editor has no save-as: the path it opened
   is the one it saves, so the choice holds for the session (a save-as must not write a protected
   path from a text in the pool). The wipe stays in both pools, since freed PSRAM keeps its
@@ -415,7 +419,7 @@ the source constants):
 | Mail | the small blocks with a handle (`stage_t`, `send_job_t`, the outbox source, compose, the kept marks, the account claim's 1.5 KB) | | internal or fast: 1-4 KB, not worth the pool |
 | Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
-| Editor, pager | the editor's text, the pager's window (16 KB), `edit_view()`'s copy of a text | the editor's text up to 128 KB | bulk (phase 4, #1167, with what #1162 left). The editor's text by path (§3.3): bulk unless `path_is_protected()`, internal then; wiped in both pools; its room sized from the pool's largest free block (`text_limit()`), still at most `EDITOR_MAX_TEXT`. A fallback keeps the reserve, as the room was sized |
+| Editor, pager | the editor's text, the pager's window (16 KB), `edit_view()`'s copy of a text | the editor's text up to 128 KB | bulk (phase 4, #1167, with what #1162 left). The editor's text and a file's pager window by path (§3.3): bulk unless `path_is_protected()`, internal then; the text wiped in both pools, its room sized from the pool's largest free block (`text_limit()`), still at most `EDITOR_MAX_TEXT`. A fallback keeps the reserve, as before. `edit_view()`'s copy and a text in RAM's window: bulk, whatever the text |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
 | Editor, pager | the editor's file state (`edit.c`'s `edit_t`: the path and a handle), the editor's view (`fsedit.c`'s `fsedit_t`, the editor's state), the viewers (`edit/view.c`'s `view_t`, the pager's state and a handle), `watch` (`watch_t`) | 376 B, 1.9 KB, 1.9 KB, 3.2 KB | fast (`edit_t` and `fsedit_t` internal: wiped): small since FatFs went (the 10-12 KB #1167 planned for were FatFs's sector buffers), and read on every key and redraw (§3.4) |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
@@ -639,8 +643,8 @@ large capture.
   can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
   here]", "output over 32 KB for a pipe", "not enough free memory to expand ..."). A fallback keeps
   the reserve as `heap_alloc_or_reclaim()` did. The editor's text and the pager's window stayed
-  internal here, as file call targets, and moved in phase 4 (#1167); the editor's clipboard stays
-  internal (§3.3). The filters' state
+  internal here, as file call targets, and moved in phase 4 (#1167), but for a protected file's
+  (§3.3); the editor's clipboard stays internal (§3.3). The filters' state
   (`pipe_stage_t`: `tail`'s lines and `grep`'s line go on to a `tee` or `>` file's `f_write`) and a
   chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
   over a pool.

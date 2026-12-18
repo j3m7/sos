@@ -470,6 +470,23 @@ TEST(a_protected_files_text_stays_in_sram) {
     psheap_reset_for_test();
 }
 
+// A protected file recovered from its leftover (only /var/conf/x.~edit there): the text is read
+// from the .~edit but saved to the protected path, and the choice goes by that path: SRAM.
+TEST(a_recovered_protected_file_stays_in_sram) {
+    reset();
+    pool_up();
+    cred = &FS_ROOT;
+    put("/var/conf/x.~edit", "partial\n", DAY + 4 * HOUR);
+    CHECK(edit("/var/conf/x"));
+    CHECK(strstr(message(), "recovered") != NULL);
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    key(CTRL_S);
+    CHECK(!strcmp(text_of("/var/conf/x"), "partial\n"));
+    quit();
+    psheap_reset_for_test();
+}
+
 // The room is sized from the pool: a plain file opens with SRAM short of its reserve, where a
 // protected one is refused for memory, as both were before.
 TEST(the_room_is_the_pools_for_a_plain_file) {
@@ -532,6 +549,7 @@ TEST_MAIN(
 #else
     RUN(a_plain_files_text_is_in_the_pool);
     RUN(a_protected_files_text_stays_in_sram);
+    RUN(a_recovered_protected_file_stays_in_sram);
     RUN(the_room_is_the_pools_for_a_plain_file);
     RUN(a_full_pool_falls_back_to_sram);
     // And the cases above, which ran first over a pool that wasn't set up, again over one.

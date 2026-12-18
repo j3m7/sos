@@ -39,10 +39,13 @@ bool edit_file_show(fshost_t *h, const char *path, char *why, size_t cap);
 // until q.
 void view_command(shell_t *sh, int argc, char **argv);
 // The pager on a file of the card, shown under `name` (the status row; messages start with it
-// too, so a command passes its own name, or "more" to show the path): `man` uses it.
+// too, so a command passes its own name, or "more" to show the path): `man` uses it. On a board
+// with a PSRAM pool the pager's window is the pool's, but for a file in /sys or /var/conf (or a
+// `path` path_is_protected() doubts, or one not absolute): SRAM then (docs/design/psram.md §3.3).
 void edit_view_file(shell_t *sh, const char *path, const char *name);
 // The pager on `len` bytes of text in RAM (copied), shown under `name`: for any command with
-// more text to show than a screen.
+// more text to show than a screen. The copy and the window go to the PSRAM pool on a board with
+// one, whatever the text: not for protected text (a /sys or /var/conf file's, a secret).
 void edit_view(shell_t *sh, const char *name, const char *text, size_t len);
 // The same on a HEAP_EDIT block the pager owns from here on (freed when it quits, or at once if
 // it can't start): a command's captured output (`<command> | more`, shell_page()).

@@ -361,8 +361,10 @@ save.
   whatever the file's size (the 16 KB window, the host's row scratch and terminal buffer, the
   file handle); small enough that it doesn't apply
   the editor's heap reserve check. `edit_view()` holds the copy of the text besides. On a board
-  with a PSRAM pool the window and that copy are the pool's (docs/design/psram.md §5); the view's
-  own block stays in SRAM, read on every key and redraw.
+  with a PSRAM pool the window and that copy are the pool's (docs/design/psram.md §5), but for a
+  protected file's window (in /sys or /var/conf, a path `path_is_protected()` doubts, or one not
+  absolute: SRAM, as the editor's text, §3.3). `edit_view()` puts any text in the pool: not for
+  protected text. The view's own block stays in SRAM, read on every key and redraw.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
   a binary opened by mistake, reads itself again on each keystroke: slow, but correct.

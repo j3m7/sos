@@ -60,6 +60,10 @@ typedef struct {
     // start, as `size` says nothing about how large the text will get. Set it here, before
     // pager_init(); pager_set_growing() ends it, when the text is complete.
     bool growing;
+    // The window stays in SRAM (HEAP_INTERNAL), not the PSRAM pool: a file in a protected place
+    // (/sys, /var/conf; view.c sets it by the file's path, docs/design/psram.md §3.3). False for
+    // a text in RAM, whose block is already where its owner put it.
+    bool internal;
 } pager_source_t;
 
 typedef enum {

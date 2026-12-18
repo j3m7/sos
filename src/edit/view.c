@@ -36,6 +36,7 @@ typedef struct {
     fs_file_t file;
     bool file_open;                 // reading the card: files_hold() until it's closed
     files_hold_t hold;              // the files hold (files.h), given back at the end
+    bool internal;                  // a protected file: its window stays in SRAM (file_open())
 #endif
     char *text;                     // or a copy of a text in RAM (ours to free)
     bool live;                      // the command under the pager still runs: the text is the
@@ -232,6 +233,10 @@ static opened_t file_open(view_t *v, const fs_cred_t *who, const char *path, fs_
     }
     v->file_open = true;
     v->hold = files_hold();
+    // A protected file's window stays in SRAM (psram.md §3.3), as the editor's text does. By the
+    // path, not the name shown (`mail read` names a message). path_is_protected() resolves from
+    // "/", so a path that isn't absolute counts as protected: SRAM, never less.
+    v->internal = path[0] != '/' || path_is_protected(path);
     return OPENED;
 }
 
@@ -242,13 +247,14 @@ static const char *open_why(opened_t r, fs_err_t err) {
 
 // The pager's source: the file `v` has open.
 static pager_source_t file_source(view_t *v) {
-    return (pager_source_t){ .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file) };
+    return (pager_source_t){ .read = read_file, .ctx = v, .size = (size_t)fs_size(&v->file),
+                             .internal = v->internal };
 }
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
     // SRAM: small (1.9 KB) and read on every key and redraw (the pager's screen state; psram.md
-    // §3.4, §5). The window it pages from is the pool's (pager.c).
+    // §3.4, §5). The window it pages from is the pool's (pager.c), but for a protected file's.
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_FAST, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -371,8 +377,9 @@ bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 void edit_view(shell_t *sh, const char *name, const char *text, size_t len) {
-    // Only copied from (into the pager's window): the pool on a board with one, with no
-    // reserve kept on a fallback, as before (psram.md §5).
+    // Only copied from (into the pager's window): the pool on a board with one, whatever the
+    // text, with no reserve kept on a fallback, as before (psram.md §5). A caller with protected
+    // text (a /sys or /var/conf file's, a secret) must not page it through here.
     char *copy = heap_alloc_bulk_unreserved(HEAP_EDIT, len ? len : 1);
     if (!copy) {
         shell_eprintf(sh, "%s: out of memory\n", name);

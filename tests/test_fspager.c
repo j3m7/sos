@@ -101,7 +101,8 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
 bool sdcard_mounted(void) { return mounted; }
 files_hold_t files_hold(void) { holds++; return 1; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
-const fs_cred_t *files_cred(const shell_t *s) { (void)s; return &FS_USER; }
+static const fs_cred_t *cred = &FS_USER;   // who the shell is: reset() sets FS_USER
+const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
 bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 
 size_t heap_free(void) { return (size_t)512 * 1024; }
@@ -264,6 +265,7 @@ static void reset(void) {
     mounted = true;
     holds = 0;
     no_block = no_window = note_next = false;
+    cred = &FS_USER;
     view_block = NULL;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
@@ -656,6 +658,56 @@ TEST(more_reads_a_file_into_a_window_in_the_pool) {
     psheap_reset_for_test();
 }
 
+// A protected file's window stays in SRAM, whatever pool there is (psram.md §3.3): `more` as
+// root on /var/conf and /sys, and the pager over a list on a /var/conf file. No bulk request, so
+// no fallback counted.
+TEST(a_protected_files_window_stays_in_sram) {
+    reset();
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    cred = &FS_ROOT;
+    make_big_file("/var/conf/x.conf", 2000);
+    make_big_file("/sys/x", 2000);
+    size_t fb = heap_bulk_fallbacks();
+    const char *paths[] = {"/var/conf/x.conf", "/sys/x"};
+    for (int i = 0; i < 2; i++) {
+        char a0[] = "more", a1[64];
+        snprintf(a1, sizeof(a1), "%s", paths[i]);
+        char *argv[] = {a0, a1};
+        view_command(&sh, 2, argv);
+        CHECK(job != NULL);
+        pass();
+        const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
+        CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_SRAM);
+        CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+        key('G');
+        CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
+        key('q');
+        CHECK(!running);
+    }
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    // Over a list (edit_view_file_show()): the same rule.
+    open_list(&client);
+    cred = &FS_ROOT;
+    make_big_file("/var/conf/x.conf", 2000);
+    app.path = "/var/conf/x.conf";
+    key('\r');
+    CHECK(app.opened);
+    const pager_t *pg = ((const fshost_t *)job_arg)->stack[1].self;
+    CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_SRAM);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    CHECK(!job(&sh, job_arg, true));
+    // A path that isn't absolute: the layer refuses it before any window (view.c would keep one
+    // in SRAM, never less).
+    open_list(&client);
+    app.path = "msg.txt";
+    key('\r');
+    CHECK(!app.opened);
+    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
+    CHECK(!job(&sh, job_arg, true));
+    psheap_reset_for_test();
+}
+
 // A full pool: the window falls back to SRAM (counted), and the pager reads the same.
 TEST(a_full_pool_puts_the_window_in_sram) {
     reset();
@@ -705,6 +757,7 @@ TEST_MAIN(
 #ifdef SOS_FSPAGER_PSRAM
     RUN(more_reads_a_file_into_a_window_in_the_pool);
     RUN(a_full_pool_puts_the_window_in_sram);
+    RUN(a_protected_files_window_stays_in_sram);
     // The pager's cases again with their windows in the pool.
     psheap_reset_for_test();
     CHECK(psheap_init(region, POOL));
