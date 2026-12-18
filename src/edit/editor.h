@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/memlimit.h"
 #include "edit/prompt.h"
 #include "edit/screen.h"
 
@@ -15,9 +16,14 @@
 // buffer, keys (keys.h codes) in, terminal output out (through screen.h). Pure C, host tested;
 // edit.c connects it to a shell and the card.
 
-// Bytes of text at most. The heap (about 345 KB) is shared with SSH, TLS and Lua, so edit.c lowers
-// the limit of an editor it opens to what the heap can spare then (editor_t.limit).
-#define EDITOR_MAX_TEXT  (128 * 1024)
+// Bytes of text at most: the release default (core/memlimit.h's MEMLIMIT_EDIT_TEXT_DEFAULT, 128 KB);
+// editor_max_text() is the figure in force, which a test build's `mem limit edit` changes (psram.md
+// §5, phase 5). The heap (about 345 KB) is shared with SSH, TLS and Lua, so edit.c lowers the limit
+// of an editor it opens to what the heap (or the pool) can spare then (editor_t.limit).
+#define EDITOR_MAX_TEXT  MEMLIMIT_EDIT_TEXT_DEFAULT
+static inline size_t editor_max_text(void) {
+    return memlimit_get(MEMLIMIT_EDIT_TEXT);
+}
 // The screen's limits (screen.h), under the editor's names.
 #define EDITOR_ROWS_MIN  SCREEN_ROWS_MIN
 #define EDITOR_ROWS_MAX  SCREEN_ROWS_MAX
@@ -55,7 +61,8 @@ typedef struct {
     // Text: a gap buffer, bytes [0, gap) and [gap_end, cap) of buf.
     char *buf;
     size_t cap, gap, gap_end;
-    size_t limit;               // the text may grow to this many bytes (at most EDITOR_MAX_TEXT)
+    size_t limit;               // the text may grow to this many bytes (at most EDITOR_MAX_TEXT,
+                                //   or `mem limit edit` in a test build)
     bool crlf;                  // the file had CRLF line ends: saved with them again
 
     size_t cursor;              // byte offset into the text
@@ -112,13 +119,15 @@ typedef struct {
 } editor_t;
 
 // Start with `len` bytes of file contents (copied; CRLF line ends are stripped and remembered).
-// `name` is shown in the status bar. False if out of memory or over EDITOR_MAX_TEXT.
+// `name` is shown in the status bar. False if out of memory or over EDITOR_MAX_TEXT (or
+// `mem limit edit` in a test build).
 bool editor_init(editor_t *ed, const char *name, const char *text, size_t len);
 // The same in two steps, so a file can be read straight into the editor without a second copy
 // of it: editor_open() gives room for `len` bytes, the caller fills it (all of it), then
 // editor_opened() looks at the text (CRLF) and the editor is ready. `limit` is the most text
-// this editor may hold, at most EDITOR_MAX_TEXT, and is allocated whole at once. NULL if `len`
-// (the file's bytes as stored, CRs included) is over the limit or memory is short; editor_free()
+// this editor may hold, at most EDITOR_MAX_TEXT (or `mem limit edit` in a test build), and is
+// allocated whole at once (fsedit.c passes the file's size plus its room). NULL if `len` (the
+// file's bytes as stored, CRs included) is over the limit or memory is short; editor_free()
 // is safe after either outcome, and nothing else may be called in between.
 // `bulk`: the text may go to the PSRAM pool, on a board with one (HEAP_BULK: a full pool falls
 // back to SRAM, keeping HEAP_RESERVE). The caller's choice, by what the text is: `edit` allows

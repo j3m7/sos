@@ -535,6 +535,15 @@ target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
 target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release)
 add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
+# And as a test build (SOS_TEST_COMMANDS: `mem limit edit`, psram.md phase 5): the cases above plus
+# a raised limit's larger file.
+add_executable(test_edit_cmd_limit ${edit_cmd_srcs} ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/core/memlimit.c)
+target_include_directories(test_edit_cmd_limit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_edit_cmd_limit PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1
+    SOS_TEST_COMMANDS=1)
+target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release)
+add_test(NAME edit_cmd_limit COMMAND test_edit_cmd_limit)
 
 # src/edit/edit.c's edit_file_show(): the file editor opened on top of a list in the full-screen
 # host, over the file layer's card in memory: the file as saved, how the editor ended as the

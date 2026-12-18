@@ -223,7 +223,8 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit, bool
         snprintf(ed->name, sizeof(ed->name), "...%s",     // from a character's start (#886)
                  name + utf8_tail(name, nl, sizeof(ed->name) - 4));
     screen_init(&ed->scr, begin_frame, render_row, cursor_at, ed);
-    ed->limit = limit > EDITOR_MAX_TEXT ? EDITOR_MAX_TEXT : limit;
+    size_t most = editor_max_text();        // `mem limit edit` in a test build, at each open
+    ed->limit = limit > most ? most : limit;
     if (len > ed->limit)
         return NULL;
     size_t cap = ed->limit;                 // all of it at once: see reserve()
@@ -264,7 +265,7 @@ void editor_opened(editor_t *ed) {
 }
 
 bool editor_init(editor_t *ed, const char *name, const char *text, size_t len) {
-    char *fill = editor_open(ed, name, len, EDITOR_MAX_TEXT, false);
+    char *fill = editor_open(ed, name, len, editor_max_text(), false);
     if (!fill)
         return false;
     memcpy(fill, text, len);

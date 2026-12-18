@@ -249,9 +249,9 @@ static bool stat_file(const say_t *to, const char *path, bool quiet_missing, boo
         return false;
     }
     // Sizes are 64 bits: compared before the narrowing, so 4 GB + n doesn't pass as n.
-    if (fsize > (uint64_t)EDITOR_MAX_TEXT) {
+    if (fsize > (uint64_t)editor_max_text()) {
         REPORT(to, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
-               (unsigned long long)(fsize / 1024), EDITOR_MAX_TEXT / 1024);
+               (unsigned long long)(fsize / 1024), (unsigned)(editor_max_text() / 1024));
         return false;
     }
     *size = (size_t)fsize;
