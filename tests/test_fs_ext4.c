@@ -245,7 +245,7 @@ TEST(the_layer_reports_ext4s_growth) {
     ext4_mem_growth(&small, &bigs);
     CHECK_EQ(fs_heap_growth(0), small);
     CHECK(small < 100 * 1024 && bigs > 0);
-    CHECK_EQ(fs_heap_growth((8u << 20) - 1024), small + bigs - 1024);  // the caller's own first
+    CHECK_EQ(fs_heap_growth(8u << 20), small + bigs);   // the caller takes the whole pool first
     ramdisk_pool_free = 0;
     ext4_mem_set_budget(0);
 }

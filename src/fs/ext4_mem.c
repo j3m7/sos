@@ -49,6 +49,17 @@ void ext4_mem_growth(size_t *small, size_t *big)
     *big = room - *small;
 }
 
+size_t ext4_mem_pool_short(size_t big, size_t pool_free, size_t pool_largest, size_t pool_taken)
+{
+    size_t block = ext4_mem_big + EXT4_MEM_HEADER;
+    if (!big || pool_largest < block + EXT4_MEM_POOL_SLACK)
+        return big;                     // no pool, or no free run in it holds a block
+    size_t keep = pool_taken + EXT4_MEM_POOL_SLACK;
+    size_t avail = pool_free > keep ? pool_free - keep : 0;
+    avail -= avail % block;
+    return big > avail ? big - avail : 0;
+}
+
 size_t ext4_mem_sram_growth(size_t pool_taken)
 {
     size_t small, big;

@@ -33,18 +33,10 @@ void ext4_mem_raw_free(void *p) {
     heap_release(HEAP_EXT4, p);
 }
 
-// Big blocks are asked for one at a time, so the pool takes as many as its free bytes hold in
-// whole blocks, not only when one free run holds them all (heap_bulk_sram()'s question): with
-// the Plus 2 W's 512 KB budget that question would count nearly all of it as SRAM's whenever the
-// pool had no single run that large. Free bytes in runs shorter than a block are counted as if
-// they held one; the pool's runs are large (a TLSF pool of 8 MB), and HEAP_BULK_SLACK is kept.
+// Per block against the PSRAM pool's free bytes (ext4_mem_pool_short()), not heap_bulk_sram()'s
+// "one free run holds it all": with the Plus 2 W's 512 KB budget that question would count nearly
+// all of it as SRAM's whenever the pool had no single run that large. Both 0 without a pool.
 size_t ext4_mem_raw_sram(size_t big, size_t pool_taken) {
-    size_t block = ext4_mem_big + EXT4_MEM_HEADER;
-    if (!big || heap_pool_largest_free(HEAP_POOL_PSRAM) < block + HEAP_BULK_SLACK)
-        return big;                     // no pool, or no free run in it holds a block
-    size_t avail = heap_pool_free(HEAP_POOL_PSRAM);
-    size_t keep = pool_taken + HEAP_BULK_SLACK;
-    avail = avail > keep ? avail - keep : 0;
-    avail -= avail % block;
-    return big > avail ? big - avail : 0;
+    return ext4_mem_pool_short(big, heap_pool_free(HEAP_POOL_PSRAM),
+                               heap_pool_largest_free(HEAP_POOL_PSRAM), pool_taken);
 }

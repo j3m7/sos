@@ -1105,7 +1105,7 @@ static void cmd_info(shell_t *sh) {
     shell_printf(sh, "memory: %u KB held of a %u KB budget (small blocks %u KB, at most %u KB "
                      "since boot); may still take %u KB of SRAM\n",
                  (unsigned)((m.now + 1023) >> 10), (unsigned)(m.budget >> 10),
-                 (unsigned)((m.now - m.big_now + 1023) >> 10),
+                 (unsigned)(((m.now > m.big_now ? m.now - m.big_now : 0) + 1023) >> 10),
                  (unsigned)((m.small_high + 1023) >> 10),
                  (unsigned)((fs_heap_growth(0) + 1023) >> 10));
 }

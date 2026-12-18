@@ -63,6 +63,14 @@ void ext4_mem_growth(size_t *small, size_t *big);
 // pool). The board's in ext4_mem_board.c, the host tests' in tests/ext4_ramdisk.c.
 size_t ext4_mem_raw_sram(size_t big, size_t pool_taken);
 
+// ext4_mem_raw_sram()'s figure from a PSRAM pool's free bytes and its largest free run (0 and 0
+// without a pool): big blocks are asked for one at a time, so the pool takes as many as its free
+// bytes hold in whole blocks (ext4_mem_big plus the header), after the caller's `pool_taken` and
+// EXT4_MEM_POOL_SLACK, if any free run holds one block and the slack; the rest is SRAM's. Free
+// bytes in runs shorter than a block count as if they held one (the pool's runs are large).
+#define EXT4_MEM_POOL_SLACK 1024u
+size_t ext4_mem_pool_short(size_t big, size_t pool_free, size_t pool_largest, size_t pool_taken);
+
 // ext4_mem_growth() as SRAM: the small part, and the part of the big one that the backend would
 // put in SRAM (all of it on a board without PSRAM), `pool_taken` as for ext4_mem_raw_sram().
 size_t ext4_mem_sram_growth(size_t pool_taken);

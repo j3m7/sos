@@ -40,8 +40,7 @@ size_t ramdisk_pool_free;
 
 size_t ext4_mem_raw_sram(size_t big, size_t pool_taken)
 {
-    size_t avail = ramdisk_pool_free > pool_taken ? ramdisk_pool_free - pool_taken : 0;
-    return big > avail ? big - avail : 0;
+    return ext4_mem_pool_short(big, ramdisk_pool_free, ramdisk_pool_free, pool_taken);
 }
 
 static ramdisk_t *of(struct ext4_blockdev *bd)

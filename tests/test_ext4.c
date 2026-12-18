@@ -811,10 +811,14 @@ TEST(the_growth_is_the_budgets_room_split_by_kind)
     CHECK_EQ(ext4_mem_sram_growth(0), 256 * 1024 - st.now);
     ramdisk_pool_free = 8 * MB;                             // a Plus 2 W with pool room
     CHECK_EQ(ext4_mem_sram_growth(0), small);
+    size_t blk = ext4_mem_big + EXT4_MEM_HEADER;            // whole blocks, after the slack
     ramdisk_pool_free = big / 2;                            // a pool short of half of it
-    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - big / 2));
-    ramdisk_pool_free = big;                                // room, but the caller takes some
-    CHECK_EQ(ext4_mem_sram_growth(4096), small + 4096);
+    size_t held = (big / 2 - EXT4_MEM_POOL_SLACK) / blk * blk;
+    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - held));
+    ramdisk_pool_free = big + EXT4_MEM_POOL_SLACK;          // room, but the caller takes some
+    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - big / blk * blk));     // but a part block
+    held = (big - 4096) / blk * blk;
+    CHECK_EQ(ext4_mem_sram_growth(4096), small + (big - held));
     ramdisk_pool_free = 0;
 
     // A reset of the peaks for a measurement keeps the high-water mark.
@@ -835,6 +839,27 @@ TEST(the_growth_is_the_budgets_room_split_by_kind)
     ext4_mem_set_budget(0);
     umount_rw();
     ramdisk_close(&rd);
+}
+
+// The board's per-block count against the PSRAM pool (#1372 review), in figures: whole blocks of
+// ext4_mem_big plus the header, after the caller's share and the slack, only if a free run holds
+// one block and the slack.
+TEST(the_pool_takes_whole_blocks)
+{
+    size_t saved = ext4_mem_big;
+    ext4_mem_big = 4096;
+    const size_t B = 4096 + EXT4_MEM_HEADER, S = EXT4_MEM_POOL_SLACK;
+    CHECK_EQ(ext4_mem_pool_short(0, 0, 0, 0), 0);                       // nothing to place
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 0, 0, 0), 10 * B);             // no pool
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, B + S - 1, 0), 10 * B);   // no run holds one
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, B + S, 0), 0);        // room for all
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S, 1 << 20, 0), 6 * B);    // four fit
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S - 1, 1 << 20, 0), 7 * B); // a part isn't one
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S, 1 << 20, B), 7 * B);    // the caller's first
+    CHECK_EQ(ext4_mem_pool_short(10 * B, S, 1 << 20, 0), 10 * B);       // the slack only
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, 1 << 20, 2 << 20), 10 * B);   // over-taken
+    CHECK_EQ(ext4_mem_pool_short(B / 2, 4 * B + S, 1 << 20, 0), 0);     // less than a block
+    ext4_mem_big = saved;
 }
 
 TEST_MAIN(
@@ -859,4 +884,5 @@ TEST_MAIN(
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);
     RUN(the_growth_is_the_budgets_room_split_by_kind);
+    RUN(the_pool_takes_whole_blocks);
 )
