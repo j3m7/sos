@@ -18,13 +18,15 @@ for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2
 with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
 step 2's table of what becomes of each test.
 
-Status of phase 4 (2026-12-17): steps 1 to 8 are merged, so ext4 is the card's only file
+Status of phase 4 (2026-12-18): its ten steps are done, and ext4 is the card's only file
 system: FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the
 FatFs backend and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer's
 FAT rules, the "being written" rule and FatFs's lock in step 7 (#1409, #1413, #1414), and
-`stage.c`'s record in step 8 (#1417). Step 9, the documents, manual and board tools, is in progress (#1355). Step 10, the
-boards' sizes, the end-of-phase stack check and dev-1's switch, waits for dev-1 and its upload
-fault (#1334).
+`stage.c`'s record in step 8 (#1417). Step 9 swept the documents, manual and board tools (#1422)
+and the sources (#1423). Step 10 measured the boards (§9.6, 2026-12-18): both run ext4, dev-1
+included; the image grew 22 KB with the switch; the stack check passes on both, the mail step
+232 bytes under 6 KB at its closest. The Pico 2 W's upload fault (#1334) is still open and not
+phase 4's.
 
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
@@ -1341,6 +1343,112 @@ dev-1 away.
   dev-3's plain card the pager went on showing the lines it had already read. The case passes
   either way (it checks that the log goes on being written and rotates), so it says nothing
   about which is right.
+### 9.6 Phase 4 on the boards, 2026-12-18
+
+Step 10 of §17 (#1356), on main at 8215d822: FatFs is gone, and this main also has the file
+system's SRAM growth work (#1421) and the stack canaries (#1416, #1420). dev-1 was moved to ext4
+before this, on another machine (its exFAT card was formatted there, so step 10's copy-off had
+nothing left to do), and given this machine's key for `jmartinez` on the console. Both cards are
+encrypted ext4 and were not formatted again.
+
+**Sizes.** The default Release images, main before step 1 (963eabc2, FatFs) against 8215d822:
+
+| | Pico 2 W | Plus 2 W |
+|---|---|---|
+| `sos.bin` | 1,918,868 → 1,973,460 (+54,592) | 1,926,140 → 1,980,860 (+54,720) |
+| Static RAM (`.bss` and `.data`) | 124,552 → 125,560 (+1,008) | 127,804 → 128,808 (+1,004) |
+| Room left before the flash stores | 2,140 KB of 4,068 KB | 14,421 KB of 16,356 KB |
+
+From the linker map (the Pico 2 W; the Plus 2 W's differs by bytes): the file system's own
+objects grew by about 22 KB. FatFs (`ff.c` and `ffunicode.c`, 26.0 KB), the exFAT checker
+(`fsck*.c`, 21.9 KB), the directory tables (9.4 KB) and the FatFs glue (5.4 KB) went: 62.7 KB.
+lwext4 (65.4 KB) and the ext4 side of `src/fs` came. §6's estimate, "about even", was 22 KB
+short: lwext4 is inside its 60 to 75 KB, but what went was 63 KB, not 72. The other 32 KB of the
+growth is other work merged since step 1 (the mail reader, the mailbox and list editor, the
+shell), not phase 4's.
+
+**Memory at idle.** Just after boot on the Release image: dev-1 44,840 bytes of heap in use,
+`ext4` 29,356 of it (the 8-block cache is 32 KB of its 64 KB budget); dev-3 18,664 in use,
+`ext4` 3,108 in SRAM and 131,328 in PSRAM. FatFs's only heap tag, `dirtable` (the directory
+tables, freed after 10 idle minutes), is gone with them. No idle figure was written down for
+the FatFs image, and neither card can run it now, so there is no "before" to set against these.
+
+**The suite.** On the Release image of 8215d822:
+
+| | dev-1 | dev-3 |
+|---|---|---|
+| `tools/board/smoke.py` | 114 of 114 | 114 of 114 |
+| `mail-test.py --folders --sync --changes --send --append --reply` | 111 of 111 (110, and the clock sync again by hand, below) | 111 of 111 |
+| §9.5's other cases | 10 of 10 (8, and two run again, below) | 10 of 10 |
+
+On dev-1 two things failed that are not the firmware's. `mail-test.py`'s clock-sync case failed
+once with a TLS read error from time.cloudflare.com, and `timectl sync` by hand worked at once
+afterwards. And the two cases of §9.5's script that use the console after its long SFTP and
+`tar` cases found it locked: on dev-1 those cases take over 10 minutes, the console's idle lock
+(`SOS_CONSOLE_IDLE_LOCK_MIN`), so the script typed its command at the password prompt. Run on
+their own, both passed.
+
+**The upload fault (#1334)** is still there on dev-1: 16 of 24 uploads failed during a 600-file
+removal, lwext4's peak 64,544 of 65,536 bytes, the card writable after. dev-3 ran the same load
+clean. The figures are on the issue, which is not phase 4's.
+
+**The stack check** (§9.4), on Release images built with `-DSOS_TEST_COMMANDS=ON`: floors from
+5 runs over SSH with no traffic, then 10 traced `tar` runs under full traffic (the deepest
+interrupt chain), each step once traced without traffic, and the mail step 3 times traced.
+Floors, in bytes, with phase 3's (§9.5, encrypted cards) in brackets:
+
+| Step | dev-1 | dev-3 |
+|---|---|---|
+| SSH login (and `version`) | 3,480 (3,480) | 3,480 (3,480) |
+| `ls` of a directory of 300 files | 3,308 (3,412) | 3,204 (2,996) |
+| SFTP `ls -l` of it | 3,480 (3,480) | 3,480 (3,480) |
+| `tar xzf` of the man pages, removed again | 3,920 (3,784) | 3,444 (3,236) |
+| `tar czf` and `tar cf` of `/sys/man` | 4,800 (4,696) | 4,372 (4,180) |
+| `tar xf` of the 300 files, removed again | 3,896 (3,680) | 3,372 (3,180) |
+| `cp` of a 2 MB file, then `sha256sum` | 4,440 (4,212) | 3,996 (3,996) |
+| SFTP put, get and remove of 1 MB | 3,480 (3,480) | 3,480 (3,480) |
+| `wc` of a pattern's 30 files among the 300 | 3,116 (3,256) | 3,304 (3,128) |
+| `sd unmount`, `sd mount`, `sd info` | 4,196 (4,380) | 4,196 (4,380) |
+| The mail step | 4,904 (4,968) | 4,904 (4,880) |
+
+Most steps that read the card are about 200 bytes deeper than in phase 3. dev-3's `tar` chain is
+the same chain as phase 3's, 200 bytes deeper in Release frames: 160 of it is a `shell_dispatch`
+frame now between `shell_execute` and `run_tar` (a shell change, not phase 4's), and the rest is
+8 bytes on each of several lwext4 frames on the lookup path (the canaries). `sd mount` is 184
+lower.
+
+| | dev-1 | dev-3 |
+|---|---|---|
+| Deepest interrupt chain (10 traced runs) | 1,008 (1,088) | 976 (976) |
+| The mail step | 4,904 + 1,008 = 5,912 | 4,904 + 976 = 5,880 |
+| `tar czf` and `tar cf` | 4,800 + 1,008 = 5,808 | 4,372 + 976 = 5,348 |
+| `sd mount` and `sd info` | 4,196 + 1,008 = 5,204 | 4,196 + 976 = 5,172 |
+| Highest reading, Release image | 5,224 | 4,904 |
+
+All are under 6 KB (6,144 bytes). The mail step is still the closest: 232 bytes under on dev-1,
+264 on dev-3. dev-1's deepest chain is the cyw43 receive interrupt over an AES-XTS sector
+decryption of the encrypted card; dev-3's is the same interrupt over lwext4's block cache.
+dev-3's card had one of Gmail's two roots, not both (§9.4's item 4); every mail run passed on
+the chain the server sent.
+
+**Read-ahead on dev-1** (the figures §9.5 left unmeasured): main's image against the same image
+with the read-ahead's buffer never taken (a measurement-only change, so every read goes a sector
+at a time), timed by §9.5's script, each command three times after an unmount and mount
+(`tar`'s second and third runs only find the archive there, so it counts once):
+
+| dev-1, encrypted | read-ahead off | on |
+|---|---|---|
+| `cat` of a 2 MB file to `wc` | 7.36, 7.47, 7.46 s | 3.68, 3.68, 3.70 s |
+| `sha256sum` of it | 2.40, 2.51, 2.40 s | 2.55, 2.42, 2.51 s |
+| `ls` of 300 files | 1.74, 2.29, 1.75 s | 1.75, 2.63, 1.75 s |
+| `wc` of a pattern's 30 files among them | 2.98, 2.90, 2.89 s | 2.99, 2.91 s |
+| `tar czf` of `/sys/man` (one run) | 10.1 s | 9.9 s |
+| `tar cf` of the 300 files (one run) | 50.4 s | 50.7 s |
+
+Read-ahead halves a file read sent a sector at a time (`cat`), as on dev-3; the other commands
+take the same time either way. dev-1's stack figures above are
+read-ahead's too (main's image has it), so §9.5's "should stand" for dev-1 is now measured.
+
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -2174,7 +2282,8 @@ subject or is checked over ext4.
   still open with their work merged (#1195, #1196, #1267, #1268, #1271, #1272, #1320), read-ahead
   (#1333), the FatFs notes (#357). Mail on the file layer (#1197) is the user's to judge.
 
-**Step 10, the boards.**
+**Step 10, the boards.** *Done 2026-12-18 (§9.6).* dev-1 had already been moved to ext4 on
+another machine, so its items 1 to 3 below were done there.
 
 - **Sizes, before and after** (the default Release image of each board, main before step 1
   against main after step 9): the image, the heap free at idle, and each heap tag FatFs's code
