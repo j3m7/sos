@@ -178,9 +178,9 @@ const char *path_name_check(const char *name) {
         if (c < 0x20 || c == 0x7f)
             return "has control characters";
         if (c == '/')
-            return "has a / or \\";
+            return "has a /";
         if (c == ':')
-            return "has a character FAT doesn't allow (\"*:<>?|)";
+            return "has a ':'";
         size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3
                  : (c & 0xf8) == 0xf0 ? 4 : 0;
         if (n == 0 || i + n > len)

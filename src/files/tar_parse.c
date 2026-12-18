@@ -102,7 +102,7 @@ static void pax_name(tar_t *t, const char *v, size_t vlen, char *buf, bool *set)
         t->next_refused = "name too long";
         buf[0] = '\0';
     } else if (memchr(v, '\0', vlen)) {
-        t->next_refused = "not a valid FAT name";
+        t->next_refused = "not a valid name";
         buf[0] = '\0';
     } else {
         memcpy(buf, v, vlen);
@@ -393,7 +393,7 @@ const char *tar_name_clean(const char *name, char *out, size_t n, bool *stripped
         comp[clen] = '\0';
         const char *why = path_name_check(comp);
         if (why)
-            return strcmp(why, "too long") ? "not a valid FAT name" : "name too long";
+            return strcmp(why, "too long") ? "not a valid name" : "name too long";
         if (len + (len ? 1 : 0) + clen + 1 > n)
             return "name too long";
         if (len)

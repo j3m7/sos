@@ -271,7 +271,7 @@ static void seen_add(shell_t *sh, tarjob_t *j, const char *path) {
             if (!j->said_seen) {
                 progline_clear(&j->prog, sh);
                 shell_eprintf(sh, "tar: too many names to remember (%u): from here an existing "
-                                  "file is replaced only with -f, and case clashes aren't caught\n",
+                                  "file is replaced only with -f\n",
                               (unsigned)j->seen_n);
             }
             j->said_seen = true;

@@ -847,7 +847,7 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
     CHECK_HAS("  /abs.txt\n");
-    CHECK_HAS("  ctl?.txt  (not a valid FAT name)\n");
+    CHECK_HAS("  ctl?.txt  (not a valid name)\n");
     CHECK_HAS("  cdev  (character device skipped)\n");
     CHECK_HAS("  bdev  (block device skipped)\n");
     CHECK_HAS("/../../long-up.txt  (unsafe path)\n");
@@ -886,8 +886,8 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: ../evil.txt: unsafe path\n");
     CHECK_HAS("tar: removing leading / from names\n");
     CHECK_HAS("tar: ok/../../up.txt: unsafe path\n");
-    CHECK_HAS("tar: bad:name.txt: not a valid FAT name\n");
-    CHECK_HAS("tar: ctl?.txt: not a valid FAT name\n");
+    CHECK_HAS("tar: bad:name.txt: not a valid name\n");
+    CHECK_HAS("tar: ctl?.txt: not a valid name\n");
     CHECK_NOT("trail.");                    // a name is its bytes: a trailing dot is the name's,
     CHECK_NOT("slash.txt");                 // and '\' a byte of it ("back\..\slash.txt": one name)
     CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
@@ -2486,7 +2486,7 @@ TEST(xf_remembers_at_most_4096_paths) {
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
     CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
-              "only with -f, and case clashes aren't caught\n");
+              "only with -f\n");
     CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
     CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
     CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
@@ -2530,7 +2530,7 @@ TEST(xf_remembers_what_the_heap_allows) {
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
     CHECK_HAS("tar: too many names to remember (1024): from here an existing file is replaced "
-              "only with -f, and case clashes aren't caught\n");
+              "only with -f\n");
     CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
     CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
     CHECK_HAS("1102 files, 1 directories, 1 skipped: ");

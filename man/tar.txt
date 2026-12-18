@@ -41,7 +41,7 @@ SAFETY
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
     - a name the card can't store as given (a ':', control characters,
-      over 255 characters): 'not a valid FAT name' or 'name too long'
+      over 255 characters): 'not a valid name' or 'name too long'
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written

@@ -430,7 +430,7 @@ TEST(pax_records) {
         {"8 pathx\n", 8, 2, "error: bad pax header at 0\n"},     // no '='
         {"x path=x\n", 9, 2, "error: bad pax header at 0\n"},
         {"10 size=x\n", 10, 2, "error: bad pax header at 0\n"},
-        {"12 path=a\0b\n", 12, 2, "- 2 1  !not a valid FAT name #"},
+        {"12 path=a\0b\n", 12, 2, "- 2 1  !not a valid name #"},
         {"12 mtime=99\n12 path=p/q\n", 24, 2, "- 2 1 p/q #"},   // other keys ignored
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -483,11 +483,11 @@ TEST(name_rules) {
         {"/../etc", NULL, "unsafe path", true},
         {"a/..", NULL, "unsafe path", false},
         {"...", "...", NULL, false},                         // a name is its bytes
-        {"a/b:c", NULL, "not a valid FAT name", false},
+        {"a/b:c", NULL, "not a valid name", false},
         {"a\\..\\b", "a\\..\\b", NULL, false},                // one name: '\' isn't a separator
         {"trail ", "trail ", NULL, false},
-        {"x\x01", NULL, "not a valid FAT name", false},
-        {"bad\xff", NULL, "not a valid FAT name", false},
+        {"x\x01", NULL, "not a valid name", false},
+        {"bad\xff", NULL, "not a valid name", false},
         {"q?", "q?", NULL, false},
         {"caf\xc3\xa9/ok", "caf\xc3\xa9/ok", NULL, false},
     };
