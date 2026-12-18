@@ -3,15 +3,15 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # The license texts an image built from a release must ship with: SOS's LICENSE and
-# THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0, zlib and
-# FatFs's terms ask for their notice to go with a binary; wolfSSL's GPL and lwext4's with the
+# THIRD_PARTY.md, and the license of each library an image links (BSD, MIT, Apache-2.0 and zlib
+# ask for their notice to go with a binary; wolfSSL's GPL and lwext4's with the
 # source offer).
 # The Wi-Fi driver's two licenses are among them: every target with networking links it, and a
 # license text is not the driver (a release publishes no image, docs/design/build-targets.md §6).
 # Published with every release, for anyone who builds and passes an image on. Run with the SDK the release builds with (.github/workflows/release.yml,
 # the deps job), like tools/release/deps.sh: the Pico SDK at $PICO_SDK_PATH, the submodules in lib/ unless
-# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library,
-# FatFs and lwext4 from their copies in this repository (lib/sdcard, lib/fatfs, lib/lwext4), and the C
+# WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT or ZLIB_ROOT name other trees, the SD card library's
+# driver and lwext4 from their copies in this repository (lib/sdcard, lib/lwext4), and the C
 # library's license at $NEWLIB_LICENSE (default: the Arch package's, as in the release
 # container). OUTDIR is relative to the repository's top.
 # The list follows what the release preset's image links (its link map, 2026-12-06: the others
@@ -38,7 +38,6 @@ sdk=${PICO_SDK_PATH:?PICO_SDK_PATH is not set}
 wolfssl=${WOLFSSL_ROOT:-$root/lib/wolfssl}
 wolfssh=${WOLFSSH_ROOT:-$root/lib/wolfssh}
 sdcard=$root/lib/sdcard
-fatfs=$root/lib/fatfs
 lwext4=$root/lib/lwext4
 # What the build takes of lwext4. The two variables are the test's, for a list that is wrong.
 lwext4_list=${LWEXT4_LIST:-$root/cmake/lwext4.cmake}
@@ -79,7 +78,6 @@ take "$wolfssl/COPYING" wolfssl-gpl-3.0
 take "$wolfssl/LICENSING" wolfssl
 take "$wolfssh/LICENSING" wolfssh
 take "$sdcard/LICENSE" sd-card-library
-take "$fatfs/LICENSE.txt" fatfs
 # lwext4 (the card's file system since ext4.md §17, step 1) has no one notice: each file is
 # under the one in its header, and they differ (BSD-3-Clause with several sets of names; the
 # hash's with RSA Data Security's MD4 notice; queue.h's and tree.h's own BSD notices;

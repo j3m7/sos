@@ -1066,7 +1066,8 @@ TEST(table_refusal_changes_nothing) {
 
 // An emptying open of a file with contents keys the table by the file, as any other open does:
 // two such files open at once don't clash, and one conflicts with its own reader. (FatFs on
-// exFAT took the key from where freeing the chain left its window: lib/fatfs/SOS-CHANGES.md.)
+// exFAT took the key from where freeing the chain left its window: lib/fatfs/SOS-CHANGES.md,
+// until FatFs went.)
 TEST(table_emptying_opens_key_by_the_file) {
     setup();
     put("/d1/a", "one");

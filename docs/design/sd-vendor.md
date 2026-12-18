@@ -2,7 +2,8 @@
 
 Status (2026-12-11): phase 1 is built (#1187). Phase 2 has no work and is closed (#1190): its
 C23 lines went with phase 3 (§6). Phase 3 is built (#1192). The user made the decisions in §8 on
-2026-12-11. Everything said about the library below is from
+2026-12-11. Phase 4 is done (2026-12-17, #1352): `lib/fatfs` is deleted, and only the driver's
+copy is left. Everything said about the library below is from
 `lib/sdcard` at v3.6.2 (`6c644cf`) and the `plus2w-release` build of 2026-12-11.
 
 Goal: replace the `lib/sdcard` submodule (carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico) with two
@@ -263,6 +264,12 @@ say about C sources. Those that check code read only `src/`.
    bytes of flash and 32 of RAM: the build had kept the stub and the timeouts.
 4. **ext4 phase 4** deletes `lib/fatfs` with the rest of FatFs (ext4.md §6). The driver copy
    stays: lwext4's block glue lands on the same `sdcard.c` functions (ext4.md §5.3).
+   *Result (#1352, ext4.md §17, step 6):* `lib/fatfs` is deleted, and with it the library's
+   glue to FatFs (`glue.c`, `f_util.c`, `my_rtc.c` and their headers). The few names the driver
+   took from `diskio.h` (`DSTATUS`, `STA_NOINIT`, `STA_NODISK`) are in a header of its own,
+   `include/sd_status.h`, and its drive prefixes are numeric only, as FatFs's configuration had
+   them (`lib/sdcard/SOS-CHANGES.md`). `my_rtc.c`'s `time()`, which read the always-on timer,
+   moved to `src/time/timesync.c` unchanged in what it returns.
 
 ## 7. Risks
 

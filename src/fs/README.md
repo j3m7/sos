@@ -22,11 +22,12 @@ number of handles that read it and whether one writes it. Readers of one file sh
   slashes), the file's key is the same, so no open slips past another.
 - **Readers give way to the log** (`fs_table_yield()`), the rule FatFs's link-time wraps kept
   before (`fs/fat/logreaders.c`, deleted): the log writer never waits for a reader. Before it
-  opens, removes, renames or cuts a file in `/sys/log`, the file's readers stand aside: an append lets them read on (they no
-  longer block a writer, but still block a remove); anything that frees or rewrites what they
-  read revokes them as well, and the layer answers their next call with `FS_REVOKED`. The layer
-  decides from the writer's path when this applies; readers set no flag, so none can forget one
-  (#493). A reader that opens after a yield is an ordinary reader again.
+  opens, removes, renames or cuts a file in `/sys/log`, the file's readers stand aside: an
+  append lets them read on (they no longer block a writer, but still block a remove); anything
+  that frees or rewrites what they read revokes them as well, and the layer answers their next
+  call with `FS_REVOKED`. The layer decides from the writer's path when this applies; readers
+  set no flag, so none can forget one (#493). A reader that opens after a yield is an ordinary
+  reader again.
 - **Tickets, not pointers:** an open returns a small ticket the handle keeps (the entry, and the
   entry's generations at open). A yield moves the entry's counts and generations in one step;
   a handle whose ticket differs from its entry has stood aside or been revoked, and its close
@@ -69,7 +70,7 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   read on, anything else revokes them, and their next read, seek or `fs_gets()` says
   `FS_REVOKED`. A rename's destination revokes no one, as in `logreaders.c`. With a backend
   that has its own lock, a lookup for the yield that fails (over FatFs it opens the file, and
-  needs a lock slot) skips the yield and lets the call run, as `logreaders.c` does today;
+  needs a lock slot) skips the yield and lets the call run, as `logreaders.c` did;
   without one, it stops the call.
 - **Card changes:** the layer remembers the backend's card id; when it moves on, the table and
   the records are forgotten, and every handle from before answers `FS_STALE` without reaching

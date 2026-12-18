@@ -91,7 +91,7 @@ typedef enum {                          /* Number on wire in parens */
 //------------------------------------------------------------------------------
 
 ///* Disk Status Bits (DSTATUS) */
-// See diskio.h.
+// See sd_status.h (changed by SOS, lib/sdcard/SOS-CHANGES.md: was diskio.h).
 // enum {
 //    STA_NOINIT = 0x01, /* Drive not initialized */
 //    STA_NODISK = 0x02, /* No medium in the drive */

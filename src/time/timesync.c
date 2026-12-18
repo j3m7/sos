@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
+#include <time.h>
 
 #include "hardware/sync.h"
 #include "pico/aon_timer.h"
@@ -104,9 +105,8 @@ static int64_t now_us(void) {
     return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
 }
 
-// The SD card library's time() and get_fattime() (no-OS-FatFS my_rtc.c) read the always-on
-// timer, not gettimeofday(), and its time() replaces the C library's: wolfSSL checks certificate
-// dates with it and FatFs dates files with it. So set both clocks together. Both count the
+// time(), below, reads the always-on timer, not gettimeofday(): wolfSSL checks certificate dates
+// with it and the card's files are dated with it. So set both clocks together. Both count the
 // crystal, so they stay in step after this.
 static void set_clock_us(int64_t t_us) {
     struct timeval tv = {.tv_sec = (time_t)(t_us / 1000000), .tv_usec = (suseconds_t)(t_us % 1000000)};
@@ -117,6 +117,25 @@ static void set_clock_us(int64_t t_us) {
     else
         aon_timer_start(&ts);
 }
+
+// Replaces the C library's time(), as the SD card library's did until FatFs went
+// (docs/design/ext4.md §17, step 6), with the same answer: the always-on timer's seconds while it
+// runs, else the last seconds read (0 before any). Unlike gettimeofday()'s clock, the always-on
+// timer keeps counting across a warm reset, so after a reboot time() has the synced time before
+// the next sync. Only in an image with a card, as before: one without linked no SD card library
+// and keeps the C library's.
+#if SOS_HAVE_FILES
+time_t time(time_t *t) {
+    static time_t last;
+    struct timespec ts;
+    if (aon_timer_is_running()) {
+        aon_timer_get_time(&ts);
+        last = ts.tv_sec;
+    }
+    if (t) *t = last;
+    return last;
+}
+#endif
 
 static bool plausible(int64_t t) {
     return timetrust_plausible(t, SOS_BUILD_EPOCH);         // up to 2099-12-31, the RTC's limit

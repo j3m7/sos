@@ -3,10 +3,10 @@
 //
 // How FatFs reads a path, for the fuzz targets that check what reaches it (fuzz_sftp_fs.c,
 // fuzz_path.c, and memcard.c, the SFTP targets' card). Written apart from src/files/path.c,
-// from ff.c itself (get_ldnumber, follow_path, create_name, dir_find) with SOS's
-// ffconf.h (lib/fatfs/source): 4 volumes, numeric drive prefixes only (FF_STR_VOLUME_ID 0), relative
-// paths (FF_FS_RPATH 2), long names, exFAT: the only format SOS mounts
-// (docs/design/exfat-only.md).
+// from ff.c itself (get_ldnumber, follow_path, create_name, dir_find) with SOS's ffconf.h
+// (lib/fatfs/source, deleted in ext4.md §17, step 6): 4 volumes, numeric drive prefixes only
+// (FF_STR_VOLUME_ID 0), relative paths (FF_FS_RPATH 2), long names, exFAT: the only format SOS
+// mounted (docs/design/exfat-only.md).
 //
 //   - a drive prefix "N:" (N one digit, the ':' before the end) picks volume N; an f_rename's
 //     new name has it cut off and lives on the old name's volume;

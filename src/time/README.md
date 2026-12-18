@@ -11,8 +11,8 @@ is shown, where each time names its zone (below). Times before the firmware's co
 (the RTC's limit), are rejected as implausible.
 
 `utc_libc.c` replaces the C library's `localtime_r()` and `mktime()` (`-Wl,--wrap`) with UTC
-versions: the SD card library and wolfSSH's SFTP server call them, and the library's own pulled
-in its TZ parsing and `sscanf()`, about 10 KB (#123).
+versions: wolfSSH's SFTP server calls them, and the library's own pulled in its TZ parsing and
+`sscanf()`, about 10 KB (#123).
 
 ## `rtc.c` and `timeconv.c`
 
@@ -34,10 +34,12 @@ in its TZ parsing and `sscanf()`, about 10 KB (#123).
 - **At boot,** `timesync_boot()` reads the RTC and, if its time is valid, sets the clock from
   it. Otherwise the clock stays unset until a sync.
 - **One function sets the clock:** `set_clock_us()`. It sets `gettimeofday()` and the RP2350's
-  always-on (AON) timer together. The SD card library defines its own `time()` and
-  `get_fattime()`, which read the AON timer, and that `time()` replaces the C library's.
-  wolfSSL checks certificate dates with `time()`, so both clocks must agree. They count the same
-  crystal, so they stay together.
+  always-on (AON) timer together. In an image with a card, `timesync.c` also replaces the C
+  library's `time()` with one that reads the AON timer, as the SD card library's did until FatFs
+  went (docs/design/ext4.md §17, step 6): the AON timer keeps counting across a warm reset, so
+  after a reboot `time()` has the synced time before the next sync. wolfSSL checks certificate
+  dates with `time()` and the card's files are dated with it, so both clocks must agree. They
+  count the same crystal, so they stay together.
 - **When it syncs:**
   - automatically while the RTC had no valid time, retrying after 30 s, then doubling up to
     30 minutes;

@@ -2,7 +2,7 @@
 # (docs/design/archives.md §5.1). Included by the firmware's CMakeLists.txt and by the host
 # tests', so the code under test is the code on the board.
 #
-# Only the stream code: no gz* file functions (SOS reads and writes files through FatFs), no
+# Only the stream code: no gz* file functions (SOS reads and writes files through src/fs), no
 # compress/uncompress or infback. Z_SOLO: zlib uses nothing of the C library's allocation or I/O,
 # and src/files/gz.c gives it its allocator (the HEAP_ZLIB tag, shown by `mem`). ZLIB_CONST:
 # next_in is a const pointer. deflate.c and trees.c are only linked once gzip calls deflate:
