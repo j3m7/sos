@@ -748,6 +748,14 @@ static void print_duration(shell_t *sh, uint64_t us) {
         shell_printf(sh, "%llud", (unsigned long long)(s / 86400));
 }
 
+// A countdown: rounded up, in two units from 2 h up, so "next in" doesn't read 23h for
+// the first hour of a 24 h interval.
+static void print_countdown(shell_t *sh, uint64_t us) {
+    char buf[24];
+    timeconv_format_countdown(buf, sizeof(buf), (us + 999999) / 1000000);
+    shell_printf(sh, "%s", buf);
+}
+
 static uint32_t seconds_since(uint64_t then_us, uint64_t now) {
     uint64_t s = (now - then_us) / 1000000;
     return s >= TIMESYNC_NEVER ? TIMESYNC_NEVER - 1 : (uint32_t)s;
@@ -873,7 +881,7 @@ void timesync_status(shell_t *sh) {
         shell_printf(sh, " ago: %s", failed_why);
         if (retry_at_us && retry_at_us > now) {
             shell_printf(sh, "; retry in ");
-            print_duration(sh, retry_at_us - now);
+            print_countdown(sh, retry_at_us - now);
         }
         shell_printf(sh, "\n");
     }
@@ -888,7 +896,7 @@ void timesync_status(shell_t *sh) {
         if (!nts_running) {
             uint64_t elapsed = now - periodic_us;
             shell_printf(sh, ", next in ");
-            print_duration(sh, elapsed < interval ? interval - elapsed : 0);
+            print_countdown(sh, elapsed < interval ? interval - elapsed : 0);
         }
         shell_printf(sh, "\n");
     }
