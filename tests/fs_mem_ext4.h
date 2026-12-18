@@ -40,6 +40,11 @@ void fs_mem_ext4_cut(unsigned k);
 // card itself (du).
 uint64_t fs_mem_ext4_free_bytes(void);
 
+// The files in the ext4 backend's removal directory, /.removing (0 if there is none), read with
+// lwext4 below the layer, which refuses every path into it: what a replace or a removal left for
+// fs_background(). Everything is written out first; the run stops if it can't be read.
+unsigned fs_mem_ext4_removing(void);
+
 // The blocks ext4 holds for the entry at `path` (its i_blocks, in bytes): its data blocks, the
 // blocks of its extent tree past the four in the inode, and an extended-attribute block if it has
 // one (none in the tests): what no size shows. Everything is written

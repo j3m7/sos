@@ -367,6 +367,16 @@ static fs_err_t w_rename(const char *from, const char *to) {
     return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.rename(from, to);
 }
 
+static fs_err_t w_background(bool *more) {
+    return fs_ext4_backend.background(more);
+}
+
+// A replace counts as a rename, as the card in memory has it.
+static fs_err_t w_replace(const char *from, const char *to) {
+    fs_err_t err;
+    return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.replace(from, to);
+}
+
 static fs_err_t w_set_times(const char *path, int64_t mtime) {
     fs_err_t err;
     return hit(FS_MEM_SET_TIMES, &err) ? err : fs_ext4_backend.set_times(path, mtime);
@@ -473,12 +483,13 @@ const fs_backend_t fs_mem_backend = {
     .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
     .dir_size = w_dir_size, .dir_id = w_dir_id, .dir_tell = w_dir_tell, .dir_seek = w_dir_seek,
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
+    .replace = w_replace,
     .set_times = w_set_times, .time_ok = w_time_ok, .set_mode = w_set_mode,
     .set_owner = w_set_owner,
     .space = w_space, .card_id = w_card_id, .key_of = w_key_of,
     .kind = "ext4", .format_work = 0, .no_card = { "card not ready", 19 },
     .mount = w_mount, .unmount = w_unmount, .format = w_format, .volume = w_volume,
-    .card_event = w_card_event,
+    .card_event = w_card_event, .background = w_background,
 };
 
 // --- the image --------------------------------------------------------------------------------
@@ -672,6 +683,27 @@ uint64_t fs_mem_ext4_blocks(const char *path) {
         exit(1);
     }
     return ext4_inode_get_blocks_count(sb, &inode) * 512u;
+}
+
+unsigned fs_mem_ext4_removing(void) {
+    ext4_dir d;
+    unsigned n = 0;
+    if (fs_ext4_backend.sync_all() != FS_OK)
+        goto fail;
+    int r = ext4_dir_open(&d, "/.removing");
+    if (r == ENOENT)
+        return 0;
+    if (r != EOK)
+        goto fail;
+    for (const ext4_direntry *e; (e = ext4_dir_entry_next(&d)) != NULL;)
+        if (!(e->name_length == 1 && e->name[0] == '.') &&
+            !(e->name_length == 2 && e->name[0] == '.' && e->name[1] == '.'))
+            n++;
+    ext4_dir_close(&d);
+    return n;
+fail:
+    fprintf(stderr, "fs_mem_ext4: the removal directory can't be read\n");
+    exit(1);
 }
 
 uint64_t fs_mem_ext4_free_bytes(void) {

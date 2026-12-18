@@ -3,16 +3,18 @@
 //
 // src/files/stage.c (docs/design/fs-layout.md §4) through the file layer, on its card in memory
 // (src/fs/fs_mem.c, an ext4 card's rules) and, built again as test_stage_ext4, on a real ext4 RAM
-// disk (tests/fs_mem_ext4.c): the stage's steps, the sweep's checks on a .dst record and its
-// bounds, the holds, the cred, the layout and the tree mapping.
+// disk (tests/fs_mem_ext4.c): the stage's steps, the sweep and its bounds, what an image from
+// before the replace by one rename left in the staging directories, the holds, the cred, the
+// layout and the tree mapping.
 //
 // The power cuts are the twin's alone (SOS_EXT4_TWIN_TEST): its image records the writes it takes
 // (tests/fs_mem_ext4.h), and the card in memory has none. A staged replace or new file with the
-// power cut after every write of its commit, and the next mount's sweep cut after each of its own
-// writes too: whatever the cuts, each cut image is sound (e2fsck -fn), the target reads as the
-// whole old file or the whole new one (or, for a new file, is absent), the staging directory is
-// empty (but for a set left with its record cut short, until step 8 of docs/design/ext4.md §17
-// deletes the record) and a second sweep changes nothing.
+// power cut after every write of its commit, with the layer's grouping off and in its default
+// mode, and the next mount's sweep cut after each of its own writes too: whatever the cuts, each
+// cut image is sound (e2fsck -fn), the target reads as the whole old file or the whole new one
+// (or, for a new file, is absent), the staging directory is empty and a second sweep changes
+// nothing. An old image's leftovers, with the sweep that clears them cut after every write: the
+// targets as they were, and the staging directories empty.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -24,6 +26,7 @@
 #include "files/stage.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs/fs_ext4.h"
@@ -272,44 +275,13 @@ TEST(tree_mapping) {
     CHECK(stage_dir_for("/system/x") == NULL);
 }
 
-// A record the sweep won't act on: left in place and said.
-static void bad_record(const char *tmp, const char *rec, bool target_there) {
-    fresh_card(true);
-    fs_mkdir(&FS_SYSTEM, "/var");
-    fs_mkdir(&FS_SYSTEM, "/var/conf");
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, tmp), FS_OK);
-    char p[96];
-    snprintf(p, sizeof(p), "%s/0000abcd.dst", tmp);
-    CHECK_EQ(fs_mem_put(p, rec, strlen(rec)), FS_OK);
-    snprintf(p, sizeof(p), "%s/0000abcd.new", tmp);
-    CHECK(write_file(p, NEW_SIZE, 2));
-    if (!target_there)
-        CHECK_EQ(fs_remove(&FS_SYSTEM, TARGET), FS_OK);
-    said[0] = '\0';
-    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 1);
-    CHECK(strstr(said, "ignored") != NULL);
-    CHECK_EQ(entries(tmp), 2);              // left for a person to look at
-    CHECK_EQ(which(TARGET), target_there ? 1 : 0);
-}
-
-TEST(sweep_checks_the_record) {
-    bad_record("/sys/tmp", "replace\n/sys/man/../../var/conf/x\n", true);   // ".."
-    bad_record("/sys/tmp", "new\n/var/conf/tls/roots.pem\n", false);       // another tree
-    bad_record("/sys/tmp", "new\n/review/x\n", false);                      // not staged
-    bad_record("/sys/tmp", "new\n/sys/tmp/x\n", false);                     // a staging dir
-    bad_record("/sys/tmp", "new\nsys/man/ls.txt\n", false);                 // relative
-    bad_record("/sys/tmp", "maybe\n/sys/man/ls.txt\n", true);               // unknown kind
-    bad_record("/sys/tmp", "new\n/sys/man/ls.txt", false);                  // no newline
-    bad_record("/var/conf/tmp", "new\n/sys/man/ls.txt\n", false);           // wrong tmp
-}
-
 // Stray files in a staging directory are removed; a stage made after a sweep starts clean.
 TEST(sweep_removes_strays) {
     fresh_card(true);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
     CHECK(write_file("/sys/tmp/sd-test", 100, 3));
     CHECK(write_file("/sys/tmp/whatever.part", 100, 3));
-    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 2);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(which(TARGET), 1);
 }
@@ -327,8 +299,9 @@ TEST(sweep_is_bounded_per_mount) {
     unsigned sweeps = 0;
     while (entries("/sys/tmp") && sweeps < 10) {
         unsigned before = entries("/sys/tmp");
-        CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
-        CHECK(before - entries("/sys/tmp") <= 16);      // STRAYS_MAX per directory and mount
+        unsigned removed = stage_sweep(&FS_SYSTEM, NULL, NULL);
+        CHECK_EQ(before - entries("/sys/tmp"), removed);
+        CHECK(removed <= 16);                           // REMOVE_MAX per directory and mount
         sweeps++;
     }
     CHECK_EQ(entries("/sys/tmp"), 0);
@@ -336,104 +309,191 @@ TEST(sweep_is_bounded_per_mount) {
     CHECK_EQ(which(TARGET), 1);
 }
 
-// --- #555 -------------------------------------------------------------------------------------
+// A commit is one rename (with FS_RENAME_REPLACE over a file that is there), and nothing is
+// left in the staging directory; one that fails leaves the target as it was.
+TEST(a_commit_is_one_rename) {
+    for (int replace = 0; replace < 2; replace++) {
+        fresh_card(replace);
+        stage_t st;
+        CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
+        write_new(&st);
+        unsigned renames = fs_mem_calls(FS_MEM_RENAME), removes = fs_mem_calls(FS_MEM_REMOVE);
+        CHECK_EQ(stage_commit(&st), FS_OK);
+        CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames + 1);
+        CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), removes);
+        CHECK_EQ(which(TARGET), 2);
+        CHECK_EQ(entries("/sys/tmp"), 0);
+    }
+    fresh_card(true);                       // the rename refused: the old file stays
+    stage_t st;
+    CHECK(stage_open(&st, &FS_SYSTEM, TARGET) == FS_OK);
+    write_new(&st);
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    CHECK_EQ(stage_commit(&st), FS_IO);
+    CHECK_EQ(which(TARGET), 1);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/man/dir"), FS_OK);    // a directory in the way
+    CHECK(stage_open(&st, &FS_SYSTEM, "/sys/man/dir") == FS_OK);
+    write_new(&st);
+    CHECK_EQ(stage_commit(&st), FS_EXIST);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK_EQ(fs_mem_open_files(), 0);
+}
 
-static void put_set_file(const char *dir, unsigned k, const char *ext) {
+// What an image from before the replace by one rename can leave in the staging directories:
+// .new, .dst records (whole, empty, cut short, forged) and .old, in sets that settled a replace
+// cut at each of its old steps. The sweep removes them all and acts on none: the targets stay as
+// they were (one absent stays absent, a .old isn't put back, a .new isn't moved in), and nothing
+// is said.
+static const char *const old_image[][2] = {
+    { "/sys/tmp/0000abcd.new", NULL },
+    { "/sys/tmp/0000abcd.dst", "replace\n" TARGET "\n" },
+    { "/sys/tmp/0000abce.dst", "replace\n" TARGET "\n" },
+    { "/sys/tmp/0000abce.old", NULL },
+    { "/sys/tmp/0000abcf.new", NULL },
+    { "/sys/tmp/0000abcf.dst", "new\n/sys/man/new.txt\n" },
+    { "/sys/tmp/0000abd0.new", NULL },
+    { "/sys/tmp/0000abd0.dst", "" },
+    { "/sys/tmp/0000abd1.dst", "repl" },
+    { "/sys/tmp/0000abd2.old", NULL },
+    { "/var/conf/tmp/00000001.new", NULL },
+    { "/var/conf/tmp/00000001.dst", "replace\n/var/conf/tls/roots.pem\n" },
+    { "/var/conf/tmp/00000001.old", NULL },
+    { "/var/tmp/00000002.new", NULL },
+    { "/var/tmp/00000002.dst", "new\n/var/mail/x\n" },
+    { "/var/tmp/00000003.dst", "new\n/sys/man/ls.txt\n" },
+};
+#define OLD_IMAGE_FILES (sizeof(old_image) / sizeof(old_image[0]))
+
+static void put_old_image(bool target_there) {
+    fresh_card(target_there);
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, NULL, 0), FS_OK);
+    for (size_t i = 0; i < OLD_IMAGE_FILES; i++) {
+        const char *p = old_image[i][0], *rec = old_image[i][1];
+        size_t len = strlen(p);
+        if (rec)
+            CHECK_EQ(fs_mem_put(p, rec, strlen(rec)), FS_OK);
+        else
+            CHECK(write_file(p, !strcmp(p + len - 4, ".old") ? OLD_SIZE : NEW_SIZE,
+                             !strcmp(p + len - 4, ".old") ? 1 : 2));
+    }
+}
+
+// The targets an old image's records name are as put_old_image() left them.
+static bool targets_as_they_were(bool target_there) {
+    fs_stat_t fi;
+    return which(TARGET) == (target_there ? 1 : 0) &&
+           fs_stat(&FS_SYSTEM, "/sys/man/new.txt", &fi) == FS_NOENT &&
+           fs_stat(&FS_SYSTEM, "/var/conf/tls/roots.pem", &fi) == FS_NOENT &&
+           fs_stat(&FS_SYSTEM, "/var/mail/x", &fi) == FS_NOENT;
+}
+
+static unsigned staged_left(void) {
+    return entries("/sys/tmp") + entries("/var/conf/tmp") + entries("/var/tmp");
+}
+
+TEST(an_old_images_leftovers_are_cleared_not_acted_on) {
+    for (int there = 0; there < 2; there++) {
+        put_old_image(there);
+        CHECK_EQ(staged_left(), OLD_IMAGE_FILES);
+        said[0] = '\0';
+        CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), OLD_IMAGE_FILES);
+        CHECK(!said[0]);
+        CHECK_EQ(staged_left(), 0);
+        CHECK(targets_as_they_were(there));
+        CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
+        CHECK_EQ(fs_mem_open_files(), 0);
+        CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    }
+}
+
+// A directory in a staging directory is left (nothing of a stage's is one); the files are not.
+TEST(the_sweep_leaves_directories) {
+    fresh_card(true);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp/d"), FS_OK);
+    CHECK(write_file("/sys/tmp/d/x", 10, 1));
+    CHECK(write_file("/sys/tmp/0000abcd.new", 10, 1));
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 1);
+    CHECK_EQ(entries("/sys/tmp"), 1);
+    CHECK_EQ(entries("/sys/tmp/d"), 1);
+}
+
+static void put_staged(const char *dir, unsigned k, const char *ext) {
     char p[64];
     snprintf(p, sizeof(p), "%s/%08x%s", dir, k, ext);
     CHECK(write_file(p, 10, k));
 }
 
-// F079: more sets than a sweep tracks (SETS_MAX): the untracked sets' files aren't strays (a .old
-// may be the only copy of its target); the next mount settles them.
-TEST(untracked_sets_survive_the_sweep) {
+// A read error stops that directory's sweep for this mount, said; the next mount goes on.
+TEST(a_read_error_stops_the_directory) {
     fresh_card(true);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
-    for (unsigned k = 0; k < 40; k++)
-        put_set_file("/sys/tmp", k, ".new");            // never complete: settled by deleting
-    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
-    CHECK_EQ(entries("/sys/tmp"), 8);                    // the 8 past SETS_MAX, kept
-    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
-    CHECK_EQ(entries("/sys/tmp"), 0);
-}
-
-// F080: a staging directory that can't be read whole is left as it is.
-TEST(a_read_error_leaves_the_directory) {
-    fresh_card(true);
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
-    for (unsigned k = 0; k < 60; k++)
-        put_set_file("/sys/tmp", k, ".new");
-    CHECK(write_file("/sys/tmp/stray", 10, 1));
-    unsigned before = entries("/sys/tmp");
-    CHECK_EQ(before, 61);
+    for (unsigned k = 0; k < 20; k++)
+        put_staged("/sys/tmp", k, ".new");
     said[0] = '\0';
-    fs_mem_fail(FS_MEM_READDIR, 30, FS_IO);             // half way through /sys/tmp, swept first
-    stage_sweep(&FS_SYSTEM, say, NULL);
+    unsigned reads = fs_mem_calls(FS_MEM_READDIR);
+    fs_mem_fail(FS_MEM_READDIR, 5, FS_IO);              // /sys/tmp, swept first
+    unsigned removed = stage_sweep(&FS_SYSTEM, say, NULL);
     fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
-    CHECK(strstr(said, "/sys/tmp can't be read") != NULL);
-    CHECK_EQ(entries("/sys/tmp"), before);
+    CHECK(strstr(said, "staging: /sys/tmp can't be read; left for the next mount\n") != NULL);
+    CHECK(fs_mem_calls(FS_MEM_READDIR) - reads >= 5);
+    CHECK(removed < 5);
+    CHECK_EQ(entries("/sys/tmp"), 20 - removed);
     CHECK_EQ(fs_mem_dirs_open(NULL), 0);
-}
-
-// The backend in memory with its remove refused for one path (a card that fails it), whatever
-// the order of the sweep's calls.
-static fs_backend_t refusing;
-static const char *refused_path;
-
-static fs_err_t remove_but_refused(const char *path) {
-    if (refused_path && !strcmp(path, refused_path))
-        return FS_IO;
-    return fs_mem_backend.remove(path);
-}
-
-// F081: a .old that can't be removed keeps its record, the .dst.
-TEST(a_kept_old_keeps_its_record) {
-    fresh_card(true);
-    refusing = fs_mem_backend;
-    refusing.remove = remove_but_refused;
-    fs_init(&refusing);
-    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
-    static const char rec[] = "replace\n" TARGET "\n";
-    CHECK_EQ(fs_mem_put("/sys/tmp/0000abcd.dst", rec, sizeof(rec) - 1), FS_OK);
-    CHECK(write_file("/sys/tmp/0000abcd.old", OLD_SIZE, 1));  // cut in step 5
-    refused_path = "/sys/tmp/0000abcd.old";
-    stage_sweep(&FS_SYSTEM, NULL, NULL);
-    fs_stat_t fi;
-    CHECK(fs_stat(&FS_SYSTEM, "/sys/tmp/0000abcd.old", &fi) == FS_OK);
-    CHECK(fs_stat(&FS_SYSTEM, "/sys/tmp/0000abcd.dst", &fi) == FS_OK);    // kept with it
-    refused_path = NULL;
-    stage_sweep(&FS_SYSTEM, NULL, NULL);
+    said[0] = '\0';
+    while (stage_sweep(&FS_SYSTEM, say, NULL))
+        ;
+    CHECK(!said[0]);
     CHECK_EQ(entries("/sys/tmp"), 0);
-    CHECK_EQ(which(TARGET), 1);
-    fs_init(&fs_mem_backend);
 }
 
-// A set whose .new is gone (damage) with the target moved aside: the record names it, and .old
-// is put back.
-TEST(a_lost_new_puts_the_old_back) {
+// A file the card won't remove stops that directory's sweep for this mount, and the next mount
+// removes it.
+TEST(a_refused_remove_waits_for_the_next_mount) {
     fresh_card(true);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
-    static const char rec[] = "replace\n" TARGET "\n";
-    CHECK_EQ(fs_mem_put("/sys/tmp/0000abcd.dst", rec, sizeof(rec) - 1), FS_OK);
-    CHECK_EQ(fs_rename(&FS_SYSTEM, TARGET, "/sys/tmp/0000abcd.old", 0), FS_OK);   // step 3
+    for (unsigned k = 0; k < 3; k++)
+        put_staged("/sys/tmp", k, ".old");
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_IO);
     said[0] = '\0';
     CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 0);
-    CHECK(strstr(said, "the old one put back") != NULL);
-    CHECK_EQ(which(TARGET), 1);
+    CHECK(!said[0]);
+    CHECK_EQ(entries("/sys/tmp"), 3);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 3);
     CHECK_EQ(entries("/sys/tmp"), 0);
+    CHECK_EQ(which(TARGET), 1);
 }
 
-// F082: a pass reads at most ENTRIES_MAX entries of a directory; with more, no set is settled
-// (one may lie past the cap) and the mount says so.
-TEST(a_flooded_directory_is_read_in_bounds) {
+// A flood (/var/tmp is writable from SSH): each mount removes REMOVE_MAX files a directory, with
+// a bounded scan for each, and says nothing; a scan reads at most ENTRIES_MAX entries, so a file
+// past that many directories waits.
+TEST(a_flooded_directory_is_cleared_in_bounds) {
     fresh_card(true);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
     for (unsigned k = 0; k < 600; k++)
-        put_set_file("/sys/tmp", k, ".new");
+        put_staged("/sys/tmp", k, k % 3 == 0 ? ".new" : k % 3 == 1 ? ".dst" : ".old");
     said[0] = '\0';
-    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 0);
-    CHECK(strstr(said, "/sys/tmp holds more than 512 entries") != NULL);
-    CHECK_EQ(entries("/sys/tmp"), 600);
+    unsigned reads = fs_mem_calls(FS_MEM_READDIR);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 16);
+    CHECK(fs_mem_calls(FS_MEM_READDIR) - reads <= 16 + 2);   // a file first in each scan
+    CHECK(!said[0]);
+    CHECK_EQ(entries("/sys/tmp"), 600 - 16);
+    while (stage_sweep(&FS_SYSTEM, NULL, NULL))
+        ;
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    for (unsigned k = 0; k < 520; k++) {
+        char p[48];
+        snprintf(p, sizeof(p), "/sys/tmp/d%u", k);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, p), FS_OK);
+    }
+    CHECK(write_file("/sys/tmp/0000abcd.new", 10, 1));
+    reads = fs_mem_calls(FS_MEM_READDIR);
+    unsigned removed = stage_sweep(&FS_SYSTEM, NULL, NULL);
+    CHECK(fs_mem_calls(FS_MEM_READDIR) - reads <= (removed + 1) * 512 + 2);
+#ifndef SOS_EXT4_TWIN_TEST
+    CHECK_EQ(removed, 0);                   // made last: past the 512 directories read first
+#endif
 }
 
 // F068: a file where a layout directory goes fails the layout, with its path.
@@ -466,64 +526,43 @@ TEST(layout_made_on_a_new_card) {
 #ifdef SOS_EXT4_TWIN_TEST
 // --- power cuts: the ext4 twin's alone ----------------------------------------------------------
 //
-// Grouping is off for them: with it on, a whole stage commit lands in one transaction and no cut
-// falls between its steps (the clock here never moves, so a group ends only at a sync).
+// With grouping off a cut can fall between any two of the commit's calls. In the default mode
+// the clock here never moves, so a group ends only at a sync or a call that doesn't join one
+// (the replace): the cuts then fall before and after the group the stage's file was written in.
 
 static fs_ext4_group_t group_was;
 
-static void grouping_off(void) {
+static void grouping(bool off) {
     group_was = fs_ext4_group_get();
-    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_OFF, group_was.kb, group_was.ms,
-                                          group_was.blocks });
-}
-
-// Is the one .dst in /sys/tmp a part of the record the commit writes, cut short? stage.c writes
-// the record in three calls (the kind, the path, the end of line), and with grouping off each
-// can reach the card alone; read_record() takes a record with any bytes for a whole one (true of
-// FatFs, which wrote it at the close), finds it bad and leaves the set (".dst" and ".new") to a
-// person, saying its target is outside its tree. The target is as it was before the commit.
-static bool part_record(bool replace) {
-    const char *whole = replace ? "replace\n" TARGET "\n" : "new\n" TARGET "\n";
-    fs_dir_t d;
-    fs_stat_t st;
-    char path[300] = "";
-    if (fs_opendir(&d, &FS_SYSTEM, "/sys/tmp") != FS_OK)
-        return false;
-    while (fs_readdir(&d, &st) == FS_OK && st.name[0]) {
-        size_t len = strlen(st.name);
-        if (len > 4 && !strcmp(st.name + len - 4, ".dst"))
-            snprintf(path, sizeof(path), "/sys/tmp/%s", st.name);
-    }
-    fs_closedir(&d);
-    char rec[64];
-    size_t n = 0;
-    return path[0] && fs_mem_get(path, rec, sizeof(rec), &n) == FS_OK && n > 0 &&
-           n < strlen(whole) && !memcmp(rec, whole, n);
+    if (off)
+        fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_OFF, group_was.kb, group_was.ms,
+                                              group_was.blocks });
 }
 
 // After a cut: a whole sweep, then the judgement. The target is the whole new file (`done`: the
 // commit's writes all made) or, if not done, the whole old one or none for a new file; the
-// staging directory empty, nothing left (ext4's rename replaces in one transaction, so no cut
-// leaves two names on one file for sd check fix); a second sweep changes nothing. 1: so, but for
-// a set left with its record cut short (part_record()), all else as it was before the commit;
-// -1: neither.
-static int settled(bool replace, bool done, const char *what, unsigned c, int k) {
+// staging directory empty; a second sweep changes nothing.
+static bool settled(bool replace, bool done, const char *what, unsigned c, int k) {
     said[0] = '\0';
-    unsigned left = stage_sweep(&FS_SYSTEM, say, NULL);
+    stage_sweep(&FS_SYSTEM, say, NULL);
     int got = which(TARGET);
     bool whole = got == 2 || (!done && got == (replace ? 1 : 0));
     unsigned in_tmp = entries("/sys/tmp");
     unsigned again = stage_sweep(&FS_SYSTEM, NULL, NULL);
     int got_again = which(TARGET);
-    if (whole && !left && !in_tmp && !again && got_again == got)
-        return 0;
-    if (!done && got == (replace ? 1 : 0) && left == 1 && in_tmp == 2 && again == 1 &&
-        got_again == got && strstr(said, "outside its tree, ignored") && part_record(replace))
-        return 1;
-    printf("  %s, commit cut after write %u, sweep cut after %d: target %d (then %d), left %u "
-           "(then %u), %u in /sys/tmp; said:\n%s", what, c, k, got, got_again, left, again,
-           in_tmp, said);
-    return -1;
+    // The old file a replace displaced: in the removal directory at most, and gone once
+    // fs_background() has run, as SOS runs it after a mount.
+    unsigned queued = fs_mem_ext4_removing();
+    for (bool more = true; more;)
+        CHECK_EQ(fs_background(&more), FS_OK);
+    unsigned queued_after = fs_mem_ext4_removing();
+    if (whole && !in_tmp && !again && got_again == got && !said[0] && queued <= 1 &&
+        !queued_after)
+        return true;
+    printf("  %s, commit cut after write %u, sweep cut after %d: target %d (then %d), %u in "
+           "/sys/tmp, %u removed by a second sweep, %u then %u in the removal directory; "
+           "said:\n%s", what, c, k, got, got_again, in_tmp, again, queued, queued_after, said);
+    return false;
 }
 
 // On a new card, the stage's new file written and its commit made with the writes recorded:
@@ -541,11 +580,11 @@ static unsigned recorded_commit(bool replace) {
 
 // A cut after every write of the commit; after each, the sweep at the next mount cut after every
 // write of its own, and after each of those a whole sweep at the mount after must settle it.
-static void every_cut(bool replace, const char *what) {
-    grouping_off();
+static void every_cut(bool replace, bool off, const char *what) {
+    grouping(off);
     unsigned total = recorded_commit(replace);
-    CHECK(total > 4);
-    unsigned unsound = 0, wrong = 0, sweep_cuts = 0, part = 0;
+    CHECK(total > 1);
+    unsigned unsound = 0, wrong = 0, sweep_cuts = 0;
     for (unsigned c = 0; c <= total; c++) {
         if (c)
             CHECK_EQ(recorded_commit(replace), total);
@@ -562,26 +601,30 @@ static void every_cut(bool replace, const char *what) {
             if (!fs_mem_ext4_sound() && unsound++ < 3)
                 printf("  %s: commit cut after write %u, sweep cut after %u: e2fsck finds "
                        "damage\n", what, c, k);
-            int r = settled(replace, c == total, what, c, (int)k);
-            wrong += r < 0;
-            part += r > 0;
+            wrong += !settled(replace, c == total, what, c, (int)k);
             sweep_cuts += k < n;
         }
     }
-    printf("  %s: %u writes in the commit, a cut after each; %u sweeps cut too; %u left with "
-           "their record cut short\n", what, total, sweep_cuts, part);
+    printf("  %s: %u writes in the commit, a cut after each; %u sweeps cut too\n", what, total,
+           sweep_cuts);
     CHECK_EQ(unsound, 0u);
     CHECK_EQ(wrong, 0u);
     fs_ext4_group_set(&group_was);
 }
 
-TEST(replace_survives_a_cut_anywhere) { every_cut(true, "replace"); }
-TEST(new_file_survives_a_cut_anywhere) { every_cut(false, "new file"); }
+TEST(replace_survives_a_cut_anywhere) {
+    every_cut(true, true, "replace");
+    every_cut(true, false, "replace, grouped");
+}
+TEST(new_file_survives_a_cut_anywhere) {
+    every_cut(false, true, "new file");
+    every_cut(false, false, "new file, grouped");
+}
 
 // A cut while .new is still being written (step 1), after every write of the stage's open, its
-// file's bytes and their sync: no record, so the sweep only removes it.
+// file's bytes and their sync: the sweep only removes it.
 TEST(cut_while_staging_leaves_the_old_file) {
-    grouping_off();
+    grouping(true);
     fresh_card(true);
     fs_mem_ext4_record();
     stage_t st;
@@ -598,12 +641,11 @@ TEST(cut_while_staging_leaves_the_old_file) {
             stage_abort(&st);               // another card now: its hold given back, no name
         if (!fs_mem_ext4_sound() && unsound++ < 3)
             printf("  staging cut after write %u: e2fsck finds damage\n", k);
-        unsigned left = stage_sweep(&FS_SYSTEM, NULL, NULL);
+        stage_sweep(&FS_SYSTEM, NULL, NULL);
         int got = which(TARGET);
         unsigned in_tmp = entries("/sys/tmp");
-        if ((left || got != 1 || in_tmp) && wrong++ < 3)
-            printf("  staging cut after write %u: left %u, target %d, %u in /sys/tmp\n", k, left,
-                   got, in_tmp);
+        if ((got != 1 || in_tmp) && wrong++ < 3)
+            printf("  staging cut after write %u: target %d, %u in /sys/tmp\n", k, got, in_tmp);
     }
     printf("  staging: %u writes, a cut after each\n", n);
     CHECK_EQ(unsound, 0u);
@@ -612,10 +654,41 @@ TEST(cut_while_staging_leaves_the_old_file) {
     fs_ext4_group_set(&group_was);
 }
 
+// An old image's leftovers, with the sweep that clears them cut after every write: each cut image
+// sound, and after a whole sweep the staging directories empty, the targets as they were.
+TEST(an_old_images_leftovers_survive_a_cut_sweep) {
+    grouping(true);
+    for (int there = 0; there < 2; there++) {
+        put_old_image(there);
+        fs_mem_ext4_record();
+        CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), OLD_IMAGE_FILES);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        unsigned n = fs_mem_ext4_recorded();
+        CHECK(n > 0);
+        unsigned unsound = 0, wrong = 0;
+        for (unsigned k = 0; k <= n; k++) {
+            fs_mem_ext4_cut(k);
+            if (!fs_mem_ext4_sound() && unsound++ < 3)
+                printf("  old image, sweep cut after write %u: e2fsck finds damage\n", k);
+            if (!targets_as_they_were(there) && wrong++ < 3)
+                printf("  old image, sweep cut after write %u: a target changed\n", k);
+            stage_sweep(&FS_SYSTEM, NULL, NULL);
+            if ((staged_left() || !targets_as_they_were(there)) && wrong++ < 3)
+                printf("  old image, sweep cut after write %u: %u left\n", k, staged_left());
+        }
+        printf("  old image%s: %u writes in its sweep, a cut after each\n",
+               there ? "" : " (target absent)", n);
+        CHECK_EQ(unsound, 0u);
+        CHECK_EQ(wrong, 0u);
+    }
+    fs_ext4_group_set(&group_was);
+}
+
 static void run_cuts(void) {
     RUN(cut_while_staging_leaves_the_old_file);
     RUN(replace_survives_a_cut_anywhere);
     RUN(new_file_survives_a_cut_anywhere);
+    RUN(an_old_images_leftovers_survive_a_cut_sweep);
 }
 #else
 static void run_cuts(void) {
@@ -628,16 +701,16 @@ TEST_MAIN(
     RUN(a_stage_works_as_its_cred);
     RUN(a_card_change_drops_the_stages_hold);
     RUN(layout_made_on_a_new_card);
-    RUN(untracked_sets_survive_the_sweep);
-    RUN(a_read_error_leaves_the_directory);
-    RUN(a_kept_old_keeps_its_record);
-    RUN(a_lost_new_puts_the_old_back);
-    RUN(a_flooded_directory_is_read_in_bounds);
+    RUN(a_commit_is_one_rename);
+    RUN(an_old_images_leftovers_are_cleared_not_acted_on);
+    RUN(the_sweep_leaves_directories);
+    RUN(a_read_error_stops_the_directory);
+    RUN(a_refused_remove_waits_for_the_next_mount);
+    RUN(a_flooded_directory_is_cleared_in_bounds);
     RUN(a_file_in_the_layouts_way);
     RUN(abort_leaves_the_target);
     RUN(commit_new_never_replaces);
     RUN(a_card_change_leaves_the_staged_names_alone);
-    RUN(sweep_checks_the_record);
     RUN(sweep_removes_strays);
     RUN(sweep_is_bounded_per_mount);
     run_cuts();                         // the twin's alone

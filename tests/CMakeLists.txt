@@ -1771,8 +1771,6 @@ add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
 target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
-# src/files/stage.c: staged replaces with a power cut at every sector, and the sweep
-# (docs/design/fs-layout.md §4), on exFAT images.
 # src/mail/mime_view.c: the render job, through the file layer over its card in memory
 # (FS_MEM_SRC; over ext4 as its twin), with the MIME fixtures.
 add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c
@@ -1794,6 +1792,9 @@ add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c
 target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_save PRIVATE FS_MEM_ENTRIES=512)   # every number taken
 add_test(NAME mail_save COMMAND test_mail_save)
+# src/files/stage.c: staged writes, one rename over the target, and the sweep that empties the
+# staging directories (docs/design/fs-layout.md §4); its ext4 twin cuts the power after every
+# write of a commit and of a sweep.
 add_executable(test_stage test_stage.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)

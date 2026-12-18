@@ -1031,15 +1031,13 @@ static bool mount(shell_t *sh) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
            "sd: mounted %s%s in %lu ms", mounted_kind,
            card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
-    // Settle and empty the staging directories (docs/design/fs-layout.md §4): a few small files
-    // at most, before anything can stage a new one. Part of the mount, so a long call too: over
-    // ext4 each rename or removal is a journal transaction of several block writes.
+    // Empty the staging directories (docs/design/fs-layout.md §4): a few small files at most,
+    // before anything can stage a new one. Part of the mount, so a long call too: over ext4 each
+    // removal is a journal transaction of several block writes.
     bool was_long = long_call;
     long_call = true;
-    unsigned left = stage_sweep(&FS_SYSTEM, sweep_say, NULL);  // as the records say: the firmware's
+    stage_sweep(&FS_SYSTEM, sweep_say, NULL);
     long_call = was_long;
-    if (left)
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: staged files left in place; see above");
     return true;
 }
 

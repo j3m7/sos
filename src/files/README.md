@@ -498,7 +498,7 @@ Files SOS keeps under `/sys`, `/var/conf`, `/var/mail` and `/var/lua` are writte
 stage (docs/design/fs-layout.md §4):
 - **`stage_open()`** opens `<tmp>/<n>.new` in the staging directory with the target's protection
   (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
-  counter checked against what's there. The caller writes with `fs_write(&st.f, ...)`.
+  counter; `.new` is created only if new. The caller writes with `fs_write(&st.f, ...)`.
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
   every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
   install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`,
@@ -507,18 +507,21 @@ stage (docs/design/fs-layout.md §4):
   write only under `/var/mail`). The sweep and `sd format`'s layout take `FS_SYSTEM`.
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
   check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
-  (a name is used only if its files aren't there, and `.new` is created only if new).
+  (`.new` is created only if new).
 - **Results** are the layer's `fs_err_t`, worded by `fs_strerror()`: a changed card is
   `FS_STALE`, a target outside a staged tree `FS_INVAL`, a name taken `FS_EXIST`.
 - **`stage_close()`** (optional) closes it for a caller that checks the complete file first
   (`stage_new_path()`): `timectl zone install` reads the whole bundle before it commits.
-- **`stage_commit()`** runs steps 2-5 in one call: the `.dst` record (`new` or `replace`, then
-  the target's path), the target to `.old`, `.new` to the target, then the deletes.
-  **`stage_abort()`** removes `.new`.
-- **`stage_sweep()`** runs at each mount (`sdcard.c`, after the mount line). It settles each set
-  by the table in the design note, logs what it did (`sd: staging: ...`), and empties the three
-  directories. It leaves a set where a cut inside a rename may have left two entries on the
-  same clusters (`needs sd check fix`), and one whose record is outside its tree.
+- **`stage_commit()`** renames `.new` over the target in one call: `fs_rename()` with
+  `FS_RENAME_REPLACE` when the target is there, one journal transaction that moves the old file
+  to the ext4 backend's removal directory, which removes it (ext4.md §5.2, patch 3). A cut leaves
+  the old file or the new one at the target. **`stage_commit_new()`** never replaces
+  (`FS_EXIST`). **`stage_abort()`** removes `.new`.
+- **`stage_sweep()`** runs at each mount (`sdcard.c`, after the mount line). It empties the three
+  staging directories, at most 16 files a directory and mount: a `.new` a cut left, and the
+  `.dst`, `.old` and `.new` files an image from before the replace by one rename left, which it
+  removes and never acts on. It logs only a directory it can't read, or no memory to sweep
+  (`sd: staging: ...`).
 
 Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`,
 and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s account file).
@@ -526,7 +529,8 @@ and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s accoun
 later.
 `tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
-the old file or the new one, whole, and runs `e2fsck -fn` on every cut image.
+the old file or the new one, whole, that the old file a replace displaced doesn't stay in the
+removal directory, and runs `e2fsck -fn` on every cut image.
 
 ## `path.c`: paths (pure C, host tested)
 
