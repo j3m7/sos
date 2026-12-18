@@ -66,10 +66,12 @@ change.c:45).
 - **Summaries:** only the rows of the last `window(first, n)` and up to 64 more around them, in a
   cache of 200 x 181 B (a 176 B summary with its UID and whether the index had it). 200 is
   `SCREEN_ROWS_MAX`: a frame's window is the rows on the screen, up to 199 of them, and a search
-  step's is 64 (`LIST_SCAN_ROWS`). The first build kept 64, so a terminal taller than 65 rows
-  showed no summary below its 64th row (#1404). The index has two files and the reader reads both. `<folder>.idx` is sorted
-  by UID: one binary search for the newest row's UID (at most 11 one-record reads at 2000), then
-  one or two sequential reads down to the oldest. `<folder>.idx.new` holds what a sync downloaded
+  step's is 64 (`LIST_SCAN_ROWS`, kept without the rows around it). The first build kept 64, so
+  a terminal taller than 65 rows showed no summary below its 64th row (#1404). The index has two
+  files and the reader reads both. `<folder>.idx` is sorted by UID: one binary search for the
+  oldest row's UID (at most 11 four-byte reads at 2000), then sequential 4 KB reads up to the
+  newest (3 for 64 rows, 4 for a 24-row screen's 87, 9 or 10 for 200). `<folder>.idx.new` holds
+  what a sync downloaded
   since the last merge, **unsorted, newest first, perhaps a partial last record**; a sync that
   stopped (Ctrl-C, a limit) skips the index pass (sync.c:2102, `!stats.stopped`), so the newest
   messages are *only* there. The mailbox builds a UID-to-position map of it per load, as the sync's
@@ -89,8 +91,8 @@ change.c:45).
   never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
 - **A message with no index record** (a folder synced before #961, or an index that doesn't parse)
   shows the date column `-` and `(no summary: $ builds it)` as its subject; Enter still reads it.
-  A row whose summary was not read (the window's read failed) says `(summary not read)` instead:
-  a sync is not what it is missing.
+  A row whose summary was not read (no window covered it, or the window's read failed) says
+  `(summary not read)` instead: a sync is not what it is missing.
   The sync's index pass backfills missing records (sync.c, `PH_IX_FILL`), so one sync repairs it.
   *Lost:* `mail list`'s fallback of scanning each message's header (mail_read.c:306): up to 10 KB
   of reads per row, which a 64-row search window must not do in one step.

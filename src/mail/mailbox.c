@@ -543,8 +543,9 @@ bool mailbox_window(mailbox_t *mb, size_t first, size_t n) {
         return true;
     // The cache takes the rows asked for and MAILBOX_WINDOW_SLACK more when there are that many
     // (and room for them), the ones asked for in the middle, so the next few rows of a scroll
-    // are here too.
-    size_t cnt = n + MAILBOX_WINDOW_SLACK;
+    // are here too. Not for a search step's rows: a search moves on by whole steps, so the rows
+    // around one would be read for nothing, and a step reads what it always did.
+    size_t cnt = n == LIST_SCAN_ROWS ? n : n + MAILBOX_WINDOW_SLACK;
     if (cnt > MAILBOX_WINDOW_MAX)
         cnt = MAILBOX_WINDOW_MAX;
     if (cnt > mb->rows_n)

@@ -64,7 +64,11 @@ typedef enum {
 // step's rows (list.h's LIST_SCAN_ROWS).
 #define MAILBOX_WINDOW_MAX 200
 // The rows kept beyond the ones asked for, half before and half after, so that scrolling a few
-// rows doesn't read again (fewer when the window is near MAILBOX_WINDOW_MAX rows itself).
+// rows doesn't read again. Fewer when the window is near MAILBOX_WINDOW_MAX rows itself: from
+// 137 rows on there is room for less, and a screen at its tallest (199 rows) has one, so each
+// line it scrolls reads its 200 rows again (the header, the search and 9 or 10 pieces of 4 KB).
+// None for a window of exactly LIST_SCAN_ROWS rows, which is a search's step (and the frame of
+// a 65-row screen, as before).
 #define MAILBOX_WINDOW_SLACK 64
 
 // The bytes mailbox_open() takes from SRAM now, the free memory the caller must leave
@@ -127,8 +131,8 @@ bool mailbox_msg_path(const mailbox_t *mb, uint32_t uid, char *out, size_t cap);
 
 // The rows asked for next are [first, first + n), n at most MAILBOX_WINDOW_MAX (a list never
 // asks for more: a screen's rows, or a search step's): reads the index for them unless the cache
-// has them all, keeping up to MAILBOX_WINDOW_SLACK more rows around them, so scrolling a few rows
-// doesn't read again. One binary search by UID in the .idx, then sequential
+// has them all, keeping up to MAILBOX_WINDOW_SLACK more rows around them (see there), so scrolling
+// a few rows doesn't read again. One binary search by UID in the .idx, then sequential
 // reads in 4 KB pieces up to the window's newest UID; for the rows it has none for, the
 // .idx.new (read whole the first time, into a map by UID). Each file is closed again. A file
 // that is missing, or isn't this folder's (header, UIDVALIDITY, size), or an .idx whose UIDs

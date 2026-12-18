@@ -387,11 +387,16 @@ TEST(a_row_is_cached_once_a_window_covered_it) {
     CHECK(mailbox_window(mb, 0, 20));
     // The rows asked for, and the slack after them (none before the first row).
     const size_t kept = 20 + MAILBOX_WINDOW_SLACK;
-    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19) && mailbox_row_cached(mb, kept - 1));
+    CHECK(mailbox_row_cached(mb, 0) && mailbox_row_cached(mb, 19));
+    CHECK(mailbox_row_cached(mb, kept - 1));
     CHECK(!mailbox_row_cached(mb, kept) && !mailbox_row_cached(mb, 199));
     // A row no window covered doesn't say a sync would help: its record is there, unread.
     CHECK(has(kept - 1, "S") && !has(kept - 1, "summary"));
     CHECK(has(kept, "(summary not read)") && !has(kept, "no summary"));
+    // A search step's rows (LIST_SCAN_ROWS) are kept as they are, with none around them.
+    CHECK(mailbox_window(mb, 100, LIST_SCAN_ROWS));
+    CHECK(mailbox_row_cached(mb, 100) && mailbox_row_cached(mb, 100 + LIST_SCAN_ROWS - 1));
+    CHECK(!mailbox_row_cached(mb, 99) && !mailbox_row_cached(mb, 100 + LIST_SCAN_ROWS));
     CHECK(!mailbox_row_cached(mb, 200) && !mailbox_row_cached(mb, SIZE_MAX));   // not rows
     mailbox_drop_summaries(mb);
     CHECK(!mailbox_row_cached(mb, 0));
@@ -603,9 +608,10 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
         CHECK(mailbox_window(mb, firsts[k], counts[k]));
         unsigned reads = fs_mem_calls(FS_MEM_READ) - before;
         // The header, the search (11 reads), a 4 KB piece for every 23 rows kept (the rows asked
-        // for and the slack, and one more where they straddle a piece); none for the one row the
-        // window before already held. A screen at its tallest: 9 or 10 pieces.
-        size_t kept = counts[k] + MAILBOX_WINDOW_SLACK;
+        // for and the slack, and one more where they straddle a piece): 3 or 4 for a search
+        // step's 64 as before, 9 or 10 for a screen at its tallest. None for the one row the
+        // window before already held.
+        size_t kept = counts[k] == LIST_SCAN_ROWS ? counts[k] : counts[k] + MAILBOX_WINDOW_SLACK;
         if (kept > MAILBOX_WINDOW_MAX)
             kept = MAILBOX_WINDOW_MAX;
         unsigned pieces = (unsigned)(kept / 23 + 2);
@@ -618,13 +624,38 @@ TEST(two_thousand_records_cost_a_few_reads_a_window) {
         // The same window again, and one row down: from the cache, no read.
         before = fs_mem_calls(FS_MEM_READ);
         CHECK(mailbox_window(mb, firsts[k], counts[k]));
-        if (firsts[k] + 1 + counts[k] <= MAIL_STATE_MAX && counts[k] < MAILBOX_WINDOW_MAX - 1)
+        // (Where there is slack for a row: a search step has none, the tallest screen one,
+        // before its rows.)
+        if (firsts[k] + 1 + counts[k] <= MAIL_STATE_MAX && kept >= counts[k] + 2)
             CHECK(mailbox_window(mb, firsts[k] + 1, counts[k]));
         CHECK_EQ(fs_mem_calls(FS_MEM_READ), before);
     }
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), fs_mem_calls(FS_MEM_CLOSE));
     // The state was read in 4 KB pieces: 8 reads and a header, not a record at a time.
-    CHECK(fs_mem_calls(FS_MEM_READ) < 200);
+    CHECK(fs_mem_calls(FS_MEM_READ) < 100);
+}
+
+// A stopped sync's .idx.new alone, and a screen at its tallest: a record read for each row.
+TEST(a_tall_window_reads_a_stopped_syncs_index_too) {
+    fresh();
+    reset_lists();
+    for (uint32_t u = 1; u <= 300; u++)
+        rec(u, MAIL_REC_STORED, 0);
+    write_state(UV);
+    for (uint32_t u = 300; u >= 1; u--)
+        idx_add(u);
+    write_new_index(UV, 0);
+    CHECK_EQ(open_box(), MAILBOX_OK);
+    const size_t first = 50, n = SCREEN_ROWS_MAX - 1;
+    unsigned before = fs_mem_calls(FS_MEM_READ);
+    CHECK(mailbox_window(mb, first, n));
+    // The file's header and its 300 records for the map (14 pieces), then a record a row kept.
+    CHECK(fs_mem_calls(FS_MEM_READ) - before <= 1 + 14 + MAILBOX_WINDOW_MAX);
+    for (size_t i = first; i < first + n; i++) {
+        char want[16];
+        snprintf(want, sizeof(want), "S%ux", (unsigned)mailbox_uid(mb, i));
+        CHECK(has(i, want) && !has(i, "summary"));
+    }
 }
 
 TEST(the_cache_follows_uids_not_rows) {
@@ -996,10 +1027,10 @@ TEST(opening_needs_the_reserve_and_gives_everything_back) {
     rec(1, MAIL_REC_STORED, 0);
     write_state(UV);
     size_t need = mailbox_open_need();
-    CHECK(need >= HEAP_RESERVE + 4096 && need <= HEAP_RESERVE + 104 * 1024);
+    CHECK(need >= HEAP_RESERVE + 4096 && need <= HEAP_RESERVE + 96 * 1024);
     size_t before = heap_tag_used(HEAP_MAIL);
     CHECK_EQ(open_box(), MAILBOX_OK);
-    CHECK(heap_tag_used(HEAP_MAIL) >= before + 70 * 1024);   // the three bulk blocks and the rest
+    CHECK(heap_tag_used(HEAP_MAIL) >= before + 88 * 1024);   // the four bulk blocks and the rest
     for (int i = 0; i < 5; i++)
         CHECK_EQ(mailbox_reload(mb), MAILBOX_OK);
     size_t held = heap_tag_used(HEAP_MAIL);
@@ -1064,6 +1095,7 @@ int main(void) {
     RUN(a_stopped_syncs_new_index_is_read_after_the_index);
     RUN(the_new_index_is_read_once_until_summaries_are_dropped);
     RUN(two_thousand_records_cost_a_few_reads_a_window);
+    RUN(a_tall_window_reads_a_stopped_syncs_index_too);
     RUN(the_cache_follows_uids_not_rows);
     RUN(a_card_that_fails_in_a_window_says_so);
     RUN(a_state_the_card_cant_open_or_read_is_unreadable_and_closed);
