@@ -22,8 +22,8 @@ ok() { echo "ok: $1"; }
 fail() { echo "FAIL: $1"; failed=$((failed + 1)); }
 
 # The source files licenses.sh reads, relative to the stand-in trees in $tmp/src. The SD card
-# library's, FatFs's and lwext4's licenses are read from their copies in this repository
-# (lib/sdcard, lib/fatfs, lib/lwext4), not from a stand-in.
+# library's and lwext4's licenses are read from their copies in this repository (lib/sdcard,
+# lib/lwext4), not from a stand-in.
 SOURCES=(
     sdk/LICENSE.TXT
     sdk/lib/lwip/COPYING
@@ -48,7 +48,7 @@ ENTRIES=(
     licenses/cyw43-driver.txt licenses/cyw43-driver-raspberry-pi.txt
     licenses/pico-sdk-printf-mit.txt licenses/pico-sdk-usb-descriptors-mit.txt
     licenses/cmsis-apache-2.0.txt licenses/newlib.txt licenses/wolfssl-gpl-3.0.txt
-    licenses/wolfssl.txt licenses/wolfssh.txt licenses/sd-card-library.txt licenses/fatfs.txt
+    licenses/wolfssl.txt licenses/wolfssh.txt licenses/sd-card-library.txt
     licenses/lwext4.txt licenses/lwext4-gpl-2.0.txt licenses/zlib.txt licenses/unicode.txt licenses/lua.txt
 )
 

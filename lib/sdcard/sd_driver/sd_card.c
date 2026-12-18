@@ -30,7 +30,9 @@ specific language governing permissions and limitations under the License.
 #include "sd_timeouts.h"
 #include "util.h"
 //
-#include "diskio.h" /* Declarations of disk functions */  // Needed for STA_NOINIT, ...
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): STA_NOINIT and the like from sd_status.h, not
+// FatFs's diskio.h.
+#include "sd_status.h"
 //
 #include "sd_card.h"
 
@@ -63,13 +65,8 @@ sd_card_t *sd_get_by_drive_prefix(const char *const drive_prefix) {
     if (2 == strlen(drive_prefix) && isdigit((unsigned char)drive_prefix[0]) &&
         ':' == drive_prefix[1])
         return sd_get_by_num(atoi(drive_prefix));
-#if FF_STR_VOLUME_ID
-    for (size_t i = 0; i < sd_get_num(); ++i) {
-        // Ignore '/', trailing ':'
-        if (strstr(drive_prefix, VolumeStr[i])) return sd_get_by_num(i);
-    }
-    EMSG_PRINTF("%s: unknown drive prefix %s\n", __func__, drive_prefix);
-#endif
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): FatFs's FF_STR_VOLUME_ID is gone, so only
+    // numeric drive prefixes, as SOS's FatFs configuration had them (0); no VolumeStr.
     return NULL;
 }
 
@@ -96,20 +93,9 @@ bool sd_card_detect(sd_card_t *sd_card_p) {
 }
 
 void sd_set_drive_prefix(sd_card_t *sd_card_p, size_t phy_drv_num) {
-#if FF_STR_VOLUME_ID == 0
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): numeric prefixes only (FF_STR_VOLUME_ID 0).
     int rc = snprintf(sd_card_p->state.drive_prefix, sizeof sd_card_p->state.drive_prefix,
                       "%d:", phy_drv_num);
-#elif FF_STR_VOLUME_ID == 1 /* Arbitrary string is enabled */
-    // Add ':'
-    int rc = snprintf(sd_card_p->state.drive_prefix, sizeof sd_card_p->state.drive_prefix,
-                      "%s:", VolumeStr[phy_drv_num]);
-#elif FF_STR_VOLUME_ID == 2 /* Unix style drive prefix  */
-    // Add '/'
-    int rc = snprintf(sd_card_p->state.drive_prefix, sizeof sd_card_p->state.drive_prefix,
-                      "/%s", VolumeStr[phy_drv_num]);
-#else
-#error "Unknown FF_STR_VOLUME_ID"
-#endif
     // Notice that only when this returned value is non-negative and less than n,
     // the string has been completely written.
     myASSERT(0 <= rc && (size_t)rc < sizeof sd_card_p->state.drive_prefix);

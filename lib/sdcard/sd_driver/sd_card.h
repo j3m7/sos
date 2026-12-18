@@ -26,14 +26,14 @@ specific language governing permissions and limitations under the License.
 #include "hardware/gpio.h"
 #include "pico/mutex.h"
 //
-#include "ff.h"
-//
 // Changed by SOS (lib/sdcard/SOS-CHANGES.md): declared here for SPI/sd_card_spi.h, which
 // had it from SDIO/rp2040_sdio.h.
 typedef struct sd_card_t sd_card_t;
 #include "SPI/my_spi.h"
 #include "SPI/sd_card_spi.h"
-#include "diskio.h"
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): DSTATUS and its bits from sd_status.h, not
+// FatFs's ff.h and diskio.h.
+#include "sd_status.h"
 #include "sd_card_constants.h"
 #include "sd_regs.h"
 #include "util.h"
@@ -75,11 +75,7 @@ typedef struct sd_card_state_t {
 
     mutex_t mutex;
     bool mounted;
-#if FF_STR_VOLUME_ID
-    char drive_prefix[32];
-#else
-    char drive_prefix[4];
-#endif
+    char drive_prefix[4];  // Changed by SOS (lib/sdcard/SOS-CHANGES.md): numeric prefixes only
 } sd_card_state_t;
 
 typedef struct sd_card_t sd_card_t;

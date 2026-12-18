@@ -201,9 +201,9 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
 // or written is progress, so it feeds the watchdog.
 static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
-// The card through the driver itself, as the library's glue does it (lib/sdcard/src/glue.c): the
-// status (card detect read first), initialization (the driver set up first), and the volume's
-// sectors through the block hooks, decrypted or encrypted on an encrypted card.
+// The card through the driver itself, as the library's glue did it (its glue.c, deleted with
+// FatFs): the status (card detect read first), initialization (the driver set up first), and the
+// volume's sectors through the block hooks, decrypted or encrypted on an encrypted card.
 static bool driver_init(void);
 
 static DSTATUS card_status(void) {

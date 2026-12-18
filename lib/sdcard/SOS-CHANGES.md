@@ -8,8 +8,9 @@ derived from crcany (zlib license).
 
 Left out: the SDIO driver and its PIO program, its headers and `dma_interrupts.c` (cut in
 phase 3, below), `crash.c`, `FatFsSd.cpp` and the C++ wrappers,
-`ff_stdio.c` and `file_stream.c` (nothing in the image used them), and the `SdFat`,
-`ZuluSCSI-firmware`, `mbed-os`, `examples` and `documents` trees. FatFs is in `lib/fatfs`.
+`ff_stdio.c` and `file_stream.c` (nothing in the image used them), FatFs (`ff15`) and its glue
+(`glue.c`, `f_util.c`, `my_rtc.c`, deleted with FatFs, below), and the `SdFat`,
+`ZuluSCSI-firmware`, `mbed-os`, `examples` and `documents` trees.
 
 To update from upstream, see docs/design/sd-vendor.md §4.
 
@@ -84,3 +85,27 @@ backend (`src/fs/fs_fat_vol.c`, its own static `FATFS`), not to the card. `sd_dr
 loses `sd_card_t`'s `FATFS fatfs` member, which only `src/files/sdcard.c` used: nothing in the
 library reads it. Keep this entry while the member is cut: an update from upstream brings it
 back.
+
+### No FatFs: the status bits in a header of the driver's own
+
+docs/design/ext4.md §17, step 6 (#1352): SOS deleted FatFs (`lib/fatfs`), and the driver used
+only a few of its names. Keep this entry for as long as SOS builds no FatFs: an update from
+upstream brings the includes back.
+
+- **Added: `include/sd_status.h`**, SOS's own file under the library's `LICENSE`: `DSTATUS`
+  (`uint8_t`, as FatFs's `BYTE`), `STA_NOINIT` (0x01) and `STA_NODISK` (0x02), the names and
+  values of FatFs's `diskio.h`. `STA_PROTECT` isn't there: nothing sets or reads it.
+- **`sd_driver/sd_card.h`** includes it in place of `ff.h` and `diskio.h`, and
+  `sd_card_state_t`'s `drive_prefix` is always 4 bytes (FatFs's `FF_STR_VOLUME_ID` was 0).
+- **`sd_driver/sd_card.c`** includes it in place of `diskio.h`, and keeps only the numeric drive
+  prefix (`"0:"`) of `FF_STR_VOLUME_ID` 0: `sd_get_by_drive_prefix()` loses its `VolumeStr`
+  search, `sd_set_drive_prefix()` its other two forms.
+- **`sd_driver/SPI/sd_card_spi.c`** includes it in place of `diskio.h`, on the same line, so no
+  `__LINE__` its debug lines print moves.
+- **`include/hw_config.h`** loses `VolumeStr`'s declaration; **`sd_driver/sd_card_constants.h`**'s
+  commented-out copy of the bits points at `sd_status.h`.
+- **Deleted:** `src/glue.c` (FatFs's `disk_*()` calls on the driver: `src/files/sdcard.c` calls
+  the driver itself), `src/f_util.c` and `include/f_util.h` (FatFs helpers nothing called), and
+  `src/my_rtc.c` and `include/my_rtc.h`: FatFs's `get_fattime()`, and a `time()` that replaced
+  the C library's and read the always-on timer. SOS's own `time()` in `src/time/timesync.c` does
+  that now, with the same answer, beside the code that sets the timer.

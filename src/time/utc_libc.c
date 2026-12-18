@@ -4,12 +4,13 @@
 // localtime_r() and mktime() for a board that keeps UTC and has no time zone.
 //
 // The C library's versions consult the time zone, and its time zone code parses the TZ
-// variable with sscanf(). Two libraries call them: the SD card library stamps files with
-// localtime_r() (get_fattime), and wolfSSH's SFTP server converts file times with both. That
-// chain was the only thing in the image that used scanf, about 10 KB with it (issue #123).
+// variable with sscanf(). wolfSSH's SFTP server converts file times with both (and the SD card
+// library's get_fattime() called localtime_r() until FatFs went, docs/design/ext4.md §17, step
+// 6). That chain was the only thing in the image that used scanf, about 10 KB with it (issue
+// #123).
 //
-// The linker is told to send both names here (-Wl,--wrap in CMakeLists.txt), so neither
-// library needs changing. With no TZ set the C library's answers are UTC too, so nothing that
+// The linker is told to send both names here (-Wl,--wrap in CMakeLists.txt), so the library
+// needs no change. With no TZ set the C library's answers are UTC too, so nothing that
 // calls them sees a difference.
 
 #include <time.h>

@@ -663,13 +663,11 @@ Phase 4 deletes; each row is confirmed when it is removed.
 
 | Where | Goes | Stays |
 |---|---|---|
-| FatFs, wherever [sd-vendor.md](sd-vendor.md) §2 and §3 have put it by then (`lib/fatfs`, its configuration included; `ffx.h`, its declaration in `src/fs/fat`, went in §17's step 5) | All | The SPI driver in `lib/sdcard` |
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `path.c`, `samepath.c`, `glob_fs.c`, `mail/folder.c`, tar's clash check | Case folding (with `fs_name_fold()` and the backends' `name_fold`, decision §12, 28), trailing dots and spaces, `\` as a separator, refusing FAT's `"*<>?|` (in `fs.c` from phase 3) | Refusing control characters and `:` (decision §12, 25); `samepath` by inode identity |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `ls`'s and `tar c`'s "being written", and `sd test`'s file with no date (`fs_dated()`) | The rule: over ext4 a file has its date from the start and 0 is a date (the user, 2026-12-14) | Sizes and dates as the card has them |
-| The release tools (`tools/release/`: the licence bundle, the dependency table, the package) and THIRD_PARTY.md | FatFs's entries | lwext4's, added when the release image first links it (§17, step 1) |
 | `tests/` | `fat_model.h`, the FatFs fake | Every behaviour test, on the layer |
 | `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
 

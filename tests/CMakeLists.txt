@@ -86,8 +86,8 @@ if (PYTHON3_EXE)
     add_test(NAME lint_messages COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-messages.py ${SOS_ROOT})
     # tools/lint-console-only.py: a SHELL_ROOT command's page marks it console only (#542).
     add_test(NAME lint_console_only COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-console-only.py ${SOS_ROOT})
-    # tools/lint-fs-headers.py: FatFs's and lwext4's headers stay inside src/fs (#1198), on the
-    # tree and on planted files.
+    # tools/lint-fs-headers.py: lwext4's headers stay inside src/fs (#1198), on the tree and on
+    # planted files.
     add_test(NAME lint_fs_headers COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fs-headers.py ${SOS_ROOT})
     add_test(NAME lint_fs_headers_check COMMAND ${SOS_ROOT}/tools/test/lint-fs-headers-test.sh)
     # tools/lint-sd-log.py: the card's core 1 code logs through sd_log() (card-jobs.md §5.4).

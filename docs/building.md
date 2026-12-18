@@ -8,7 +8,7 @@
 - [wolfSSL](https://github.com/wolfSSL/wolfssl) 5.9.4 and [wolfSSH](https://github.com/wolfSSL/wolfssh) 1.6.0
   for cryptography, TLS and the SSH protocol
 - [no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
-  for the SD card driver and FatFs, copied into `lib/sdcard` and `lib/fatfs` with SOS's changes
+  for the SD card driver, copied into `lib/sdcard` with SOS's changes
   ([design/sd-vendor.md](design/sd-vendor.md))
 - [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
   `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
@@ -17,8 +17,8 @@
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver, FatFs and
-lwext4 are copies in `lib/sdcard`, `lib/fatfs` and `lib/lwext4`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver and
+lwext4 are copies in `lib/sdcard` and `lib/lwext4`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 

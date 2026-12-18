@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // fs_gets() (fs.h): f_gets() over the layer, giving the same lines f_gets() gives in SOS's
-// FatFs build (lib/fatfs/source/ffconf.h: FF_USE_STRFUNC 1, no CR/LF conversion;
+// FatFs build (its ffconf.h, until ext4.md §17, step 6: FF_USE_STRFUNC 1, no CR/LF conversion;
 // FF_STRF_ENCODE 3, the file read as UTF-8; FF_LFN_UNICODE 2, the line given as UTF-8). Its code
 // path in ff.c, step by step:
 //   - Room: 4 bytes are kept back for the longest character and the terminator, and a new

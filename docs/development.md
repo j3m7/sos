@@ -43,9 +43,9 @@ e2fsprogs`), for `e2fsck` and `mkfs.ext4`. Every test over ext4 checks the image
 configuring `tests/` stops with an error naming the package rather than leaving the ext4 tests
 out. CI installs it (`.github/actions/setup/action.yml`).
 
-The SD card driver and FatFs aren't submodules: they are copies in the repository
-(`lib/sdcard`, `lib/fatfs`; [design/sd-vendor.md](design/sd-vendor.md)), so there's nothing to
-clone or point at for them. An `SDCARD_ROOT` left in an older `local.cmake` is ignored.
+The SD card driver isn't a submodule: it is a copy in the repository (`lib/sdcard`;
+[design/sd-vendor.md](design/sd-vendor.md)), so there's nothing to clone or point at for it. An
+`SDCARD_ROOT` left in an older `local.cmake` is ignored.
 
 **A checkout made before the copies (`lib/sdcard` was a submodule until #1187).** If
 `lib/sdcard` is populated there, git refuses to check out, pull or merge a commit that has the
@@ -1227,12 +1227,11 @@ stage's usage, refused while the line is parsed and before the pipeline opens. R
 reason of every new entry. An entry that no longer matches anything fails the check too. The
 `lint_messages` ctest runs it.
 
-And `tools/lint-fs-headers.py`: outside `src/fs`, nothing includes FatFs's headers (`ff.h`,
-`ffx.h`, `diskio.h`, `ffconf.h`) or lwext4's (`ext4*.h`), so the card is reached through the
-file layer alone ([ext4.md](design/ext4.md) §8 and §4.6, rule 1; #1198). It checks every
-`#include` in the `*.c` and `*.h` files of `src/` and `tools/`, whatever path comes before the
-name; the layer's own `fs/ext4_*.h` pass. `lib/`, `src/fs` and `tests/` aren't checked: the host
-tests drive the backends from below and go with them. There are no exceptions. The
+And `tools/lint-fs-headers.py`: outside `src/fs`, nothing includes lwext4's headers (`ext4*.h`),
+so the card is reached through the file layer alone ([ext4.md](design/ext4.md) §8 and §4.6,
+rule 1; #1198). It checks every `#include` in the `*.c` and `*.h` files of `src/` and `tools/`,
+whatever path comes before the name; the layer's own `fs/ext4_*.h` pass. `lib/`, `src/fs` and
+`tests/` aren't checked: the host tests drive the backend from below. There are no exceptions. The
 `lint_fs_headers` ctest runs it on the tree, and `lint_fs_headers_check` on planted files.
 
 And `tools/lint-sd-log.py`: the card's code that a card job runs on core 1 (`sdcard.c`,

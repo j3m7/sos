@@ -92,42 +92,31 @@ foreach(check "WOLFSSL_ROOT;wolfssl/ssl.h" "WOLFSSH_ROOT;wolfssh/ssh.h")
     endif()
 endforeach()
 
-# microSD driver (lib/sdcard) and FatFs (lib/fatfs): copies of the parts of
-# carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico that SOS builds, with SOS's changes made in place
-# (docs/design/sd-vendor.md; each copy's UPSTREAM and SOS-CHANGES.md). SOS's slot is on SPI
-# (src/files/sdcard.c), so only what that needs is here: not the SDIO driver and its PIO
-# program, and not the library's crash handler (src/core/fault.c takes the fault vector
-# itself). The one name the rest still refers to is in src/files/sd_stubs.c.
+# microSD driver (lib/sdcard): a copy of the part of carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico
+# that SOS builds, with SOS's changes made in place (docs/design/sd-vendor.md; the copy's
+# UPSTREAM and SOS-CHANGES.md). SOS's slot is on SPI (src/files/sdcard.c), so only what that
+# needs is here: not the SDIO driver and its PIO program, not the library's crash handler
+# (src/core/fault.c takes the fault vector itself), and not FatFs or its glue (ext4.md §17,
+# step 6). The one name the rest still refers to is in src/files/sd_stubs.c.
 set(SDCARD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/sdcard)
-set(FATFS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/lib/fatfs/source)
 add_library(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE)
 target_compile_definitions(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     PICO_MAX_SHARED_IRQ_HANDLERS=8u
 )
 set(SDCARD_SPI_C ${SDCARD_DIR}/sd_driver/SPI/sd_card_spi.c)
 set(SDCARD_SOURCES
-    ${FATFS_DIR}/ff.c
-    ${FATFS_DIR}/ffsystem.c
-    ${FATFS_DIR}/ffunicode.c
     ${SDCARD_DIR}/sd_driver/sd_card.c
     ${SDCARD_DIR}/sd_driver/sd_timeouts.c
     ${SDCARD_DIR}/sd_driver/SPI/my_spi.c
     ${SDCARD_SPI_C}
     ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
     ${SDCARD_DIR}/src/crc.c
-    ${SDCARD_DIR}/src/f_util.c
-    ${SDCARD_DIR}/src/glue.c
     ${SDCARD_DIR}/src/my_debug.c
-    ${SDCARD_DIR}/src/my_rtc.c
     ${SDCARD_DIR}/src/util.c
 )
 target_sources(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE ${SDCARD_SOURCES})
-# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake). FatFs's
-# configuration is its own ffconf.h, beside ff.h, with SOS's setting in it. The library's
-# sources are compiled in the sos target with this same path, so FatFs and SOS see one
-# configuration.
+# SYSTEM: third-party headers, kept out of SOS's warnings (cmake/warnings.cmake).
 target_include_directories(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico SYSTEM INTERFACE
-    ${FATFS_DIR}
     ${SDCARD_DIR}/sd_driver
     ${SDCARD_DIR}/include
 )
@@ -485,7 +474,7 @@ set(SOS_SOURCES_FILES
     src/files/tar_parse.c
     src/files/tar_write.c
     # Used only by the card code above (man install, glob, the zone and root bundles, the
-    # editor); utc_libc.c is the SD library's and SFTP's localtime_r/mktime (the wraps below).
+    # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).
     src/core/repo_url.c
     src/shell/glob.c
     src/shell/globexp.c
@@ -728,7 +717,7 @@ target_compile_definitions(sos PRIVATE
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
 # time zone code and the scanf it parses TZ with stay out of the image (about 10 KB). Their only
-# callers are the SD library and SFTP: with no card, nothing calls them.
+# caller is SFTP: with no card, nothing calls them.
 if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 endif()
@@ -1056,9 +1045,9 @@ endif()
 # the SDK's own code (runtime, hardware drivers, stdio) stays unprotected, and so does
 # stackguard.c itself. Protected: SOS's sources, the copied pico-sshd, the test and burn-image
 # files, and the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH,
-# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver and FatFs (the card's
-# file system), lwIP (every packet), the CYW43 driver (the Wi-Fi chip's events) and TinyUSB (the
-# USB host's requests). None of them runs before main(). The cost, measured: about 3% more code,
+# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver (the card), lwIP
+# (every packet), the CYW43 driver (the Wi-Fi chip's events) and TinyUSB (the USB host's
+# requests). None of them runs before main(). The cost, measured: about 3% more code,
 # a few bytes more stack per protected frame (docs/security/design.md, "Stack canaries").
 #
 # -DSOS_STACK_PROTECTOR=OFF builds without canaries (for comparing throughput or size); the guard

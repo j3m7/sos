@@ -39,6 +39,18 @@
 
 #include "test.h"
 
+// nftw()'s path buffer is the C library's: allocated and filled by code MSan doesn't instrument
+// (and doesn't intercept), so it reads as uninitialised there (#1400).
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define UNPOISON_PATH(p) __msan_unpoison_string(p)
+#endif
+#endif
+#ifndef UNPOISON_PATH
+#define UNPOISON_PATH(p) ((void)0)
+#endif
+
 #define MAX_FILES 400
 
 typedef struct {
@@ -130,6 +142,7 @@ static char *code_text(const char *path, bool keep_strings) {
 static int visit(const char *path, const struct stat *st, int type, struct FTW *ftw) {
     (void)st;
     (void)ftw;
+    UNPOISON_PATH(path);
     size_t len = strlen(path);
     if (type != FTW_F || len < 3 || strcmp(path + len - 2, ".c") || strstr(path, "/pico-sshd/") ||
         strstr(path, "/patches/") || n_found >= MAX_FILES)

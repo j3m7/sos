@@ -246,29 +246,17 @@ reach it. Not reported upstream unless an item says so.
   are under the library's `LICENSE`.
 
 `lib/sdcard` holds the SPI driver's files that SOS builds or includes, at upstream's paths below
-its `src/` (docs/design/sd-vendor.md). SOS's changes, with why and when to drop each, are in
-`lib/sdcard/SOS-CHANGES.md`:
+its `src/` (docs/design/sd-vendor.md); not FatFs, which the library carries and SOS no longer
+builds (docs/design/ext4.md §17, step 6), nor the glue between the two. SOS's changes, with why
+and when to drop each, are in `lib/sdcard/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
 | `lib/sdcard/sd_driver/SPI/sd_card_spi.c` | `src/sd_driver/SPI/sd_card_spi.c` | A failed multi-block write resumes where the card stopped (upstream PR #118) |
 | `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `sd_timeouts.c`, `include/sd_timeouts.h` | `src/sd_driver/...`, `src/include/sd_timeouts.h` | SPI only: the SDIO paths are cut, and the SDIO headers and `dma_interrupts.c` and `.h` deleted |
+| `lib/sdcard/sd_driver/sd_card.c`, `sd_card.h`, `SPI/sd_card_spi.c`, `sd_card_constants.h`, `include/hw_config.h` | `src/sd_driver/...`, `src/include/hw_config.h` | No FatFs: the card's status bits come from `include/sd_status.h`, not `diskio.h`, and drive prefixes are numeric only (FatFs's `FF_STR_VOLUME_ID` 0) |
+| `lib/sdcard/include/sd_status.h` | none: SOS's, under the library's `LICENSE` | `DSTATUS`, `STA_NOINIT` and `STA_NODISK`, as `diskio.h` had them |
 | the rest of `lib/sdcard` | `src/...` | none |
-
-### FatFs
-
-- Upstream: the FatFs R0.15 w/patch1 that the SD card library carries (its `src/ff15`), at the
-  commit above (`lib/fatfs/UPSTREAM`); FatFs itself is <http://elm-chan.org/fsw/ff/>
-- Copyright (C) 2022, ChaN
-- License: FatFs's own, BSD-1-Clause style (`lib/fatfs/LICENSE.txt`)
-
-SOS's changes, with why and when to drop each, are in `lib/fatfs/SOS-CHANGES.md`:
-
-| SOS path | Upstream path | SOS changes |
-|---|---|---|
-| `lib/fatfs/source/ff.c` | `src/ff15/source/ff.c` | The mount checks of FatFs R0.16 patch 2; an exFAT directory's size after a stretch of two or more clusters (#1083); `ffx_dir_seek()` (#1036) |
-| `lib/fatfs/source/ffconf.h` | `src/include/ffconf.h` | `FF_USE_CHMOD 1` (`f_utime()`, for `tar`'s dates) |
-| `lib/fatfs/source/ff.h`, `diskio.h`, `ffsystem.c`, `ffunicode.c` | `src/ff15/source/...` | none |
 
 ### lwext4
 
