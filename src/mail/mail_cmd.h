@@ -53,4 +53,8 @@ void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_
 // before they take the lock.
 const char *mail_admission(size_t need, const char *what, char *why, size_t cap);
 
+// What a long mail job (a sync, a send) leaves free for everything else while it runs: the shells,
+// SSH, the log. The file system's own growth meanwhile is counted apart (fs_heap_growth(), #1372).
+#define MAIL_HEAP_KEEP (32u << 10)
+
 #endif

@@ -46,6 +46,9 @@ bool ramdisk_have_e2fsck(void);
 // (0: none) fail.
 extern uint64_t ramdisk_allocs;
 extern uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
+// ext4_mem_raw_sram() here: the PSRAM pool's free bytes, 0 (the default) as a board without one,
+// where every big block lands in SRAM.
+extern size_t ramdisk_pool_free;
 
 // The shape check's reader over the image (ext4_shape_read_fn).
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len);

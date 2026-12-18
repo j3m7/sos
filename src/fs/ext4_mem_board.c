@@ -32,3 +32,11 @@ void *ext4_mem_raw_alloc(size_t n, bool big) {
 void ext4_mem_raw_free(void *p) {
     heap_release(HEAP_EXT4, p);
 }
+
+// Per block against the PSRAM pool's free bytes (ext4_mem_pool_short()), not heap_bulk_sram()'s
+// "one free run holds it all": with the Plus 2 W's 512 KB budget that question would count nearly
+// all of it as SRAM's whenever the pool had no single run that large. Both 0 without a pool.
+size_t ext4_mem_raw_sram(size_t big, size_t pool_taken) {
+    return ext4_mem_pool_short(big, heap_pool_free(HEAP_POOL_PSRAM),
+                               heap_pool_largest_free(HEAP_POOL_PSRAM), pool_taken);
+}

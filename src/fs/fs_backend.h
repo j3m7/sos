@@ -86,6 +86,9 @@ typedef struct fs_backend {
     // fs_background(): one bounded step of work left from earlier calls; *more when there is
     // more. NULL in a backend that leaves none.
     fs_err_t (*background)(bool *more);
+    // fs_heap_growth(): the SRAM the backend may still take for itself (ext4_mem_sram_growth()).
+    // NULL in a backend that takes none of its own.
+    size_t (*heap_growth)(size_t pool_taken);
 } fs_backend_t;
 
 #endif
