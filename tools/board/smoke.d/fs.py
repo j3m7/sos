@@ -74,9 +74,10 @@ def inbox_writable(ssh):
 # time this step runs, the steps before it have used the card over SSH, so it is mounted. The
 # check runs every 6 hours, so after an `sd unmount` (for an `sd check` before the smoke run, say)
 # its last result stays one of these until it runs again (#429). src/files/sdcard.c
-# sdcard_health_state() and src/core/statecheck.c give them.
-STALE_SKIPS = ("card unmounted by hand", "sd check running", "card being formatted",
-               "no card mounted")
+# sdcard_health_state() (a card job's "<job> running": sd scan, sd probe, sd format) and
+# src/core/statecheck.c give them. Over ext4 `sd check` holds no card, so it has no reason here.
+STALE_SKIPS = ("card unmounted by hand", "sd scan running", "sd probe running",
+               "sd format running", "no card mounted")
 
 
 def card_health(ssh):

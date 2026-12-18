@@ -13,20 +13,20 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   faults, glitch detector, root secret), `auth` (console and SSH logins, passwords, and every
   configuration change), `daemon` (Wi-Fi, SSH server, time, HTTPS, SD card, chat) or `user`
   (Lua scripts and `logger`).
-- **Log files on the SD card:** every message the history keeps is also written to the card,
-  to one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log`, `user.log`, and
-  `syslog` for messages without a facility (the last resort). Lines read
-  `2026-11-26T14:03:12.345Z notice console: logged in` (UTC; `+12.345`, seconds since boot,
-  while the clock isn't set), and each boot starts a file with a `--- boot: SOS <commit>, last
-  reset: <why> ---` line. Warnings and errors are written at once, the rest within 5 s. The card
-  is mounted for this at boot; without one, messages wait in the 4 KB history, a mount is tried
-  quietly every minute (not after `sd unmount`, until `sd mount`), and
-  once one is in they're written, with a line saying how many were dropped meanwhile.
-  Encrypted or plain, whichever card is in. A failed write stops the files until the card is
-  mounted again (with the card still mounted: `sd unmount`, then `sd mount`). One that fails only for
-  a while is tried again every 5 s by itself: memory short, a log file open in a reader (an SFTP
-  get of `auth.log`, `more`), every FatFs file handle in use, or the card full (until space is
-  freed). `log` shows the state; `log file <level>` sets what's written (default `info`).
+- **Log files on the SD card:** every message the history keeps is also written to the card, to
+  one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log`, `user.log`, and `syslog`
+  for messages without a facility (the last resort). Lines read `2026-11-26T14:03:12.345Z notice
+  console: logged in` (UTC; `+12.345`, seconds since boot, while the clock isn't set), and each
+  boot starts a file with a `--- boot: SOS <commit>, last reset: <why> ---` line. Warnings and
+  errors are written at once, the rest within 5 s. The card is mounted for this at boot; without
+  one, messages wait in the 4 KB history, a mount is tried quietly every minute (not after `sd
+  unmount`, until `sd mount`), and once one is in they're written, with a line saying how many
+  were dropped meanwhile. Encrypted or plain, whichever card is in. A failed write stops the files
+  until the card is mounted again (with the card still mounted: `sd unmount`, then `sd mount`).
+  One that fails only for a while is tried again every 5 s by itself: memory short, a log file
+  open in a reader (an SFTP get of `auth.log`, `more`), every entry of the open-file table in use,
+  or the card full (until space is freed). `log` shows the state; `log file <level>` sets what's
+  written (default `info`).
 - **Rotation:** every 7 days at 00:00 UTC by default, each file becomes `<name>.1` (replacing
   the previous one) and a new one starts, so the card holds the current period and the one
   before. `log rotate` rotates now; `log rotate every <N>d` and `log rotate at <HH:MM>` change
@@ -253,7 +253,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W zlib's 32 KB window and the paths are in PSRAM while it has room; see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check: the sync's state, its TLS connection and 32 KB kept free, about 171 KB at the default cap of 500 (the figure was 146 KB when #687 measured it; the sync has grown since). On a Pico Plus 2 W the folder list and the targets' choice (33 KB) go to PSRAM while it has room and the check asks SRAM for the rest, about 138 KB ([psram.md](design/psram.md) §5, #1161) |
-| A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a FatFs file object (about 600 bytes) for the moment it reads each line |
+| A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 5 KB; taken only while 64 KB stays free, and on a Pico Plus 2 W in PSRAM while it has room, [psram.md](design/psram.md) §5) and what the command itself takes, as typed |
 | A Lua script | up to 128 KB, and 32 KB of core 1 stack while it runs and for 30 s after. It starts only if core 1's stack (when parked, in one block), 6 KB of buffers and 24 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W, `lua -p` puts the state in PSRAM and keeps only the stack and buffers, about 38 KB, in the heap ([lua.md](lua.md)) |
 

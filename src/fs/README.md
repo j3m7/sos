@@ -1,25 +1,26 @@
 # fs: the file layer
 
 `src/fs` is the file layer ([design](../../docs/design/ext4.md) §4): one interface between SOS's
-callers and the file system on the card, so that the card can move from FatFs to ext4 without
-every caller changing twice. It is built in parts (#1195); each part gets its section here.
+callers and the file system on the card. It was built in parts (#1195) so that the card could
+move from FatFs to ext4 without every caller changing twice; since ext4 phase 4 (§17) the card's
+backend is ext4 alone, with `fs_mem` for the host tests. Each part has its section here.
 
 It also holds SOS's code over lwext4 (`ext4_*`: the allocator, the board's block device,
 `sd format`'s parameters and the shape check), below.
 
 ## `fs_table.c`: the open-file table (pure C, host tested)
 
-Which files are open: 16 entries (as FatFs's `FF_FS_LOCK` gives today), each one file with the
+Which files are open: 16 entries (as FatFs's `FF_FS_LOCK` gave), each one file with the
 number of handles that read it and whether one writes it. Readers of one file share an entry.
 
 - **Conflicts:** an open to read is refused while the file has a writer; an open to write while
   it has a writer or a reader that blocks one (`FS_BUSY` in the layer). A new file with every
   entry taken is refused too (`FS_NFILE`). A remove or rename over an open file asks
   `fs_table_busy()` first: ext4 would free the inode under the handle.
-- **The identity is the backend's** (`fs_key_t`, two 32-bit halves the table only compares):
-  over FatFs where the file's directory entry is, as FatFs's own lock keys its slots; over ext4
-  the inode number and generation. However a caller spelled the path (case, `..`, doubled
-  slashes), the file's key is the same, so no open slips past another.
+- **The identity is the backend's** (`fs_key_t`, two 32-bit halves the table only compares): over
+  ext4 the inode number and generation (over FatFs it was where the file's directory entry was, as
+  FatFs's own lock keyed its slots). However a caller spelled the path (`..`, doubled slashes), the
+  file's key is the same, so no open slips past another.
 - **Readers give way to the log** (`fs_table_yield()`), the rule FatFs's link-time wraps kept
   before (`fs/fat/logreaders.c`, deleted): the log writer never waits for a reader. Before it
   opens, removes, renames or cuts a file in `/sys/log`, the file's readers stand aside: an
@@ -53,8 +54,9 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   `files_write_allowed()` asks the same rule first, which no caller can forget now. Who has
   which credential: `files_cred()` and `files_cred_of()` (`src/files`, docs/design/users.md §7).
   `FS_ROOT` is root's, `FS_USER` is "nobody" (uid and gid 65534), every other user has a record of
-  their own with no flag. Nothing reads `uid` or `gid` yet, and the backends don't record them
-  on a file they make (FatFs shows 0; lwext4 makes every inode with uid 0, and `fs_set_owner()` is the only call that sets one).
+  their own with no flag. Nothing reads `uid` or `gid` yet, and the backend doesn't record them
+  on a file it makes (lwext4 makes every inode with uid 0, and `fs_set_owner()` is the only call
+  that sets one).
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips
@@ -87,10 +89,10 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
 
 ## `fs_gets.c`: one line (pure C)
 
-`fs_gets()`, a helper over `fs_read()` with `f_gets()`'s exact rules in SOS's FatFs build (UTF-8
-both ways, no CR conversion): filling stops once fewer than 4 bytes of room are left, so a long
-line comes in pieces of `cap - 4` bytes, and invalid UTF-8 is dropped as `ff.c` drops it. Unlike
-`f_gets()`, it returns a read error rather than taking it for the end of the file.
+`fs_gets()`, a helper over `fs_read()` with the exact rules `f_gets()` had in SOS's FatFs build
+(UTF-8 both ways, no CR conversion): filling stops once fewer than 4 bytes of room are left, so a
+long line comes in pieces of `cap - 4` bytes, and invalid UTF-8 is dropped as `ff.c` drops it.
+Unlike `f_gets()`, it returns a read error rather than taking it for the end of the file.
 
 ## The FatFs backend (deleted)
 
@@ -152,7 +154,7 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
   transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
   removed at once when it is short. `fs_mem` replaces too (there is nothing to displace
-  later). FatFs can't: `FS_INVAL`.
+  later).
 - **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
   reach past 1 MB makes a new empty file with its mode, owner and time, and replaces it in one
   transaction; the old one goes to `/.removing`. The file's identity changes (a new inode), and

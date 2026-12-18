@@ -72,11 +72,11 @@ DESCRIPTION
 
     It also says which folders sync won't be able to keep on the card, and
     why. On the card a folder is a directory, with '.' between levels and
-    '%', '.', the characters FAT refuses (\ / : * ? " < > |) and control
-    characters written as %XX. A folder whose name is too long for the
-    card, or that differs from another only in upper and lower case (FAT
-    can't tell 'Work' from 'work'), isn't kept: both of such a pair are
-    left out rather than mixed.
+    '%', '.', the characters Windows and FAT file names refuse
+    (\ / : * ? " < > |) and control characters written as %XX. A folder
+    whose name is too long for the card isn't kept. Names that differ only
+    in upper and lower case ('Work', 'work') are two folders on the card,
+    as on the server.
 
     'mail sync <name>' copies new mail to the card: INBOX and the folder the
     server marks as sent mail, or only <folder> when one is named (as the
@@ -128,15 +128,15 @@ DESCRIPTION
     (an attachment, by the part number 'mail read' lists) to
     /var/mail/_saved/<name>/, decoded from the way it was sent: the file
     holds the attachment's own bytes. The file is named after the
-    attachment, made safe: no directories, no characters FAT can't store,
-    no hidden names; a part without a usable name is saved as
-    part-<part>.<ext>. A forwarded message is saved whole, as .eml. When a
-    file of that name exists, the new one is numbered (report-2.pdf, ...);
-    -f replaces it instead. A file made at the chosen name while the save
-    runs (by another shell) is kept and the save refused ('<path> appeared
-    while saving: kept'). It says where it wrote and the size. Ctrl-C
-    stops it and leaves nothing behind. Any shell may run it; the saved
-    files can be fetched over SFTP.
+    attachment, made safe: no directories, none of the characters Windows
+    and FAT file names refuse, no hidden names; a part without a usable name
+    is saved as part-<part>.<ext>. A forwarded message is saved whole, as
+    .eml. When a file of that name exists, the new one is numbered
+    (report-2.pdf, ...); -f replaces it instead. A file made at the chosen
+    name while the save runs (by another shell) is kept and the save refused
+    ('<path> appeared while saving: kept'). It says where it wrote and the
+    size. Ctrl-C stops it and leaves nothing behind. Any shell may run it;
+    the saved files can be fetched over SFTP.
 
     Changes made here are sent at the next sync. 'mail read' marks the
     message read (not one kept as its header only). 'mail flag' marks it

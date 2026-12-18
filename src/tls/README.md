@@ -147,7 +147,7 @@ Each connection's context loads two sets of roots:
     question are `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool on a Plus 2 W. The
     file's buffer, and `tls roots add`'s stage and new file, are too where the file layer takes
     PSRAM buffers (`FS_BUFFERS_IN_PSRAM` in `fs/fs.h`: ext4, whose card layer sends them through
-    SRAM); over FatFs, which hands them to the card's DMA, they stay internal (§3.2). A file in
+    SRAM); over FatFs, which handed them to the card's DMA, they stayed internal (§3.2). A file in
     the pool isn't counted against SRAM by the connection's admission (`certstore_setup_cost()`).
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.

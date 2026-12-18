@@ -305,8 +305,8 @@ Still UTC, and saying so:
   otherwise changed only by root: the source is a fixed URL in the firmware, so the
   caller can't choose what is written, and only `timectl zone <name>` (root) changes the
   setting. It
-  isn't available while a card job has the card. On dev-1 (an encrypted exFAT card) it took
-  about 0.8 s in all. The check reads the staged copy once, a few lines per main-loop pass
+  isn't available while a card job has the card. On dev-1 (an encrypted exFAT card, before ext4) it
+  took about 0.8 s in all. The check reads the staged copy once, a few lines per main-loop pass
   (#1033), to its end with no read error, noting the saved zone's line as it goes; the move is
   of that very file, so nothing reads it back, and no pass of an install reads for more than
   about 20 ms. While another command has the bundle open (a `timectl zone list` running in another
