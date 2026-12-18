@@ -825,8 +825,8 @@ pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t
         *why = FILES_CARD_CHANGED;
         return NULL;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    pipe_file_t *pf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*pf));
+    // Small (96 B): stays in SRAM, not worth the pool (psram.md §5)
+    pipe_file_t *pf = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*pf));
     if (!pf) {
         *why = "out of memory";
         return NULL;
@@ -990,8 +990,8 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
                       bool marks) {
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Small (744 B): stays in SRAM, not worth the pool (psram.md §5)
+    cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j));
     char **copy = j ? files_copy_names(n, names) : NULL;
     if (!copy) {
         shell_eprintf(sh, "%s: out of memory\n", who);
@@ -1242,8 +1242,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
         !sources_fit(sh, "cp", argc, argv))
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    cp_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    cp_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {
         shell_eprintf(sh, "cp: out of memory\n");

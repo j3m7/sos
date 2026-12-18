@@ -32,9 +32,10 @@
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
 // by fs_strerror().
 //
-// Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~14 KB) and, for `cz`,
-// zlib's ~54 KB (gzw_heap(), at the default settings). Refused when that would leave less than HEAP_KEEP free; and one at a
-// time across the shells (files/bigjob.h).
+// Memory: the job (two file handles, the walk, paths, two 4 KB buffers: ~13 KB), in the PSRAM pool
+// on a board with one (FS_HEAP_FILES, fs/fs.h), and, for `cz`, zlib's ~54 KB in SRAM (gzw_heap(),
+// at the default settings). Refused when what lands in SRAM would leave less than HEAP_KEEP free;
+// and one at a time across the shells (files/bigjob.h).
 
 #include "files/tar.h"
 
@@ -695,7 +696,9 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
             return;
         }
     }
-    size_t need = sizeof(tarc_t) + (gz ? gzw_heap() : 0) + (to_out ? QUEUE : 0);
+    // The job's SRAM part only: none of it when the pool will hold it (FS_HEAP_FILES,
+    // heap_bulk_sram()). Deflate's tables stay in SRAM (gzw.c).
+    size_t need = heap_bulk_sram(sizeof(tarc_t)) + (gz ? gzw_heap() : 0) + (to_out ? QUEUE : 0);
     bool room = heap_admits(need + HEAP_KEEP);
     size_t free_now = heap_free();
     if (!room) {
@@ -710,8 +713,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    tarc_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
+    tarc_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
     char **names = j ? copy_names(archive, n, paths) : NULL;
     if (!names || (gz && !gzw_init(&j->gzw, GZW_LEVEL))) {
         if (j && gz)

@@ -67,8 +67,8 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
         *why = fs_strerror(err);
         return -1;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*f));
+    // Small (80 B): stays in SRAM, not worth the pool (psram.md §5)
+    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f) {
         *why = "out of memory";
         return -1;

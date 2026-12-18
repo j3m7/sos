@@ -17,6 +17,9 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_GZIP_PSRAM
+#include "core/psheap.h"
+#endif
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gz.h"
@@ -268,11 +271,15 @@ int shell_write_space(shell_t *sh) {
 
 
 static size_t zlib_at_start;     // HEAP_ZLIB held when the command handed over its job
+static size_t files_pool_most;   // the most the files tag held in the PSRAM pool while it ran
+static size_t files_sram_most;   // ... and in SRAM
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     zlib_at_start = heap_tag_used(HEAP_ZLIB);
+    files_pool_most = 0;
+    files_sram_most = 0;
     steps = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
@@ -287,6 +294,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
         steps++;
+        if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM) > files_pool_most)
+            files_pool_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM);
+        if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM) > files_sram_most)
+            files_sram_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM);
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -1076,7 +1087,61 @@ TEST(ctrl_c_stops_gunzip_of_a_pipe) {
     pipe_reset();
 }
 
+#ifdef SOS_GZIP_PSRAM
+// --- over a PSRAM pool, as on the Plus 2 W (test_gzip_psram; psram.md §5, §8.1) ---------------
+//
+// The job holds file handles but stays in SRAM: the coder's state in it is touched for every byte
+// (zcat was 22 % slower with it in the pool). So the start's check counts all of it, and only
+// inflate's window goes to the pool (gz_heap_sram()).
+
+#define POOL (2u << 20)
+static _Alignas(16) uint8_t region[POOL];
+static void *fill[64];
+
+TEST(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool) {
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    size_t fb = heap_bulk_fallbacks();
+    heap_free_now = 300 * 1024;
+    run("zcat a.gz");
+    CHECK_HAS("6000\n");
+    CHECK_EQ(files_pool_most, 0);           // the job: SRAM
+    size_t job = files_sram_most;           // the job and the names' copy (the window is HEAP_ZLIB's)
+    CHECK(job >= 4096);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);    // the window: the pool
+    check_released();
+    // Room for the reserve, zlib's SRAM part and half the job: refused, the job counts whole.
+    heap_free_now = heap_reserve() + gz_heap_sram() + job / 2;
+    run("zcat a.gz");
+    CHECK_HAS("zcat: not enough memory: needs ");
+    pipe_reset();
+    // Room for all of it: admitted.
+    heap_free_now = heap_reserve() + gz_heap_sram() + job;
+    run("zcat a.gz");
+    CHECK_HAS("6000\n");
+    CHECK(!strstr(out, "not enough memory"));
+    CHECK_EQ(files_pool_most, 0);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    check_released();
+    // A full pool: the window would land in SRAM too, so the same room no longer does.
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    run("zcat a.gz");
+    CHECK_HAS("zcat: not enough memory: needs ");
+    for (int i = 0; i < 64; i++)
+        heap_release(HEAP_HEALTH, fill[i]);
+    check_released();
+    psheap_reset_for_test();
+    pipe_reset();                           // the refusal's message
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_GZIP_PSRAM
+    RUN(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool);
+#endif
     RUN(the_table_follows_the_rule);
     RUN(gunzip_and_zcat_decode_a_pipe_to_their_output);
     RUN(gunzip_of_a_bad_pipe_fails_the_line);

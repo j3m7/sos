@@ -37,8 +37,8 @@ typedef enum {
     HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
                     // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the
                     // `cert add` job (tls/certadd.c). Keys and the TLS connections stay HEAP_NET.
-                    // All bulk (psram.md §5); `tls roots add`'s stage and new file, which a file
-                    // write reads, only where fs/fs.h's FS_BUFFERS_IN_PSRAM. Named "certs"
+                    // All bulk (psram.md §5), `tls roots add`'s stage and new file too (the
+                    // card layer takes PSRAM buffers through SRAM, fs/fs.h). Named "certs"
     HEAP_CORE1,     // core 1's stack while core 1 is up, whatever it runs (core/core1.h)
     HEAP_EXT4,      // the ext4 file system: lwext4's cache blocks and state (fs/ext4_mem.h);
                     // block-sized ones bulk (docs/design/ext4.md §5.4)

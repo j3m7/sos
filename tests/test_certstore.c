@@ -8,7 +8,7 @@
 // #489: a certificate that isn't a CA is refused by approve, skipped by certstore_load(), and
 // never vouches for a leaf it signed. Built twice: as on a Pico 2 W (no PSRAM pool) and, as
 // test_certstore_psram, over a pool (core/psheap.c over a buffer, docs/design/psram.md §7 phase
-// 3, #1163), where the file's buffer is HEAP_BULK's, as over ext4 (FS_BUFFERS_IN_PSRAM).
+// 3, #1163), where the file's buffer is HEAP_BULK's (the card layer takes PSRAM buffers, fs/fs.h).
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -61,7 +61,7 @@ bool sdcard_mounted(void) {
 
 // What a connection's admission counts in SRAM for a file of `len` bytes: none of it where the
 // pool will hold it (heap_bulk_sram()), all of it on a board without one.
-#if defined(SOS_CERTS_PSRAM) && FS_BUFFERS_IN_PSRAM
+#if defined(SOS_CERTS_PSRAM)
 #define SRAM_COST(len) ((void)(len), (size_t)0)
 #else
 #define SRAM_COST(len) (len)
@@ -664,7 +664,7 @@ TEST(the_file_is_one_read_in_sram) {
 // --- over a PSRAM pool (test_certstore_psram; psram.md §7 phase 3, #1163) ----------------------
 //
 // Every case above runs again over a pool, with the file layer taking PSRAM buffers as over ext4
-// (FS_BUFFERS_IN_PSRAM: its card layer sends them through SRAM, ext4.md §5.3). Then: that the
+// (fs/fs.h: its card layer sends them through SRAM, ext4.md §5.3). Then: that the
 // file's buffer is in the pool, one read, for `approve`, for a connection's roots and for `tls
 // roots`; that the connection's admission then counts no SRAM for it; and that a full pool sends
 // it to SRAM, counted as a fallback.

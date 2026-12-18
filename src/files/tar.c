@@ -50,8 +50,9 @@
 // files_write_allowed() says first. Results are worded by fs_strerror().
 //
 // Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
-// paths, the DIR_DATES directories' paths and dates: ~26 KB) and, for a gzipped archive, zlib's
-// ~40 KB, refused at the start when that would leave less than HEAP_KEEP free; one at a time
+// paths, the DIR_DATES directories' paths and dates: ~24 KB; in the PSRAM pool on a board with
+// one, FS_HEAP_FILES in fs/fs.h) and, for a gzipped archive, zlib's ~40 KB, refused at the start
+// when what lands in SRAM would leave less than HEAP_KEEP free; one at a time
 // across the shells (files/bigjob.h). Then the hashes of the paths created: 8 bytes each, in
 // 4 KB blocks as needed, up to 4096 (32 KB; a test build's `mem limit tar` sets another count),
 // in the PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in
@@ -1016,7 +1017,9 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     }
     // From a pipe, gzipped or not is known only once bytes arrive: check the worst case now, so
     // that a line that can't fit fails before anything runs (binary-pipes.md §2).
-    size_t need = sizeof(tarjob_t) + (from_pipe ? gz_heap_sram() : 0);
+    // The job's SRAM part only: none of it when the pool will hold it (FS_HEAP_FILES, as zlib's
+    // window: heap_bulk_sram()).
+    size_t need = heap_bulk_sram(sizeof(tarjob_t)) + (from_pipe ? gz_heap_sram() : 0);
     bool room = heap_admits(need + HEAP_KEEP);
     size_t free_now = heap_free();
     if (!room) {
@@ -1031,8 +1034,8 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    tarjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
+    tarjob_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
     if (!j) {
         bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "tar: out of memory\n");

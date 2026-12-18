@@ -589,7 +589,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
+    // The URL as typed may carry a token, and the job is never wiped: SRAM (psram.md §3.3)
     fetch_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");

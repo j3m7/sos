@@ -459,8 +459,9 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
         shell_printf(sh, "no drafts (mail compose %s)\n", account);
         return;
     }
-    // DMA target: fs_read's buffer (psram.md §3.2); wiped (§3.3)
-    drafts_work_t *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
+    // fs_read()'s buffer: FS_HEAP_FILES, no reserve as before (fs/fs.h). A draft's text is not a
+    // secret (user, 2026-12-18; psram.md §3.3), so the wipe stays but no longer keeps it in SRAM.
+    drafts_work_t *w = fs_files_alloc(HEAP_MAIL, sizeof(*w));
     if (!w) {
         fs_closedir(&d);
         fail(sh, "mail drafts", NULL, "out of memory");

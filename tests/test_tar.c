@@ -24,6 +24,9 @@
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/heaptag.h"
+#ifdef SOS_TAR_PSRAM
+#include "core/psheap.h"
+#endif
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/partname.h"
@@ -474,6 +477,7 @@ static size_t hash_block(void) {
 }
 
 static size_t files_most;        // the most the files tag held while the last job ran
+static size_t files_sram_most;   // ... of it in SRAM
 static int heap_more_at;         // at this step the heap frees up to heap_more (0: never)
 static size_t heap_more;
 static int said_at;              // the step at which "too many names" was first printed
@@ -483,6 +487,7 @@ void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079):
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     files_most = 0;
+    files_sram_most = 0;
     said_at = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
@@ -501,6 +506,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             said_at = steps;
         if (heap_tag_used(HEAP_FILES) > files_most)
             files_most = heap_tag_used(HEAP_FILES);
+        if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM) > files_sram_most)
+            files_sram_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_SRAM);
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -2580,9 +2587,72 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
 }
 #endif
 
+#ifdef SOS_TAR_PSRAM
+// --- over a PSRAM pool, as on the Plus 2 W (test_tar_psram; psram.md §7 phase 4) ----------------
+//
+// The jobs hold file handles and their buffers: FS_HEAP_FILES, HEAP_BULK on the Plus 2 W, so they
+// go to the pool, and the start's check counts only what lands in SRAM (heap_bulk_sram()).
+
+#define POOL (2u << 20)
+static _Alignas(16) uint8_t region[POOL];
+static void *fill[64];
+
+static void fresh_pool(void) {
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+}
+
+// Take all the pool will give, under HEAP_HEALTH; give it back with drain().
+static void fill_pool(void) {
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    CHECK_EQ(psheap_largest_free(), 0);
+}
+
+static void drain(void) {
+    for (int i = 0; i < 64; i++) {
+        heap_release(HEAP_HEALTH, fill[i]);
+        fill[i] = NULL;
+    }
+}
+
+TEST(the_jobs_are_in_the_pool_and_not_counted_against_sram) {
+    setup();
+    card_put("/u.tar", "tar/ustar.tar");
+    fresh_pool();
+    size_t fb = heap_bulk_fallbacks();
+    heap_free_now = 70 * 1024;              // under the job and HEAP_KEEP, were the job SRAM's
+    static const char *const lines[] = {"tar tf u.tar", "tar xf u.tar -C /", "tar cf c.tar u.tar"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        run(lines[i]);
+        CHECK_NOT("not enough memory");
+        CHECK(files_most >= 12 * 1024);     // the job, in the pool
+        CHECK(files_sram_most < 4 * 1024);
+        CHECK_EQ(heap_bulk_fallbacks(), fb);
+        check_released();
+    }
+    // A full pool: the job would land in SRAM, and the check counts it again.
+    fill_pool();
+    run("tar tf u.tar");
+    CHECK_HAS("tar: not enough memory: needs ");
+    heap_free_now = 300 * 1024;
+    fb = heap_bulk_fallbacks();
+    run("tar tf u.tar");
+    CHECK_NOT("not enough memory");
+    CHECK(files_sram_most >= 12 * 1024);    // the fallback, keeping the reserve
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
+    drain();
+    check_released();
+    psheap_reset_for_test();
+}
+#endif
+
 TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
+#endif
+#ifdef SOS_TAR_PSRAM
+    RUN(the_jobs_are_in_the_pool_and_not_counted_against_sram);
 #endif
     names();
     RUN(the_table_follows_the_rule);

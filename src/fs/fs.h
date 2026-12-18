@@ -150,6 +150,18 @@ typedef uint32_t fs_card_t;
 #define FS_HEAP_FILES HEAP_INTERNAL
 #endif
 
+// The same class for a block that took no reserve before it moved, because no start check counts
+// it (psram.md §4.3): the pool, else SRAM with no reserve kept (heap_alloc_bulk_unreserved()), and
+// on the Pico 2 W the plain allocation it always was. A block an admission counts takes
+// heap_alloc_in(tag, FS_HEAP_FILES, n), whose fallback keeps the reserve.
+#if SOS_BOARD_PLUS2
+#define fs_files_alloc(tag, n)  heap_alloc_bulk_unreserved((tag), (n))
+#define fs_files_zalloc(tag, n) heap_zalloc_bulk_unreserved((tag), (n))
+#else
+#define fs_files_alloc(tag, n)  heap_alloc_in((tag), HEAP_INTERNAL, (n))
+#define fs_files_zalloc(tag, n) heap_zalloc_in((tag), HEAP_INTERNAL, (n))
+#endif
+
 typedef union {
     uint8_t bytes[FS_FILE_STORE];
     uint64_t align_u64;
@@ -189,14 +201,6 @@ typedef struct {
 // before each test. Every handle open before is forgotten.
 struct fs_backend;
 void fs_init(const struct fs_backend *backend);
-
-// Whether a buffer handed to fs_read() and fs_write(), and a handle, may lie in PSRAM (the pool's
-// HEAP_BULK blocks, docs/design/psram.md §3.2): yes, a handle holds no buffer, and the card layer
-// sends a PSRAM buffer through SRAM (docs/design/ext4.md §5.3). A host test over the in-memory
-// backend (fs_mem.c) may set it to 0 to choose.
-#ifndef FS_BUFFERS_IN_PSRAM
-#define FS_BUFFERS_IN_PSRAM 1
-#endif
 
 // Files. `who` and `path` are never NULL (an assert). A handle whose open failed is closed:
 // any call on it but fs_open() says FS_STALE. Opening into a handle that is still open closes

@@ -6,20 +6,23 @@
 > console's alone. Where this note gives a reason that needed the console ("SSH can't
 > ..."), read it for an ordinary user's SSH session.
 
-Status (2026-12-16): phases 0 to 2 and 3a to 3c are built and merged; the rest are issues. Built:
-the measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
+Status (2026-12-18): phases 0 to 2 and most of 3 are built and merged, and phase 4 is under way
+(the editor and pager part of #1162 waits for #1167). Built: the
+measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1). Phase 3 in part
-(as of 2026-12-16): mail (#1161, PR #1178), the rings (#1164, PR #1180), and the captures, pipe
-rings and glob lists (PR #1181). Open: phase 3's #1162 (editor and pager) and #1163 (certificates);
-phase 4 (#1165 the split pattern on tar and gzip, #1166 mail, #1167 editor, #1168 file commands),
-which waits for ext4 by the user's decision of 2026-12-11 (§7; ext4.md §12, 9); phase 5's #1169
-(Lua's PSRAM limit) and #1171 (tar's paths), with #1170 (the directory tables' budget) closed as not
-planned, since the tables go with FatFs; and one measurement (#1172, the uncached window). M2's
+targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1); phase 3's mail
+(#1161, PR #1178), rings (#1164, PR #1180), captures, pipe rings and glob lists (PR #1181) and
+certificates (#1163, PR #1182). Phase 4 moves whole, with no split, since FatFs is gone (#1351; §7):
+mail first (#1166, PR #1378), then the file commands' jobs, tar's among them (#1168, which took
+in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1), and the drafts block (the
+user, 2026-12-18: a draft is not a secret, §3.3).
+Open: the editor and pager (#1167, with what #1162 left); phase 5's limits, Lua's PSRAM limit with
+a `lua -m` option (#1169, #1137) and tar's paths (#1171), with #1170 closed as not planned; and the
+uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
 second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
 design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
-user's answers to §10's questions are in §10.1 and §10.2.
+user's answers to §10's questions are in §10.1 to §10.3.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -139,7 +142,11 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   buffer, also a DMA target). So **any buffer handed to a file read or write, and any `FIL`, is
   a DMA target**: most `HEAP_FILES` jobs embed a `FIL` or their copy buffer. Multi-block reads
   overlap the DMA of one block with the processor's CRC check of the last
-  (`sd_card_spi.c:858-876`).
+  (`sd_card_spi.c:858-876`). *That was FatFs's.* Since ext4 replaced it (#1351) a file handle
+  holds no buffer, and the card layer sends a buffer in the pool through its own SRAM buffer
+  (`files/bounce.c`, ext4.md §5.3): only raw card transfers (the card jobs' work block, `sd
+  test`, `sd rbench`, the read-ahead and bounce buffers, the encrypted layer's) are DMA targets
+  now.
 - **Not always the caller's buffer.** Single-sector reads go through the read-ahead buffer
   (`ra.buf`, 4 KB) and are copied out of it (`readahead.c:47-65`), and an encrypted card's
   writes go from the encryption layer's buffer (`cs->buf`, 7.5 KB, `sdcard.c:405-418`). Both are
@@ -165,8 +172,10 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
     without it, core 1 streaming PSRAM during more than half, none failed. Why receive survives
     the same stalls is not established: this is a result on one board and one plain card, not a
     derived one.
-  - **The rule: nothing a write can DMA from is in PSRAM.** That is every `FIL` opened for
-    writing and every buffer handed to `f_write`, so phase 4's split stands for them. A buffer
+  - **The rule: nothing a write can DMA from is in PSRAM.** Under FatFs that was every `FIL`
+    opened for writing and every buffer handed to `f_write`, hence phase 4's planned split.
+    Under ext4 (#1351) it is only what the driver's DMA reaches directly (above): file buffers
+    go through the card layer's bounce, and phase 4 moves the jobs whole (§7). A buffer
     the card only ever fills (a `FIL` opened read-only and the buffer its reads fill, or a block
     cache that writes through an SRAM buffer) passed M2 on a plain card. **Whether such a buffer
     may be `HEAP_BULK` is not decided; until it is, it stays `HEAP_INTERNAL` too.** An encrypted
@@ -192,12 +201,16 @@ package and under its glitch detector and debug lock (docs/security/). So:
   - mail: accounts, login, and `send_job_t`'s separately allocated `j->imap`, `j->m` and `j->p`,
     which carry the encoded login (`mail_send.c:576`, `:810`). The outbox build's SHA-256 state
     is not one of these: it hashes the message's text, which goes to the card, and no key (#1166);
-  - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens);
+  - an http request's output buffer (`http.c:78`), which holds the caller's headers (tokens), and
+    `fetch`'s job (`fetch_job_t`), which holds the URL as typed (it may carry a token) and is
+    never wiped;
   - NTS cookies and keys, the configuration and its sealing buffers, the root secret and anything
     derived from it.
 - **The rule, for review:** a block that is wiped before it is freed (`keyprov_wipe()`,
   `sdcrypt_wipe()`, `mail_session_wipe()`) is `HEAP_INTERNAL`. A migration PR that moves one is
-  wrong.
+  wrong, but for the exceptions the user decided, listed here: **a mail draft is not a secret**
+  (user, 2026-12-18), so `mail drafts`' work block is `FS_HEAP_FILES` and keeps its wipe in either
+  pool.
 - **Lua scripts' own secrets** (a token a script builds into a header, a password it reads) are in
   the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
   (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
@@ -218,6 +231,10 @@ package and under its glitch detector and debug lock (docs/security/). So:
   hash chains) misses on nearly every step.
 - **Interrupt handlers** keep their data in SRAM for latency, not for flash writes: a miss in a
   handler adds microseconds.
+- **Per-byte state stays in SRAM**, even in a block that holds file handles: a hash context or a
+  coder's state is read and written for every byte that passes. In the pool the checksums' job
+  made `sha256sum` 10 % slower and gzip's made `zcat | sha256sum` 22 % slower (§8.1, phase 4);
+  both stay fast.
 
 ## 4. The API
 
@@ -246,9 +263,12 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
   `HEAP_BULK`: the migration is a series of small changes, each one reviewable and measured.
 - **`HEAP_FAST` and `HEAP_INTERNAL` both mean SRAM today.** They differ in intent: a later
   policy may move `HEAP_FAST` (e.g. on a board with more SRAM, or if PSRAM turns out fast
-  enough for some of it), never `HEAP_INTERNAL`. The §3.3 list and §3.2's DMA targets (every
-  heap block that embeds a `FIL` or is `f_read`'s or `f_write`'s buffer) say `HEAP_INTERNAL` at
-  their call sites, each with a comment naming the reason (#1160): that keeps the later step safe.
+  enough for some of it), never `HEAP_INTERNAL`. The §3.3 list and §3.2's DMA targets say
+  `HEAP_INTERNAL` at their call sites, each with a comment naming the reason (#1160): that keeps
+  the later step safe. Under FatFs every block that embedded a `FIL` or was `f_read`'s or
+  `f_write`'s buffer was such a target; since ext4 (#1351) only the raw card transfers of §3.2
+  are, and a block that holds file handles or a file call's buffer takes `FS_HEAP_FILES`
+  (`fs/fs.h`: `HEAP_BULK` on the Plus 2 W, `HEAP_INTERNAL` on the Pico 2 W).
 - **Policy, per board** (`heap.c`): on the `pico2` family every class is SRAM. On `plus2`,
   `HEAP_BULK` is PSRAM with SRAM as the fallback (§4.3).
 - **A tag can rule a class out.** `HEAP_NET` refuses `HEAP_BULK` except for the uses listed in
@@ -375,21 +395,28 @@ the source constants):
 | Lua | core 1's stack; the 6 KB request/output block shared with core 0 | 32 KB; 6 KB | fast |
 | zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | the inflate window bulk, its state fast; **deflate fast** (measured below, #1125) |
 | tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
-| tar, gzip | the job structures (`tarjob_t` 21 KB, `tarc_t` 15 KB, `gzjob_t` 10 KB) | | fast until M2: they embed `FIL`s and DMA buffers (§3.2) |
+| tar | the job structures (`tarjob_t` 24 KB, `tarc_t` 13 KB) | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1168): bulk on the Plus 2 W, internal on the Pico 2 W; moved whole, their admission counting SRAM's part (`heap_bulk_sram()`) |
+| gzip | the job structure (`gzjob_t` 9 KB: two handles, the buffers, the coder's state) | | fast, its admission counting all of it: the coder's state is touched for every byte (§3.4); in the pool `zcat \| sha256sum` was 22 % slower (§8.1, phase 4) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
 | Mail | the folder list 30 KB (`mail folders`' table and the sync's, `folders_t`), the sync's targets' choice 3 KB (`pick_work_t`), move 32 KB (`move_work_t`, a `folders_t` and the names typed), the reply head's strings 16 KB (`reply.c`'s `head_work_t`) | 33 KB of a sync's check | bulk (phase 3, #1161) |
-| Mail | the blocks that hold file handles or are a file's buffer: the sync's work state 13 KB and folder state (`mail_sync_size()`), the list job and the folder state a change loads (16 B a message), the reply job 14 KB and fields 33 KB, the MIME viewer 26.6 KB plus the parser, save 7 KB, the outbox build 17.5 KB, the move's targets 18 KB | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1166): bulk on the Plus 2 W's ext4 build, where a handle has no sector buffer and the glue bounces PSRAM buffers (ext4.md §5.3); internal on the Pico 2 W (a fallback would keep the reserve these never kept) and on FatFs builds (#1351). Moved whole, no split |
-| Mail | drafts 15 KB (wiped before it is freed), the small blocks with a handle (`stage_t`, `send_job_t`, the outbox source, compose, the kept marks) | | internal: the wipe (§3.3); the rest are 1-4 KB |
+| Mail | the blocks that hold file handles or are a file's buffer: the sync's work state 13 KB and folder state (`mail_sync_size()`), the list job and the folder state a change loads (16 B a message), the reply job 14 KB and fields 33 KB, the MIME viewer 26.6 KB plus the parser, save 7 KB, the outbox build 17.5 KB, the move's targets 18 KB | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1166): bulk on the Plus 2 W, where a handle has no sector buffer and the glue bounces PSRAM buffers (ext4.md §5.3); internal on the Pico 2 W (a fallback would keep the reserve these never kept). Moved whole, no split |
+| Mail | `mail drafts`' work block 15 KB (wiped before it is freed) | | `FS_HEAP_FILES` (#1168): a draft is not a secret (§3.3), the wipe kept |
+| Mail | the small blocks with a handle (`stage_t`, `send_job_t`, the outbox source, compose, the kept marks, the account claim's 1.5 KB) | | internal or fast: 1-4 KB, not worth the pool |
 | Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
-| Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now: `f_read` fills both (§3.2), so a move needs a bounce read first. The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
+| Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now; `FS_HEAP_FILES`, whole, with #1167 (open). The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
-| Editor, pager | the editor's file state (`edit.c`'s `edit_t`, with its `FIL`; the editor itself is `fsedit.c`'s `fsedit_t` since #965), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each embeds a `FIL` | | after M2, or with the `FIL` split out |
+| Editor, pager | the editor's file state (`edit.c`'s `edit_t`, with its `FIL`; the editor itself is `fsedit.c`'s `fsedit_t` since #965), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each holds a file handle | | `FS_HEAP_FILES`, whole, with #1167 (open) |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
-| Files | `cp` 7 KB, `du` 9 KB, checksums 10 KB, `tail` 4 KB, `man` unpack 10 KB, `fetch` 5 KB; `sd format`'s 32 KB work buffer; the time zone download 16 KB | | after M2; `sd test` and `sd rbench` buffers stay fast (they measure the card) |
+| Files | the checksums' job, 9 KB and its read buffer (the hash context) | | fast: the hash context is touched for every byte (§3.4); in the pool `sha256sum` was 10 % slower (§8.1, phase 4) |
+| Files | `cp` 6 KB, `du` 9 KB, `tail` 4 KB, `man install`'s job 3 KB and `man -k`'s 5 KB, `timectl zone install --from`'s copy 2.6 KB and the bundle it reads whole, the time zone download's 16 KB body | | `FS_HEAP_FILES` (phase 4, #1168): moved whole. Those no start check counts keep no reserve on a fallback (`fs_files_alloc()`, as before); the bundle and the download keep it, as before |
+| Files | `fetch`'s job 5 KB | | internal: the URL as typed may carry a token, and the job isn't wiped (§3.3) |
+| Files | the small blocks with a handle (`cat`'s 0.7 KB, a pipe's file 96 B, the staging sweep, the time zone list and install jobs, a bare handle's 80 B in cron, SFTP, scripts and Lua's file hash) | | fast: not worth the pool |
+| Files | `sd format`'s work block (the card job's, `card_job.c`), `sd test`'s and `sd rbench`'s buffers | | internal: the driver's DMA writes from them to raw sectors, and a transmit DMA from PSRAM fails (§3.2); `sd test` and `sd rbench` also measure the card |
+| Files | `man install`'s unpacking (`unpack_t`, 10 KB: zlib's state, the tar parser) | | fast: no file handle; not moved |
 | Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
-| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file only where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`: ext4, whose card layer sends them through SRAM), internal over FatFs (§3.2); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
-| Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk over ext4 (`FS_BUFFERS_IN_PSRAM`: the handle holds no buffer, the card layer sends a PSRAM buffer through SRAM); internal over FatFs, whose `FIL` and `f_write()` buffer are DMA targets (§3.2) |
+| Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file too, as the card layer sends a PSRAM buffer through SRAM (ext4.md §5.3); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
+| Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk (the handle holds no buffer; the card layer sends a PSRAM buffer through SRAM), with no reserve kept on a fallback, unlike `FS_HEAP_FILES`'s blocks (3d) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
 | http | the request's output buffer (`http.c:78`, 1.5 KB plus the body): the caller's headers | | internal (§3.3) |
 | Stays internal | everything `cryptoheap.c` allocates; keys (`ecc_key` 4 KB, `RsaKey` 2 KB); `selftest_t`; TLS connections; SSH server, sessions and their rings; mail accounts and login; NTS key exchange | | internal |
@@ -427,8 +454,8 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
   directory tables 12 KB) for 256 KB in use and a largest free block of 88 KB at its lowest;
   after, it adds 28 KB (the job 21 KB, zlib's state 7 KB) with 60 KB in PSRAM (the window
   32 KB, the paths growing to 16 KB, the directory tables 12 KB) for 196 KB in use and 107 KB
-  free in one block at its lowest. 60 KB of SRAM moved; the job's 21 KB waits for phase 4
-  (#1165). A TLS request (`http head`) and a Lua `sos.http` script were admitted on both images
+  free in one block at its lowest. 60 KB of SRAM moved; the job (measured at 21 KB) stayed, and
+  phase 4 (#1168) moved it later. A TLS request (`http head`) and a Lua `sos.http` script were admitted on both images
   in this run; before phase 2 their peak left 36 KB in one block and 42 KB free in all, below
   the 64 KB another connection needs. `mail sync`'s check (171 KB free at the default cap of 500;
   146 KB when #687 measured it) would fail before (124 KB free beside the extraction) and pass
@@ -439,7 +466,7 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
   choice) to the pool, so at the default cap of 500 it asks SRAM for 138 KB where the whole sum
   is 171 KB (the release ELF's sizes: its work state 13 KB, the folder's state 29 KB, the TLS
   connection's 64 KB and 32 KB kept free). Phase 4 (#1166) moved its work state and the folder's
-  state too on the Plus 2 W's ext4 build, so SRAM is asked for the TLS connection's 64 KB and the
+  state too on the Plus 2 W, so SRAM is asked for the TLS connection's 64 KB and the
   32 KB kept free only; its TLS connection stays. Computed, not yet run on dev-3.
 
 Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
@@ -601,7 +628,7 @@ large capture.
   can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
   here]", "output over 32 KB for a pipe", "not enough free memory to expand ..."). A fallback keeps
   the reserve as `heap_alloc_or_reclaim()` did. The editor's text and the pager's window stay
-  internal (`f_read` targets, #1167), and the editor's clipboard too (§3.3). The filters' state
+  internal (`FS_HEAP_FILES`, whole, with #1167, open), and the editor's clipboard too (§3.3). The filters' state
   (`pipe_stage_t`: `tail`'s lines and `grep`'s line go on to a `tee` or `>` file's `f_write`) and a
   chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
   over a pool.
@@ -610,11 +637,11 @@ large capture.
   `certchain.c` parses from an old file, a PEM bundle's base64, and `tls roots add`'s job and
   question are `HEAP_BULK` (§5); keys and the TLS connections stay `HEAP_NET`, and nothing private
   was under `HEAP_CERTS`.
-  - **The file layer decides.** The roots file, and `tls roots add`'s stage and new file, are
-    bulk where the file layer takes PSRAM buffers (`FS_BUFFERS_IN_PSRAM`, `fs/fs.h`): over ext4,
-    whose card layer sends a PSRAM buffer through SRAM (ext4.md §5.3), the file is one
-    `fs_read()` into the pool. Over FatFs, which hands them to the card's DMA, they stay internal
-    as before (§3.2); that build goes with ext4 phase 4.
+  - **The file layer allows it.** The roots file, and `tls roots add`'s stage and new file, are
+    bulk: the card layer sends a PSRAM buffer through SRAM (ext4.md §5.3), so the file is one
+    `fs_read()` into the pool. (Built while FatFs was still an option, behind a switch,
+    `FS_BUFFERS_IN_PSRAM`, that kept them internal over FatFs; the switch went with phase 4,
+    #1383.)
   - **Cost.** Every TLS connection reads the file, so this is paid per connection. With a 64 KB
     file (31 roots) on dev-3 over ext4 (2026-12-17), session setup took a median of 176.5 ms
     against main's 144 ms (10 connections each; main 708c2059, this PR c205f05a): +32 ms, nearly
@@ -637,22 +664,33 @@ large capture.
     new file use it too where they are bulk.
   - **Host tests:** the helper's cases in `test_heaptag` and `test_heaptag_psram`;
     `test_certstore_psram` (with the file's refusal beside the reserve), `test_certchain_psram`
-    and `test_certadd_psram` (a new suite, `test_certadd`, built both ways), those suites over a
-    pool, the certstore and certadd ones with the file layer as over ext4.
+    and `test_certadd_psram` (a new suite, `test_certadd`, and its twin over a pool), those
+    suites over a pool, the certstore and certadd ones with the file layer as over ext4.
 
-**Phase 4: everything holding a `FIL` or a DMA buffer** (file jobs, tar's and gzip's jobs, the
-mail and editor structures §5 marks "after M2"). M2 failed (§8.1), so each one's `FIL` and DMA
-buffer split out into a fast block and the rest moves. The read-ahead and encrypted-card buffers
-stay internal either way. The pattern is set on tar's and gzip's jobs first (#1165), then mail
-(#1166), the editor and `watch` (#1167) and the file commands (#1168).
+**Phase 4: everything holding a file handle or a file call's buffer** (file jobs, tar's and
+gzip's jobs, the mail and editor structures). Planned while FatFs was the file system, as a
+split: M2 failed (§8.1), so each job's `FIL` and DMA buffer would have stayed in a fast block and
+the rest moved.
 
-*Phase 4 waits for ext4* (the user, 2026-12-11; ext4.md §12, 9): the splits are not built.
-Under the ext4 design a file handle has no buffer and the block glue sends any PSRAM buffer
-through SRAM by its address (ext4.md §5.3), so these jobs move whole once the file layer and
-lwext4 are in. Until then they stay in SRAM, and #1165 to #1168 are not started.
+*It moves whole* (the user, 2026-12-11, ext4.md §12, 9; started 2026-12-18 once FatFs was gone,
+#1351). Under ext4 a file handle holds no buffer, and the card layer sends any buffer in the pool
+through SRAM by its address (`files/bounce.c`, ext4.md §5.3), so no split is needed (#1165 closed
+into #1168). Each block that holds file handles or is a file call's buffer takes the class
+`FS_HEAP_FILES` (`fs/fs.h`): `HEAP_BULK` on the Plus 2 W, `HEAP_INTERNAL` on the Pico 2 W, where a
+bulk request would keep the 64 KB reserve these blocks never kept. What stays:
 
-*Mail moved whole* (#1166, 2026-12-16): its blocks take the class `FS_HEAP_FILES` (`fs/fs.h`),
-`HEAP_BULK` on the Plus 2 W's ext4 build and `HEAP_INTERNAL` elsewhere (§5's mail rows).
+- **Secrets** and blocks wiped before they are freed (§3.3), but for the decided exceptions.
+- **Raw card transfers**: the card job's work block (`sd format`, `card_job.c`), `sd test`'s and
+  `sd rbench`'s buffers, the read-ahead buffer and the card layer's own bounce buffer: the
+  driver's DMA reaches them directly.
+- **Small blocks** (a handle of 80 bytes, jobs under 2 KB): fast, not worth the pool (§5).
+- **Per-byte state**: the checksums' and gzip's jobs, which hold the hash context and the coder's
+  state: fast (§3.4, measured in §8.1).
+
+A job with an admission check counts only its SRAM part (`heap_bulk_sram()`), as 2a's did for
+zlib's window. In order: mail (#1166, PR #1378, 2026-12-16); the file commands, tar's and
+tar's jobs and the drafts block (#1168, 2026-12-18); the editor, the pager, the viewers and
+`watch` (#1167, with what #1162 left).
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
@@ -689,7 +727,7 @@ timeouts, retries and the driver's DMA error reports; check the data read back a
 compare speeds. `sd rbench` (read-only, test builds) gives the SRAM baseline for reads.
 *Stop:* any data mismatch, or a driver error that a retry doesn't clear. *Result decides §3.2:*
 no errors under load and a speed within a few percent → DMA targets may be `HEAP_BULK`; any error
-→ they stay `HEAP_INTERNAL`, and phase 4 splits them out.
+→ they stay `HEAP_INTERNAL`, and phase 4 splits them out (superseded: §7).
 
 **M3. Flash writes.** Timed by the tool around each call (the JEDEC read isn't in `uptime`'s
 figures, §3.1), 20 runs of each:
@@ -751,7 +789,7 @@ uncached 519.1 and 513.6 ns. What this means:
   (one word).
 - For phase 1, the pool could hand out its blocks through the uncached window (`0x15000000`)
   for buffers that are written once and read in order: the cache would then hold only code.
-  Phase 1 didn't measure it; #1172 does, once phase 3 has given the pool some stream buffers.
+  Phase 1 didn't measure it; #1172 did, with phase 4's file jobs: not worth it (§8.1, phase 4).
 
 **M2. DMA from the card: stopped at the first 64-sector write from PSRAM.** Run 2026-12-07 on
 dev-3's own card (SK64G, serial 0x89948154), formatted plain for the run (§10.2, answer 7), with
@@ -780,7 +818,8 @@ image `48991570` (Release, `-DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON`). One ru
   core 0 had just filled, so most of it cached. In that state a transfer fails about once in
   several thousand; the 64-sector buffer is twice the cache, so it failed first.
 - **Result for §3.2: DMA targets stay `HEAP_INTERNAL`.** Phase 4 is the split: each job's `FIL`
-  and DMA buffer in a fast block, the rest in PSRAM.
+  and DMA buffer in a fast block, the rest in PSRAM. (Superseded: §7. Under ext4 the jobs move
+  whole.)
 - The card was re-encrypted afterwards (a new card id; its key kept offline) and its man pages,
   time zones and dev-3's trusted root restored. The format took the Gmail account and its synced
   mail on the card, as the user accepted (§10.2). **The card was plain for about an hour**
@@ -846,7 +885,8 @@ none failed.**
   every call, a cached 512-byte one rarely. The first run's 64-sector failure was this inside
   CMD25, and the card's lockup is what the driver does next (#1118).
 - **Result for §3.2:** nothing a write can DMA from is in PSRAM, at any size: no bound on the
-  transfer makes it safe. Phase 4's split stands. A buffer that is only read into passed; whether
+  transfer makes it safe. Phase 4's split stands (superseded: §7, the jobs move whole under
+  ext4). A buffer that is only read into passed; whether
   it may be `HEAP_BULK` is for the user (§3.2).
 - **What reading into PSRAM costs:** 5 to 7 % with core 1 idle, 2 to 19 % with core 1 streaming
   PSRAM, more at more sectors a call.
@@ -971,7 +1011,7 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
 | `tar x`, 2,000 files | 136 s | 82 s (not a speed figure: see below) |
 
 - **60 KB of SRAM moved:** inflate's window, tar's paths and the directory tables, as 2a and 2b
-  intended. The §5 estimate of 93 KB counted tar's job too, which waits for phase 4 (#1165).
+  intended. The §5 estimate of 93 KB counted tar's job too, which waited for phase 4 (#1168).
 - **Admission:** on this card and this archive the TLS request and the script were admitted on
   both images. The before image's second round found 88 KB and then 54 KB in one block, and at
   its peak 36 KB in one block and 42 KB free in all: below the 64 KB another connection needs
@@ -1001,6 +1041,52 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
   creation and removal in a directory that large run at 1-3 files a second (a directory scan per
   name): the extraction was stopped after 40 min and the archive cut to 2,000 files, which
   extract at 24 a second (14 beside a running script).
+
+**Phase 4 (#1168, 2026-12-18): the file jobs moved whole.** Release images, main `38e0d0b7`
+against the branch `7c456ece` (every file job in the pool), over SSH with
+`~/slop/psram-m2/p4a_perf.py`: 6 rounds of each command, medians in seconds. dev-3 ran main, the
+branch and main again in one session, back to back (runs in separate sessions drifted up to
+14 %, even on `rm -r`, which no change touched); main's figure is the two runs' mean. No bulk
+request fell back to SRAM, and the heap's tag sums matched every round.
+
+| Command | dev-3 main | dev-3 branch | dev-1 main | dev-1 branch |
+|---|---|---|---|---|
+| `tar x`, 300 small files (gzipped) | 12.92 | 13.78 (+6.6 %) | 98.10 | 98.14 |
+| `tar c`, 300 files | 11.15 | 11.01 (−1.2 %) | 54.43 | 54.42 |
+| `tar cz`, 300 files | 8.69 | 8.71 (+0.2 %) | 55.55 | 55.63 |
+| `rm -r`, 300 files (control) | 5.79 | 5.70 (−1.6 %) | 43.85 | 43.85 |
+| `cp`, 2 MB | 8.25 | 8.68 (+5.2 %) | 5.88 | 5.89 |
+| `sha256sum`, 2 MB | 2.49 | **2.75 (+10.3 %)** | 2.30 | 2.30 |
+| `cat \| sha256sum`, 2 MB | 4.24 | 4.54 (+7.1 %) | 3.62 | 3.65 |
+| gzip, 256 KB | 1.45 | 1.58 (+8.5 %) | 1.41 | 1.45 |
+| `zcat \| sha256sum`, 256 KB | 0.46 | **0.57 (+22.4 %)** | 0.41 | 0.41 |
+
+dev-1 (Pico 2 W, no pool) is the control: the same as main within 3 %. On dev-3 the two
+commands over the 10 % line hash or decode every byte with their job's state in the pool, so the
+checksums' and gzip's jobs went back to SRAM (§3.4, §5); the rest stayed moved (the user,
+2026-12-18).
+
+*The uncached window (#1172)*, measured on the same branch with a test-only switch that handed
+the files tag's pool blocks out through the uncached window (`0x15000000`), dev-3, 6 rounds, one
+image with the window off and on:
+
+| Command | off (cached) | on (uncached) |
+|---|---|---|
+| `tar x` | 12.85 | 12.83 |
+| `tar c` | 10.31 | 10.46 |
+| `cp`, 2 MB | 7.53 | 7.39 |
+| `sha256sum`, 2 MB | 2.60 | 2.56 |
+| `cat \| sha256sum`, 2 MB | 4.44 | 4.30 |
+| gzip, 256 KB | 1.44 | 1.43 |
+| `zcat \| sha256sum`, 256 KB | 0.55 | 0.63 |
+
+Within 3 % but for `zcat | sha256sum`, 14 % slower uncached: the window mends nothing the moves
+cost, so #1172 is closed as not worth it. A finding for any later use of it: a block must have its
+cache lines cleaned and invalidated (`xip_cache_clean_range()`, `xip_cache_invalidate_range()`)
+before it is used through the uncached window, or a dirty line left by the cached view (the
+allocator's zeroing, the block's earlier owner) is written back later over what went straight to
+the chip. The first try lacked it: `sha256sum` read a corrupted name, and dev-3 stopped
+answering until it was flashed again.
 
 ## 9. Testing
 
@@ -1062,6 +1148,26 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
    **SRAM by default**, and **in PSRAM when `lua` is invoked in PSRAM mode** (`lua -p`, §6), with
    the higher PSRAM limit. This replaces answer 6. Confirmed after M5 (2026-12-08, §8.1): `lua -p`
    merged as opt-in, its limit 128 KB until #1169.
+
+### 10.3 Answers (user, 2026-12-18, finishing the effort)
+
+9. **Phase 4's hold** (2026-12-11, until ext4): lifted. FatFs is gone (#1351), so the jobs move
+   whole (§7); #1165 (the split) was closed into #1168. `sd format`'s work block (the card job's)
+   stays `HEAP_INTERNAL`: the driver's DMA transmits from it to raw sectors (§3.2). `fetch`'s job
+   stays too: its URL may carry a token (§3.3).
+10. **Drafts:** not a secret. `mail drafts`' work block goes to the pool and keeps its wipe (§3.3).
+11. **A script's limit in a release image** (#1137): per run only, `lua -m <size>` (with `K` or
+    `M`, 16 KB to 8 MB, with or without `-p`), which any user may pass; no saved setting;
+    `/var/lua/autorun.lua` keeps the default. Cron entries are to take `lua -m` (and `-p`) too:
+    today cron accepts only `lua <file>` (`cron.c`'s `lua_line`), so #1137's change widens it. So
+    #1169 picks only a sensible default for `lua -p`, from its figures.
+12. **The uncached window** (#1172): measured with phase 4's file jobs, whose copy buffers are
+    written once and read once; taken (for those buffers only) only if a move is clearly slower
+    than main and the uncached window mends it, else closed with the figures (§8.1). *Outcome:*
+    two moves were over 10 % slower (the checksums' and gzip's jobs) and the window didn't mend
+    them: those jobs stay in SRAM (the user's choice) and #1172 is closed (§8.1, phase 4).
+13. **The ext4 soak** (#1329), planned "after the PSRAM work": not run in this effort; it stays
+    open.
 
 ## 11. Risks
 

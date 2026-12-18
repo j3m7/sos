@@ -49,6 +49,7 @@
 #include "files/bigjob.h"
 #include "files/gz.h"
 #include "files/tar_parse.h"
+#include "fs/fs.h"
 #include "man/man_topic.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
@@ -966,8 +967,8 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     }
     if (!sdcard_mount(sh))
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1124,8 +1125,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1335,8 +1336,8 @@ static void list_pages(shell_t *sh) {
         offer_install(sh);
         return;
     }
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    list_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man: out of memory\n");
         shell_job_failed(sh);

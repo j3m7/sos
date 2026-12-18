@@ -18,10 +18,11 @@
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
 // by fs_strerror().
 //
-// Memory: the job (two file handles, three paths, the two buffers: ~10 KB) and zlib's: ~40 KB to
-// decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The decoder's 32 KB window goes to the PSRAM pool
-// on a board with one (gz.h), so its check counts only what lands in SRAM (gz_heap_sram()); the
-// encoder stays in SRAM (gzw.c).
+// Memory: the job (two file handles, three paths, the two buffers: ~9 KB) and zlib's: ~40 KB to
+// decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The job stays in SRAM even on a board with PSRAM:
+// it holds the coder's state, touched for every byte (psram.md §5, §8.1). The decoder's 32 KB
+// window goes to the pool on such a board (gz.h), so the check counts only what lands in SRAM
+// (gz_heap_sram()); the encoder stays in SRAM (gzw.c).
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
@@ -502,8 +503,9 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     }
     static char dash[] = "-";
     char *pipe_name[1] = {dash};
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    gzjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // SRAM, not FS_HEAP_FILES: the coder's state is touched for every byte; in the pool zcat was
+    // 22 % slower on the Plus 2 W (psram.md §5, §8.1)
+    gzjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (j) {
         j->gzip = gzip;

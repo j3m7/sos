@@ -24,6 +24,7 @@
 #include "files/stage.h"
 #include "files/sdcard.h"
 #include "files/gz.h"
+#include "fs/fs.h"
 #include "net/http.h"
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sha256.h>
@@ -277,8 +278,8 @@ static void list(shell_t *sh, const char *prefix) {
     }
     if (!sdcard_mount(sh))
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Small (464 B): stays in SRAM, not worth the pool (psram.md §5)
+    list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "timectl zone: out of memory\n");
         shell_job_failed(sh);
@@ -494,11 +495,12 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
         return false;
     }
     // On the heap: the decoder must not move (zlib keeps its address), and with the output
-    // buffer it is over the frame limit. A DMA target: `out` is fs_write's buffer (psram.md §3.2).
+    // buffer it is over the frame limit. Small (about 1 KB, fs_write()'s buffer): stays in SRAM,
+    // not worth the pool (psram.md §5); zlib's window goes to the pool (gz.h).
     struct {
         gz_t gz;
         uint8_t out[1024];
-    } *w = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*w));
+    } *w = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*w));
     if (!w || !gz_init(&w->gz)) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
@@ -580,8 +582,8 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     *complete = false;
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
-        // DMA target: fs_read's buffer (psram.md §3.2)
-        uint8_t *gz = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_INTERNAL, (size_t)c->size);
+        // fs_read()'s buffer: FS_HEAP_FILES (fs/fs.h), keeping the reserve as before
+        uint8_t *gz = heap_alloc_or_reclaim_in(HEAP_FILES, FS_HEAP_FILES, (size_t)c->size);
         size_t more = 0;
         bool ok = false;
         if (!gz) {
@@ -710,8 +712,8 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     }
     // On the heap, not the stack: the file handles, the stage, the buffer and the place are over
     // the frame limit. A job from here: the copy and the check run in steps (#1033).
-    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
-    from_job_t *c = err == FS_OK ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c)) : NULL;
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    from_job_t *c = err == FS_OK ? fs_files_zalloc(HEAP_FILES, sizeof(*c)) : NULL;
     if (err == FS_OK && !c) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
@@ -826,8 +828,8 @@ static bool install_done(shell_t *sh, install_job_t *j) {
 
 // The inflate is done (the step before): take the place and begin the check.
 static bool install_place(shell_t *sh, install_job_t *j) {
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    j->place = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j->place));
+    // Small (752 B): stays in SRAM, not worth the pool (psram.md §5)
+    j->place = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j->place));
     if (!j->place) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
         shell_job_failed(sh);
@@ -898,13 +900,14 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
-    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
+    // Small (592 B): stays in SRAM, not worth the pool (psram.md §5)
+    install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j));
     // The download's buffer, held while TLS is open: taken only if it leaves HEAP_RESERVE free
     // (and tls_admit() checks the handshake's own room after it). zlib's decoder comes once the
-    // connection is closed (inflate_into()).
+    // connection is closed (inflate_into()). Filled by http_read()'s copy on core 0's main loop,
+    // never by lwIP, and inflated from: FS_HEAP_FILES (fs/fs.h), keeping the reserve as before.
     if (j)
-        j->body = heap_alloc_or_reclaim(HEAP_FILES, TZZONE_GZ_MAX + 1);
+        j->body = heap_alloc_or_reclaim_in(HEAP_FILES, FS_HEAP_FILES, TZZONE_GZ_MAX + 1);
     if (!j || !j->body) {
         shell_eprintf(sh, "timectl zone install: not enough memory for the download (%u KB, keeping "
                           "%u KB free)\n", (TZZONE_GZ_MAX + 1023) / 1024,
