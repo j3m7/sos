@@ -1181,7 +1181,7 @@ static void answer_yes(shell_t *sh) {
     // Said before the lock is taken.
     char room[160];
     why = mail_admission(TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
-                         heap_reserve_opening_share() + fs_heap_growth(), "send", room,
+                         heap_reserve_opening_share() + fs_heap_growth(0), "send", room,
                          sizeof(room));
     if (why) {
         size_t n = strlen(why);             // as every refusal here says, nothing went out

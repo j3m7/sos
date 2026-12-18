@@ -57,13 +57,15 @@ void ext4_mem_stats(ext4_mem_stats_t *out);
 #define EXT4_MEM_SMALL_FLOOR (24u * 1024u)
 void ext4_mem_growth(size_t *small, size_t *big);
 
-// The bytes of `big` bytes of new big blocks that would land in SRAM now: the board's
-// heap_bulk_sram(), its own figure in the host tests (ext4_mem_sram_growth()).
-size_t ext4_mem_raw_sram(size_t big);
+// The bytes of `big` bytes of new big blocks, each ext4_mem_big bytes and asked for one at a
+// time, that would land in SRAM now, after the caller has taken `pool_taken` bytes of the PSRAM
+// pool for itself: what the pool's free bytes can't hold in whole blocks (all of it without a
+// pool). The board's in ext4_mem_board.c, the host tests' in tests/ext4_ramdisk.c.
+size_t ext4_mem_raw_sram(size_t big, size_t pool_taken);
 
 // ext4_mem_growth() as SRAM: the small part, and the part of the big one that the backend would
-// put in SRAM (all of it on a board without PSRAM).
-size_t ext4_mem_sram_growth(void);
+// put in SRAM (all of it on a board without PSRAM), `pool_taken` as for ext4_mem_raw_sram().
+size_t ext4_mem_sram_growth(size_t pool_taken);
 
 // The backend.
 void *ext4_mem_raw_alloc(size_t n, bool big);

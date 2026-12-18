@@ -234,18 +234,19 @@ TEST(failed_extension_keeps_position) {
 // without one.
 TEST(the_layer_reports_ext4s_growth) {
     setup();
-    CHECK_EQ(fs_heap_growth(), 0);                      // no budget
+    CHECK_EQ(fs_heap_growth(0), 0);                     // no budget
     ext4_mem_stats_t m;
     ext4_mem_stats(&m);
     ext4_mem_set_budget(m.now + 100 * 1024);
-    CHECK_EQ(fs_heap_growth(), 100 * 1024);             // as a Pico 2 W: all of the room
-    CHECK_EQ(fs_heap_growth(), ext4_mem_sram_growth());
-    ramdisk_big_in_pool = true;                         // as a Plus 2 W: the small part only
+    CHECK_EQ(fs_heap_growth(0), 100 * 1024);            // as a Pico 2 W: all of the room
+    CHECK_EQ(fs_heap_growth(0), ext4_mem_sram_growth(0));
+    ramdisk_pool_free = 8u << 20;                       // as a Plus 2 W: the small part only
     size_t small, bigs;
     ext4_mem_growth(&small, &bigs);
-    CHECK_EQ(fs_heap_growth(), small);
+    CHECK_EQ(fs_heap_growth(0), small);
     CHECK(small < 100 * 1024 && bigs > 0);
-    ramdisk_big_in_pool = false;
+    CHECK_EQ(fs_heap_growth((8u << 20) - 1024), small + bigs - 1024);  // the caller's own first
+    ramdisk_pool_free = 0;
     ext4_mem_set_budget(0);
 }
 

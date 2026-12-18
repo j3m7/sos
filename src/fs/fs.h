@@ -253,8 +253,9 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
 // The SRAM the file system may still take for its own use (ext4's cache and transactions, up to
 // its budget: fs/ext4_mem.h's ext4_mem_sram_growth()), for a long job's admission to count with
-// what the job itself takes (#1372). 0 for a backend that takes none.
-size_t fs_heap_growth(void);
+// what the job itself takes (#1372). `pool_taken`: the bytes of the PSRAM pool the job takes
+// for itself first, so the two don't count the same free bytes. 0 for a backend that takes none.
+size_t fs_heap_growth(size_t pool_taken);
 
 // The mounted volume as `sd` shows it: its kind ("exFAT"), its size in bytes and the allocation
 // unit (a cluster), and with FS_VOLUME_FREE its free bytes, which over FatFs may count the whole

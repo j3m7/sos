@@ -34,12 +34,14 @@ void ext4_mem_raw_free(void *p)
     free(p);
 }
 
-// As a board without PSRAM: every big block would land in SRAM, unless a test says otherwise.
-bool ramdisk_big_in_pool;
+// As a board without PSRAM (0, the default): every big block would land in SRAM, unless a test
+// gives the pool's free bytes.
+size_t ramdisk_pool_free;
 
-size_t ext4_mem_raw_sram(size_t big)
+size_t ext4_mem_raw_sram(size_t big, size_t pool_taken)
 {
-    return ramdisk_big_in_pool ? 0 : big;
+    size_t avail = ramdisk_pool_free > pool_taken ? ramdisk_pool_free - pool_taken : 0;
+    return big > avail ? big - avail : 0;
 }
 
 static ramdisk_t *of(struct ext4_blockdev *bd)

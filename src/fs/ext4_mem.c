@@ -49,11 +49,11 @@ void ext4_mem_growth(size_t *small, size_t *big)
     *big = room - *small;
 }
 
-size_t ext4_mem_sram_growth(void)
+size_t ext4_mem_sram_growth(size_t pool_taken)
 {
     size_t small, big;
     ext4_mem_growth(&small, &big);
-    return small + ext4_mem_raw_sram(big);
+    return small + ext4_mem_raw_sram(big, pool_taken);
 }
 
 // The hooks' declarations, as lwext4's sources see them.

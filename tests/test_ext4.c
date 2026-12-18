@@ -807,11 +807,15 @@ TEST(the_growth_is_the_budgets_room_split_by_kind)
     CHECK_EQ(small, high - (st.now - st.big_now));
     CHECK_EQ(small + big, 256 * 1024 - st.now);             // the room, all of it
 
-    ramdisk_big_in_pool = false;                            // a Pico 2 W: all of it is SRAM's
-    CHECK_EQ(ext4_mem_sram_growth(), 256 * 1024 - st.now);
-    ramdisk_big_in_pool = true;                             // a Plus 2 W with pool room
-    CHECK_EQ(ext4_mem_sram_growth(), small);
-    ramdisk_big_in_pool = false;
+    ramdisk_pool_free = 0;                                  // a Pico 2 W: all of it is SRAM's
+    CHECK_EQ(ext4_mem_sram_growth(0), 256 * 1024 - st.now);
+    ramdisk_pool_free = 8 * MB;                             // a Plus 2 W with pool room
+    CHECK_EQ(ext4_mem_sram_growth(0), small);
+    ramdisk_pool_free = big / 2;                            // a pool short of half of it
+    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - big / 2));
+    ramdisk_pool_free = big;                                // room, but the caller takes some
+    CHECK_EQ(ext4_mem_sram_growth(4096), small + 4096);
+    ramdisk_pool_free = 0;
 
     // A reset of the peaks for a measurement keeps the high-water mark.
     size_t before = st.small_high;
