@@ -7,6 +7,11 @@ wait on (#986, PR #1026). The commands that change the card (§4.7) followed in 
 user made the decisions in §8 on 2026-12-04 and 2026-12-05; every rule below that depends on one
 is marked with its number. Nothing is open (§9).
 
+*Since ext4 phase 4, step 7 (PR #1409, 2026-12-17):* names are their bytes. Matching no longer
+folds case, and one pattern's matches are sorted in byte order: the user's choice of 2026-12-17,
+which overtakes decision 3 (§8). The FatFs details below (`ff_wtoupper()`, `FILINFO`, 8.3
+aliases, the `?` name, exFAT's timings) are the record of the design as built over FatFs.
+
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
 ([shell-quoting.md](shell-quoting.md) §2, `src/shell/words.h`: "Nothing else is special: no
@@ -103,7 +108,9 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
 - Wildcards match within one path component. `*` matches any run of characters, including none;
   `?` matches one character (a UTF-8 code point). Neither matches `/`.
 - Case is ignored, the way FatFs ignores it when it opens a name (`ff_wtoupper()`), so the
-  matches are exactly the names that `cat <name>` would open. §8, 3.
+  matches are exactly the names that `cat <name>` would open. §8, 3. *Since ext4 phase 4
+  (step 7):* a name is its bytes and case counts, which still gives exactly the names `cat`
+  opens.
 - Only long names are matched (`FILINFO.fname`), never `altname`.
 - A name starting with `.` matches only a pattern component that starts with `.`, as in POSIX.
   `.` and `..` never match.
@@ -120,6 +127,7 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
   replaced by the matched name. Relative stays relative (`logs/*.txt` gives `logs/a.txt`, not
   `/home/logs/a.txt`). Components without wildcards are kept as typed, including `..` and case.
 - The matches of one pattern are sorted by name, case folded, with ties broken by byte order.
+  *Since ext4 phase 4 (step 7):* in byte order.
   Separate patterns stay in line order (`cat b* a*` lists the `b` files first).
 - The resulting words are plain words, never patterns again. A matched name is passed as is,
   even if it contains spaces, quotes or `|`.
@@ -444,7 +452,9 @@ by the read-only commands first.
    every word.
 2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as an
    invalid name. Not zsh's refusal of the line.
-3. **Case: ignored**, folded the way FatFs folds when it opens a name (§3.2).
+3. **Case: ignored**, folded the way FatFs folds when it opens a name (§3.2). *Overtaken
+   2026-12-17* (the user's choice, ext4 phase 4, step 7): names are bytes; matching keeps case
+   and the matches sort in byte order.
 4. **Wildcards in directory components: allowed anywhere** (§3.2).
 5. **Limits: 1024 directory entries read, 256 words and 8 KB of names per line** (§6). Memory is
    allocated per line, only when there's a pattern, and freed when the line ends.

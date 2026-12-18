@@ -1,5 +1,11 @@
 # exFAT only: design note
 
+> **History (ext4 phase 4, 2026-12-17):** SOS no longer mounts exFAT. Since ext4 phase 4
+> ([ext4.md](ext4.md) §17) the card is ext4 through lwext4: FatFs's backend went in step 5
+> (PR #1402), `lib/fatfs` in step 6 (#1407), and the exFAT-only rules of the file layer
+> (case fold, trailing dots and spaces, `\` as a separator) in step 7 (#1409). This note is
+> kept as written, as the record of the decision.
+
 > **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
 > serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
 > `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial

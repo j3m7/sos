@@ -25,6 +25,9 @@ this work: the Lua security model (#413, #415), and whether `config reset` shoul
 `/var/conf` (§10). Where the code differs in detail from this note, the code and its comments
 (src/core/cardpaths.h, src/files/path.h, src/files/stage.h) are the reference.
 
+Since ext4 phase 4 (2026-12-17, [ext4.md](ext4.md) §17) the card is ext4 only: §3's name rules
+and §4's replace below say what they are now, and what they were over FatFs.
+
 ## 1. What the card holds today
 
 From a catalog of every datastore (main `7ae2e5a`, plus #400):
@@ -130,14 +133,15 @@ Three rules replace the list:
 `/var/mail/**`, `/var/lua/**`, `/var/man/**` (the user's own pages, #979), `/var/inbox` and
 `/var/tmp` stay writable from any shell, SFTP and Lua.
 `files_write_allowed()` keeps its meaning. `path_is_protected()` matches `sys` as the first
-component, `var` with no second component, and `var` + `conf`. The existing rules for `\`, `.`,
-`..`, case and trailing dots and spaces stay, and so do the fuzz model and `test_path_fatfs`.
+component, `var` with no second component, and `var` + `conf`, reading a name as the card does:
+its bytes, so `/SYS`, `/sys.` and `/sys\x` are other names, and `..` can't get past it. (Over
+FatFs the rules also read `\` as a separator and ignored case and trailing dots and spaces, with
+`test_path_fatfs` and a fuzz model to check them; ext4 phase 4 removed them with FatFs, step 7.)
 
-- **No 8.3 aliases.** SOS mounts exFAT cards only ([exfat-only.md](exfat-only.md)), whose
-  entries have one name each: no short alias can get past the check (the trap #400 hit on
-  FAT32 with `.accounts` → `~1.ACC`), and no non-ASCII letter folds to an ASCII one when FatFs
-  compares names. `test_path_fatfs` checks on a real exFAT image that no one-letter non-ASCII
-  spelling opens a protected directory.
+- **No aliases.** An ext4 entry has one name, compared by its bytes: no short alias or case fold
+  can get past the check. (Over FatFs this needed exFAT-only cards,
+  [exfat-only.md](exfat-only.md): FAT32's 8.3 aliases were the trap #400 hit with `.accounts` →
+  `~1.ACC`.)
 - **What reading allows:** anyone may read `/sys` and `/var`, as today. Mail accounts hold their
   password sealed; host, user and From are readable, and on a plain card readable on a PC too.
 

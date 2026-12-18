@@ -378,6 +378,11 @@ continues.
 - **Never outside the target:** after joining, the path must stay under the target directory.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).
+- *Since ext4 phase 4, step 7 (PR #1409):* names are their bytes. The two rules below were
+  FAT's: a component is now refused only for what the card's names can't hold, a `:` or a
+  control character (`<name>: not a valid name`), and the case rule is gone (an entry that
+  differs only in case is another file). The 64-bit hashes still let a file this run made be
+  replaced without `-f`.
 - **FAT names:** components with `"*:<>?\|`, control characters, or ending in a space or `.` are
   refused (`<name>: not a valid FAT name`). Too long (over 255 UTF-16 units per component, or
   over the path limit): refused (`<name>: name too long`). The path limit is SOS's `PATH_LEN`,

@@ -14,7 +14,7 @@ SYNOPSIS
     sd test [<KB> [keep]]                 (root)
     sd format [plain]                     (root)
     sd detect [<gpio> | off]              (change: root)
-    sd group                              (ext4 cards)
+    sd group
     sd group mode off | close | sync      (root)
     sd group size <KB> | age <ms> | blocks <n>   (root)
     sd group default                      (root)
@@ -113,7 +113,7 @@ DESCRIPTION
     directories are emptied at mount).
 
     'sd format' erases the whole card (all partitions) and formats it with
-    one ext4 partition, after you type 'yes'. The card is
+    one ext4 partition (4 KB blocks), after you type 'yes'. The card is
     ENCRYPTED (XTS-AES-128, with a new key this board keeps) unless 'plain'
     is given; a PC sees an encrypted card as unformatted. As an encrypted
     format starts, before the long part, it shows the card's id and data
@@ -126,6 +126,14 @@ DESCRIPTION
     the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
     /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
     /var/inbox and the staging directories).
+
+    SOS mounts only the ext4 volume 'sd format' makes. A card without one
+    (a new card, which ships as FAT32 or exFAT, or one formatted on a
+    computer) isn't mounted: 'mount failed: There is no valid ext4 volume'.
+    An ext4 volume made elsewhere, of another shape, is refused: 'the
+    card's ext4 volume isn't one SOS makes (<what differs>)', and 'sd info'
+    says 'volume: ext4 (not used: <what differs>)'. Nothing is written to
+    either; 'sd format' on the console formats it.
 
     The format runs on core 1 like 'sd scan': SSH and the console keep
     going, 'sd' shows its progress (an estimate of what it writes), and a
@@ -170,7 +178,7 @@ CARD TAKEN OUT
     which may be another card's than the one unmounted.
 
 WRITE GROUPING
-    On an ext4 card every change goes through the file system's journal,
+    Every change to the card goes through the file system's journal (ext4),
     and a commit of the journal costs about ten card writes whatever the
     change's size. So calls that write share a commit: a group. A file's
     data goes to the card as it is written; what waits for the commit is
@@ -213,11 +221,10 @@ WRITE GROUPING
 REPAIRS AND RECOVERY
     The board repairs nothing ('sd check fix' isn't implemented yet), and a
     board that is lost or whose configuration was erased can't open its
-    cards at all. For either, take
-    the card to a Linux PC: 'sd unmount' first, or power the board off. You
-    need cryptsetup and e2fsprogs (e2fsck) on the PC. An encrypted card
-    also needs the data key 'sd format' showed: without it, the card can't
-    be opened anywhere.
+    cards at all. For either, take the card to a Linux PC: 'sd unmount'
+    first, or power the board off. You need cryptsetup and e2fsprogs
+    (e2fsck) on the PC. An encrypted card also needs the data key 'sd
+    format' showed: without it, the card can't be opened anywhere.
 
     Find the card's device with 'lsblk' (here /dev/sdX: check it, a wrong
     device is someone else's disk). A plain card is checked directly:

@@ -7,7 +7,7 @@ SYNOPSIS
 
 DESCRIPTION
     The board has no power switch: it stops when its power is cut. Cutting
-    it at any moment never damages an ext4 card, but it can lose the last
+    it at any moment never damages the card, but it can lose the last
     second or so of writes (see 'sync'). 'poweroff' leaves nothing to lose:
 
     1. The log files' lines still in memory are written, and everything the

@@ -269,7 +269,8 @@ and ASan in the host tests checks the code on the host, not on the board.
 - protected: SOS's own sources, the copied pico-sshd, the test-command and burn-image files, and
   the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
   certificates), Lua, zlib, the SD card driver, lwext4 and SOS's code over it (since #1405),
-  lwIP, the CYW43 Wi-Fi driver and TinyUSB;
+  lwIP, the CYW43 Wi-Fi driver and TinyUSB; on the Plus 2 W also the PSRAM pool (`core/psheap`,
+  `core/psramcheck` and TLSF, since #1418);
 - not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library, and
   `src/core/stackguard.c`, which seeds the guard. The SDK's start-up code (`runtime_init()` and
   the runtime initialisers) runs before the guard is seeded. A protected frame there would hold
@@ -339,6 +340,12 @@ the release image's `.text` grows by 3,520 bytes (+0.18%), with 118 more functio
 from `fs_ext4.c`'s entry points) grows by up to 128 bytes: `e_open` from 2,232 to 2,352,
 `e_stat` by 88. Core 0's worst case against the 6 KB limit is taken at the end of ext4 phase 4
 (docs/design/ext4.md §9.4, #1356).
+
+The Plus 2 W's PSRAM pool joined on 2026-12-17 (#1418), measured against main `cbbace49` on the
+Plus 2 W's release image: `.text` grows by 128 bytes, with 3 more functions with a canary (1,479
+to 1,482): the two `psram` health checks' steps and TLSF's pool check. The allocator's own paths
+have no arrays or address-taken locals, so they get none. The boot check's deepest path grows by
+8 bytes (136 to 144).
 
 ## Who may change what: root and the console (users.md)
 

@@ -631,8 +631,9 @@ endif()
 # none and builds none of this: heaptag.c reaches the pool through weak symbols, which are NULL
 # there, so every HEAP_BULK request goes to SRAM.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
-    target_sources(sos PRIVATE src/core/psheap.c src/core/psheap_board.c lib/tlsf/tlsf.c
+    set(SOS_PSRAM_SOURCES src/core/psheap.c src/core/psheap_board.c lib/tlsf/tlsf.c
         src/core/psramcheck.c src/core/psramcheck_board.c)     # psramcheck: health, §9
+    target_sources(sos PRIVATE ${SOS_PSRAM_SOURCES})
     set_source_files_properties(src/core/psheap.c src/core/psheap_board.c src/core/psramcheck.c
         src/core/psramcheck_board.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_include_directories(sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lib/tlsf)
@@ -1047,7 +1048,9 @@ endif()
 # files, and the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH,
 # SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver (the card), lwext4
 # and SOS's code over it (the card's ext4 structures), lwIP (every packet), the CYW43 driver (the
-# Wi-Fi chip's events) and TinyUSB (the USB host's requests). None of them runs before main().
+# Wi-Fi chip's events) and TinyUSB (the USB host's requests). Also the PSRAM pool on the Plus 2 W
+# (core/psheap, its check, TLSF): SOS's own code, added apart from SOS_SOURCES. None of them runs
+# before main().
 # The cost, measured: about 3% more code, a few bytes more stack per protected frame
 # (docs/security/design.md, "Stack canaries").
 #
@@ -1072,6 +1075,7 @@ if (SOS_STACK_PROTECTOR)
         ${ZLIB_SOURCES}
         ${SDCARD_SOURCES}
         ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
+        ${SOS_PSRAM_SOURCES}                                    # the Plus 2 W (#1418)
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are

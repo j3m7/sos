@@ -11,7 +11,7 @@ subsystems is visible at the top of the file.
 | [`shell/`](shell/README.md) | Command shell: line editing, questions, long-running jobs, pipes (text filters and commands that read a pipe), the commands |
 | [`net/`](net/README.md) | Wi-Fi station connection, HTTPS client, network health checks |
 | [`ssh/`](ssh/README.md) | SSH server (shell sessions, detached sessions and `attach`, SFTP), host key; `pico-sshd/` is the adapted upstream server |
-| [`files/`](files/README.md) | SD card, FatFs file commands, path handling and the write check, checksums, gzip and tar, `sd check` and the card's health checks |
+| [`files/`](files/README.md) | SD card, file commands, path handling and the write check, checksums, gzip and tar, `sd check` and the card's health checks |
 | [`edit/`](edit/README.md) | Full-screen text editor (`edit`) |
 | [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
 | [`tls/`](tls/README.md) | TLS client (1.3, and 1.2 for servers without it), its trusted root certificates and adding one (`tls roots add`) |

@@ -1,13 +1,14 @@
 # Files (SD card)
 
 The Adalogger's microSD slot (SPI0: SCK GP18, MOSI GP19, MISO GP16, CS GP17, at 25 MHz) holds
-the device's files. Cards over 2 GB (SDHC/SDXC) formatted as exFAT work; the card is mounted
-when first used. SOS uses exFAT cards only: a FAT32 card (as most cards of 32 GB or less ship) is
-refused at mount with `sd: the card is FAT32; SOS uses exFAT cards only: 'sd format' on the
-console erases and formats it, or format it as exFAT on a computer`, and nothing is written to
-it. `sd info` still names it (`volume: FAT32 (not used: exFAT only)`), and `sd format` formats
-it. The file commands work in every shell, SSH included, and each shell has its own working
-directory:
+the device's files. Cards over 2 GB (SDHC/SDXC) work, with one ext4 volume as `sd format`
+makes it; the card is mounted when first used. A card without an ext4 volume (a new card, which
+ships as FAT32 or exFAT, or one formatted on a computer) isn't mounted: `sd` says `mount
+failed: There is no valid ext4 volume`, nothing is written to it, and `sd format` on the console
+erases and formats it. An ext4 volume made elsewhere, of another shape than `sd format` makes,
+is refused the same way (`sd: the card's ext4 volume isn't one SOS makes (<what differs>)`, and
+`sd info` says `volume: ext4 (not used: <what differs>)`). The file commands work in every
+shell, SSH included, and each shell has its own working directory:
 
 | Command | |
 |---|---|
@@ -17,7 +18,7 @@ directory:
 | `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
 | `rm <path>...`, `mkdir <dir>...` | delete files or empty directories, create directories; each path in turn, a failed one reported and the rest still done |
 | `rm -r [-v] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
-| `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole clusters, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
+| `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole blocks, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
@@ -26,7 +27,7 @@ directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [plain]` | root: erase the card and format it as exFAT (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
+| `sd format [plain]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | root: mount the card again after `sd unmount` or a card job |
@@ -49,14 +50,14 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A name too long to take `.part`** is written to its name cut short + `.part`, in the same
   directory, by all of them (`src/files/partname.h`, #882), so that SOS can still address a
-  left-over one: the temporary's name stays within FatFs's 255 UTF-16 units and the 255 bytes
-  `f_readdir` returns whole, and its whole path within 253 bytes, so that `rm <path>` fits in a
-  typed line (256 bytes). The cut never splits a character. With no room for even one character
-  of the name (a directory path of 248 bytes or more), the write is refused up front:
-  `path too long`. Replacing an existing file whose name is too long to take `.old` moves it
-  aside to its name cut the same way + `.old`. A path that needs quotes (a space in it) takes
-  2 bytes more than the line may have left; remove such a left-over from Lua instead:
-  `sos.remove("<path>")` takes up to 255 bytes.
+  left-over one: the temporary's name stays within the 255 bytes a name may have on the card,
+  and its whole path within 253 bytes, so that `rm <path>` fits in a typed line (256 bytes). The
+  cut never splits a character. With no room for even one character of the name (a directory
+  path of 248 bytes or more), the write is refused up front: `path too long`. Replacing an
+  existing file whose name is too long to take `.old` moves it aside to its name cut the same
+  way + `.old`. A path that needs quotes (a space in it) takes 2 bytes more than the line may
+  have left; remove such a left-over from Lua instead: `sos.remove("<path>")` takes up to 255
+  bytes.
 - **A slow SSH client** slows `cat` down instead of losing output. Printing a file over SSH runs
   at about 130 KB/s (encryption-bound); copying on an unencrypted card at about 580 KB/s.
 - **What reaches the terminal is text.** `cat`, and every other command, shows controls,
@@ -299,9 +300,9 @@ card, went in ext4 phase 4 ([ext4.md](design/ext4.md) §17, step 3; their design
 ## Encrypted cards
 
 `sd format` encrypts the card by default, so a card taken out of the device can't be read
-without it. Everything written to the card from then on is encrypted, file names included;
-FatFs, the file commands, SFTP and Lua work as before. Formatting doesn't erase the card's old
-contents, though: files from earlier, unencrypted use stay readable on it until new data
+without it. Everything written to the card from then on is encrypted, file names included; the
+file system, the file commands, SFTP and Lua work as before. Formatting doesn't erase the card's
+old contents, though: files from earlier, unencrypted use stay readable on it until new data
 overwrites them, so a card that held private files unencrypted is best replaced by a new one.
 Cards formatted elsewhere, or with `sd format plain`, still work unencrypted; `sd` shows which
 kind is in.
@@ -353,10 +354,10 @@ sftp> get notes.txt
 - Upload, download (resumable: `reput`, `reget`), `ls`, `mkdir`, `rmdir`, `rm`, `rename`. The root
   is the card's root.
 - Attribute changes: a file's or directory's modification time can be set (`scp -p`, sftp's
-  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). FAT keeps no
-  access time, owner or Unix permissions: `chmod`, `chown` and access times are accepted and
-  ignored. All pass the same write check as any change (below), and the card keeps times in UTC
-  to the even second.
+  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). `chmod`, `chown` and
+  access times are accepted and ignored: SFTP sets no owner or Unix permissions. All pass the
+  same write check as any change (below), and the card keeps times in UTC to the second (up to
+  2038).
 - `scp` (OpenSSH 9.0 and later) copies over SFTP and works. `scp -O` doesn't: the old protocol
   needs an exec request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250–300 KB/s up and 170–200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of

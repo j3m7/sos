@@ -426,8 +426,8 @@ Keep one SSH session open beside the console.
 16. `du /review/rmt`, then `du -s -b /review/rmt`
     You should see: a line for `/review/rmt/sub`, then `/review/rmt (2 files, 2 directories)`;
     each line has the bytes in the files (`4 bytes` here: `a` and `b`, two bytes each) and the
-    space they take on the card, much more: a cluster for each file and directory (`sd` names the
-    cluster size). With `-b` one line, in bytes.
+    space they take on the card, much more: a block for each file and directory (`sd` names the
+    block size). With `-b` one line, in bytes.
 17. `rm -rv /review/rmt`
     You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
@@ -886,9 +886,10 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    You should see: the first five decoded lines twice (the view's slot is given back each time,
    #530), then the stored header, undecoded.
 25. Only if step 23 listed a part: `mail save <name> 1 <part>`
-   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`,
-   the file named after the attachment made safe for FAT (no directories, no hidden characters,
-   #529). The same again numbers the new file (`-2`) rather than replacing it; `-f` replaces.
+   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`, the
+   file named after the attachment made safe (no directories, none of the characters Windows and
+   FAT names refuse, no hidden characters, #529). The same again numbers the new file (`-2`) rather
+   than replacing it; `-f` replaces.
 26. `mail flag <name> 1 flagged`, `mail list <name> | head 1`, `mail flag <name> 1 unflagged`,
    then `mail sync <name>`
    You should see: `F` on the line after the first flag, gone after the second; the INBOX line
@@ -1057,15 +1058,15 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 4. `sd`, then `du -s -b /review`, timed; meanwhile, in an **[ssh]** shell, `load`.
    You should see: one line, `/review (<m> files, <n> directories)`, with the files' bytes and
    the space used on the card; the space used is far more than the bytes when the files are
-   small (a cluster each). `load`'s longest pass well under the watchdog's 8 s. Note `sd`'s free
+   small (a block each). `load`'s longest pass well under the watchdog's 8 s. Note `sd`'s free
    space and du's second figure for the next step.
 5. Clean up: `rm -r /review` (§8 step 17), timed; meanwhile, in an **[ssh]** shell, `load` and
    a few typed lines.
    You should see: `rm: /review: <n> directories, <m> files deleted` (a few thousand files take
-   minutes: each delete looks its name up from the start of its directory), `load`'s longest
+   a while), `load`'s longest
    pass well under the watchdog's 8 s, and the SSH shell echoing throughout. Ctrl-C stops it
    with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
-   second figure from step 4 (to within a cluster or two of /review's own entry).
+   second figure from step 4 (to within a block or two of /review's own entry).
 6. `sd unmount`, then `sd check`
    You should see: `sd check` saying `card:   unmounted by hand ('sd mount' mounts it again)`:
    it doesn't mount a card unmounted by hand.
