@@ -482,13 +482,13 @@ TEST(name_rules) {
         {"a/../b", NULL, "unsafe path", false},
         {"/../etc", NULL, "unsafe path", true},
         {"a/..", NULL, "unsafe path", false},
-        {"...", NULL, "not a valid FAT name", false},       // ends in a dot
+        {"...", "...", NULL, false},                         // a name is its bytes
         {"a/b:c", NULL, "not a valid FAT name", false},
-        {"a\\..\\b", NULL, "not a valid FAT name", false},
-        {"trail ", NULL, "not a valid FAT name", false},
+        {"a\\..\\b", "a\\..\\b", NULL, false},                // one name: '\' isn't a separator
+        {"trail ", "trail ", NULL, false},
         {"x\x01", NULL, "not a valid FAT name", false},
         {"bad\xff", NULL, "not a valid FAT name", false},
-        {"q?", NULL, "not a valid FAT name", false},
+        {"q?", "q?", NULL, false},
         {"caf\xc3\xa9/ok", "caf\xc3\xa9/ok", NULL, false},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

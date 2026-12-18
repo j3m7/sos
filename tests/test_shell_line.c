@@ -4433,15 +4433,17 @@ TEST(glob_expands_before_the_file_form) {
     start(&io_plain);
     stub_glob_fs_set(glob_logs);
     type("grep o *.log | wc\r");
-    CHECK(!strcmp(executed[0], FILEFORM_CAT " grep a.log B.log"));
+    CHECK(!strcmp(executed[0], FILEFORM_CAT " grep B.log a.log"));     // by code point
     CHECK_OUT("grep o *.log | wc\n6 6 62\nsos> ");    // with the file prefixes
     clear_out();
     type("head 1 *.log\r");
-    CHECK(!strcmp(executed[1], FILEFORM_CAT " head a.log B.log"));
-    CHECK_OUT("head 1 *.log\n==> a.log <==\none\n\n==> B.log <==\none\nsos> ");
+    CHECK(!strcmp(executed[1], FILEFORM_CAT " head B.log a.log"));
+    CHECK_OUT("head 1 *.log\n==> B.log <==\none\n\n==> a.log <==\none\nsos> ");
     clear_out();
-    type("cat /logs/*/*.log logs/*.LOG\r");     // wildcards in a directory; case folded
+    type("cat /logs/*/*.log logs/*.log\r");     // wildcards in a directory
     CHECK(!strcmp(executed[2], "cat /logs/old/y.log logs/x.log"));
+    type("cat logs/*.LOG b.log\r");             // case counts: no match, the words as typed
+    CHECK(!strcmp(executed[3], "cat logs/*.LOG b.log"));
 }
 
 // §4.6: a line can grow past SHELL_WORDS_MAX words; the rewrite tests the array's capacity.
@@ -4629,7 +4631,7 @@ TEST(args_line_quotes_what_was_quoted) {
               "[cat *.log '*.txt' 'a?b' 'x y' '' 'it'\\''s' 'a**']\nsos> ");
     clear_out();
     type("rejoing *.log *.none\r");             // expanded names, and a pattern with no match
-    CHECK_OUT("rejoing *.log *.none\n[a.log B.log *.none]\nsos> ");
+    CHECK_OUT("rejoing *.log *.none\n[B.log a.log *.none]\nsos> ");
     CHECK(sh.words == NULL);
     type("cat /x > o*\r");                      // refused, and unknown: nothing left either
     type("nosuch *\r");
@@ -4779,7 +4781,7 @@ TEST(glob_in_script_and_capture_lines) {
     idle(10);
     bool ran = false;
     for (int i = 0; i < n_executed && i < 16; i++)
-        ran |= !strcmp(executed[i], "cat a.log B.log");
+        ran |= !strcmp(executed[i], "cat B.log a.log");
     CHECK(ran);
     CHECK(strstr(fake.out, "ambiguous redirect: *.log") != NULL);
     CHECK(strstr(fake.out, "not-reached") == NULL);
@@ -5829,25 +5831,33 @@ TEST(tab_skips_names_that_look_like_something_else) {
     CHECK(line_is("cat look/ab "));                  // not U+FEFF c
 }
 
-TEST(tab_file_names_match_in_any_ascii_case) {
+// A name is its bytes on the card (ext4): Tab offers the names that start with what was typed,
+// case included.
+TEST(tab_file_names_match_by_their_bytes) {
     start(&io_plain);
-    type("cat case/x.b\t");
+    type("cat case/x.b\t");                          // x.Bin: another name
+    CHECK_OUT("cat case/x.b\a");
+    start(&io_plain);
+    type("cat case/x.B\t");
     CHECK(line_is("cat case/x.Bin "));
-    CHECK_OUT("cat case/x.b\bBin ");                // retyped in the name's case, from the change
     start(&io_plain);
-    type("cat case/read\t");                         // README.TXT, ReadMe.md
-    CHECK(line_is("cat case/README."));              // the first one's case
-    type("M\t");
+    type("cat case/read\t");                         // README.TXT, ReadMe.md: neither
+    CHECK_OUT("cat case/read\a");
+    start(&io_plain);
+    type("cat case/Re\t");
     CHECK(line_is("cat case/ReadMe.md "));
     start(&io_plain);
-    type("cat case/readme.txt\t");                   // whole, but in another case
+    type("cat case/RE\t");
     CHECK(line_is("cat case/README.TXT "));
     start(&io_plain);
+    type("cat case/readme.txt\t");                   // whole, but in another case
+    CHECK_OUT("cat case/readme.txt\a");
+    start(&io_plain);
     type("cd case/d\t");
+    CHECK_OUT("cd case/d\a");
+    start(&io_plain);
+    type("cd case/D\t");
     CHECK(line_is("cd case/Docs/"));
-}
-
-TEST(tab_case_folds_ascii_only) {
     start(&io_plain);
     type("cat case/\xc3\xb6\t");                     // ö doesn't match Ö
     CHECK_OUT("cat case/\xc3\xb6\a");
@@ -5879,8 +5889,8 @@ TEST(tab_completes_the_file_after_echo_redirect) {
     type("echo a > b >r\t");                         // an error once run, but a path
     CHECK(line_is("echo a > b >readme.txt "));
     start(&io_plain);
-    type("echo hi > case/read\t");                   // any case, as for other paths
-    CHECK(line_is("echo hi > case/README."));
+    type("echo hi > case/RE\t");                     // as for other paths
+    CHECK(line_is("echo hi > case/README.TXT "));
     start(&io_plain);
     type("echo a>b\t");                              // a '>' inside the text, no spaces at all
     CHECK(line_is("echo a>big/"));
@@ -6245,16 +6255,15 @@ TEST(tab_matches_earlier_words_de_quoted) {
     CHECK_OUT("\"ti me\" \a");
 }
 
-TEST(tab_case_fix_keeps_the_quoting) {
+TEST(tab_completion_keeps_the_quoting) {
     start(&io_plain);
-    type("cat 'case/read\t");
-    CHECK(line_is("cat 'case/README."));
-    CHECK_OUT("cat 'case/read\b\b\b\bREADME.");   // the letters retyped, the quote kept
+    type("cat 'case/REA\t");
+    CHECK(line_is("cat 'case/README.TXT"));          // the quote stays open
     start(&io_plain);
-    type("cat case/rea\\d\t");                       // an escaped letter: still that letter
-    CHECK(line_is("cat case/REA\\DME."));
+    type("cat case/RE\\A\t");                       // an escaped letter: still that letter
+    CHECK(line_is("cat case/RE\\ADME.TXT "));
     start(&io_plain);
-    type("cat \"case/x.\"b\t");
+    type("cat \"case/x.\"B\t");
     CHECK(line_is("cat \"case/x.\"Bin "));
 }
 
@@ -9508,7 +9517,7 @@ TEST(time_keeps_the_commands_wildcards) {
     CHECK_HAS("time: 0.000 s\n");
     clear_out();
     type("time grep o *.log | wc\r");
-    CHECK(!strcmp(executed[1], FILEFORM_CAT " grep a.log B.log"));
+    CHECK(!strcmp(executed[1], FILEFORM_CAT " grep B.log a.log"));
     CHECK_HAS("6 6 62\ntime: 0.000 s\nsos> ");
     shell_end(&sh);
 }
@@ -10127,8 +10136,7 @@ TEST_MAIN(
     RUN(tab_paths_relative_to_the_working_directory_and_absolute);
     RUN(tab_skips_names_it_cannot_type_or_show);
     RUN(tab_skips_names_that_look_like_something_else);
-    RUN(tab_file_names_match_in_any_ascii_case);
-    RUN(tab_case_folds_ascii_only);
+    RUN(tab_file_names_match_by_their_bytes);
     RUN(tab_commands_stay_case_sensitive);
     RUN(tab_completes_the_file_after_echo_redirect);
     RUN(tab_echo_text_is_free);
@@ -10152,7 +10160,7 @@ TEST_MAIN(
     RUN(tab_lists_names_with_spaces);
     RUN(tab_redirect_and_pipe_only_when_unquoted);
     RUN(tab_matches_earlier_words_de_quoted);
-    RUN(tab_case_fix_keeps_the_quoting);
+    RUN(tab_completion_keeps_the_quoting);
     RUN(terminal_shows_controls_and_hidden_characters_as_dots);
     RUN(terminal_filter_runs_before_crlf);
     RUN(redirect_and_tee_keep_the_bytes);

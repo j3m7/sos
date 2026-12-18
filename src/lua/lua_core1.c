@@ -478,8 +478,8 @@ static void remove_quietly(const char *path) {
     request();
 }
 
-// 1 if `a` and `b` name one entry on the card, as FatFs resolves them on core 0 (another case,
-// a trailing dot: #492); 0 if not; -1 and lua_req.error if core 0 can't tell.
+// 1 if `a` and `b` name one entry on the card, as core 0 compares them (samepath.h: the same
+// path, or one inode); 0 if not; -1 and lua_req.error if core 0 can't tell.
 static int same_file(const char *a, const char *b) {
     memcpy(lua_req.path, a, strlen(a) + 1);
     memcpy(lua_req.data, b, strlen(b) + 1);

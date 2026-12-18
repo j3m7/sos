@@ -127,8 +127,9 @@ Each writer makes the directories it needs, so a card that has never had a log l
 Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP session has the
 rights of the user who logged in). A Lua script and a cron task never have root's rights, even
 when started by root. Anyone may read all of it. A refused change says `<command>: <path>: not
-allowed to change this path (needs root)`. The check reads paths as FatFs does, so case, `\`, `..` and trailing dots
-don't get past it (`/SYS.`, `\var\conf`, `/x/../sys`). SOS's own commands still write `/sys`
+allowed to change this path (needs root)`. The check reads paths as the card does: a name is its
+bytes, so `/SYS`, `/sys.` and `/sys\x` are other names than `/sys`, and `..` doesn't get past it
+(`/x/../sys`). SOS's own commands still write `/sys`
 from any shell, but only from sources the caller can't choose: the logger, and `man install`
 and `timectl zone install`, which download from fixed URLs.
 
@@ -235,8 +236,8 @@ gzip is recognised by its first bytes and decompressed in the same pass. GNU tar
 archives work, long names included. The listing goes through pipes (`tar tf x.tgz | grep src/`).
 Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) §6.
 
-- **Names are checked first.** A leading `/` is removed; names with `..`, names FAT can't store,
-  a name differing only in case from one already extracted, links, devices and FIFOs are skipped
+- **Names are checked first.** A leading `/` is removed; names with `..`, names the card can't
+  store (a `:` or control characters), links, devices and FIFOs are skipped
   with the reason, and the rest is extracted. Protected paths need the console, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
   and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,

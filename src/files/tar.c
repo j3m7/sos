@@ -13,14 +13,12 @@
 // extracted stays.
 //
 // The archive comes from elsewhere, so every name passes §6.3's rules before anything is created:
-// tar_name_clean() (leading '/' removed and said once; "..", FAT's forbidden names and lengths
+// tar_name_clean() (leading '/' removed and said once; "..", names the card refuses and lengths
 // refused), the joined path checked to stay under the target, files_write_allowed() on every
-// create, never the archive itself. FAT ignores case: a name that differs only in case from one
-// written in this run is refused, found by asking the card for the name it has stored (a stat
-// per component, only when the path already exists) and looking that up among hashes of the
-// paths this run created. The same name twice: the later one wins, as Unix tar. An existing
-// file not made by this run is not replaced without -f (files_install_part() moves the old one
-// aside).
+// create, never the archive itself. The paths this run created are kept as hashes. The same name
+// twice: the later one wins, as Unix tar; a name differing only in case is another file (a name
+// is its bytes on the card). An existing file not made by this run is not replaced without -f
+// (files_install_part() moves the old one aside).
 //
 // Lookups (#681): FatFs has no directory index, so each name lookup reads the directory from its
 // start, and a large directory's extraction grows with the square of its size. A new file costs
@@ -67,7 +65,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #include "pico/stdlib.h"
 
@@ -137,7 +134,7 @@ typedef struct {
     char part[PATH_LEN + sizeof(PART)];
     char known_dir[PATH_LEN];       // a directory known to exist (a file's parent, last time)
     char rel[TAR_NAME_MAX];         // the current entry's name, cleaned (tar_name_clean())
-    char work[PATH_LEN];            // start_entry(): j->dest resolved, then as the card spells it
+    char work[PATH_LEN];            // start_entry(): j->dest resolved
     int64_t mtime;                  // the current entry's date
     bool dated;                     // and whether the header gave one (tar_entry_t.dated)
     unsigned files, dirs, skipped;
@@ -302,32 +299,6 @@ static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const ch
     return err;
 }
 
-// The last component of `path` (`len` bytes at `at`) as the card spells it, written over it when
-// the card has it under a name of that length.
-static __attribute__((noinline)) void stored_component(const fs_cred_t *who, char *path,
-                                                       size_t at, size_t len) {
-    fs_stat_t st;
-    if (fs_stat(who, path, &st) == FS_OK && strlen(st.name) == len)
-        memcpy(path + at, st.name, len);
-}
-
-// The name the card has stored for the existing `path` (under the target), in `out`: each
-// component below the target as the card spells it.
-static void stored_name(const fs_cred_t *who, const tarjob_t *j, const char *path, char *out) {
-    size_t base = strcmp(j->target, "/") ? strlen(j->target) : 0;
-    strcpy(out, path);
-    for (size_t i = base + 1; out[i - 1];) {
-        size_t len = strcspn(out + i, "/");
-        char save = out[i + len];
-        out[i + len] = '\0';
-        stored_component(who, out, i, len);
-        out[i + len] = save;
-        i += len + (save ? 1 : 0);
-        if (!save)
-            break;
-    }
-}
-
 // --- directories' dates ------------------------------------------------------------------------
 
 // The directory j->dest, made by this run, has an entry dated `mtime`: kept, to be dated after
@@ -453,27 +424,15 @@ typedef enum {
 static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     const char *name = j->tar.entry.name;
     bool dir = j->tar.entry.kind == TAR_DIR;
-    size_t tlen = strlen(j->target);
-    const fs_cred_t *who = files_cred(sh);
     uint8_t kind;
-    fs_err_t err = kind_at(who, j->dest, &kind);
+    fs_err_t err = kind_at(files_cred(sh), j->dest, &kind);
     if (err == FS_NOENT)
         return WAY_CLEAR;
     if (err != FS_OK) {
         skip(sh, j, name, fs_strerror(err));
         return WAY_SKIP;
     }
-    char *stored = j->work;
-    stored_name(who, j, j->dest, stored);
-    // Made by this run: as spelled here, or as the card spells it (a directory on the way may
-    // have had another case already).
-    bool ours = seen_has(j, j->dest) || seen_has(j, stored);
-    if (strcmp(stored, j->dest) && seen_has(j, stored)) {
-        char msg[PATH_LEN + 32];
-        snprintf(msg, sizeof(msg), "same name as %s on FAT", stored + (tlen > 1 ? tlen + 1 : 1));
-        skip(sh, j, name, msg);
-        return WAY_SKIP;
-    }
+    bool ours = seen_has(j, j->dest);       // made by this run (a name is its bytes)
     bool is_dir = kind == FS_KIND_DIR;
     if (dir) {
         if (!is_dir)
@@ -543,7 +502,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         skip(sh, j, name, "unsafe path");
         return;
     }
-    if (!strcasecmp(j->dest, j->arc) || !strcasecmp(j->part, j->arc)) {
+    if (!strcmp(j->dest, j->arc) || !strcmp(j->part, j->arc)) {
         skip(sh, j, name, "is the archive itself");
         return;
     }

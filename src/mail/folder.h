@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A server's folder name as a Maildir++ directory name on the card (docs/design/email-sync.md
-// §4). Pure C (with FatFs's case table, ffunicode.c), host-tested and fuzzed; it knows nothing
-// of where the account's Maildir is (the caller joins the result to it).
+// §4). Pure C, host-tested and fuzzed; it knows nothing of where the account's Maildir is (the
+// caller joins the result to it).
 //
 // INBOX's children keep INBOX as their first level (".INBOX.Sub"), apart from a top-level "Sub";
 // Dovecot's default puts them at ".Sub", so a Maildir reader set up like it shows them under
@@ -18,10 +18,6 @@
 // and a space at either end become %XX (upper-case hex), so the mapping is reversible and two
 // server names never map to one card name byte for byte. The result is checked with
 // path_name_check(): a server name can't name anything but one directory inside the Maildir.
-//
-// FAT compares names without case: "Work" and "work" would be one directory. mail_folder_same()
-// says whether two mapped names would meet like that, so the caller can leave both out (and say
-// why) rather than mix two folders' mail.
 
 #ifndef SOS_MAIL_FOLDER_H
 #define SOS_MAIL_FOLDER_H
@@ -56,11 +52,5 @@ typedef struct {
 // chosen, nor is a folder that holds only folders.
 void mail_folder_pick(const mail_list_entry_t *list, unsigned n, const char *const *wanted,
                       unsigned nwanted, int *trash, bool *trash_marked, int *targets);
-
-// Would the card see the two mapped names as one (the same apart from case)? Folds every
-// character with fs_name_fold(), the mounted backend's fold: over FatFs its own ff_wtoupper(),
-// so the answer is FatFs's (test_mail_folder_fatfs creates both directories on an exFAT image
-// to check).
-bool mail_folder_same(const char *a, const char *b);
 
 #endif

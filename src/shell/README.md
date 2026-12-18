@@ -110,7 +110,8 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   a path. What Tab adds is spelt for the line (`tab_spell()` in shell_core.c): a space, quote,
   `\`, `|` or `>` backslash-escaped outside quotes, raw inside the open quote (`'` as `'\''`
   inside `'...'`, `"` and `\` escaped inside `"..."`), which stays open (no space after a whole
-  match there); the case rewrite changes only the typed letters, so the spelling stays valid.
+  match there). Names match what was typed byte for byte, case included (a name is its bytes on
+  the card).
   A `SHELL_NOSPACE` word (`https://`) ends with nothing instead of a space, and a word list that
   is a `shell_values_t` (`SHELL_VALUES_OF`) comes from a function: key numbers, saved networks,
   hosts. Those values pass the file-name check; their notes (a key's comment, an SSID) show only

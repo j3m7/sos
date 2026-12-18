@@ -183,24 +183,17 @@ sums_line_kind_t sums_parse_line(char *line, size_t len, const char *tag, size_t
 
 // --- names in a list ---------------------------------------------------------------------------
 
-// A component c[0..n) that FatFs may take as "..": dots and spaces only, two dots or more.
+// Is the component c[0..n) ".."? A name is its bytes: "..." and ".. " are names.
 static bool is_dotdot(const char *c, size_t n) {
-    size_t dots = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (c[i] == '.')
-            dots++;
-        else if (c[i] != ' ')
-            return false;
-    }
-    return dots >= 2;
+    return n == 2 && c[0] == '.' && c[1] == '.';
 }
 
 bool sums_name_safe(const char *name) {
-    if (name[0] == '/' || name[0] == '\\')
+    if (name[0] == '/')
         return false;
     const char *start = name;
     for (const char *p = name;; p++) {
-        if (*p == '\0' || *p == '/' || *p == '\\') {
+        if (*p == '\0' || *p == '/') {
             if (is_dotdot(start, (size_t)(p - start)))
                 return false;
             if (*p == '\0')

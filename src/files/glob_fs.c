@@ -125,9 +125,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     memset(r, 0, sizeof(*r));
-    // Case folded as the card folds when it opens a name (§3.2): fs_name_fold(), over FatFs
-    // its ff_wtoupper(), until phase 4 deletes the folding (ext4.md §6).
-    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, fs_name_fold, NULL};
+    r->fs = (glob_fs_t){dir_open, dir_next, dir_close, NULL};
     r->sh = sh;
     r->start_us = time_us_64();
     return &r->fs;

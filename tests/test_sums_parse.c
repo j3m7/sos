@@ -283,16 +283,17 @@ TEST(relative_names_are_safe) {
 
 TEST(absolute_dotdot_drive_and_control_names_are_unsafe) {
     CHECK(!sums_name_safe("/etc/f"));
-    CHECK(!sums_name_safe("\\f"));
     CHECK(!sums_name_safe(".."));
     CHECK(!sums_name_safe("../f"));
     CHECK(!sums_name_safe("a/../../f"));
     CHECK(!sums_name_safe("a/.."));
-    CHECK(!sums_name_safe("a\\..\\f"));                // FatFs splits at '\' too
-    CHECK(!sums_name_safe("a/.. /f"));                 // FatFs drops trailing spaces and dots
-    CHECK(!sums_name_safe("..."));
-    CHECK(!sums_name_safe(". ./f"));
     CHECK(!sums_name_safe("0:/f"));
+    // A name is its bytes: '\' is a name's, and so are "..." and ".. " (no dot or space dropped).
+    CHECK(sums_name_safe("\\f"));
+    CHECK(sums_name_safe("a\\..\\f"));
+    CHECK(sums_name_safe("a/.. /f"));
+    CHECK(sums_name_safe("..."));
+    CHECK(sums_name_safe(". ./f"));
     CHECK(!sums_name_safe("a\nb"));
     CHECK(!sums_name_safe("a\x01"));
 }

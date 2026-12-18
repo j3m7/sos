@@ -605,8 +605,8 @@ Keep one SSH session open beside the console.
 12. `tar tf /review/pkg.tgz | grep docs/`
     You should see: only the `pkg/docs/` and `pkg/docs/a.txt` lines.
 13. `mkdir /review/out`, then `tar xvf /review/pkg.tgz -C /review/out`
-    You should see: each name as it is extracted; skips as `tar: <name>: <why>`: the link, and
-    one of `README`/`readme` as `same name as pkg/README on FAT` (or the other way round); then
+    You should see: each name as it is extracted, `README` and `readme` both (two files: a name
+    is its bytes); skips as `tar: <name>: <why>`: the link; then
     `<n> files, <n> directories, <n> skipped: <size> from <size> in <time> (<n> KB/s, <n>
     files/s)` (#679). `dmesg | tail 1` shows the same counts as one log line, with the archive and
     the directory.
@@ -617,9 +617,8 @@ Keep one SSH session open beside the console.
     set as each file is closed, #557 and #681), not the time of the extraction.
 15. The same `tar xvf` again.
     You should see: each file, `README` and `readme` both, skipped with `exists (-f replaces
-    it)`. With `-f` added after the archive they are replaced, except the second of the case
-    pair, which is again `same name as ...` (on this board `-f` means overwrite; the archive is always
-    the word after the mode).
+    it)`. With `-f` added after the archive they are replaced (on this board `-f` means
+    overwrite; the archive is always the word after the mode).
 16. `tar xf /review/bad.tar -C /review/out`
     You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped:
     0 bytes in ...` with its time and rate.

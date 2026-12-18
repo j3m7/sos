@@ -18,11 +18,8 @@ INBOX's children keep INBOX as their first level (`.INBOX.Sub`), apart from a to
 Dovecot's default puts them at `.Sub`, so a Maildir reader set up like it shows them under
 `INBOX`.
 `fuzz_mail_folder` checks that the mapping can be undone (so two server names never share a
-directory) and that a mapped name never holds a separator. `mail_folder_same()` says when FAT
-would take two mapped names for one: it folds case with FatFs's own `ff_wtoupper()`
-(`test_mail_folder_fatfs`, which checked it against a real exFAT image, went with FatFs in
-docs/design/ext4.md §17, step 5). `mail folders` leaves both of such a pair out rather than
-mix them.
+directory) and that a mapped name never holds a separator. The card compares names by their
+bytes (ext4), so folders whose names differ only in case ("Work", "work") are two directories.
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
@@ -37,7 +34,7 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 `HEAP_MAIL`).
 
 `store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
-`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197); only `folder.c` still includes FatFs's header, for `ff_wtoupper()`. The account files are root's, in the protected
+`mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md §8, #1197). The account files are root's, in the protected
 `/var/conf`. Writes come only from root commands (`mail add`, `mail remove`,
 `mail sent`) and go as the shell (`files_cred()`, a `who` argument to `mail_store_add()`,
 `_set_sent()` and `_remove()`); reads are SOS's own, of its settings for any shell's mail, and go

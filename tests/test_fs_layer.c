@@ -119,11 +119,11 @@ static const char *got(const char *path) {
     return buf;
 }
 
-// The backend's rules, by what it says (fs_name_fold(), after setup()): over ext4 and the memory
-// backend, whose names are case-sensitive, names, errors, times and identities are Linux's; over
-// FatFs, exFAT's.
+// Both backends left (ext4 and the memory backend) keep Linux's rules for errors, times and
+// identities. The branches for exFAT's that remain below are no longer taken; they go with the
+// rest of phase 4 (docs/design/ext4.md §17). Names are bytes on both: no branch.
 static bool ext4_rules(void) {
-    return fs_name_fold('a') == 'a';
+    return true;
 }
 
 static bool exists(const char *path) {
@@ -269,14 +269,17 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
-    CHECK_EQ(fs_open(&f, &FS_USER, "/a*b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     // The console: for FS_USER the write check refuses a path it can't read (FS_ACCES) first.
     CHECK_EQ(fs_open(&f, &FS_ROOT, "/a:b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x01b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    // exFAT drops trailing dots, which leaves no name; ext4 keeps the name as it is.
-    CHECK_EQ(fs_open(&f, &FS_USER, "/...", FS_O_WRITE | FS_O_CREATE), e4 ? FS_OK : FS_INVAL);
-    if (e4)
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x7f" "b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
+    // A name is its bytes: dots alone, FAT's refused characters and '\' are names like others.
+    static const char *const plain[] = {"/...", "/a*b", "/\"<>?|", "/a\\b"};
+    for (size_t i = 0; i < sizeof plain / sizeof plain[0]; i++) {
+        CHECK_EQ(fs_open(&f, &FS_USER, plain[i], FS_O_WRITE | FS_O_CREATE), FS_OK);
         CHECK_EQ(fs_close(&f), FS_OK);
+    }
+    CHECK_EQ(fs_open(&f, &FS_USER, "\\a", FS_O_READ), FS_INVAL);      // not absolute
     char longname[300] = "/";
     memset(longname + 1, 'n', 256);
     CHECK_EQ(fs_open(&f, &FS_USER, longname, FS_O_WRITE | FS_O_CREATE), FS_NAMETOOLONG);
@@ -328,68 +331,35 @@ TEST(name_length_in_units) {
     CHECK_EQ(strlen(st.name), 254);
 }
 
-// Names as exFAT keeps them: without case, trailing dots and spaces dropped. Over ext4, as given.
+// A name is its bytes: case counts, dots and spaces at its end are part of it, and '\' and FAT's
+// refused characters are ordinary bytes of a name ('/' alone separates).
 TEST(names) {
     setup();
-    if (ext4_rules()) {
-        CHECK_EQ(write_file(&FS_USER, "/Notes.TXT", "n"), FS_OK);
-        CHECK(!exists("/notes.txt"));
-        CHECK(!exists("/Notes.TXT."));
-        CHECK_EQ(write_file(&FS_USER, "/notes.txt", "m"), FS_OK);    // another file
-        CHECK(!strcmp(got("/Notes.TXT"), "n"));
-        CHECK_EQ(fs_mkdir(&FS_USER, "/dir.."), FS_OK);
-        fs_stat_t st;
-        CHECK_EQ(fs_stat(&FS_USER, "/dir..", &st), FS_OK);
-        CHECK(!strcmp(st.name, "dir.."));
-        CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_NOENT);
-        CHECK_EQ(write_file(&FS_USER, "/dir..//./x", "x"), FS_OK);   // doubled '/', "."
-        CHECK(exists("/dir../x"));
-        CHECK(exists("\\dir..\\x"));                                 // '\' separates too
-        CHECK(exists("/dir../../dir../x"));                          // ".." goes up
-        CHECK_EQ(fs_stat(&FS_USER, "/dir../x/..", &st), FS_NOTDIR);
-        return;
-    }
     CHECK_EQ(write_file(&FS_USER, "/Notes.TXT", "n"), FS_OK);
-    CHECK(exists("/notes.txt"));
-    CHECK(exists("/NOTES.TXT. "));
-    fs_stat_t st;
-    CHECK_EQ(fs_stat(&FS_USER, "/NOTES.txt", &st), FS_OK);
-    CHECK(!strcmp(st.name, "Notes.TXT"));                           // as it was made
+    CHECK(!exists("/notes.txt"));
+    CHECK(!exists("/Notes.TXT."));
+    CHECK(!exists("/Notes.TXT "));
+    CHECK_EQ(write_file(&FS_USER, "/notes.txt", "m"), FS_OK);        // another file
+    CHECK_EQ(write_file(&FS_USER, "/notes.txt ", "s"), FS_OK);       // and another
+    CHECK(!strcmp(got("/Notes.TXT"), "n"));
+    CHECK(!strcmp(got("/notes.txt"), "m"));
+    CHECK(!strcmp(got("/notes.txt "), "s"));
     CHECK_EQ(fs_mkdir(&FS_USER, "/dir.."), FS_OK);
-    CHECK_EQ(fs_stat(&FS_USER, "/DIR", &st), FS_OK);
-    CHECK(!strcmp(st.name, "dir"));
-    CHECK_EQ(write_file(&FS_USER, "/dir//./x", "x"), FS_OK);         // doubled '/', "."
-    CHECK(exists("/dir/x"));
-}
-
-// fs_name_fold() is the backend's (decision 28). Both backends here fold ASCII letters to upper
-// case, as FatFs does, and leave a code point above U+FFFF alone; with no backend, as before
-// fs_init() or over a backend whose names are case-sensitive, nothing folds.
-TEST(name_fold) {
-    setup();
-    if (ext4_rules()) {                     // case-sensitive: nothing folds
-        CHECK_EQ(fs_name_fold('a'), 'a');
-        CHECK_EQ(fs_name_fold('Q'), 'Q');
-        CHECK_EQ(fs_name_fold(0xe4), 0xe4);
-        CHECK_EQ(fs_name_fold(0x10428), 0x10428);
-        CHECK_EQ(write_file(&FS_USER, "/Fold.txt", "f"), FS_OK);
-        CHECK(!exists("/fOLD.TXT"));
-        return;
-    }
-    CHECK_EQ(fs_name_fold('a'), 'A');
-    CHECK_EQ(fs_name_fold('z'), 'Z');
-    CHECK_EQ(fs_name_fold('Q'), 'Q');
-    CHECK_EQ(fs_name_fold('1'), '1');
-    CHECK_EQ(fs_name_fold('_'), '_');
-    CHECK_EQ(fs_name_fold(0), 0);
-    CHECK_EQ(fs_name_fold(0x10428), 0x10428);                       // Deseret small letter
-    CHECK_EQ(fs_name_fold(0x10ffff), 0x10ffff);
-    CHECK_EQ(write_file(&FS_USER, "/Fold.txt", "f"), FS_OK);        // and names agree with it
-    CHECK(exists("/fOLD.TXT"));
-    fs_init(NULL);
-    CHECK_EQ(fs_name_fold('a'), 'a');
-    CHECK_EQ(fs_name_fold(0xe4), 0xe4);
-    setup();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/dir..", &st), FS_OK);
+    CHECK(!strcmp(st.name, "dir.."));
+    CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_NOENT);
+    CHECK_EQ(write_file(&FS_USER, "/dir..//./x", "x"), FS_OK);       // doubled '/', "."
+    CHECK(exists("/dir../x"));
+    CHECK(exists("/dir../../dir../x"));                              // ".." goes up
+    CHECK_EQ(fs_stat(&FS_USER, "/dir../x/..", &st), FS_NOTDIR);
+    CHECK_EQ(write_file(&FS_USER, "/dir..\\x", "b"), FS_OK);         // one name, in the root
+    CHECK_EQ(fs_stat(&FS_USER, "/dir..\\x", &st), FS_OK);
+    CHECK(!strcmp(st.name, "dir..\\x"));
+    CHECK(!strcmp(got("/dir../x"), "x"));
+    CHECK_EQ(write_file(&FS_USER, "/q?\"*<>|", "q"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/q?\"*<>|", &st), FS_OK);
+    CHECK(!strcmp(st.name, "q?\"*<>|"));
 }
 
 TEST(seek_past_end) {
@@ -572,7 +542,7 @@ TEST(directories_named_by_themselves) {
         bool root;
     } paths[] = {
         { "/", true }, { "//", true }, { "/.", true }, { "/d/..", true }, { "/..", true },
-        { "/d/../d/..", true }, { "\\", true }, { "/d/.", false }, { "/d/", false },
+        { "/d/../d/..", true }, { "/d/.", false }, { "/d/", false },
         { "/d/./", false },
     };
     for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
@@ -590,7 +560,8 @@ TEST(directories_named_by_themselves) {
     CHECK(!strcmp(st.name, "d") && st.id.ino == d.id.ino);
     CHECK_EQ(fs_stat(&FS_USER, "/x/..", &st), FS_NOPATH);
     CHECK_EQ(fs_stat(&FS_USER, "/d/f/..", &st), FS_NOTDIR);
-    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_INVAL);
+    CHECK_EQ(fs_stat(&FS_USER, "/a:b", &st), FS_INVAL);
+    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_NOENT);         // a name like any other
 }
 
 // An open to append without FS_O_CREATE: a missing file isn't made, a directory is refused, and
@@ -762,7 +733,7 @@ TEST(mkdir_and_list) {
     setup();
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_EXIST);
-    CHECK_EQ(fs_mkdir(&FS_USER, "/D"), ext4_rules() ? FS_OK : FS_EXIST);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/D"), FS_OK);                       // another name
     CHECK_EQ(fs_mkdir(&FS_USER, "/x/y"), FS_NOPATH);
     CHECK_EQ(fs_mkdir(&FS_USER, "/"), FS_EXIST);
     put("/d/a", "1");
@@ -867,17 +838,13 @@ TEST(rename_names) {
     CHECK_EQ(fs_rename(&FS_USER, "/a", "/d/a2", 0), FS_OK);
     CHECK(!exists("/a"));
     CHECK(!strcmp(got("/d/a2"), "1"));
-    CHECK_EQ(fs_rename(&FS_USER, "/d/a2", "/d/A2", 0), FS_OK);       // a change of case
+    CHECK_EQ(fs_rename(&FS_USER, "/d/a2", "/d/A2", 0), FS_OK);       // another name altogether
     fs_stat_t st;
-    if (ext4_rules()) {                     // another name altogether
-        CHECK_EQ(fs_stat(&FS_USER, "/d/a2", &st), FS_NOENT);
-        CHECK_EQ(fs_stat(&FS_USER, "/d/A2", &st), FS_OK);
-        CHECK_EQ(fs_rename(&FS_USER, "/d/A2", "/d/A2", 0), FS_OK);   // onto itself
-        CHECK_EQ(fs_rename(&FS_USER, "/d", "/d/sub", 0), FS_INVAL);  // into itself
-    } else {
-        CHECK_EQ(fs_stat(&FS_USER, "/d/a2", &st), FS_OK);
-    }
+    CHECK_EQ(fs_stat(&FS_USER, "/d/a2", &st), FS_NOENT);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/A2", &st), FS_OK);
     CHECK(!strcmp(st.name, "A2"));
+    CHECK_EQ(fs_rename(&FS_USER, "/d/A2", "/d/A2", 0), FS_OK);       // onto itself
+    CHECK_EQ(fs_rename(&FS_USER, "/d", "/d/sub", 0), FS_INVAL);      // into itself
     CHECK_EQ(fs_rename(&FS_USER, "/nope", "/c", 0), FS_NOENT);
     CHECK_EQ(fs_rename(&FS_USER, "/b", "/x/b", 0), FS_NOPATH);
     CHECK_EQ(fs_rename(&FS_USER, "/b", "/c", 2), FS_INVAL);          // no such flag
@@ -961,8 +928,10 @@ static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
 }
 
 TEST(write_check_each_call) {
-    static const char *const protected[] = { "/sys/x", "/var/conf/x", "/SYS/x", "/var" };
-    static const char *const open_paths[] = { "/home/x", "/var/mail/x", "/sysx" };
+    static const char *const protected[] = { "/sys/x", "/var/conf/x", "/sys/a\\b", "/var" };
+    // Other names than the protected ones (a name is its bytes).
+    static const char *const open_paths[] = { "/home/x", "/var/mail/x", "/sysx", "/SYS/x",
+                                              "/sys.", "/sys\\x" };
     const fs_cred_t *creds[] = { &FS_USER, &FS_ROOT, &FS_SYSTEM };
     for (int call = 0; call < 7; call++) {
         bool make = call == 3;
@@ -1035,8 +1004,8 @@ TEST(table_conflicts) {
     setup();
     put("/f", "abc");
     fs_file_t r1, r2, w;
-    // Other spellings of the same file: exFAT's case and trailing dot, or ext4's '//' and ".".
-    const char *alias1 = ext4_rules() ? "//f" : "/F", *alias2 = ext4_rules() ? "/./f" : "/f.";
+    // Other spellings of the same file: '//' and ".".
+    const char *alias1 = "//f", *alias2 = "/./f";
     CHECK_EQ(fs_open(&r1, &FS_USER, "/f", FS_O_READ), FS_OK);
     CHECK_EQ(fs_open(&r2, &FS_USER, alias1, FS_O_READ), FS_OK);     // readers share
     CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_BUSY);
@@ -1090,7 +1059,7 @@ TEST(table_remove_rename_busy) {
     fs_file_t r;
     CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
-    CHECK_EQ(fs_remove(&FS_USER, ext4_rules() ? "/./f" : "/F"), FS_BUSY);
+    CHECK_EQ(fs_remove(&FS_USER, "/./f"), FS_BUSY);
     CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
     // An open destination: a plain rename can't take its name, so FS_EXIST on every backend;
     // the layer checks a destination only for a replace (FatFs's lock looks at the source only).
@@ -1274,8 +1243,7 @@ TEST(log_rewrite_revokes) {
         check_revoked(&r);
         // A reader that opens afterwards is an ordinary one.
         CHECK_EQ(fs_open(&r, &FS_USER, LOG, FS_O_READ), FS_OK);
-        CHECK_EQ(fs_open(&w, &FS_SYSTEM, ext4_rules() ? "/sys//log/sos.log" : "/sys/log/sos.LOG",
-                         FS_O_WRITE | FS_O_APPEND), FS_OK);
+        CHECK_EQ(fs_open(&w, &FS_SYSTEM, "/sys//log/sos.log", FS_O_WRITE | FS_O_APPEND), FS_OK);
         CHECK_EQ(fs_close(&w), FS_OK);
         CHECK_EQ(fs_close(&r), FS_OK);
     }
@@ -1850,7 +1818,6 @@ TEST_MAIN(
     RUN(handle_modes);
     RUN(open_errors);
     RUN(names);
-    RUN(name_fold);
     RUN(name_length_in_units);
     RUN(seek_past_end);
     RUN(truncate_at_position);

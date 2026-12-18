@@ -270,17 +270,6 @@ fs_card_t fs_card_id(void);                     // the card mounted now (§4.3)
 fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
-// One character's case fold as the mounted backend compares names (decision 28): two names that
-// differ in case are one name on the card when their code points, one by one, fold alike. Over
-// FatFs a code point in the Basic Multilingual Plane goes through FatFs's up-case table
-// (ff_wtoupper()) and one above U+FFFF stays itself, as exFAT compares names; a backend whose
-// names are case-sensitive (ext4) gives c unchanged, as does the layer before fs_init(). For
-// callers that must agree with the card on which names are the same (mail_folder_same(), the
-// shell's patterns), so that they need no file system's header. Phase 4 makes names
-// case-sensitive and deletes the folding (§6). It reads no card, and any code point (or a stray
-// byte's value) is a valid argument.
-uint32_t fs_name_fold(uint32_t c);
-
 // Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
 // fs_set_times() would otherwise refuse with FS_INVAL: over FatFs 1980 to 2107 (FAT's dates, in
 // local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than

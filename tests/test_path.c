@@ -41,17 +41,15 @@ TEST(dots_and_slashes) {
     CHECK_RESOLVE("/ab", "../ab/../cd", "/cd");
 }
 
-// '\' separates like '/', as FatFs reads it, so no ".." is left for FatFs to follow: on exFAT,
-// where directories have no ".." entry, it would stay put instead (#299).
-TEST(backslash_separates) {
-    CHECK_RESOLVE("/", "/var/log/..\\x", "/var/x");
-    CHECK_RESOLVE("/", "/certs/..\\roots.pem", "/roots.pem");
-    CHECK_RESOLVE("/var/log", "..\\x", "/var/x");
-    CHECK_RESOLVE("/docs", "\\a\\b", "/a/b");   // a leading '\' is the root
-    CHECK_RESOLVE("/docs", "a\\.\\b\\", "/docs/a/b");
-    CHECK_RESOLVE("/", "a\\\\b//\\c", "/a/b/c");
-    CHECK_RESOLVE("/a/b", "..\\..\\..", "/");
-    CHECK_RESOLVE("/", "\\", "/");
+// '\' is a byte of a name, as the card (ext4) reads it: only '/' separates, and "..\x" is a name,
+// not the parent.
+TEST(backslash_is_a_name_byte) {
+    CHECK_RESOLVE("/", "/var/log/..\\x", "/var/log/..\\x");
+    CHECK_RESOLVE("/var/log", "..\\x", "/var/log/..\\x");
+    CHECK_RESOLVE("/docs", "\\a\\b", "/docs/\\a\\b");  // relative: a leading '\' isn't the root
+    CHECK_RESOLVE("/", "a\\\\b//\\c", "/a\\\\b/\\c");
+    CHECK_RESOLVE("/a/b", "..\\..", "/a/b/..\\..");
+    CHECK_RESOLVE("/", "\\", "/\\");
 }
 
 TEST(too_long_is_refused) {
@@ -94,31 +92,31 @@ TEST(protected_dir) {
     CHECK(!path_is_protected("/x.sys"));
 }
 
-TEST(protected_dir_fatfs_aliases) {
-    // Names FatFs resolves to the same directory.
-    CHECK(path_is_protected("/SYS/x"));           // case-insensitive
-    CHECK(path_is_protected("/Sys"));
-    CHECK(path_is_protected("/sys./x"));          // trailing dots and spaces are stripped
-    CHECK(path_is_protected("/sys ./x"));
-    CHECK(path_is_protected("/sys. . ."));
-    CHECK(path_is_protected("\\sys\\x"));         // '\' is a separator too
-    CHECK(path_is_protected("/sys\\x"));
+TEST(protected_dir_spellings) {
+    // Spellings of the same directory.
     CHECK(path_is_protected("//sys//x"));
     CHECK(path_is_protected("/./sys/./x"));
     CHECK(path_is_protected("/docs/../sys/x"));   // ".." is followed
-    CHECK(path_is_protected("/docs\\..\\sys"));
     CHECK(path_is_protected("/a/b/../../sys"));
-    // ".." leaves the directory in path_resolve() but stays in it on exFAT, which has no ".."
-    // entries: FatFs would open /var/conf/x and /sys/log/auth.log there (#299).
+    CHECK(path_is_protected("/../sys"));          // ".." clamped at the root
+    // ".." is also taken as staying where it is (as FatFs read it on exFAT, #299): refusing more.
+    CHECK(path_is_protected("/sys/../x"));
+    CHECK(!path_is_protected("/x/../y"));
+    // A name is its bytes: these are names in /sys, so protected...
     CHECK(path_is_protected("/var/conf/..\\x"));
     CHECK(path_is_protected("/sys/..\\roots.pem"));
-    // Names FatFs treats as different, so not protected.
-    CHECK(!path_is_protected("/ sys/x"));         // leading spaces are kept
-    CHECK(path_is_protected("/sys/../x"));        // /sys/x on exFAT (see above)
-    CHECK(!path_is_protected("/x/../y"));           // /y resolved, /x/y on exFAT
-    CHECK(!path_is_protected("/.. /sys"));        // ".. " is a (bad) name, not the parent...
-    CHECK(path_is_protected("/../sys"));          // ...but ".." is, clamped at the root
-    CHECK(!path_is_protected("/sy\xc5\xbf"));       // U+017F isn't case-folded to 's' by FatFs
+    // ...and these are other names than "sys", so not.
+    CHECK(!path_is_protected("/SYS/x"));
+    CHECK(!path_is_protected("/Sys"));
+    CHECK(!path_is_protected("/sys./x"));
+    CHECK(!path_is_protected("/sys ./x"));
+    CHECK(!path_is_protected("/sys. . ."));
+    CHECK(!path_is_protected("\\sys\\x"));
+    CHECK(!path_is_protected("/sys\\x"));
+    CHECK(!path_is_protected("/docs\\..\\sys"));
+    CHECK(!path_is_protected("/ sys/x"));
+    CHECK(!path_is_protected("/.. /sys"));        // ".. " is a name, not the parent
+    CHECK(!path_is_protected("/sy\xc5\xbf"));
 }
 
 TEST(conf_dir_is_protected) {
@@ -138,19 +136,20 @@ TEST(conf_dir_is_protected) {
     CHECK(!path_is_protected("/conf"));
 }
 
-TEST(conf_dir_fatfs_aliases) {
-    CHECK(path_is_protected("/VAR/CONF/auth.log"));
-    CHECK(path_is_protected("/Var/Conf"));
-    CHECK(path_is_protected("/var./conf./x"));
-    CHECK(path_is_protected("/var /conf /x"));
-    CHECK(path_is_protected("\\var\\conf\\auth.log"));
+TEST(conf_dir_spellings) {
+    CHECK(!path_is_protected("/VAR/CONF/auth.log"));         // other names (bytes)
+    CHECK(!path_is_protected("/Var/Conf"));
+    CHECK(!path_is_protected("/var/Conf"));
+    CHECK(!path_is_protected("/var/conf./x"));
+    CHECK(!path_is_protected("/var/conf /x"));
+    CHECK(!path_is_protected("/var\\conf\\auth.log"));
     CHECK(path_is_protected("/var//conf"));
     CHECK(path_is_protected("/var/./conf/x"));
     CHECK(path_is_protected("/var/tmp/../conf/x"));
     CHECK(path_is_protected("/docs/../var/conf"));
     CHECK(path_is_protected("/var/conf/../conf/x"));
     CHECK(path_is_protected("/var/conf/../mail"));   // /var/conf/mail on exFAT
-    CHECK(path_is_protected("/VAR."));
+    CHECK(!path_is_protected("/VAR."));
     CHECK(path_is_protected("/var/conf\x01"));      // fails closed like /sys
 }
 
@@ -198,10 +197,12 @@ TEST(old_store_paths_are_not_protected) {
 TEST(console_only_is_said_positively) {
     CHECK(path_is_root_only("/sys"));
     CHECK(path_is_root_only("/sys/x.sh"));
-    CHECK(path_is_root_only("/SYS./x.sh"));                  // as FatFs matches names
+    CHECK(!path_is_root_only("/SYS/x.sh"));                  // another name (bytes)
+    CHECK(!path_is_root_only("/sys./x.sh"));
     CHECK(path_is_root_only("/var/conf"));
     CHECK(path_is_root_only("/var/conf/jobs/x.sh"));
-    CHECK(path_is_root_only("/Var/Conf./x.lua"));
+    CHECK(!path_is_root_only("/Var/Conf/x.lua"));
+    CHECK(!path_is_root_only("\\sys\\x.sh"));
     CHECK(path_is_root_only("/sys/../sys/x.sh"));
     CHECK(!path_is_root_only("/var"));
     CHECK(!path_is_root_only("/var/"));
@@ -227,6 +228,8 @@ TEST(name_check) {
     static const char *const ok[] = {
         "pkg-1.2.tar.gz", "SHA256SUMS", "a", ".hidden", "my file.txt", "caf\xc3\xa9",
         "\xe6\x97\xa5\xe6\x9c\xac", "\xf0\x9f\x98\x80", "a+b=c,d;e[f]", "x..y",
+        // A name is its bytes: no longer refused as FAT refused them.
+        "a\\b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "trailing.", "trailing ", "...",
     };
     for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
         const char *why = path_name_check(ok[i]);
@@ -235,8 +238,7 @@ TEST(name_check) {
             fprintf(stderr, "  \"%s\": %s\n", ok[i], why);
     }
     static const char *const bad[] = {
-        "", ".", "..", "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b",
-        "trailing.", "trailing ", "a\x01", "\x1b[2J", "a\x7f",
+        "", ".", "..", "a/b", "a:b", "a\x01", "\x1b[2J", "a\x7f",
         "\xc2\x9b" "x",                     // C1 CSI, UTF-8-encoded
         "\xff", "\xc3", "\xc3(", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
     };
@@ -263,17 +265,17 @@ TEST(name_check) {
 TEST_MAIN(
     RUN(relative_and_absolute);
     RUN(dots_and_slashes);
-    RUN(backslash_separates);
+    RUN(backslash_is_a_name_byte);
     RUN(too_long_is_refused);
     RUN(basename);
     RUN(join);
     RUN(protected_dir);
     RUN(conf_dir_is_protected);
-    RUN(conf_dir_fatfs_aliases);
+    RUN(conf_dir_spellings);
     RUN(var_data_is_writable);
     RUN(old_store_paths_are_not_protected);
     RUN(console_only_is_said_positively);
-    RUN(protected_dir_fatfs_aliases);
+    RUN(protected_dir_spellings);
     RUN(protected_dir_fails_closed);
     RUN(name_check);
 )

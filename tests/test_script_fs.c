@@ -322,7 +322,6 @@ TEST(a_root_shell_runs_a_script_only_from_sys_or_var_conf) {
     CHECK(!strcmp(resolved("/sys/x.sh"), "/sys/x.sh"));
     CHECK(!strcmp(resolved("/var/conf/x.sh"), "/var/conf/x.sh"));
     CHECK(!strcmp(resolved("/var/conf/jobs/x.sh"), "/var/conf/jobs/x.sh"));
-    CHECK(!strcmp(resolved("/Var/Conf/x.sh"), "/Var/Conf/x.sh"));       // as the layer matches names
     CHECK(!strcmp(resolved("/var/conf//x.sh"), "/var/conf/x.sh"));
     CHECK(!strcmp(resolved("/var/conf/./x.sh"), "/var/conf/x.sh"));
     CHECK(!strcmp(resolved("/var/conf/jobs/../x.sh"), "/var/conf/x.sh"));
@@ -334,6 +333,7 @@ TEST(a_root_shell_runs_a_script_only_from_sys_or_var_conf) {
         "/var/conf/../x.sh", "/var/conf/../lua/x.sh", "/sys/../x.sh", "/sys/../tmp/x.sh",
         "/tmp/../sys/../x.sh", "/var/conf/../../x.sh", "/var/../x.sh", "//x.sh", "/var",
         "/var/conf/..", "..", "../x.sh", "0:/sys/x.sh", "/sys:/x.sh", "/sys/a:b.sh",
+        "/Var/Conf/x.sh", "/SYS/x.sh", "/sys\\x.sh",
     };
     for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         if (resolved(refused[i])) {

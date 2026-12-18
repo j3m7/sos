@@ -106,10 +106,6 @@ static void fake_close(glob_fs_t *fs) {
     (void)fs;
 }
 
-static uint32_t fold(uint32_t c) {
-    return c >= 'a' && c <= 'z' ? c - 32 : c;
-}
-
 glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
     *why = NULL;
     if (card_fails) {
@@ -118,7 +114,7 @@ glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
         return NULL;
     }
     fake_t *f = calloc(1, sizeof(*f));
-    f->fs = (glob_fs_t){fake_open, fake_next, fake_close, fold, NULL};
+    f->fs = (glob_fs_t){fake_open, fake_next, fake_close, NULL};
     return &f->fs;
 }
 

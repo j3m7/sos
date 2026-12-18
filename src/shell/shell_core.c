@@ -3950,10 +3950,6 @@ static size_t text_columns(const char *text, size_t len) {
     return cols;
 }
 
-static char ascii_lower(char c) {
-    return c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;
-}
-
 typedef struct {
     char first[SHELL_LINE_MAX + 1];     // the first match: a copy (a file name's buffer is reused)
     bool have;
@@ -3974,8 +3970,8 @@ static void tab_collect(const char *word, char end, const char *note, void *arg)
         m->first_end = end;
         m->common = n;
     } else {
-        size_t i = 0;               // file names match in any ASCII case (complete.h)
-        while (i < m->common && ascii_lower(word[i]) == ascii_lower(m->first[i]))
+        size_t i = 0;
+        while (i < m->common && word[i] == m->first[i])
             i++;
         m->common = i;
     }
@@ -4085,10 +4081,6 @@ static size_t tab_spell(const complete_at_t *at, const char *text, size_t n, cha
     return len;
 }
 
-static bool ascii_letter(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
 static void line_tab(shell_t *sh, bool again) {
     size_t n;
     complete_at_t at;
@@ -4127,23 +4119,6 @@ static void line_tab(shell_t *sh, bool again) {
         if (end)
             out[add++] = end;
         history_edited(sh);
-        // A file name typed in another case: write its letters again in the name's own. Only
-        // ASCII letters differ, and on the line each letter is a character of the word as it is
-        // (no quoting involves a letter), so the last letters typed are, in order, the letters
-        // of m.first[0..typed). The bytes and the columns stay the same.
-        // The screen follows at the next edit_flush(): the renderer redraws from the first
-        // letter that changed.
-        size_t i = sh->le.cursor;
-        for (size_t j = typed; j > 0; j--) {
-            if (!ascii_letter(m.first[j - 1]))
-                continue;
-            while (i > at.start && !ascii_letter(sh->le.text[i - 1]))
-                i--;
-            if (i == at.start)
-                break;
-            --i;
-            sh->le.text[i] = m.first[j - 1];
-        }
         lineedit_insert(&sh->le, out, add);
         return;
     }

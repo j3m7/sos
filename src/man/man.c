@@ -1003,7 +1003,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         return;
     }
     shell_eprintf(sh, "checking %s\n", j->src_path);
-    if (strcasecmp(j->src_path, MAN_KEPT) != 0) {  // a reinstall from the kept copy keeps it
+    if (strcmp(j->src_path, MAN_KEPT) != 0) {      // a reinstall from the kept copy keeps it
         j->copying = true;
         if (!keep_open(sh, j))
             j->copying = false;

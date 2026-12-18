@@ -239,7 +239,8 @@ static bool is_dir(const fs_cred_t *who, const char *path) {
 }
 
 // cp/mv to a directory: the destination is <dir>/<basename of the source>. Unless that directory
-// is the source itself (`mv docs Docs`): then it's a rename in place (#492).
+// is the source itself (`mv docs docs`): then the destination stays, and is refused as the same
+// (#492).
 // Also gives samepath_move(src, the final dst) (same) and what it found of src (ss), from the
 // lookups it makes anyway: in a large directory each lookup scans it (#1011).
 static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
@@ -249,7 +250,7 @@ static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
     // As is_dir(dst): a path too long to compare is looked up by itself.
     bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(files_cred(sh), dst)
                                           : ds.found && ds.st.kind == FS_KIND_DIR;
-    if (!dir || *same == SAMEPATH_SAME || *same == SAMEPATH_RESPELLED)
+    if (!dir || *same == SAMEPATH_SAME)
         return true;
     char d[PATH_LEN];
     strcpy(d, dst);
@@ -1087,8 +1088,8 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     }
     if (!may_write(sh, "cp", j->part_path))
         return false;
-    // (same: samepath_move(src, dst), from dest_for(): also under another spelling.)
-    if (same == SAMEPATH_SAME || same == SAMEPATH_RESPELLED) {
+    // (same: samepath_move(src, dst), from dest_for(): the same path, or the same inode.)
+    if (same == SAMEPATH_SAME) {
         if (many)
             files_say(sh, true, "cp: ", a, ": source and destination are the same", NULL);
         else

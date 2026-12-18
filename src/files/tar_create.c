@@ -42,7 +42,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 #include "pico/stdlib.h"
 
@@ -271,7 +270,7 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 // The file j->abs: checked, opened, its header; its data follows in later pieces. False if the
 // job must stop.
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
-    if (!strcasecmp(j->abs, j->arc) || !strcasecmp(j->abs, j->part)) {
+    if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
         skip(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }

@@ -7,11 +7,10 @@
 // the card (an open with any flag but read, mkdir, remove, rename, replace, and the calls that
 // set a time, a mode or an owner) aborts if the card would take its path as a protected one
 // (/sys, /var itself, /var/conf; docs/design/fs-layout.md §3), before it acts and whatever it
-// returns: the path read as ext4 reads it (ext4_model.h) and, while FatFs is still built, as
-// FatFs would (fat_model.h). A close that carries a time isn't judged: it has a handle and no
-// path, and the open that gave the handle was judged if it could write. A rename of a
-// directory into itself, where FatFs and this card both read it so, aborts: FatFs would lose
-// the tree (#492). A file closed under the fake lwIP's lock aborts (#525).
+// returns: the path read as ext4 reads it (ext4_model.h). A close that carries a time isn't
+// judged: it has a handle and no path, and the open that gave the handle was judged if it could
+// write. A rename of a directory into itself aborts: a file system that doesn't check would
+// lose the tree (#492). A file closed under the fake lwIP's lock aborts (#525).
 
 #ifndef SOS_FUZZ_MEMCARD_H
 #define SOS_FUZZ_MEMCARD_H

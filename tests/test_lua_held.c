@@ -776,6 +776,99 @@ TEST(a_removed_carry_doesnt_come) {
     }
 }
 
+// A name is its bytes (#1380): removing a look-alike of the carry between pages (another case,
+// a trailing dot, a non-ASCII letter for an ASCII one) keeps the carry, and every entry comes
+// once. Each base name has its three look-alikes on the card; the listing goes a small page at a
+// time until the carry is a base name, then the script removes the carry's look-alikes.
+#define LOOKS 4
+static void look_alike(char *out, size_t cap, int i, int form) {
+    switch (form) {
+    case 0: snprintf(out, cap, "entry-%04d", i); break;
+    case 1: snprintf(out, cap, "ENTRY-%04d", i); break;
+    case 2: snprintf(out, cap, "entry-%04d.", i); break;
+    default: snprintf(out, cap, "\xd0\xb5ntry-%04d", i); break;  // Cyrillic ie (U+0435) for e
+    }
+}
+
+TEST(removing_a_look_alike_of_the_carry_keeps_it) {
+    enum { BASES = 40, ALL = BASES * LOOKS };
+    card_new();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
+    static char all[ALL][32];
+    for (int i = 0; i < BASES; i++)
+        for (int f = 0; f < LOOKS; f++) {
+            char p[64];
+            look_alike(all[i * LOOKS + f], sizeof(all[0]), i, f);
+            snprintf(p, sizeof(p), "/d/%s", all[i * LOOKS + f]);
+            CHECK(layer_put_file(p, 1, (uint32_t)(i * LOOKS + f), 0));
+        }
+    memset(&h, 0, sizeof(h));
+    now_t = 1000000;
+    static int came[ALL];
+    static bool removed[ALL];
+    memset(came, 0, sizeof(came));
+    memset(removed, 0, sizeof(removed));
+    uint64_t resume = 0;
+    uint32_t id = 0, used;
+    int64_t count;
+    static uint8_t small[256];
+    int base = -1;
+    // Small pages until the carry is a base name ("entry-NNNN").
+    while (base < 0) {
+        CHECK_EQ(lua_held_list(&h, "/d", &resume, &id, 1, now_t, small, sizeof(small), &used,
+                               &count), FS_OK);
+        if (count == 0)
+            break;
+        const uint8_t *q = small;
+        for (int64_t k = 0; k < count; k++) {
+            const char *name = (const char *)q + 5;
+            for (int j = 0; j < ALL; j++)
+                came[j] += !strcmp(all[j], name);
+            q += 5 + strlen(name) + 1;
+        }
+        int i;
+        char tail;
+        if (h.has_carry && strlen(h.carry.name) == 10 &&
+            sscanf(h.carry.name, "entry-%4d%c", &i, &tail) == 1)
+            base = i;
+    }
+    CHECK(base >= 0);
+    if (base < 0) {
+        lua_held_release(&h);
+        return;
+    }
+    char carry[sizeof(h.carry.name)];
+    memcpy(carry, h.carry.name, sizeof(carry));
+    for (int f = 1; f < LOOKS; f++) {                   // ENTRY-NNNN, entry-NNNN., еntry-NNNN
+        char p[64];
+        snprintf(p, sizeof(p), "/d/%s", all[base * LOOKS + f]);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
+        lua_held_removed(&h, p);
+        removed[base * LOOKS + f] = true;
+        CHECK(h.open);
+        CHECK(h.has_carry && !strcmp(h.carry.name, carry));     // kept
+    }
+    static char names[300][80];
+    int n, fr;
+    while ((n = page_names("/d", &resume, &id, names, 300, &fr)) > 0)
+        for (int k = 0; k < n; k++) {
+            int j = 0;
+            while (j < ALL && strcmp(all[j], names[k]))
+                j++;
+            CHECK(j < ALL);
+            if (j < ALL) {
+                CHECK(!removed[j] || came[j] == 0);     // a removed name: not after its removal
+                came[j]++;
+            }
+        }
+    CHECK_EQ(fr, FS_OK);
+    CHECK_EQ(came[base * LOOKS], 1);                    // the carry came
+    for (int j = 0; j < ALL; j++)
+        CHECK(came[j] == 1 || (removed[j] && came[j] == 0));   // every entry, once
+    lua_held_release(&h);
+    card_end();
+}
+
 // A directory removed and made again between pages (another inode) isn't read on:
 // LUA_HELD_FILE_CHANGED, nothing held.
 TEST(a_replaced_directory_is_refused) {
@@ -874,6 +967,7 @@ TEST_MAIN(
     RUN(deleting_each_entry_given_skips_none);
     RUN(deleting_entries_not_given_yet_skips_no_other);
     RUN(a_removed_carry_doesnt_come);
+    RUN(removing_a_look_alike_of_the_carry_keeps_it);
     RUN(a_replaced_directory_is_refused);
     RUN(two_listings_in_turn_keep_their_places);
     RUN(a_child_of_the_held_directory);
