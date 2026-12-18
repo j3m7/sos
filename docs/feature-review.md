@@ -886,9 +886,10 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    You should see: the first five decoded lines twice (the view's slot is given back each time,
    #530), then the stored header, undecoded.
 25. Only if step 23 listed a part: `mail save <name> 1 <part>`
-   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`,
-   the file named after the attachment made safe for FAT (no directories, no hidden characters,
-   #529). The same again numbers the new file (`-2`) rather than replacing it; `-f` replaces.
+   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`, the
+   file named after the attachment made safe (no directories, none of the characters Windows and
+   FAT names refuse, no hidden characters, #529). The same again numbers the new file (`-2`) rather
+   than replacing it; `-f` replaces.
 26. `mail flag <name> 1 flagged`, `mail list <name> | head 1`, `mail flag <name> 1 unflagged`,
    then `mail sync <name>`
    You should see: `F` on the line after the first flag, gone after the second; the INBOX line

@@ -276,7 +276,7 @@ there, so a failed download never touches a file already at `path`: refreshing a
 A failure removes the `.part` file once anything was written to it; Ctrl-C leaves it. A
 `<path>.part` already there is someone's file: the call returns `nil` and `exists (move or
 remove it)`, and leaves it as it was. The one
-exception is the replace itself: the old file is removed first (FatFs can't rename over a file).
+exception is the replace itself: the old file is removed first, then the `.part` renamed.
 If the rename then fails (the card went, say), the `.part` is kept, and the message says so:
 `<why>: <path> was removed; the download is at <path>.part`.
 
@@ -669,17 +669,16 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   reading it, and for about two seconds after the last piece. A script that then reads on gets
   the file opened again at its place, or an error if it's gone. A card changed mid-read fails the read with "the card changed".
   `sos.lines` and `sos.read` with an offset also check, each time the file is opened again, that
-  it's the same file (its first cluster over FatFs, its inode and generation over ext4), not
+  it's the same file (its inode and generation), not
   smaller than when it was last opened nor than the place reached, and not saved again at
   the same size (#1270): otherwise "the file was replaced or cut while being read". That
   catches a replacement (a `.part` renamed over it, as SOS's commands replace files), a cut,
   and a rewrite in place (`>` on the same name) to the same or a smaller size. A file that grew
   is read on, as an append. So:
-  - **unnoticed:** a rewrite in place to a longer size (always over ext4; over FatFs when it
-    gets the same first cluster back), and one at the same size within the same second (2 s
-    over FatFs);
-  - **refused as a rewrite:** a file re-dated without a change of size: an empty append over
-    FatFs (`sos.append(path, "")`), an SFTP setstat, `tar` setting times;
+  - **unnoticed:** a rewrite in place to a longer size, and one at the same size within the
+    same second;
+  - **refused as a rewrite:** a file re-dated without a change of size: an SFTP setstat, `tar`
+    setting times;
   - **refused past 4 GiB:** the size is counted only up to 4 GiB, so an append to a file
     already over 4 GiB looks like a re-date and is refused.
 

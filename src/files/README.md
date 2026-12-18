@@ -1,9 +1,10 @@
 # files: SD card and file commands
 
 The SD card library ([no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico))
-provides the SPI driver (`lib/sdcard`) and FatFs (`lib/fatfs`; exFAT, SOS mounts no other format,
-long file names), both copied into the repository with SOS's changes listed in each copy's
-`SOS-CHANGES.md` (docs/design/sd-vendor.md). Only the part the SPI slot needs is copied: the
+provides the SPI driver (`lib/sdcard`), copied into the repository with SOS's changes listed in
+its `SOS-CHANGES.md` (docs/design/sd-vendor.md). The file system on the card is ext4, through
+lwext4 (`lib/lwext4`) behind the file layer (`src/fs`); SOS used the library's FatFs until it went
+in ext4 phase 4 (docs/design/ext4.md §17). Only the part the SPI slot needs is copied: the
 top-level `CMakeLists.txt` lists the sources, the SDIO driver and the library's crash handler are
 left out, and `sd_stubs.c` has the one name the rest still refers to (the crash handler's
 `capture_assert()`).
@@ -65,13 +66,13 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
 - **`sd` command:** card information, a benchmark, and, as root only, the SPI clock,
   formatting (encrypted unless `plain`; an encrypted format shows the card's key once, as it
   starts), unmounting, and a report of the file system's state (`sd check`).
-- **File dates:** the library's `get_fattime()` and `time()` read the RP2350's always-on timer,
-  which `time/timesync.c` keeps equal to the system clock.
+- **File dates:** the ext4 backend's clock is the C library's `time()`, which `time/timesync.c`
+  replaces with one that reads the RP2350's always-on timer, kept equal to the system clock.
 
 ## `sdcrypt.c` and the encryption layer: encrypted cards (pure C, host tested)
 
 ```
-FatFs ──► sdcard.c layer ──► driver          physical sector 0     header (plain)
+lwext4 ─► sdcard.c layer ──► driver          physical sector 0     header (plain)
           (sector n = card sector n + 8192;  physical sector 4096  header backup
            XTS-AES-128 on the way through)   physical 8192 ...     the encrypted volume
 ```
@@ -89,10 +90,10 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
   reset`) means no card key: encrypted cards stay locked, and an encrypted `sd format` makes
   the owner secret and saves the configuration. A header with wrap id 1 (the device key of
   older firmware) is recognised and refused.
-- **The layer** sits in `sdcard.c`'s existing block hooks (`card.read_blocks` etc.), so FatFs
-  and everything above it don't change. Reads are decrypted in place; writes are encrypted into
-  a 4 KB buffer a chunk at a time, since the caller's buffer must stay as it is. The sector
-  count FatFs sees is 8192 smaller.
+- **The layer** sits in `sdcard.c`'s existing block hooks (`card.read_blocks` etc.), so the file
+  system and everything above it don't change. Reads are decrypted in place; writes are
+  encrypted into a 4 KB buffer a chunk at a time, since the caller's buffer must stay as it is.
+  The sector count the file system sees is 8192 smaller.
 - **Memory:** the layer's state and its 4 KB write buffer (7.5 KB together) are allocated
   from the heap (`files` in `mem`) only while needed: for the moment it takes to look at a
   card's header, and from then on while an encrypted card is in use, until it is unmounted,
@@ -112,15 +113,15 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
   elsewhere can keep an old backup). A header the key doesn't open, or of an unknown version, makes the
   card *locked*: every read and write is refused (logged once per initialization, told to the
   shell at each try) and `sd format` is the way out. `sd unmount` forgets the key.
-- **`sd format`** writes a new header (both copies) and turns the layer on before `f_mkfs`, so
-  the volume is written encrypted. `sd format plain` also clears the backup header, which
-  `f_mkfs` doesn't overwrite, so the card can't look encrypted again.
+- **`sd format`** writes a new header (both copies) and turns the layer on before the format
+  (`fs/ext4_format.c`), so the volume is written encrypted. `sd format plain` also clears the
+  backup header, which the format doesn't overwrite, so the card can't look encrypted again.
 - **Speed:** AES is wolfSSL's Thumb-2 assembly (the inline version, `thumb2-aes-asm_c.c`,
   enabled for `aes.c` in `CMakeLists.txt`; issue #59): about 1.1 / 1.0 MB/s encrypted write and
   read. Its two 1 KB tables stay in flash, and the XIP cache holds them. wolfCrypt's C AES
   managed about 690 / 650 KB/s with its 8.4 KB of tables in SRAM, and a third of that with them
   in flash, where varied data kept missing the XIP cache.
-- **Old data:** `f_mkfs` writes only the filesystem's structures, so formatting a used plain
+- **Old data:** the format writes only the file system's structures, so formatting a used plain
   card encrypted leaves its old files readable in the clear until they're overwritten.
 - **Host tool** `tools/host/sdcrypt.c` (OpenSSL's libcrypto) reads a card or image on a PC with
   the key shown when the card was formatted, kept in a file; `tests/test_sdcrypt.c` checks the device code against
@@ -128,18 +129,18 @@ FatFs ──► sdcard.c layer ──► driver          physical sector 0     h
 
 ## `readahead.c`: read-ahead in the card layer (pure C, host tested)
 
-FatFs reads directories, the FAT and the allocation bitmap one sector per call, and each call
-was one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each for 8 read
-together (#357, #1007).
+It was made for FatFs, which read directories, the FAT and the allocation bitmap one sector per
+call, each call one card command: 0.78 ms a sector on dev-1 (encrypted), against 0.46 ms each
+for 8 read together (#357, #1007).
 
-Under ext4 it is on too (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
+Under ext4 it stays on (docs/design/ext4.md §9.5; decision 49 there): lwext4 reads its
 metadata a block (8 sectors) at a time through its cache, which goes straight to the card, but a
 file read in pieces under a block reaches the card a sector per call, in sequence. A `cat` of a
 2 MB file took 3.8 s with it against 7.5 s without on dev-3's encrypted card.
 
 - **When:** a single-sector read of the sector after the last one, or just past the run held,
   reads the next 8 in one command and keeps them; the reads that follow come from RAM. A read
-  that doesn't follow on (a FAT lookup) reads only its sector, so random access costs what it
+  that doesn't follow on (a seek) reads only its sector, so random access costs what it
   did. Multi-sector reads (file data) go through untouched.
 - **Above decryption:** it holds what the volume's sectors read as. Every write through the
   layer updates the copies it holds; a failed write, or any write from outside the layer (an
@@ -155,7 +156,7 @@ file read in pieces under a block reaches the card a sector per call, in sequenc
   alone, and no read-ahead is tried again until the next mount. The failed read-ahead still
   counts and logs as a failed read (`sd-bus` health), like any other.
 - **Counters:** the card's read counters (`sd info`, `health state-dump`) include the sectors read
-  ahead that FatFs never asked for, and count a read-ahead as one read.
+  ahead that the file system never asked for, and count a read-ahead as one read.
 - **`sd fault read <n>`** (test builds) fires at the layer, per read request (the file
   system's), before the read-ahead: the request fails whether or not its sector is held, and
   the read-ahead is left as it was.
@@ -226,19 +227,12 @@ job: the question and its `yes` with the card already held (`sdcard_say_held()`)
 The frame's `pass_names` and `last` are the probe's: "pass 1/2 writing", and "format the card
 next: 'sd format'".
 
-## SOS's changes to FatFs's directories (`lib/fatfs/source/ff.c`)
+## SOS's changes to FatFs's directories (gone)
 
-- **The directory seek** (#1036): `ffx_dir_seek()` (declared in `fs/fat/ffx.h` until the FatFs
-  backend, its one caller, was deleted in ext4.md §17's step 5), a seek in an open directory
-  by offset. FatFs has none: `f_readdir()` only goes forward. Lua listings that open a directory
-  again go to their place with it (`src/lua/lua_held.c`); `dir_sdi()` walks the chain to it.
-- **The directory size fix** (#1083, a FatFs fix): an exFAT directory that one new name stretches
-  by two clusters (512 B clusters and a name of 211 or more characters). Unfixed FatFs, R0.16
-  included, either recorded the size one cluster short (a cut set, lost clusters) or,
-  for a contiguous directory or the root, failed the create with `FR_INT_ERR` and lost a cluster.
-  `dir_next()` now counts each stretch before the next.
-  Its test, `a_name_that_stretches_a_directory_by_two_clusters` in `tests/test_path_fatfs.c`, went
-  with the FatFs backend (ext4.md §17, step 5); the copy goes in step 6.
+The directory seek (#1036, `ffx_dir_seek()`) and the fix for an exFAT directory stretched by two
+clusters at once (#1083) were SOS's changes to FatFs's `ff.c`. They went with the FatFs backend
+and `lib/fatfs` in ext4 phase 4 (docs/design/ext4.md §17, steps 5 and 6); over ext4 a listing
+goes back to its place with `fs_dir_seek()` (`src/fs`).
 
 ## `files.c`: the file commands
 
@@ -285,7 +279,7 @@ its own working directory (`shell_t.cwd`).
   take `/var/conf` along), which need root's credential (`FS_CRED_ROOT`, held by the console's root alone for now:
   `shell_user_is_root()`). Lua passes no shell (`NULL`) and SFTP asks the rule with its
   session's credential (`fs_may_change()`), so both are refused there. The log writer, `man install` and `timectl zone install`
-  write `/sys` through FatFs directly, from any shell, since their sources are fixed
+  write `/sys` as `FS_SYSTEM`, from any shell, since their sources are fixed
   (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
 - **`files_cred(sh)`:** the shell's user's credential (docs/design/users.md §7), which the file
   layer (`src/fs`) checks inside every change with the same rule (`fs_may_change()`, which
@@ -312,17 +306,16 @@ its own working directory (`shell_t.cwd`).
 ## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
-its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f`
-then polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a handle between
-polls: each poll stats the file, and only if it grew opens, seeks, reads at most 4 KB and closes
-in the same step (more is read at the next step without waiting), all through the file layer as
-the shell (`files_cred()`), the handle on the reading function's stack where the `FIL` was. The
-log writer opens its files with `FA_OPEN_APPEND` at every flush and FatFs's `FF_FS_LOCK` refuses
-that while any `FIL` has the file open (#493), so keeping it would stop card logging; nor is a
+its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f` then
+polls every 500 ms (#715, docs/design/jobs.md §4.2). It never holds a handle between polls: each
+poll stats the file, and only if it grew opens, seeks, reads at most 4 KB and closes in the same
+step (more is read at the next step without waiting), all through the file layer as the shell
+(`files_cred()`), the handle on the reading function's stack. A handle kept open would block every
+writer of the file but the log's (the layer's open-file table refuses an open to write while the
+file has a reader, `src/fs/README.md`); under FatFs it stopped card logging too (#493). Nor is a
 reader that never holds the file revoked by a rotation (`tests/test_logreaders_cmds.c`). Shrunk:
-`truncated`, from the start. Gone, or the card changed (`files_card_changed()`): ends.
-`FS_BUSY` (FatFs's `FR_LOCKED`: a Lua script's held file, a writer mid-write): tried at the next
-poll. No files hold is taken: nothing stays open.
+`truncated`, from the start. Gone, or the card changed (`files_card_changed()`): ends. `FS_BUSY`
+(a writer has the file open): tried at the next poll. No files hold is taken: nothing stays open.
 
 ## `sums.c`: `sha1sum`, `sha256sum`, `sha512sum`
 
@@ -450,8 +443,8 @@ includes, no SOS warnings).
   made is replaced without `-f` (a name is its bytes: one differing only in case is another
   file). The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
-  lookup of the name, #681), a directory's as it is made (`fs_set_times()`); over FatFs nothing
-  dates a directory again afterwards (ext4.md decision 21). An entry whose date the parser
+  lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
+  dated a directory again afterwards, ext4.md decision 21). An entry whose date the parser
   can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
   over the card in memory, and again over ext4.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
@@ -560,11 +553,11 @@ through Ctrl-Z, `bg` and `fg`.
 ## `sdstat.c`: the bus's counters (pure, host tested)
 
 The `sd-bus` health check's counters (docs/design/health.md §9.9, §9.10): `sdcard.c` adds what
-passes its wrappers, and the driver's own report lines are counted here, by the function they
-come from: its debug lines (`debug_message_printf()`, with `USE_DBG_PRINTF` on `sd_card_spi.c`
-alone) and its error lines (`sdstat_error_line()`, from `sdcard.c`'s `error_message_printf()`).
-**What the driver calls from inside itself counts and returns**: no formatting, no log, no call
-into `sdcard.c`, FatFs or the log files, no waiting. The `sdstat-leaf` host test checks that
+passes its wrappers, and the driver's own report lines are counted here, by the function they come
+from: its debug lines (`debug_message_printf()`, with `USE_DBG_PRINTF` on `sd_card_spi.c` alone)
+and its error lines (`sdstat_error_line()`, from `sdcard.c`'s `error_message_printf()`). **What
+the driver calls from inside itself counts and returns**: no formatting, no log, no call into
+`sdcard.c`, the file system or the log files, no waiting. The `sdstat-leaf` host test checks that
 `sdstat.c` references nothing but `countcheck_sd_kind()`.
 
 The log writer's quiet remount waits a minute after any mount attempt
@@ -595,13 +588,14 @@ result.
 
 ## `sdfault.c`: injected write and read faults (test builds only, host tested)
 
-`sd fault fail <N>`, `sd fault reboot <N>` and `sd fault read <N>`, in images built with `-DSOS_TEST_COMMANDS=ON`
-only, for testing how the card's writes fail on a board ([design §10.4](../../docs/design/sd-check.md#104-fault-injection),
-usage in [development.md](../../docs/development.md#test-commands-sd-card-write-faults)).
-`sdfault.c` counts writes and decides. `write_blocks_fed()` in `sdcard.c`, through which every
-card write reaches the driver (FatFs's, the layer's chunks, the header writes), asks it once per
+`sd fault fail <N>`, `sd fault reboot <N>` and `sd fault read <N>`, in images built with
+`-DSOS_TEST_COMMANDS=ON` only, for testing how the card's writes fail on a board ([design
+§10.4](../../docs/design/sd-check.md#104-fault-injection), usage in
+[development.md](../../docs/development.md#test-commands-sd-card-write-faults)). `sdfault.c`
+counts writes and decides. `write_blocks_fed()` in `sdcard.c`, through which every card write
+reaches the driver (the file system's, the layer's chunks, the header writes), asks it once per
 write. It fails the write, or closes the driver's open multi-block write and resets the board
-(`fault_test_reset()` in `core/fault.c`, so the next boot says why). `read_blocks_logged()`
-asks it once per read too: `sd fault read <N>` fails read N with a CRC error without reading
-the card, for the `sd-bus` health check. In other images, neither the hook nor the file is
-built. `tests/test_sdfault.c` covers the counting.
+(`fault_test_reset()` in `core/fault.c`, so the next boot says why). `read_blocks_logged()` asks
+it once per read too: `sd fault read <N>` fails read N with a CRC error without reading the card,
+for the `sd-bus` health check. In other images, neither the hook nor the file is built.
+`tests/test_sdfault.c` covers the counting.

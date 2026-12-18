@@ -1,5 +1,10 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
+> **History (ext4 phase 4, 2026-12-17):** the tables, `SOS_FEATURE_DIRTABLE` and the removal
+> trace went in ext4 phase 4, step 4 (PR #1389; [ext4.md](ext4.md) §17), with FatFs after
+> them (steps 5 and 6). ext4 indexes large directories itself (`dir_index`). This note is kept
+> as written, as the record of the design.
+
 Status (2026-12-16): built and on by default (phase 5, #1078); #1008 is closed, and so is the
 read-ahead change #1007 (#357 option 1) it assumed; §7 and §8 give figures with and without it.
 The tables go when FatFs does: ext4 phase 4 removes them (ext4.md §6, #1350), and this note then

@@ -811,8 +811,9 @@ what's stored the key being served?) without that.
 mounted (it never mounts one), the card was unmounted by hand (`sd unmount`), `sd check` runs, a
 format runs, or `files_busy()` (a file command or SFTP has files open: it runs again at the next
 period, or on `health run`). `sdcard.c` gets one read-only accessor for those states and
-`locked_without_key`. All FatFs calls are on core 0, from the main loop, as every other card
-user's (FatFs runs without a reentrancy lock here; one step finishes before anything else runs).
+`locked_without_key`. All its file calls are on core 0, from the main loop, as every other card
+user's (FatFs ran without a reentrancy lock here, and lwext4 has none; one step finishes before
+anything else runs).
 While it hashes, the check holds the files layer (`files_hold()`), so a format or unmount waits
 for it as for any open file, and releases it at the end or on cancel; a remount between steps
 (`sdcard_generation()` changed) ends it with SKIP.
@@ -826,7 +827,7 @@ no stored protection to read.
 step, so a 64 KB file is 32 steps, each releasing the main loop) and compared, as
 `certstore.c` does before using it. Nothing stays open between steps (#562): each step opens
 the file, seeks to its place, reads 2 KB and closes it, so `tls roots add` can replace the
-file while a run is part way (FatFs refuses to rename an open file).
+file while a run is part way (the file layer refuses to replace an open file, as FatFs did).
 
 **Not checked: the man bundle.** `man install` puts the pages of whatever commit is running on the
 card, and a card may legitimately hold another commit's; there is no approved reference to
@@ -834,7 +835,7 @@ compare against.
 
 | Status | When | Text |
 |---|---|---|
-| PASS | `/var/log` a directory; no roots approved | `exFAT encrypted; /var/log ok; no /certs: built-in roots only` (dev-1) |
+| PASS | `/var/log` a directory; no roots approved | `ext4 encrypted; /var/log ok; no /certs: built-in roots only` (`exFAT encrypted; ...` on dev-1 before ext4 phase 4) |
 | PASS | roots approved and the file matches | `...; /certs/roots.pem matches its approval` |
 | WARN | approved, and the file differs, is missing or is over 64 KB | `roots.pem changed since approval: built-in roots only` |
 | WARN | `/var/log` missing or not a directory | `/var/log missing: log files aren't written` |
@@ -898,8 +899,8 @@ the host test fails any tested text that reaches 63 (it may have been cut). Wher
 | `otp` | `secure boot, debug on; slots 0,1 valid: dev keys 1,2; image key slot 0` | `secure boot on, debug on; valid 0=dev1 1=dev2; image key in 0` |
 | `otp` | `CRIT1 rows ... written since reset or damaged` | `CRIT1 rows 0x05 vs latched 0x01: written since reset/damaged` |
 | `otp` | `valid slot 0 holds public dev key 1: anyone can sign firmware` | `valid slot 0 holds public dev key 1 (release build)` |
-| `card` | `...; /certs/roots.pem matches its approval` | `exFAT encrypted; /var/log ok; roots.pem matches its approval` |
-| `card` | (`/certs` present, nothing approved) | `exFAT encrypted; /var/log ok; unapproved roots: built-in only` |
+| `card` | `...; /certs/roots.pem matches its approval` | `ext4 encrypted; /var/log ok; roots.pem matches its approval` (`exFAT` before ext4 phase 4) |
+| `card` | (`/certs` present, nothing approved) | `ext4 encrypted; /var/log ok; unapproved roots: built-in only` |
 | `card` | `/var/log missing: log files aren't written` | `/var/log missing: the log files aren't being written`, and `/var/log is a file: no log files; rm it on the console` |
 | `failcount` | `firmware overlaps the sector; wrong passwords counted in RAM only` | `firmware overlaps the sector; wrong passwords in RAM only` |
 
@@ -1894,6 +1895,11 @@ up in the USB boot loader, from which a reflash works).
 build above, `43fe8126fb07af18`), `signed`, in about 0.45 s.
 
 #### `sd-check`: `sd check` as the last step
+
+*History (ext4 phase 4, 2026-12-17):* the exFAT checker this section runs went in phase 4's
+step 3 (PR #1399; [ext4.md](ext4.md) §17). The `sd-check` row is now a SKIP, `not checked: not
+in the ext4 build yet`, until the on-board check comes as a card job
+([card-jobs.md](card-jobs.md); ext4.md decision §12, 48). The section is kept as built.
 
 **Only on a card unmounted by hand** (§2 decision 2; sd-check.md §2.1): it runs when
 `sdcard_health_state()` reports `card unmounted by hand` (after `sd unmount`, or after an
