@@ -87,8 +87,8 @@ bool gz_reset(gz_t *g);
 void gz_end(gz_t *g);
 
 // gunzip's output name for the input `name` (a path or a bare name): "<x>.gz" gives "<x>", and
-// "<x>.tgz" gives "<x>.tar", the suffix matched in any case (".GZ" too), and <x> not empty. False for any other name ("unknown suffix") or if the result doesn't fit in
-// `out` (size `n`).
+// "<x>.tgz" gives "<x>.tar", the suffix matched in any case (".GZ" too), and <x> not empty.
+// False for any other name ("unknown suffix") or if the result doesn't fit in `out` (size `n`).
 bool gz_output_name(const char *name, char *out, size_t n);
 
 // zlib's allocator for SOS (Z_SOLO has none of its own): the heap, under HEAP_ZLIB. Also for

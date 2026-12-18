@@ -147,10 +147,11 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 ## Files
 
 `sos.rename` and `sos.stat` are requests of their own (`LR_RENAME`, `LR_STAT`); a rename checks
-both paths with `files_write_allowed()`, and refuses one entry (the same path, or one file under two names) or a directory
-moved into itself (`samepath_move()`, #492). `sos.copy` first asks core 0 whether `from` and `to`
-are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4 KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME`
-with replace) once the body is complete. A write's chunks are marked (`LR_WRITE_FIRST`,
+both paths with `files_write_allowed()`, and refuses one entry (the same path, or one file under
+two names) or a directory moved into itself (`samepath_move()`, #492). `sos.copy` first asks core
+0 whether `from` and `to` are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4
+KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME` with
+replace) once the body is complete. A write's chunks are marked (`LR_WRITE_FIRST`,
 `LR_WRITE_APPEND`, then `LR_WRITE_MORE`): the host takes the card the first chunk lands on and
 refuses the rest, and a cleanup remove after a failed write (`LR_REMOVE_CLEANUP`), once the card
 changed, so a write never continues on a card put back in its place (#446; the host's file

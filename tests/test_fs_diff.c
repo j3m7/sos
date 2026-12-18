@@ -18,9 +18,10 @@
 // each one. The names are plain ones, ones that differ only in case or in a dot or a space at
 // the end, one of 250 bytes with one of 8 and one of 9 (two long ones and the first fit a whole
 // path, with the second they don't), and now and then ".", "..", the ext4 backend's own
-// ".removing", and names of 255 and 256 bytes; now and then a '\' where a '/' would be (a byte
-// of a name, not a separator), and a '/' ends a path. A close is now and then fs_close_at(), with a time the card holds or one it doesn't, and
-// a rename now and then a replace of one file by another in a directory below the root.
+// ".removing", and names of 255 and 256 bytes; now and then a '\' where a '/' would be (a byte of a
+// name, not a separator), and a '/' ends a path. A close is now and then fs_close_at(), with a time
+// the card holds or one it doesn't, and a rename now and then a replace of one file by another in a
+// directory below the root.
 //
 // What isn't compared, since the card in memory doesn't model it (fs_mem.c's list):
 //   - The value of an identity.

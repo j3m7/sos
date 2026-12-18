@@ -13,7 +13,7 @@ directory:
 |---|---|
 | `ls [path]`, `cd [dir]`, `pwd` | list, change and show the working directory |
 | `cat <file>` | print a file |
-| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; to the same name in another case, as `mv docs Docs`: renames in place). A directory can't be moved into itself (`mv /a /a/b` is refused) |
+| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused) |
 | `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
 | `rm <path>...`, `mkdir <dir>...` | delete files or empty directories, create directories; each path in turn, a failed one reported and the rest still done |
 | `rm -r [-v] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
@@ -129,9 +129,12 @@ rights of the user who logged in). A Lua script and a cron task never have root'
 when started by root. Anyone may read all of it. A refused change says `<command>: <path>: not
 allowed to change this path (needs root)`. The check reads paths as the card does: a name is its
 bytes, so `/SYS`, `/sys.` and `/sys\x` are other names than `/sys`, and `..` doesn't get past it
-(`/x/../sys`). SOS's own commands still write `/sys`
-from any shell, but only from sources the caller can't choose: the logger, and `man install`
-and `timectl zone install`, which download from fixed URLs.
+(`/x/../sys`). SOS's own commands still write `/sys` from any shell, but only from sources the
+caller can't choose: the logger, and `man install` and `timectl zone install`, which download
+from fixed URLs.
+
+A `\` is a name's byte on the card, so the shell, `tar` and `fetch` can make a name with one.
+SFTP lists such a name but can't open, rename or remove it: the SFTP server reads `\` as `/`.
 
 ## Checksums
 

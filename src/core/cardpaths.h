@@ -10,9 +10,8 @@
 //               accounts) is root's; /var/mail, /var/lua and /var/inbox are writable from
 //               any shell. `--from` installs take their file from /sys or /var/conf only.
 //
-// Everything else on the card is the user's own. SOS mounts exFAT cards only, whose entries have
-// one name each and no 8.3 alias: a protected component is matched by itself, in any case
-// (files/path.c).
+// Everything else on the card is the user's own. A protected component is matched by its bytes,
+// as ext4 names are (files/path.c): `/SYS` and `/sys.` are other names.
 
 #ifndef SOS_CARDPATHS_H
 #define SOS_CARDPATHS_H

@@ -253,8 +253,8 @@ static bool read_dir(run_t *r, int dir, const char *comp, bool dirs, bool slash)
     while (ok && (name = fs->next(fs, &is_dir)) != NULL) {
         if (!counted(r, 1))
             ok = false;
-        else if (!strcmp(name, "?") || !strcmp(name, ".") || !strcmp(name, ".."))
-            continue;                       // "?": a name too long for FatFs to return (§3.2)
+        else if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
         else if ((!dirs || is_dir) && glob_match(comp, name))
             ok = push(r, r->b->off[dir], name, strlen(name), slash ? "/" : "");
     }
