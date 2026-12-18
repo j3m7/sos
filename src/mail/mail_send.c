@@ -353,7 +353,7 @@ static const char *compose_make(const fs_cred_t *who, const char *account, const
                                 char path[OUTBOX_PATH_MAX], const char **what,
                                 char name[MAIL_DRAFT_NAME_MAX + 1]) {
     *what = account;
-    // Off the stack; small (1.3 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
+    // Off the stack; small (680 B), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return "out of memory";
@@ -938,7 +938,7 @@ static bool append_begin(shell_t *sh, send_job_t *j) {
     j->imap = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->imap));
     // Zeroed: a failure before outbox_source_open() (in append_step) ends in job_free(), whose
     // outbox_source_close() reads the open flags (#481).
-    // Small (856 B), so SRAM: embeds a file handle (fs.h FS_HEAP_FILES)
+    // Small (256 B), so SRAM: embeds a file handle (fs.h FS_HEAP_FILES)
     j->src = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, outbox_source_size());
     if (j->imap && j->src)
         j->tls = tls_open(j->p->a.host, j->p->a.port, NULL, CONNECT_TIMEOUT_MS, TLS_USER);
@@ -1385,7 +1385,7 @@ static const char *write_mark(const fs_cred_t *who, const reply_job_t *j) {
     size_t n = mail_reply_mark_format(&j->mark, text, sizeof(text));
     if (!n)
         return "the mark can't be written";
-    // Off the stack; small (1 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
+    // Off the stack; small (392 B), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     stage_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
     if (!st)
         return "out of memory";

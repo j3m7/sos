@@ -7,9 +7,9 @@
 // which files are open, whether a handle's card is still the one mounted) and sends the rest to
 // one backend, chosen at run time by fs_init().
 //
-// This header names no backend: callers never see FatFs's or lwext4's types, and a handle's
-// backend state is storage of a fixed size (FS_FILE_STORE, FS_DIR_STORE) that each backend
-// checks its own state fits with a static assert.
+// This header names no backend: callers never see lwext4's types, and a handle's backend state
+// is storage of a fixed size (FS_FILE_STORE, FS_DIR_STORE) that each backend checks its own
+// state fits with a static assert.
 //
 // The rules the layer keeps for the second core (§4.6), from the start: its state is reached
 // only through these calls; no call returns a pointer into the layer's memory; what a call
@@ -129,14 +129,15 @@ typedef struct {
 typedef uint32_t fs_card_t;
 
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
-// is FS_NFILE. FatFs's own lock allows 16 objects, so this is above anything reachable today.
+// is FS_NFILE. The open-file table's 16 files (fs_table.h) come first.
 #define FS_HANDLES 32
 
-// The backend's storage in a handle. It holds FatFs's FIL (608 bytes on the board, 616 on a
-// 64-bit host, its sector buffer included) and DIR (88, 96) while FatFs is a backend
-// (decision 14); both shrink when phase 4 deletes FatFs (§6): lwext4's file is about 48 bytes.
-#define FS_FILE_STORE 640
-#define FS_DIR_STORE  128
+// The backend's storage in a handle: the ext4 backend's state, which fs_ext4.c asserts is
+// exactly this (lwext4's ext4_file and two fields of its own; a directory is a cursor, not
+// lwext4's ext4_dir), on the board and on a 64-bit host alike. The in-memory backend's fits.
+// Neither holds a buffer: a handle is no DMA target (FS_HEAP_FILES below).
+#define FS_FILE_STORE 40
+#define FS_DIR_STORE  24
 
 // The heap class (core/heaptag.h) for a block that holds open handles or is the buffer of an
 // fs_read() or fs_write() (docs/design/psram.md §3.2, §7 phase 4). A handle holds no sector

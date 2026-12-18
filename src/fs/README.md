@@ -58,32 +58,28 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips
-  that lookup, which costs a directory search over FatFs. A remove or rename (either name) of an
-  open file is `FS_BUSY`.
-- **A backend with its own lock** (`own_lock`: FatFs, whose lock stays the referee while
-  callers move) refuses those conflicts itself before it changes anything. The layer then skips
-  the lookups, lets the backend's `FS_BUSY` stand, and enters an open in the table after the
-  backend's, from the open's key: `tar x`, its archive open all along, pays no extra lookup per
-  entry. Only a path in `/sys/log` is still looked up, for the log's rule.
+  that lookup, which costs a directory search. A remove or rename (either name) of an open file
+  is `FS_BUSY`. The table is the only referee: lwext4 has no lock of its own.
 - **The log's rule:** before an open for writing, a remove, a rename (its source) or a truncate
   of a path in `/sys/log`, the file's readers give way (`fs_table_yield()`): an append lets them
   read on, anything else revokes them, and their next read, seek or `fs_gets()` says
-  `FS_REVOKED`. A rename's destination revokes no one, as in `logreaders.c`. With a backend
-  that has its own lock, a lookup for the yield that fails (over FatFs it opens the file, and
-  needs a lock slot) skips the yield and lets the call run, as `logreaders.c` did;
-  without one, it stops the call.
+  `FS_REVOKED`. A rename's destination revokes no one, as in `logreaders.c`. A lookup for the
+  yield that fails stops the call.
 - **Card changes:** the layer remembers the backend's card id; when it moves on, the table and
   the records are forgotten, and every handle from before answers `FS_STALE` without reaching
   the backend. Closing one is harmless.
 - **Owners:** 32 records for open handles, files and directories together (`FS_HANDLES`; more
-  is `FS_NFILE`, above FatFs's own 16). Each holds the owner (from the cred), the card id, a
-  cookie, and the handle's address, which only `fs_close_owner()` follows. Handles are not linked
-  to each other, so a handle dropped on a stale card leaves nothing the layer walks.
+  is `FS_NFILE`, and of those at most 16 distinct files, the table's). Each holds the owner (from
+  the cred), the card id, a cookie, and the handle's address, which only `fs_close_owner()`
+  follows. Handles are not linked to each other, so a handle dropped on a stale card leaves
+  nothing the layer walks.
 - **Handles** are the caller's memory: the layer's part, then the backend's state in storage of
-  a fixed size (640 bytes for a file, 128 for a directory, to hold FatFs's `FIL` and `DIR` until
-  phase 4). The layer knows an open handle by its address: a copy of one is stale. A file
-  handle holds its table key and ticket, whose types are in `fs_types.h`, so `fs.h` doesn't
-  include `fs_table.h`: nothing outside the layer reads the table (§4.6, rule 1).
+  a fixed size: 40 bytes for a file and 24 for a directory, the ext4 backend's state exactly
+  (lwext4's `ext4_file` and two fields; a directory is a cursor), which `fs_ext4.c` asserts.
+  Neither holds a buffer, so a handle is no DMA target and may lie in PSRAM (`FS_HEAP_FILES`).
+  The layer knows an open handle by its address: a copy of one is stale. A file handle holds
+  its table key and ticket, whose types are in `fs_types.h`, so `fs.h` doesn't include
+  `fs_table.h`: nothing outside the layer reads the table (§4.6, rule 1).
 - **Names** are their bytes: case counts, a dot or a space at the end is part of the name, and
   `/` alone separates (`\` and `"*<>?|` are bytes of a name). The layer refuses a path that
   isn't absolute or has `:` or a control character in it (`FS_INVAL`, decision 25), in every
@@ -104,8 +100,8 @@ step 5). The last commit that builds a FatFs image is in §17's risks.
 
 ## `fs_ext4.c`: the lwext4 backend (host tested; the firmware's, in every image with a card)
 
-The card as ext4 through lwext4 (§5, §15), `own_lock` false: lwext4 has no lock, so the layer's
-table is the referee. The card's code gives it the block device it opened, the format
+The card as ext4 through lwext4 (§5, §15). lwext4 has no lock, so the layer's table is the
+referee. The card's code gives it the block device it opened, the format
 parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()` or
 `fs_format()`. The file's head comment lists each choice; in short:
 
@@ -234,12 +230,6 @@ replace on rename; `/.removing` refused. The file's head comment lists each rule
   space in blocks; the background removal of large files and the new identity of an emptied
   long one; read-only after an error; the memory budget; the size of a directory past a block
   of entries; links; the ext4 backend's own volume calls.
-- **Its own lock, on request**, until FatFs goes (§17 step 7): `fs_mem_own_lock(true)` gives
-  the backend with `own_lock` set, which then refuses conflicts as FatFs's lock does (16
-  objects, the root directory not one of them; a writer excludes everything; a remove or rename
-  of an open file is `FS_BUSY`, of an open directory not), with `logreaders.c`'s release of the
-  log's readers and its 24 records of readers, and without replace on rename.
-  `test_fs_layer_own_lock` runs the layer's tests that way.
 - **Limits:** 64 entries unless a target defines `FS_MEM_ENTRIES` (one more is `FS_NOSPC`),
   files' bytes up to a capacity (1 MiB unless set), on the heap.
 - **Hooks** (`fs_mem.h`): `fs_mem_reset()`; `fs_mem_fail()`, the nth call of a backend call

@@ -140,7 +140,7 @@ void memcard_reset(void) {
     fs_mem_reset();
     fs_mem_set_time(START_TIME);
     fs_mem_set_capacity(CAPACITY);
-    mem = fs_mem_own_lock(false);       // no lock of its own, as ext4: the layer referees
+    mem = &fs_mem_backend;
     guarded = *mem;
     guarded.open = g_open;
     guarded.close = g_close;

@@ -1032,7 +1032,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // DMA target: its handles embed FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     tarjob_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         bigjob_end(shell_job_owner(sh));

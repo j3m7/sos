@@ -59,7 +59,7 @@ static shell_t shell_as(const shell_io_t *io, uint16_t uid) {
 
 static void setup(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(true));
+    fs_init(&fs_mem_backend);
     fs_mem_put("/sys/x", "s", 1);
     fs_mem_put("/var/conf/x", "c", 1);
     fs_mem_put("/var/inbox/x", "i", 1);

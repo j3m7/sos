@@ -19,7 +19,7 @@
 #define CRON_CRED (&FS_ROOT)
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
-    // DMA target: embeds a FIL in its file handle (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(fs_file_t));
     if (!f) {
         *why = "not enough memory";
@@ -55,7 +55,7 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
     err = fs_mkdir(CRON_CRED, "/var/conf");
     if (err != FS_OK && err != FS_EXIST)
         return "/var/conf can't be made";
-    // DMA target: embeds a FIL in its file handle (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(fs_file_t));
     if (!f)
         return "not enough memory";

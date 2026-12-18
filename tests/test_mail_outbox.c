@@ -38,7 +38,7 @@ static void mkdir_(const char *path) {
 static void fresh_card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    fs_init(fs_mem_own_lock(false));    // stage.c's calls go through the layer to this card
+    fs_init(&fs_mem_backend);    // stage.c's calls go through the layer to this card
     mkdir_("/var");
     mkdir_("/var/mail");
     mkdir_("/var/mail/_drafts");

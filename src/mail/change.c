@@ -87,7 +87,7 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
 
 static const char *staged_write(const fs_cred_t *who, const char *path, const void *data,
                                 size_t n) {
-    // Off the stack; small (1 KB), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
+    // Off the stack; small (392 B), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     stage_t *stage = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*stage));
     if (!stage)
         return "out of memory";

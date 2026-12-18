@@ -366,7 +366,7 @@ static void run(const char *line) {
 static void setup(void) {
     fs_mem_reset();
     fs_mem_watch(watch_syncs);
-    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     nsyncs = 0;
     tick = 1000;
     card_in = true;

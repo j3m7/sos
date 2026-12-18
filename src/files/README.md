@@ -254,10 +254,11 @@ its own working directory (`shell_t.cwd`).
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
   (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
   entry's UTC seconds, 0 included), `cat` and `cp` read and write `fs_file_t` handles in their
-  jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and `mkdir`, `mv`, `cp`'s
-  `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`, `fs_remove()` and `fs_open()`.
-  `pipe_file_open()` takes the line's shell for it. Each command still checks
-  `files_write_allowed()` first, and words a failure with `fs_strerror()`.
+  jobs (internal RAM until PSRAM phase 4, though a handle holds no buffer and is no DMA
+  target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
+  `fs_rename()`, `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for
+  it. Each command still checks `files_write_allowed()` first, and words a failure with
+  `fs_strerror()`.
   `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
