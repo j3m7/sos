@@ -1048,8 +1048,9 @@ endif()
 # third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
 # certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver and lwext4 (the card and
 # the file system on it), lwIP (every packet), the CYW43 driver (the Wi-Fi chip's events) and
-# TinyUSB (the USB host's requests). None of them runs before main(). The cost, measured: about 3% more code,
-# a few bytes more stack per protected frame (docs/security/design.md, "Stack canaries").
+# TinyUSB (the USB host's requests). None of them runs before main(). The cost, measured: about
+# 3% more code, a few bytes more stack per protected frame (docs/security/design.md, "Stack
+# canaries").
 #
 # -DSOS_STACK_PROTECTOR=OFF builds without canaries (for comparing throughput or size); the guard
 # is still seeded and __stack_chk_fail() still defined, but nothing calls it.

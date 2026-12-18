@@ -333,12 +333,12 @@ in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image 
 in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
 function up. Boot is about 1.3 ms longer, the time the TRNG takes.
 
-lwext4 and SOS's ext4 code over it (`src/fs/ext4_*.c`, `fs_ext4.c`) joined the list later
-(#1405, measured 2026-12-17 against main `f7b351f5`): 139 more functions with a canary (97 in
-lwext4), `.text` +3,648 bytes in the release image and +3,584 in the Plus 2 W release image
-(+0.2%), and the deepest static path below the ext4 backend's calls 128 to 136 bytes deeper
-(`e_open`: 2,324 to 2,452 bytes; 14 lwext4 frames on that path grow, by 8 bytes each and 16 for
-two of them).
+lwext4 and SOS's ext4 code over it (`src/fs/ext4_*.c`, `fs_ext4.c`, `files/bounce.c`) joined
+the list later (#1405, measured 2026-12-17 against main `f7b351f5`): 139 more functions with a
+canary (97 in lwext4), `.text` about 3.6 KB more in both release images (+0.2%), and the
+deepest static path below each of the ext4 backend's calls 56 to 136 bytes deeper, 128 to 136
+on the deepest (`e_open`: 2,324 to 2,452 bytes; 14 lwext4 frames on that path grow, by 8 bytes
+each and 16 for two of them).
 
 ## Who may change what: root and the console (users.md)
 
