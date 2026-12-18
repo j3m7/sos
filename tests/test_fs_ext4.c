@@ -571,9 +571,34 @@ TEST(allocation_failures) {
 // A second allocation failure later in a call that emptied the cache partway (a read inside it
 // needed room after the first failure): the call can go on changing blocks it leaves clean, so
 // the next read that needs room empties the cache again, and from then on it matches the card.
-TEST(two_allocation_failures) {
+//
+// The sweep is the slowest in the suite (about 160 s of one core), so it is three tests, each
+// with some of the calls, that ctest runs side by side (tests/CMakeLists.txt). The part of each
+// call in ops[], picked by measured time (seconds of one core, 2026-12-17) so the parts come out
+// about even: 49 s, 51 s and 58 s.
+static const unsigned char two_failures_part[] = {
+    1,      // create and write 64 KB                  9.0
+    2,      // mkdir                                  27.1
+    1,      // rename a file                           2.9
+    1,      // rename a directory                      4.7
+    1,      // remove 200 KB                           5.9
+    0,      // remove a directory                     12.2
+    0,      // truncate                                0.2
+    0,      // extend by a seek                        1.6
+    0,      // set a time                              0.1
+    2,      // remove 1.5 MB to the background        28.1
+    2,      // a background step                       2.3
+    1,      // replace 1.5 MB                         28.5
+    0,      // empty 1.5 MB by a swap                 34.8
+};
+_Static_assert(sizeof two_failures_part == sizeof ops / sizeof ops[0],
+               "two_failures_part[]: one part for each call in ops[]");
+
+static void two_allocation_failures(unsigned part) {
     unsigned cases = 0, again = 0;
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        if (two_failures_part[i] != part)
+            continue;
         setup();
         ops[i].prep();
         uint64_t before = ramdisk_allocs;
@@ -613,8 +638,21 @@ TEST(two_allocation_failures) {
             }
         }
     }
-    printf("  two allocation failures: %u cases, %u emptied the cache again\n", cases, again);
+    printf("  two allocation failures, part %u: %u cases, %u emptied the cache again\n", part,
+           cases, again);
     CHECK(cases > 0);
+}
+
+TEST(two_allocation_failures_0) {
+    two_allocation_failures(0);
+}
+
+TEST(two_allocation_failures_1) {
+    two_allocation_failures(1);
+}
+
+TEST(two_allocation_failures_2) {
+    two_allocation_failures(2);
 }
 
 // --- the budget (decision 33) ---------------------------------------------------------------
@@ -2682,7 +2720,9 @@ TEST_MAIN(
     RUN(a_new_format_forgets_the_old_journal);
     RUN(partition_table);
     RUN(allocation_failures);
-    RUN(two_allocation_failures);
+    RUN(two_allocation_failures_0);
+    RUN(two_allocation_failures_1);
+    RUN(two_allocation_failures_2);
     RUN(group_settings_are_brought_into_range);
     RUN(grouped_appends_commit_at_the_size);
     RUN(grouped_small_files_commit_at_the_blocks);

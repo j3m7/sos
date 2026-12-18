@@ -71,7 +71,8 @@ initialized (`git submodule update --init lib/zlib`; `just new-worktree` does it
 
 ```
 PASS  main merged  origin/main 6eefcb1b515b is in my-branch
-PASS  just test
+PASS  host tests build
+PASS  host tests run
 PASS  just lint
 PASS  clang-tidy (changed sources)
 PASS  features-fast (full no-lua no-mail plus2w full-test)
@@ -82,7 +83,9 @@ pr-ready: ready
 ```
 
 - **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
-- **just test** and **just lint**, always.
+- **just test** and **just lint**, always: the host tests are built first (`just test-build`),
+  then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
+  minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time.
 - **clang-tidy** on the C sources the branch changes and those that include a header it changes
   (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file.
   Skipped when no C source or header changed.
