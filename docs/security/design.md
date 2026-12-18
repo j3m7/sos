@@ -268,8 +268,8 @@ and ASan in the host tests checks the code on the host, not on the board.
 
 - protected: SOS's own sources, the copied pico-sshd, the test-command and burn-image files, and
   the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
-  certificates), Lua, zlib, the SD card driver and FatFs, lwIP, the CYW43 Wi-Fi driver and
-  TinyUSB;
+  certificates), Lua, zlib, the SD card driver and lwext4 (the card's file system, whose
+  on-disk structures come from the card), lwIP, the CYW43 Wi-Fi driver and TinyUSB;
 - not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library, and
   `src/core/stackguard.c`, which seeds the guard. The SDK's start-up code (`runtime_init()` and
   the runtime initialisers) runs before the guard is seeded. A protected frame there would hold
@@ -332,6 +332,13 @@ the compiler keeps protected arrays apart instead of sharing their stack slots. 
 in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image (`start_entry`
 in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
 function up. Boot is about 1.3 ms longer, the time the TRNG takes.
+
+lwext4 and SOS's ext4 code over it (`src/fs/ext4_*.c`, `fs_ext4.c`) joined the list later
+(#1405, measured 2026-12-17 against main `f7b351f5`): 139 more functions with a canary (97 in
+lwext4), `.text` +3,648 bytes in the release image and +3,584 in the Plus 2 W release image
+(+0.2%), and the deepest static path below the ext4 backend's calls 128 to 136 bytes deeper
+(`e_open`: 2,324 to 2,452 bytes; 14 lwext4 frames on that path grow, by 8 bytes each and 16 for
+two of them).
 
 ## Who may change what: root and the console (users.md)
 
