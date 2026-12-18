@@ -333,9 +333,9 @@ in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image 
 in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
 function up. Boot is about 1.3 ms longer, the time the TRNG takes.
 
-lwext4 and SOS's code over it joined on 2026-12-17 (#1405), measured against main `75121a87`:
-the release image's `.text` grows by 3,648 bytes (+0.18%), with 118 more functions with a canary
-(1,362 to 1,480). The deepest static path below the ext4 backend's calls (`tools/stack-depth.py`
+lwext4 and SOS's code over it joined on 2026-12-17 (#1405), measured against main `f7b351f5`:
+the release image's `.text` grows by 3,520 bytes (+0.18%), with 118 more functions with a canary
+(1,361 to 1,479). The deepest static path below the ext4 backend's calls (`tools/stack-depth.py`
 from `fs_ext4.c`'s entry points) grows by up to 128 bytes: `e_open` from 2,232 to 2,352,
 `e_stat` by 88. Core 0's worst case against the 6 KB limit is taken at the end of ext4 phase 4
 (docs/design/ext4.md §9.4, #1356).
