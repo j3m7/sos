@@ -179,7 +179,7 @@ static void card(void) {
         card_made = true;
         fs_mem_reset();
         fs_mem_set_capacity(16u << 20);
-        fs_init(fs_mem_own_lock(false));    // mime_view.c's calls go through the layer to it
+        fs_init(&fs_mem_backend);    // mime_view.c's calls go through the layer to it
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp"), FS_OK);
     }

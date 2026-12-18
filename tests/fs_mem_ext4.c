@@ -9,8 +9,6 @@
 //   - fs_mem_reset(): the last image let go and checked with `e2fsck -fn` (damage fails the run),
 //     the image as just formatted put back and mounted (a new card id), the clock at 0, every
 //     count and failure cleared, the capacity back to FS_MEM_CAPACITY.
-//   - fs_mem_own_lock(): the wrapper either way. ext4 has no lock of its own, so the layer's table
-//     is the referee, and a conflict is FS_BUSY from the layer where FatFs's lock said FS_BUSY.
 //   - Failures, counts, the read limit, the watch, open files and directories: in the wrapper,
 //     with fs_mem.c's rules (a failed call changes nothing, but a close lets go of the file).
 //   - The capacity: as fs_mem counts it, the files' bytes (no blocks, no metadata), kept in a
@@ -470,7 +468,6 @@ static void w_card_event(fs_card_event_t e) {
 }
 
 const fs_backend_t fs_mem_backend = {
-    .own_lock = false,
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
     .size = w_size, .file_id = w_file_id, .truncate = w_truncate, .sync = w_sync,
     .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
@@ -714,11 +711,6 @@ void fs_mem_reset(void) {
     memset(writers, 0, sizeof writers);
     capacity = FS_MEM_CAPACITY;
     last_event = -1;
-}
-
-const fs_backend_t *fs_mem_own_lock(bool on) {
-    (void)on;
-    return &fs_mem_backend;
 }
 
 void fs_mem_fail(fs_mem_op_t op, unsigned nth, fs_err_t err) {

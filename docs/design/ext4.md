@@ -194,10 +194,10 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
 - **Handles are the caller's**, as `FIL` and `DIR` are now, and carry no pointer into the
   layer. The layer's part is about 16 bytes; the rest is the backend's, in storage of a fixed
   size that `fs.h` declares without including the backend's header (a static assert checks
-  that the backend's state fits). With lwext4 a file handle is about 48 bytes, with no sector
-  buffer, so nothing in it is a DMA target. Over FatFs the `FIL` (608 bytes, its sector buffer
-  included) and the `DIR` (88) are inside the handles until phase 4 deletes the FatFs backend
-  (decision §12, 14): callers' memory stays where it is today.
+  that the backend's state fits). With lwext4 a file handle's store is 40 bytes and a
+  directory's 24, with no sector buffer, so nothing in it is a DMA target. Over FatFs the `FIL`
+  (608 bytes, its sector buffer included) and the `DIR` (88) were inside the handles until
+  phase 4 (decision §12, 14); step 7 shrank the stores to the ext4 backend's state (§17).
 - **`fs_stat_t`:** the kind (file, directory, link, other: §4.7), size (a directory's: the
   space it takes), mode, uid, gid, the modification time in UTC seconds (0 is a date,
   1970-01-01), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
@@ -663,7 +663,6 @@ Phase 4 deletes; each row is confirmed when it is removed.
 
 | Where | Goes | Stays |
 |---|---|---|
-| `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
 | `tests/` | The FatFs fake | Every behaviour test, on the layer |

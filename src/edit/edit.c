@@ -376,7 +376,7 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
 // The file side and the view of one editor, the state zeroed. False, with nothing left, if
 // memory is short.
 static bool session_new(edit_t **e, fsedit_t **v) {
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(**e));
     *v = *e ? fsedit_new(&edit_client, *e) : NULL;
     if (*e && !*v)

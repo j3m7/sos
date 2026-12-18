@@ -257,7 +257,7 @@ static bool load(void) {
 static void fresh_card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     // As sd format makes it: protected, not the sync's to make.
     CHECK(fs_mkdir(&FS_SYSTEM, "/var") == FS_OK);
     srv.n = 0;

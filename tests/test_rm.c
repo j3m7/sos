@@ -275,7 +275,7 @@ static fs_err_t remove_or_stay(const char *path) {
     for (int i = 0; i < n_stays; i++)
         if (!strcmp(stays[i], path))
             return FS_IO;
-    return fs_mem_own_lock(false)->remove(path);
+    return fs_mem_backend.remove(path);
 }
 
 static void stay(const char *path) {
@@ -287,7 +287,7 @@ static void stay(const char *path) {
 static void card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    layer_backend = *fs_mem_own_lock(false);    // no lock of its own, as ext4: the layer referees
+    layer_backend = fs_mem_backend;
     layer_backend.remove = remove_or_stay;
     n_stays = 0;
     fs_init(&layer_backend);

@@ -111,7 +111,7 @@ static void touch(const char *path) {
 
 static void card(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
     mount_ok = true;

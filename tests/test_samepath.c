@@ -140,7 +140,7 @@ static void dir(const char *path) {
 // The tree every test starts from: /a/x/f, /docs/n.txt, /d, /other, /LongDirectoryName/f.
 static void card(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     dir("/a");
     dir("/a/x");
     put("/a/x/f", 100);

@@ -51,7 +51,7 @@ static void fresh(void) {
     mb = NULL;
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);

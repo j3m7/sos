@@ -62,7 +62,7 @@ static mail_sync_result_t sync_once(void) {
 static void fresh(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    fs_init(fs_mem_own_lock(false));    // the sync's calls go through the layer to this card
+    fs_init(&fs_mem_backend);    // the sync's calls go through the layer to this card
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);   // as sd format makes it: protected
     fake_imap_free(&srv);
     fake_imap_init(&srv);

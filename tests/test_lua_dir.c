@@ -153,7 +153,7 @@ static void start(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
     fs_mem_set_time(1798329600);        // 2026-12-27 00:00 UTC: files made now have a time
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     memset(&held, 0, sizeof(held));
     pages = closes = 0;
 }

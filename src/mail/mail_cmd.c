@@ -320,7 +320,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    // DMA target: embeds a file handle, its FIL inside (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*cw));
     const char *err = cw ? mail_store_add(files_cred(sh), &j->a) : "out of memory";
     if (err) {

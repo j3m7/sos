@@ -277,7 +277,7 @@ static void list(shell_t *sh, const char *prefix) {
     }
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL, in its fs_file_t (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "timectl zone: out of memory\n");
@@ -710,7 +710,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     }
     // On the heap, not the stack: the file handles, the stage, the buffer and the place are over
     // the frame limit. A job from here: the copy and the check run in steps (#1033).
-    // DMA target: embeds FILs, in its fs_file_ts (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     from_job_t *c = err == FS_OK ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*c)) : NULL;
     if (err == FS_OK && !c) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
@@ -826,7 +826,7 @@ static bool install_done(shell_t *sh, install_job_t *j) {
 
 // The inflate is done (the step before): take the place and begin the check.
 static bool install_place(shell_t *sh, install_job_t *j) {
-    // DMA target: embeds a FIL, in its stage's fs_file_t (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     j->place = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j->place));
     if (!j->place) {
         shell_eprintf(sh, "timectl zone install: out of memory\n");
@@ -898,7 +898,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh) {
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds a FIL, in its fs_file_t (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     // The download's buffer, held while TLS is open: taken only if it leaves HEAP_RESERVE free
     // (and tls_admit() checks the handshake's own room after it). zlib's decoder comes once the

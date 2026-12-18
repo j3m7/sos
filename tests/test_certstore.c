@@ -745,7 +745,7 @@ int main(void) {
     CHECK(psheap_init(region, POOL));
 #endif
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));    // the layer reaches this card
+    fs_init(&fs_mem_backend);    // the layer reaches this card
     sh.io = &io_console;
     sh2.io = &io_console;
     nth_bind(&sh);

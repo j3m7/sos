@@ -54,7 +54,7 @@ static const logfile_hooks_t file_hooks = {
 static void start(void) {
     fs_mem_reset();
     fs_mem_set_capacity(64u << 20);
-    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     now = 1000000;
     log_init(&log_hooks);
     log_set_deferred(true);

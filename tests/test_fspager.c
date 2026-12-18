@@ -262,7 +262,7 @@ static void reset(void) {
     no_block = no_window = note_next = false;
     view_block = NULL;
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     make_file(MSG, LINES);
     t_reset(24, 80);
 }

@@ -148,7 +148,7 @@ static void reset(void) {
     cred = &FS_USER;
     cred_asked_by = NULL;
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     fs_mem_set_time(CLOCK);
 }
 

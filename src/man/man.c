@@ -966,7 +966,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     }
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds fs_file_ts, with FatFs's FIL in them (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
@@ -1124,7 +1124,7 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
-    // DMA target: embeds fs_file_ts, with FatFs's FIL in them (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     install_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
@@ -1335,7 +1335,7 @@ static void list_pages(shell_t *sh) {
         offer_install(sh);
         return;
     }
-    // DMA target: embeds an fs_file_t, with FatFs's FIL in it (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     list_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man: out of memory\n");

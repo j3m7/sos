@@ -427,7 +427,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     debug = getenv("FMS_DEBUG") != NULL;
     fs_mem_reset();                     // an empty card, as sd format leaves it
     fs_mem_set_capacity(CARD_BYTES);
-    fs_init(fs_mem_own_lock(false));    // the sync's calls go through the layer to this card
+    fs_init(&fs_mem_backend);    // the sync's calls go through the layer to this card
     // As sd format makes it: protected, not the sync's to make.
     if (fs_mkdir(&FS_SYSTEM, "/var") != FS_OK)
         FAIL("no /var on an empty card");

@@ -66,19 +66,13 @@ def no_hash(cmd):
 
 
 def glob_case(ssh):
-    """A pattern in the other case: exFAT's names match without regard to case, so *.TXT gives
-    the .txt files; ext4's names are case-sensitive (docs/design/ext4.md §15, "Names"), so it
-    matches nothing and the command gets the pattern as it was typed."""
-    ext4 = re.search(r"^volume: +ext4", ssh.run("sd"), re.M) is not None
+    """A pattern in the other case matches nothing: a name is its bytes on the card (ext4.md §17,
+    step 7), so *.TXT doesn't give the .txt files, and the command gets the pattern as it was
+    typed, an ordinary name that isn't there."""
     out = ssh.run("wc /smoke-pipes/*.TXT")
-    if ext4:
-        want = [r"\*\.TXT: invalid name"]
-    else:
-        want = [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n"
-                r"\d+ \d+ \d+ total$"]
-    missing = [p for p in want if not re.search(p, out, re.M)]
-    kind = "ext4" if ext4 else "exFAT"
-    return (not missing), "" if not missing else f"on {kind}, no match for {missing[0]!r}: {out[:200]!r}"
+    want = r"\*\.TXT: no such file"
+    ok = re.search(want, out, re.M) is not None
+    return ok, "" if ok else f"no match for {want!r}: {out[:200]!r}"
 
 
 # (name, command, patterns) or (name, check function taking the SSH channel), in order.
@@ -113,7 +107,7 @@ STEPS = [
                  [r"^\d+ \d+ \d+ /smoke-pipes/h\.txt\n\d+ \d+ \d+ /smoke-pipes/t\.txt\n\d+ \d+ \d+ total$"])),
     ("glob case", glob_case),
     ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
-    ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: invalid name"])),
+    ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: no such file"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
     ("binary to terminal", ("dmesg | gzip", [r"compressed data not written to the terminal"])),
     ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
