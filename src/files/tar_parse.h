@@ -3,9 +3,9 @@
 //
 // The reading side of tar (docs/design/archives.md §6.1-§6.3): an archive's bytes in, its entries
 // and their data out, and the rules a name must pass before anything is created under it. Pure C
-// (no FatFs, no allocation), so it's unit tested and fuzzed on the host (tests/test_tar_parse.c,
-// tests/fuzz/fuzz_tar.c); files/tar.c feeds it what it reads from the card, after gz.h when the
-// archive is gzipped.
+// (no file layer, no allocation), so it's unit tested and fuzzed on the host
+// (tests/test_tar_parse.c, tests/fuzz/fuzz_tar.c); files/tar.c feeds it what it reads from the
+// card, after gz.h when the archive is gzipped.
 //
 // What it reads: ustar (POSIX 1988) and GNU headers, and old v7 ones (no magic) by their checksum
 // alone. Each header's checksum is checked (the unsigned sum, or the signed one some old tars
@@ -28,7 +28,10 @@
 #include <stdint.h>
 
 #define TAR_BLOCK    512
-#define TAR_NAME_MAX (255 * 3 + 1)  // FF_MAX_LFN UTF-16 units as UTF-8, and the NUL
+// An entry's whole path or link target, and the NUL: sized from FatFs's longest name (255 UTF-16
+// units as UTF-8). Kept: a path, not one name, so ext4's 255-byte name limit doesn't bound it,
+// and `tar t` lists longer ones than an extraction could make.
+#define TAR_NAME_MAX (255 * 3 + 1)
 #define TAR_PAX_MAX  4096           // a pax 'x' record set at most
 
 typedef enum {

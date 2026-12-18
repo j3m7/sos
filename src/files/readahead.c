@@ -31,8 +31,8 @@ static bool holds(const readahead_t *ra, uint32_t sector) {
 bool readahead_would_fetch(const readahead_t *ra, uint32_t sector) {
     if (ra->failed || holds(ra, sector) || sector >= ra->limit || ra->limit - sector < 2)
         return false;
-    // Follows on from the last single-sector read, or from what is held (a FAT lookup between
-    // two directory sectors doesn't end a scan's run).
+    // Follows on from the last single-sector read, or from what is held (one read elsewhere
+    // between two of a run doesn't end it).
     return sector == ra->next || (ra->count && sector == ra->start + ra->count);
 }
 

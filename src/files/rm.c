@@ -21,9 +21,10 @@
 // one per file. Every lookup, open and delete goes through the file layer as the shell
 // (files_cred()), the results worded by fs_strerror().
 //
-// FatFs doesn't lock an open directory against removal (walk.h), so `rm -r` also refuses a tree
-// holding another shell's working directory, and one overlapping another `rm -r`'s. Other
-// readers of a directory in the tree (ls, `tar c`, SFTP) may see it go from under them.
+// The layer doesn't lock an open directory against removal (walk.h), so `rm -r` also refuses a
+// tree holding another shell's working directory, and one overlapping another `rm -r`'s. Other
+// readers of a directory in the tree (ls, `tar c`, SFTP) may see it go from under them (their
+// handle says FS_STALE).
 
 #include "files/rm.h"
 
@@ -88,7 +89,7 @@ typedef struct {
 } rm_job_t;
 
 // The rm -r jobs running, one per shell at most: two on overlapping trees would delete
-// directories the other has open (walk.h: FatFs doesn't lock an open directory).
+// directories the other has open (walk.h: the layer doesn't lock an open directory).
 // As many rm -r jobs as can run at once: a foreground one in each shell, the background ones the
 // board allows, and cron's task (#784: 8 slots turned the 9th away as "out of memory").
 #define RM_RUNNING_MAX (SHELL_MAX_SHELLS + SOS_JOBS_BG_MAX + 1)

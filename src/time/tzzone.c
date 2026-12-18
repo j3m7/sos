@@ -320,7 +320,7 @@ static void list(shell_t *sh, const char *prefix) {
 //   COMMIT  stage_commit(), an atomic rename of that very file: the whole-file read above is
 //           what stands in for reading the bundle back, so nothing reads it a second time;
 //   REPORT  the version and zone count, and the saved zone's rule in the new bundle.
-// Each phase ends its pass: the last of the scan, the commit (a dozen FatFs operations) and the
+// Each phase ends its pass: the last of the scan, the commit (a dozen file operations) and the
 // report each have one. A single line longer than the read buffer is read to its end by fs_gets()
 // in one pass (at most TZZONE_SIZE_MAX bytes: far under the watchdog), as before.
 // A failure, or Ctrl-C before COMMIT, removes the staged copy: the card's bundle is as it was,
@@ -335,7 +335,7 @@ typedef enum { PLACE_MORE, PLACE_DONE, PLACE_FAILED } place_result_t;
 typedef struct {
     stage_t *st;                            // the job's stage, closed: complete, not committed
     fs_file_t f;                            // the staged copy, open while scanning
-    fs_err_t read_err;                      // the first error reading it (FatFs's f_error())
+    fs_err_t read_err;                      // the first error reading it
     bool f_open;
     bool active;                            // begun, and not yet done, failed or cancelled
     place_phase_t phase;
@@ -494,7 +494,7 @@ static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_
         return false;
     }
     // On the heap: the decoder must not move (zlib keeps its address), and with the output
-    // buffer it is over the frame limit. A DMA target: `out` is f_write's buffer (psram.md §3.2).
+    // buffer it is over the frame limit. A DMA target: `out` is fs_write's buffer (psram.md §3.2).
     struct {
         gz_t gz;
         uint8_t out[1024];
@@ -580,7 +580,7 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     *complete = false;
     if (c->gzipped) {
         // The whole file in memory, then inflated as a download is.
-        // DMA target: fs_read's buffer, FatFs's f_read's (psram.md §3.2)
+        // DMA target: fs_read's buffer (psram.md §3.2)
         uint8_t *gz = heap_alloc_or_reclaim_in(HEAP_FILES, HEAP_INTERNAL, (size_t)c->size);
         size_t more = 0;
         bool ok = false;

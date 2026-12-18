@@ -228,8 +228,8 @@ static bool counted(run_t *r, unsigned n) {
     return false;
 }
 
-// Each directory opened by the walk past the first is counted as this many entries: FatFs
-// finds it again from the root through its ancestors, which it caches only in part. A rough
+// Each directory opened by the walk past the first is counted as this many entries: the card
+// finds it again from the root through its ancestors, a lookup in each. A rough
 // price, so `*/*.c` over a few dozen directories still runs; the reader's 2 s stop is what
 // bounds the time (§4.5).
 #define GLOB_OPEN_COST 16
@@ -285,7 +285,7 @@ static void sort(run_t *r, int first) {
 // part is matched by reading its directory, a part without wildcards too (by its bytes, as an
 // open would find it), but for "." and "..", joined as typed. GLOB_SCAN_MAX counts the entries
 // read and a fixed price for each directory opened past the first (§4.5). It doesn't count
-// what FatFs reads to find a directory again (its ancestors, from the root) or the deleted
+// what the card reads to find a directory again (its ancestors, from the root) or the deleted
 // entries it skips: the reader's 2 s stop (glob_fs.c) is the bound on time under the watchdog.
 static bool expand(run_t *r, char *pat, int first) {
     r->pat = pat;
@@ -311,7 +311,7 @@ static bool expand(run_t *r, char *pat, int first) {
         int from = r->n;
         bool ok = true;
         wild = wild || glob_has_wildcard(p);
-        bool dots = !strcmp(p, ".") || !strcmp(p, "..");    // no entries of their own (exFAT)
+        bool dots = !strcmp(p, ".") || !strcmp(p, "..");    // never listed
         if (wild && !dots) {
             for (int g = first; ok && g < from; g++)
                 ok = read_dir(r, g, p, !last || dir_only, last && dir_only);

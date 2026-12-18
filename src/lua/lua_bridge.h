@@ -97,7 +97,7 @@ typedef enum {
                                     // LR_RENAME_* (below; 1: replace a file already at `to`)
     LR_STAT,                        // path -> data: lua_stat_t (result LUA_REQ_NOT_FOUND: none)
     LR_SAME,                        // path: from, data: to (NUL-terminated) -> result 1 if they
-                                    // name one entry, as FatFs resolves them (#492), else 0
+                                    // name one entry, as the card resolves them (#492), else 0
     LR_HASH,                        // offset: step, arg: algorithm (lua_hash.h), data/len: key or
                                     // message -> after the last step, data/len: the digest
     LR_REBOOT,                      // data: why (may be empty) -> restarts the board, or an
@@ -152,8 +152,7 @@ typedef enum {
 // next chunk, which may open the file again by name, compares it with this to see a file
 // replaced, cut or rewritten in place between the two. 16 bytes; all 0: nothing to compare.
 typedef struct {
-    uint32_t ino, gen;              // fs_file_id(): over ext4 the inode and generation; over
-                                    // FatFs the first cluster (0: empty) and 0
+    uint32_t ino, gen;              // fs_file_id(): the inode and generation
     uint32_t size;                  // fs_size(), UINT32_MAX for 4 GiB or more (a chunked read
                                     // stops there)
     uint32_t mtime;                 // fs_stat()'s, its two halves xored: compared for equality

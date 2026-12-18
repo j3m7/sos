@@ -577,7 +577,7 @@ static statecheck_card_t card(void) {
     statecheck_card_t c;
     memset(&c, 0, sizeof(c));
     c.mounted = true;
-    c.fs = "exFAT";
+    c.fs = "ext4";
     c.encrypted = true;
     c.var_log = STATECHECK_PATH_DIR;
     c.certs = STATECHECK_PATH_MISSING;
@@ -588,7 +588,7 @@ TEST(card_pass_dev1) {
     statecheck_card_t c = card();
     statecheck_judge_card(&c, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(!strcmp(r.text, "exFAT encrypted; /sys/log ok; no roots file: built-in only"));
+    CHECK(!strcmp(r.text, "ext4 encrypted; /sys/log ok; no roots file: built-in only"));
     c.certs = STATECHECK_PATH_DIR;
     statecheck_judge_card(&c, &r);
     CHECK(says("unapproved roots: built-in only"));

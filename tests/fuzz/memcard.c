@@ -17,7 +17,6 @@
 #include "fs/fs_backend.h"
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
-#include "time/timeconv.h"
 
 #include "ext4_model.h"
 #include "memcard.h"
@@ -171,16 +170,13 @@ void memcard_reset(void) {
 }
 
 // The file put back with the same contents, stamped by the clock set to the time meanwhile.
-void memcard_set_date(const char *path, uint16_t fdate, uint16_t ftime) {
+void memcard_set_mtime(const char *path, int64_t t) {
     static uint8_t data[CAPACITY];
     size_t n;
     if (fs_mem_get(path, data, sizeof(data), &n) != FS_OK) {
-        fprintf(stderr, "memcard: memcard_set_date(\"%s\"): no such file\n", path);
+        fprintf(stderr, "memcard: memcard_set_mtime(\"%s\"): no such file\n", path);
         abort();
     }
-    int64_t t = !fdate ? 0
-                : timeconv_from_tm(80 + (fdate >> 9), ((fdate >> 5) & 15) - 1, fdate & 31,
-                                   ftime >> 11, (ftime >> 5) & 63, (ftime & 31) * 2);
     fs_mem_set_time(t);
     fs_err_t err = fs_mem_put(path, data, n);
     fs_mem_set_time(START_TIME);

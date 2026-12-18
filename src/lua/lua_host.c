@@ -127,7 +127,7 @@ static bool script_alive(void) {
 // --- answering requests ----------------------------------------------------------------------
 
 // Core 0's messages reach the script whole (#220). The longest are http_error()'s, bounded by
-// HTTP_ERROR_MAX; the rest (FatFs, paths, "interrupted") are shorter.
+// HTTP_ERROR_MAX; the rest (the file layer's, paths, "interrupted") are shorter.
 _Static_assert(sizeof(lua_req.error) >= HTTP_ERROR_MAX, "lua_req.error must hold any HTTP error");
 
 static bool req_error(const char *msg) {
@@ -206,9 +206,8 @@ static void serve_write(void) {
     fs_file_t f;
     if (!req_path(path) || !req_may_write(path))
         return;
-    // Not locked against its own script; and a file made in the held directory may grow it past
-    // what the open DIR knows of (a one-cluster exFAT directory has no FAT chain: the DIR goes by
-    // the size it opened with), so that is let go of too (#990).
+    // Not locked against its own script; and a file made in the held directory is let go of too
+    // (#990: an open FatFs DIR didn't see its directory grow past the size it opened with).
     if ((held.kind != LUA_HELD_NONE && !strcmp(held.path, path)) || lua_held_is_child(&held, path))
         lua_held_release(&held);
     if (lua_req.offset == LR_WRITE_MORE) {
@@ -435,8 +434,8 @@ static void serve_hash_file(void) {
 //   keeps its directory open (#990); removing never grows a directory;
 // - LR_DIR_CLOSE, which lets go only of its own directory.
 // Everything else lets go, so nothing that can make or grow an entry in a held directory
-// runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest): an open exFAT DIR
-// doesn't see entries past the size it opened with (#990). True if an LR_REMOVE keeps it.
+// runs while it is open (LR_MKDIR, LR_RENAME either side, and the rest), as an open exFAT DIR
+// didn't see entries past the size it opened with (#990). True if an LR_REMOVE keeps it.
 static bool held_before(void) {
     bool kept_for_remove = lua_req.type == LR_REMOVE && removes_held_child();
     if (lua_req.type != LR_READ && lua_req.type != LR_LIST && lua_req.type != LR_WRITE &&

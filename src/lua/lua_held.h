@@ -3,7 +3,7 @@
 //
 // The file or directory a script is reading, held open on core 0 between its requests (#517).
 // sos.read, sos.copy and require read a file in LUA_REQ_DATA chunks, sos.list a directory in
-// pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs) and seeking
+// pages, one request each. Opening the file (a directory lookup, O(entries) in FatFs then) and seeking
 // to the offset for every chunk, or reading a directory past every entry already sent for every
 // page, made big files slow and listings quadratic. And between two chunks another shell could
 // replace the file, or the card could be swapped, splicing two versions into what the script got.
@@ -11,22 +11,22 @@
 // Now one file (or directory) stays open while consecutive requests name the same path and continue
 // where the last one stopped; a jump in the offset seeks (a file) or starts the directory again.
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
-// lua_host.c). The end of the file or directory closes it, as does any other request, an error,
-// and the job's end (lua_held_release()). While a file is held, FatFs's lock (FF_FS_LOCK)
-// refuses to remove or rename it: FS_BUSY, not a spliced read. So that a script that reads a
-// little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes a handle
-// unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request opens
-// the file again and goes on from there. While open, the handle holds the files layer
-// (files_hold(), #849), so `sd unmount` and `sd format` refuse instead of cutting it:
-// for at most LUA_HELD_IDLE_US after the script's last request.
+// lua_host.c). The end of the file or directory closes it, as does any other request, an error, and
+// the job's end (lua_held_release()). While a file is held, the layer's open-file table
+// (fs/fs_table.h) refuses to remove or rename it: FS_BUSY, not a spliced read. So that a script
+// that reads a little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes
+// a handle unused for LUA_HELD_IDLE_US (lua_held_idle()); the place is kept, and the next request
+// opens the file again and goes on from there. While open, the handle holds the files layer
+// (files_hold(), #849), so `sd unmount` and `sd format` refuse instead of cutting it: for at most
+// LUA_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
 // as FS_USER: a script's reads are SFTP's, even when it was started on the console (lua_host.c,
 // req_may_write()). Results are the layer's (fs_strerror() words them), or one of lua_held's own
 // two below.
 //
-// No SDK, so the host tests run it on a FatFs image through the layer's FatFs backend
-// (tests/test_lua_held.c).
+// No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over
+// ext4 (tests/test_lua_held.c).
 
 #ifndef SOS_LUA_HELD_H
 #define SOS_LUA_HELD_H
@@ -52,7 +52,7 @@ typedef struct {
     uint64_t pos;           // FILE: the next byte; DIR: the place after the last entry handed
                             // out (lua_held_list(): 0 at the start)
     uint32_t id;            // DIR: its identity when opened (fs_dir_id(), lua_held_list()):
-                            // over FatFs its first cluster, 0 for the root
+                            // its inode number
     lua_file_mark_t mark;   // FILE: the file as it was when opened (lua_held_read_id())
     fs_file_t f;            // FILE
     fs_dir_t d;             // DIR
@@ -75,7 +75,7 @@ typedef struct {
 void lua_held_release(lua_held_t *h);
 
 // Is `path` (resolved) an entry of the directory held? Removing it then leaves the open
-// directory valid (FatFs frees the entry's slots in place, as walk.h relies on), so a loop that
+// directory valid (the others' hash keys stay, as walk.h relies on), so a loop that
 // deletes what it is given needn't open the directory again for every page (#990). Never true
 // for the held directory itself.
 bool lua_held_is_child(const lua_held_t *h, const char *path);
@@ -101,22 +101,19 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
 // file as the open this chunk came from found it (lua_file_mark_t), set only on FS_OK, so
 // `expect` may be `mark`. With `expect` not NULL nor all 0 (the *mark the previous chunk gave),
 // the file gives LUA_HELD_FILE_CHANGED and nothing when
-//   - its identity differs, inode and generation (over FatFs the first cluster): replaced;
+//   - its identity differs, inode and generation: replaced;
 //   - it is now shorter than `offset`, or than it was at the open the previous chunk came from:
 //     cut, or rewritten shorter (no append shrinks a file);
 //   - its size is what it was but its time moved (#1270): rewritten in place, which over ext4
 //     keeps the identity (docs/design/ext4.md §4.1).
 // One that grew is read on, as an append, and the next chunk compares with this one's mark.
 // So, plainly:
-//   - unnoticed: a rewrite in place to a longer size (over ext4 always; over FatFs when it gets
-//     the same first cluster back), and a same-size rewrite within the time's step (ext4's
-//     second, FatFs's 2 s);
-//   - refused as a rewrite: a file re-dated without a change of size (an empty append over
-//     FatFs such as sos.append(path, ""), an SFTP setstat, tar setting times);
+//   - unnoticed: a rewrite in place to a longer size, and a same-size rewrite within the time's
+//     step (a second);
+//   - refused as a rewrite: a file re-dated without a change of size (an SFTP setstat, tar
+//     setting times);
 //   - refused past 4 GiB: the size is capped there (UINT32_MAX), so an append to a file
 //     already over 4 GiB keeps the size and moves the time.
-// An empty file over FatFs has no first cluster (0), which an append then gives it: harmless,
-// as its first chunk is the end and no later one compares.
 int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
                      uint64_t now_us, const lua_file_mark_t *expect, void *buf, size_t cap,
                      size_t *got, lua_file_mark_t *mark);
@@ -131,13 +128,12 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
 // deletes entries between pages, the one just given or any other, gets every remaining entry
 // once, whether the directory stays open or is opened again (idle, another request, another
 // directory's loop) and goes back to the place (fs_dir_seek()). *id is the directory's identity
-// (fs_dir_id(), over FatFs its first cluster): with
+// (fs_dir_id(), its inode number): with
 // *id not 0 (what an earlier page gave), a directory that isn't that one any more (removed and
 // made again, renamed over) gives LUA_HELD_FILE_CHANGED and nothing; *id is set to this one's.
 //
-// A place is fs_dir_tell()'s 64 bits (lua_req.place): over FatFs a byte offset, over ext4 a hash
-// key (listings in hash order). It is kept in the iterator's C state on core 1 (lua_dir.c), never
-// handed to the script.
+// A place is fs_dir_tell()'s 64 bits (lua_req.place): a hash key (listings in hash order). It is
+// kept in the iterator's C state on core 1 (lua_dir.c), never handed to the script.
 int lua_held_list(lua_held_t *h, const char *path, uint64_t *resume, uint32_t *id,
                   uint32_t card, uint64_t now_us, uint8_t *buf, uint32_t cap,
                   uint32_t *used, int64_t *count);

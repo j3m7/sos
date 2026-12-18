@@ -62,9 +62,9 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
         return err;
-    // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
-    // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
-    // where the layer gives an unnamed directory.
+    // A directory named by itself, which after path_resolve() is the root alone: FS_INVAL
+    // ("invalid name", not "is a directory"), as FatFs's f_stat() said, which read no entry for
+    // it; the layer gives an unnamed directory.
     if (st.kind == FS_KIND_DIR && !st.name[0])
         return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
@@ -73,7 +73,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
 }
 
 // Read buf from the file at `pos`, up to `max` bytes, as `who`; the file is closed again before
-// returning. The handle is on this frame, where the FIL was: it is never held between steps.
+// returning. The handle is on this frame: it is never held between steps.
 static fs_err_t read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_t max,
                         size_t *got) {
     fs_file_t f;
@@ -276,7 +276,7 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     }
     if (!sdcard_mount(sh))                  // says why
         return;
-    // DMA target: fs_read()'s buffer, f_read()'s below it (psram.md §3.2)
+    // DMA target: fs_read()'s buffer (psram.md §3.2)
     tail_job_t *j = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? files_copy_names(argc - i, (const char *const *)argv + i) : NULL;
     if (!names) {

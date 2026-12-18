@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// fs_gets() (fs.h): f_gets() over the layer, giving the same lines f_gets() gives in SOS's
+// fs_gets() (fs.h): f_gets() over the layer, giving the same lines f_gets() gave in SOS's
 // FatFs build (its ffconf.h, until ext4.md §17, step 6: FF_USE_STRFUNC 1, no CR/LF conversion;
 // FF_STRF_ENCODE 3, the file read as UTF-8; FF_LFN_UNICODE 2, the line given as UTF-8). Its code
 // path in ff.c, step by step:
@@ -18,7 +18,7 @@
 // Unlike f_gets(), an error from fs_read() is returned (f_gets() takes it for the end), with the
 // line read before it in buf; and a buffer too small to read anything is FS_INVAL rather than
 // an empty line, which would look like the end of the file. The bytes come one fs_read() at a
-// time, as f_gets() reads them: over FatFs each is a copy from the handle's sector buffer.
+// time, as f_gets() read them (FatFs copied each from the handle's sector buffer).
 
 #include "fs/fs.h"
 

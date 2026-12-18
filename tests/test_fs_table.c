@@ -217,8 +217,9 @@ TEST(reader_after_yield) {
     CHECK_EQ(fs_table_in_use(), 0);
 }
 
-// Over FatFs a file made after a rotation can have the rotated file's entry, so its identity:
-// readers of the new file are its own, while the old file's revoked readers are still open.
+// A key can come back: a file made after a rotation with the rotated file's (as FatFs's keys,
+// entry places, did): readers of the new file are its own, while the old file's revoked readers
+// are still open.
 TEST(identity_reused_after_revoke) {
     fs_table_reset();
     fs_ticket_t old, fresh, w;

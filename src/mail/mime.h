@@ -157,10 +157,10 @@ size_t mime_hdr_token(const char *value, char *out, size_t cap);
 
 // --- saving a part (§7) -----------------------------------------------------------------------------
 // A name for the file a part is saved to: `raw` (its filename or name parameter, decoded; may be
-// NULL or empty) made into one safe path component; or "part-<part>.<ext>" (`part` its IMAP
-// number with '.' made '-', ext from `type`, "text/plain" -> "txt", else "bin"; "message/rfc822"
-// -> "eml") when nothing usable is left. Never anything with '/', '\\', a control character, a
-// FAT-invalid character, a leading '.' or blank, a trailing '.' or blank, or more than
+// NULL or empty) made into one safe path component; or "part-<part>.<ext>" (`part` its IMAP number
+// with '.' made '-', ext from `type`, "text/plain" -> "txt", else "bin"; "message/rfc822" -> "eml")
+// when nothing usable is left. Never anything with '/', '\\', a control character, a character FAT
+// refused (" * : < > ? |), a leading '.' or blank, a trailing '.' or blank, or more than
 // MIME_SAVE_NAME_MAX bytes; it passes path_name_check() (files/path.h). out holds at least
 // MIME_SAVE_NAME_MAX + 1 bytes.
 #define MIME_SAVE_NAME_MAX 100

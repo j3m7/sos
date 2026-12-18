@@ -268,12 +268,12 @@ TEST(save_names) {
     STR_EQ(save("...", "1.2", "application/pdf"), "part-1-2.pdf");
     STR_EQ(save(" . a b . . ", "2", NULL), "a b");
     STR_EQ(save("    ", "2", "text/plain"), "part-2.txt");
-    // Controls, DEL and FAT's invalid characters.
+    // Controls, DEL and the characters FAT refused.
     STR_EQ(save("a\x01" "b\x7f.txt", "2", NULL), "a_b_.txt");
     STR_EQ(save("a*b?c<d>e|f\"g:h.txt", "2", NULL), "a_b_c_d_e_f_g_h.txt");
     STR_EQ(save("\x1b[2J", "2", NULL), "_[2J");
     STR_EQ(save("a\tb\nc", "2", NULL), "a_b_c");
-    // FatFs has no device names: con.txt is a file like any other.
+    // The card has no device names: con.txt is a file like any other.
     STR_EQ(save("con.txt", "2", NULL), "con.txt");
     STR_EQ(save("NUL", "2", NULL), "NUL");
     // Invalid UTF-8, overlong forms, surrogates and C1 controls: '_' for each byte.

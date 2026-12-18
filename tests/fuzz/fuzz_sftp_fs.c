@@ -143,7 +143,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 // every path through wolfSSH_RealPath() (ssh.c) first, with the default path "/" (pico-sshd's
 // server.c). It splits on '/' and '\\', drops empty names and ".", takes ".." up (never above
 // "/") and joins what's left with '/'; a path that doesn't fit its buffer is refused. So no "."
-// or ".." name reaches sftp_fs.c (a raw "/var/log/../x" would mean /var/log/x on exFAT; that's
+// or ".." name reaches sftp_fs.c (a raw "/var/log/../x" read as staying, as exFAT did, is
 // for the shell's paths, fuzz_path.c). Returns false where wolfSSH refuses the request.
 #define WOLFSSH_PATH 256                // GetAndCleanPath()'s buffers: WOLFSSH_MAX_FILENAME
 

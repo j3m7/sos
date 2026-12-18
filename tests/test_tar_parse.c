@@ -293,7 +293,7 @@ TEST(links_devices_fifo) {
 
 TEST(too_long_is_refused_not_cut) {
     char *log = read_every_way("tar/toolong.tar");
-    CHECK_HAS(log, "ccc.txt #");                        // 260 bytes: fits, FAT rules refuse it
+    CHECK_HAS(log, "ccc.txt #");                        // 260 bytes: the parser takes it
     CHECK_HAS(log, " !name too long #");                // 803 bytes: the parser refuses it
     CHECK_HAS(log, "- 3 1772600767 ok.txt #");
     free(log);

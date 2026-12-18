@@ -1296,11 +1296,12 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certadd.c: `tls roots add` from the chain sent to the file written, against a fake
     # server, downloads and card, with the firmware's wolfSSL checking the fixtures; and over a
     # PSRAM pool (psram.md §7 phase 3, #1163), where the job and the question are bulk. Without a
-    # pool as the default image builds it (ext4: FS_BUFFERS_IN_PSRAM), and as the FatFs one.
+    # pool as the default image builds it (FS_BUFFERS_IN_PSRAM), and with file buffers kept in SRAM
+    # (FS_BUFFERS_IN_PSRAM=0, as FatFs's image had them; no image builds it now).
     set(SOS_CERTADD_SRC ${SOS_ROOT}/src/tls/certadd.c ${SOS_ROOT}/src/tls/tls_admit.c
         ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_CERTCHAIN_SRC})
-    foreach(variant IN ITEMS "certadd;1" "certadd_fatfs;0")
+    foreach(variant IN ITEMS "certadd;1" "certadd_sram;0")
         list(GET variant 0 name)
         list(GET variant 1 bulk_files)
         add_executable(test_${name} test_certadd.c ${SOS_CERTADD_SRC})
@@ -1323,8 +1324,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # src/tls/certstore.c: `tls roots approve` and the approved /certs/roots.pem, with the
     # firmware's wolfSSL, over the same fixtures; only CA certificates become roots (#489). The
     # file layer reaches its card in memory (src/fs/fs_mem.c, FS_MEM_SRC), as the default image's
-    # (ext4: FS_BUFFERS_IN_PSRAM), its twin certstore_ext4 (below) too; certstore_fatfs as the
-    # FatFs image's.
+    # (FS_BUFFERS_IN_PSRAM), its twin certstore_ext4 (below) too; certstore_sram with file buffers
+    # kept in SRAM (FS_BUFFERS_IN_PSRAM=0, as FatFs's image had them; no image builds it now).
     add_executable(test_certstore test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/tls/certcheck.c ${SOS_ROOT}/src/tls/trust.c ${SOS_ROOT}/src/tls/tls_roots.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
@@ -1337,13 +1338,13 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_certstore PRIVATE wolfssl_host)
     add_test(NAME certstore COMMAND test_certstore)
     get_target_property(certstore_srcs test_certstore SOURCES)
-    add_executable(test_certstore_fatfs ${certstore_srcs})
-    target_include_directories(test_certstore_fatfs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    add_executable(test_certstore_sram ${certstore_srcs})
+    target_include_directories(test_certstore_sram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
-    target_compile_definitions(test_certstore_fatfs PRIVATE
+    target_compile_definitions(test_certstore_sram PRIVATE
         CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" FS_BUFFERS_IN_PSRAM=0)
-    target_link_libraries(test_certstore_fatfs PRIVATE wolfssl_host)
-    add_test(NAME certstore_fatfs COMMAND test_certstore_fatfs)
+    target_link_libraries(test_certstore_sram PRIVATE wolfssl_host)
+    add_test(NAME certstore_sram COMMAND test_certstore_sram)
     # And over a PSRAM pool (psram.md §7 phase 3, #1163): the same cases with the file's buffer
     # in the pool, as over ext4 (FS_BUFFERS_IN_PSRAM), then a full pool's fallback to SRAM.
     add_executable(test_certstore_psram test_certstore.c ${SOS_ROOT}/src/tls/certstore.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c

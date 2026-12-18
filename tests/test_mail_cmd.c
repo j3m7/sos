@@ -731,8 +731,8 @@ static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
 
 // #1101 review: `mail list` takes no mail lock and keeps INBOX.idx open between its steps, so a
 // list paused mid-walk (a pager, a full pipe, a background job) can hold it while a whole sync
-// runs. With .idx open (FatFs's lock, or the layer's table) that sync can't rename .idx away (the merge's commit) or unlink it (a new
-// UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
+// runs. With .idx open (the layer's open-file table) that sync can't rename .idx away (the
+// merge's commit) or unlink it (a new UIDVALIDITY). The sync must still end as it would, leave .idx as it was, keep .idx.new for the
 // next sync, and leave nothing staged; the list then finishes; and the next sync, with .idx free,
 // makes it right. Run with new mail, and with a new UIDVALIDITY (whose stale .idx no list uses).
 TEST(a_sync_while_a_list_holds_the_index) {
@@ -1080,10 +1080,11 @@ TEST(folders_lists_the_server) {
     stub_done();
 }
 
-// mail folders over names FAT would take for one, and a name longer than the parser keeps (#564):
-// on FAT all three of Work, work and WORK are left out, whatever the LIST order (the third used
-// to stay eligible), and over ext4, which keeps case, all three are kept; Mail is kept; the cut name is refused for its length, and its card name is never
-// read (it was never written: an uninitialised strlen, found by MemorySanitizer).
+// mail folders over names FAT took for one, and a name longer than the parser keeps (#564): FAT
+// left all three of Work, work and WORK out, whatever the LIST order (the third used to stay
+// eligible); ext4 keeps case, so all three are kept; Mail is kept; the cut name is refused for
+// its length, and its card name is never read (it was never written: an uninitialised strlen,
+// found by MemorySanitizer).
 static bool folder_line(const char *name, const char *note) {
     char want[400];
     snprintf(want, sizeof(want), "  %s%s\n", name, note);

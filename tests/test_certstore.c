@@ -44,7 +44,7 @@
 
 // --- the card: CERTSTORE_FILE, or nothing ----------------------------------------------------
 // certstore.c reads it through the file layer, here over its card in memory (src/fs/fs_mem.c),
-// as the firmware's reads it through FatFs. card_file holds what was last put, for pin_as_is()
+// as the firmware's reads it over ext4. card_file holds what was last put, for pin_as_is()
 // and load().
 
 static uint8_t card_file[CERTSTORE_FILE_MAX + 1];
@@ -612,8 +612,7 @@ TEST(reads_give_their_handles_back) {
         CHECK_EQ(certstore_setup_cost(), SRAM_COST(card_len)); // a stat holds no handle either
 }
 
-// A file where the file's directory should be: no file, as a missing one (FatFs says FS_NOPATH,
-// ext4 FS_NOTDIR, #1268). Not approved, there are no extra roots, rather than a file that
+// A file where the file's directory should be: no file, as a missing one (FS_NOTDIR, #1268). Not approved, there are no extra roots, rather than a file that
 // isn't approved; approve says there is no file.
 TEST(a_file_on_the_way_is_no_file) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));

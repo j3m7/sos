@@ -880,8 +880,8 @@ static bool holds_mail(const folder_t *f) {
     return !(f->attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT));
 }
 
-// Map every name; mark every one of a group FAT would take for one name (#564: all of them,
-// whatever the server's order, as man mail says).
+// Map every name. (#564 marked every one of a group FAT would take for one name; on ext4 a
+// name is its bytes, and the mapping gives no two server names one card name.)
 static void folders_map(folders_t *fs) {
     for (unsigned i = 0; i < fs->n; i++) {
         folder_t *f = &fs->f[i];

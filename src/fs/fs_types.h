@@ -11,9 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// A file's identity, from the backend: over FatFs where the file's entry is (its directory's
-// first cluster and the entry's offset, as FatFs's lock keys its slots), over ext4 the inode
-// number and generation. The table only compares keys; it never reads meaning into them.
+// A file's identity, from the backend: the inode number and generation. The table only compares
+// keys; it never reads meaning into them.
 typedef struct {
     uint32_t hi, lo;
 } fs_key_t;

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Replaying a client's bytes into the fuzz targets' SSH server (ssh_server.c), without wolfSSH's
-// headers: they bring FatFs's DIR (wolfSSH's FatFs port), which <dirent.h> users can't have.
+// headers: they brought FatFs's DIR (wolfSSH's FatFs port), which <dirent.h> users can't have.
 
 #ifndef SOS_FUZZ_SSH_REPLAY_H
 #define SOS_FUZZ_SSH_REPLAY_H

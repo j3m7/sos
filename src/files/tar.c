@@ -20,13 +20,13 @@
 // is its bytes on the card). An existing file not made by this run is not replaced without -f
 // (files_install_part() moves the old one aside).
 //
-// Lookups (#681): FatFs has no directory index, so each name lookup reads the directory from its
-// start, and a large directory's extraction grows with the square of its size. A new file costs
-// three: its .part's create, and the rename's two (the .part, then the free name). The rename
+// Lookups (#681): each costs a read of the directory (under FatFs, which had no directory index,
+// from its start, so a large directory's extraction grew with the square of its size). A new file
+// costs three: its .part's create, and the rename's two (the .part, then the free name). The rename
 // refuses a name that exists (FS_EXIST), so a file in a directory this run made isn't looked up
 // before it's written (anything in its way was made by this run, or turns up at the rename);
-// elsewhere it is, so that an existing file is skipped before its data is written. Directories
-// this run made aren't asked about again (make_parents()).
+// elsewhere it is, so that an existing file is skipped before its data is written. Directories this
+// run made aren't asked about again (make_parents()).
 //
 // Progress (#679): the summary has the size, time and rate, and xf writes one log line at its
 // end. On a terminal, without v, xf redraws a progress line (shell/progline.h) at the end of a
@@ -35,17 +35,15 @@
 //
 // Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it
 // is. A file gets it as its .part closes (fs_close_at(): no lookup). A directory is dated after
-// the last entry (fs_set_times()), as GNU tar does: over ext4 every entry made in a directory
+// the last entry (fs_set_times()), as GNU tar does: every entry made in a directory
 // stamps it (ext4.md §4.4), so a date set as it is made would not last. A directory this run
 // made gets the date of its directory entry, also one that comes after the directory was made
 // (by make_parents() for an earlier name, find -depth's order), and the later one of an entry
 // listed twice, as GNU tar does; one that was there before the run keeps its own, as does one
 // made on the way that has no entry of its own. The run keeps the first DIR_DATES of them (path
 // and date) in the job; past that one is dated as its entry comes and the log says so once, so
-// over ext4 the rest keep the extraction's date. Over FatFs nothing dates a directory afterwards
-// (§12, decision 21), so there a date set at the end is the same as one set as the entry comes.
-// A stopped run sets the dates it kept too, unless the card changed (its paths are another
-// card's).
+// the rest keep the extraction's date. A stopped run sets the dates it kept too, unless the card
+// changed (its paths are another card's).
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
 // from the archive or the command line, so a protected path is the console's alone, as
@@ -84,7 +82,7 @@
 #include "shell/progline.h"
 #include "time/tzshow.h"
 
-#define PATH_LEN    256             // FatFs long names are up to 255 characters
+#define PATH_LEN    256             // a path of up to 255 bytes, and its NUL
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // the read buffer, and gzip's output buffer
 // Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
@@ -488,8 +486,9 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
             skip(sh, j, name, "empty name");
         return;                             // "./": the target itself
     }
-    // Joined to the target, the path must stay under it. With ".." refused and no links on
-    // FAT that holds by construction; checked all the same.
+    // Joined to the target, the path must stay under it. With ".." refused and no link ever
+    // followed (the layer lists links and never follows one), that holds by construction;
+    // checked all the same.
     char *norm = j->work;           // kept in the job, off core 0's stack (#306)
     size_t tlen = strlen(j->target);
     if (!path_join(j->target, j->rel, j->dest, sizeof(j->dest)) ||
@@ -564,7 +563,7 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     const fs_cred_t *who = files_cred(sh);
     j->out_open = false;
     // Closed with the entry's date, in the close's own write of the directory entry (#681): no
-    // lookup of the name afterwards. A date FAT can't hold closes plainly, and the file keeps
+    // lookup of the name afterwards. A date the card can't hold closes plainly, and the file keeps
     // the extraction's; so does an entry with no date, closed plainly here.
     fs_err_t err = j->dated ? fs_close_at(&j->out, j->mtime) : fs_close(&j->out);
     if (err != FS_OK) {
@@ -844,7 +843,7 @@ static bool advance(shell_t *sh, tarjob_t *j) {
             size_t bw;
             fs_err_t err = fs_write(&j->out, j->tar.data, j->tar.data_len, &bw);
             j->bytes += bw;
-            if (err == FS_NOSPC)            // a short write: FatFs's FR_OK with fewer bytes
+            if (err == FS_NOSPC)            // a short write
                 return finish(sh, j, "card full");
             if (err == FS_OK)
                 err = files_sync_if_due(&j->out, &j->synced_at);

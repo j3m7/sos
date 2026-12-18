@@ -38,7 +38,7 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p,
                 const uint8_t uuid[16], const uint32_t hash_seed[4]);
 
 // `sd format`'s partition table (ext4.md §5.6): one partition over the card from 4 MB
-// (EXT4_PART_START sectors, aligned as FatFs's format aligns), type 0x83 (Linux), with LBA-only
+// (EXT4_PART_START sectors, aligned as FatFs's format aligned), type 0x83 (Linux), with LBA-only
 // CHS fields, `disk_id` as the disk's signature. Fills `mbr` (512 bytes) and gives the
 // partition's first sector and length. False, `mbr` untouched, for a volume too small for one of
 // EXT4_PART_MIN sectors or too large for a table of 32-bit sectors.

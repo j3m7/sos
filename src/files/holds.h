@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The card a job works on, and the holds on open files (files.c). Apart from files.h so that
-// code without a shell (files/stage.c, lua/lua_held.c, host tested on a FatFs image) can take a
+// The card a job works on, and the holds on open files (files.c). Apart from files.h so that code
+// without a shell (files/stage.c, lua/lua_held.c, host tested on the card in memory) can take a
 // hold.
 
 #ifndef SOS_FILES_HOLDS_H
@@ -16,7 +16,7 @@
 // main-loop pass to the next (a .part deleted at the end, a file opened late, a directory opened
 // again, a save) must not act on it. A job takes files_card() once it has mounted the card, and
 // asks files_card_changed() before every step that uses a path again; on true it stops and says
-// FILES_CARD_CHANGED. (FatFs itself refuses the old card's open files and directories.) Steps
+// FILES_CARD_CHANGED. (The layer itself refuses the old card's open handles: FS_STALE.) Steps
 // within one pass need no check: the card can't change under a running call.
 typedef uint32_t files_card_t;
 files_card_t files_card(void);                  // the mounted card now (fs_card_id(); 0: none)

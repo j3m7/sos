@@ -329,8 +329,8 @@ TEST(read_past_eof_leaves_the_size) {
 }
 
 // F115: a seek that stops short (a full card) fails the write instead of landing elsewhere.
-// Over FatFs, f_lseek() stops short and says it is done, which the FatFs backend answers
-// FS_NOSPC (fs_fat.c's fat_seek()): fs_mem.c's seek is set to fail so.
+// FatFs's f_lseek() stopped short and said it was done, which its backend answered FS_NOSPC:
+// fs_mem.c's seek is set to fail so.
 TEST(a_short_seek_fails_the_write) {
     setup();
     int fd = sftp_fs_open("/old", SFTP_FS_READ | SFTP_FS_WRITE);
@@ -343,8 +343,8 @@ TEST(a_short_seek_fails_the_write) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
-// F116: a write past the end leaves a gap of zeros, not the card's old contents. Over FatFs a seek
-// past the end leaves what the clusters held; fs_mem.c's gives zeros, so the zeros are seen
+// F116: a write past the end leaves a gap of zeros, not the card's old contents. FatFs's seek
+// past the end left what the clusters held; fs_mem.c's gives zeros, so the zeros are seen
 // written: one write for the gap, one for the byte.
 TEST(a_gap_reads_as_zeros) {
     setup();
@@ -415,7 +415,7 @@ TEST(remove_and_rmdir_check_the_type) {
 #define T_2025 1764590405u          // 2025-12-01 12:00:05 UTC
 #define MTIME_2025 T_2025          // ext4 keeps the second
 
-// A time the card can't hold: FAT's dates start in 1980, ext4's 32-bit times end in 2038.
+// A time the card can't hold: ext4's 32-bit times end in 2038.
 #define UNHELD 0x80000000u          // 2038-01-19 03:14:08 UTC
 #define T_1975 157766400u           // 1975-01-01 00:00:00 UTC
 
@@ -439,8 +439,8 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
-// A date before 1980: over ext4, which holds it, it is set (the user's decision 5 of
-// 2026-12-14); over FAT it is left, as any it can't hold.
+// A date before 1980 (FAT's dates started there): ext4 holds it, so it is set (the user's
+// decision 5 of 2026-12-14).
 TEST(settime_before_1980) {
     setup();
     CHECK_EQ(sftp_fs_settime("/old", T_2025), 0);

@@ -22,9 +22,9 @@
 // so. A mount is tried quietly every LOGFILE_RETRY_MS meanwhile (not after `sd unmount`), so a
 // card put back in is written to without anyone typing a command. After a failed write the writer
 // stops, says so once in the log, and starts again at the next mount; a failure that is only
-// temporary (memory short, the file open in a reader, every FatFs lock entry held, the card full)
-// is tried again every LOGFILE_RETRY_TEMP_MS instead, with no mount needed (#194, #493). Platform access goes through
-// hooks, so the module runs in host tests.
+// temporary (memory short, the file open in a reader, every open-file table entry held, the card
+// full) is tried again every LOGFILE_RETRY_TEMP_MS instead, with no mount needed (#194, #493).
+// Platform access goes through hooks, so the module runs in host tests.
 //
 // Rotation: every `days` days at a time of day (UTC; default every 7 days at 00:00), each file
 // is renamed to <name>.1, replacing the one before, and a new one is started. The next rotation

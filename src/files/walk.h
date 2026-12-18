@@ -12,26 +12,24 @@
 // docs/design/ext4.md); nothing is allocated here. A handle must not move while it is open, so
 // neither may the walk_t between walk_start() and walk_stop().
 //
-// Open directories: FatFs counts each open DIR in its lock table (FF_FS_LOCK 16, shared by every
-// job, SFTP and the log writer), so the walk keeps at most WALK_OPEN of them open. Going deeper
+// Open directories: each takes one of the layer's handle records (FS_HANDLES, 32, shared by every
+// job, SFTP and the log writer; the rule dates from FatFs's lock table of 16), so the walk keeps
+// at most WALK_OPEN of them open. Going deeper
 // closes the outermost open level; coming back to it opens it again and reads past the entries it
 // already gave, one per call (docs/design/archives.md §6.7 has the same rule for `tar c`). The
 // depth is bounded only by the path: WALK_PATH_LEN, as the file commands' PATH_LEN.
 //
 // Changing the tree while walking it: the caller may delete the entry it was just given (a file
 // at WALK_FILE, a directory at its WALK_LEAVE) and must then call walk_removed(), so that a level
-// opened again doesn't read past an entry that is gone. FatFs marks a deleted entry's slots free
-// in place; ext4's handle resumes after the hash key of the last entry it gave, which a deletion
-// doesn't change. The open directory's position stays valid either way (tests/test_rm.c checks
-// it on the card in memory and over ext4).
+// opened again doesn't read past an entry that is gone. The open directory's handle resumes after
+// the hash key of the last entry it gave, which a deletion doesn't change, so its position stays
+// valid (tests/test_rm.c checks it on the card in memory and over ext4).
 // Anything else that changes a directory during the walk (another shell, SFTP) may make a
 // reopened level miss or repeat an entry, as with `tar c`.
 //
-// FatFs doesn't lock an open directory against removal: FF_FS_LOCK registers a DIR under its own
-// first cluster, and f_unlink() checks the entry's place in its parent, so they never match. A
-// walk that deletes can free a directory another reader has open (ls, `tar c`, an SFTP listing,
-// another walk); that reader then gets FR_INT_ERR (FS_CORRUPT) or reads freed clusters, until it
-// closes it.
+// The layer doesn't lock an open directory against removal (its table holds only files). A walk
+// that deletes can remove a directory another reader has open (ls, `tar c`, an SFTP listing,
+// another walk); that reader's handle then says FS_STALE and reads nothing more.
 // Nothing outside the tree being deleted is touched. `rm -r` refuses to start on a tree that
 // overlaps another `rm -r`'s, and on one holding a shell's working directory; other readers
 // aren't tracked.
@@ -63,8 +61,8 @@
 #define WALK_TOO_LONG 100
 
 typedef enum {
-    WALK_FILE,      // a file: walk_path(), its fs_stat_t (anything not a directory: over FatFs
-                    // there is nothing else)
+    WALK_FILE,      // a file: walk_path(), its fs_stat_t (anything not a directory: a link,
+                    // a device file)
     WALK_ENTER,     // a directory, whose entries follow: walk_path(), its fs_stat_t (the start
                     // path's from fs_stat(); "/" isn't looked up: zeroed but for FS_KIND_DIR)
     WALK_LEAVE,     // that directory's entries are all given: walk_path() is it again, its
@@ -111,8 +109,7 @@ const char *walk_path(const walk_t *w);
 int walk_depth(const walk_t *w);
 
 // Right after a WALK_ENTER: the directory's recorded size, from its open handle (fs_dir_size():
-// exFAT records the clusters it holds; fs_stat_t gives 0 for every directory over FatFs). 0 for
-// the root and at any other time.
+// the blocks it holds). 0 for the root and at any other time.
 uint64_t walk_dir_size(const walk_t *w);
 
 // The entry just given was deleted by the caller: a WALK_FILE, or the directory of a WALK_LEAVE.

@@ -161,7 +161,7 @@ static fs_err_t table_err(fs_table_result_t r) {
     return r == FS_TABLE_OK ? FS_OK : r == FS_TABLE_BUSY ? FS_BUSY : FS_NFILE;
 }
 
-// FS_NOTDIR too: over ext4 a file on the way, where FatFs says FS_NOPATH.
+// FS_NOTDIR too: a file on the way (FatFs said FS_NOPATH for it).
 static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
@@ -579,7 +579,7 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     if (err == FS_OK)
         err = clear_to_change(from, true);
     // The name taken matters only to a replace: a plain rename onto it is FS_EXIST, which the
-    // backend says after the source's own answers, as FatFs does.
+    // backend says after the source's own answers, as FatFs did.
     if (err == FS_OK && flags)
         err = clear_to_change(to, false);
     if (err == FS_OK)

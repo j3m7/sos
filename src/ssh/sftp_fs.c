@@ -99,9 +99,10 @@ _Static_assert(!(SFTP_FS_EXCL & (SFTP_FS_READ | SFTP_FS_WRITE | SFTP_FS_CREAT | 
 _Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
                "SFTP_FS_READ, _WRITE are FS_O_READ, _WRITE");
 
-#define SFTP_MAX_OPEN 8         // across all SFTP sessions (FatFs allows FF_FS_LOCK = 16 in all)
-// Directory handles hold a FatFs lock slot too, and count in the same SFTP_MAX_OPEN with the
-// files. A client can't fill it with listings: at most this many in all, and per session.
+#define SFTP_MAX_OPEN 8         // across all SFTP sessions (the layer: 16 files for everyone)
+// Directory handles hold one of the layer's handle records too (FS_HANDLES, fs.h), and count in
+// the same SFTP_MAX_OPEN with the files. A client can't fill it with listings: at most this many
+// in all, and per session.
 #define SFTP_MAX_DIRS 4
 #define SFTP_MAX_DIRS_SESSION 2
 
@@ -138,7 +139,7 @@ static int dirs_open(const void *session) {
 // wolfSSH passes FA_* bits built from the SFTP open flags: READ/WRITE, CREAT = FA_CREATE_NEW |
 // FA_OPEN_ALWAYS, TRUNC = FA_CREATE_ALWAYS, APPEND = FA_OPEN_APPEND, and EXCL = SFTP_FS_EXCL
 // (sftp_wolf.c; wolfSSH's port maps it to 0, so it was lost: #521, audit F118). Turn them into
-// the layer's flags for one FatFs open mode, which the FatFs backend makes of them again:
+// the layer's flags for one open mode, the one FatFs would have taken:
 // FA_CREATE_NEW on its own (CREATE with EXCL) would fail for a file that exists, which is just
 // what CREAT with EXCL asks for. EXCL without CREAT (FA_CREATE_NEW)
 // means nothing, as with O_EXCL: it would otherwise create a file on a read-only open, past the
@@ -195,8 +196,8 @@ static fs_file_t *get(int fd) {
     return (fd >= 0 && fd < SFTP_MAX_OPEN) ? open_files[fd] : NULL;
 }
 
-// The file's size as FatFs's f_size() gave it: the FIL's own field, which a handle keeps after
-// its card is gone (pulled, or another put in), where the layer's fs_size() gives 0 for such a
+// The file's size as FatFs's f_size() gave it: the FIL's own field, which a handle kept after
+// its card was gone (pulled, or another put in), where the layer's fs_size() gives 0 for such a
 // handle. So it is taken while the handle's card is in (fs_file_id() says FS_STALE otherwise, and
 // costs no card access) and kept, and a read past it on a stale handle answers the end of the
 // file, as before, where one short of it fails. Taken again after every call that may change it.
@@ -207,14 +208,14 @@ static uint64_t size_of(int fd) {
     return sizes[fd];
 }
 
-// SFTP offsets are 64-bit: ofst[0] is the low word, ofst[1] the high one. FatFs has exFAT's 64-bit
-// sizes (FF_FS_EXFAT), so every offset is one.
+// SFTP offsets are 64-bit: ofst[0] is the low word, ofst[1] the high one. The layer's sizes are
+// 64-bit too, so every offset is one.
 static uint64_t offset_of(const unsigned int *ofst) {
     return (uint64_t)ofst[0] | (uint64_t)ofst[1] << 32;
 }
 
-// Positioned exactly there: over FatFs the seek stops short of the request when it runs out of
-// clusters on a full card, and the write would land elsewhere (#521, audit F115).
+// Positioned exactly there: FatFs's seek stopped short of the request when it ran out of
+// clusters on a full card, and the write would land elsewhere (#521, audit F115); still checked.
 static bool seek(fs_file_t *f, uint64_t pos) {
     return fs_tell(f) == pos || (fs_seek(f, pos) == FS_OK && fs_tell(f) == pos);
 }
@@ -280,7 +281,7 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
 }
 
 // What FatFs's f_stat() said of `path`: -1 for no entry, else whether it is a directory. f_stat()
-// can't stat a directory named by itself (the root, a path ending in "." or ".."): the layer
+// couldn't stat a directory named by itself (the root, a path ending in "." or ".."): the layer
 // answers those, unnamed, and they count as no entry here, as they did. Not inlined: the
 // fs_stat_t (288 bytes) is on the stack only while it runs (as stage.c's kind_at()).
 static __attribute__((noinline)) int entry_kind(const char *path) {
@@ -428,11 +429,11 @@ int sftp_fs_truncate(const char *path, uint64_t size) {
     return sftp_fs_close(fd) == 0 ? r : -1;
 }
 
-// A time the card can't hold (over FatFs before 1980, as 0 or 1 from reproducible-build trees;
-// over ext4 after 2038) is accepted and the date left as it is, as tar does: failing it would
-// fail the whole request, after the size and mode were applied, and scp -p would say so. The
-// layer's fs_set_times() refuses such a time (FS_INVAL), so it isn't asked. One the card holds
-// is set: over ext4 a date before 1980 too (the user's decision 5 of 2026-12-14).
+// A time the card can't hold (after 2038) is accepted and the date left as it is, as tar does:
+// failing it would fail the whole request, after the size and mode were applied, and scp -p would
+// say so. The layer's fs_set_times() refuses such a time (FS_INVAL), so it isn't asked. One the
+// card holds is set, a date before 1980 too (FatFs refused those, as the 0 or 1 of
+// reproducible-build trees; the user's decision 5 of 2026-12-14).
 int sftp_fs_settime(const char *path, uint32_t mtime) {
     if (!changeable(path))
         return -1;

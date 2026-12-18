@@ -1477,7 +1477,7 @@ static bool summary_of_file(const mail_rec_t *r, mail_summary_t *out) {
 
 // Power-cut checks: a record is compared with its file only while the file is still the server's
 // message. A cut after a download's rename but before its data reached the card leaves the file
-// damaged (exFAT keeps no journal, #357): the index then has the message's true summary, which
+// damaged (no journal keeps the data, #357): the index then has the message's true summary, which
 // the file no longer gives.
 static bool skip_damaged;
 

@@ -14,7 +14,7 @@
 //   Archiv&AOQ-            ".Archivä"    modified UTF-7 decoded to UTF-8
 //   a.b, 50%, x:y          ".a%2Eb", ".50%25", ".x%3Ay"
 //
-// Within a component, '%' itself, '.', the bytes FAT refuses (\ / : * ? " < > |), control bytes,
+// Within a component, '%' itself, '.', the bytes FAT refused (\ / : * ? " < > |), control bytes,
 // and a space at either end become %XX (upper-case hex), so the mapping is reversible and two
 // server names never map to one card name byte for byte. The result is checked with
 // path_name_check(): a server name can't name anything but one directory inside the Maildir.
@@ -25,7 +25,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define MAIL_FOLDER_MAX 255         // bytes of a mapped name (FAT's limit is 255 UTF-16 units)
+#define MAIL_FOLDER_MAX 255         // bytes of a mapped name (ext4's limit for a name)
 
 // Map the server's name (n bytes, modified UTF-7, as LIST sent it) with hierarchy delimiter
 // `delim` ('\0' for NIL: one level) into out (cap bytes, MAIL_FOLDER_MAX + 1 is enough). NULL and

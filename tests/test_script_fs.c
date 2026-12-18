@@ -6,8 +6,7 @@
 // reader is taken from the command: script_command() is stood in for, and keeps the script_fs_t
 // the command passes it. What it reads, the code its failures are worded from, and the identity
 // script.c compares between two reads (decision 23: the file's id as fs_file_id() gives it, the
-// first data cluster over FatFs and the inode and generation over ext4, with the size and the
-// time).
+// inode and generation, with the size and the time).
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -132,13 +131,12 @@ TEST(reads_from_an_offset) {
     card_end();
 }
 
-// 2026-12-13 10:20:30 UTC: a time FAT keeps exactly (an even second).
+// 2026-12-13 10:20:30 UTC.
 #define WHEN timeconv_from_tm(126, 11, 13, 10, 20, 30)
 
-// The identity's parts as the backend has them: the card, the file's id (over FatFs the first
-// data cluster, 0 while the file is empty, and gen 0; over ext4 the inode and its generation),
-// the size, and the time.
-TEST(the_identity_is_the_card_the_cluster_the_size_and_the_time) {
+// The identity's parts as the backend has them: the card, the file's id (the inode and its
+// generation), the size, and the time.
+TEST(the_identity_is_the_card_the_inode_the_size_and_the_time) {
     card();
     put("/s.sh", "echo hi\n");
     date("/s.sh", WHEN);
@@ -185,11 +183,11 @@ TEST(the_same_file_is_the_same_identity_and_a_change_is_not) {
     CHECK(!strcmp(buf, "echo bb\n"));
     CHECK(!memcmp(&a, &b, sizeof(a)));
 
-    // Two seconds later (FAT's step): another identity, and back again the same.
-    date("/s.sh", WHEN + 2);
+    // A second later: another identity, and back again the same.
+    date("/s.sh", WHEN + 1);
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
     CHECK(memcmp(&a, &b, sizeof(a)));
-    CHECK_EQ(b.mtime, a.mtime + 2);
+    CHECK_EQ(b.mtime, a.mtime + 1);
     date("/s.sh", WHEN);
     CHECK_EQ(read_at("/s.sh", 0, &b), 8);
     CHECK(!memcmp(&a, &b, sizeof(a)));
@@ -230,7 +228,7 @@ TEST(failures_keep_their_results) {
     CHECK(!strcmp(why, "no such directory"));
     CHECK_EQ(read_at("/dir", 0, &id), -1);
     CHECK(!strcmp(why, "is a directory"));
-    CHECK_EQ(read_at("/", 0, &id), -1);             // the root: FatFs's f_stat() had no entry
+    CHECK_EQ(read_at("/", 0, &id), -1);             // the root: as FatFs's f_stat() said
     CHECK(!strcmp(why, "invalid name"));
     // A ':' was FatFs's drive prefix (FR_INVALID_DRIVE); "invalid name" now (decision 25).
     CHECK_EQ(read_at("/a:b.sh", 0, &id), -1);
@@ -425,7 +423,7 @@ TEST_MAIN(
     RUN(the_refusal_names_the_script_and_comes_before_the_card);
     RUN(a_users_shell_runs_a_script_from_anywhere);
     RUN(reads_from_an_offset);
-    RUN(the_identity_is_the_card_the_cluster_the_size_and_the_time);
+    RUN(the_identity_is_the_card_the_inode_the_size_and_the_time);
     RUN(the_same_file_is_the_same_identity_and_a_change_is_not);
     RUN(failures_keep_their_results);
     RUN(reads_as_the_scripts_shell);

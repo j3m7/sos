@@ -163,7 +163,7 @@ static uint32_t below(uint32_t n) {
 
 // The pool of names. The same names serve as files and directories, so that a file on the way, a
 // directory where a file is wanted and the reverse all come up. Beside three plain names, one
-// for each rule of exFAT's that ext4 hasn't: "A" is not "a", "b." is not "b", "c " is not "c".
+// for each rule of exFAT's that ext4 hasn't (a card was exFAT before): "A" is not "a", "b." is not "b", "c " is not "c".
 // LONG is 250 bytes: under two of them a name of 8 bytes makes a path of 511, the longest, and
 // one of 9 a path too long (FS_EXT4_PATH_MAX), so the limit is met from both sides.
 #define L10 "LLLLLLLLLL"

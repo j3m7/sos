@@ -4,7 +4,7 @@
 // SETSTAT and FSETSTAT through wolfSSH's SFTP dispatch (#676): pico-sshd's real server.c and the
 // patched wolfsftp.c (cmake/wolfssh_patch.cmake) over the fake lwIP and the card in memory
 // (tests/fuzz/sshd_harness.h, memcard.c), the server starting logged in with the client's messages
-// in the clear. Upstream wolfSSH 1.6.0 compiles both requests out for FatFs, and the server then
+// in the clear. Upstream wolfSSH 1.6.0 compiled both requests out for FatFs, and the server then
 // answers them with a failure: a wolfSSH update that loses the patch fails here. The replies are
 // read back from what the server sent, so each request's status code is checked.
 //

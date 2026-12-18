@@ -106,12 +106,8 @@ static const char *got(const char *path) {
     return buf;
 }
 
-// Both backends left (ext4 and the memory backend) keep Linux's rules for errors, times and
-// identities. The branches for exFAT's that remain below are no longer taken; they go with the
-// rest of phase 4 (docs/design/ext4.md §17). Names are bytes on both: no branch.
-static bool ext4_rules(void) {
-    return true;
-}
+// Both backends (ext4 and the memory backend) keep Linux's rules for errors, times, identities
+// and names (bytes): the cases below hold for either.
 
 static bool exists(const char *path) {
     fs_stat_t st;
@@ -250,9 +246,8 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/nope", FS_O_READ), FS_NOENT);
     CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_READ), FS_NOPATH);
     CHECK_EQ(fs_open(&f, &FS_USER, "/nodir/f", FS_O_WRITE | FS_O_CREATE), FS_NOPATH);
-    bool e4 = ext4_rules();
-    CHECK_EQ(fs_open(&f, &FS_USER, "/d/f/g", FS_O_READ), e4 ? FS_NOTDIR : FS_NOPATH);  // a file
-    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), FS_ISDIR);     // FatFs: FR_NO_FILE, asked
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d/f/g", FS_O_READ), FS_NOTDIR);       // a file on the way
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_READ), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
@@ -260,7 +255,7 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_ROOT, "/a:b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x01b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x7f" "b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    // A name is its bytes: dots alone, FAT's refused characters and '\' are names like others.
+    // A name is its bytes: dots alone, the characters FAT refused and '\' are names like others.
     static const char *const plain[] = {"/...", "/a*b", "/\"<>?|", "/a\\b"};
     for (size_t i = 0; i < sizeof plain / sizeof plain[0]; i++) {
         CHECK_EQ(fs_open(&f, &FS_USER, plain[i], FS_O_WRITE | FS_O_CREATE), FS_OK);
@@ -275,8 +270,7 @@ TEST(open_errors) {
     CHECK_EQ(fs_close(&f), FS_OK);
 }
 
-// FatFs's limit: 255 UTF-16 units a name, a character above U+FFFF counting 2. A name whose
-// UTF-8 doesn't fit fs_stat_t's 256 bytes reads as "?", as FatFs gives it.
+// ext4's limit: 255 bytes a name, whatever the characters.
 static void name_of(char *path, const char *unit, int count, const char *tail) {
     strcpy(path, "/");
     for (int i = 0; i < count; i++)
@@ -284,42 +278,25 @@ static void name_of(char *path, const char *unit, int count, const char *tail) {
     strcat(path, tail);
 }
 
-TEST(name_length_in_units) {
+TEST(name_length_in_bytes) {
     setup();
     // The console's cred: path_is_protected() refuses (for FS_USER) a path too long to check.
     static char path[1100];
     fs_stat_t st;
-    if (ext4_rules()) {                     // ext4: 255 bytes a name, whatever the characters
-        name_of(path, "\xC3\xA9", 127, "a");                       // 255 bytes
-        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
-        CHECK_EQ(strlen(st.name), 255);
-        name_of(path, "\xC3\xA9", 128, "");                        // 256 bytes
-        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
-        name_of(path, "\xF0\x9F\x98\x80", 63, "abc");              // 255 bytes
-        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
-        name_of(path, "\xF0\x9F\x98\x80", 64, "");                 // 256 bytes
-        CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
-        return;
-    }
-    name_of(path, "\xC3\xA9", 255, "");                             // 255 units, 510 bytes
+    name_of(path, "\xC3\xA9", 127, "a");                           // 255 bytes
     CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
-    CHECK(!strcmp(st.name, "?"));
-    name_of(path, "\xC3\xA9", 256, "");
+    CHECK_EQ(strlen(st.name), 255);
+    name_of(path, "\xC3\xA9", 128, "");                            // 256 bytes
     CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
-    name_of(path, "\xF0\x9F\x98\x80", 127, "a");                    // 127 * 2 + 1 = 255 units
+    name_of(path, "\xF0\x9F\x98\x80", 63, "abc");                  // 255 bytes
     CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
-    name_of(path, "\xF0\x9F\x98\x80", 128, "");                      // 256 units
+    name_of(path, "\xF0\x9F\x98\x80", 64, "");                     // 256 bytes
     CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_NAMETOOLONG);
-    name_of(path, "\xC3\xA9", 127, "");                             // 254 bytes: fits
-    CHECK_EQ(write_file(&FS_ROOT, path, "x"), FS_OK);
-    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
-    CHECK_EQ(strlen(st.name), 254);
 }
 
-// A name is its bytes: case counts, dots and spaces at its end are part of it, and '\' and FAT's
-// refused characters are ordinary bytes of a name ('/' alone separates).
+// A name is its bytes: case counts, dots and spaces at its end are part of it, and '\' and the
+// characters FAT refused are ordinary bytes of a name ('/' alone separates).
 TEST(names) {
     setup();
     CHECK_EQ(write_file(&FS_USER, "/Notes.TXT", "n"), FS_OK);
@@ -413,22 +390,20 @@ TEST(space) {
 }
 #endif
 
-// Over FatFs the identity is the first data cluster: an empty file has none (decision 23).
-// Over ext4 the inode number and generation, from the create on, and fs_stat() gives it too.
+// The identity is the inode number and generation (decision 23), from the create on, an empty
+// file's too, and fs_stat() gives it as well.
 TEST(file_id) {
     setup();
-    bool e4 = ext4_rules();
     fs_file_t f;
     fs_id_t id, empty;
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
     CHECK_EQ(fs_file_id(&f, &empty), FS_OK);
-    CHECK_EQ(empty.ino != 0, e4);
+    CHECK(empty.ino != 0);
     size_t n;
     CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
     CHECK_EQ(fs_file_id(&f, &id), FS_OK);
     CHECK(id.ino != 0);
-    if (e4)
-        CHECK(id.ino == empty.ino && id.gen == empty.gen);
+    CHECK(id.ino == empty.ino && id.gen == empty.gen);
     CHECK_EQ(fs_close(&f), FS_OK);
     put("/g", "y");
     fs_id_t idg;
@@ -436,22 +411,19 @@ TEST(file_id) {
     CHECK_EQ(fs_file_id(&f, &idg), FS_OK);
     CHECK(idg.ino != 0 && idg.ino != id.ino);
     CHECK_EQ(fs_close(&f), FS_OK);
-    // FatFs's FILINFO has no cluster: fs_stat() gives no identity. ext4's does.
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.id.ino, e4 ? id.ino : 0);
-    CHECK_EQ(st.id.gen, e4 ? id.gen : 0);
-    if (e4) {                               // a new file in the old one's inode is another
-        CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
-        CHECK_EQ(write_file(&FS_USER, "/f2", "z"), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/f2", &st), FS_OK);
-        CHECK(st.id.ino != id.ino || st.id.gen != id.gen);
-    }
+    CHECK_EQ(st.id.ino, id.ino);
+    CHECK_EQ(st.id.gen, id.gen);
+    CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);     // a new file in the old one's inode is another
+    CHECK_EQ(write_file(&FS_USER, "/f2", "z"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f2", &st), FS_OK);
+    CHECK(st.id.ino != id.ino || st.id.gen != id.gen);
 }
 
-// A directory's identity (fs_dir_id()): over FatFs its first cluster, 0 for the root, for
-// Lua's listing to see that the directory between two pages is the same one. Each directory has
-// its own, which stays when it is opened again, grows or is renamed; fs_stat() gives none.
+// A directory's identity (fs_dir_id()): its inode, for Lua's listing to see that the directory
+// between two pages is the same one. Each directory has its own, which stays when it is opened
+// again, grows or is renamed; fs_stat() gives the same.
 TEST(dir_id) {
     setup();
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
@@ -460,7 +432,7 @@ TEST(dir_id) {
     fs_id_t root, idd, ide, again;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
     CHECK_EQ(fs_dir_id(&d, &root), FS_OK);
-    CHECK_EQ(root.ino, ext4_rules() ? 2 : 0);              // ext4's root is inode 2
+    CHECK_EQ(root.ino, 2);                                 // ext4's root is inode 2
     CHECK_EQ(fs_closedir(&d), FS_OK);
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_dir_id(&d, &idd), FS_OK);
@@ -483,12 +455,11 @@ TEST(dir_id) {
     CHECK_EQ(again.ino, 0);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.id.ino, ext4_rules() ? idd.ino : 0);
+    CHECK_EQ(st.id.ino, idd.ino);
 }
 
-// A missing name with a separator after it: mkdir makes the directory, everywhere. Over ext4 it
-// can only be a directory, as on Linux: a create is FS_ISDIR, a file renamed onto it FS_NOTDIR;
-// FatFs (and fs_mem) drop the separator.
+// A missing name with a separator after it: mkdir makes the directory. It can only be a
+// directory, as on Linux: a create is FS_ISDIR, a file renamed onto it FS_NOTDIR.
 TEST(trailing_separator) {
     setup();
     fs_stat_t st;
@@ -499,27 +470,19 @@ TEST(trailing_separator) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/n/"), FS_EXIST);
     CHECK_EQ(fs_stat(&FS_USER, "/m/", &st), FS_NOENT);
     put("/n/s", "s");
-    if (ext4_rules()) {
-        CHECK_EQ(fs_open(&f, &FS_USER, "/m/", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
-        CHECK_EQ(fs_rename(&FS_USER, "/n/s", "/n/s2/", 0), FS_NOTDIR);
-        CHECK_EQ(fs_rename(&FS_USER, "/n", "/n2/", 0), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/n2/s", &st), FS_OK);
-    } else {
-        CHECK_EQ(fs_rename(&FS_USER, "/n/s", "/n/s2/", 0), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/n/s2", &st), FS_OK);
-    }
+    CHECK_EQ(fs_open(&f, &FS_USER, "/m/", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
+    CHECK_EQ(fs_rename(&FS_USER, "/n/s", "/n/s2/", 0), FS_NOTDIR);
+    CHECK_EQ(fs_rename(&FS_USER, "/n", "/n2/", 0), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/n2/s", &st), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/m", &st), FS_NOENT);
 }
 
 // A path that names a directory itself: the root by any spelling, and a directory by "." after
 // it. ".." goes up by the text (ext4's reading): "/d/.." is the root. Such a path is the
 // directory, unnamed (the name is a listing's); ".." after a name that isn't there finds no
-// path, and after a file is refused as not a directory. (FatFs on exFAT reads ".." as staying:
-// not checked, the FatFs backend goes in step 5.)
+// path, and after a file is refused as not a directory.
 TEST(directories_named_by_themselves) {
     setup();
-    if (!ext4_rules())
-        return;
     put("/d/f", "x");
     fs_stat_t root, d, st;
     CHECK_EQ(fs_stat(&FS_USER, "/", &root), FS_OK);
@@ -575,86 +538,60 @@ TEST(append_without_create) {
     CHECK(!strcmp(got("/sys/log/x"), "abc"));
 }
 
-// A written file gets the clock's time when it closes (or syncs); none before. FAT's dates go in
-// 2-second steps.
+// A written file gets the clock's time, to the second: a new file dated as made, then at each
+// sync or close that follows a write.
 TEST(times) {
     setup();
     fs_file_t f;
     fs_stat_t st;
-    if (ext4_rules()) {                     // ext4: to the second, a new file dated as made
-        hook_set_time(1700000001);
-        CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700000001);
-        hook_set_time(1700000003);
-        size_t n;
-        CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
-        CHECK_EQ(fs_sync(&f), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700000003);
-        hook_set_time(1700000100);
-        CHECK_EQ(fs_close(&f), FS_OK);              // nothing written since the sync
-        CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700000003);
-        CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700000001);             // its directory, when the entry came
-        CHECK_EQ(fs_set_times(&FS_USER, "/f", 1600000001), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1600000001);
-        CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_OK);
-        CHECK_EQ(fs_set_times(&FS_USER, "/f", -1), FS_INVAL);           // before 1970
-        CHECK_EQ(fs_set_times(&FS_USER, "/f", 0x80000000ll), FS_INVAL);  // after 2038
-        CHECK(fs_time_ok(0) && fs_time_ok(1000) && fs_time_ok(0x7FFFFFFFll));
-        CHECK(!fs_time_ok(-1) && !fs_time_ok(0x80000000ll));
-        CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
-        hook_set_time(1700000200);
-        CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700000200);
-        CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);  // a rename stamps both directories
-        CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
-        put("/a/x", "x");
-        hook_set_time(1700001000);
-        CHECK_EQ(fs_rename(&FS_USER, "/a/x", "/b/x", 0), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700001000);
-        CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
-        CHECK_EQ(st.mtime, 1700001000);
-        hook_set_time(-5);                          // a clock before 1970 stamps 0, unwrapped
-        CHECK_EQ(fs_open(&f, &FS_USER, "/b/x", FS_O_WRITE), FS_OK);
-        CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
-        CHECK_EQ(fs_close(&f), FS_OK);
-        CHECK_EQ(fs_stat(&FS_USER, "/b/x", &st), FS_OK);
-        CHECK_EQ(st.mtime, 0);
-        return;
-    }
     hook_set_time(1700000001);
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000001);
+    hook_set_time(1700000003);
     size_t n;
     CHECK_EQ(fs_write(&f, "x", 1, &n), FS_OK);
-    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 0);
     CHECK_EQ(fs_sync(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000000);
+    CHECK_EQ(st.mtime, 1700000003);
     hook_set_time(1700000100);
-    CHECK_EQ(fs_close(&f), FS_OK);                  // nothing written since the sync
+    CHECK_EQ(fs_close(&f), FS_OK);              // nothing written since the sync
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000000);
-
-    // Read, it keeps its time.
-    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
+    CHECK_EQ(st.mtime, 1700000003);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);       // read, it keeps its time
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1700000000);
-
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1600000000), FS_OK);
+    CHECK_EQ(st.mtime, 1700000003);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000001);             // its directory, when the entry came
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1600000001), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
-    CHECK_EQ(st.mtime, 1600000000);
-    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_INVAL);         // before 1980 (§4.4)
-    CHECK(fs_time_ok(1600000000) && fs_time_ok(0x80000000ll));      // FAT's run to 2107
-    CHECK(!fs_time_ok(1000) && !fs_time_ok(-1));
+    CHECK_EQ(st.mtime, 1600000001);
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", 1000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", -1), FS_INVAL);           // before 1970
+    CHECK_EQ(fs_set_times(&FS_USER, "/f", 0x80000000ll), FS_INVAL);  // after 2038
+    CHECK(fs_time_ok(0) && fs_time_ok(1000) && fs_time_ok(0x7FFFFFFFll));
+    CHECK(!fs_time_ok(-1) && !fs_time_ok(0x80000000ll));
     CHECK_EQ(fs_set_times(&FS_USER, "/missing", 1600000000), FS_NOENT);
+    hook_set_time(1700000200);
+    CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700000200);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);  // a rename stamps both directories
+    CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
+    put("/a/x", "x");
+    hook_set_time(1700001000);
+    CHECK_EQ(fs_rename(&FS_USER, "/a/x", "/b/x", 0), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700001000);
+    CHECK_EQ(fs_stat(&FS_USER, "/b", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1700001000);
+    hook_set_time(-5);                          // a clock before 1970 stamps 0, unwrapped
+    CHECK_EQ(fs_open(&f, &FS_USER, "/b/x", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/b/x", &st), FS_OK);
+    CHECK_EQ(st.mtime, 0);
 }
 
 TEST(close_at) {
@@ -679,11 +616,11 @@ TEST(close_at) {
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mtime, 1400000000);
     CHECK_EQ(fs_close_at(&f, 1300000000), FS_STALE);                // closed already
-    // A time the card can't hold (FAT: before 1980; ext4: before 1970): a plain close, the
-    // written file dated by the clock.
+    // A time the card can't hold (before 1970): a plain close, the written file dated by the
+    // clock.
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_WRITE), FS_OK);
     CHECK_EQ(fs_write(&f, "y", 1, &n), FS_OK);
-    CHECK_EQ(fs_close_at(&f, ext4_rules() ? -1 : 1000), FS_OK);
+    CHECK_EQ(fs_close_at(&f, -1), FS_OK);
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mtime, 1700000000);
 }
@@ -704,16 +641,13 @@ TEST(stat_kinds) {
     CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
     CHECK_EQ(st.kind, FS_KIND_DIR);
     CHECK_EQ(st.mode, 0755);
-    if (ext4_rules())
-        CHECK(st.size > 0);                 // ext4: its blocks
-    else
-        CHECK_EQ(st.size, 0);               // as f_stat() gives a directory; fs_dir_size() has it
+    CHECK(st.size > 0);                     // its blocks
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_OK);
     CHECK_EQ(st.kind, FS_KIND_DIR);
     CHECK_EQ(st.name[0], 0);
     CHECK_EQ(fs_stat(&FS_USER, "/d/g", &st), FS_NOENT);
     CHECK_EQ(fs_stat(&FS_USER, "/e/g", &st), FS_NOPATH);
-    CHECK_EQ(fs_stat(&FS_USER, "/d/f/g", &st), ext4_rules() ? FS_NOTDIR : FS_NOPATH);
+    CHECK_EQ(fs_stat(&FS_USER, "/d/f/g", &st), FS_NOTDIR);
 }
 
 TEST(mkdir_and_list) {
@@ -757,8 +691,7 @@ TEST(mkdir_and_list) {
         found |= !strcmp(st.name, "d");
     CHECK(found);
     CHECK_EQ(fs_closedir(&d), FS_OK);
-    bool e4 = ext4_rules();
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d/a"), e4 ? FS_NOTDIR : FS_NOPATH);  // f_opendir()'s
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d/a"), FS_NOTDIR);
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/nope"), FS_NOPATH);       // "no such directory"
 }
 
@@ -807,10 +740,8 @@ TEST(remove_names) {
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
-    if (ext4_rules()) {
-        fs_stat_t gone;
-        CHECK_EQ(fs_readdir(&d, &gone), FS_STALE);
-    }
+    fs_stat_t gone;
+    CHECK_EQ(fs_readdir(&d, &gone), FS_STALE);
     CHECK_EQ(fs_closedir(&d), FS_OK);
     CHECK(!exists("/e"));
 }
@@ -839,21 +770,13 @@ TEST(rename_names) {
     CHECK(exists("/e/A2"));
 }
 
-// FS_RENAME_REPLACE: over ext4 and the memory backend a file replaces a file in one step; a
-// backend that can't says FS_INVAL and changes nothing.
+// FS_RENAME_REPLACE: a file replaces a file in one step.
 TEST(rename_replace) {
     setup();
     put("/a", "1");
     put("/b", "2");
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
-    if (!ext4_rules()) {
-        CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_INVAL);
-        CHECK_EQ(fs_rename(&FS_USER, "/a", "/c", FS_RENAME_REPLACE), FS_INVAL);
-        CHECK(!strcmp(got("/a"), "1"));
-        CHECK(!strcmp(got("/b"), "2"));
-        return;
-    }
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/b", FS_O_READ), FS_OK);
     CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_BUSY);   // its file is open
@@ -880,10 +803,10 @@ TEST(mode_and_owner) {
     CHECK_EQ(fs_set_mode(&FS_USER, "/f", 0600), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_USER, "/f", 5, 6), FS_OK);
     fs_stat_t st;
-    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);                   // over FatFs: fixed
-    CHECK_EQ(st.mode, ext4_rules() ? 0600 : 0644);
-    CHECK_EQ(st.uid, ext4_rules() ? 5 : 0);
-    CHECK_EQ(st.gid, ext4_rules() ? 6 : 0);
+    CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.uid, 5);
+    CHECK_EQ(st.gid, 6);
     CHECK_EQ(fs_set_mode(&FS_USER, "/g", 0600), FS_NOENT);
     CHECK_EQ(fs_set_owner(&FS_USER, "/g", 5, 6), FS_NOENT);
 }
@@ -1020,8 +943,7 @@ TEST(table_refusal_changes_nothing) {
 
 // An emptying open of a file with contents keys the table by the file, as any other open does:
 // two such files open at once don't clash, and one conflicts with its own reader. (FatFs on
-// exFAT took the key from where freeing the chain left its window: lib/fatfs/SOS-CHANGES.md,
-// until FatFs went.)
+// exFAT took the key from where freeing the chain left its window.)
 TEST(table_emptying_opens_key_by_the_file) {
     setup();
     put("/d1/a", "one");
@@ -1130,16 +1052,14 @@ TEST(log_append_reads_on) {
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_OK);
     size_t n;
     CHECK_EQ(fs_write(&w, "two\n", 4, &n), FS_OK);
-    // The reader knows the size it opened with, as a FIL does: the append is for its next open.
-    // Over ext4 it reads the file as it is now, and seeks and sizes it so.
-    if (ext4_rules()) {
-        CHECK_EQ(fs_size(&r), 8);
-        CHECK_EQ(fs_seek(&r, 6), FS_OK);
-        CHECK_EQ(fs_tell(&r), 6);
-        CHECK(!strcmp(read_rest(&r), "o\n"));
-        CHECK_EQ(fs_seek(&r, 0), FS_OK);
-    }
-    CHECK(!strcmp(read_rest(&r), ext4_rules() ? "one\ntwo\n" : "one\n"));
+    // The reader reads the file as it is now, and seeks and sizes it so (FatFs's FIL kept the
+    // size it opened with).
+    CHECK_EQ(fs_size(&r), 8);
+    CHECK_EQ(fs_seek(&r, 6), FS_OK);
+    CHECK_EQ(fs_tell(&r), 6);
+    CHECK(!strcmp(read_rest(&r), "o\n"));
+    CHECK_EQ(fs_seek(&r, 0), FS_OK);
+    CHECK(!strcmp(read_rest(&r), "one\ntwo\n"));
     CHECK_EQ(fs_seek(&r, 0), FS_OK);
     CHECK_EQ(fs_close(&w), FS_OK);
     CHECK_EQ(fs_close(&r), FS_OK);
@@ -1318,7 +1238,7 @@ TEST(stale_after_card_change) {
 }
 
 // Stale handles dropped without a close hold no record and no table entry. Every record is
-// taken: 24 readers of a file (as many as logreaders.c records over FatFs) and directories.
+// taken: 24 readers of a file and directories.
 #define READERS 24
 TEST(stale_handles_hold_nothing) {
     setup();
@@ -1793,7 +1713,7 @@ TEST_MAIN(
     RUN(handle_modes);
     RUN(open_errors);
     RUN(names);
-    RUN(name_length_in_units);
+    RUN(name_length_in_bytes);
     RUN(seek_past_end);
     RUN(truncate_at_position);
 #if HOOK_BYTE_SPACE

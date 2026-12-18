@@ -8,12 +8,12 @@
 // written, or a 4 KB read from a file and its write (through deflate for `cz`). Directories are
 // walked in directory order. The walk's stack is in the job, on the heap, not on the C stack: per
 // level a directory handle (fs_dir_t), how many entries have been read from it, and the length of
-// its path and of its stored name (prefixes of the current ones), at most LEVELS deep. FatFs
-// counts an open subdirectory against its lock table (FF_FS_LOCK, 16 objects for everyone: the log
-// writer, SFTP with up to 8, other shells), so at most DIRS_OPEN levels are open at a time: going
-// deeper closes the outermost open one, and coming back to a closed level opens it again and reads
-// past the entries already taken. A directory changed meanwhile may then have an entry missed or
-// taken twice; GNU tar has the same race.
+// its path and of its stored name (prefixes of the current ones), at most LEVELS deep. Each open
+// directory takes one of the layer's handle records (FS_HANDLES, 32 for everyone: the log writer,
+// SFTP, other shells; the rule dates from FatFs's lock table of 16), so at most DIRS_OPEN levels
+// are open at a time: going deeper closes the outermost open one, and coming back to a closed level
+// opens it again and reads past the entries already taken. A directory changed meanwhile may then
+// have an entry missed or taken twice; GNU tar has the same race.
 //
 // Skipped with a note, the archive still made: the archive itself and its .part, a file being
 // written (busy because it is open for writing: the layer refuses a second open), anything that
@@ -26,9 +26,8 @@
 // Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
 // line on a terminal without v, and one log line at the end, also when stopped.
 //
-// Dates: FAT dates on the card are UTC (the SD library's get_fattime() runs localtime_r() with
-// no zone set, and SOS keeps zones display-only), so a file's date goes into its header as the
-// layer gives it, in UTC seconds.
+// Dates: the card keeps UTC seconds (SOS keeps zones display-only), so a file's date goes into its
+// header as the layer gives it.
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
 // by fs_strerror().
@@ -59,7 +58,7 @@
 #include "fs/fs.h"
 #include "shell/progline.h"
 
-#define PATH_LEN    256             // FatFs long names are up to 255 characters
+#define PATH_LEN    256             // a path of up to 255 bytes, and its NUL
 #define ABS_LEN     (PATH_LEN + TAR_NAME_MAX)   // -C's directory, '/', and a stored name
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define BUF         4096            // a file's data read, and deflate's output
@@ -163,7 +162,7 @@ static bool put(tarc_t *j, const uint8_t *p, size_t n) {
     }
     size_t bw;
     fs_err_t err = fs_write(&j->out, p, n, &bw);
-    if (err == FS_NOSPC) {                  // a short write: FatFs's FR_OK with fewer bytes
+    if (err == FS_NOSPC) {                  // a short write
         j->stop = "card full";
         return false;
     }

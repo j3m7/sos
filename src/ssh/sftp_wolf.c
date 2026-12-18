@@ -99,8 +99,8 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 #define WFSEEK(fs, s, o, w)         ((void)(s), (void)(o), (void)(w), -1)
 
 // Attribute changes (SETSTAT, FSETSTAT, #676): sizes and modification times are set; owner and
-// permission changes are accepted and ignored (FAT has neither), once the path has passed
-// the write rule (fs_may_change()). See src/ssh/sftp_fs.h.
+// permission changes are accepted and ignored (as on FAT, which had neither), once the path has
+// passed the write rule (fs_may_change()). See src/ssh/sftp_fs.h.
 #define WTRUNCATE(fs, f, sz)        sftp_fs_truncate((f), (sz))
 #define WFTRUNCATE(fs, fd, sz)      sftp_fs_ftruncate((fd), (sz))
 #define WSETTIME(fs, f, a, m)       sftp_fs_settime((f), (m))

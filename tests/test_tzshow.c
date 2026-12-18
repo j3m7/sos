@@ -117,23 +117,20 @@ TEST(dst_edges_for_file_stamps) {
     zone = "EST5EDT,M3.2.0,M11.1.0";
     tzshow_source(zone_rule);
     char buf[TZSHOW_LEN];
-#define FAT(mo, d, h, mi, s) (uint16_t)(((2026 - 1980) << 9) | ((mo) << 5) | (d)), \
-                             (uint16_t)(((h) << 11) | ((mi) << 5) | ((s) / 2))
-    tzshow_fat(FAT(3, 8, 6, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    tzshow(utc(2026, 3, 8, 6, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
     CHECK_STR(buf, "2026-03-08 01:59:58 EST");
-    tzshow_fat(FAT(3, 8, 7, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    tzshow(utc(2026, 3, 8, 7, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
     CHECK_STR(buf, "2026-03-08 03:00:00 EDT");             // 02:xx never shows
-    tzshow_fat(FAT(3, 8, 7, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    tzshow(utc(2026, 3, 8, 7, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
     CHECK_STR(buf, "2026-03-08 03:30 EDT   ");
-    tzshow_fat(FAT(11, 1, 5, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    tzshow(utc(2026, 11, 1, 5, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
     CHECK_STR(buf, "2026-11-01 01:30 EDT   ");             // the first 01:30
-    tzshow_fat(FAT(11, 1, 6, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
+    tzshow(utc(2026, 11, 1, 6, 30, 0), TZSHOW_DATE_TIME | TZSHOW_PAD, buf, sizeof(buf));
     CHECK_STR(buf, "2026-11-01 01:30 EST   ");             // an hour later, the second
-    tzshow_fat(FAT(11, 1, 5, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    tzshow(utc(2026, 11, 1, 5, 59, 58), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
     CHECK_STR(buf, "2026-11-01 01:59:58 EDT");
-    tzshow_fat(FAT(11, 1, 6, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
+    tzshow(utc(2026, 11, 1, 6, 0, 0), TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
     CHECK_STR(buf, "2026-11-01 01:00:00 EST");
-#undef FAT
 }
 
 // The rule is parsed when its text changes, not on every time shown (ls calls this per entry).
@@ -197,19 +194,6 @@ TEST(years_beyond_four_digits) {
     CHECK_STR(buf, "9999-12-31 UTC");
 }
 
-TEST(fat_dates) {
-    zone = "CET-1CEST,M3.5.0,M10.5.0/3";
-    tzshow_source(zone_rule);
-    char buf[TZSHOW_LEN];
-    uint16_t fdate = (uint16_t)(((2026 - 1980) << 9) | (7 << 5) | 1);
-    uint16_t ftime = (uint16_t)((22 << 11) | (15 << 5) | 3);   // 22:15:06 UTC
-    tzshow_fat(fdate, ftime, TZSHOW_DATE_TIME_SEC, buf, sizeof(buf));
-    CHECK_STR(buf, "2026-07-02 00:15:06 CEST");
-    fdate = (uint16_t)(((2026 - 1980) << 9) | (2 << 5) | 30);  // February 30: shown as stored
-    tzshow_fat(fdate, 0, TZSHOW_DATE_TIME, buf, sizeof(buf));
-    CHECK_STR(buf, "2026-02-30 00:00 UTC");
-}
-
 TEST_MAIN(
     RUN(no_zone_is_utc_and_says_so);
     RUN(forms_in_a_zone);
@@ -220,5 +204,4 @@ TEST_MAIN(
     RUN(an_unchanged_rule_is_parsed_once);
     RUN(longest_and_column_wide_abbreviations);
     RUN(years_beyond_four_digits);
-    RUN(fat_dates);
 )

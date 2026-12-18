@@ -3,7 +3,7 @@
 //
 // The volume's life for the card's own code (src/files/sdcard.c) only: mounting, unmounting,
 // formatting, and what the card does underneath (#1198 part 2). Every other caller reaches the
-// card through fs.h and finds it mounted or not (FS_NOCARD). No FatFs or lwext4 header: sdcard.c
+// card through fs.h and finds it mounted or not (FS_NOCARD). No lwext4 header: sdcard.c
 // says what happened in its own messages, from fs_why_t's words and the kinds below.
 //
 // Each call goes through the layer's entry pair (§4.6). A mount, an unmount and a format forget
@@ -17,9 +17,9 @@
 #include "fs/fs.h"
 
 typedef enum {
-    FS_MOUNTED,                         // in use: `kind` names it ("exFAT")
+    FS_MOUNTED,                         // in use: `kind` names it ("ext4")
     FS_MOUNT_FAILED,                    // not mounted: *why says why
-    FS_MOUNT_REFUSED,                   // a volume SOS doesn't use: `refusal` names it ("FAT32")
+    FS_MOUNT_REFUSED,                   // a volume SOS doesn't use: `refusal` says why
 } fs_mount_t;
 
 // What the card's code saw, for the backend's own state below the volume: FS_CARD_UP once, when
@@ -41,11 +41,11 @@ typedef enum {
 fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal);
 void fs_unmount(void);
 
-// The backend's words and code for "no card" (over FatFs FR_NOT_READY's), for a caller that
+// The backend's words and code for "no card" ("card not ready"), for a caller that
 // finds no card before it mounts and says so as a failed mount would ("mount failed: %s (%d)").
 void fs_no_card(fs_why_t *why);
 
-// The kind fs_format() makes ("exFAT"), and the work memory it needs (bytes): the caller
+// The kind fs_format() makes ("ext4"), and the work memory it needs (bytes): the caller
 // allocates it, so that a format refused for lack of memory says so before the card is touched.
 const char *fs_format_kind(void);
 size_t fs_format_work(void);

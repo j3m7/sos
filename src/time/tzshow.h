@@ -60,8 +60,4 @@ const tzrule_t *tzshow_rule(void);
 // tzshow_format() under the saved rule.
 void tzshow(int64_t t, int form, char *buf, unsigned len);
 
-// A FAT entry's date and time (UTC, as the card keeps them) under the saved rule. A date FAT
-// holds that isn't a real day (February 30) is shown as it is, marked UTC.
-void tzshow_fat(uint16_t fdate, uint16_t ftime, int form, char *buf, unsigned len);
-
 #endif

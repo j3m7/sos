@@ -47,7 +47,7 @@
 #include "lwip/opt.h"           // TCP_WND
 #include "shell/termtext.h"
 
-#define PATH_LEN      256           // as the file commands (FatFs long names: 255 characters)
+#define PATH_LEN      256           // as the file commands: a path of up to 255 bytes
 #define BUF_SIZE      4096          // body bytes gathered before each write
 #define STEP_US       20000         // work per job step, as the file commands
 #define WAIT_SAY_US   2000000       // nothing yet after this long: say what it waits for
@@ -57,7 +57,9 @@
 #define TYPE_MAX      64            // a longer Content-Type isn't shown in the status line
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #if SOS_HAVE_FILES
-#define NAME_MAX_UTF8 (PARTNAME_UNITS * 3 + 1)    // the longest name, 3 bytes a UTF-16 unit
+// The URL's name: sized for FatFs's 255 UTF-16 units as UTF-8. Kept: a name over ext4's 255
+// bytes but within this still gets path_name_check()'s "too long", as before.
+#define NAME_MAX_UTF8 (255 * 3 + 1)
 #endif
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"
 

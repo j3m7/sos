@@ -116,7 +116,7 @@ struct pipeline {
 };
 
 // The card side of `tee` (files.c on the firmware; the host tests provide their own). pipe.c
-// holds no FatFs: it calls these three, whose strong definitions replace the weak ones in
+// holds no file layer: it calls these three, whose strong definitions replace the weak ones in
 // pipe.c that refuse for want of a card. A handle is opaque to pipe.c.
 typedef struct pipe_file pipe_file_t;
 

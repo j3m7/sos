@@ -33,7 +33,7 @@
 #include "shell/fileform.h"
 #include "time/tzshow.h"
 
-#define PATH_LEN     256        // FatFs long names are up to 255 characters
+#define PATH_LEN     256        // a path of up to 255 bytes, and its NUL
 #define STEP_US      20000      // work per job step before letting the main loop run
 #define COPY_CHUNK   4096
 #define CP_MADE_MAX  256        // sources of one cp at most: a line's words (GLOB_WORDS_MAX)
@@ -234,7 +234,7 @@ static __attribute__((noinline)) int kind_at(const fs_cred_t *who, const char *p
 
 static bool is_dir(const fs_cred_t *who, const char *path) {
     if (!strcmp(path, "/"))
-        return true;                // not looked up, as before (FatFs's f_stat() refused it)
+        return true;                // not looked up (FatFs's f_stat() refused it)
     return kind_at(who, path) == FS_KIND_DIR;
 }
 
@@ -722,8 +722,9 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss) || !may_write(sh, "mv", src) ||
         !may_write(sh, "mv", dst))
         return;
-    // FatFs would move a directory into itself and lose it (#492): `mv * d` with d among the
-    // sources, or d/sub into d/sub/x, is refused for that source.
+    // A directory moved into itself would be lost (FatFs did so, #492; the layer refuses it as
+    // FS_INVAL): `mv * d` with d among the sources, or d/sub into d/sub/x, is refused for that
+    // source, in mv's own words.
     const char *refused = samepath_refusal(same);
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);

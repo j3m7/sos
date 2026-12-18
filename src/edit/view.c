@@ -226,7 +226,7 @@ static opened_t file_open(view_t *v, const fs_cred_t *who, const char *path, fs_
         *err = fs_open(&v->file, who, path, FS_O_READ);
     if (*err != FS_OK)
         return NOT_OPENED;
-    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // exFAT: 64-bit sizes, a 32-bit size_t (#539)
+    if (fs_size(&v->file) > (uint64_t)SIZE_MAX) {   // 64-bit sizes, a 32-bit size_t (#539)
         fs_close(&v->file);
         return TOO_BIG;
     }

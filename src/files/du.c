@@ -6,10 +6,10 @@
 // total so far.
 //
 // Two figures per line: the bytes in the files, and the space they take on the card (each file
-// rounded up to whole clusters, plus each directory's own clusters). The second is what `sd`'s
-// free space goes by: with 32 KB clusters, thousands of small files take far more than their
-// bytes. A directory's own space is its recorded size (exFAT records one), rounded up to
-// clusters. The root directory's own space isn't counted. The walk reads the card through the
+// rounded up to whole allocation units, the volume's blocks, plus each directory's own). The
+// second is what `sd`'s free space goes by: thousands of small files take far more than their
+// bytes. A directory's own space is its recorded size, rounded up to whole units. The root
+// directory's own space isn't counted. The walk reads the card through the
 // file layer as the shell (files_cred()).
 
 #include "files/du.h"
@@ -59,7 +59,8 @@ static uint64_t round_up(uint64_t n, uint32_t cluster) {
     return cluster ? (n + cluster - 1) / cluster * cluster : n;
 }
 
-// A directory's own space: as recorded, at least one cluster; none for the root.
+// A directory's own space: as recorded, at least one unit (`cluster`, the volume's allocation
+// unit); none for the root.
 static uint64_t dir_own(const du_job_t *j, const du_level_t *l, bool root) {
     if (root)
         return 0;
@@ -161,7 +162,7 @@ static void on_enter(du_job_t *j) {
     j->dirs++;
     du_level_t *l = &j->level[d - 1];
     memset(l, 0, sizeof(*l));
-    l->own = walk_dir_size(&j->walk);      // fs_stat_t's is 0 for a directory over FatFs
+    l->own = walk_dir_size(&j->walk);
 }
 
 // The directory just left (level d, now off the walk): its line, and its sums into its parent's.

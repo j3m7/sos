@@ -31,7 +31,8 @@ _Static_assert(SDCRYPT_NONCE_LEN == GCM_NONCE_MID_SZ && TAG_LEN == WC_AES_BLOCK_
                "AES-GCM and XTS-AES-128 sizes");
 
 // The cipher states (Hmac, Aes: about 1 KB each) are on the heap, not the stack: these run under
-// a card initialization, which FatFs can start from deep in any file call. Wiped before freeing.
+// a card initialization, which a mount can start from deep in a command's calls. Wiped before
+// freeing.
 static void *state_new(size_t size) {
     return XMALLOC(size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
 }

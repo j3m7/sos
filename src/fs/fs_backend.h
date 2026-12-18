@@ -11,7 +11,7 @@
 // the backend puts its own state; each backend static-asserts that its state fits.
 //
 // Paths are absolute, as the caller gave them. A name that is a directory "itself" (the root,
-// or a path ending in "." or "..") is the backend's to answer, as FatFs does.
+// or a path ending in "." or "..") is the backend's to answer.
 
 #ifndef SOS_FS_FS_BACKEND_H
 #define SOS_FS_FS_BACKEND_H

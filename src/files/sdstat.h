@@ -7,12 +7,12 @@
 // and its error lines (sdstat_error_line(), from sdcard.c's error_message_printf()).
 //
 // THE RULE for everything the driver calls from its own paths: count and return. Those hooks run
-// inside the driver's init and retry loops, on a card that may have just failed; they never
-// format, never log, never call into sdcard.c, FatFs, the log files or the driver, and never
-// wait. Logging there could reach the log files' writer, which mounts the card, which runs the
-// driver's init again (seconds each) from inside its own error path. The finding is logged by
-// the check's step, from the main loop. tests/CMakeLists.txt checks that sdstat.c references no
-// function but countcheck_sd_kind() (the `sdstat-leaf` test).
+// inside the driver's init and retry loops, on a card that may have just failed; they never format,
+// never log, never call into sdcard.c, the file layer, the log files or the driver, and never wait.
+// Logging there could reach the log files' writer, which mounts the card, which runs the driver's
+// init again (seconds each) from inside its own error path. The finding is logged by the check's
+// step, from the main loop. tests/CMakeLists.txt checks that sdstat.c references no function but
+// countcheck_sd_kind() (the `sdstat-leaf` test).
 //
 // Pure C, host tested (tests/test_countcheck.c).
 

@@ -585,7 +585,7 @@ def sftp():
     write("sftp", "sftp-files", sftp_session(*files))
     write("sftp", "sftp-split", sftp_session(*files, split=7))
     # What the protected-path checks refuse: writes into /certs and /var/log, /var itself,
-    # renames in and out, and the spellings FatFs reads its own way.
+    # renames in and out, and the spellings FatFs read its own way.
     guarded = [
         fx(3, 1, p("/certs/x.pem") + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
         fx(3, 2, p("/var/log/sos.log") + struct.pack(">I", FXF_WRITE | FXF_APPEND) + attrs()),
@@ -600,7 +600,7 @@ def sftp():
         fx(200, 17, p("posix-rename@openssh.com") + p("/up.txt") + p("/var/log/x")),
     ]
     write("sftp", "sftp-protected", sftp_session(*guarded))
-    # Moves SOS rightly makes on an ext4 card, into a directory whose name FatFs would read as
+    # Moves SOS rightly makes on an ext4 card, into a directory whose name FatFs read as
     # the source's own (another case, a dot at its end): memcard.c's check of a move into
     # itself must not take them for one. Then a move that is into itself, which SOS refuses.
     apart = [

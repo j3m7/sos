@@ -381,9 +381,6 @@ TEST(a_large_directory_takes_several_replies) {
             fprintf(stderr, "  got:\n%s\n  expected:\n%s\n", a_, e_);                       \
     } while (0)
 
-// A FatFs time of 12:00 (memcard's default time), with a date of 0 below.
-#define TIME_12_00      (12u << 11)
-
 TEST(entries_say_what_the_fatfs_port_said) {
     // The board keeps UTC (src/time/utc_libc.c): the host's mktime() and localtime_r() too.
     setenv("TZ", "UTC", 1);
@@ -406,15 +403,16 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t/sub"), FS_OK);
     // noarc.txt and ro.txt were made without FAT's archive bit, and read-only and system, for
-    // the port. The layer has no FAT attributes: the FatFs backend gives every file 0644
-    // whatever they are (fs_fat.c's fat_stat()), and fs_mem.c none, so the two are files as the
-    // others, which their lines below still check.
+    // the port. The layer has no FAT attributes, so the two are files as the others, which their
+    // lines below still check.
     static const char *const files[] = {"/t/arc.txt", "/t/noarc.txt", "/t/ro.txt",
                                         "/t/zero.txt", "/t/notime.txt", "/u"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
         CHECK_EQ(fs_mem_put(files[i], "hello\n", 6 - i), FS_OK);
-    memcard_set_date("/t/zero.txt", 0, 0);
-    memcard_set_date("/t/notime.txt", 0, TIME_12_00);
+    // Both dated 0. Over FatFs notime.txt was a date of 0 with a time (12:00), which the port
+    // listed differently; the layer's stat gave it no time, as it now has.
+    memcard_set_mtime("/t/zero.txt", 0);
+    memcard_set_mtime("/t/notime.txt", 0);
     send_all();
     CHECK_EQ(sh_reached(), SH_SFTP);
     collect();
