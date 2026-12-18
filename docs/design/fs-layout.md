@@ -205,7 +205,7 @@ What a cut leaves:
 | Cut | Target | Staging directory | Removal directory |
 |---|---|---|---|
 | during step 1 | the old file (or none) | `.new`, maybe part-written | — |
-| before step 2's transaction commits | the old file (or none) | `.new`, whole | maybe made, empty |
+| before step 2's transaction commits | the old file (or none) | `.new`, or part of it (grouped) | maybe made, empty |
 | after it, before the old file is removed | the new file | — | the old file |
 | after the removal | the new file | — | — |
 
@@ -243,11 +243,12 @@ clears them cut after every write, leave every target as it was.
 
 **Limits:**
 - **The sweep's work per mount is bounded** (#555), so a staging directory full of files can't
-  hold a mount near the watchdog. Per directory and mount it removes at most 16 files
+  hold a mount near the watchdog. Per directory and mount it tries at most 16 files
   (`REMOVE_MAX`), each found by a scan that stops at the first file and reads at most 512 entries
-  (`ENTRIES_MAX`); the rest wait for the next mount, so a flood shrinks by 16 a mount. A file
-  that can't be removed ends that directory's sweep for the mount, and a read error does too,
-  logged (`staging: <dir> can't be read; left for the next mount`).
+  (`ENTRIES_MAX`); the rest wait for the next mount, so a flood shrinks by 16 a mount. A file it
+  may not remove is passed over, so it doesn't hold the rest back at every mount; the card
+  failing (`FS_IO`, `FS_ROFS`) ends that directory's sweep for the mount, and a read error does
+  too, logged (`staging: <dir> can't be read; left for the next mount`).
 - The user's own files keep their beside-the-file temporaries. The editor's `.~edit` recovery
   and the `.part` of `fetch`, `gzip` and `tar` stay as they are.
 

@@ -78,7 +78,8 @@ void stage_new_path(const stage_t *s, char *out, size_t cap);
 
 // The rest: close .new (step 1's end) unless stage_close() did, then step 2. The target's
 // directory must exist. FS_OK once the new file is in place; otherwise the target is as it was
-// and the staged file is removed (as far as a failed card allows: the sweep removes the rest).
+// (or, on a card that failed after the replace reached it, the new file) and the staged file is
+// removed (as far as a failed card allows: the sweep removes the rest).
 // A directory at the target is FS_EXIST.
 fs_err_t stage_commit(stage_t *s);
 

@@ -267,7 +267,7 @@ static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
 // The first file in `dir`, its path into w->path: FS_OK and true; FS_OK and false if there is
 // none in the first ENTRIES_MAX entries, or the directory can't be opened (none: nothing to
 // sweep); or the error a read met. Directories are left: nothing of a stage's is one.
-static fs_err_t next_file(sweep_t *w, const char *dir, bool *found) {
+static fs_err_t next_file(sweep_t *w, const char *dir, unsigned skip, bool *found) {
     fs_stat_t *st = &w->st;
     *found = false;
     if (fs_opendir(&w->d, &w->who, dir) != FS_OK)
@@ -278,6 +278,10 @@ static fs_err_t next_file(sweep_t *w, const char *dir, bool *found) {
             break;
         if (st->kind == FS_KIND_DIR)
             continue;
+        if (skip) {                     // a file the sweep couldn't remove this mount
+            skip--;
+            continue;
+        }
         snprintf(w->path, sizeof(w->path), "%s/%s", dir, st->name);
         *found = true;
     }
@@ -289,16 +293,26 @@ static fs_err_t next_file(sweep_t *w, const char *dir, bool *found) {
 // cut short, or what an image from before the replace by one rename left (a .new, a .dst
 // record, a .old), or anything else put there. Nothing in it is acted on: a commit is one
 // rename, so the target already holds the old file or the new one.
+//
+// A file it may not remove (a refusal other than the card's own failure) is passed over and the
+// next one tried, so it doesn't hold the rest back at every mount; a failing card (FS_IO, FS_ROFS)
+// ends the directory for this mount. REMOVE_MAX tries a directory, removed or not.
 static unsigned sweep_dir(sweep_t *w, const char *dir, stage_say_fn fn, void *arg) {
-    unsigned removed = 0;
-    while (removed < REMOVE_MAX) {
+    unsigned removed = 0, skipped = 0;
+    for (unsigned tries = 0; tries < REMOVE_MAX; tries++) {
         bool found;
-        fs_err_t err = next_file(w, dir, &found);
+        fs_err_t err = next_file(w, dir, skipped, &found);
         if (err != FS_OK)
             say(fn, arg, "staging: %s can't be read; left for the next mount", dir);
-        if (err != FS_OK || !found || fs_remove(&w->who, w->path) != FS_OK)
+        if (err != FS_OK || !found)
             break;
-        removed++;
+        err = fs_remove(&w->who, w->path);
+        if (err == FS_OK)
+            removed++;
+        else if (err == FS_IO || err == FS_ROFS)
+            break;
+        else
+            skipped++;
     }
     return removed;
 }

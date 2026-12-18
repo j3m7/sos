@@ -465,6 +465,30 @@ TEST(a_refused_remove_waits_for_the_next_mount) {
     CHECK_EQ(which(TARGET), 1);
 }
 
+// A file the sweep may not remove (not the card failing) is passed over: the rest go this mount,
+// and it alone is tried again at the next.
+TEST(a_file_it_may_not_remove_doesnt_hold_the_rest) {
+    fresh_card(true);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
+    for (unsigned k = 0; k < 3; k++)
+        put_staged("/sys/tmp", k, ".new");
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_ACCES);
+    said[0] = '\0';
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, say, NULL), 2);
+    CHECK(!said[0]);
+    CHECK_EQ(entries("/sys/tmp"), 1);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 1);
+    CHECK_EQ(entries("/sys/tmp"), 0);
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_BUSY);    // none may go: REMOVE_MAX tries, then stop
+    for (unsigned k = 0; k < 20; k++)
+        put_staged("/sys/tmp", k, ".new");
+    unsigned removes = fs_mem_calls(FS_MEM_REMOVE);
+    CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);
+    CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE) - removes, 16);
+    fs_mem_fail_from(FS_MEM_REMOVE, 0, FS_OK);
+    CHECK_EQ(entries("/sys/tmp"), 20);
+}
+
 // A flood (/var/tmp is writable from SSH): each mount removes REMOVE_MAX files a directory, with
 // a bounded scan for each, and says nothing; a scan reads at most ENTRIES_MAX entries, so a file
 // past that many directories waits.
@@ -706,6 +730,7 @@ TEST_MAIN(
     RUN(the_sweep_leaves_directories);
     RUN(a_read_error_stops_the_directory);
     RUN(a_refused_remove_waits_for_the_next_mount);
+    RUN(a_file_it_may_not_remove_doesnt_hold_the_rest);
     RUN(a_flooded_directory_is_cleared_in_bounds);
     RUN(a_file_in_the_layouts_way);
     RUN(abort_leaves_the_target);

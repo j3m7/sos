@@ -63,7 +63,7 @@ read (a file that doesn't parse is no state), a new UIDVALIDITY empties the loca
 what's missing is downloaded newest first (`UID FETCH <uid> BODY.PEEK[]`, `[HEADER]` over 1 MB)
 into `tmp/` in 4 KB blocks (#433: one write per parser piece was half of each message's time),
 then moved to `cur/`; a message already in `cur/` under its exact name is adopted instead. The state is written every 10 downloads and at the end,
-through `files/stage.h` (staged in `/var/tmp`, settled by the sweep at mount); Ctrl-C saves it
+through `files/stage.h` (staged in `/var/tmp`, put in place by one rename); Ctrl-C saves it
 as it stands
 (`mail_sync_save_now()`). `test_mail_sync` runs it end to end against a small IMAP server in the
 test on a FatFs card in RAM.

@@ -615,9 +615,8 @@ static void *file_alloc(size_t n) {
 #endif
 }
 
-// The new file, staged and put in place: a power cut leaves the old file or the new one, and the
-// sweep at mount settles a cut commit (files/stage.h). The stage is on the heap: its file handle
-// is too big for this frame. FS_OK, or why not (the file is then as it was).
+// The new file, staged and put in place by one rename: a power cut leaves the old file or the new
+// one (files/stage.h). The stage is on the heap. FS_OK, or why not (the file is then as it was).
 static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
     stage_t *st = file_alloc(sizeof(*st));      // its handle
     if (!st)
