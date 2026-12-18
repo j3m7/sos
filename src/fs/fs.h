@@ -251,6 +251,11 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
+// The SRAM the file system may still take for its own use (ext4's cache and transactions, up to
+// its budget: fs/ext4_mem.h's ext4_mem_sram_growth()), for a long job's admission to count with
+// what the job itself takes (#1372). 0 for a backend that takes none.
+size_t fs_heap_growth(void);
+
 // The mounted volume as `sd` shows it: its kind ("exFAT"), its size in bytes and the allocation
 // unit (a cluster), and with FS_VOLUME_FREE its free bytes, which over FatFs may count the whole
 // allocation bitmap once after a mount (the watchdog fed, freecount.h); without it free_bytes

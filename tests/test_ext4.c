@@ -778,6 +778,61 @@ TEST(the_budget_refuses)
     ramdisk_close(&rd);
 }
 
+// What lwext4 may still take (#1372): the budget's room, split into small blocks (up to their
+// most since boot, or the floor) and big ones; all of it SRAM on a board without PSRAM, only the
+// small part where the pool has room.
+TEST(the_growth_is_the_budgets_room_split_by_kind)
+{
+    size_t small, big;
+    ext4_mem_set_budget(0);
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small, 0);                                     // no budget: nothing bounds it
+    CHECK_EQ(big, 0);
+
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, 32 * MB));
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    ext4_mem_set_budget(256 * 1024);
+    mount_rw(&rd);
+    char data[64 * 1024];
+    memset(data, 'g', sizeof(data));
+    put(MP "g", data, sizeof(data));
+
+    ext4_mem_stats_t st;
+    ext4_mem_stats(&st);
+    CHECK(st.now > st.big_now);                             // some small blocks held now
+    CHECK(st.small_high >= st.now - st.big_now);
+    ext4_mem_growth(&small, &big);
+    size_t high = st.small_high > EXT4_MEM_SMALL_FLOOR ? st.small_high : EXT4_MEM_SMALL_FLOOR;
+    CHECK_EQ(small, high - (st.now - st.big_now));
+    CHECK_EQ(small + big, 256 * 1024 - st.now);             // the room, all of it
+
+    ramdisk_big_in_pool = false;                            // a Pico 2 W: all of it is SRAM's
+    CHECK_EQ(ext4_mem_sram_growth(), 256 * 1024 - st.now);
+    ramdisk_big_in_pool = true;                             // a Plus 2 W with pool room
+    CHECK_EQ(ext4_mem_sram_growth(), small);
+    ramdisk_big_in_pool = false;
+
+    // A reset of the peaks for a measurement keeps the high-water mark.
+    size_t before = st.small_high;
+    ext4_mem_reset_peak();
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.small_high, before);
+
+    // A budget nearly used: the small part takes what room there is, the big part none.
+    ext4_mem_set_budget(st.now + 1000);
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small, 1000);
+    CHECK_EQ(big, 0);
+    ext4_mem_set_budget(st.now > 100 ? st.now - 100 : 1);   // over it: none at all
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small + big, 0);
+
+    ext4_mem_set_budget(0);
+    umount_rw();
+    ramdisk_close(&rd);
+}
+
 TEST_MAIN(
     if (!ramdisk_have_e2fsck()) {
         fprintf(stderr, "e2fsck not found (e2fsprogs): these tests need it\n");
@@ -799,4 +854,5 @@ TEST_MAIN(
     RUN(rename_replaces_and_displaces);
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);
+    RUN(the_growth_is_the_budgets_room_split_by_kind);
 )

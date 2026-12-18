@@ -33,6 +33,8 @@ typedef struct {
     uint32_t refused;       // refused by the budget since then
     uint32_t failed;        // the backend had no room, since then
     size_t budget;          // 0: none
+    size_t small_high;      // the most small blocks (`now` less `big_now`) held at once since
+                            //   boot: not reset by ext4_mem_reset_peak() (ext4_mem_growth())
 } ext4_mem_stats_t;
 
 // The size from which a block counts as big, and from which the board puts it in HEAP_BULK:
@@ -42,6 +44,26 @@ extern size_t ext4_mem_big;
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
 void ext4_mem_stats(ext4_mem_stats_t *out);
+
+// How much more lwext4 may still take, for another user of the heap to count before it starts
+// something long (#1372: mail's sync and send). The budget bounds the whole; it is split by kind,
+// because the board puts big blocks in HEAP_BULK (the PSRAM pool on the Plus 2 W) and small ones
+// in SRAM. Small: what small blocks have held at most since boot (small_high), or
+// EXT4_MEM_SMALL_FLOOR if that is more (a fresh boot hasn't written much yet), less what they
+// hold now. Big: the rest of the budget's room. Both 0 without a budget: nothing bounds them.
+// Not a promise: lwext4 can't take more than the budget, but how it splits is history.
+// The floor is the most small blocks measured at once (docs/design/ext4.md §9.2, E3: 1 to 2 KB
+// in everyday work, 22 KB removing a 1 GB file in one call), with the headers' room.
+#define EXT4_MEM_SMALL_FLOOR (24u * 1024u)
+void ext4_mem_growth(size_t *small, size_t *big);
+
+// The bytes of `big` bytes of new big blocks that would land in SRAM now: the board's
+// heap_bulk_sram(), its own figure in the host tests (ext4_mem_sram_growth()).
+size_t ext4_mem_raw_sram(size_t big);
+
+// ext4_mem_growth() as SRAM: the small part, and the part of the big one that the backend would
+// put in SRAM (all of it on a board without PSRAM).
+size_t ext4_mem_sram_growth(void);
 
 // The backend.
 void *ext4_mem_raw_alloc(size_t n, bool big);

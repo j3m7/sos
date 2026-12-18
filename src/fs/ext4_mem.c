@@ -36,6 +36,26 @@ void ext4_mem_stats(ext4_mem_stats_t *out)
     *out = st;
 }
 
+void ext4_mem_growth(size_t *small, size_t *big)
+{
+    *small = *big = 0;
+    if (!st.budget)
+        return;
+    size_t room = st.now < st.budget ? st.budget - st.now : 0;
+    size_t small_now = st.now - st.big_now;
+    size_t high = st.small_high > EXT4_MEM_SMALL_FLOOR ? st.small_high : EXT4_MEM_SMALL_FLOOR;
+    size_t s = high > small_now ? high - small_now : 0;
+    *small = s < room ? s : room;
+    *big = room - *small;
+}
+
+size_t ext4_mem_sram_growth(void)
+{
+    size_t small, big;
+    ext4_mem_growth(&small, &big);
+    return small + ext4_mem_raw_sram(big);
+}
+
 // The hooks' declarations, as lwext4's sources see them.
 #include "generated/ext4_config.h"
 
@@ -65,6 +85,8 @@ void *ext4_user_malloc(size_t n)
         st.peak = st.now;
     if (st.big_now > st.big_peak)
         st.big_peak = st.big_now;
+    if (st.now - st.big_now > st.small_high)
+        st.small_high = st.now - st.big_now;
     if (st.blocks > st.blocks_peak)
         st.blocks_peak = st.blocks;
     return h + 1;

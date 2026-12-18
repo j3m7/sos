@@ -230,6 +230,25 @@ TEST(failed_extension_keeps_position) {
     CHECK_EQ(fsck(), 0);
 }
 
+// fs_heap_growth() is the backend's figure (#1372): ext4's SRAM growth under its budget, none
+// without one.
+TEST(the_layer_reports_ext4s_growth) {
+    setup();
+    CHECK_EQ(fs_heap_growth(), 0);                      // no budget
+    ext4_mem_stats_t m;
+    ext4_mem_stats(&m);
+    ext4_mem_set_budget(m.now + 100 * 1024);
+    CHECK_EQ(fs_heap_growth(), 100 * 1024);             // as a Pico 2 W: all of the room
+    CHECK_EQ(fs_heap_growth(), ext4_mem_sram_growth());
+    ramdisk_big_in_pool = true;                         // as a Plus 2 W: the small part only
+    size_t small, bigs;
+    ext4_mem_growth(&small, &bigs);
+    CHECK_EQ(fs_heap_growth(), small);
+    CHECK(small < 100 * 1024 && bigs > 0);
+    ramdisk_big_in_pool = false;
+    ext4_mem_set_budget(0);
+}
+
 // A stale directory handle (its directory removed and made again) has no size.
 TEST(stale_directory_size) {
     setup();
@@ -2648,6 +2667,7 @@ TEST_MAIN(
         return 0;
     }
     RUN(failed_extension_keeps_position);
+    RUN(the_layer_reports_ext4s_growth);
     RUN(stale_directory_size);
     RUN(readonly_after_write_failure);
     RUN(readonly_close_of_written_handle);

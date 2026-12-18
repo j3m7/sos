@@ -32,3 +32,7 @@ void *ext4_mem_raw_alloc(size_t n, bool big) {
 void ext4_mem_raw_free(void *p) {
     heap_release(HEAP_EXT4, p);
 }
+
+size_t ext4_mem_raw_sram(size_t big) {
+    return heap_bulk_sram(big);
+}

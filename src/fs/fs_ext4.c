@@ -1787,6 +1787,7 @@ const fs_backend_t fs_ext4_backend = {
     .format = e_format,
     .volume = e_volume,
     .card_event = e_card_event,
+    .heap_growth = ext4_mem_sram_growth,
     .open = e_open,
     .read = e_read,
     .write = e_write,

@@ -1057,7 +1057,6 @@ static void mail_folders(shell_t *sh, const char *name) {
 // copied out and the table freed before the first folder syncs.
 
 #define SYNC_TARGETS  4
-#define MAIL_HEAP_KEEP (32u << 10)          // left free for everything else while a sync runs
 
 typedef struct {
     char name[IMAP_TOKEN_MAX + 1];      // the server's name
@@ -1576,7 +1575,9 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
         err = "the folder name is too long";
     // What a sync holds at once (email-sync.md §3), by pool (psram.md §4.3). SRAM: the TLS
     // connection still to come and MAIL_HEAP_KEEP, plus the room promised to other TLS
-    // connections still opening (#914, the user's decision D5). LIST's table and the targets'
+    // connections still opening (#914, the user's decision D5), plus what the file system may
+    // still take for itself as the sync writes (fs_heap_growth(), #1372: ext4's cache and
+    // transactions up to its budget, about 30 KB on the Pico 2 W, little where PSRAM has room). LIST's table and the targets'
     // choice are HEAP_BULK, and so are its work state and the folder's state where their class,
     // FS_HEAP_FILES, is (an ext4 build on the Plus 2 W, #1166; elsewhere they are SRAM's). The
     // bulk blocks are SRAM's only when the PSRAM pool's largest free block can't hold them all.
@@ -1594,7 +1595,7 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     if (bulk_sram)
         bulk_sram -= HEAP_BULK_SLACK;
     size_t need = (files_bulk ? 0 : files) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP +
-                  heap_reserve_opening_share() + bulk_sram;
+                  heap_reserve_opening_share() + bulk_sram + fs_heap_growth();
     char why[96];
     if (!err && !heap_admits(need)) {
         snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",

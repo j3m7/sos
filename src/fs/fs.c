@@ -723,6 +723,12 @@ size_t fs_format_work(void) {
     return backend ? backend->format_work : 0;
 }
 
+// Not under the layer's lock: a reading of the backend's counters, which a call on the other
+// core may move meanwhile; a figure to admit by, as heap_free() is.
+size_t fs_heap_growth(void) {
+    return backend && backend->heap_growth ? backend->heap_growth() : 0;
+}
+
 fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why) {
     fs_enter();
     fs_err_t err = FS_NOCARD;

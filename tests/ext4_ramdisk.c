@@ -34,6 +34,14 @@ void ext4_mem_raw_free(void *p)
     free(p);
 }
 
+// As a board without PSRAM: every big block would land in SRAM, unless a test says otherwise.
+bool ramdisk_big_in_pool;
+
+size_t ext4_mem_raw_sram(size_t big)
+{
+    return ramdisk_big_in_pool ? 0 : big;
+}
+
 static ramdisk_t *of(struct ext4_blockdev *bd)
 {
     return bd->bdif->p_user;
