@@ -778,6 +778,90 @@ TEST(the_budget_refuses)
     ramdisk_close(&rd);
 }
 
+// What lwext4 may still take (#1372): the budget's room, split into small blocks (up to their
+// most since boot, or the floor) and big ones; all of it SRAM on a board without PSRAM, only the
+// small part where the pool has room.
+TEST(the_growth_is_the_budgets_room_split_by_kind)
+{
+    size_t small, big;
+    ext4_mem_set_budget(0);
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small, 0);                                     // no budget: nothing bounds it
+    CHECK_EQ(big, 0);
+
+    ramdisk_t rd;
+    CHECK(ramdisk_open(&rd, 32 * MB));
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    ext4_mem_set_budget(256 * 1024);
+    mount_rw(&rd);
+    char data[64 * 1024];
+    memset(data, 'g', sizeof(data));
+    put(MP "g", data, sizeof(data));
+
+    ext4_mem_stats_t st;
+    ext4_mem_stats(&st);
+    CHECK(st.now > st.big_now);                             // some small blocks held now
+    CHECK(st.small_high >= st.now - st.big_now);
+    ext4_mem_growth(&small, &big);
+    size_t high = st.small_high > EXT4_MEM_SMALL_FLOOR ? st.small_high : EXT4_MEM_SMALL_FLOOR;
+    CHECK_EQ(small, high - (st.now - st.big_now));
+    CHECK_EQ(small + big, 256 * 1024 - st.now);             // the room, all of it
+
+    ramdisk_pool_free = 0;                                  // a Pico 2 W: all of it is SRAM's
+    CHECK_EQ(ext4_mem_sram_growth(0), 256 * 1024 - st.now);
+    ramdisk_pool_free = 8 * MB;                             // a Plus 2 W with pool room
+    CHECK_EQ(ext4_mem_sram_growth(0), small);
+    size_t blk = ext4_mem_big + EXT4_MEM_HEADER;            // whole blocks, after the slack
+    ramdisk_pool_free = big / 2;                            // a pool short of half of it
+    size_t held = (big / 2 - EXT4_MEM_POOL_SLACK) / blk * blk;
+    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - held));
+    ramdisk_pool_free = big + EXT4_MEM_POOL_SLACK;          // room, but the caller takes some
+    CHECK_EQ(ext4_mem_sram_growth(0), small + (big - big / blk * blk));     // but a part block
+    held = (big - 4096) / blk * blk;
+    CHECK_EQ(ext4_mem_sram_growth(4096), small + (big - held));
+    ramdisk_pool_free = 0;
+
+    // A reset of the peaks for a measurement keeps the high-water mark.
+    size_t before = st.small_high;
+    ext4_mem_reset_peak();
+    ext4_mem_stats(&st);
+    CHECK_EQ(st.small_high, before);
+
+    // A budget nearly used: the small part takes what room there is, the big part none.
+    ext4_mem_set_budget(st.now + 1000);
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small, 1000);
+    CHECK_EQ(big, 0);
+    ext4_mem_set_budget(st.now > 100 ? st.now - 100 : 1);   // over it: none at all
+    ext4_mem_growth(&small, &big);
+    CHECK_EQ(small + big, 0);
+
+    ext4_mem_set_budget(0);
+    umount_rw();
+    ramdisk_close(&rd);
+}
+
+// The board's per-block count against the PSRAM pool (#1372 review), in figures: whole blocks of
+// ext4_mem_big plus the header, after the caller's share and the slack, only if a free run holds
+// one block and the slack.
+TEST(the_pool_takes_whole_blocks)
+{
+    size_t saved = ext4_mem_big;
+    ext4_mem_big = 4096;
+    const size_t B = 4096 + EXT4_MEM_HEADER, S = EXT4_MEM_POOL_SLACK;
+    CHECK_EQ(ext4_mem_pool_short(0, 0, 0, 0), 0);                       // nothing to place
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 0, 0, 0), 10 * B);             // no pool
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, B + S - 1, 0), 10 * B);   // no run holds one
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, B + S, 0), 0);        // room for all
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S, 1 << 20, 0), 6 * B);    // four fit
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S - 1, 1 << 20, 0), 7 * B); // a part isn't one
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 4 * B + S, 1 << 20, B), 7 * B);    // the caller's first
+    CHECK_EQ(ext4_mem_pool_short(10 * B, S, 1 << 20, 0), 10 * B);       // the slack only
+    CHECK_EQ(ext4_mem_pool_short(10 * B, 1 << 20, 1 << 20, 2 << 20), 10 * B);   // over-taken
+    CHECK_EQ(ext4_mem_pool_short(B / 2, 4 * B + S, 1 << 20, 0), 0);     // less than a block
+    ext4_mem_big = saved;
+}
+
 TEST_MAIN(
     if (!ramdisk_have_e2fsck()) {
         fprintf(stderr, "e2fsck not found (e2fsprogs): these tests need it\n");
@@ -799,4 +883,6 @@ TEST_MAIN(
     RUN(rename_replaces_and_displaces);
     RUN(the_mount_gives_back_all_it_allocates);
     RUN(the_budget_refuses);
+    RUN(the_growth_is_the_budgets_room_split_by_kind);
+    RUN(the_pool_takes_whole_blocks);
 )

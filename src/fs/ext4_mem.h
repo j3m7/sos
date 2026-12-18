@@ -33,6 +33,8 @@ typedef struct {
     uint32_t refused;       // refused by the budget since then
     uint32_t failed;        // the backend had no room, since then
     size_t budget;          // 0: none
+    size_t small_high;      // the most small blocks (`now` less `big_now`) held at once since
+                            //   boot: not reset by ext4_mem_reset_peak() (ext4_mem_growth())
 } ext4_mem_stats_t;
 
 // The size from which a block counts as big, and from which the board puts it in HEAP_BULK:
@@ -42,6 +44,39 @@ extern size_t ext4_mem_big;
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
 void ext4_mem_stats(ext4_mem_stats_t *out);
+
+// How much more lwext4 may still take, for another user of the heap to count before it starts
+// something long (#1372: mail's sync and send). The budget bounds the whole; it is split by kind,
+// because the board puts big blocks in HEAP_BULK (the PSRAM pool on the Plus 2 W) and small ones
+// in SRAM. Small: what small blocks have held at most since boot (small_high), or
+// EXT4_MEM_SMALL_FLOOR if that is more (a fresh boot hasn't written much yet), less what they
+// hold now. Big: the rest of the budget's room. Both 0 without a budget: nothing bounds them.
+// Not a promise: lwext4 can't take more than the budget, but how it splits is history.
+// The floor: the Plus 2 W's small blocks peaked at 12 KB through a 600-file tar x and rm -r and a
+// 930-message mail sync (dev-3, 2026-12-17, #1372), with room above that; heavier work (E3 in
+// docs/design/ext4.md §9.2: 22 KB removing a 1 GB file in one call) raises small_high itself.
+// It matters only where big blocks go to a PSRAM pool: on a board without one the whole room
+// counts as SRAM, however it splits.
+#define EXT4_MEM_SMALL_FLOOR (16u * 1024u)
+void ext4_mem_growth(size_t *small, size_t *big);
+
+// The bytes of `big` bytes of new big blocks, each ext4_mem_big bytes and asked for one at a
+// time, that would land in SRAM now, after the caller has taken `pool_taken` bytes of the PSRAM
+// pool for itself: what the pool's free bytes can't hold in whole blocks (all of it without a
+// pool). The board's in ext4_mem_board.c, the host tests' in tests/ext4_ramdisk.c.
+size_t ext4_mem_raw_sram(size_t big, size_t pool_taken);
+
+// ext4_mem_raw_sram()'s figure from a PSRAM pool's free bytes and its largest free run (0 and 0
+// without a pool): big blocks are asked for one at a time, so the pool takes as many as its free
+// bytes hold in whole blocks (ext4_mem_big plus the header), after the caller's `pool_taken` and
+// EXT4_MEM_POOL_SLACK, if any free run holds one block and the slack; the rest is SRAM's. Free
+// bytes in runs shorter than a block count as if they held one (the pool's runs are large).
+#define EXT4_MEM_POOL_SLACK 1024u
+size_t ext4_mem_pool_short(size_t big, size_t pool_free, size_t pool_largest, size_t pool_taken);
+
+// ext4_mem_growth() as SRAM: the small part, and the part of the big one that the backend would
+// put in SRAM (all of it on a board without PSRAM), `pool_taken` as for ext4_mem_raw_sram().
+size_t ext4_mem_sram_growth(size_t pool_taken);
 
 // The backend.
 void *ext4_mem_raw_alloc(size_t n, bool big);

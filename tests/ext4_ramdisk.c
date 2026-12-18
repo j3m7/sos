@@ -34,6 +34,15 @@ void ext4_mem_raw_free(void *p)
     free(p);
 }
 
+// As a board without PSRAM (0, the default): every big block would land in SRAM, unless a test
+// gives the pool's free bytes.
+size_t ramdisk_pool_free;
+
+size_t ext4_mem_raw_sram(size_t big, size_t pool_taken)
+{
+    return ext4_mem_pool_short(big, ramdisk_pool_free, ramdisk_pool_free, pool_taken);
+}
+
 static ramdisk_t *of(struct ext4_blockdev *bd)
 {
     return bd->bdif->p_user;

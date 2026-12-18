@@ -26,7 +26,10 @@ DESCRIPTION
     card id, then the bus's errors
     since the card was last started and since boot: reads and writes that
     failed after the driver's retries, errors it retried, and timeouts (what
-    the sd-bus health check judges; see 'health'). 'sd speed' shows the SPI
+    the sd-bus health check judges; see 'health'). On an ext4 card its
+    'memory:' line is the file system's own: what it holds of its budget,
+    its small blocks now and at most since boot, and the SRAM it may still
+    take, which mail counts before a sync or a send. 'sd speed' shows the SPI
     clock, set and actual; 'sd speed <MHz>' sets it (1 to 75) and
     reinitializes the card; not saved. Above 25 MHz, the SD standard's limit,
     any error the driver has to retry is a health warning.
