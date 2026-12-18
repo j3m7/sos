@@ -832,6 +832,7 @@ add_executable(test_heaptag_psram test_heaptag_psram.c ${SOS_ROOT}/src/core/heap
     ${SOS_PSHEAP_SRC})
 target_include_directories(test_heaptag_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_heaptag_psram PRIVATE SOS_PSHEAP_RESET=1)
+set_target_properties(test_heaptag_psram PROPERTIES SOS_BOARD_PLUS2 ON)    # fs/fs.h's FS_HEAP_FILES
 add_test(NAME heaptag_psram COMMAND test_heaptag_psram)
 
 # src/core/memhold.c's PSRAM side (`mem hold psram`, #1120), over the same pool.

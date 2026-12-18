@@ -1106,7 +1106,8 @@ falls); the figures are the samples' extremes, so a peak between two samples is 
 10. **Drafts:** not a secret. `mail drafts`' work block goes to the pool and keeps its wipe (§3.3).
 11. **A script's limit in a release image** (#1137): per run only, `lua -m <size>` (with `K` or
     `M`, 16 KB to 8 MB, with or without `-p`), which any user may pass; no saved setting;
-    `/var/lua/autorun.lua` keeps the default; cron gets `lua -m` through its command line. So
+    `/var/lua/autorun.lua` keeps the default. Cron entries are to take `lua -m` (and `-p`) too:
+    today cron accepts only `lua <file>` (`cron.c`'s `lua_line`), so #1137's change widens it. So
     #1169 picks only a sensible default for `lua -p`, from its figures.
 12. **The uncached window** (#1172): measured with phase 4's file jobs, whose copy buffers are
     written once and read once; taken (for those buffers only) only if a move is clearly slower

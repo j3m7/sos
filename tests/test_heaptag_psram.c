@@ -8,6 +8,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/psheap.h"
+#include "fs/fs.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -177,6 +178,33 @@ TEST(unreserved_bulk_uses_the_pool_then_sram) {
     heap_release(HEAP_HEALTH, z);
     drain();
     CHECK_EQ(heap_tag_used(HEAP_HEALTH), 0);
+}
+
+// fs/fs.h's FS_HEAP_FILES for a block no start check counts (fs_files_alloc(): cp, du, tail, the
+// checksums, man's jobs, mail drafts): the pool first; a full pool sends it to SRAM with no reserve
+// kept, as the plain allocation it was before; heap_alloc_in(FS_HEAP_FILES) keeps the reserve.
+// Built as the Plus 2 W (tests/CMakeLists.txt), where FS_HEAP_FILES is HEAP_BULK.
+TEST(fs_files_blocks_fall_back_without_the_reserve) {
+    CHECK(SOS_BOARD_PLUS2);
+    fresh();
+    char *p = fs_files_zalloc(HEAP_FILES, 3000);
+    CHECK(p != NULL && psheap_owns(p) && p[0] == 0 && p[2999] == 0);
+    heap_release(HEAP_FILES, p);
+    fill_pool();
+    size_t fb = heap_bulk_fallbacks();
+    free_now = HEAP_RESERVE / 2;                            // SRAM already inside the reserve
+    void *a = fs_files_alloc(HEAP_FILES, 3000);
+    void *z = fs_files_zalloc(HEAP_FILES, 3000);
+    CHECK(a != NULL && !psheap_owns(a));
+    CHECK(z != NULL && !psheap_owns(z));
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 2);
+    CHECK(heap_alloc_in(HEAP_FILES, FS_HEAP_FILES, 3000) == NULL);
+    CHECK_EQ(heap_bulk_fallbacks(), fb + 3);
+    free_now = SIZE_MAX;
+    heap_release(HEAP_FILES, a);
+    heap_release(HEAP_FILES, z);
+    drain();
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
 }
 
 // A PSRAM block grown past the pool is refused, and stays: SRAM's reserve isn't looked at, and
@@ -389,4 +417,5 @@ TEST_MAIN(
     RUN(pool_info);
     RUN(pool_figures);
     RUN(unreserved_bulk_uses_the_pool_then_sram);
+    RUN(fs_files_blocks_fall_back_without_the_reserve);
 )

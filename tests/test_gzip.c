@@ -271,11 +271,13 @@ int shell_write_space(shell_t *sh) {
 
 
 static size_t zlib_at_start;     // HEAP_ZLIB held when the command handed over its job
+static size_t files_pool_most;   // the most the files tag held in the PSRAM pool while it ran
 
 void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     zlib_at_start = heap_tag_used(HEAP_ZLIB);
+    files_pool_most = 0;
     steps = 0;
     while (true) {
         if (cancel_after && steps == cancel_after) {
@@ -290,6 +292,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
         steps++;
+        if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM) > files_pool_most)
+            files_pool_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM);
         if (!step(sh, arg, false))
             return;
         if (steps >= 100000) {      // a job that never ends: one failure, not one a step
@@ -1095,9 +1099,20 @@ TEST(the_job_in_the_pool_is_not_counted_against_sram) {
     psheap_reset_for_test();
     CHECK(psheap_init(region, POOL));
     size_t fb = heap_bulk_fallbacks();
-    heap_free_now = 100 * 1024;             // the job and the window in SRAM wouldn't fit
+    heap_free_now = 300 * 1024;
     run("zcat a.gz");
     CHECK_HAS("6000\n");
+    size_t job = files_pool_most;           // the job, in the pool (the window is HEAP_ZLIB's)
+    CHECK(job >= 4096);
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    check_released();
+    // SRAM free between what the start asks with the job in the pool (the reserve and zlib's
+    // state, gz_heap_sram()) and what it would ask with the job counted too: admitted.
+    heap_free_now = heap_reserve() + gz_heap_sram() + job / 2;
+    run("zcat a.gz");
+    CHECK_HAS("6000\n");
+    CHECK(!strstr(out, "not enough memory"));
+    CHECK_EQ(files_pool_most, job);
     CHECK_EQ(heap_bulk_fallbacks(), fb);
     check_released();
     for (int i = 0; i < 64 && psheap_largest_free(); i++)
