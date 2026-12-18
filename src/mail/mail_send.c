@@ -68,7 +68,6 @@ _Static_assert(DRAFT_RCPT_MAX <= SMTP_RCPT_MAX, "every recipient a draft holds f
 #include "edit/edit.h"
 
 #define CONNECT_TIMEOUT_MS 20000
-#define HEAP_KEEP          (32u << 10)      // left free for everything else meanwhile
 #define DRAFTS_LISTED      100
 
 static uint32_t now_ms(void) {
@@ -1176,12 +1175,14 @@ static void answer_yes(shell_t *sh) {
         drop_pending();
         return;
     }
-    // The connection and the job itself (with the \Answered mark's room, #915) and the room
-    // promised to other TLS connections still opening (#914, the user's decision D5).
+    // The connection and the job itself (with the \Answered mark's room, #915), the room
+    // promised to other TLS connections still opening (#914, the user's decision D5), and what
+    // the file system may still take as the send writes its copies (fs_heap_growth(), #1372).
     // Said before the lock is taken.
     char room[160];
-    why = mail_admission(TLS_HEAP_NEEDED + HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
-                         heap_reserve_opening_share(), "send", room, sizeof(room));
+    why = mail_admission(TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
+                         heap_reserve_opening_share() + fs_heap_growth(0), "send", room,
+                         sizeof(room));
     if (why) {
         size_t n = strlen(why);             // as every refusal here says, nothing went out
         snprintf(room + n, sizeof(room) - n, "; not sent");

@@ -51,6 +51,7 @@
 #include "fs/ext4_card.h"
 #include "fs/fs_ext4.h"
 #include "fs/ext4_format.h"
+#include "fs/ext4_mem.h"
 #include "files/stage.h"
 #include "files/sd_probe.h"
 #include "files/sd_scan.h"
@@ -1095,6 +1096,16 @@ static void cmd_info(shell_t *sh) {
                          "sync%s ('sd group')\n", (unsigned long)g.kb, (unsigned long)g.ms,
                      (unsigned long)g.blocks,
                      g.mode == FS_EXT4_GROUP_CLOSE ? " and at a close" : "");
+    // lwext4's own memory (fs/ext4_mem.h): what it holds of its budget, its small blocks now and
+    // at most since boot, and the SRAM it may still take, which mail's admissions count (#1372).
+    ext4_mem_stats_t m;
+    ext4_mem_stats(&m);
+    shell_printf(sh, "memory: %u KB held of a %u KB budget (small blocks %u KB, at most %u KB "
+                     "since boot); may still take %u KB of SRAM\n",
+                 (unsigned)((m.now + 1023) >> 10), (unsigned)(m.budget >> 10),
+                 (unsigned)(((m.now > m.big_now ? m.now - m.big_now : 0) + 1023) >> 10),
+                 (unsigned)((m.small_high + 1023) >> 10),
+                 (unsigned)((fs_heap_growth(0) + 1023) >> 10));
 }
 
 // Write then read back a test file, timing both. Feeds the watchdog between blocks.
