@@ -286,15 +286,21 @@ const char *cron_port_crash(void) {
 const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
+// What cron add says to a line that isn't a Lua task (#1137's options in it).
+#define LUA_USE "cron: a Lua task is 'lua [-p] [-m <size>] <file>'"
+
 // Lua tasks: what was started, its state, stops asked for.
 static const char *lua_refuse;
 static char lua_path[64], lua_tag[16];
 static int lua_state = CRON_LUA_RUNNING, lua_stops;
 static uint32_t lua_handle;
+static lua_opts_t lua_opts;                 // the last start's -p and -m
 
-const char *cron_port_lua_start(const char *path, const char *tag, uint32_t *handle) {
+const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
+                                uint32_t *handle) {
     if (lua_refuse)
         return lua_refuse;
+    lua_opts = *opts;
     snprintf(lua_path, sizeof(lua_path), "%s", path);
     snprintf(lua_tag, sizeof(lua_tag), "%s", tag);
     lua_state = CRON_LUA_RUNNING;
@@ -646,16 +652,28 @@ TEST(add_checks) {
         {"cron add every 1m -- \"say 'open\"", "cron: "},
         {"cron add every 1m -- lua x.lua", "cron: x.lua: not in /var/conf or /sys"},
         {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in /var/conf or /sys"},
-        {"cron add every 1m -- lua -e 'print(1)'", "cron: a Lua task is 'lua <file>', nothing else"},
-        {"cron add every 1m -- lua", "cron: a Lua task is 'lua <file>', nothing else"},
-        // No arguments for a cron script (#1135): the line is `lua <file>` alone.
+        {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
+        {"cron add every 1m -- lua", LUA_USE ", nothing else"},
+        // No arguments for a cron script (#1135): the line is `lua [-p] [-m <size>] <file>` alone.
         {"cron add every 1m -- lua /var/conf/x.lua 10",
-         "cron: a Lua task is 'lua <file>', nothing else"},
-        {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", "cron: a Lua task is 'lua <file>'"},
+         LUA_USE ", nothing else"},
+        {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", LUA_USE},
         {"cron add every 1m -- lua ps", "cron: ps: not in /var/conf or /sys"},
-        {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", "cron: a Lua task is 'lua <file>'"},
-        {"cron add every 1m -- 'say x | lua -e dofile(1)'", "cron: a Lua task is 'lua <file>'"},
-        {"cron add every 1m -- 'say x | grep lua | lua'", "cron: a Lua task is 'lua <file>'"},
+        // The options as `lua` takes them (#1137): a bad size, one twice, a file before them.
+        {"cron add every 1m -- lua -m 9M /var/conf/x.lua",
+         "cron: -m: the size must be from 16K to 8M"},
+        {"cron add every 1m -- lua -m lots /var/conf/x.lua", "cron: -m: not a size"},
+        {"cron add every 1m -- lua -p -p /var/conf/x.lua", "cron: -p given twice"},
+        {"cron add every 1m -- lua -m 1M", LUA_USE},
+        {"cron add every 1m -- lua -p", LUA_USE},
+        {"cron add every 1m -- lua /var/conf/x.lua -p", LUA_USE},
+        {"cron add every 1m -- lua -p -e 'print(1)'", LUA_USE},
+        {"cron add every 1m -- lua -b /var/conf/x.lua", LUA_USE},
+        {"cron add every 1m -- lua -m 1M /var/lua/x.lua",
+         "cron: /var/lua/x.lua: not in /var/conf or /sys"},
+        {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", LUA_USE},
+        {"cron add every 1m -- 'say x | lua -e dofile(1)'", LUA_USE},
+        {"cron add every 1m -- 'say x | grep lua | lua'", LUA_USE},
         {"cron add every 1m -- sh /var/lua/x.sh",
          "cron: /var/lua/x.sh: not in /var/conf or /sys, where only root writes"},
         {"cron add every 1m -- sh x.sh", "cron: x.sh: not in /var/conf or /sys"},
@@ -1259,7 +1277,8 @@ TEST(a_bad_table_file) {
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:2: /tmp/x.sh: not in /var/conf or /sys"));
-    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua <file>', nothing else"));
+    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p] [-m <size>] <file>', "
+                 "nothing else"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
     CHECK(in_log("cron: 1 entry loaded"));
     log_clear();
@@ -1375,6 +1394,45 @@ TEST(a_lua_task) {
     CHECK(says(&con, &con_chan, "cron", "failed after 1 min 30 s"));
     CHECK(run_now(3));      // shell tasks run on
     CHECK(in_log("cron 3: next"));
+    cron_reset();
+}
+
+// A Lua task with `lua`'s options (#1137): -p and -m reach the start as typed, in either order,
+// and a line without them starts with neither. The entry keeps its line as it was added.
+TEST(a_lua_task_with_options) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- lua -p -m 2M /var/conf/big.lua",
+               "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- lua -m 512k /sys/mid.lua", "entry 2 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- lua /sys/plain.lua", "entry 3 added"));
+    lua_state = CRON_LUA_RUNNING;
+    CHECK(run_now(1));
+    CHECK(!strcmp(lua_path, "/var/conf/big.lua"));
+    CHECK(lua_opts.psram);
+    CHECK_EQ(lua_opts.limit, 2u * 1024u * 1024u);
+    CHECK(in_log("cron: entry 1 'lua -p -m 2M /var/conf/big.lua' started"));
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    lua_state = CRON_LUA_RUNNING;
+    CHECK(run_now(2));
+    CHECK(!strcmp(lua_path, "/sys/mid.lua"));
+    CHECK(!lua_opts.psram);
+    CHECK_EQ(lua_opts.limit, 512u * 1024u);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    lua_state = CRON_LUA_RUNNING;
+    CHECK(run_now(3));
+    CHECK(!strcmp(lua_path, "/sys/plain.lua"));
+    CHECK(!lua_opts.psram);
+    CHECK_EQ(lua_opts.limit, 0u);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    // A refusal at the start (-p on a board without PSRAM) is logged as any refusal is.
+    lua_refuse = "-p needs PSRAM, and this board has none";
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("cron: entry 1 'lua -p -m 2M /var/conf/big.lua' refused: -p needs PSRAM"));
+    lua_refuse = NULL;
     cron_reset();
 }
 
@@ -1742,6 +1800,7 @@ TEST_MAIN(
     RUN(a_line_with_leading_spaces_keeps_its_marker);
     RUN(a_bad_table_file);
     RUN(a_lua_task);
+    RUN(a_lua_task_with_options);
     RUN(a_crash_during_a_save_loses_no_table);
     RUN(a_new_zone_restarts_the_tick);
     RUN(entries_due_together_run_in_turn);

@@ -25,6 +25,9 @@
 #include "hardware/psram.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/xip_cache.h"
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
 #include "pico/time.h"
 
 #define UNCACHED_OFFSET 0x04000000u         // 0x11... cached, 0x15... the same bytes uncached
@@ -123,7 +126,8 @@ static void give_back(march_t *m) {
 
 // Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps,
 // and never the last m->r.kept free bytes. A `lua -p` script has no other pool to grow in (2c), so
-// the march leaves it its limit: a running one keeps growing, a new one starts (#1131).
+// the march leaves it its limit: a running one keeps growing, a new one at the default starts
+// (#1131).
 static bool take(march_t *m) {
     if (m->n == PSRAMCHECK_CHUNKS)
         return false;
@@ -194,7 +198,12 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         m->r.pool = true;
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
 #if SOS_HAVE_LUA
+        // The default limit, or a running script's own when `lua -p -m` gave it more (#1137).
+        // A new script asking more than the default while the march runs may be refused at the
+        // start ("not enough free PSRAM"), as one would be with the pool that full.
         m->r.kept = memlimit_get(MEMLIMIT_LUA_PSRAM);
+        if (lua_host_psram_limit() > m->r.kept)
+            m->r.kept = lua_host_psram_limit();
 #endif
         m->t0 = time_us_64();
         *state = m;

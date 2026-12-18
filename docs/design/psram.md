@@ -17,10 +17,11 @@ certificates (#1163, PR #1182). Phase 4 moves whole, with no split, since FatFs 
 mail first (#1166, PR #1378), then the file commands' jobs, tar's among them (#1168, which took
 in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1), and the drafts block (the
 user, 2026-12-18: a draft is not a secret, §3.3), then the editor's text (by path, §3.3) and the
-pager's window (#1167, with what #1162 left; the editor's and viewers' own structures stay in
-SRAM, small and read on every redraw).
-Open: phase 5's limits, Lua's PSRAM limit with
-a `lua -m` option (#1169, #1137) and tar's paths (#1171), with #1170 closed as not planned; and the
+pager's window (#1167, PR #1429, with what #1162 left; the editor's and viewers' own structures
+stay in SRAM, small and read on every redraw). Phase 5: `lua -m <size>`, a script's limit for one
+run, in the `lua` command and cron's Lua tasks (#1137, §6).
+Open: phase 5's other limits, Lua's PSRAM default (#1169) and tar's paths (#1171), with #1170
+closed as not planned; and the
 uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
 second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
 design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
@@ -501,6 +502,15 @@ or the other. With the state in PSRAM:
   and in PSRAM 128 KB at first, raised step by step with M5 rerun at each step to see what it
   costs (§5, §10.1; the experiment is #1169). PSRAM mode exists for its higher limit, so the
   steps aim well past SRAM's.
+- **A limit per run** (#1137, the user's answer 11 in §10.3): `lua -m <size>` (bytes, or `K` or
+  `M`; `MEMLIMIT_LUA_MIN` to `MEMLIMIT_LUA_MAX`, 16 KB to 8 MB) replaces the pool's default for
+  that run, with or without `-p`, for any user; nothing is saved. It only caps the script: the
+  start check and growth's checks (the SRAM reserve, the pool's free bytes) are the same at any
+  limit. One parser (`lua/lua_opts.c`, pure, in every build) serves the `lua` command and cron,
+  whose Lua task is now `lua [-p] [-m <size>] <file>`. `lua ps` shows the limit. The
+  `psram-march` health check leaves the default free in the pool, or a running `-p` script's own
+  limit when it is larger. `/var/lua/autorun.lua` keeps the default. So #1169 only picks the
+  default for `lua -p`, from its figures.
 - **One pool per script, SRAM by default, PSRAM when asked** (user, 2026-12-07, §10.2, answer 8,
   after M4's figures). The pool is chosen when the script starts and every block of its state
   comes from it; a block the pool refuses fails, with no fallback to the other pool (§4.3). So
@@ -709,7 +719,7 @@ bulk request would keep the 64 KB reserve these blocks never kept. What stays:
 A job with an admission check counts only its SRAM part (`heap_bulk_sram()`), as 2a's did for
 zlib's window. In order: mail (#1166, PR #1378, 2026-12-16); the file commands, tar's jobs and
 the drafts block (#1168, PR #1428, 2026-12-18); the editor's text and the pager's window (#1167,
-with what #1162 left).
+with what #1162 left, PR #1429, 2026-12-18).
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
@@ -1125,6 +1135,37 @@ allocator's zeroing, the block's earlier owner) is written back later over what 
 the chip. The first try lacked it: `sha256sum` read a corrupted name, and dev-3 stopped
 answering until it was flashed again.
 
+**Phase 4 (#1167, 2026-12-18): the editor's text and the pager's window.** Release images, main
+`10906e55` against the branch `86c64514` (the editor's text by path and every file's pager window
+in the pool, but a protected file's), over SSH with `~/slop/psram-m2/p4b_edit.py`: dev-3 ran main,
+the branch and main again in one session, 6 rounds, medians in seconds (main's figure the two
+runs' mean). The editor on a 96 KB file in `/tmp`; the pager (`more`) on a 2 MB file.
+
+| Operation | dev-3 main | dev-3 branch |
+|---|---|---|
+| `edit`: open, 96 KB | 0.260 | 0.289 (+11.4 %) |
+| page down / page up | 0.151 / 0.150 | 0.156 / 0.155 (+3 %) |
+| find, to the last line | 0.176 | 0.198 (+12.2 %) |
+| Ctrl-L (redraw) | 0.151 | 0.158 (+4.7 %) |
+| save, 96 KB | 0.313 | 0.330 (+5.2 %) |
+| quit, 96 KB (the text wiped) | 0.006 | 0.020 (+14 ms) |
+| `/var/conf` file (protected, SRAM on both): open / save / quit | 0.122 / 0.185 / 0.021 | 0.123 / 0.178 / 0.021 |
+| `more`: open, 2 MB | 0.164 | 0.169 (+2.9 %) |
+| `more`: `G` (the end) | 0.071 | 0.088 (+23 %) |
+| `more`: `g` (the start) | 0.055 | 0.098 (+78 %) |
+| `more`: search | 0.055 | 0.098 (+78 %) |
+| `more`: space (a page) | 0.0043 | 0.0044 (+1.7 %) |
+| `load`'s longest pass | ~314 ms | ~329 ms |
+
+`mem`'s edit row while the 96 KB file is open: main 137,220 B of SRAM; the branch 6,152 B of
+SRAM and 131,068 B of PSRAM, so about 128 KB of SRAM is free while a large file is edited. A
+`/var/conf` file: 41,844 B of SRAM on both. dev-1 (Pico 2 W, no pool) as the control: the same
+as main within 5 %. Smoke 114/114 on both boards. The page-at-a-time keys cost 2-5 %; what reads
+the whole window (the editor's open and find, the pager's jumps and search, which refill its
+16 KB window) costs 11-78 %, and the quit's wipe 14 ms. *The user's decision* (2026-12-18): merged
+as it is, over the 10 % line, an explicit exception; the user watches the editor and pager in use
+and reverts if it becomes an issue. Merged as PR #1429 (`8079471f`).
+
 ## 9. Testing
 
 - **Host:** the PSRAM allocator and `heap_alloc_in` over a buffer standing in for PSRAM
@@ -1196,8 +1237,9 @@ answering until it was flashed again.
 11. **A script's limit in a release image** (#1137): per run only, `lua -m <size>` (with `K` or
     `M`, 16 KB to 8 MB, with or without `-p`), which any user may pass; no saved setting;
     `/var/lua/autorun.lua` keeps the default. Cron entries are to take `lua -m` (and `-p`) too:
-    today cron accepts only `lua <file>` (`cron.c`'s `lua_line`), so #1137's change widens it. So
-    #1169 picks only a sensible default for `lua -p`, from its figures.
+    cron accepted only `lua <file>` (`cron.c`'s `lua_line`), so #1137's change widened it to
+    `lua [-p] [-m <size>] <file>` (§6). So #1169 picks only a sensible default for `lua -p`,
+    from its figures.
 12. **The uncached window** (#1172): measured with phase 4's file jobs, whose copy buffers are
     written once and read once; taken (for those buffers only) only if a move is clearly slower
     than main and the uncached window mends it, else closed with the figures (§8.1). *Outcome:*

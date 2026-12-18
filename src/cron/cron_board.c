@@ -101,12 +101,14 @@ const char *cron_port_session(const shell_t *sh) {
     return name;
 }
 
-const char *cron_port_lua_start(const char *path, const char *tag, uint32_t *handle) {
+const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
+                                uint32_t *handle) {
 #if SOS_HAVE_LUA
-    return lua_host_start_bg(path, tag, handle);
+    return lua_host_start_bg(path, tag, opts, handle);
 #else
     (void)path;
     (void)tag;
+    (void)opts;
     (void)handle;
     return "this build has no Lua";
 #endif

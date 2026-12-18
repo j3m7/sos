@@ -481,14 +481,31 @@ static void task_end(shell_sub_result_t res) {
                                           : "");
 }
 
-// `lua <file>`: the file's path, resolved from "/", into path; false for any other line.
-static bool lua_line(const char *what, char *path, size_t size) {
+#define LUA_TASK_USE "a Lua task is 'lua " LUA_OPTS_USE " <file>', nothing else"
+
+// `lua [-p] [-m <size>] <file>` (the options as the lua command takes them, lua_opts.h): NULL with
+// the options in *o and the file's path, resolved from "/", in path, and the file as typed in
+// file[] (for messages; may be NULL). Otherwise why it isn't a Lua task: LUA_TASK_USE, or what is
+// wrong with an option ("-m: the size must be from 16K to 8M").
+static const char *lua_line(const char *what, char *path, size_t size, lua_opts_t *o, char *file,
+                            size_t file_cap) {
     char text[SHELL_LINE_MAX + 1];
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
-    if (words_split(text, &w) || w.n != 2 || !w.v[0] || !w.v[1] || strcmp(w.v[0], "lua"))
-        return false;
-    return w.v[1][0] != '-' && path_resolve("/", w.v[1], path, size);
+    if (words_split(text, &w) || w.n < 2 || !w.v[0] || strcmp(w.v[0], "lua"))
+        return LUA_TASK_USE;
+    for (int i = 0; i < w.n; i++)               // words only: an operator (|, >) is a NULL word
+        if (!w.v[i])
+            return LUA_TASK_USE;
+    int at = 1;
+    const char *bad = lua_opts_take(w.n, w.v, &at, o);
+    if (bad)
+        return bad;
+    if (at != w.n - 1 || w.v[at][0] == '-')     // one file, after the options, and nothing else
+        return LUA_TASK_USE;
+    if (file)
+        snprintf(file, file_cap, "%s", w.v[at]);
+    return path_resolve("/", w.v[at], path, size) ? NULL : LUA_TASK_USE;
 }
 
 // The crash marker as this boot found it, read once and cleared at once, card or not: a marker
@@ -534,11 +551,12 @@ static void task_start(unsigned n) {
     r->start_us = shell_now_us();
     r->start_at = cron_port_now();
     char path[SHELL_PATH_MAX];
-    if (lua_line(r->what, path, sizeof(path))) {
+    lua_opts_t o;
+    if (!lua_line(r->what, path, sizeof(path), &o, NULL, 0)) {
         r->lua = true;
         char tag[16];
         snprintf(tag, sizeof(tag), "cron %u", n);
-        const char *why = cron_port_lua_start(path, tag, &r->lua_handle);
+        const char *why = cron_port_lua_start(path, tag, &o, &r->lua_handle);
         if (why) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u '%s' refused: %s", n, shown,
                     why);
@@ -970,24 +988,27 @@ static const char *add_check(const char *what, char *why, size_t size) {
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
     if (!words_split(text, &w)) {
-        // A Lua task is the whole line, `lua <file>`, the file in a path only root writes: not -e,
-        // and not lua after a pipe (it reads one: `... | lua <file>`), whatever runs before.
+        // A Lua task is the whole line, `lua [-p] [-m <size>] <file>` (#1137), the file in a path
+        // only root writes: not -e, and not lua after a pipe (it reads one: `... | lua <file>`),
+        // whatever runs before. -p on a board without PSRAM is refused when it starts (logged).
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
-            char path[SHELL_PATH_MAX];
-            if (!lua_line(what, path, sizeof(path))) {
-                snprintf(why, size, "a Lua task is 'lua <file>', nothing else");
+            char path[SHELL_PATH_MAX], file[65];
+            lua_opts_t o;
+            const char *bad = lua_line(what, path, sizeof(path), &o, file, sizeof(file));
+            if (bad) {
+                snprintf(why, size, "%s", bad);
                 return why;
             }
             if (!path_is_root_only(path)) {
                 snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes",
-                         w.v[1]);
+                         file);
                 return why;
             }
             return NULL;
         }
         for (int i = 1; i < w.n; i++)
             if (w.v[i] && w.kind[i - 1] == WORD_PIPE && !strcmp(w.v[i], "lua")) {
-                snprintf(why, size, "a Lua task is 'lua <file>', nothing else");
+                snprintf(why, size, "%s", LUA_TASK_USE);
                 return why;
             }
     }
