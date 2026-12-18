@@ -72,8 +72,9 @@ struct fshost {
     bool closing;                       // the top view asked to close (fshost_close)
     int result;                         // ... with this, for the view under it
     // The views' size, once the terminal has answered (else 0): the terminal's, its width cut
-    // to row_cols.
+    // to row_cols and its rows to max_rows.
     int rows, cols;
+    int max_rows;                       // fshost_max_rows(): 0, no limit of the program's own
     int log_waiting;
     char msg[FSHOST_MSG_MAX];           // what the last closing view said (fshost_say)
     bool msg_failed;                    // ... and that the command failed with it
@@ -103,6 +104,11 @@ void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, s
                 prompt_t *prompt);
 // A host that won't run (the first view couldn't start): given back. NULL is ignored.
 void fshost_discard(fshost_t *h);
+// The most rows of the terminal the host's views use, every one of them (0: the terminal's, up to
+// SCREEN_ROWS_MAX as for any screen): for a program whose memory grows with its rows (the mail
+// reader's list keeps a summary a row). A taller terminal is used from its top, the rows below
+// left blank. It cuts the sizes that arrive after it is set, so set it before fshost_run().
+void fshost_max_rows(fshost_t *h, int rows);
 
 // Open a view on top of the current one (from a view's key or step). False, with the reason in
 // the current view's message line, if the stack is full: `self` is still the caller's.

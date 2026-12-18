@@ -69,6 +69,10 @@ void fshost_discard(fshost_t *h) {
         host_release(h);
 }
 
+void fshost_max_rows(fshost_t *h, int rows) {
+    h->max_rows = rows < 0 ? 0 : rows;
+}
+
 void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr,
                 prompt_t *prompt) {
     h->sh = sh;
@@ -260,6 +264,8 @@ void fshost_key(shell_t *sh, int key, void *arg) {
     if (fsterm_size_key(sh, &h->term, key, &rows, &cols)) {
         if (rows) {
             int wanted = cols > SCREEN_COLS_MAX ? SCREEN_COLS_MAX : cols;
+            if (h->max_rows && rows > h->max_rows)
+                rows = h->max_rows;         // the program's limit (fshost_max_rows())
             h->rows = rows;
             h->cols = fit_cols(h, cols);
             for (int i = 0; i <= top_index(h); i++)

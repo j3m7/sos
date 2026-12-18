@@ -995,6 +995,37 @@ TEST(a_screen_is_never_wider_than_its_row_scratch) {
     nopened = 0;
 }
 
+// A program's own limit on its rows (fshost_max_rows(), the mail reader's on a board without
+// PSRAM): a taller terminal is cut to it for every view, also one opened later; a shorter one
+// is used whole; the columns are the terminal's.
+TEST(a_programs_row_limit_cuts_a_taller_terminal_for_every_view) {
+    fake_t *base = start();
+    fshost_max_rows(host(), 20);
+    key('o');
+    fake_t *up = &fakes[1];
+    resize_to(30, 100);
+    CHECK_EQ(base->rows, 20);
+    CHECK_EQ(up->rows, 20);
+    CHECK_EQ(base->cols, 100);
+    CHECK_EQ(base->scr.rows, 20);
+    key('o');
+    CHECK_EQ(fakes[2].rows, 20);            // the size it is given when it opens
+    resize_to(12, 100);
+    CHECK_EQ(base->rows, 12);
+    CHECK_EQ(fakes[2].rows, 12);
+    resize_to(200, 100);
+    CHECK_EQ(up->rows, 20);
+    fshost_max_rows(host(), 0);             // no limit: the terminal's rows
+    resize_to(30, 100);
+    CHECK_EQ(base->rows, 30);
+    for (int i = 0; i < 2; i++) {
+        key('q');
+        pass();
+    }
+    key('q');
+    CHECK(!pass());
+}
+
 TEST_MAIN(
     RUN(a_view_opens_another_and_gets_its_result);
     RUN(a_new_size_reaches_every_view);
@@ -1019,4 +1050,5 @@ TEST_MAIN(
     RUN(a_narrower_terminal_keeps_the_row_scratch);
     RUN(a_row_cut_short_goes_out_whole_before_the_row_scratch_is_replaced);
     RUN(a_screen_is_never_wider_than_its_row_scratch);
+    RUN(a_programs_row_limit_cuts_a_taller_terminal_for_every_view);
 )
