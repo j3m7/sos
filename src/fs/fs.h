@@ -150,6 +150,18 @@ typedef uint32_t fs_card_t;
 #define FS_HEAP_FILES HEAP_INTERNAL
 #endif
 
+// The same class for a block that took no reserve before it moved, because no start check counts
+// it (psram.md §4.3): the pool, else SRAM with no reserve kept (heap_alloc_bulk_unreserved()), and
+// on the Pico 2 W the plain allocation it always was. A block an admission counts takes
+// heap_alloc_in(tag, FS_HEAP_FILES, n), whose fallback keeps the reserve.
+#if SOS_BOARD_PLUS2
+#define fs_files_alloc(tag, n)  heap_alloc_bulk_unreserved((tag), (n))
+#define fs_files_zalloc(tag, n) heap_zalloc_bulk_unreserved((tag), (n))
+#else
+#define fs_files_alloc(tag, n)  heap_alloc_in((tag), HEAP_INTERNAL, (n))
+#define fs_files_zalloc(tag, n) heap_zalloc_in((tag), HEAP_INTERNAL, (n))
+#endif
+
 typedef union {
     uint8_t bytes[FS_FILE_STORE];
     uint64_t align_u64;

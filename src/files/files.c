@@ -1242,8 +1242,8 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
         !sources_fit(sh, "cp", argc, argv))
         return;
-    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
-    cp_job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    cp_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {
         shell_eprintf(sh, "cp: out of memory\n");

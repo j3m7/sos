@@ -967,8 +967,8 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     }
     if (!sdcard_mount(sh))
         return;
-    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
-    install_job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1125,8 +1125,8 @@ static bool install_step(shell_t *sh, void *arg, bool cancel) {
 static void install(shell_t *sh, bool clean) {
     if (!sdcard_mount(sh))
         return;
-    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
-    install_job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
@@ -1336,8 +1336,8 @@ static void list_pages(shell_t *sh) {
         offer_install(sh);
         return;
     }
-    // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
-    list_job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    list_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "man: out of memory\n");
         shell_job_failed(sh);

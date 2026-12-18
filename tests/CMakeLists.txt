@@ -1988,6 +1988,17 @@ target_include_directories(test_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs $
 target_compile_definitions(test_gzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_gzip PRIVATE zlib_host)
 add_test(NAME gzip COMMAND test_gzip)
+# And as the Plus 2 W builds it, over a PSRAM pool (psram.md §7 phase 4): the job and inflate's
+# window in the pool, the start's check on SRAM's part.
+get_target_property(gzip_srcs test_gzip SOURCES)
+add_executable(test_gzip_psram ${gzip_srcs} ${SOS_PSHEAP_SRC})
+target_include_directories(test_gzip_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+    ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_gzip_psram PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
+    SOS_PSHEAP_RESET=1 SOS_GZIP_PSRAM=1)
+set_target_properties(test_gzip_psram PROPERTIES SOS_BOARD_PLUS2 ON)
+target_link_libraries(test_gzip_psram PRIVATE zlib_host)
+add_test(NAME gzip_psram COMMAND test_gzip_psram)
 
 # src/files/tar_parse.c: tar's reader and name rules, over archives made by GNU tar, bsdtar and
 # python's tarfile (tests/data/archives/tar, tools/make-archive-fixtures.sh).
@@ -2511,7 +2522,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_cred test_du test_gzip test_logreaders_cmds test_samepath
+foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_tar_psram test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -2529,6 +2540,7 @@ target_sources(test_cred PRIVATE stub_shell_waits.c)
 target_sources(test_du PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
+target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
 target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)

@@ -17,6 +17,9 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_GZIP_PSRAM
+#include "core/psheap.h"
+#endif
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gz.h"
@@ -1076,7 +1079,43 @@ TEST(ctrl_c_stops_gunzip_of_a_pipe) {
     pipe_reset();
 }
 
+#ifdef SOS_GZIP_PSRAM
+// --- over a PSRAM pool, as on the Plus 2 W (test_gzip_psram; psram.md §7 phase 4) ---------------
+//
+// The job holds file handles (FS_HEAP_FILES, HEAP_BULK on the Plus 2 W) and goes to the pool with
+// inflate's window, so the start's check counts only what lands in SRAM (heap_bulk_sram()).
+
+#define POOL (2u << 20)
+static _Alignas(16) uint8_t region[POOL];
+static void *fill[64];
+
+TEST(the_job_in_the_pool_is_not_counted_against_sram) {
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, POOL));
+    size_t fb = heap_bulk_fallbacks();
+    heap_free_now = 100 * 1024;             // the job and the window in SRAM wouldn't fit
+    run("zcat a.gz");
+    CHECK_HAS("6000\n");
+    CHECK_EQ(heap_bulk_fallbacks(), fb);
+    check_released();
+    for (int i = 0; i < 64 && psheap_largest_free(); i++)
+        fill[i] = heap_alloc_in(HEAP_HEALTH, HEAP_BULK, psheap_largest_free());
+    run("zcat a.gz");                       // a full pool: both would land in SRAM
+    CHECK_HAS("zcat: not enough memory: needs ");
+    for (int i = 0; i < 64; i++)
+        heap_release(HEAP_HEALTH, fill[i]);
+    check_released();
+    psheap_reset_for_test();
+    pipe_reset();                           // the refusal's message
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_GZIP_PSRAM
+    RUN(the_job_in_the_pool_is_not_counted_against_sram);
+#endif
     RUN(the_table_follows_the_rule);
     RUN(gunzip_and_zcat_decode_a_pipe_to_their_output);
     RUN(gunzip_of_a_bad_pipe_fails_the_line);

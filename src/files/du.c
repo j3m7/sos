@@ -285,7 +285,8 @@ static void run_du(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    du_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
+    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
+    du_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "du: out of memory\n");
         shell_job_failed(sh);
