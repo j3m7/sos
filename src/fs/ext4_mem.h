@@ -52,9 +52,12 @@ void ext4_mem_stats(ext4_mem_stats_t *out);
 // EXT4_MEM_SMALL_FLOOR if that is more (a fresh boot hasn't written much yet), less what they
 // hold now. Big: the rest of the budget's room. Both 0 without a budget: nothing bounds them.
 // Not a promise: lwext4 can't take more than the budget, but how it splits is history.
-// The floor is the most small blocks measured at once (docs/design/ext4.md §9.2, E3: 1 to 2 KB
-// in everyday work, 22 KB removing a 1 GB file in one call), with the headers' room.
-#define EXT4_MEM_SMALL_FLOOR (24u * 1024u)
+// The floor: the Plus 2 W's small blocks peaked at 12 KB through a 600-file tar x and rm -r and a
+// 930-message mail sync (dev-3, 2026-12-17, #1372), with room above that; heavier work (E3 in
+// docs/design/ext4.md §9.2: 22 KB removing a 1 GB file in one call) raises small_high itself.
+// It matters only where big blocks go to a PSRAM pool: on a board without one the whole room
+// counts as SRAM, however it splits.
+#define EXT4_MEM_SMALL_FLOOR (16u * 1024u)
 void ext4_mem_growth(size_t *small, size_t *big);
 
 // The bytes of `big` bytes of new big blocks, each ext4_mem_big bytes and asked for one at a
