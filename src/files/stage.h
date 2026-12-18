@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Writing a file SOS keeps (docs/design/fs-layout.md §4): staged in the staging directory of its
-// tree, then moved into place, so a power cut leaves either the old file or the new one, and a
-// sweep at mount settles whatever a cut left. Pure C over the file layer (src/fs/fs.h), host
-// tested over its card in memory and, with power cut after every write, an ext4 RAM disk
-// (tests/test_stage.c and its twin).
+// tree, then renamed over its target in one step, so a power cut leaves either the old file or
+// the new one, and a sweep at mount empties the staging directories. Pure C over the file layer
+// (src/fs/fs.h), host tested over its card in memory and, with power cut after every write, an
+// ext4 RAM disk (tests/test_stage.c and its twin).
 //
 // The staging directory has the protection of its target (a staged file can't be swapped by
 // someone who couldn't write the target):
@@ -15,13 +15,12 @@
 // The user's own files aren't staged: they keep their temporaries beside the file.
 //
 // A replace, `<n>` a name unique in the staging directory:
-//   1. write tmp/<n>.new, close it (the close syncs);              stage_open(), fs_write()
-//   2. write tmp/<n>.dst: "new" or "replace", and the target path; stage_commit() from here,
-//   3. target -> tmp/<n>.old (a replace);                           in one call: nothing yields
-//   4. tmp/<n>.new -> target;                                       between them, so two
-//   5. delete tmp/<n>.old, then tmp/<n>.dst.                        commits never interleave
-// .dst records whether the target existed: a cut inside step 4 of a new file leaves .new and the
-// target on the same clusters, which without the record looks like a replace not yet started.
+//   1. write tmp/<n>.new, close it;                                 stage_open(), fs_write()
+//   2. rename tmp/<n>.new over the target (fs_rename() with         stage_commit()
+//      FS_RENAME_REPLACE when there is one): one transaction, which moves the old file to the
+//      ext4 backend's removal directory; the backend removes it (ext4.md §5.2, patch 3).
+// A cut in step 1 leaves the target as it was and a .new for the sweep; a cut in step 2 leaves
+// the old file or the new one at the target, and maybe a .new for the sweep.
 //
 // Every name a stage changes goes through the file layer as the cred stage_open() was given (the
 // caller's: FS_SYSTEM for a fixed source, else its shell's, files_cred()), kept in the stage_t;
@@ -77,10 +76,11 @@ void stage_new_path(const stage_t *s, char *out, size_t cap);
 // nothing, since the staging directory's names are another card's now (whatever was staged on the
 // old card is the sweep's when it comes back).
 
-// The rest: close .new (step 1's end) unless stage_close() did, then steps 2-5. The target's directory must exist. FS_OK
-// once the new file is in place (a failure to delete .old or .dst afterwards is left for the
-// sweep); otherwise the target is as it was and the staged files are removed (as far as a failed
-// card allows: the sweep removes the rest).
+// The rest: close .new (step 1's end) unless stage_close() did, then step 2. The target's
+// directory must exist. FS_OK once the new file is in place; otherwise the target is as it was
+// (or, on a card that failed after the replace reached it, the new file) and the staged file is
+// removed (as far as a failed card allows: the sweep removes the rest).
+// A directory at the target is FS_EXIST.
 fs_err_t stage_commit(stage_t *s);
 
 // stage_commit() for a new file only: FS_EXIST if the target exists by now (it is kept and the
@@ -99,11 +99,12 @@ void stage_abort(stage_t *s);
 #define STAGE_WHERE_MAX 32
 fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
 
-// At mount: settle and empty the three staging directories (the table in fs-layout.md §4), as
-// `who` (the firmware's FS_SYSTEM: the sweep acts on what the records say, checked).
-// `say` gets one line per thing worth logging (a replace finished or undone, a record ignored,
-// a set left for sd check fix); NULL: nothing said. It is called with no layer call in progress
-// (ext4.md §4.6 rule 8). Returns how many sets were left in place.
+// At mount: empty the three staging directories, as `who` (the firmware's FS_SYSTEM), a bounded
+// number of files a directory and mount: a .new a cut left, the leftovers of an image from
+// before the replace by one rename (a .dst record, a .old), anything else. None is acted on.
+// Directories in them are left. `say` gets a line for a staging directory that can't be read,
+// or for no memory to sweep; NULL: nothing said. It is called with no layer call in progress
+// (ext4.md §4.6 rule 8). Returns how many files were removed.
 typedef void (*stage_say_fn)(const char *line, void *arg);
 unsigned stage_sweep(const fs_cred_t *who, stage_say_fn say, void *arg);
 

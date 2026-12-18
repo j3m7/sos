@@ -12,28 +12,21 @@
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "files/holds.h"
-#include "files/path.h"
 #include "files/sdcard.h"
 
 // The sweep's work per directory and mount is bounded, so a directory full of leftovers (/var/tmp
 // is writable from SSH) can't hold a mount near the watchdog; the rest waits for the next mount.
-// It reads each directory once in full, then settles at most SETS_MAX sets (a rename and up to
-// three deletes each) and removes at most STRAYS_MAX other files (each found by a scan that
-// stops at the first one).
-#define SETS_MAX    32
-#define STRAYS_MAX  16
-// Directory entries read per directory and pass (#555): about 1 ms a directory sector (#357), so
-// a flooded directory can't hold a mount near the watchdog. A directory with more is only
-// cleared of strays that mount (its sets may lie past the cap: settling half a set is unsafe).
+// It removes at most REMOVE_MAX files, each found by a scan that stops at the first one and
+// reads at most ENTRIES_MAX entries (#555).
+#define REMOVE_MAX  16
 #define ENTRIES_MAX 512
 
-// <n>: a counter, checked against what's there. The one state stage.c keeps of its own (ext4.md
-// §4.6 rule 7 puts the rest in the caller's stage_t): it is shared by design, since a name has
-// to differ from every other stage's, whoever's, and a counter that started again with each
-// stage_t would try, and stat, the names of every stage still open first. It is only a hint:
-// a name is taken only after the layer says none of its three files is there, and .new is opened
-// only if new (FS_O_EXCL), so two stages that ever read the same value (two cores, later) can't
-// share a set: the second's open says FS_EXIST and it tries the next name.
+// <n>: a counter. The one state stage.c keeps of its own (ext4.md §4.6 rule 7 puts the rest in
+// the caller's stage_t): it is shared by design, since a name has to differ from every other
+// stage's, whoever's, and a counter that started again with each stage_t would try the names of
+// every stage still open first. It is only a hint: .new is opened only if new (FS_O_EXCL), so
+// two stages that ever read the same value (two cores, later) can't share a name: the second's
+// open says FS_EXIST and it tries the next one.
 static unsigned next_name;
 
 // Is `path` `dir` or below it (by its bytes, as the card compares names)?
@@ -103,19 +96,8 @@ static fs_err_t make_dirs(const fs_cred_t *who, const char *dir, char *where, si
     return FS_OK;
 }
 
-// Removed, or not there: a file that's gone.
-static bool unlinked(const fs_cred_t *who, const char *path) {
-    fs_err_t err = fs_remove(who, path);
-    return err == FS_OK || err == FS_NOENT;
-}
-
 static void set_path(char *out, size_t cap, const char *tmp, const char *name, const char *ext) {
     snprintf(out, cap, "%s/%s%s", tmp, name, ext);
-}
-
-static bool exists(const fs_cred_t *who, const char *path) {
-    uint8_t kind;
-    return kind_at(who, path, &kind) == FS_OK;
 }
 
 // The card changed since stage_open(): unmounted, or mounted again (#446).
@@ -152,18 +134,10 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     char p[48];
     for (int tries = 0; tries < 64; tries++) {
         snprintf(s->name, sizeof(s->name), "%08x", ++next_name);
-        bool taken = false;
-        static const char *const ext[] = {".new", ".dst", ".old"};
-        for (int e = 0; e < 3 && !taken; e++) {
-            set_path(p, sizeof(p), s->tmp, s->name, ext[e]);
-            taken = exists(&s->who, p);
-        }
-        if (taken)
-            continue;
         set_path(p, sizeof(p), s->tmp, s->name, ".new");
         fs_err_t err = fs_open(&s->f, &s->who, p, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
         if (err == FS_EXIST)
-            continue;                   // made since the look (next_name above)
+            continue;                   // taken (next_name above): the next one
         if (err == FS_OK) {
             s->open = true;
             s->hold = files_hold();
@@ -203,16 +177,19 @@ void stage_abort(stage_t *s) {
     fs_remove(&s->who, p);
 }
 
+// .new onto the target by one rename: with FS_RENAME_REPLACE when the target is there, which
+// moves the old file out to the backend's removal directory in the same transaction (ext4.md
+// §5.2, patch 3), so a cut leaves the old file or the new one at the target; the backend removes
+// the old file after, or at the next mount. Without a target a plain rename, which can't take a
+// file made since the look: FS_EXIST.
 static fs_err_t commit(stage_t *s, bool may_replace) {
-    char pnew[48], pdst[48], pold[48];
+    char pnew[48];
     set_path(pnew, sizeof(pnew), s->tmp, s->name, ".new");
-    set_path(pdst, sizeof(pdst), s->tmp, s->name, ".dst");
-    set_path(pold, sizeof(pold), s->tmp, s->name, ".old");
     if (card_changed(s)) {
         close_new(s);                       // the hold goes, whatever the caller does next
         return FS_STALE;                    // no step on another card's names
     }
-    fs_err_t r = stage_close(s);                                       // 1: .new complete
+    fs_err_t r = stage_close(s);            // .new complete
     if (r != FS_OK)
         return r;
     s->closed = false;
@@ -224,40 +201,11 @@ static fs_err_t commit(stage_t *s, bool may_replace) {
         r = FS_EXIST;                  // a directory in the way, or a file not to be replaced
     else if (r == FS_NOENT)
         r = FS_OK;
-    // .new is closed: its handle writes the record (one handle in this frame, not two). A
-    // short write is FS_NOSPC, the card full.
-    if (r == FS_OK && (r = fs_open(&s->f, who, pdst, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL))
-                      == FS_OK) {                                                      // 2
-        const char *kind = replace ? "replace\n" : "new\n";
-        size_t put;
-        fs_err_t err = fs_write(&s->f, kind, strlen(kind), &put);
-        if (err == FS_OK)
-            err = fs_write(&s->f, s->target, strlen(s->target), &put);
-        if (err == FS_OK)
-            err = fs_write(&s->f, "\n", 1, &put);
-        fs_err_t cerr = fs_close(&s->f);
-        r = err != FS_OK ? err : cerr;
-    }
-    if (r == FS_OK && replace)
-        r = fs_rename(who, s->target, pold, 0);                       // 3
-    if (r != FS_OK) {
+    if (r == FS_OK)
+        r = fs_rename(who, pnew, s->target, replace ? FS_RENAME_REPLACE : 0);
+    if (r != FS_OK)
         fs_remove(who, pnew);
-        fs_remove(who, pdst);
-        return r;
-    }
-    r = fs_rename(who, pnew, s->target, 0);                           // 4
-    if (r != FS_OK) {
-        if (replace && fs_rename(who, pold, s->target, 0) != FS_OK)
-            return r;                  // the old file is in .old, named by .dst: the sweep
-        fs_remove(who, pnew);
-        fs_remove(who, pdst);
-        return r;
-    }
-    // 5: the record goes only once the old file has (#555, F081): a .old the unlink left still
-    // has its record, so the sweep knows whose it is.
-    if (!replace || unlinked(who, pold))
-        fs_remove(who, pdst);
-    return FS_OK;
+    return r;
 }
 
 fs_err_t stage_commit(stage_t *s) {
@@ -294,23 +242,12 @@ fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap) {
 
 // --- the sweep ------------------------------------------------------------------------------
 
-typedef struct {
-    char name[12];
-    bool has_new, has_dst, has_old;
-} set_t;
-
 // The sweep's memory, on the heap for the length of a sweep: mount can run from any shell's
 // command, deep in its stack, so the sweep keeps its frames small (the directory handle too).
 typedef struct {
-    fs_cred_t who;                      // the sweep's: every name it changes, as this
-    set_t sets[SETS_MAX];
-    bool kept[SETS_MAX];
-    fs_file_t f;
+    fs_cred_t who;                      // the sweep's: every name it removes, as this
     fs_dir_t d;
     fs_stat_t st;
-    char buf[STAGE_PATH_MAX + 16];      // a .dst's bytes
-    char norm[STAGE_PATH_MAX];
-    char target[STAGE_PATH_MAX];
     char path[STAGE_PATH_MAX + 32];
 } sweep_t;
 
@@ -319,7 +256,7 @@ static void say(stage_say_fn fn, void *arg, const char *fmt, ...)
 static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
     if (!fn)
         return;
-    char line[STAGE_PATH_MAX + 96];
+    char line[96];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
@@ -327,207 +264,57 @@ static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
     fn(line, arg);
 }
 
-typedef enum { RECORD_OK, RECORD_EMPTY, RECORD_BAD } record_t;
-
-// The record in .dst: whether the target existed, and its path, checked: absolute, resolving to
-// itself (no "..", no "."), in the tree `tmp` stages for, and not in a staging directory.
-// RECORD_EMPTY: a .dst of no bytes, a cut inside step 2. Over ext4 a cut can also leave a strict
-// prefix of the record (it is written in three calls); that reads as RECORD_BAD and the set is
-// left, with the target untouched. Step 8 of docs/design/ext4.md §17 deletes the record.
-static record_t read_record(sweep_t *w, const char *pdst, const char *tmp, bool *replace) {
-    char *buf = w->buf;
-    size_t got = 0;
-    if (fs_open(&w->f, &w->who, pdst, FS_O_READ) != FS_OK)
-        return RECORD_BAD;
-    fs_err_t err = fs_read(&w->f, buf, sizeof(w->buf) - 1, &got);
-    fs_close(&w->f);
-    if (err != FS_OK)
-        return RECORD_BAD;
-    if (!got)
-        return RECORD_EMPTY;
-    buf[got] = '\0';
-    char *nl = strchr(buf, '\n');
-    if (!nl)
-        return RECORD_BAD;
-    *nl = '\0';
-    if (!strcmp(buf, "replace"))
-        *replace = true;
-    else if (!strcmp(buf, "new"))
-        *replace = false;
-    else
-        return RECORD_BAD;
-    char *path = nl + 1;
-    char *end = strchr(path, '\n');
-    if (!end || end[1] != '\0')
-        return RECORD_BAD;
-    *end = '\0';
-    if (path[0] != '/' || !path_resolve("/", path, w->norm, sizeof(w->norm)) ||
-        strcmp(w->norm, path) || strlen(path) >= sizeof(w->target))
-        return RECORD_BAD;
-    const char *want = stage_dir_for(path);
-    if (!want || strcmp(want, tmp))
-        return RECORD_BAD;
-    snprintf(w->target, sizeof(w->target), "%s", path);
-    return RECORD_OK;
-}
-
-// Settle one set (fs-layout.md §4's table). True if it was left in place.
-static bool settle(sweep_t *w, const char *tmp, const set_t *s, stage_say_fn fn, void *arg) {
-    char pnew[48], pdst[48], pold[48];
-    const fs_cred_t *who = &w->who;
-    const char *target = w->target;
-    set_path(pnew, sizeof(pnew), tmp, s->name, ".new");
-    set_path(pdst, sizeof(pdst), tmp, s->name, ".dst");
-    set_path(pold, sizeof(pold), tmp, s->name, ".old");
-    if (!s->has_dst) {
-        if (s->has_old) {               // .old with no record: whose it was isn't known
-            say(fn, arg, "staging: %s/%s.old: no record of its file; left (look at it on the "
-                         "console)", tmp, s->name);
-            return true;
-        }
-        fs_remove(who, pnew);           // never complete: the target is untouched
-        return false;
-    }
-    bool replace = false;
-    record_t rec = read_record(w, pdst, tmp, &replace);
-    if (rec == RECORD_EMPTY && !s->has_old) {
-        // Cut inside step 2: nothing was moved yet, the target is as it was.
-        fs_remove(who, pnew);
-        fs_remove(who, pdst);
-        return false;
-    }
-    if (rec != RECORD_OK) {
-        say(fn, arg, "staging: %s/%s: target outside its tree, ignored", tmp, s->name);
-        return true;
-    }
-    bool here = exists(who, target);
-    if (s->has_new && here) {
-        if (replace && !s->has_old) {   // cut after step 2: the replace never started
-            fs_remove(who, pnew);
-            fs_remove(who, pdst);
-            say(fn, arg, "staging: %s: replace undone, %s kept", s->name, target);
-            return false;
-        }
-        // A cut inside step 3 or 4: two directory entries may share clusters (#357), and
-        // deleting either would free the other's data.
-        say(fn, arg, "staging: %s/%s needs sd check fix (%s)", tmp, s->name, target);
-        return true;
-    }
-    if (s->has_new) {                   // target missing: finish step 4, then step 5
-        if (fs_rename(who, pnew, target, 0) != FS_OK) {
-            say(fn, arg, "staging: %s/%s: couldn't finish %s; left", tmp, s->name, target);
-            return true;
-        }
-        if (unlinked(who, pold))
-            fs_remove(who, pdst);
-        say(fn, arg, "staging: %s: finished the replace of %s", s->name, target);
-        return false;
-    }
-    if (s->has_old && !here) {          // .new vanished (damage): the old file goes back
-        if (fs_rename(who, pold, target, 0) != FS_OK) {
-            say(fn, arg, "staging: %s/%s: couldn't put back %s; left", tmp, s->name, target);
-            return true;
-        }
-        fs_remove(who, pdst);
-        say(fn, arg, "staging: %s: the new %s was lost; the old one put back", s->name, target);
-        return false;
-    }
-    if (!here)
-        say(fn, arg, "staging: %s: %s is missing and nothing staged is left", s->name, target);
-    if (unlinked(who, pold))                 // cut in step 5: the new file is in place
-        fs_remove(who, pdst);
-    return false;
-}
-
-static set_t *set_of(set_t *sets, unsigned *n, const char *name) {
-    for (unsigned i = 0; i < *n; i++)
-        if (!strcmp(sets[i].name, name))
-            return &sets[i];
-    if (*n == SETS_MAX)
-        return NULL;
-    set_t *s = &sets[(*n)++];
-    memset(s, 0, sizeof(*s));
-    snprintf(s->name, sizeof(s->name), "%s", name);
-    return s;
-}
-
-// A staged file's name: <8 characters>.new, .dst or .old.
-static bool set_file(const char *name) {
-    const char *dot = strrchr(name, '.');
-    return dot && dot - name == 8 && strlen(dot) == 4 &&
-           (!strcmp(dot, ".new") || !strcmp(dot, ".dst") || !strcmp(dot, ".old"));
-}
-
-// The first file in `dir` that isn't a staged file, or false if none (or the directory can't be
-// read). A staged file is never a stray (#555, F079): one of a set past SETS_MAX, or not settled
-// this time, may be the only copy of its target (a .old) or share its clusters (a .new).
-static bool next_stray(sweep_t *w, const char *dir) {
+// The first file in `dir`, its path into w->path: FS_OK and true; FS_OK and false if there is
+// none in the first ENTRIES_MAX entries, or the directory can't be opened (none: nothing to
+// sweep); or the error a read met. Directories are left: nothing of a stage's is one.
+static fs_err_t next_file(sweep_t *w, const char *dir, unsigned skip, bool *found) {
     fs_stat_t *st = &w->st;
-    bool found = false;
+    *found = false;
     if (fs_opendir(&w->d, &w->who, dir) != FS_OK)
-        return false;
-    for (unsigned read = 0; !found && read < ENTRIES_MAX; read++) {
-        if (fs_readdir(&w->d, st) != FS_OK || !st->name[0])
-            break;                      // the end, or an error: nothing more removed this time
-        if (st->kind == FS_KIND_DIR || set_file(st->name))
-            continue;
-        snprintf(w->path, sizeof(w->path), "%s/%s", dir, st->name);
-        found = true;
-    }
-    fs_closedir(&w->d);
-    return found;
-}
-
-static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *arg) {
-    set_t *sets = w->sets;
-    unsigned n = 0, left = 0;
-    fs_stat_t *st = &w->st;
-    if (fs_opendir(&w->d, &w->who, tmp) != FS_OK)
-        return 0;
-    // Read first, then act: changing a directory while reading it isn't safe in FatFs.
+        return FS_OK;
     fs_err_t err = FS_OK;
-    unsigned read = 0;
-    for (; read < ENTRIES_MAX; read++) {
+    for (unsigned read = 0; !*found && read < ENTRIES_MAX; read++) {
         if ((err = fs_readdir(&w->d, st)) != FS_OK || !st->name[0])
             break;
-        if (st->kind == FS_KIND_DIR || !set_file(st->name))
+        if (st->kind == FS_KIND_DIR)
             continue;
-        const char *dot = strrchr(st->name, '.');
-        bool is_new = !strcmp(dot, ".new"), is_dst = !strcmp(dot, ".dst");
-        char name[12];
-        memcpy(name, st->name, 8);
-        name[8] = '\0';
-        set_t *s = set_of(sets, &n, name);
-        if (!s)
-            continue;                   // more than SETS_MAX: the next mount gets the rest
-        if (is_new)
-            s->has_new = true;
-        else if (is_dst)
-            s->has_dst = true;
-        else
-            s->has_old = true;
+        if (skip) {                     // a file the sweep couldn't remove this mount
+            skip--;
+            continue;
+        }
+        snprintf(w->path, sizeof(w->path), "%s/%s", dir, st->name);
+        *found = true;
     }
     fs_closedir(&w->d);
-    // A directory that can't be read whole is left as it is (#555, F080): a set seen without its
-    // .old would be taken for "the replace never started" and its files deleted.
-    if (err != FS_OK) {
-        say(fn, arg, "staging: %s can't be read; left for the next mount", tmp);
-        return 0;
-    }
-    if (read == ENTRIES_MAX) {          // more than a pass reads: sets maybe cut, none settled
-        say(fn, arg, "staging: %s holds more than %u entries; only other files removed this "
-                     "mount", tmp, ENTRIES_MAX);
-        n = 0;
-    }
-    for (unsigned i = 0; i < n; i++) {
-        w->kept[i] = settle(w, tmp, &sets[i], fn, arg);
-        left += w->kept[i];
-    }
-    // Anything else in a staging directory is removed, a file at a time.
-    for (int done = 0; done < STRAYS_MAX && next_stray(w, tmp); done++)
-        if (fs_remove(&w->who, w->path) != FS_OK)
+    return err;
+}
+
+// Empty one staging directory, a file at a time: what it holds is a stage's .new that a reset
+// cut short, or what an image from before the replace by one rename left (a .new, a .dst
+// record, a .old), or anything else put there. Nothing in it is acted on: a commit is one
+// rename, so the target already holds the old file or the new one.
+//
+// A file it may not remove (a refusal other than the card's own failure) is passed over and the
+// next one tried, so it doesn't hold the rest back at every mount; a failing card (FS_IO, FS_ROFS)
+// ends the directory for this mount. REMOVE_MAX tries a directory, removed or not.
+static unsigned sweep_dir(sweep_t *w, const char *dir, stage_say_fn fn, void *arg) {
+    unsigned removed = 0, skipped = 0;
+    for (unsigned tries = 0; tries < REMOVE_MAX; tries++) {
+        bool found;
+        fs_err_t err = next_file(w, dir, skipped, &found);
+        if (err != FS_OK)
+            say(fn, arg, "staging: %s can't be read; left for the next mount", dir);
+        if (err != FS_OK || !found)
             break;
-    return left;
+        err = fs_remove(&w->who, w->path);
+        if (err == FS_OK)
+            removed++;
+        else if (err == FS_IO || err == FS_ROFS)
+            break;
+        else
+            skipped++;
+    }
+    return removed;
 }
 
 unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
@@ -539,8 +326,8 @@ unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
         return 0;
     }
     w->who = *who;
-    unsigned left = sweep_dir(w, CARD_SYS_TMP, fn, arg) + sweep_dir(w, CARD_CONF_TMP, fn, arg) +
-                    sweep_dir(w, CARD_VAR_TMP, fn, arg);
+    unsigned removed = sweep_dir(w, CARD_SYS_TMP, fn, arg) + sweep_dir(w, CARD_CONF_TMP, fn, arg) +
+                       sweep_dir(w, CARD_VAR_TMP, fn, arg);
     heap_release(HEAP_FILES, w);
-    return left;
+    return removed;
 }
