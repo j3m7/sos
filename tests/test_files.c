@@ -861,8 +861,8 @@ TEST(ls_shows_a_file_being_written_and_a_zero_date_in_the_columns) {
     fs_close(&f);
 }
 
-// 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has: ls shows it,
-// not "being written" (decision of 2026-12-14).
+// 0 is a date, 1970-01-01, which every entry of a `tar --mtime=@0` archive has: ls shows it as
+// any other (decision of 2026-12-14).
 TEST(ls_shows_a_zero_date) {
     setup();
     card_add("/old", false, "abc");

@@ -513,9 +513,9 @@ continues.
   a whole number of records as GNU writes them (at most 10 KB more; gzip shrinks it to a few
   bytes).
 - Skipped with a note: the archive itself (and its `.part`), files being written by someone else
-  (open for writing: what `ls` shows as `being written`, `files_being_written()`, or `FR_LOCKED`
-  from FatFs at the open, which a synced file still open for writing gives), anything not
-  readable. A file that ends early while read is padded with zeros to its header's size, as GNU
+  (open for writing: `FS_BUSY` from the file layer at the open), anything not readable. A file
+  dated 0 is not one: over ext4 a file has its date from the start, and 0 is 1970-01-01 (ext4.md
+  §17, step 7). A file that ends early while read is padded with zeros to its header's size, as GNU
   does, and said. Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without

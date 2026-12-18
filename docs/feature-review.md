@@ -488,8 +488,8 @@ Keep one SSH session open beside the console.
    You should see: the same counts twice.
 9a. `ping 1.1.1.1 30 > /review/ping.txt` over SSH, and in a second session `ls /review` once
    or twice in the first few seconds.
-   You should see: `ping.txt` with a size and a date (not `being written`) within about a
-   second of its first line, though ping writes only once a second.
+   You should see: `ping.txt` with a size and a date within about a second of its first line,
+   though ping writes only once a second.
 10. `dmesg | more`
    You should see: the log in the pager, the first frame showing the key hint. q quits.
 11. `ping 1.1.1.1 20 | more`

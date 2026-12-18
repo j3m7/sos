@@ -163,9 +163,9 @@ CREATING
     0755, owner 0, and the card's dates (UTC).
 
     Skipped, said and counted, while the rest goes in: the archive itself
-    and its .part, a file being written (as 'ls' shows it, or open for
-    writing in another shell or over SFTP), a file that can't be read, a
-    path that doesn't exist, a name longer than 'tar xf' reads back.
+    and its .part, a file being written (open for writing in another shell
+    or over SFTP), a file that can't be read, a path that doesn't exist, a
+    name longer than 'tar xf' reads back.
 
     The archive is written to '<archive>.part' and renamed at the end; an
     existing archive is replaced only with -f, and an

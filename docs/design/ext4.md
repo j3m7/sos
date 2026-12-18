@@ -199,8 +199,8 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   included) and the `DIR` (88) are inside the handles until phase 4 deletes the FatFs backend
   (decision §12, 14): callers' memory stays where it is today.
 - **`fs_stat_t`:** the kind (file, directory, link, other: §4.7), size (a directory's: the
-  space it takes), mode, uid, gid, the modification time in UTC seconds (0: none yet, a file
-  being written on FatFs), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
+  space it takes), mode, uid, gid, the modification time in UTC seconds (0 is a date,
+  1970-01-01), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
   The identity is the inode number and generation over ext4. Over FatFs it is the first data
   cluster (0 for an empty file), which is what `lua/lua_held.c` and `files/script_fs.c` compare
   today (decision §12, 23); a caller that looks for a changed file compares the size and time
@@ -666,7 +666,6 @@ Phase 4 deletes; each row is confirmed when it is removed.
 | `fs_file_t` and `fs_dir_t` | The FatFs backend's `FIL` and `DIR` inside them (decision §12, 14) | The layer's part and lwext4's |
 | `stage.c` | The `.dst` record, `.old`, and the sweep's table, once patch 3 passes the cut tests | Write to a temporary name, rename over the target; a sweep that empties the staging directories |
 | `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
-| `ls`'s and `tar c`'s "being written", and `sd test`'s file with no date (`fs_dated()`) | The rule: over ext4 a file has its date from the start and 0 is a date (the user, 2026-12-14) | Sizes and dates as the card has them |
 | `tests/` | The FatFs fake | Every behaviour test, on the layer |
 | `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
 
