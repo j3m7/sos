@@ -126,8 +126,10 @@ set refuses a flag, delete, move or undelete if the folder was reset since.
 (`test_mailbox`, with `change.c` making the changes it reloads): the folder's records (read in 4 KB
 pieces into a block that is always `MAIL_STATE_MAX` records, so a reload never allocates), a row
 map newest first (the records that are STORED, DELETE-marked or due, and not MOVEd), and a cache
-of up to 64 summaries by UID. `mailbox_window()` reads the `.idx` (one binary search, then
-sequential reads) and, for rows it has no record for, the `.idx.new` a stopped sync leaves;
+of summaries by UID, as many as its caller says (64 to 264: the reader keeps a tall screen's
+rows where the cache is PSRAM, and 64 with its screens held to 65 rows where it is SRAM).
+`mailbox_window()` reads the `.idx` (one binary search, then sequential reads) and, for rows it has no record for, the
+`.idx.new` a stopped sync leaves;
 the files are opened and closed inside the call, so an idle reader holds nothing. Every file it
 reads is checked (header and its count, UIDVALIDITY, size, record parse and UID, UID order) and one that fails gives
 rows with no summary, never wrong ones. `mailbox_row_layout()` fixes the columns of a row (flags

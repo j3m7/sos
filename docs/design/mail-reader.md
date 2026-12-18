@@ -63,10 +63,18 @@ change.c:45).
   delete drops the message's unpushed flag changes; the sync's push removes a pushed `DELETE`
   record, so **nothing can be undeleted after a sync**; and a due record that fell out of the
   newest `cap` is pruned by the listing (`step_prune`, sync.c:1238), not downloaded.
-- **Summaries:** only the rows of the last `window(first, n)` (up to 64, `LIST_SCAN_ROWS`), in a
-  cache of 64 x 176 B. The index has two files and the reader reads both. `<folder>.idx` is sorted
-  by UID: one binary search for the newest row's UID (at most 11 one-record reads at 2000), then
-  one or two sequential reads down to the oldest. `<folder>.idx.new` holds what a sync downloaded
+- **Summaries:** only the rows of the last `window(first, n)` and up to 64 more around them, in a
+  cache of 181 B a row (a 176 B summary with its UID and whether the index had it). A frame's
+  window is the rows on the screen and a search step's is 64 (`LIST_SCAN_ROWS`, kept without the
+  rows around it), so the cache must hold a screen's rows: the first build kept 64 whatever the
+  screen, and a terminal taller than 65 rows showed no summary below its 64th row (#1404). How
+  many it keeps is the reader's choice by where `HEAP_BULK` is (§10, item 19): 264 with PSRAM
+  (the 199 rows of the tallest screen's list and 64 around them), 64 without, where the reader's
+  screens are held to 65 rows. The index has two files and the reader reads both.
+  `<folder>.idx` is sorted by UID: one binary search for the oldest row's UID (at most 11
+  four-byte reads at 2000), then sequential 4 KB reads up to the newest (3 for 64 rows, 4 for a
+  24-row screen's 87 with PSRAM, 12 or 13 for 263). `<folder>.idx.new` holds what a sync
+  downloaded
   since the last merge, **unsorted, newest first, perhaps a partial last record**; a sync that
   stopped (Ctrl-C, a limit) skips the index pass (sync.c:2102, `!stats.stopped`), so the newest
   messages are *only* there. The mailbox builds a UID-to-position map of it per load, as the sync's
@@ -86,6 +94,8 @@ change.c:45).
   never blocked by an idle reader (a hold is `files_hold()`, holds.h:45).
 - **A message with no index record** (a folder synced before #961, or an index that doesn't parse)
   shows the date column `-` and `(no summary: $ builds it)` as its subject; Enter still reads it.
+  A row whose summary was not read (no window covered it, or the window's read failed) says
+  `(summary not read)` instead: a sync is not what it is missing.
   The sync's index pass backfills missing records (sync.c, `PH_IX_FILL`), so one sync repairs it.
   *Lost:* `mail list`'s fallback of scanning each message's header (mail_read.c:306): up to 10 KB
   of reads per row, which a 64-row search window must not do in one step.
@@ -225,7 +235,7 @@ accepted and the keys silently never fire); Home and End stay, as does the pager
 | At rest | host (`fshost_t` and row scratch) | 8.8 KB + 1.3 KB at 80 columns | internal |
 | | `fslist_t` | 2.1 KB | internal |
 | | `reader_t`: paths, a 4 KB read piece, one file handle | about 6 KB *est.* | `FS_HEAP_FILES` (it embeds a handle) |
-| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 64 x 176 B, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 11 + 16 = 63 KB | `HEAP_BULK` |
+| | records 2000 x 16 B, row map 2000 x 2 B, summary cache 264 x 181 B with PSRAM and 64 x 181 B without, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 48 + 16 = 100 KB with PSRAM; 32 + 4 + 12 + 16 = 64 KB without | `HEAP_BULK` |
 | Reading | render (`view_t` + `mime_parse_t`), until the file is written | 28.5 KB | internal, plain |
 | | pager (state, 16 KB window, handle) | 2.4 + 16 + 0.7 KB | internal |
 | Syncing | capture block | 4 KB | `HEAP_BULK` |
@@ -238,7 +248,7 @@ The records are plain data filled from `reader_t`'s read piece, so they are `HEA
 `FS_HEAP_FILES` (which is for blocks that embed a handle or are `fs_read()`'s target); both are PSRAM
 here.
 
-Resident on the Plus 2 W: about 18 KB of SRAM and 63 KB of PSRAM, at any cap. On the Pico 2 W
+Resident on the Plus 2 W: about 18 KB of SRAM and 100 KB of PSRAM, at any cap. On the Pico 2 W
 about 81 KB of SRAM *est.* (the `.idx.new` map is always allocated, so a reload never allocates) (the user: it doesn't shape the design; the refusals below say it).
 The reader holds no `list_job_t`, so the audit's finding that it would sit on 20-67 KB while a sync
 needs 171-236 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
@@ -428,3 +438,15 @@ change later.
 18. **A card out or replaced while a question is open** leaves the built `.eml` in `_out`:
     `mail_send_drop()` only removes it on the card it was built on. The next send of the draft
     builds another. With the card out at the yes, nothing is sent and the question is gone.
+19. **A board without PSRAM uses 65 rows of the terminal** (the user, 2026-12-17, after #1404:
+    "65 rows is a good start for the pico"). A summary kept is 181 B of `HEAP_BULK`, which is
+    SRAM on the Pico 2 W: the reader's list keeps 64 there, as it did at first, and the host
+    holds every screen of the reader (the list, a message, the editor on a draft) to the 64 rows
+    those cover and the status row (`fshost_max_rows()`, `READER_ROWS_SRAM`). A taller terminal
+    is used from its top and blank below. With PSRAM (`heap_pool_ready()`) the reader takes the
+    terminal's rows and keeps 264 summaries, 36 KB more of PSRAM (if the pool has no room for
+    the blocks they are SRAM, all 100 KB, and the open is admitted or refused on that count).
+    *Lost on the Pico 2 W:* the rows of a terminal taller than 65. *Not chosen:* 200 summaries
+    on every board (25 KB more SRAM on the Pico 2 W), or 64 summaries read again as the rows are
+    drawn, the way the pager reads its text (no memory, two to four index reads a frame on a
+    tall screen).
