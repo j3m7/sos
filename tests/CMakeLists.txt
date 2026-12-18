@@ -1989,8 +1989,8 @@ target_include_directories(test_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs $
 target_compile_definitions(test_gzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_gzip PRIVATE zlib_host)
 add_test(NAME gzip COMMAND test_gzip)
-# And as the Plus 2 W builds it, over a PSRAM pool (psram.md §7 phase 4): the job and inflate's
-# window in the pool, the start's check on SRAM's part.
+# And as the Plus 2 W builds it, over a PSRAM pool (psram.md §5): inflate's window in the pool,
+# the job in SRAM (per-byte state), the start's check on SRAM's part.
 get_target_property(gzip_srcs test_gzip SOURCES)
 add_executable(test_gzip_psram ${gzip_srcs} ${SOS_PSHEAP_SRC})
 target_include_directories(test_gzip_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
