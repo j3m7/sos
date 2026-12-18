@@ -268,8 +268,8 @@ and ASan in the host tests checks the code on the host, not on the board.
 
 - protected: SOS's own sources, the copied pico-sshd, the test-command and burn-image files, and
   the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
-  certificates), Lua, zlib, the SD card driver and FatFs, lwIP, the CYW43 Wi-Fi driver and
-  TinyUSB;
+  certificates), Lua, zlib, the SD card driver, lwext4 and SOS's code over it (since #1405),
+  lwIP, the CYW43 Wi-Fi driver and TinyUSB;
 - not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library, and
   `src/core/stackguard.c`, which seeds the guard. The SDK's start-up code (`runtime_init()` and
   the runtime initialisers) runs before the guard is seeded. A protected frame there would hold
@@ -332,6 +332,13 @@ the compiler keeps protected arrays apart instead of sharing their stack slots. 
 in SOS's code stays under the 1536-byte limit: 1,488 bytes in the release image (`start_entry`
 in `src/files/tar.c`, 1,192 without canaries), 48 bytes under the limit; issue #306 follows that
 function up. Boot is about 1.3 ms longer, the time the TRNG takes.
+
+lwext4 and SOS's code over it joined on 2026-12-17 (#1405), measured against main `75121a87`:
+the release image's `.text` grows by 3,648 bytes (+0.18%), with 118 more functions with a canary
+(1,362 to 1,480). The deepest static path below the ext4 backend's calls (`tools/stack-depth.py`
+from `fs_ext4.c`'s entry points) grows by up to 128 bytes: `e_open` from 2,232 to 2,352,
+`e_stat` by 88. Core 0's worst case against the 6 KB limit is taken at the end of ext4 phase 4
+(docs/design/ext4.md §9.4, #1356).
 
 ## Who may change what: root and the console (users.md)
 
