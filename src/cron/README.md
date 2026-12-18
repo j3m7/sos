@@ -10,7 +10,7 @@ its output in the log (#673). The design, with the decisions behind it, is
 | `cron.c` | The table in RAM and `/var/conf/cron.tab` (saved through `.part` and `.old`, read from `.old` after a save a crash cut short; lines that don't load kept as they are), the tick from `cron_poll()`, the runner, the time limit, the crash marker and the `cron` command. Host tests: `tests/test_cron.c`, over the fakes of `cron_port.h`. |
 | `cron_port.h` | What `cron.c` needs from the board: the clock and zone, the card's files, the `cron_off` setting, the crash marker, the reset reason. |
 | `cron_board.c` | `cron_port.h` on the board: `timesync`, `tzshow`, `settings()`, POWMAN scratch 5, `resetwhy()`. |
-| `cron_file.c` | `cron_port.h`'s files on the board, through the file layer (`src/fs`) as `FS_ROOT`: the table is root's (the runner's own shell is unprivileged, as `FS_USER`). Host tests: `tests/test_cron_file.c`, over the FatFs backend. |
+| `cron_file.c` | `cron_port.h`'s files on the board, through the file layer (`src/fs`) as `FS_ROOT`: the table is root's (the runner's own shell is unprivileged, as `FS_USER`). Host tests: `tests/test_cron_file.c`, over the layer's card in memory and over ext4. |
 
 ## How a task runs
 

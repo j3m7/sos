@@ -69,7 +69,7 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
   drops are counted; the next mount writes them, with a `[log: N messages lost ...]` line in
   every file. A failed write stops the writer (one line in the history, which can't loop since
   it's stopped) until `files_card_last()` says the card was mounted again. A failure the
-  `temporary` hook calls passing (FR_NOT_ENOUGH_CORE: FatFs's long-name buffer is on the heap) is
+  `temporary` hook calls passing (memory short, the file busy, the card full) is
   tried again after `LOGFILE_RETRY_TEMP_MS` (5 s) with no mount, and repeats aren't logged: one
   warning when it pauses, one notice when writing works again (#194).
 - **Mounting:** `logfile_start()` mounts the card once at boot, after the configuration (so an
@@ -94,8 +94,9 @@ The log's messages also go to the SD card, one file per facility in `/sys/log` (
 - **The card side** (`logfile_fat.c`: append, rotate, `.rotated`) goes through the file layer
   (`src/fs`) as `FS_SYSTEM`: SOS's own files at fixed paths in the protected `/sys/log`. Its
   results are worded by `fs_strerror()`. The layer never writes the log, so the
-  writer never runs inside a layer call. The readers' rule stays in `fs/fat/logreaders.c`'s wraps
-  until FatFs goes (docs/design/ext4.md, decision 17): the backend's FatFs calls go through them.
+  writer never runs inside a layer call. The readers' rule is the layer's (`fs_table_yield()`,
+  `src/fs/README.md`); FatFs's link-time wraps in `fs/fat/logreaders.c` kept it until the FatFs
+  backend went (docs/design/ext4.md §17, step 5).
 - **Host tested** with the real `log.c` and a fake card (`tests/test_logfile.c`), and through the
   layer over its card in memory and over ext4 (`tests/test_logfile_fs.c` and its twin).
 

@@ -13,10 +13,8 @@ DESCRIPTION
     (settings: the extra TLS root certificates, mail accounts), or /var
     itself.
 
-    A refusal says why: 'already exists', 'the card is full', or 'its
-    directory can't take another entry' (an exFAT directory holds at most
-    256 MB of entries, though a large directory gets slow long before
-    that).
+    A refusal says why: 'already exists' or 'the card is full' (also when
+    the directory holds all the subdirectories it can).
 
 SEE ALSO
     rm, ls, tls

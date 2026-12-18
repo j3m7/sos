@@ -152,7 +152,9 @@ it and PC Maildir readers don't list it as a folder. `_state` can't be an accoun
   so a server name like `..`
   or `../conf` can't leave `/var/mail/<name>`. A name that is too long for FAT, or that collides with
   another in FAT's case-insensitive names (`Work`, `work`), isn't synced, and `mail folders`
-  says why.
+  says why. *Since ext4 phase 4, step 7 (#1409):* names are their bytes, so `Work` and `work`
+  are two directories and no case collision is refused; a name too long for the card (255
+  bytes) still isn't synced.
 - **Message files:** written to `tmp/` while they download (synced once a second, as `fetch`
   does), then moved to `cur/` (P2 says how their names show flags). Name:
   `<uid>.<uidvalidity>.sos` plus the info part; the UID makes a file findable without

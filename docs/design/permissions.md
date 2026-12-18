@@ -7,7 +7,8 @@ which gave the board named users and a root user and left ordinary users with ev
 SSH session had before (its §10). It is the "Permissions" phase of [ext4.md](ext4.md) §8.
 
 Most of it needs ext4 to be the only file system (ext4.md §8, phase 4): exFAT stores no owner
-and no mode. §15 says which steps don't wait for that.
+and no mode. It has been, since phase 4's step 5 (2026-12-17). §15 says which steps didn't wait for
+that.
 
 ## 1. The problem
 
@@ -267,14 +268,17 @@ Unix's, cut down to what the board has.
   runs it. It is Unix's "." in the `PATH`. Scripts belong in a home or in root's trees, and
   `cron add` says so when a script's directory is writable by someone else.
 - **Staging is per user.** Mail writes each file in a staging directory and moves it into
-  place, and at every mount the firmware finishes or undoes what a power cut interrupted
-  (`stage_sweep()`), reading from each staged set a record that names its target. Today
-  `/var/tmp` serves every user and the sweep runs with the system's credential: with modes,
-  a user could forge a record and have the firmware move a file of theirs into another
-  user's mail (review, §17). So each user stages in a directory of their own, and the sweep
-  of `/var/tmp/<uid>` runs with that user's credential and is refused whatever the user
-  would be; a directory whose number is no user now is emptied, and nothing in it is moved
-  into place. The same directories end the guessing of another stage's names.
+  place by one rename, and at every mount the firmware empties the staging directories of what
+  a power cut left (`stage_sweep()`). Today `/var/tmp` serves every user and the sweep runs
+  with the system's credential. Until ext4 phase 4's step 8 (#1417) each staged set held a
+  record naming its target, which the sweep acted on, so with modes a user could have forged
+  one and had the firmware move a file of theirs into another user's mail (review, §17). The
+  records are gone and the sweep only removes, but a shared directory still lets one user
+  guess another's stage names and make one first, so that stage fails, or, with modes, open a
+  staged file that isn't theirs. So each user stages in a directory of their own, and the
+  sweep of `/var/tmp/<uid>` runs with that user's credential and is refused whatever the user
+  would be; a directory whose number is no user now is emptied. The same directories end the
+  guessing of another stage's names.
   `stage_dir_for()` takes the credential. The text of a message that `mail read`, `reply`
   and `compose` put in a file for the pager (`/var/tmp/mail-view-<k>.txt` today, one place
   for all users) goes to the user's staging directory too.

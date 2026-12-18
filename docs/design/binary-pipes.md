@@ -256,14 +256,15 @@ the plumbing:
 - `shell_write_space()` with a file at the end of the line and no terminal output (a `>` sink)
   returns a fixed 4 KB rather than the terminal's room. Today `cat big > f` over SSH slows down
   when the client is slow to read, though nothing is being sent to it.
-- **The one-second sync (#222) is driven by writes.** When a stream stalls, for example the
-  server pausing, the last second of written data stays unsynced until the next write, and
-  `ls` keeps showing `being written`. The line's step gives each `tee`/`>` stage a tick each
-  pass (in phase 0, from `poll_job()`, while a pipeline with a file stage is pending), which
-  calls `files_sync_if_due()` if anything was written since the last sync. A
-  stalled stream is then on the card within a second, as a flowing one is. The `.part` writers
-  (`gunzip`, `tar x`, `fetch`) sync on their own writes as before; a stalled `.part` is deleted
-  if the line fails, so it needs no tick.
+- **The one-second sync (#222) is driven by writes.** When a stream stalls, for example the server
+  pausing, the last second of written data stays unsynced until the next write, and `ls` keeps
+  showing `being written` (over FatFs, before ext4 phase 4: over ext4 a file has its date from the
+  start, and `ls` shows no such word). The line's step gives each `tee`/`>` stage a tick each pass
+  (in phase 0, from `poll_job()`, while a pipeline with a file stage is pending), which calls
+  `files_sync_if_due()` if anything was written since the last sync. A stalled stream is then on
+  the card within a second, as a flowing one is. The `.part` writers (`gunzip`, `tar x`, `fetch`)
+  sync on their own writes as before; a stalled `.part` is deleted if the line fails, so it needs
+  no tick.
 
 ## 4. Binary output aimed at the terminal (question 4)
 

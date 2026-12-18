@@ -74,8 +74,8 @@ SSH_STEPS = [
     # A name (DNS) for a host that answers pings: letsencrypt.org's don't, every day.
     ("ping by name", "ping one.one.one.one 2",
      [r"^ping one\.one\.one\.one \(\d+\.\d+\.\d+\.\d+\)", r"\d+ sent, [1-9]\d* received"]),
-    # exFAT, or ext4 in an ext4 build (docs/design/ext4.md): the suite runs on both.
-    ("sd", "sd", [r"^volume: +(exFAT|ext4)", r"since boot 0 failed"]),
+    # ext4, the only file system SOS mounts (docs/design/ext4.md §17).
+    ("sd", "sd", [r"^volume: +ext4,", r"since boot 0 failed"]),
     ("dmesg", "dmesg | tail 3", [r"^\[ *\d+\.\d+\] "]),
     ("log", "log", [r"^files: +writing"]),
     ("who", "who", [r"^\* +\d+ +\S+ +ssh "]),

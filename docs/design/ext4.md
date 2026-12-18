@@ -18,6 +18,14 @@ for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2
 with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
 step 2's table of what becomes of each test.
 
+Status of phase 4 (2026-12-17): steps 1 to 8 are merged, so ext4 is the card's only file
+system: FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the
+FatFs backend and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer's
+FAT rules, the "being written" rule and FatFs's lock in step 7 (#1409, #1413, #1414), and
+`stage.c`'s record in step 8 (#1417). Step 9, the documents, manual and board tools, is in progress (#1355). Step 10, the
+boards' sizes, the end-of-phase stack check and dev-1's switch, waits for dev-1 and its upload
+fault (#1334).
+
 Goal: replace FatFs and exFAT on the SD card with ext4 through lwext4, so that the card stores an
 owner and a mode for every file, survives a reset in the middle of a change (a journal), and
 finds a name in a large directory without scanning it. Owners and modes are what the Unix-like
@@ -38,7 +46,7 @@ Non-goals:
 - **Symbolic links, hard links and device files.** lwext4 can store them; the layer makes none
   and follows none (decision §12, 10; §4.7).
 
-## 1. What exists today
+## 1. What existed (2026-12-11, before phase 2)
 
 - **Callers use FatFs directly.** About 650 `f_*` calls in 11 modules: mail about 210,
   `src/files` about 250, then `man`, `time`, `ssh` (SFTP), `edit`, `core` (the log), `lua`,
@@ -88,7 +96,7 @@ What it lacks or does differently, and who supplies it:
 | lwext4 | Consequence | Supplied by |
 |---|---|---|
 | No open-file table, no locking: a handle is an inode number and a position; `ext4_fremove()` frees the inode of an open file (`ext4.c:1538-1568`) | A stale handle reads or writes whatever the inode becomes next. With users, that is one user's handle on another's file. | The layer's open-file table (§4.3) |
-| `ext4_frename()` returns `EEXIST` when the destination exists (`ext4.c:1214-1218`) | No atomic replace | A patch: replace in one transaction (§5.2); until it passes the cut tests, `stage.c` as it is |
+| `ext4_frename()` returns `EEXIST` when the destination exists (`ext4.c:1214-1218`) | No atomic replace | A patch: replace in one transaction (§5.2); until it passes the cut tests, `stage.c` as it is (it passed: `stage.c` replaces by that rename since phase 4's step 8, #1417) |
 | `O_EXCL` is never read; `O_CREAT` makes missing parent directories; `ext4_dir_mk()` succeeds on an existing directory | Callers that rely on "create only if new" would be wrong | The layer checks first (one core, so no race) |
 | No time source: a new inode's times are 0 (`ext4_fs.c:967-969`); nothing updates them | Files without dates | A patch for a time hook at creation; the layer sets the rest (§4.4) |
 | `ext4_ftruncate()` only shrinks; no seek past the end | | The layer writes zeros where a caller needs growth (SFTP `setstat`) |
@@ -659,16 +667,15 @@ extended attributes; 6 KB), `CONFIG_EXT4_MOUNTPOINTS_COUNT` and `CONFIG_EXT4_BLO
 
 ## 6. What goes, and what stays
 
-Phase 4 deletes; each row is confirmed when it is removed.
-
-| Where | Goes | Stays |
-|---|---|---|
-| `readahead.c` | Nothing | All of it, under ext4 as under FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a time, and read-ahead halves that (§9.5) |
-| `tests/` | The FatFs fake | Every behaviour test, on the layer |
-| `docs/` | exfat-only.md, sd-check.md and dir-table.md become history; files.md, fs-layout.md, `src/files/README.md`, the man pages for `sd` | |
+Phase 4 deletes; each row was removed from this table as its step landed (§17), and the table
+is now empty: the FatFs fake left `tests/` in steps 2 to 5, and the documents (exfat-only.md,
+sd-check.md and dir-table.md as history; files.md, fs-layout.md, `src/files/README.md`, the man
+pages) were rewritten in step 9. What stays is `readahead.c`, all of it, under ext4 as under
+FatFs (decision §12, 49): lwext4 sends a file read 512 bytes at a time to the card a sector at a
+time, and read-ahead halves that (§9.5).
 
 Image size comes out about even: lwext4 adds 60 to 75 KB, and FatFs, the checker and the
-directory tables free about 72 KB.
+directory tables free about 72 KB (an estimate; step 10 of §17 measures it).
 
 ## 7. Checking a card
 
@@ -739,7 +746,10 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty. The
-   plan: §17.
+   plan: §17. *Status (2026-12-17):* steps 1 to 8 are merged and ext4 is the only backend;
+   §6's table is empty with step 9 (#1355, the documents and board tools). Step 10 waits for
+   dev-1: its sizes, the end-of-phase stack check and its card's switch (#1334, decision §12,
+   50). dev-3 runs ext4 already.
 5. **Permissions**: the user model's note ([permissions.md](permissions.md)). The
    layer starts checking `who` against modes.
 
@@ -1741,11 +1751,12 @@ backends.
 
 **Choices inside the design, made here:**
 
-- **The directory handle's backend store (`FS_DIR_STORE`) stays 128 bytes.** lwext4's
+- **The directory handle's backend store (`FS_DIR_STORE`) stays 128 bytes** (*since phase 4, step
+  7 (#1414):* 24 bytes, the ext4 backend's cursor exactly, with FatFs's `DIR` gone). lwext4's
   `ext4_dir` is about 300 bytes (it holds a whole entry), and a bigger store would add to every
-  listing's stack, `mail_store_each()`'s among them (the mail step, the closest to §9.4's 6 KB). The backend
-  keeps its own cursor (the directory's inode, generation and offset) and reads one entry at a
-  time into the caller's `fs_stat_t`. lwext4's public calls can't do that, nor give an
+  listing's stack, `mail_store_each()`'s among them (the mail step, the closest to §9.4's 6 KB).
+  The backend keeps its own cursor (the directory's inode, generation and offset) and reads one
+  entry at a time into the caller's `fs_stat_t`. lwext4's public calls can't do that, nor give an
   inode's generation (for keys and `fs_file_id()`), so one more patch joins §5.2's list in
   #1266: accessors for the mount's file system, an inode's generation, and the next entry at
   a directory offset into the caller's buffer. Recorded in `SOS-CHANGES.md` like the rest.
@@ -1804,7 +1815,8 @@ backends.
   `FS_OK` once its rename commits, whatever removing a short displaced file then meets.
   `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the
   file it displaces goes the same way; FatFs and `fs_mem` say `FS_INVAL`. No caller uses the
-  replace yet (`stage.c` as it is until the replace passes the cut tests, §2).
+  replace yet (`stage.c` as it is until the replace passes the cut tests, §2). *Since phase 4
+  (step 8, #1417):* `stage.c` replaces with it, and FatFs is gone.
 - **Emptying a long file** (#1297, the user's choice, 2026-12-14): decision 29 bounds a removal
   but not an `FS_O_TRUNC` open, which lwext4 cuts in the call (about 40 ms a megabyte). An
   emptying open of a file of one name whose blocks reach past a step makes a new empty file in
