@@ -96,8 +96,9 @@ static const fsview_ops_t view_ops = {
 // --- for the client ----------------------------------------------------------------------------
 
 fsedit_t *fsedit_new(const fsedit_client_t *client, void *arg) {
-    // Internal RAM, as the editor's text is: keys are handled out of it, and it holds what the
-    // user searched for.
+    // SRAM, whatever pool the text is in: small (1.9 KB), read on every key and redraw (the
+    // editor's screen state), and it holds what the user searched for, wiped at the end
+    // (psram.md §3.3, §3.4).
     fsedit_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (v) {
         v->client = client;
@@ -106,15 +107,24 @@ fsedit_t *fsedit_new(const fsedit_client_t *client, void *arg) {
     return v;
 }
 
-// The most text an editor may hold now: what the heap can spare, up to `top`.
-static size_t text_limit(size_t top) {
+// The most text an editor may hold now, up to `top`: what SRAM can spare above its reserve, or,
+// for a text that may go to the pool (`bulk`), what the pool's largest free block holds if that
+// is more (less the slack heap_bulk_sram() leaves for its header).
+static size_t text_limit(size_t top, bool bulk) {
     size_t free = heap_free();
     size_t keep = heap_reserve();                       // more while TLS connections open (#763)
     size_t limit = free > keep ? free - keep : 0;
+    if (bulk && heap_pool_ready(HEAP_POOL_PSRAM)) {
+        size_t pool = heap_pool_largest_free(HEAP_POOL_PSRAM);
+        pool = pool > HEAP_BULK_SLACK ? pool - HEAP_BULK_SLACK : 0;
+        if (pool > limit)
+            limit = pool;
+    }
     return limit > top ? top : limit;
 }
 
-char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, fsedit_why_t *why) {
+char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, bool bulk,
+                  fsedit_why_t *why) {
     size_t top = limit && limit < EDITOR_MAX_TEXT ? limit : EDITOR_MAX_TEXT;
     *why = (fsedit_why_t){.err = FSEDIT_OK, .len = len, .most = top};
     if (len > top) {
@@ -123,7 +133,7 @@ char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, fsedi
     }
     // The least it opens with: MIN_ROOM to type in, or what is left under the limit.
     size_t need = top - len < MIN_ROOM ? top : len + MIN_ROOM;
-    size_t most = text_limit(top);
+    size_t most = text_limit(top, bulk);
     why->most = most;
     if (most < need) {
         why->err = FSEDIT_NO_MEMORY;
@@ -133,7 +143,7 @@ char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, fsedi
     if (most - len < room)
         room = most - len;
     char *fill;
-    while (!(fill = editor_open(&v->ed, name, len, len + room)) && room / 2 >= MIN_ROOM)
+    while (!(fill = editor_open(&v->ed, name, len, len + room, bulk)) && room / 2 >= MIN_ROOM)
         room /= 2;                          // fragmented: a smaller block may still be had
     if (!fill) {
         why->err = FSEDIT_NO_BLOCK;
@@ -148,7 +158,7 @@ void fsedit_opened(fsedit_t *v) {
 
 bool fsedit_open_text(fsedit_t *v, const char *name, const char *text, size_t len, size_t limit,
                       fsedit_why_t *why) {
-    char *fill = fsedit_open(v, name, len, limit, why);
+    char *fill = fsedit_open(v, name, len, limit, false, why);
     if (!fill)
         return false;
     if (len)

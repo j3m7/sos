@@ -472,7 +472,7 @@ TEST(text_filled_in_place_keeps_its_line_ends) {
     fshost_t *h = fshost_new();
     view = fsedit_new(&draft_client, &draft);
     CHECK(h && view);
-    char *fill = fsedit_open(view, "notes.txt", strlen(t), 0, &why);
+    char *fill = fsedit_open(view, "notes.txt", strlen(t), 0, false, &why);
     CHECK(fill != NULL);
     memcpy(fill, t, strlen(t));
     fsedit_opened(view);

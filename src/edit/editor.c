@@ -214,7 +214,7 @@ void editor_invalidate(editor_t *ed) {
     screen_invalidate(&ed->scr);
 }
 
-char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit) {
+char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit, bool bulk) {
     memset(ed, 0, sizeof(*ed));
     size_t nl = strlen(name);               // a long path: its end, where the file name is
     if (nl < sizeof(ed->name))
@@ -227,9 +227,11 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit) {
     if (len > ed->limit)
         return NULL;
     size_t cap = ed->limit;                 // all of it at once: see reserve()
-    // DMA target: fs_read() fills it on open (edit.c), so a move to PSRAM (#1162) needs a bounce
-    // buffer first (psram.md §3.2).
-    ed->buf = heap_alloc_in(HEAP_EDIT, HEAP_INTERNAL, cap ? cap : 1);
+    // The pool when the caller allows it and the board has one (psram.md §3.3, §5; #1167): the
+    // card layer sends a pool buffer through SRAM, so fs_read() may fill it (edit.c). Else SRAM,
+    // with no reserve kept, as before: the caller sized `limit` with it (fsedit.c).
+    bool pool = bulk && heap_pool_ready(HEAP_POOL_PSRAM);
+    ed->buf = heap_alloc_in(HEAP_EDIT, pool ? HEAP_BULK : HEAP_INTERNAL, cap ? cap : 1);
     if (!ed->buf)
         return NULL;
     ed->cap = cap;
@@ -262,7 +264,7 @@ void editor_opened(editor_t *ed) {
 }
 
 bool editor_init(editor_t *ed, const char *name, const char *text, size_t len) {
-    char *fill = editor_open(ed, name, len, EDITOR_MAX_TEXT);
+    char *fill = editor_open(ed, name, len, EDITOR_MAX_TEXT, false);
     if (!fill)
         return false;
     memcpy(fill, text, len);

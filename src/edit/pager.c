@@ -269,9 +269,12 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
         window = PAGER_WINDOW;
     p->growing = src.growing;
     p->win_cap = src.size < window && !src.growing ? src.size : window;
-    // #541. DMA target: the file source's fs_read() fills it (view.c), so a move to PSRAM (#1162)
-    // needs a bounce buffer first (psram.md §3.2).
-    p->win = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_INTERNAL, p->win_cap ? p->win_cap : 1);
+    // #541. The pool on a board with one (psram.md §5; #1162, #1167): a file source's fs_read()
+    // may fill it, as the card layer sends a pool buffer through SRAM. But for a protected file's
+    // (src.internal, psram.md §3.3), as the editor's text. A fallback keeps HEAP_RESERVE, as
+    // before.
+    p->win = heap_alloc_or_reclaim_in(HEAP_EDIT, src.internal ? HEAP_INTERNAL : HEAP_BULK,
+                                      p->win_cap ? p->win_cap : 1);
     if (!p->win)
         return false;
     prompt_message(&p->prompt, "q quits, h lists the keys");

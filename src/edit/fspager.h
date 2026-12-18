@@ -44,6 +44,8 @@ typedef struct {
 // (q, Q, Ctrl-Q, Ctrl-X, Ctrl-C: a client that wants one of these for itself takes it).
 // False if it didn't open: the reason is on the current view's bottom line (a file that isn't
 // there, a directory, no card, no memory, a full stack), and `arg` is still the caller's.
+// The window is in the PSRAM pool on a board with one, but for a protected `path` (as
+// edit_view_file(): /sys, /var/conf, a doubt, or not absolute): SRAM then.
 bool edit_view_file_show(fshost_t *h, shell_t *sh, const char *path, const char *name,
                          const fspager_client_t *client, void *arg);
 #endif

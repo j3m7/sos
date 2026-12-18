@@ -6,8 +6,8 @@
 > console's alone. Where this note gives a reason that needed the console ("SSH can't
 > ..."), read it for an ordinary user's SSH session.
 
-Status (2026-12-18): phases 0 to 2 and most of 3 are built and merged, and phase 4 is under way
-(the editor and pager part of #1162 waits for #1167). Built: the
+Status (2026-12-18): phases 0 to 4 are built (the editor and pager with #1167, which finished
+#1162); phase 5's limits are under way. Built: the
 measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
 limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
 directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
@@ -16,8 +16,10 @@ targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.
 certificates (#1163, PR #1182). Phase 4 moves whole, with no split, since FatFs is gone (#1351; §7):
 mail first (#1166, PR #1378), then the file commands' jobs, tar's among them (#1168, which took
 in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1), and the drafts block (the
-user, 2026-12-18: a draft is not a secret, §3.3).
-Open: the editor and pager (#1167, with what #1162 left); phase 5's limits, Lua's PSRAM limit with
+user, 2026-12-18: a draft is not a secret, §3.3), then the editor's text (by path, §3.3) and the
+pager's window (#1167, with what #1162 left; the editor's and viewers' own structures stay in
+SRAM, small and read on every redraw).
+Open: phase 5's limits, Lua's PSRAM limit with
 a `lua -m` option (#1169, #1137) and tar's paths (#1171), with #1170 closed as not planned; and the
 uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
 second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
@@ -215,6 +217,19 @@ package and under its glitch detector and debug lock (docs/security/). So:
   the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
   (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
   accepts it (the user's answers to questions 6 and 8, §10.1 and §10.2).
+- **The editor's text and the pager's window, by path** (the user, 2026-12-10; #1167): `edit` puts
+  a file's text in the pool unless `path_is_protected()` says the path is in `/sys` or `/var/conf`
+  (the places only the console and root write), or doubts it; those texts stay `HEAP_INTERNAL`.
+  The pager does the same with a file's window (`more`, `man`, `mail read`, a file shown over a
+  list: `view.c` decides by the file's path, not the name shown; a path not absolute counts as
+  protected). A text in RAM paged with `edit_view()` goes to the pool whatever it is: a caller
+  with protected text must not use it. The path is resolved
+  first, so any spelling of a protected file counts. The editor has no save-as: the path it opened
+  is the one it saves, so the choice holds for the session (a save-as must not write a protected
+  path from a text in the pool). The wipe stays in both pools, since freed PSRAM keeps its
+  contents. A secret kept outside those directories goes to the pool when edited, as it does for
+  `cat`, `tar` and mail (the next point). The clipboard stays internal: it is wiped, and holds no
+  more than the editor's limit lets a cut take.
 - **Plaintext from encrypted cards is accepted in PSRAM** (user, 2026-12-06, §10.1): files read
   from an encrypted card are plaintext once read, and file, editor, mail and tar buffers in PSRAM
   put it on an external chip. The RP2350 can't encrypt PSRAM: its only encryption is encrypted
@@ -404,9 +419,9 @@ the source constants):
 | Mail | the small blocks with a handle (`stage_t`, `send_job_t`, the outbox source, compose, the kept marks, the account claim's 1.5 KB) | | internal or fast: 1-4 KB, not worth the pool |
 | Mail | accounts, login, `send_job_t`'s `j->imap`, `j->m` and `j->p` | | internal (§3.3) |
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
-| Editor, pager | the editor's text, the pager's window | up to the editor's and pager's limits | internal for now; `FS_HEAP_FILES`, whole, with #1167 (open). The editor's text is wiped before it is freed, so §3.3 keeps it internal until #1167 adds its rule: bulk by path unless `path_is_protected()`, the wipe kept in both pools |
+| Editor, pager | the editor's text, the pager's window (16 KB), `edit_view()`'s copy of a text | the editor's text up to 128 KB | bulk (phase 4, #1167, with what #1162 left). The editor's text and a file's pager window by path (§3.3): bulk unless `path_is_protected()`, internal then; the text wiped in both pools, its room sized from the pool's largest free block (`text_limit()`), still at most `EDITOR_MAX_TEXT`. A fallback keeps the reserve, as before. `edit_view()`'s copy and a text in RAM's window: bulk, whatever the text |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
-| Editor, pager | the editor's file state (`edit.c`'s `edit_t`, with its `FIL`; the editor itself is `fsedit.c`'s `fsedit_t` since #965), the viewers (`edit/view.c`'s `view_t` 10.7 KB), `watch` (12 KB): each holds a file handle | | `FS_HEAP_FILES`, whole, with #1167 (open) |
+| Editor, pager | the editor's file state (`edit.c`'s `edit_t`: the path and a handle), the editor's view (`fsedit.c`'s `fsedit_t`, the editor's state), the viewers (`edit/view.c`'s `view_t`, the pager's state and a handle), `watch` (`watch_t`) | 376 B, 1.9 KB, 1.9 KB, 3.2 KB | fast (`edit_t` and `fsedit_t` internal: wiped): small since FatFs went (the 10-12 KB #1167 planned for were FatFs's sector buffers), and read on every key and redraw (§3.4) |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | the checksums' job, 9 KB and its read buffer (the hash context) | | fast: the hash context is touched for every byte (§3.4); in the pool `sha256sum` was 10 % slower (§8.1, phase 4) |
 | Files | `cp` 6 KB, `du` 9 KB, `tail` 4 KB, `man install`'s job 3 KB and `man -k`'s 5 KB, `timectl zone install --from`'s copy 2.6 KB and the bundle it reads whole, the time zone download's 16 KB body | | `FS_HEAP_FILES` (phase 4, #1168): moved whole. Those no start check counts keep no reserve on a fallback (`fs_files_alloc()`, as before); the bundle and the download keep it, as before |
@@ -627,8 +642,9 @@ large capture.
   with an `_in` request, so it starts in the pool, grows there and fails in place when the pool
   can't grow it (§4.2), with the message a full SRAM gives ("[out of memory: the output is cut
   here]", "output over 32 KB for a pipe", "not enough free memory to expand ..."). A fallback keeps
-  the reserve as `heap_alloc_or_reclaim()` did. The editor's text and the pager's window stay
-  internal (`FS_HEAP_FILES`, whole, with #1167, open), and the editor's clipboard too (§3.3). The filters' state
+  the reserve as `heap_alloc_or_reclaim()` did. The editor's text and the pager's window stayed
+  internal here, as file call targets, and moved in phase 4 (#1167), but for a protected file's
+  (§3.3); the editor's clipboard stays internal (§3.3). The filters' state
   (`pipe_stage_t`: `tail`'s lines and `grep`'s line go on to a `tee` or `>` file's `f_write`) and a
   chain's state stay fast. Host tests: `test_pipe_psram` and `test_shell_line_psram`, those suites
   over a pool.
@@ -686,11 +702,14 @@ bulk request would keep the 64 KB reserve these blocks never kept. What stays:
 - **Small blocks** (a handle of 80 bytes, jobs under 2 KB): fast, not worth the pool (§5).
 - **Per-byte state**: the checksums' and gzip's jobs, which hold the hash context and the coder's
   state: fast (§3.4, measured in §8.1).
+- **The editor's and viewers' own structures** (`edit_t`, `fsedit_t`, `view_t`, `watch_t`): under
+  4 KB each once FatFs's buffers went, and read on every key and redraw: fast. What they show
+  moves: the editor's text (by path, §3.3) and the pager's window.
 
 A job with an admission check counts only its SRAM part (`heap_bulk_sram()`), as 2a's did for
-zlib's window. In order: mail (#1166, PR #1378, 2026-12-16); the file commands, tar's and
-tar's jobs and the drafts block (#1168, 2026-12-18); the editor, the pager, the viewers and
-`watch` (#1167, with what #1162 left).
+zlib's window. In order: mail (#1166, PR #1378, 2026-12-16); the file commands, tar's jobs and
+the drafts block (#1168, PR #1428, 2026-12-18); the editor's text and the pager's window (#1167,
+with what #1162 left).
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
@@ -1065,6 +1084,24 @@ dev-1 (Pico 2 W, no pool) is the control: the same as main within 3 %. On dev-3 
 commands over the 10 % line hash or decode every byte with their job's state in the pool, so the
 checksums' and gzip's jobs went back to SRAM (§3.4, §5); the rest stayed moved (the user,
 2026-12-18).
+
+*As merged* (`ebc4c2a6`, those two jobs in SRAM), dev-3 again in one session (main, the branch,
+main), the same commands and rounds; smoke 114/114 on the branch and on main after:
+
+| Command | dev-3 main | dev-3 branch |
+|---|---|---|
+| `tar x`, 300 small files (gzipped) | 12.91 | 13.84 (+7.2 %) |
+| `tar c`, 300 files | 10.91 | 11.77 (+7.9 %) |
+| `tar cz`, 300 files | 8.41 | 8.75 (+4.0 %) |
+| `rm -r`, 300 files (control) | 5.89 | 6.07 (+3.0 %) |
+| `cp`, 2 MB | 8.25 | 8.67 (+5.1 %) |
+| `sha256sum`, 2 MB | 2.48 | 2.53 (+1.9 %) |
+| `cat \| sha256sum`, 2 MB | 4.24 | 4.26 (+0.4 %) |
+| gzip, 256 KB | 1.45 | 1.45 (−0.3 %) |
+| `zcat \| sha256sum`, 256 KB | 0.46 | 0.46 (+0.2 %) |
+
+Every command within 10 % of main: merged as PR #1428 (`10906e55`). The moved jobs cost up to
+8 % on dev-3 (`tar c`), for up to 25 KB of SRAM each while they run.
 
 *The uncached window (#1172)*, measured on the same branch with a test-only switch that handed
 the files tag's pool blocks out through the uncached window (`0x15000000`), dev-3, 6 rounds, one
