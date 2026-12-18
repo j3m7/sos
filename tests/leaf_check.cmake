@@ -3,7 +3,7 @@
 #
 # A leaf check: the object file OBJ may reference no function or variable from outside except
 # those in ALLOW (a ;-list). For code the SD card driver calls from inside its own paths
-# (src/files/sdstat.c), which must count and return: no log, no card, no FatFs (sdstat.h).
+# (src/files/sdstat.c), which must count and return: no log, no card, no file layer (sdstat.h).
 #
 #   cmake -DNM=<nm> -DOBJ=<file.o> -DALLOW=<a;b> -P leaf_check.cmake
 

@@ -35,7 +35,7 @@
 #include "files/sums_parse.h"
 #include "fs/fs.h"
 
-#define PATH_LEN    256         // FatFs long names are up to 255 characters
+#define PATH_LEN    256         // a path of up to 255 bytes, and its NUL
 #define STEP_US     20000       // work per job step before letting the main loop run
 #define CHUNK       4096        // read and hashed at a time
 #define OUT_ROOM    1024        // output space a line waits for (or its length, if shorter)
@@ -153,8 +153,8 @@ static const char *start_hash(sums_job_t *j) {
 }
 
 // Open `path` for hashing, as `who`. NULL on success, else why not (a directory, FS_ISDIR, is
-// said as such); *missing for no such file or directory, a file on the way included (FS_NOPATH
-// over FatFs, FS_NOTDIR over ext4).
+// said as such); *missing for no such file or directory, a file on the way included
+// (FS_NOTDIR).
 static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *path,
                              bool *missing) {
     *missing = false;

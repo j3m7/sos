@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The log files' platform side (core/logfile.h): the SD card through FatFs, the clock, and the
-// boot marker's text. Everything runs on core 0, in the main loop, like every other FatFs user
-// (the shell, SFTP, Lua's requests), so the card is never used from two places at once.
+// The log files' platform side (core/logfile.h): the SD card through the file layer, the clock,
+// and the boot marker's text. Everything runs on core 0, in the main loop, like every other user
+// of the card (the shell, SFTP, Lua's requests), so the card is never used from two places at once.
 
 #include "core/logfile.h"
 #include "core/logfile_fat.h"

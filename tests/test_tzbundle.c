@@ -11,7 +11,8 @@
 #include "time/tzbundle.h"
 
 // How many bytes short of the buffer the readers stop: 0 as fgets(), 4 as FatFs's f_gets() with
-// the UTF-8 API the board's build has (its line buffer is given 4 less room than it says).
+// the UTF-8 API the board's build had, which fs_gets() keeps (its line buffer is given 4 less
+// room than it says).
 static size_t short_by;
 
 static bool read_file(void *ctx, char *buf, size_t cap) {

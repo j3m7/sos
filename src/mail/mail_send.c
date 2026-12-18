@@ -459,7 +459,7 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
         shell_printf(sh, "no drafts (mail compose %s)\n", account);
         return;
     }
-    // DMA target: f_read's buffer (psram.md §3.2); wiped (§3.3)
+    // DMA target: fs_read's buffer (psram.md §3.2); wiped (§3.3)
     drafts_work_t *w = heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         fs_closedir(&d);
@@ -686,7 +686,7 @@ void mail_send_make(shell_t *sh, const char *account, const char *draft, mail_se
         fail(sh, "mail send", NULL, "busy: a mail command is running in another shell");
         return;
     }
-    // DMA target: f_read's buffer (psram.md §3.2)
+    // DMA target: fs_read's buffer (psram.md §3.2)
     send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j) {
         j->p = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->p));    // secret (psram.md §3.3)
@@ -1195,7 +1195,7 @@ static void answer_yes(shell_t *sh) {
         drop_pending();
         return;
     }
-    // DMA target: f_read's buffer (psram.md §3.2)
+    // DMA target: fs_read's buffer (psram.md §3.2)
     send_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (j)
         j->m = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j->m));    // secret (psram.md §3.3)

@@ -441,7 +441,7 @@ static void cmd_help(shell_t *sh) {
             shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
 #if SOS_HAVE_FILES
-        shell_printf(sh, "sd format [plain] erase and format the SD card as exFAT: encrypted\n");
+        shell_printf(sh, "sd format [plain] erase and format the SD card as ext4: encrypted\n");
         shell_printf(sh, "                  unless plain, showing the card's key once, to store\n");
         shell_printf(sh, "                  offline\n");
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");

@@ -277,7 +277,7 @@ static smtp_state_t send_built(void) {
 
 // mail send's Sent copy allocates its source zeroed and may fail before opening it (TLS, login,
 // LIST, Ctrl-C); its cleanup still closes it (#481). A zeroed source, and a closed one, close as
-// nothing: no f_close() on a FIL never opened, no wc_Sha256Free() on a hash never started.
+// nothing: no fs_close() on a handle never opened, no wc_Sha256Free() on a hash never started.
 TEST(a_source_never_opened_closes_as_nothing) {
     outbox_source_t *fresh = calloc(1, outbox_source_size());
     CHECK(fresh != NULL);
@@ -322,7 +322,7 @@ TEST(sent_and_settled) {
     CHECK(!exists(DRAFT) && exists(env.eml));
 }
 
-// A source still open holds the .eml (FF_FS_LOCK): settling says it's left, not silently.
+// A source still open holds the .eml (the open-file table): settling says it's left, not silently.
 TEST(an_open_copy_is_reported_left) {
     fresh_card();
     write_file(DRAFT, draft, sizeof(draft) - 1);

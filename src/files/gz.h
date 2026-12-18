@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// gz: a gzip file's bytes in, the data out, on zlib's inflate (docs/design/archives.md §5.2).
-// Pure C, no FatFs or SDK: gunzip and zcat (files/gzip.c) feed it what they read from the card;
+// gz: a gzip file's bytes in, the data out, on zlib's inflate (docs/design/archives.md §5.2). Pure
+// C, no file layer or SDK: gunzip and zcat (files/gzip.c) feed it what they read from the card;
 // tests/test_gz.c and the fuzz target feed it files made by GNU gzip, in pieces of every size.
 //
 // What it accepts is what GNU gunzip accepts: one gzip member or several one after the other

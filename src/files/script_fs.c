@@ -40,9 +40,9 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
         return err;
-    // A directory named by itself, which after path_resolve() is the root alone: FatFs's f_stat()
-    // reads no entry for it and said FR_INVALID_NAME ("invalid name", not "is a directory"),
-    // where the layer gives an unnamed directory.
+    // A directory named by itself, which after path_resolve() is the root alone: FS_INVAL
+    // ("invalid name", not "is a directory"), as FatFs's f_stat() said, which read no entry for
+    // it; the layer gives an unnamed directory.
     if (st.kind == FS_KIND_DIR && !st.name[0])
         return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
@@ -50,8 +50,8 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     return FS_OK;
 }
 
-// Open, read, close: no handle is held between two lines (FF_FS_LOCK, script.h). Read as the
-// shell the script runs in (files_cred()): the cred says whose handle it is; reading needs no
+// Open, read, close: no handle is held between two lines (the open-file table, script.h). Read as
+// the shell the script runs in (files_cred()): the cred says whose handle it is; reading needs no
 // right.
 static int script_read_at(const shell_t *sh, const char *path, uint32_t off, char *buf,
                           size_t len, script_id_t *id, const char **why) {
@@ -79,14 +79,13 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
         heap_release(HEAP_FILES, f);
         return -1;
     }
-    // The identity (decision 23): over FatFs the first data cluster, 0 for an empty file, and
-    // gen 0; with the size and the time, which FatFs keeps to 2 s.
+    // The identity (decision 23): the inode number and generation; with the size and the time.
     fs_id_t fid;
     fs_file_id(f, &fid);
     id->card = files_card();
     id->ino = fid.ino;
     id->gen = fid.gen;
-    uint64_t size = fs_size(f);                 // 64-bit on exFAT: past 4 GiB, said as
+    uint64_t size = fs_size(f);                 // 64-bit: past 4 GiB, said as
     id->size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;    // the most (over the cap)
     id->mtime = mtime;
     size_t got = 0;

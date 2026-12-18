@@ -50,7 +50,7 @@ typedef struct {
     // and asks once if not (changed over SFTP, from Lua, in another shell).
     bool known;                     // there was a file then
     uint64_t known_size;
-    int64_t known_mtime;            // UTC seconds, from FAT's date and time (2 s steps)
+    int64_t known_mtime;            // UTC seconds
     bool overwrite_ok;              // asked: Ctrl-S again saves over the change
     // <file>.~edit is ours to replace: left by this editor's own save, or the leftover this
     // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
@@ -114,8 +114,8 @@ static void remember(shell_t *sh, edit_t *e) {
 }
 
 // Changed since it was opened or saved: another size or time, or there now and not then (a
-// file removed since doesn't count: saving puts it back). FAT keeps times to 2 s, so a rewrite of
-// the same size within the same 2 s isn't seen.
+// file removed since doesn't count: saving puts it back). Times are kept to the second, so a
+// rewrite of the same size within the same second isn't seen.
 static bool changed_since(shell_t *sh, const edit_t *e) {
     uint64_t size = 0;
     int64_t mtime = 0;
@@ -185,8 +185,8 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
         if (err != FS_OK) {
             fs_remove(who, tmp);
         } else {
-            // FatFs can't rename over a file: remove the old one first. If the rename then
-            // fails, the text is safe under the temporary name.
+            // The old one is removed first, as FatFs couldn't rename over a file. If the rename
+            // then fails, the text is safe under the temporary name.
             fs_err_t ur = fs_remove(who, e->path);
             if (ur != FS_OK && ur != FS_NOENT) {
                 fs_remove(who, tmp);
@@ -248,7 +248,7 @@ static bool stat_file(const say_t *to, const char *path, bool quiet_missing, boo
         REPORT(to, "edit: %s: is a directory\n", path);
         return false;
     }
-    // Sizes are 64 bits (exFAT): compared before the narrowing, so 4 GB + n doesn't pass as n.
+    // Sizes are 64 bits: compared before the narrowing, so 4 GB + n doesn't pass as n.
     if (fsize > (uint64_t)EDITOR_MAX_TEXT) {
         REPORT(to, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
                (unsigned long long)(fsize / 1024), EDITOR_MAX_TEXT / 1024);

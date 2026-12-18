@@ -3,7 +3,7 @@
 //
 // The text side of sha1sum, sha256sum and sha512sum (docs/design/archives.md §4): how a name is
 // shown, a checksum list split into lines and each line parsed, and which names in a list may be
-// read. Pure C (no FatFs, no wolfCrypt), so it's unit tested and fuzzed on the host.
+// read. Pure C (no file layer, no wolfCrypt), so it's unit tested and fuzzed on the host.
 
 #ifndef SOS_SUMS_PARSE_H
 #define SOS_SUMS_PARSE_H

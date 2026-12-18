@@ -1573,7 +1573,7 @@ static bool ssh_session_setup(ssh_session_t *ss)
 		LOG_MSG(LOG_ERR, "ssh_session_setup: failed to create SSH session");
 		return false;
 	}
-	/* SFTP starts at the card's root; otherwise wolfSSH derives "/0:" from FatFs's cwd. */
+	/* SFTP starts at the card's root (wolfSSH's FatFs port derived "/0:" from FatFs's cwd). */
 	wolfSSH_SFTP_SetDefaultPath(ssh, "/");
 	wolfSSH_SetUserAuthCtx(ssh, ss);
 	wolfSSH_SetUserAuthResultCtx(ssh, ss);

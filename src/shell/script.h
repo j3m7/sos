@@ -16,16 +16,16 @@
 // - A line whose command asks a question, or wants the screen, stops the script: nothing typed
 //   reaches it (behind the console's lock neither).
 // - The file is streamed: each line is read with an open, a read and a close, so no file is held
-//   between lines (FatFs's FF_FS_LOCK would refuse the log writer, an editor's save). Each read
-//   checks that the file is the one checked (card, first cluster, size, date) and each line is
-//   checked again before it runs: a file changed under the script stops it.
+//   between lines (an open reader blocks a writer in the layer's open-file table: an editor's
+//   save). Each read checks that the file is the one checked (card, identity, size, date) and
+//   each line is checked again before it runs: a file changed under the script stops it.
 // - Scripts run scripts, SCRIPT_DEPTH_MAX deep at most (a script that runs itself stops there).
 // - The script has its own working directory, the caller's when it starts: a `cd` in it doesn't
 //   move the shell (nor, for `sh x &`, the prompt's).
 // - Ctrl-C (or `kill` for `sh x &`) ends the running line, then the script, naming the line.
 //
 // Pure C over shell.h and a file reader (script_fs_t), so it is host tested; files.c gives the
-// FatFs reader and the command.
+// card's reader (files/script_fs.c) and the command.
 
 #ifndef SOS_SCRIPT_H
 #define SOS_SCRIPT_H
@@ -42,13 +42,13 @@
 #define SCRIPT_CHECK_STEP 16            // lines checked in one pass
 
 // Which file was read: two reads that see the same identity read the same file (a file saved
-// again gets a new time; FatFs keeps it to 2 s, so the lines are checked again too). Compared
+// again gets a new time, to the second, so the lines are checked again too). Compared
 // whole (memcmp): no padding.
 typedef struct {
     uint32_t card;              // the card it was on (files_card())
-    uint32_t ino, gen;          // fs_file_id(): over FatFs its first cluster, and 0
+    uint32_t ino, gen;          // fs_file_id(): the inode and generation
     uint32_t size;              // UINT32_MAX for any file of 4 GiB or more (#758)
-    int64_t mtime;              // fs_stat()'s, UTC seconds: over FatFs its FAT date and time
+    int64_t mtime;              // fs_stat()'s, UTC seconds
 } script_id_t;
 _Static_assert(sizeof(script_id_t) == 24, "script_id_t has no padding: it is compared whole");
 

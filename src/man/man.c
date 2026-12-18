@@ -108,7 +108,7 @@ static void page_path(char *out, size_t cap, const char *dir, const char *topic)
 
 // The next entry of `d`, one only (the jobs bound their steps by entries read): *end at the end;
 // else topic[0] and name[0] set when it is a page, a file named <topic>.txt (man_topic_of():
-// ".txt" in any case, as FAT matches it, and a topic's name), and both empty for anything else.
+// ".txt" in any case, as FAT matched it, and a topic's name), and both empty for anything else.
 // `topic` holds MAN_TOPIC_MAX + 1 bytes, `name` MAN_NAME_CAP. Not inlined: the fs_stat_t (288
 // bytes) is on this frame only while the entry is read, not under the steps' other calls.
 static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, char *name,
@@ -302,7 +302,7 @@ static void write_text(shell_t *sh, install_job_t *j, const uint8_t *s, size_t n
         return;
     size_t wrote;
     fs_err_t err = fs_write(&j->st.f, s, n, &wrote);
-    if (err != FS_OK) {                     // FS_NOSPC: a short write, as FatFs's was
+    if (err != FS_OK) {                     // FS_NOSPC: a short write
         shell_eprintf(sh, "man install: writing %s: %s\n", j->topic,
                      err != FS_NOSPC ? fs_strerror(err) : "card full");
         shell_job_failed(sh);
@@ -1264,7 +1264,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         return list_done(sh, j);
     if (j->dir_open) {                      // phase 1: the names, 16 entries per pass
         for (int i = 0; i < 16; i++) {
-            // The same pages Tab offers: ".txt" in any case (FAT), a topic's name.
+            // The same pages Tab offers: ".txt" in any case (as on FAT), a topic's name.
             char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
             bool end;
             fs_err_t err = next_entry(&j->dir, topic, name, &end);

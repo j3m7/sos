@@ -196,7 +196,7 @@ typedef struct {
     // (CONFIG_EXT4_GROUP_*), and a group's limits: the file data written into it in KB, its age
     // in ms, the changed blocks it holds. 0 in any of them = not set, which means the board's
     // default (fs/ext4_card.c: closes don't commit, 256 KB, 1 s, 16 blocks on the Plus 2 W and
-    // 8 on the Pico 2 W). The ext4 build reads them; the FatFs build keeps them.
+    // 8 on the Pico 2 W).
     uint8_t ext4_group_mode;
     uint8_t ext4_group_blocks;
     uint16_t ext4_group_kb;

@@ -2,13 +2,13 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/files/tar.c: tar tf and tar xf as the shell runs them, over the file layer's
-// backend in memory (src/fs/fs_mem.c; names are their bytes, as on ext4), with the
-// real tar_parse.c, gz.c, files.c, bigjob.c and zlib, on the archives of tests/data/archives/tar/.
+// backend in memory (src/fs/fs_mem.c; names are their bytes, as on ext4), with the real
+// tar_parse.c, gz.c, files.c, bigjob.c and zlib, on the archives of tests/data/archives/tar/.
 // Listing (plain and gzipped, paced by the terminal); extracting GNU, pax, ustar, v7 and bsdtar
-// archives with their dates; the safety rules on crafted archives (.., leading /, FAT names, case
-// clashes, links, devices, protected paths, the archive itself); existing files without and with
-// -f; Ctrl-C, a full card, damaged archives; -C; the memory check, the one-at-a-time rule, and the
-// heap given back.
+// archives with their dates; the safety rules on crafted archives (.., leading /, names FAT
+// refused, case clashes, links, devices, protected paths, the archive itself); existing files
+// without and with -f; Ctrl-C, a full card, damaged archives; -C; the memory check, the
+// one-at-a-time rule, and the heap given back.
 
 #include <malloc.h>
 #include <stdarg.h>
@@ -46,8 +46,7 @@
 // 4096 paths tar remembers (#687).
 #define CARD_PATH  1100
 #define CARD_ROOM  (64u << 20)  // the card's size unless a test fills it (fs_mem_set_capacity())
-#define NOW_DATE ((2026 - 1980) << 9 | 11 << 5 | 27)    // what FatFs dates a file it closes
-#define T_NOW 1795737600        // 2026-11-27 00:00:00 UTC: fs_mem's clock, NOW_DATE
+#define T_NOW 1795737600        // 2026-11-27 00:00:00 UTC: fs_mem's clock, what a file closed gets
 
 // Bytes the card's files hold now.
 static size_t card_used(void) {
@@ -152,26 +151,10 @@ static bool card_dir(const char *path) {
     return card_exact(path, &st) && st.kind == FS_KIND_DIR;
 }
 
-// The date of `path` (exactly spelled) as FAT keeps it (FatFs's fdate and ftime, UTC): the
-// card's are UTC seconds in FAT's 2-second steps; 0 and 0 for none, or no such path.
-static uint16_t card_fdate(const char *path) {
+// The modification time of `path` (exactly spelled), UTC seconds; -1 for no such path.
+static int64_t card_mtime(const char *path) {
     fs_stat_t st;
-    if (!card_exact(path, &st) || !st.mtime)
-        return 0;
-    time_t t = (time_t)st.mtime;
-    struct tm tm;
-    gmtime_r(&t, &tm);
-    return (uint16_t)((tm.tm_year - 80) << 9 | (tm.tm_mon + 1) << 5 | tm.tm_mday);
-}
-
-static uint16_t card_ftime(const char *path) {
-    fs_stat_t st;
-    if (!card_exact(path, &st) || !st.mtime)
-        return 0;
-    time_t t = (time_t)st.mtime;
-    struct tm tm;
-    gmtime_r(&t, &tm);
-    return (uint16_t)(tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec / 2);
+    return card_exact(path, &st) ? st.mtime : -1;
 }
 
 static void card_remove(const char *path) {
@@ -227,8 +210,7 @@ uint64_t time_us_64(void) {
 }
 
 // Name lookups the layer asked the card for: each is a scan of a directory on a card (#681). A
-// rename looks up two names; the open-file table's key is a lookup too, as the FatFs backend
-// opens the file for it.
+// rename looks up two names; the open-file table's key is a lookup too.
 static unsigned lookups_at;
 
 static unsigned lookups_now(void) {
@@ -265,7 +247,7 @@ static void shrinks_while_read(const char *path) {
     fs_mem_watch(shrink_at_read);
 }
 
-// Directory handles open now, and the most at once since setup() (FatFs's lock table).
+// Directory handles open now, and the most at once since setup() (the layer's handle records).
 static unsigned dirs_open(void) {
     return fs_mem_dirs_open(NULL);
 }
@@ -621,6 +603,9 @@ static void names(void) {
     strcpy(longname + 156, ".txt");
 }
 
+// The fixtures' date (make-archive-fixtures.sh): 2026-03-04 05:06:07 UTC.
+#define T_FIXTURES 1772600767
+
 // The tree of make-archive-fixtures.sh under `base` ("" or "/out"), and its dates.
 static void check_tree(const char *base, bool with_long) {
     char p[400];
@@ -628,9 +613,7 @@ static void check_tree(const char *base, bool with_long) {
     uint8_t *text = fixture("text.txt", &n);
     snprintf(p, sizeof(p), "%s/dir/lines.txt", base);
     CHECK(card_holds(p, text, 10000));
-    // 2026-03-04 05:06:07 UTC: FAT keeps seconds / 2.
-    CHECK(card_fdate(p) == ((2026 - 1980) << 9 | 3 << 5 | 4));
-    CHECK(card_ftime(p) == (5 << 11 | 6 << 5 | 3));
+    CHECK_EQ(card_mtime(p), T_FIXTURES);
     uint8_t *rnd = fixture("random.bin", &n);
     snprintf(p, sizeof(p), "%s/dir/random.bin", base);
     CHECK(card_holds(p, rnd, 3000));
@@ -638,7 +621,7 @@ static void check_tree(const char *base, bool with_long) {
     CHECK(card_holds(p, "", 0));
     snprintf(p, sizeof(p), "%s/dir/sub", base);
     CHECK(card_dir(p));
-    CHECK(card_fdate(p) == ((2026 - 1980) << 9 | 3 << 5 | 4));
+    CHECK_EQ(card_mtime(p), T_FIXTURES);
     snprintf(p, sizeof(p), "%s/%s", base, deep);
     CHECK(card_text(p, "deep\n"));
     if (with_long) {
@@ -751,8 +734,8 @@ TEST(xf_v7_b256_signed_global) {
     run("tar xf g.tar");
     CHECK(!card_has("/ignored.txt"));
     CHECK(card_dir("/g"));
-    run("tar xf o.tar");                    // 1901: FAT can't hold it; extraction time kept
-    CHECK(card_fdate("/old.txt") == NOW_DATE);
+    run("tar xf o.tar");                    // 1901: the card can't hold it; extraction time kept
+    CHECK_EQ(card_mtime("/old.txt"), T_NOW);
     check_released();
 }
 
@@ -763,23 +746,22 @@ static bool said_once(const char *text) {
 }
 
 // Entries whose date field can't be read (#1330): extracted with the time of extraction on
-// either backend, not the parser's 0 (1970 over ext4), and said once an archive. A date of 0
-// that the header does give is a date: kept over ext4, and over FAT one it can't hold.
+// the card, not the parser's 0 (1970), and said once an archive. A date of 0 that the header
+// does give is a date, and kept.
 TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     static const char said[] =
         "tar: an entry's date can't be read: such entries get the time of extraction\n";
-    const uint16_t kept = (2026 - 1980) << 9 | 3 << 5 | 4;      // the fixtures' date
     setup();
     card_put("/n.tar", "tar/nodate.tar");
     run("tar xf n.tar");
     CHECK(said_once(said));                 // for four entries
     CHECK_HAS("4 files, 2 directories, 0 skipped: ");
     CHECK(card_text("/nd/junk.txt", "junk\n"));
-    CHECK_EQ(card_fdate("/nd/junk.txt"), NOW_DATE);
-    CHECK_EQ(card_fdate("/nd/big.txt"), NOW_DATE);
-    CHECK_EQ(card_fdate("/nd/kept.txt"), kept);
-    CHECK_EQ(card_fdate("/nd"), NOW_DATE);
-    CHECK_EQ(card_fdate("/twice"), NOW_DATE);       // dated, then not: the later entry decides
+    CHECK_EQ(card_mtime("/nd/junk.txt"), T_NOW);
+    CHECK_EQ(card_mtime("/nd/big.txt"), T_NOW);
+    CHECK_EQ(card_mtime("/nd/kept.txt"), T_FIXTURES);
+    CHECK_EQ(card_mtime("/nd"), T_NOW);
+    CHECK_EQ(card_mtime("/twice"), T_NOW);       // dated, then not: the later entry decides
     fs_stat_t st;
     CHECK(card_exact("/nd/zero.txt", &st));
     CHECK_EQ(st.mtime, 0);
@@ -800,7 +782,7 @@ TEST(xf_an_unreadable_date_gets_the_extraction_time) {
     CHECK(card_add("/f", true, "", 0) && card_add("/d", true, "", 0));
     run("tar xf file.tar -C /f");
     CHECK(said_once(said));
-    CHECK_EQ(card_fdate("/f/nd/junk.txt"), NOW_DATE);
+    CHECK_EQ(card_mtime("/f/nd/junk.txt"), T_NOW);
     run("tar xf dir.tar -C /d");
     CHECK(said_once(said));
     CHECK(card_dir("/d/nd"));
@@ -1037,9 +1019,9 @@ TEST(stops_leave_no_part) {
     check_released();
 }
 
-TEST(no_size_limit_on_exfat) {
-    // A header for a 5 GB file (base-256 size), and no data: exFAT holds it, so nothing refuses it
-    // for its size; the archive just ends early.
+TEST(no_size_limit_on_the_card) {
+    // A header for a 5 GB file (base-256 size), and no data: the card holds it, so nothing refuses
+    // it for its size; the archive just ends early.
     static uint8_t a[2048];
     memset(a, 0, sizeof(a));
     strcpy((char *)a, "huge.bin");
@@ -1105,9 +1087,7 @@ TEST(usage_dirs_memory_one_at_a_time) {
 
 // --- creating ------------------------------------------------------------------------------------
 
-#define C_DATE ((2026 - 1980) << 9 | 3 << 5 | 4)   // 2026-03-04 05:06:06 UTC
-#define C_TIME (5 << 11 | 6 << 5 | 3)
-#define C_T0   1772600766
+#define C_T0   1772600766       // 2026-03-04 05:06:06 UTC
 
 // A file or directory dated C_T0.
 static bool card_mk(const char *path, bool dir, const void *data, size_t len) {
@@ -1404,7 +1384,7 @@ TEST(cf_depth_and_name_limits) {
               "directories deep, skipped\n");
     CHECK_HAS("a.tar: 0 files, 16 directories, ");
     CHECK_EQ(dirs_open(), 0);
-    CHECK_EQ(dirs_open_max(), 4);             // FatFs's lock table is shared: 4 at most
+    CHECK_EQ(dirs_open_max(), 4);             // the handle records are shared: 4 at most
     // Levels closed to keep to that are opened again and read on past what was taken.
     card_mk("/w", true, "", 0);
     char want_path[64] = "/w";
@@ -1656,8 +1636,8 @@ TEST(xf_checks_the_gzip_trailer_after_the_end_marker) {
     check_released();
 }
 
-// tar xf looks each new file's name up as few times as the .part rules allow (#681): FatFs has
-// no directory index, so every lookup is a scan of the directory, and 6 or 7 of them per file
+// tar xf looks each new file's name up as few times as the .part rules allow (#681): FatFs had
+// no directory index, so every lookup was a scan of the directory, and 6 or 7 of them per file
 // made a large directory's extraction quadratic. In a directory the run made: the .part's create
 // (1) and the rename (2: the .part, then the free name). Dated as the archive says, all the same.
 TEST(xf_looks_names_up_few_times) {
@@ -1728,8 +1708,8 @@ TEST(xf_decides_at_the_rename_in_a_new_directory) {
 }
 
 // #557 (F070): a huge GNU base-256 mtime wrapped in the calendar conversion and could land in
-// FAT's range; it's out of range, so the file keeps its extraction date.
-TEST(xf_ignores_an_mtime_past_fats_range) {
+// the card's range (FAT's, then); it's out of range, so the file keeps its extraction date.
+TEST(xf_ignores_an_mtime_past_the_cards_range) {
     setup();
     card_mk("/m.txt", false, "m", 1);
     run("tar cf m.tar m.txt");
@@ -1741,7 +1721,7 @@ TEST(xf_ignores_an_mtime_past_fats_range) {
         return;
     memcpy(a, tar, n);
     // mtime: 12 bytes, base-256 form. 2000-06-15 in the year 2^32 + 2000, which an int year
-    // wraps to 2000: inside FAT's range, so the old code dated the file 2000-06-15.
+    // wraps to 2000: inside the card's range, so the old code dated the file 2000-06-15.
     uint8_t *mt = a + 136;
     memset(mt, 0, 12);
     mt[0] = 0x80;
@@ -1759,7 +1739,7 @@ TEST(xf_ignores_an_mtime_past_fats_range) {
     card_add("/m2.tar", false, a, n);
     run("tar xf m2.tar");
     // The extraction's date, not a wrapped one.
-    CHECK(card_has("/m.txt") && card_fdate("/m.txt") == NOW_DATE);
+    CHECK(card_has("/m.txt") && card_mtime("/m.txt") == T_NOW);
     check_released();
 }
 
@@ -1788,8 +1768,8 @@ TEST(x_and_c_change_a_protected_path_as_the_console) {
                            "by root on the console") != NULL);   // /sys first, then more
     CHECK(card_dir("/sys/d"));
     CHECK(card_text("/sys/d/f.txt", "hi\n"));
-    CHECK(card_fdate("/sys/d") == C_DATE && card_ftime("/sys/d") == C_TIME);
-    CHECK(card_fdate("/sys/d/f.txt") == C_DATE && card_ftime("/sys/d/f.txt") == C_TIME);
+    CHECK_EQ(card_mtime("/sys/d"), C_T0);
+    CHECK_EQ(card_mtime("/sys/d/f.txt"), C_T0);
     run("tar cf /sys/x.tar -C /sys d");
     CHECK_HAS("x.tar: 1 files, 1 directories, 0 skipped: ");
     CHECK(card_has("/sys/x.tar"));
@@ -2258,12 +2238,6 @@ static size_t archive_of(uint8_t *a, size_t cap, const entry_t *e, size_t n) {
     return len + end;
 }
 
-// The date of `path` on the card, -1 for none.
-static int64_t card_mtime(const char *path) {
-    fs_stat_t st;
-    return card_exact(path, &st) ? st.mtime : -1;
-}
-
 #define T_ARC 1700000000        // 2023-11-14 22:13:20 UTC: the archives' dates below
 
 // Each directory the run makes from an entry has the archive's date at the end, also when files
@@ -2632,7 +2606,7 @@ TEST_MAIN(
     RUN(xf_pax_and_long_names);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
-    RUN(no_size_limit_on_exfat);
+    RUN(no_size_limit_on_the_card);
     RUN(usage_dirs_memory_one_at_a_time);
     RUN(cf_round_trip);
     RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
@@ -2647,7 +2621,7 @@ TEST_MAIN(
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
     RUN(xf_decides_at_the_rename_in_a_new_directory);
-    RUN(xf_ignores_an_mtime_past_fats_range);
+    RUN(xf_ignores_an_mtime_past_the_cards_range);
     RUN(cf_stops);
     RUN(x_and_c_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_an_invalid_name);

@@ -18,7 +18,7 @@
 // "<path>: <why>": a loop never ends as if the listing were complete.
 //
 // Pure Lua C API: lua_core1.c gives it page() and close() over its requests; the host test gives
-// it lua_held_list() on a FatFs image (tests/test_lua_dir.c).
+// it lua_held_list() over the card in memory and over ext4 (tests/test_lua_dir.c).
 
 #ifndef SOS_LUA_DIR_H
 #define SOS_LUA_DIR_H

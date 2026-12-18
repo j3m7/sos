@@ -6,7 +6,7 @@
 // - card: yields to whatever owns the card, never mounts one; hashes /var/conf/tls/roots.pem 2 KB a
 //   step. Nothing stays open between steps (#562): each step opens the file, seeks to where the
 //   last one stopped, reads, and closes it, so `tls roots add` can replace the file meanwhile
-//   (FatFs refuses to rename an open file). A file replaced or a card changed between steps
+//   (the layer refuses a rename over an open file). A file replaced or a card changed between steps
 //   ends the run as SKIP; the next run hashes it whole.
 //   core/statecheck.c judges.
 // - sd-bus: the counters files/sdcard.c keeps in RAM, nothing sent to the card.
@@ -54,8 +54,8 @@ static bool approved(void) {
     return false;
 }
 
-// No such file, or a part of the path missing or not a directory: FatFs said FR_NO_FILE or
-// FR_NO_PATH for these, the layer may say FS_NOTDIR too.
+// No such file, or a part of the path missing or not a directory (a file on the way:
+// FS_NOTDIR).
 static bool missing(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }

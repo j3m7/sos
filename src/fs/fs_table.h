@@ -32,8 +32,8 @@
 
 #include "fs/fs_types.h"
 
-// 16 entries, as FatFs's lock had (FF_FS_LOCK). Distinct files open at once, not handles:
-// readers of one file share an entry.
+// 16 entries (the number FatFs's lock had). Distinct files open at once, not handles: readers of
+// one file share an entry.
 #define FS_TABLE_ENTRIES 16
 
 // What an open says. The layer (fs.c) maps FS_TABLE_BUSY to FS_BUSY and FS_TABLE_FULL to

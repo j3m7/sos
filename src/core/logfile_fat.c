@@ -15,13 +15,12 @@
 #include "fs/fs.h"
 
 // The last failure goes away by itself, so the writer tries again later instead of waiting for a
-// mount: memory short (FatFs allocates its long-name buffer for every open, FF_USE_LFN 3, #194);
-// the file open elsewhere (FS_BUSY: an append to a file a reader has open is refused, so an
-// SFTP get of auth.log stopped every file until a remount, #493); every lock entry held
-// (FS_NFILE); the card full (FS_NOSPC: until space is freed). FatFs gave the card full as
-// FR_DENIED, which also stood for a read-only entry or a directory in the way (FS_ACCES,
-// FS_ISDIR, FS_NOTEMPTY): those are tried again too, as they were. A disk error stays until the
-// next mount.
+// mount: memory short (FS_NOMEM; FatFs allocated its long-name buffer for every open, #194); the
+// file open elsewhere (FS_BUSY: an append to a file a reader has open is refused, so an SFTP get of
+// auth.log stopped every file until a remount, #493); every open-file table entry held (FS_NFILE);
+// the card full (FS_NOSPC: until space is freed). FatFs gave the card full as FR_DENIED, which also
+// stood for a read-only entry or a directory in the way (FS_ACCES, FS_ISDIR, FS_NOTEMPTY): those
+// are still tried again too, as they were then. A disk error stays until the next mount.
 static bool last_temporary;
 
 static const char *failed(fs_err_t err) {
@@ -48,11 +47,11 @@ static fs_err_t make_dirs(const char *path) {
     return FS_OK;
 }
 
-// The handle is on the caller's stack, as the FIL was: the writer runs on core 0 alone, opens,
-// writes and closes within the call, and never from inside a layer call (the layer never logs).
+// The handle is on the caller's stack: the writer runs on core 0 alone, opens, writes and closes
+// within the call, and never from inside a layer call (the layer never logs).
 bool logfile_fat_append(const char *path, const char *data, size_t n, const char **why) {
     fs_file_t f;
-    const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_APPEND;     // FA_OPEN_APPEND | FA_WRITE
+    const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_APPEND;
     fs_err_t err = fs_open(&f, &FS_SYSTEM, path, mode);
     if ((err == FS_NOPATH || err == FS_NOTDIR) && (err = make_dirs(path)) == FS_OK)
         err = fs_open(&f, &FS_SYSTEM, path, mode);
@@ -63,9 +62,8 @@ bool logfile_fat_append(const char *path, const char *data, size_t n, const char
     size_t done = 0;
     err = fs_write(&f, data, n, &done);
     bool over = fs_size(&f) >= LOGFILE_SIZE_MAX;
-    // Over FatFs the close syncs: the lines are on the card when it returns. Over ext4 they are
-    // in the open group until its next commit (docs/design/ext4.md §16): within a second, or at
-    // a `sync`, `reboot` or `poweroff`.
+    // The close doesn't sync: the lines are in the open group until its next commit
+    // (docs/design/ext4.md §16): within a second, or at a `sync`, `reboot` or `poweroff`.
     fs_err_t cr = fs_close(&f);
     if (err == FS_OK && done != n)
         err = FS_NOSPC;                     // the card is full
@@ -87,8 +85,8 @@ bool logfile_fat_append(const char *path, const char *data, size_t n, const char
     return true;
 }
 
-// Whether `path` is there: fs_stat()'s result alone. Not inlined, so its fs_stat_t (and the
-// backend's FILINFO under it) is on the stack only while it runs, not under the rename.
+// Whether `path` is there: fs_stat()'s result alone. Not inlined, so its fs_stat_t (and what the
+// backend puts under it) is on the stack only while it runs, not under the rename.
 static __attribute__((noinline)) fs_err_t stat_result(const char *path) {
     fs_stat_t st;
     return fs_stat(&FS_SYSTEM, path, &st);

@@ -125,8 +125,8 @@ TEST(card_open_rules) {
     CHECK_EQ(sdcrypt_card_open(junk, good, devkey, &info, &from_backup), SDCRYPT_OK);
     CHECK(from_backup);
 
-    // Sector 0 unreadable (#561): the backup opens the card; with no backup header, plain (FatFs
-    // then says the card can't be read); another device's backup: its reason.
+    // Sector 0 unreadable (#561): the backup opens the card; with no backup header, plain (the
+    // mount then finds no volume it can read); another device's backup: its reason.
     CHECK_EQ(sdcrypt_card_open(NULL, good, devkey, &info, &from_backup), SDCRYPT_OK);
     CHECK(from_backup);
     CHECK_MEM(info.data_key, data_key, 32);
@@ -210,7 +210,7 @@ TEST(matches_openssl) {
     sdcrypt_stop(&c);
 }
 
-// FatFs hands the driver whatever buffer the caller gave f_read/f_write, at any alignment.
+// The driver may be handed any buffer, at any alignment (FatFs passed f_read/f_write's on).
 TEST(unaligned_buffers) {
     setup();
     static sdcrypt_t c;

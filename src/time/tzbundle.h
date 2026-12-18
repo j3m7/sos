@@ -24,8 +24,8 @@
 #define TZBUNDLE_LINE_MAX    (TZBUNDLE_NAME_MAX + 1 + TZBUNDLE_RULE_MAX)   // a zone line's text
 #define TZBUNDLE_NEAR        3      // closest names offered for one that isn't found
 // The buffer lines are read into: room for the longest zone line and its newline, with some to
-// spare, because the file layer's fs_gets() (fs/fs.h), as FatFs's f_gets() in this build, fills a
-// few bytes less than it is given (4 less), and for the header.
+// spare, because the file layer's fs_gets() (fs/fs.h), as FatFs's f_gets() in SOS's build did,
+// fills a few bytes less than it is given (4 less), and for the header.
 #define TZBUNDLE_READ_MAX    160
 
 // The next line into buf (cap bytes, NUL-terminated, the newline kept if it fits), as fgets()

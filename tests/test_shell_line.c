@@ -4718,7 +4718,7 @@ TEST(glob_refused_changes_never_start) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
-// §4.5: what the walk makes FatFs read is counted: the entries, and each directory opened past
+// §4.5: what the walk makes the card read is counted: the entries, and each directory opened past
 // the first at a fixed price (16); a part without wildcards is read for, not stat()ed.
 TEST(glob_counts_what_the_walk_reads) {
     static char names[600][16];
@@ -8737,7 +8737,7 @@ TEST(a_script_is_checked_before_anything_runs) {
     script_run(&io_plain, big);
     CHECK_HAS("sh: x.sh: over 16 KB: not run; nothing ran");
     shell_end(&sh);
-    // A file of 4 GiB or more on exFAT is said to be UINT32_MAX bytes (script_fs.c, #758), not
+    // A file of 4 GiB or more is said to be UINT32_MAX bytes (script_fs.c, #758), not
     // its size's low 32 bits (4 GiB + 100 would read as 100): refused too, before a line runs.
     start(&io_plain);
     ff_reset();

@@ -198,29 +198,23 @@ static bool pack(const fs_stat_t *st, uint8_t *buf, uint32_t cap, uint32_t *used
     return true;
 }
 
-// The place after the entry fs_readdir() just returned: fs_dir_tell(), over FatFs the offset just
-// past the entry's set (or its last slot, when the set ends the directory's space; a seek there
-// lands on a secondary entry, which FatFs's dir_read() skips). FatFs frees a deleted entry's
-// slots in place and never moves the sets after them, so a place kept as "after this entry"
-// stays right whatever the script deletes (#990). Entries made between two pages: one in a slot
-// after the place is seen, one in a freed slot before it isn't (tests/test_lua_held.c). That
-// holds because a request that can make an entry in the held directory lets go of it first
-// (lua_host.c serve()): an open FatFs DIR doesn't see its directory grow past the size it opened
-// with. Over ext4 the place is the entry's hash key (listings go in hash order): an entry made or
-// deleted anywhere leaves the others' keys, so the rule holds there too, whatever moves.
+// The place after the entry fs_readdir() just returned: fs_dir_tell(), the entry's hash key
+// (listings go in hash order). An entry made or deleted anywhere leaves the others' keys, so a
+// place kept as "after this entry" stays right whatever the script deletes (#990). Entries made
+// between two pages: one whose key is after the place is seen, one before it isn't
+// (tests/test_lua_held.c). A request that can make an entry in the held directory lets go of it
+// first (lua_host.c serve()), as FatFs needed: its places were byte offsets, and an open FatFs
+// DIR didn't see its directory grow past the size it opened with.
 static uint64_t entry_place(const lua_held_t *h) {
     return fs_dir_tell(&h->d);
 }
 
-// A directory just opened again, moved to the place (#1036): fs_dir_seek() gets there by the
-// cluster chain over FatFs, not by reading the entries before it. The set found there may be gone
-// (freed, or overlapped by a newer set that starts earlier: FatFs's dir_read() then skips its
-// secondary entries to the next set), which leaves the next entry after the place first. A place at
-// or past the directory's end (one removed and made again with the same identity, shorter) reads as
-// the end. A place is the backend's own (fs_dir_tell() after an entry), passed back unchanged: over
-// ext4 it is no multiple of FatFs's 32-byte entries. One the backend refuses (FS_INVAL: not a place
-// it gave, which only a damaged iterator on core 1 could send) ends the listing, as a place past
-// the end does, rather than reading as "invalid name".
+// A directory just opened again, moved to the place (#1036): fs_dir_seek() goes to the key, not by
+// reading the entries before it. The entry there may be gone, which leaves the next entry after the
+// place first; a place past the last key reads as the end. A place is the backend's own
+// (fs_dir_tell() after an entry), passed back unchanged. One the backend refuses (FS_INVAL: not a
+// place it gave, which only a damaged iterator on core 1 could send) ends the listing, as a place
+// past the end does, rather than reading as "invalid name".
 static fs_err_t seek_place(lua_held_t *h, uint64_t resume) {
     return fs_dir_seek(&h->d, resume);
 }
@@ -244,10 +238,9 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
         *id = h->id;
         return FS_OK;                           // the end, already reached
     }
-    // Kept open from the last page: another writer (a shell, SFTP) may have grown the directory
-    // past the size the FatFs DIR opened with, which FatFs then reads as damage (FS_CORRUPT or
-    // FS_NOENT through the layer). Such an error closes it and reads on
-    // by place, once, before it is believed.
+    // Kept open from the last page: an error on it closes it and reads on by place, once, before
+    // it is believed. (FatFs read a directory another writer had grown past the size its DIR
+    // opened with as damage, FS_CORRUPT or FS_NOENT through the layer.)
     // Decided before the block below opens it: a directory opened for this page isn't kept.
     bool kept = held && h->open && !retried;
     if (!held || !h->open) {                    // new, or closed while idle: open, find the place
@@ -261,10 +254,9 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
             return err;
         }
         opened(h);
-        // The identity (fs_dir_id()): over FatFs the first cluster (0 for the root). It stays
-        // when a directory grows (a contiguous one turned into a FAT chain keeps its first
-        // cluster). One removed and made again between pages may get the same first cluster
-        // back and go unnoticed, as a file rewritten in place can for sos.lines.
+        // The identity (fs_dir_id()): the inode number, which stays when a directory grows. One
+        // removed and made again between pages may get the same inode back and go unnoticed
+        // (the generation isn't kept here).
         fs_id_t fid = {0, 0};
         fs_dir_id(&h->d, &fid);
         h->id = fid.ino;

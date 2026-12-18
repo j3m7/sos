@@ -37,8 +37,8 @@ static ffile_t *ff_find(const char *path) {
 }
 
 // A file `path` (absolute) with `text`: a new one, or saved again (a new time) when `same_id`
-// is false; with it, the bytes change and the identity doesn't (an edit within FatFs's 2 s, at
-// the same size and cluster).
+// is false; with it, the bytes change and the identity doesn't (an edit within the same second,
+// at the same size and inode).
 static void ff_write(const char *path, const char *text, size_t len, bool same_id) {
     ffile_t *f = ff_find(path);
     if (!f) {

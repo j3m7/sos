@@ -45,7 +45,7 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
-#define PATH_LEN    256             // FatFs long names are up to 255 characters
+#define PATH_LEN    256             // a path of up to 255 bytes, and its NUL
 #define STEP_US     20000           // work per job step before letting the main loop run
 #define GZ_BUF      4096            // input and output buffers
 // Heap left free while a job runs: heap_reserve(), 64 KB and 64 KB more for each TLS connection
@@ -154,9 +154,9 @@ static void file_done(shell_t *sh, gzjob_t *j) {
                  (unsigned long long)(us ? out_bytes * 1000000 / 1024 / us : 0));
 }
 
-// What is at `path`, asked as the shell: FS_OK and *dir, or why not. The root, which f_stat()
-// refused (FatFs reads no entry for it), is not asked about: FS_INVAL, as FatFs's
-// FR_INVALID_NAME, where the layer would say a directory. In a frame of its own, so that the
+// What is at `path`, asked as the shell: FS_OK and *dir, or why not. The root, which FatFs's
+// f_stat() refused (it read no entry for it), is not asked about: FS_INVAL, as FatFs's
+// FR_INVALID_NAME was, where the layer would say a directory. In a frame of its own, so that the
 // fs_stat_t (288 bytes) is on the stack only while the layer is asked.
 static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path, bool *dir) {
     if (!strcmp(path, "/"))
@@ -309,7 +309,7 @@ static bool put_out(shell_t *sh, gzjob_t *j) {
     }
     size_t bw;
     fs_err_t err = fs_write(&j->out, j->out_buf + j->out_pos, n, &bw);
-    if (err == FS_NOSPC) {                  // a short write: FatFs's FR_OK with fewer bytes
+    if (err == FS_NOSPC) {                  // a short write
         file_failed(sh, j, "card full");
         return false;
     }

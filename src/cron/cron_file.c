@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // cron_port.h's files on the board: /var/conf/cron.tab and its .part and .old, through the file
-// layer (src/fs). Apart from cron_board.c so that a host test runs it over the FatFs backend.
+// layer (src/fs). Apart from cron_board.c so that a host test runs it over the card in memory.
 
 #include <stdint.h>
 
@@ -74,7 +74,7 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
 }
 
 // 0, CRON_FILE_NONE for a name that isn't there (or a directory on the way, missing or a file:
-// FS_NOPATH over FatFs, FS_NOTDIR for a file over ext4), or -1.
+// FS_NOPATH, FS_NOTDIR for a file), or -1.
 static int name_result(fs_err_t err) {
     if (err == FS_OK)
         return 0;

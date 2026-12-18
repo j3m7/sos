@@ -159,7 +159,7 @@ typedef struct {
     const char *yield;                  // non-NULL: the card's owner is busy (the SKIP text)
     bool mounted;
     bool locked;            // an encrypted card is in and doesn't open
-    const char *fs;                     // "exFAT"
+    const char *fs;                     // "ext4"
     bool encrypted;
     statecheck_path_t var_log, certs;
     bool approved;                      // settings()->certs_hash is set

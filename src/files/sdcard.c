@@ -187,8 +187,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
 // The card's size, from what init stored: it can't change while the card stays initialized, and
 // asking the card again isn't safe. The driver leaves a multi-block write (CMD25) open between
 // calls so that contiguous writes can go on; its size query (CMD9) doesn't close it first, so a
-// query right after a long write (f_mkfs asks again at the end of a format, after writing the
-// FATs) lands inside the open write, and the card rejects the next write with nonsense status
+// query right after a long write (FatFs's f_mkfs asked again at the end of a format, after writing
+// the FATs) lands inside the open write, and the card rejects the next write with nonsense status
 // bits (issue #247: FAT32 formats failed with 1572). Only without a stored size is the card asked,
 // after closing any open write.
 static uint32_t get_num_sectors_cached(sd_card_t *c) {
@@ -1077,7 +1077,7 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "crypt:  none (a plain card)\n");
     }
     if (err != FS_OK) {
-        shell_printf(sh, "free:   f_getfree failed: %s\n", why.words);
+        shell_printf(sh, "free:   can't read the free space: %s\n", why.words);
         return;
     }
     shell_printf(sh, "volume: %s, %llu MB, %llu MB free, block %llu bytes\n", vol.kind,
@@ -2412,8 +2412,8 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    // Contiguous sectors from the volume's first. (The line below still names them the root
-    // directory, as the measurements of #1005 did; on the card as it is now they aren't.)
+    // Contiguous sectors from the volume's first (FatFs's root directory sat there in the
+    // measurements of #1005).
     uint32_t start = 0;
     uint32_t raw_off = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     if ((uint64_t)start + n + raw_off > card.state.sectors) {
@@ -2429,7 +2429,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         shell_job_failed(sh);
         return;
     }
-    shell_printf(sh, "%lu sectors from %lu (root directory), %s card, SPI %lu kHz\n",
+    shell_printf(sh, "%lu sectors from %lu (the volume's start), %s card, SPI %lu kHz\n",
                  (unsigned long)n, (unsigned long)start,
                  card_kind == KIND_ENCRYPTED ? "encrypted" : "plain",
                  (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));

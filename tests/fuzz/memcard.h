@@ -22,10 +22,9 @@
 // 2026-11-28 12:00 UTC, as is every file written later. Then fs_init() with the oracle's backend.
 void memcard_reset(void);
 
-// The date and time a file's stat gives, as FatFs's fdate and ftime, read as the FatFs backend
-// reads them (fs_fat.c's fat_seconds(): a date of 0 is no time at all, whatever the time),
-// in place of 2026-11-28 12:00. It aborts for a path that isn't a file on the card.
-void memcard_set_date(const char *path, uint16_t fdate, uint16_t ftime);
+// The time a file's stat gives (UTC seconds), in place of 2026-11-28 12:00. It aborts for a path
+// that isn't a file on the card.
+void memcard_set_mtime(const char *path, int64_t t);
 
 // The backend's readdir calls (each reads an entry or the end), since the program started.
 extern unsigned memcard_readdirs;

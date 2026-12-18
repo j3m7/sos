@@ -27,7 +27,7 @@
 
 // --- the card: the layer's in memory (src/fs/fs_mem.c) ------------------------------------------
 
-// Times as FAT keeps them (UTC seconds, even): the day the test's files were put, and the clock
+// Times (UTC seconds): the day the test's files were put, and the clock
 // that stamps a file the editor writes, at noon the next day.
 #define DAY ((int64_t)1735603200)                   // 2024-12-31 00:00
 #define HOUR 3600
@@ -256,7 +256,7 @@ TEST(our_own_leftover_is_replaced) {
     put("/x", "old\n", DAY + 2 * HOUR);
     CHECK(edit("/x"));
     key('Z');
-    // A rename FatFs refuses: the FatFs backend reads it as no room for the new name (map_at())
+    // A rename refused for want of room for the new name (ext4_room_to_add(): FS_NOSPC)
     fs_mem_fail(FS_MEM_RENAME, 1, FS_NOSPC);
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as") != NULL);
@@ -266,7 +266,7 @@ TEST(our_own_leftover_is_replaced) {
     quit();
 }
 
-// exFAT sizes are 64-bit: 4 GB + 5 bytes is too big, not 5 bytes (F189).
+// Sizes are 64-bit: 4 GB + 5 bytes is too big, not 5 bytes (F189).
 TEST(a_size_past_four_gigabytes_is_too_big) {
     reset();
     put("/big", "12345", DAY + 2 * HOUR);
@@ -372,7 +372,7 @@ TEST(the_card_is_reached_as_the_shells_cred) {
     quit();
 }
 
-// The root is no file to edit, in FatFs's f_stat()'s words ("invalid name"), as before the layer.
+// The root is no file to edit, in the words FatFs's f_stat() gave ("invalid name"), kept.
 TEST(the_root_is_an_invalid_name) {
     reset();
     CHECK(!edit("/"));

@@ -26,7 +26,7 @@ static void put(const timeconv_cal_t *c, const char *abbr, int form, char *buf, 
             abbr = pad;
     }
     // Fields bounded to their digits, so the compiler sees the text fits; same result for any
-    // year a FAT date or a certificate can hold.
+    // year a file's date or a certificate can hold.
     unsigned y = (unsigned)c->year % 10000u, mo = (unsigned)c->month % 100u,
              d = (unsigned)c->day % 100u, h = (unsigned)c->hour % 100u,
              mi = (unsigned)c->min % 100u, s = (unsigned)c->sec % 100u;
@@ -102,16 +102,4 @@ unsigned tzshow_parses(void) {
 
 void tzshow(int64_t t, int form, char *buf, unsigned len) {
     tzshow_format(tzshow_rule(), t, form, buf, len);
-}
-
-void tzshow_fat(uint16_t fdate, uint16_t ftime, int form, char *buf, unsigned len) {
-    timeconv_cal_t c = {
-        .year = (fdate >> 9) + 1980, .month = (fdate >> 5) & 15, .day = fdate & 31,
-        .hour = ftime >> 11, .min = (ftime >> 5) & 63, .sec = (ftime & 31) * 2,
-    };
-    int64_t t;
-    if (timeconv_from_cal(&c, &t))
-        tzshow(t, form, buf, len);
-    else
-        put(&c, "UTC", form, buf, len);
 }

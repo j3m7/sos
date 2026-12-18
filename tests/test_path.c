@@ -99,7 +99,8 @@ TEST(protected_dir_spellings) {
     CHECK(path_is_protected("/docs/../sys/x"));   // ".." is followed
     CHECK(path_is_protected("/a/b/../../sys"));
     CHECK(path_is_protected("/../sys"));          // ".." clamped at the root
-    // ".." is also taken as staying where it is (as FatFs read it on exFAT, #299): refusing more.
+    // ".." is also taken as staying where it is (as FatFs read it on exFAT, #299): kept, refusing
+    // more.
     CHECK(path_is_protected("/sys/../x"));
     CHECK(!path_is_protected("/x/../y"));
     // A name is its bytes: these are names in /sys, so protected...
@@ -148,7 +149,7 @@ TEST(conf_dir_spellings) {
     CHECK(path_is_protected("/var/tmp/../conf/x"));
     CHECK(path_is_protected("/docs/../var/conf"));
     CHECK(path_is_protected("/var/conf/../conf/x"));
-    CHECK(path_is_protected("/var/conf/../mail"));   // /var/conf/mail on exFAT
+    CHECK(path_is_protected("/var/conf/../mail"));   // /var/conf/mail as exFAT read it
     CHECK(!path_is_protected("/VAR."));
     CHECK(path_is_protected("/var/conf\x01"));      // fails closed like /sys
 }
@@ -161,7 +162,7 @@ TEST(protected_dir_fails_closed) {
     lng[0] = '/';
     lng[sizeof(lng) - 1] = '\0';
     CHECK(path_is_protected(lng));                  // too long to check
-    // FatFs ends a path at a control character: "/sys\x01" is "/sys" to it.
+    // FatFs ended a path at a control character: "/sys\x01" was "/sys" to it.
     CHECK(path_is_protected("/sys\x01"));
     CHECK(path_is_protected("/sys\x01zz/y"));
     CHECK(path_is_protected("/sys\tz"));
@@ -245,7 +246,7 @@ TEST(name_check) {
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         CHECK(path_name_check(bad[i]) != NULL);
 
-    // 255 UTF-16 units at most: 255 ASCII, or 127 emoji (2 units each) plus one.
+    // 255 bytes at most (ext4's limit): 255 ASCII, or 63 emoji (4 bytes each) plus 3 bytes.
     static char name[1024];
     memset(name, 'n', 255);
     name[255] = '\0';
@@ -254,12 +255,18 @@ TEST(name_check) {
     name[256] = '\0';
     CHECK(path_name_check(name) != NULL);
     char *p = name;
+    for (int i = 0; i < 63; i++)
+        p += sprintf(p, "\xf0\x9f\x98\x80");
+    strcpy(p, "nnn");
+    CHECK(path_name_check(name) == NULL);
+    strcpy(p, "nnnn");
+    CHECK(path_name_check(name) != NULL);
+    // 127 emoji were 254 UTF-16 units, under FatFs's limit; as 508 bytes, over ext4's.
+    p = name;
     for (int i = 0; i < 127; i++)
         p += sprintf(p, "\xf0\x9f\x98\x80");
-    strcpy(p, "n");
-    CHECK(path_name_check(name) == NULL);
-    strcpy(p, "nn");
     CHECK(path_name_check(name) != NULL);
+    CHECK(!strcmp(path_name_check(name), "too long"));
 }
 
 TEST_MAIN(

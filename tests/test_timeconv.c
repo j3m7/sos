@@ -89,7 +89,7 @@ TEST(matches_libc) {
 }
 
 // timeconv_from_tm() stands in for mktime() in UTC: the same answer as the C library's timegm(),
-// for fields in range and for ones that carry (FatFs dates can hold month 0 or day 0).
+// for fields in range and for ones that carry (FAT dates could hold month 0 or day 0).
 TEST(from_tm_matches_timegm) {
     CHECK_EQ(timeconv_from_tm(70, 0, 1, 0, 0, 0), 0);
     CHECK_EQ(timeconv_from_tm(126, 10, 26, 12, 34, 56), 1795696496);   // 2026-11-26 12:34:56

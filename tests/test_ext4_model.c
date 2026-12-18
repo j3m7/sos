@@ -5,11 +5,11 @@
 // against the card itself: the file layer over the ext4 backend on a RAM disk. The model is
 // written apart from the backend, so nothing but this says the two read a path alike.
 //
-// Over a small tree with the protected directories in it, and beside them the names that are
-// the same on exFAT and others here (/SYS, "/sys.", "/var "), names that look like "." and ".."
-// and aren't ("...", ".. ", ". "), and names with bytes past 0x7f, seeded random paths are made
-// of those names, ".", "..", a name that isn't there, '/' and now and then '\' (a byte of a name,
-// not a separator), doubled and trailing separators, and now and then a character the layer
+// Over a small tree with the protected directories in it, and beside them the names that were the
+// same on exFAT and are others here (/SYS, "/sys.", "/var "), names that look like "." and ".." and
+// aren't ("...", ".. ", ". "), and names with bytes past 0x7f, seeded random paths are made of
+// those names, ".", "..", a name that isn't there, '/' and now and then '\' (a byte of a name, not
+// a separator), doubled and trailing separators, and now and then a character the layer
 // refuses (anywhere in a name) or no '/' at the start. For each:
 //   - the model says nothing reaches the card exactly where the layer says FS_INVAL;
 //   - where the card finds an entry, the model's path names the same entry (by its identity),

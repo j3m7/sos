@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The writing side of tar (docs/design/archives.md §6.7): the header blocks for a file or a
-// directory, and the zeros that end an archive. Pure C (no FatFs, no allocation), host tested
+// directory, and the zeros that end an archive. Pure C (no file layer, no allocation), host tested
 // (tests/test_tar_write.c: read back by files/tar_parse.h, and by GNU tar and bsdtar when the
 // host has them); files/tar.c writes what it makes, then the file's data padded to a block.
 //

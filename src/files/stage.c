@@ -107,9 +107,8 @@ static bool card_changed(const stage_t *s) {
 }
 
 // Close .new if it is open, and give back the files hold taken when it opened (#849). Once only:
-// `open` goes false. On a changed card the layer says the old handle is stale (FS_STALE, as
-// FatFs refused the old FIL) and files_release() of the old card's hold changes nothing
-// (files/holds.h).
+// `open` goes false. On a changed card the layer says the old handle is stale (FS_STALE) and
+// files_release() of the old card's hold changes nothing (files/holds.h).
 static fs_err_t close_new(stage_t *s) {
     if (!s->open)
         return FS_STALE;

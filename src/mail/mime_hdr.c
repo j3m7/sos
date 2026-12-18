@@ -545,7 +545,7 @@ static size_t good_seq(const uint8_t *s, size_t n, uint32_t *out) {
     return len;
 }
 
-// src's n bytes into dst, made safe byte for byte (a control, DEL, a FAT-invalid character or a
+// src's n bytes into dst, made safe byte for byte (a control, DEL, a character FAT refused or a
 // byte of a bad sequence becomes '_'), whole characters only, at most `lim` bytes. A character
 // the terminal shows as '.' and the line editor won't take (bidi controls, zero-width ones:
 // termtext_hidden()) becomes one '_' (#529): "invoice<U+202E>fdp.exe" can't pass for another

@@ -91,8 +91,7 @@ bool fullcheck_hash_matches(const bootkey_hash_t *h, const uint8_t computed[32])
 
 // SKIP, "not checked: not in the ext4 build yet", whatever the card (docs/design/ext4.md §7,
 // decision §12, 48): the exFAT checker it ran went in ext4.md §17's step 3, and the on-board
-// check comes later as a card job (docs/design/card-jobs.md §8). The FatFs build CI keeps until
-// step 5 says the same.
+// check comes later as a card job (docs/design/card-jobs.md §8).
 void fullcheck_judge_sd(health_result_t *out);
 
 #endif

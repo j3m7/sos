@@ -26,11 +26,11 @@
 // it to FA_OPEN_EXISTING, 0, so it was lost (#521).
 #define SFTP_FS_EXCL 0x40
 
-// A write past the end leaves a gap, which SFTP says reads as zeros. Over FatFs the layer's
-// extending seek allocates clusters without writing them (and without TRIM), so the gap would
-// read back whatever the card held there before, deleted files included: it is written with
-// zeros instead, up to this much; a larger gap is refused (#521, audit F116). Clients write in
-// order; only a resumed or odd transfer leaves one at all.
+// A write past the end leaves a gap, which SFTP says reads as zeros. FatFs's extending seek
+// allocated clusters without writing them (and without TRIM), so the gap read back whatever the
+// card held there before, deleted files included: it is written with zeros instead, up to this
+// much; a larger gap is refused (#521, audit F116). Clients write in order; only a resumed or odd
+// transfer leaves one at all.
 #define SFTP_FS_GAP_MAX (1024 * 1024)
 
 // The session being served. wolfSSH's file calls carry none, so the SSH server (sshd.c) names it
@@ -64,14 +64,15 @@ int sftp_fs_open(const char *path, int flags);
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int *offset);
 int sftp_fs_close(int fd);
-// Directory handles (OPENDIR, CLOSE), opened through the file layer as the session's credential. Each holds a
-// FatFs lock slot while open, so they are counted: SFTP_MAX_DIRS_SESSION per session (`session`
-// names it: wolfSSH's WOLFSSH), and SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open
-// files (sftp_fs.c). opendir returns 0, or -1 (refused, or the layer failed); closedir gives one
-// of the session's places back. The handle stays where it was opened until it is closed (the
-// layer knows it by its address): sftp_wolf.c keeps it in a heap block of its own. dirs_full is
-// true when one more of `session`'s would be refused by a limit: wolfSSH (the patched
-// wolfsftp.c) asks it before opening, and refuses with FAILURE "Too Many Open Directory Handles".
+// Directory handles (OPENDIR, CLOSE), opened through the file layer as the session's credential.
+// Each holds one of the layer's handle records (FS_HANDLES, fs.h) while open, so they are
+// counted: SFTP_MAX_DIRS_SESSION per session (`session` names it: wolfSSH's WOLFSSH), and
+// SFTP_MAX_DIRS in all, within SFTP_MAX_OPEN with the open files (sftp_fs.c). opendir returns 0, or
+// -1 (refused, or the layer failed); closedir gives one of the session's places back. The handle
+// stays where it was opened until it is closed (the layer knows it by its address): sftp_wolf.c
+// keeps it in a heap block of its own. dirs_full is true when one more of `session`'s would be
+// refused by a limit: wolfSSH (the patched wolfsftp.c) asks it before opening, and refuses with
+// FAILURE "Too Many Open Directory Handles".
 bool sftp_fs_dirs_full(const void *session);
 int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);
 int sftp_fs_closedir(fs_dir_t *dir, const void *session);
@@ -82,20 +83,20 @@ int sftp_fs_rename(const char *from, const char *to);
 int sftp_fs_mkdir(const char *path);
 int sftp_fs_rmdir(const char *path);
 
-// SETSTAT and FSETSTAT (sftp_wolf.c, #676). FAT keeps one time per entry, the modification time,
-// and has no owner or Unix permissions: sizes and modification times are set; owner and
-// permission changes, and access times, are accepted and ignored. Every one passes the write
-// rule (fs_may_change()) for the path (a handle's: the one it was opened with), and the path must
-// exist as an entry: not the root, nor a path ending in "." or "..", which FatFs can't stat. Each
-// returns 0, or -1 on failure.
+// SETSTAT and FSETSTAT (sftp_wolf.c, #676). Sizes and modification times are set; owner and
+// permission changes, and access times, are accepted and ignored, as when the card was FAT (one
+// time per entry, no owner or Unix permissions). Every one passes the write rule (fs_may_change())
+// for the path (a handle's: the one it was opened with), and the path must exist as an entry: not
+// the root, nor a path ending in "." or "..", which FatFs couldn't stat. Each returns 0, or -1 on
+// failure.
 int sftp_fs_setstat_check(const char *path);    // for an owner or permission change
 int sftp_fs_fsetstat_check(int fd);
 // To `size` bytes: shorter cuts the file; longer adds zeros, up to SFTP_FS_GAP_MAX.
 int sftp_fs_truncate(const char *path, uint64_t size);
 int sftp_fs_ftruncate(int fd, uint64_t size);
 // The modification time (Unix time). A handle's file is synced first, so its close doesn't stamp
-// it again; a later write does, as on Unix. A time FAT can't hold (before 1980) is accepted and
-// leaves the date as it was.
+// it again; a later write does, as on Unix. A time the card can't hold (fs_time_ok(): after
+// 2038) is accepted and leaves the date as it was.
 int sftp_fs_settime(const char *path, uint32_t mtime);
 int sftp_fs_fsettime(int fd, uint32_t mtime);
 

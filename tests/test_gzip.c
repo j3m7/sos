@@ -872,7 +872,7 @@ TEST(a_colon_or_a_control_character_is_an_invalid_name) {
     check_released();
 }
 
-// The root is not looked up for gzip's directory check, as f_stat() refused it (FatFs reads no
+// The root is not looked up for gzip's directory check, as FatFs's f_stat() refused it (it read no
 // entry for it): gzip goes on to the output's name as before, where the layer's stat would have
 // called the root a directory.
 TEST(gzip_of_the_root_says_what_it_said) {

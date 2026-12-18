@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Message file names in the Maildir (docs/design/email-sync.md §4, P2): "<uid>.<uidvalidity>.sos"
-// plus the info part ";2,<flags>" (Maildir++ with ';' for ':', which FAT refuses). The flags are
-// those the server had when the message was downloaded, in ASCII order (D draft, F flagged,
-// R replied, S seen, T trashed); the name never changes afterwards (P2: renaming costs ~350 ms on
-// FAT; the state file holds the flags since). The UID in the name finds a message's file without
-// scanning the directory. Pure C, host-tested.
+// plus the info part ";2,<flags>" (Maildir++ with ';' for ':', which the file layer refuses, as
+// FAT did). The flags are those the server had when the message was downloaded, in ASCII order (D
+// draft, F flagged, R replied, S seen, T trashed); the name never changes afterwards (P2: renaming
+// cost ~350 ms on FAT; the state file holds the flags since). The UID in the name finds a
+// message's file without scanning the directory. Pure C, host-tested.
 
 #ifndef SOS_MAIL_MAILDIR_H
 #define SOS_MAIL_MAILDIR_H

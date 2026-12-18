@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The file layer (docs/design/ext4.md §4): one interface between SOS's callers and the file
-// system on the card, so that the card can move from FatFs to ext4 without every caller
+// system on the card (ext4), so that the card could move from FatFs to ext4 without every caller
 // changing twice. The layer checks what is the same over every backend (who may change a path,
 // which files are open, whether a handle's card is still the one mounted) and sends the rest to
 // one backend, chosen at run time by fs_init().
@@ -38,7 +38,7 @@ typedef enum {
     FS_BUSY,                            // open elsewhere (the open-file table, §4.3)
     FS_NOSPC,                           // the card is full (a short write says it too)
     FS_NFILE,                           // the open-file table or the handle records are full
-    FS_NAMETOOLONG,                     // a name over 255 UTF-16 units
+    FS_NAMETOOLONG,                     // a name over 255 bytes
     FS_INVAL,                           // a bad argument or name
     FS_IO,                              // the card failed a read or write
     FS_NOMEM,                           // the backend could not allocate
@@ -53,9 +53,9 @@ typedef enum {
 // The words for a code ("no such file"); never NULL.
 const char *fs_strerror(fs_err_t err);
 
-// Why a volume call failed (fs_volume(), fs/fs_vol.h), in the backend's own words and code, for
-// the messages that print both ("mount failed: %s (%d)"): over FatFs FRESULT_str() and the
-// FRESULT, over lwext4 its error's words and errno. words is never NULL once a call has failed.
+// Why a volume call failed (fs_volume(), fs/fs_vol.h), in the backend's own words and code, for the
+// messages that print both ("mount failed: %s (%d)"): lwext4's error's words and errno. words is
+// never NULL once a call has failed.
 typedef struct {
     const char *words;
     int code;
@@ -88,8 +88,8 @@ bool fs_may_change(const fs_cred_t *who, const char *path);
 
 // Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL
 // only if it is missing (FS_EXIST otherwise: every `.part`), with TRUNC emptied if it is there.
-// APPEND places the handle at the end once, when it opens (FatFs's FA_OPEN_APPEND, lwext4's
-// "a"), not at each write. EXCL or TRUNC without CREATE, or EXCL with TRUNC, are FS_INVAL.
+// APPEND places the handle at the end once, when it opens (lwext4's "a"), not at each write. EXCL
+// or TRUNC without CREATE, or EXCL with TRUNC, are FS_INVAL.
 #define FS_O_READ   0x01u
 #define FS_O_WRITE  0x02u
 #define FS_O_CREATE 0x04u
@@ -104,18 +104,16 @@ typedef enum {
     FS_KIND_OTHER,                      // a device file, a pipe, a socket
 } fs_kind_t;
 
-// A file's or directory's identity: over ext4 the inode number and generation; over FatFs the
-// first data cluster, 0 for an empty file and for the root directory (decision 23), from
-// fs_file_id() and fs_dir_id() only: FatFs's fs_stat() and fs_readdir() give 0. Compare the size
-// and time too to see a change.
+// A file's or directory's identity: the inode number and generation (decision 23), from
+// fs_file_id(), fs_dir_id(), fs_stat() and fs_readdir(). Compare the size and time too to see a
+// change.
 typedef struct {
     uint32_t ino, gen;
 } fs_id_t;
 
 // What fs_stat() and fs_readdir() give: 288 bytes.
 typedef struct {
-    uint64_t size;                      // a directory's: the space it takes (over FatFs 0,
-                                        //   as f_stat() gives it; fs_dir_size() has it)
+    uint64_t size;                      // a directory's: the space it takes (its blocks)
     int64_t mtime;                      // UTC seconds; 0 is a date, 1970-01-01
     fs_id_t id;
     uint16_t mode, uid, gid;
@@ -220,8 +218,7 @@ fs_err_t fs_truncate(fs_file_t *f);
 // a close promises no more than that.
 fs_err_t fs_sync(fs_file_t *f);
 // The same with no handle: every change made so far is on the card when it returns (the `sync`
-// command, `poweroff`, a reboot). Over FatFs it does nothing: a file's data is written when its
-// handle is synced or closed. FS_NOCARD when nothing is mounted; FS_ROFS while the card is
+// command, `poweroff`, a reboot). FS_NOCARD when nothing is mounted; FS_ROFS while the card is
 // read-only after an error, when nothing more reaches it.
 fs_err_t fs_sync_all(void);
 fs_err_t fs_close(fs_file_t *f);
@@ -243,8 +240,8 @@ fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
 fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an empty directory
 // An existing `to` is FS_EXIST, unless `flags` has FS_RENAME_REPLACE: then a file at `to` is
 // replaced by `from` in one step, a cut leaving one or the other (docs/design/ext4.md §5.2, 3).
-// Only files: onto a directory FS_ISDIR, a directory onto a file FS_NOTDIR. Only over ext4:
-// FS_INVAL from a backend that can't (FatFs). Any other flag: FS_INVAL.
+// Only files: onto a directory FS_ISDIR, a directory onto a file FS_NOTDIR. Any other flag:
+// FS_INVAL.
 #define FS_RENAME_REPLACE 0x01u
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
 fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
@@ -258,11 +255,10 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 // for itself first, so the two don't count the same free bytes. 0 for a backend that takes none.
 size_t fs_heap_growth(size_t pool_taken);
 
-// The mounted volume as `sd` shows it: its kind ("exFAT"), its size in bytes and the allocation
-// unit (a cluster), and with FS_VOLUME_FREE its free bytes, which over FatFs may count the whole
-// allocation bitmap once after a mount (the watchdog fed, freecount.h); without it free_bytes
-// is 0. FS_NOCARD when nothing is mounted. Every failure fills *why, FS_NOCARD's too, with the
-// backend's words ("free:   f_getfree failed: %s").
+// The mounted volume as `sd` shows it: its kind ("ext4"), its size in bytes and the allocation unit
+// (a block), and with FS_VOLUME_FREE its free bytes (from the superblock); without it free_bytes is
+// 0. FS_NOCARD when nothing is mounted. Every failure fills *why, FS_NOCARD's too, with the
+// backend's words ("free:   can't read the free space: %s").
 typedef struct {
     char kind[8];
     uint64_t total, free_bytes;
@@ -278,13 +274,13 @@ fs_card_t fs_card_last(void);
 void fs_close_owner(uint8_t owner);             // everything an owner has open (§4.6)
 
 // Whether the backend holds `mtime` (UTC seconds) as a file's modification time, which
-// fs_set_times() would otherwise refuse with FS_INVAL: over FatFs 1980 to 2107 (FAT's dates, in
-// local time), over ext4 1970 to 2038. For callers that leave a date they can't keep rather than
-// fail (SFTP's setstat, as tar does). False before fs_init(). It reads no card.
+// fs_set_times() would otherwise refuse with FS_INVAL: 1970 to 2038 (ext4's 32-bit seconds). For
+// callers that leave a date they can't keep rather than fail (SFTP's setstat, as tar does). False
+// before fs_init(). It reads no card.
 bool fs_time_ok(int64_t mtime);
 
 // A helper over fs_read(), not a layer call: one line into `buf` (`cap` bytes, at least 5),
-// with f_gets()'s exact rules in SOS's FatFs build (fs_gets.c): the '\n' kept, no CR
+// with the rules of f_gets() in SOS's FatFs build, kept (fs_gets.c): the '\n' kept, no CR
 // conversion, UTF-8 checked and invalid sequences dropped, and filling stops once fewer than
 // 4 bytes of room are left, so a long line comes in pieces of about cap - 4 bytes. *len is the
 // line's length, 0 at the end of the file; an error comes back with what was read before it.

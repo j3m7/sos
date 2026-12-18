@@ -52,7 +52,7 @@ static bool read1(readahead_t *ra, uint32_t sector, uint8_t *out) {
     return readahead_read(ra, out, sector, 1, fetch, NULL);
 }
 
-// A directory scan: 64 sectors, one at a time, as FatFs reads them.
+// A directory scan: 64 sectors, one at a time, as FatFs read them.
 TEST(a_scan_reads_eight_sectors_per_command_after_the_first) {
     readahead_t ra;
     setup(&ra, CARD_SECTORS);
@@ -82,7 +82,8 @@ TEST(random_single_reads_read_one_sector_each) {
     CHECK_EQ(ra.fetches, 0u);
 }
 
-// A FAT or bitmap lookup between two of a scan's sectors doesn't end the scan's run.
+// A lookup elsewhere (FatFs's FAT or bitmap) between two of a scan's sectors doesn't end the
+// scan's run.
 TEST(a_lookup_inside_a_scan_keeps_the_run) {
     readahead_t ra;
     setup(&ra, CARD_SECTORS);

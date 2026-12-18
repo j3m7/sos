@@ -297,7 +297,7 @@ const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, con
     // Only a missing file means "no map yet": one that is there but can't be opened (a card
     // error, FS_BUSY, a directory in its place) must not be replaced by a fresh map, whose
     // indexes the queued moves don't use (#528, F044). A file on the way is missing as well
-    // (FS_NOPATH over FatFs, FS_NOTDIR over ext4).
+    // (FS_NOTDIR; FS_NOPATH for a directory missing).
     fs_err_t ofr = fs_open(f, who, targets_file, FS_O_READ);
     if (ofr != FS_OK && ofr != FS_NOENT && ofr != FS_NOPATH && ofr != FS_NOTDIR) {
         why = "the move targets file can't be read";

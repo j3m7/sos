@@ -353,9 +353,8 @@ TEST(names_are_printed_as_given_and_the_rest_continue) {
               ABC256 "  /abc\n");
     run("sha256sum /apps");
     CHECK_OUT("sha256sum: /apps: is a directory\n");
-    // The root is no name to open: FatFs's f_open() says FR_INVALID_NAME for it (NS_NONAME, ff.c)
-    // and the FatFs backend FS_INVAL (fs_fat.c), as fs_mem.c does; open_file()'s "/" case looks
-    // only at FS_NOENT.
+    // The root is no name to open: the layer says FS_INVAL for it (as FatFs's f_open() said
+    // FR_INVALID_NAME); open_file()'s "/" case looks only at FS_NOENT.
     run("sha256sum /");
     CHECK_OUT("sha256sum: /: invalid name\n");
 }
@@ -668,7 +667,7 @@ TEST(check_ignore_missing) {
     card_add("/NONE", ABC256 "  x\n" ABC256 "  y\n");
     run("sha256sum --ignore-missing -c NONE");
     CHECK_OUT("sha256sum: NONE: no file was verified (all missing)\n");
-    // A file on the way is missing too: FatFs says FS_NOPATH, ext4 FS_NOTDIR (#1268).
+    // A file on the way is missing too: FS_NOTDIR (#1268).
     card_add("/UNDER", ABC256 "  abc/x\n");
     run("sha256sum -c UNDER");
     CHECK_OUT("abc/x: missing\n0 OK, 1 missing\n");

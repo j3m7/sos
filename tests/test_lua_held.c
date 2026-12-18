@@ -295,9 +295,8 @@ TEST(identity_refuses_a_replaced_or_cut_file) {
     card_end();
 }
 
-// #1270: a rewrite in place keeps the identity (over ext4 always; over FatFs when the bytes are
-// written over without a truncate, as here): the same size with another time is refused. And
-// the generation is compared with the inode.
+// #1270: a rewrite in place keeps the identity (the inode and generation): the same size with
+// another time is refused. And the generation is compared with the inode.
 TEST(a_file_rewritten_in_place_is_refused) {
     card_new();
     CHECK(layer_put_file("/r.txt", 3 * CHUNK, 3, 0));
@@ -640,8 +639,8 @@ TEST(a_directory_that_grows_between_pages_reads_on) {
 // A directory that can't be read past some entry (the card's FS_CORRUPT on every read from
 // there) is raised, not retried without end. Closed while idle and opened again for the page,
 // it isn't "kept": opened once, the error raised. Kept open from the last page: the entries
-// before the damage come, then it is opened again by place once (over FatFs another writer's
-// growth read as damage; lua_held.c still asks) and the error is raised. Nothing is held after.
+// before the damage come, then it is opened again by place once (FatFs read another writer's
+// growth as damage; lua_held.c still asks) and the error is raised. Nothing is held after.
 TEST(a_damaged_directory_is_raised_after_at_most_one_reopen) {
     for (int idle = 0; idle < 2; idle++) {
         card_new();

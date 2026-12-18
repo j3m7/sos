@@ -16,16 +16,16 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
-#define GLOB_PATH_LEN 256       // as the file commands: FatFs long names are up to 255 characters
+#define GLOB_PATH_LEN 256       // as the file commands: up to 255 bytes, and the NUL
 // A line's reading stops past this, well inside the 8 s watchdog: GLOB_SCAN_MAX bounds the
-// entries the expander sees, this the ones it doesn't (FatFs skips deleted entries itself).
+// entries the expander sees, this the ones it doesn't (the backend skips deleted entries itself).
 #define GLOB_TIME_MAX_US 2000000u
 
 typedef struct {
     glob_fs_t fs;               // first: the expander's pointer is this one's
     shell_t *sh;
     bool open;
-    fs_dir_t dir;               // where the DIR was, its fs_stat_t where the FILINFO was
+    fs_dir_t dir;
     fs_stat_t st;
     char path[GLOB_PATH_LEN];
     uint64_t start_us;
@@ -81,8 +81,8 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
         failed(r, fs_strerror(err));
         return GLOB_OPEN_FAILED;
     }
-    // Not there, or a file: FatFs's FR_NO_PATH, FR_NO_FILE and FR_INVALID_NAME, the last now
-    // FS_INVAL or FS_NAMETOOLONG; over ext4 a file, itself or on the way, is FS_NOTDIR.
+    // Not there, or a file, itself or on the way (FS_NOTDIR); or a name the layer refuses
+    // (FS_INVAL, FS_NAMETOOLONG), as FatFs's FR_INVALID_NAME was taken.
     if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||
         err == FS_NAMETOOLONG)
         return GLOB_OPEN_NONE;
@@ -90,7 +90,7 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     return GLOB_OPEN_FAILED;
 }
 
-// Long names only: over FatFs the layer's name is the FILINFO's fname, never altname (§3.2).
+// The entry's name as the layer gives it (FatFs's 8.3 alternative names are gone, §3.2).
 static const char *dir_next(glob_fs_t *fs, bool *dir) {
     reader_t *r = reader_of(fs);
     if (too_slow(r))

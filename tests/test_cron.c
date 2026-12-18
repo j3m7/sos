@@ -196,7 +196,7 @@ int cron_port_rename(const char *from, const char *to) {
     if (fs[a].len == CRON_FILE_NONE)
         return CRON_FILE_NONE;
     if (fs[b].len != CRON_FILE_NONE || !fs_op())
-        return -1;                  // FatFs: FR_EXIST
+        return -1;                  // there already
     fs[b] = fs[a];
     fs[a].len = CRON_FILE_NONE;
     return 0;

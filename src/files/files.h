@@ -60,14 +60,13 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // fixed table of credentials has no room for gets FS_USER, never another user's.
 const fs_cred_t *files_cred_of(uint16_t uid);
 
-// FatFs writes a file's directory entry (its size and date) only at a sync or a close, so
-// until then `ls` sees a new file at size 0 and date zero, and a reset loses what was written
-// (#218). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar, gzip) calls this
-// after each write that wrote something, with `*synced_at` set to time_us_64() at the open: it
-// syncs the file when `*synced_at` (the open, or the last sync) is a second old, and then sets
-// it to now. When no sync is due it costs one clock read and a compare, so a fast writer is
-// unaffected; a sync costs a directory-sector write and a partial data-sector rewrite, at most
-// one a second per file.
+// Until a sync, what a writer wrote is only promised to reach the card within the backend's limits
+// (fs.h, fs_sync()), so a reset can lose it (#218; under FatFs `ls` also saw a new file at size 0
+// and date zero until then). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar,
+// gzip) calls this after each write that wrote something, with `*synced_at` set to time_us_64() at
+// the open: it syncs the file when `*synced_at` (the open, or the last sync) is a second old, and
+// then sets it to now. When no sync is due it costs one clock read and a compare, so a fast writer
+// is unaffected; a sync writes what is pending to the card, at most one a second per file.
 // Returns fs_sync()'s result, or FS_OK when no sync was due.
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 

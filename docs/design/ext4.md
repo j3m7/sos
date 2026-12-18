@@ -259,7 +259,7 @@ well as it can and asks again where one code hides two causes:
 |---|---|
 | `FR_NO_FILE`, `FR_NO_PATH` | `FS_NOENT`, `FS_NOPATH` |
 | `FR_DENIED` | asked again, as `files_error_at()` does: `FS_ACCES` (read-only), `FS_NOTEMPTY`, `FS_ISDIR`, `FS_NOSPC` |
-| `FR_INVALID_NAME` | `FS_NAMETOOLONG` when a name is over 255 UTF-16 units, else `FS_INVAL` |
+| `FR_INVALID_NAME` | `FS_NAMETOOLONG` when a name is over 255 UTF-16 units (255 bytes since step 9, as ext4's names), else `FS_INVAL` |
 | `FR_EXIST`, `FR_LOCKED`, `FR_TOO_MANY_OPEN_FILES` | `FS_EXIST`, `FS_BUSY`, `FS_NFILE` |
 | `FR_INVALID_OBJECT` | `FS_STALE` |
 | `FR_DISK_ERR`, `FR_INT_ERR`, `FR_NOT_READY`, `FR_NOT_ENOUGH_CORE` | `FS_IO`, `FS_CORRUPT`, `FS_NOCARD`, `FS_NOMEM` |
@@ -2272,7 +2272,7 @@ What a case can be:
 | `test_fs_layer.c` over the in-memory card (`fs_layer`) | Stays. Its exFAT expectations (the kind's name, the refused FAT32 volume) change with the in-memory card's rules |
 | the same with `FS_LAYER_TEST_OWN_LOCK` (`fs_layer_own_lock`) | Step 7, with `own_lock` |
 | the same over FatFs (`fs_layer_fatfs`) | Step 5 |
-| the same over ext4 (`fs_layer_ext4`) | Stays. The FAT side of its 24 `ext4_rules()` branches goes in step 7. The space and volume cases, built only over the in-memory card today, stay there |
+| the same over ext4 (`fs_layer_ext4`) | Stays. The FAT side of its 24 `ext4_rules()` branches goes in step 7 (done in step 9, with `ext4_rules()` itself). The space and volume cases, built only over the in-memory card today, stay there |
 | `test_fs_fat` (`fs_fat`, 21) | Step 5. 16 cases are FatFs's backend's own. Five are the layer's behaviour, and their fates are settled here and carried out in this step's small moves: |
 | `test_fs_fat`: `append_without_create` | Moves into `test_fs_layer.c`: no shared case opens a missing file to append without `FS_O_CREATE` |
 | `test_fs_fat`: `directories_named_by_themselves` | Moves into `test_fs_layer.c`, in ext4's reading (`/d/..` is the root). Its `\` spelling goes in step 7 with the separator |

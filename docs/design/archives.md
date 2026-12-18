@@ -346,7 +346,8 @@ tar czf <archive> [-C <dir>] <path>...
   end marker was found).
 - The parser is pure C over 512-byte blocks fed in any split (`tar_parse.c`), host-tested and
   fuzzed. It allocates nothing; long names and pax records go into a fixed buffer of
-  `FF_MAX_LFN` × 3 + 1 bytes (UTF-8): longer is refused, not truncated. A pax record set larger
+  766 bytes (`TAR_NAME_MAX`, sized from FatFs's longest name as UTF-8 and kept: it holds a whole
+  path or link target, not one name): longer is refused, not truncated. A pax record set larger
   than 4 KB is refused.
 
 ### 6.2 Entry types
@@ -382,7 +383,8 @@ continues.
   FAT's: a component is now refused only for what the card's names can't hold, a `:` or a
   control character (`<name>: not a valid name`), and the case rule is gone (an entry that
   differs only in case is another file). The 64-bit hashes still let a file this run made be
-  replaced without `-f`.
+  replaced without `-f`. Since step 9, a component is too long over 255 bytes, not 255 UTF-16
+  units.
 - **FAT names:** components with `"*:<>?\|`, control characters, or ending in a space or `.` are
   refused (`<name>: not a valid FAT name`). Too long (over 255 UTF-16 units per component, or
   over the path limit): refused (`<name>: name too long`). The path limit is SOS's `PATH_LEN`,

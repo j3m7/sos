@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The account files on the card: /var/conf/mail/<name> (mail/account.h has the format). Board
-// glue over FatFs; the callers are the console's `mail add` and `mail remove` (which may write
+// The account files on the card: /var/conf/mail/<name> (mail/account.h has the format). Board glue
+// over the file layer; the callers are the console's `mail add` and `mail remove` (which may write
 // there: files/path.h protects the directory from everyone else) and any shell's reads.
 
 #ifndef SOS_MAIL_STORE_H

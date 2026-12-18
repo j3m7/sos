@@ -215,9 +215,8 @@ static void files(void) {
     // Errors: each drops the hash and releases the file.
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/nothing", 4096, 1, &steps), "no such file"));
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/dir", 4096, 1, &steps), "is a directory"));
-    // The root is no name to open: FatFs's f_open() says FR_INVALID_NAME for it (NS_NONAME, ff.c)
-    // and the FatFs backend FS_INVAL (fs_fat.c), as fs_mem.c does; open_file()'s "/" case looks
-    // only at FS_NOENT.
+    // The root is no name to open: the layer says FS_INVAL for it (as FatFs's f_open() said
+    // FR_INVALID_NAME); open_file()'s "/" case looks only at FS_NOENT.
     CHECK(!strcmp(run_file(LUA_HASH_SHA256, "/", 4096, 1, &steps), "invalid name"));
     file_put(as, sizeof(as));
     fs_mem_fail(FS_MEM_READ, 4, FS_IO);         // three good reads, then the card fails

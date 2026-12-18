@@ -3,7 +3,7 @@
 //
 // src/files/partname.h: a writer's temporary name, "<path>.part", with its last component cut on a
 // character boundary so that SOS can address it (#882): the name with the suffix at most 255
-// UTF-16 units and 255 bytes, the whole path at most 253 bytes (`rm <path>` fits a typed line of
+// bytes (ext4's limit), the whole path at most 253 bytes (`rm <path>` fits a typed line of
 // 256); none when the directory leaves no room for one character.
 
 #include <stdio.h>
@@ -31,7 +31,7 @@ static bool is(const char *path, const char *want) {
     return ok;
 }
 
-#define GRIN "\xf0\x9f\x98\x80"         // U+1F600: 4 bytes, 2 UTF-16 units
+#define GRIN "\xf0\x9f\x98\x80"         // U+1F600: 4 bytes
 
 TEST(a_name_with_room_gets_dot_part) {
     CHECK(is("/a/b.txt", "/a/b.txt.part"));
@@ -64,7 +64,7 @@ TEST(a_cut_never_splits_a_character) {
     // Two-byte characters (U+00E9): 124 cut to 123 (246 bytes), whole sequences.
     CHECK(is(rep(p, "/", "\xc3\xa9", 124), strcat(rep(w, "/", "\xc3\xa9", 123), ".part")));
     // Three-byte (U+4E2D): #882's 252-byte name (84 of them) cut to 82 (246 bytes); the
-    // temporary's name is 251 bytes, so f_readdir returns it whole (FF_LFN_BUF).
+    // temporary's name is 251 bytes, within ext4's 255.
     CHECK(is(rep(p, "/", "\xe4\xb8\xad", 84), strcat(rep(w, "/", "\xe4\xb8\xad", 82), ".part")));
 }
 
@@ -123,7 +123,7 @@ TEST(a_cut_name_is_never_the_name_itself) {
 }
 
 // Every directory depth and name length, ASCII and 3-byte names: the temporary is the path's own
-// prefix plus ".part", at most 253 bytes, its name at most 255 bytes and 255 units, never the
+// prefix plus ".part", at most 253 bytes, its name at most 255 bytes, never the
 // path itself; refused exactly when the directory leaves no byte for the name.
 TEST(every_temporary_is_addressable) {
     static char p[1200];

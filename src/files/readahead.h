@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Read-ahead for the card layer (#1007, #357 option 1). FatFs reads a directory, the FAT and the
-// allocation bitmap one sector per call through its one-sector window, and the card answers each
-// with a command of its own: on dev-1 a sector read alone costs 0.78 ms (encrypted), one of 8 read
-// together 0.46 ms. When a single-sector read follows on from the one before, the next
-// READAHEAD_SECTORS are read in one command and kept; the reads after it come from RAM. A read
-// that doesn't follow on (a FAT lookup, say) still reads just its sector, so random access costs
-// what it did.
+// Read-ahead for the card layer (#1007, #357 option 1), made when FatFs read a directory, the FAT
+// and the allocation bitmap one sector per call through its one-sector window. The card answers
+// each read with a command of its own: on dev-1 a sector read alone costs 0.78 ms (encrypted), one
+// of 8 read together 0.46 ms. When a single-sector read follows on from the one before, the next
+// READAHEAD_SECTORS are read in one command and kept; the reads after it come from RAM. A read that
+// doesn't follow on (a jump elsewhere) still reads just its sector, so random access costs what it
+// did.
 //
 // The buffer holds what the volume's sectors read as, after decryption: the layer reads through
 // it, and tells it about every write it makes (readahead_wrote()), so it never holds an old copy.

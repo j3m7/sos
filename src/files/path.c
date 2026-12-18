@@ -10,8 +10,8 @@ static bool is_sep(char c) {
     return c == '/';
 }
 
-// path_resolve(), with ".." going up (dotdot_up) or staying where it is (as FatFs read it on
-// exFAT, whose directories have no ".." entry: path_is_protected() still takes both readings).
+// path_resolve(), with ".." going up (dotdot_up) or staying where it is (the reading FatFs gave
+// it on exFAT, which had no ".." entries: path_is_protected() still takes both, to refuse more).
 static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool dotdot_up) {
     if (n < 2)
         return false;
@@ -89,14 +89,15 @@ bool path_is_protected(const char *path) {
         char c = path[i];
         if (c == ':')
             return true;                        // never a name's (decision 25): refuse
-        // Nor a control character (FatFs ended the path there: "/sys\x01" was "/sys" to it).
+        // Nor a control character (the layer refuses one, decision 25; FatFs ended the path
+        // there: "/sys\x01" was "/sys" to it).
         if ((unsigned char)c < 0x20 || c == 0x7f)
             return true;
     }
-    // ".." both ways: as path_resolve() follows it (to the parent) and as FatFs did on exFAT,
-    // whose directories have no ".." entry (it stayed: "/var/conf/../x" was /var/conf/x there). A
-    // caller that resolved the path first has no ".." left; one that didn't is checked both
-    // ways, which refuses more, never less (#299).
+    // ".." both ways: as path_resolve() and ext4 follow it (to the parent) and as staying where
+    // it is ("/var/conf/../x" as /var/conf/x, the reading FatFs gave it on exFAT, which had no
+    // ".." entries). Kept to be conservative: a caller that resolved the path first has no ".."
+    // left; one that didn't is checked both ways, which refuses more, never less (#299).
     for (int up = 0; up < 2; up++) {
         // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.
         char norm[512] = {0};
@@ -172,7 +173,6 @@ const char *path_name_check(const char *name) {
         return "empty name";
     if (!strcmp(name, ".") || !strcmp(name, ".."))
         return "not a file name";
-    size_t units = 0;                           // UTF-16 code units, as FatFs counted
     for (size_t i = 0; i < len;) {
         unsigned char c = (unsigned char)name[i];
         if (c < 0x20 || c == 0x7f)
@@ -197,10 +197,9 @@ const char *path_name_check(const char *name) {
             return "not valid UTF-8";           // overlong, out of range, or a surrogate
         if (cp >= 0x80 && cp < 0xa0)
             return "has control characters";    // C1, UTF-8-encoded
-        units += cp >= 0x10000 ? 2 : 1;
         i += n;
     }
-    if (units > 255)
-        return "too long";
+    if (len > 255)
+        return "too long";                      // ext4's limit: 255 bytes (FS_NAMETOOLONG)
     return NULL;
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/time/tzbundle.c: /tz/zones.bundle as it may be on the SD card, which anyone with SFTP
-// can write. The input is a name to look up, a NUL, then the bundle's bytes (NULs and all), read
-// as fgets() or FatFs's f_gets() would (the query's length picks how short the reads stop). Any input is read to the end or to the match without going out of
-// bounds; a match is the name asked for with a rule tzrule_parse() takes, and every name offered
-// instead is a string that fits the configuration.
+// src/time/tzbundle.c: /tz/zones.bundle as it may be on the SD card, which anyone with SFTP can
+// write. The input is a name to look up, a NUL, then the bundle's bytes (NULs and all), read as
+// fgets() or fs_gets() (FatFs's f_gets()'s rules) would (the query's length picks how short the
+// reads stop). Any input is read to the end or to the match without going out of bounds; a match is
+// the name asked for with a rule tzrule_parse() takes, and every name offered instead is a string
+// that fits the configuration.
 
 #include <stdlib.h>
 #include <string.h>

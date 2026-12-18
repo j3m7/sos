@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // gzw: data in, a gzip file's bytes out, on zlib's deflate (docs/design/archives.md §5.4). The
-// writing side of files/gz.h, pure C with no FatFs or SDK: gzip (files/gzip.c) feeds it what it
-// reads from the card; tests/test_gz.c and the gz fuzz target feed it data and read it back with
+// writing side of files/gz.h, pure C with no file layer or SDK: gzip (files/gzip.c) feeds it what
+// it reads from the card; tests/test_gz.c and the gz fuzz target feed it data and read it back with
 // files/gz.h and GNU gunzip.
 //
 // Memory decides the settings: a 4 KB window (windowBits 12) and memLevel 6 take ~54 KB, where
