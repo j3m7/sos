@@ -799,7 +799,7 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
         for (int f = 0; f < LOOKS; f++) {
             char p[64];
             look_alike(all[i * LOOKS + f], sizeof(all[0]), i, f);
-            snprintf(p, sizeof(p), "/d/%s", all[i * LOOKS + f]);
+            snprintf(p, sizeof(p), "/d/%.31s", all[i * LOOKS + f]);
             CHECK(layer_put_file(p, 1, (uint32_t)(i * LOOKS + f), 0));
         }
     memset(&h, 0, sizeof(h));
@@ -841,7 +841,7 @@ TEST(removing_a_look_alike_of_the_carry_keeps_it) {
     memcpy(carry, h.carry.name, sizeof(carry));
     for (int f = 1; f < LOOKS; f++) {                   // ENTRY-NNNN, entry-NNNN., еntry-NNNN
         char p[64];
-        snprintf(p, sizeof(p), "/d/%s", all[base * LOOKS + f]);
+        snprintf(p, sizeof(p), "/d/%.31s", all[base * LOOKS + f]);
         CHECK_EQ(fs_remove(&FS_SYSTEM, p), FS_OK);
         lua_held_removed(&h, p);
         removed[base * LOOKS + f] = true;
