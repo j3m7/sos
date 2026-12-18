@@ -252,7 +252,7 @@ fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 // The mounted volume as `sd` shows it: its kind ("ext4"), its size in bytes and the allocation unit
 // (a block), and with FS_VOLUME_FREE its free bytes (from the superblock); without it free_bytes is
 // 0. FS_NOCARD when nothing is mounted. Every failure fills *why, FS_NOCARD's too, with the
-// backend's words ("free:   f_getfree failed: %s").
+// backend's words ("free:   can't read the free space: %s").
 typedef struct {
     char kind[8];
     uint64_t total, free_bytes;

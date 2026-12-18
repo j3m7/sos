@@ -1076,7 +1076,7 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "crypt:  none (a plain card)\n");
     }
     if (err != FS_OK) {
-        shell_printf(sh, "free:   f_getfree failed: %s\n", why.words);
+        shell_printf(sh, "free:   can't read the free space: %s\n", why.words);
         return;
     }
     shell_printf(sh, "volume: %s, %llu MB, %llu MB free, block %llu bytes\n", vol.kind,
