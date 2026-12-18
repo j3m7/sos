@@ -13,7 +13,8 @@ DESCRIPTION
     (settings: the extra TLS root certificates, mail accounts), or /var
     itself.
 
-    A refusal says why: 'already exists' or 'the card is full'.
+    A refusal says why: 'already exists' or 'the card is full' (also when
+    the directory holds all the subdirectories it can).
 
 SEE ALSO
     rm, ls, tls

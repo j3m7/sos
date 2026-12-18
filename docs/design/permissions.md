@@ -7,7 +7,7 @@ which gave the board named users and a root user and left ordinary users with ev
 SSH session had before (its §10). It is the "Permissions" phase of [ext4.md](ext4.md) §8.
 
 Most of it needs ext4 to be the only file system (ext4.md §8, phase 4): exFAT stores no owner
-and no mode. It is since phase 4's step 5 (2026-12-17). §15 says which steps didn't wait for
+and no mode. It has been, since phase 4's step 5 (2026-12-17). §15 says which steps didn't wait for
 that.
 
 ## 1. The problem

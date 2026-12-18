@@ -686,9 +686,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   removing entries between pages (the loop's own, or another shell's) skips none, whether core 0
   kept the directory open or opened it again (#990). Removing an entry of the directory being
   listed keeps it open; any other request (reading one of its files, another loop) closes it, and
-  the next page opens it again and finds its place by reading up to it. A directory replaced
-  meanwhile (another first cluster) fails the loop with "the directory was replaced while being
-  read"; one removed and made again on the same first cluster may go unnoticed.
+  the next page opens it again and goes back to its place (the last entry's hash). A directory
+  replaced meanwhile (another inode, or the same one with a new generation) fails the loop with
+  "the directory was replaced while being read".
 - **How it works:** core 1 never touches the card, network or shells. Each `sos` call is a
   request that core 0's main loop answers (one per pass; an HTTPS request is answered once its
   headers or the next piece of its body are in, with the main loop going on meanwhile); output goes through a buffer that the

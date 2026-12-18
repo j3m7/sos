@@ -1027,7 +1027,7 @@ self-check's error line; there must be none. Times from that run are not compare
    §9.5 (Release, then Debug with the self-check). Needs #1007 merged for the combined figures.
 5. **On by default** once the board runs of §9.5 and a soak on dev-1 pass (§12, decisions 9 and
    13: 24 h of normal use plus a scripted create/mv/rm loop in a 2,000-file directory; the
-   procedure is [dirtable-soak.md](../dirtable-soak.md), the loop `tools/board/dirtable-soak.py`); #357,
+   procedure was dirtable-soak.md (deleted in step 4), the loop `tools/board/dirtable-soak.py`); #357,
    [email-sync.md](email-sync.md)'s cost text (§5: "a rename takes about 0.7 s") and the mail cap's
    reasoning updated (the cap itself stays at 2,000 for v0.2.0, revisited with the soak's data).
    If the soak isn't done when v0.2.0 is released, v0.2.0 ships with `SOS_FEATURE_DIRTABLE` built
@@ -1035,8 +1035,7 @@ self-check's error line; there must be none. Times from that run are not compare
    timing on the board (decision 15).
    **On by default since 2026-12-06**, by the user's decision: the board runs passed, and the
    dev-1 soak was stopped early by the user, clean. A full soak runs before v0.2.0 is cut, from
-   [dirtable-soak.md](../dirtable-soak.md). `-DSOS_FEATURE_DIRTABLE=OFF` still builds without
-   the tables.
+   dirtable-soak.md (deleted in step 4). `-DSOS_FEATURE_DIRTABLE=OFF` built without the tables.
 
 Carrying the patch: ~80 lines in about ten places of ff.c, inside `#if SOS_HAVE_DIRTABLE`. A
 FatFs update (R0.16, say) means making the patch again (the file's lines end in CR LF, as the

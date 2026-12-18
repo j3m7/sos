@@ -21,8 +21,8 @@ step 2's table of what becomes of each test.
 Status of phase 4 (2026-12-17): steps 1 to 8 are merged, so ext4 is the card's only file
 system: FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the
 FatFs backend and its build option in step 5 (#1402), `lib/fatfs` in step 6 (#1407), the layer's
-FAT rules and FatFs's lock in step 7 (#1409, #1413, #1414), and `stage.c`'s record in step 8
-(#1417). Step 9, the documents, manual and board tools, is in progress (#1355). Step 10, the
+FAT rules, the "being written" rule and FatFs's lock in step 7 (#1409, #1413, #1414), and
+`stage.c`'s record in step 8 (#1417). Step 9, the documents, manual and board tools, is in progress (#1355). Step 10, the
 boards' sizes, the end-of-phase stack check and dev-1's switch, waits for dev-1 and its upload
 fault (#1334).
 

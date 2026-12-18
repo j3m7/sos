@@ -808,8 +808,8 @@ what's stored the key being served?) without that.
 #### `card`: the protected directories and the approved roots
 
 **Yields to everything that owns the card.** SKIP, without touching the card, when no card is
-mounted (it never mounts one), the card was unmounted by hand (`sd unmount`), `sd check` runs, a
-format runs, or `files_busy()` (a file command or SFTP has files open: it runs again at the next
+mounted (it never mounts one), the card was unmounted by hand (`sd unmount`), a card job runs
+(`sd scan`, `sd probe`, `sd format`), or `files_busy()` (a file command or SFTP has files open: it runs again at the next
 period, or on `health run`). `sdcard.c` gets one read-only accessor for those states and
 `locked_without_key`. All its file calls are on core 0, from the main loop, as every other card
 user's (FatFs ran without a reentrancy lock here, and lwext4 has none; one step finishes before
