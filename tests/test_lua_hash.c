@@ -256,7 +256,7 @@ static void files(void) {
 
 TEST_MAIN(
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     RUN(hashes);
     RUN(million_as_in_any_pieces);
     RUN(hmacs);

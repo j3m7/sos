@@ -93,7 +93,7 @@ static fs_id_t backend_id(const char *path) {
 
 static void card(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));    // a mount: a new card to the layer
+    fs_init(&fs_mem_backend);    // a mount: a new card to the layer
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
     mount_ok = true;

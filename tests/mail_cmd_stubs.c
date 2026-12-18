@@ -607,7 +607,7 @@ void stub_reset(void) {
     fake_smtp_init(&W.smtp);
     fs_mem_reset();
     fs_mem_set_capacity(32u << 20);
-    fs_init(fs_mem_own_lock(false));    // stage.c's calls go through the layer to this card
+    fs_init(&fs_mem_backend);    // stage.c's calls go through the layer to this card
     card_in = true;
 }
 

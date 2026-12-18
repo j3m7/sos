@@ -3,8 +3,8 @@
 //
 // The file layer's lwext4 backend (fs_ext4.h; docs/design/ext4.md §4.5, §5, §15). The layer has
 // checked what is the same over every backend before a call comes here (fs.c): the write check,
-// the path refusals, the open-file table (own_lock false: lwext4 has no lock, the table is the
-// referee). What this file adds:
+// the path refusals, the open-file table (lwext4 has no lock: the table is the referee). What
+// this file adds:
 //   - Paths, walked here before lwext4 sees them (walk()). lwext4 makes the missing directories
 //     of a create, says EOK to a mkdir of a directory that exists, and can make a directory and
 //     then fail on the rest of the path, which leaves the card refusing writes (#1266). So every
@@ -44,7 +44,7 @@
 //   - Identity (decision 23): a file's and a directory's are the inode number and generation,
 //     from open, stat, readdir and key_of(), and the open-file table's key is the same pair.
 //   - Directory handles keep a cursor (the directory's inode, generation and the key of the last
-//     entry given), not lwext4's ext4_dir (about 300 bytes; FS_DIR_STORE is 128), and read each
+//     entry given), not lwext4's ext4_dir (about 300 bytes; FS_DIR_STORE is 24), and read each
 //     entry straight into the caller's fs_stat_t. Listings go in hash order
 //     (ext4_dir_entry_after()): a creation that splits an index leaf moves entries to a later
 //     block but keeps their keys, so a listing open across creations gives each entry that was
@@ -116,9 +116,10 @@ typedef struct {
     bool ended;                         // the end was met: it stays the end until a seek
 } e4_dir_t;
 
-_Static_assert(sizeof(e4_file_t) <= sizeof(fs_file_store_t), "a file's state fits its handle");
+// The handles' storage is this backend's state and no more (fs.h): a change here changes it.
+_Static_assert(sizeof(e4_file_t) == sizeof(fs_file_store_t), "a file's state is its handle's");
 _Static_assert(_Alignof(e4_file_t) <= _Alignof(fs_file_store_t), "and is aligned for it");
-_Static_assert(sizeof(e4_dir_t) <= sizeof(fs_dir_store_t), "a directory's state fits");
+_Static_assert(sizeof(e4_dir_t) == sizeof(fs_dir_store_t), "a directory's state is its handle's");
 _Static_assert(_Alignof(e4_dir_t) <= _Alignof(fs_dir_store_t), "and is aligned for it");
 _Static_assert(sizeof(((fs_stat_t *)0)->name) == 256, "ext4_dir_entry_at() writes 256 bytes");
 
@@ -1778,7 +1779,6 @@ static void e_card_event(fs_card_event_t e) {
 }
 
 const fs_backend_t fs_ext4_backend = {
-    .own_lock = false,
     .kind = "ext4",
     .format_work = 0,                   // lwext4's own allocator holds what the format needs
     .no_card = { "card not ready", ENODEV },

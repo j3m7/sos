@@ -66,7 +66,7 @@ fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
 // An empty card, mounted, the layer on it.
 static void fresh(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     card = true;
     calls = console_calls = 0;
 }

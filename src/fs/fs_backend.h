@@ -24,18 +24,6 @@
 #include "fs/fs_vol.h"
 
 typedef struct fs_backend {
-    // The backend refuses conflicting opens, and a remove or rename of an open file, itself,
-    // before it creates, empties, removes or renames anything: FatFs does (its lock,
-    // FF_FS_LOCK), and while phase 2 runs it is the referee, since callers not moved yet open
-    // files without the layer (§4.3). Then the layer doesn't look a path up (key_of(), a
-    // directory search over FatFs) before every open, remove and rename while a file is open,
-    // which `tar x`, its archive open all along, would pay for every entry; it lets the
-    // backend's FS_BUSY stand and enters an open in its table after it, from the open's key.
-    // It still looks up a path in /sys/log when files are open, for the log's readers, as
-    // logreaders.c does today. lwext4 has no lock: the ext4 backend says false, and the table
-    // is the referee.
-    bool own_lock;
-
     // Files. open() gives the file's key for the open-file table: the same key key_of() gives
     // for its path, and the same for every spelling of it. FS_O_APPEND is the backend's to
     // place. close() gives the file `*mtime` as its modification time when mtime is not NULL;
@@ -50,7 +38,7 @@ typedef struct fs_backend {
     fs_err_t (*truncate)(fs_file_store_t *f);
     fs_err_t (*sync)(fs_file_store_t *f);
     // fs_sync_all(): everything written so far put on the card, with no handle. NULL in a
-    // backend that holds nothing back outside its handles (FatFs, fs_mem): then FS_OK.
+    // backend that holds nothing back outside its handles (fs_mem): then FS_OK.
     fs_err_t (*sync_all)(void);
     fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime);
 
@@ -67,7 +55,7 @@ typedef struct fs_backend {
     fs_err_t (*remove)(const char *path);
     fs_err_t (*rename)(const char *from, const char *to);
     // fs_rename() with FS_RENAME_REPLACE: an existing file at `to` replaced in one step. NULL in
-    // a backend that can't (FatFs, and fs_mem with FatFs's lock): then FS_INVAL.
+    // a backend that can't: then FS_INVAL.
     fs_err_t (*replace)(const char *from, const char *to);
     fs_err_t (*set_times)(const char *path, int64_t mtime);
     // Whether the card holds `mtime` (UTC seconds) as a modification time: set_times() says

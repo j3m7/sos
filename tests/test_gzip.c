@@ -328,7 +328,7 @@ static void run(const char *line) {
 static void setup(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
-    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     heap_free_now = 300 * 1024;
     low_after_rename = 0;
     zlib_at_start = 0;

@@ -1045,10 +1045,11 @@ endif()
 # the SDK's own code (runtime, hardware drivers, stdio) stays unprotected, and so does
 # stackguard.c itself. Protected: SOS's sources, the copied pico-sshd, the test and burn-image
 # files, and the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH,
-# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver (the card), lwIP
-# (every packet), the CYW43 driver (the Wi-Fi chip's events) and TinyUSB (the USB host's
-# requests). None of them runs before main(). The cost, measured: about 3% more code,
-# a few bytes more stack per protected frame (docs/security/design.md, "Stack canaries").
+# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver (the card), lwext4
+# and SOS's code over it (the card's ext4 structures), lwIP (every packet), the CYW43 driver (the
+# Wi-Fi chip's events) and TinyUSB (the USB host's requests). None of them runs before main().
+# The cost, measured: about 3% more code, a few bytes more stack per protected frame
+# (docs/security/design.md, "Stack canaries").
 #
 # -DSOS_STACK_PROTECTOR=OFF builds without canaries (for comparing throughput or size); the guard
 # is still seeded and __stack_chk_fail() still defined, but nothing calls it.
@@ -1070,6 +1071,7 @@ if (SOS_STACK_PROTECTOR)
         ${LUA_SOURCES}
         ${ZLIB_SOURCES}
         ${SDCARD_SOURCES}
+        ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are

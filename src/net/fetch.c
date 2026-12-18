@@ -587,7 +587,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     fetch_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
         shell_eprintf(sh, "fetch: out of memory\n");

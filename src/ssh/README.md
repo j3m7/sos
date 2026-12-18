@@ -211,7 +211,7 @@ reported failed removes and renames as successes.
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
   `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
-  `fs_file_t` (680 bytes on the board).
+  `fs_file_t` (80 bytes on the board).
 - **Write check:** every change passes the layer's write rule (`fs_may_change()`) with the
   session's credential, so SFTP can't write `/sys`, `/var` itself or `/var/conf`, whoever logged
   in: a root session over SFTP has uid 0 and no flag, as root's shell over SSH (step 5 of

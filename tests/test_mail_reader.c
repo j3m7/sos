@@ -387,7 +387,7 @@ static void fresh(void) {
     memset(&fake, 0, sizeof(fake));
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     mkdirs("/var/tmp");
     mkdirs(MAILDIR "/cur");
     mkdirs("/var/mail/_state/work");

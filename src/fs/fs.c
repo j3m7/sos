@@ -166,44 +166,27 @@ static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
 
-// Whether a failed lookup (other than "not found") of a path in /sys/log, made only for the
-// log's yield, may be passed over: with a backend that has its own lock it may, and the call
-// goes on without the yield. That is today's rule (logreaders.c's writer_at() takes a failed
-// probe as nothing to revoke and lets the real call run), and over FatFs the lookup can fail
-// for a reason of its own: it opens the file to read, which takes a lock slot, so with all 16
-// held it is FR_TOO_MANY_OPEN_FILES while the remove or rename itself, which needs no slot,
-// would succeed. Nothing goes unseen: the backend's lock still refuses a busy file, and FatFs's
-// wraps revoke the readers they released. Without its own lock the table is the only referee,
-// and the call stops.
-static bool log_lookup_failed(void) {
-    return backend->own_lock;
-}
-
 // Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
-// (with nothing open there is nothing to find, and key_of() costs a directory lookup over
-// FatFs):
+// (with nothing open there is nothing to find, and key_of() costs a lookup):
 //   - with `yield` (a remove, a rename's source) and `path` in /sys/log, the file's readers are
-//     revoked, as logreaders.c does today: only the name that goes away, so a rename refused
+//     revoked, as logreaders.c did: only the name that goes away, so a rename refused
 //     because its destination exists revokes no one;
-//   - a file still open is FS_BUSY, unless the backend refuses that itself (own_lock): then
-//     only a path in /sys/log is looked up, for the yield.
+//   - a file still open is FS_BUSY: the table is the referee (§4.3).
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
-// stops the call, since a busy file might go unseen (log_lookup_failed() for own_lock).
+// stops the call, since a busy file might go unseen.
 static fs_err_t clear_to_change(const char *path, bool yield) {
     if (fs_table_in_use() == 0)
         return FS_OK;
     bool log = yield && path_is_in_log_dir(path);
-    if (backend->own_lock && !log)
-        return FS_OK;
     fs_key_t key;
     fs_err_t err = backend->key_of(path, &key);
-    if (not_found(err) || (err != FS_OK && log_lookup_failed()))
+    if (not_found(err))
         return FS_OK;
     if (err != FS_OK)
         return err;
     if (log)
         fs_table_yield(key, true);
-    return !backend->own_lock && fs_table_busy(key) ? FS_BUSY : FS_OK;
+    return fs_table_busy(key) ? FS_BUSY : FS_OK;
 }
 
 // The paths every backend refuses alike (ext4.md §15, decision 25): one not absolute, and one
@@ -245,21 +228,16 @@ static fs_err_t file_close(fs_file_t *f, const int64_t *mtime) {
 //      the backend opens, creates or truncates. A file not there yet can't conflict; with the
 //      table full it is refused here, before it is created.
 //   3. The backend opens, and gives the key. With the table empty, step 2 was skipped (nothing
-//      to conflict with, and key_of() costs a lookup over FatFs): the table takes the open now
-//      and can't refuse it.
-// A backend with its own lock (fs_backend.h) refuses conflicts itself before it changes
-// anything, so step 2 is only the log's yield, for a writer of a path in /sys/log. The table
-// takes the open after the backend's, which can't conflict: the table sees a part of the opens
-// the backend's lock sees, and its rules are no stricter.
+//      to conflict with, and key_of() costs a lookup): the table takes the open now and can't
+//      refuse it.
 static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
     int rec = record_free();
     if (rec < 0)
         return FS_NFILE;
     // A writer for the table: anything that changes the file's contents. For the log readers'
-    // rule, as logreaders.c has it: a writer that only appends lets them read on; any other
+    // rule, as logreaders.c had it: a writer that only appends lets them read on; any other
     // (a rewrite, an emptying) revokes them. A create-only-if-new looks nothing up (new_only,
-    // below): it fails on a file that is there, so no reader is revoked by it. (FatFs's own
-    // wrap of f_open still revokes them for FA_CREATE_NEW, which the layer doesn't see.)
+    // below): it fails on a file that is there, so no reader is revoked by it.
     bool write = flags & (FS_O_WRITE | FS_O_TRUNC);
     bool yields = flags & (FS_O_WRITE | FS_O_TRUNC);
     bool append_only = (flags & FS_O_APPEND) && !(flags & FS_O_TRUNC);
@@ -267,27 +245,23 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
 
     fs_ticket_t ticket = { 0 };
     fs_key_t key = { 0, 0 };
-    bool own_lock = backend->own_lock;
     // A create that must be new needs no look: a file there is FS_EXIST from the backend before
     // anything changes, and one not there is open nowhere. Only a full table is refused first,
     // so that nothing is made that the table can't take.
     bool new_only = (flags & (FS_O_CREATE | FS_O_EXCL)) == (FS_O_CREATE | FS_O_EXCL);
-    if (new_only && !own_lock && fs_table_in_use() >= FS_TABLE_ENTRIES)
+    if (new_only && fs_table_in_use() >= FS_TABLE_ENTRIES)
         return FS_NFILE;
-    if (!new_only && fs_table_in_use() > 0 && (!own_lock || (log && yields))) {
+    if (!new_only && fs_table_in_use() > 0) {
         fs_err_t err = backend->key_of(path, &key);
         if (err == FS_OK) {
             if (log && yields)
                 fs_table_yield(key, !append_only);
-            if (!own_lock) {
-                err = table_err(fs_table_open(key, write, &ticket));
-                if (err != FS_OK)
-                    return err;
-            }
-        } else if (!not_found(err) && !log_lookup_failed()) {
+            err = table_err(fs_table_open(key, write, &ticket));
+            if (err != FS_OK)
+                return err;
+        } else if (!not_found(err)) {
             return err;
-        } else if (!own_lock && (flags & FS_O_CREATE) &&
-                   fs_table_in_use() >= FS_TABLE_ENTRIES) {
+        } else if ((flags & FS_O_CREATE) && fs_table_in_use() >= FS_TABLE_ENTRIES) {
             return FS_NFILE;
         }
     }
@@ -322,7 +296,7 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     follow_card();
     // A handle still open here is closed first. A record for this address whose handle doesn't
     // match it (the memory reused without a close) only goes: its table entry stays until the
-    // card changes, as an unclosed FIL's lock slot does in FatFs.
+    // card changes.
     int old = record_at(f);
     if (old >= 0 && part_open(&f->part, f))
         file_close(f, NULL);
@@ -591,7 +565,7 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
 
 // Both names are checked for open files: the source is moved away from its readers, and an
 // existing destination may be replaced (FS_RENAME_REPLACE; else FS_EXIST from the backend). Only
-// the source's log readers are revoked, as logreaders.c does.
+// the source's log readers are revoked, as logreaders.c did.
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
     assert(to);
     fs_enter();

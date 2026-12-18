@@ -12,11 +12,6 @@
 // backend (tests/fs_layer_ext4_hooks.h). A header without a hook says so with a capability macro,
 // and the tests that need it are compiled out: HOOK_BYTE_SPACE 0, no capacity set in bytes;
 // HOOK_VOLUME 0, no volume calls (fs/fs_vol.h, fs_volume()).
-//
-// Built twice: test_fs_layer with the memory backend as it is (own_lock false: the layer's table
-// refuses conflicts), and test_fs_layer_own_lock with FS_LAYER_TEST_OWN_LOCK, where the memory
-// backend refuses them itself, as FatFs's lock does, and the layer trusts it (fs_backend.h).
-// hook_own_lock() says which, for the few answers that differ.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -33,10 +28,6 @@
 #include FS_LAYER_TEST_HOOKS
 #else
 #include "fs/fs_mem.h"
-
-#ifndef FS_LAYER_TEST_OWN_LOCK
-#define FS_LAYER_TEST_OWN_LOCK 0
-#endif
 
 #define HOOK_CAPACITY FS_MEM_CAPACITY
 #define HOOK_BYTE_SPACE 1               // hook_set_capacity(), and space counted in bytes
@@ -56,11 +47,7 @@ static int hook_last_card_event(void) {
 
 static void setup(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(FS_LAYER_TEST_OWN_LOCK));
-}
-
-static bool hook_own_lock(void) {
-    return FS_LAYER_TEST_OWN_LOCK;
+    fs_init(&fs_mem_backend);
 }
 
 static fs_err_t hook_put(const char *path, const void *data, size_t n) {
@@ -102,7 +89,7 @@ static unsigned hook_calls(hook_op_t op) {
 
 // --- helpers --------------------------------------------------------------------------------
 
-// Files open at once: the open-file table's entries, and FatFs's lock's (FF_FS_LOCK).
+// Files open at once: the open-file table's entries (FS_TABLE_ENTRIES).
 #define TABLE_FILES 16
 
 static void put(const char *path, const char *s) {
@@ -815,9 +802,8 @@ TEST(remove_names) {
     CHECK_EQ(fs_remove(&FS_USER, "/x/f"), FS_NOPATH);
     CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/"), FS_INVAL);
-    // A directory open for listing goes all the same: FatFs's lock knows the handle by the
-    // directory's own first cluster, which f_unlink() never asks about, and the layer's table
-    // holds only files. Over ext4 and the memory backend its handle then reads nothing more.
+    // A directory open for listing goes all the same: the layer's table holds only files. Its
+    // handle then reads nothing more.
     fs_dir_t d;
     CHECK_EQ(fs_opendir(&d, &FS_USER, "/e"), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
@@ -854,15 +840,14 @@ TEST(rename_names) {
 }
 
 // FS_RENAME_REPLACE: over ext4 and the memory backend a file replaces a file in one step; a
-// backend that can't (FatFs, and the memory backend with a lock of its own, which stands in for
-// it) says FS_INVAL and changes nothing.
+// backend that can't says FS_INVAL and changes nothing.
 TEST(rename_replace) {
     setup();
     put("/a", "1");
     put("/b", "2");
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
-    if (!ext4_rules() || hook_own_lock()) {
+    if (!ext4_rules()) {
         CHECK_EQ(fs_rename(&FS_USER, "/a", "/b", FS_RENAME_REPLACE), FS_INVAL);
         CHECK_EQ(fs_rename(&FS_USER, "/a", "/c", FS_RENAME_REPLACE), FS_INVAL);
         CHECK(!strcmp(got("/a"), "1"));
@@ -1062,7 +1047,7 @@ TEST(table_remove_rename_busy) {
     CHECK_EQ(fs_remove(&FS_USER, "/./f"), FS_BUSY);
     CHECK_EQ(fs_rename(&FS_USER, "/f", "/h", 0), FS_BUSY);
     // An open destination: a plain rename can't take its name, so FS_EXIST on every backend;
-    // the layer checks a destination only for a replace (FatFs's lock looks at the source only).
+    // the layer checks a destination only for a replace.
     CHECK_EQ(fs_rename(&FS_USER, "/g", "/f", 0), FS_EXIST);
     CHECK_EQ(fs_rename(&FS_USER, "/g", "/h", 0), FS_OK);             // others go on
     CHECK_EQ(fs_remove(&FS_USER, "/h"), FS_OK);
@@ -1110,32 +1095,24 @@ TEST(table_empty_skips_lookup) {
     CHECK_EQ(fs_rename(&FS_USER, "/f", "/g", 0), FS_OK);
     CHECK_EQ(fs_remove(&FS_USER, "/g"), FS_OK);
     CHECK_EQ(hook_calls(HOOK_KEY_OF), keys);
-    // With a file open, they do, unless the backend has a lock of its own; a lookup that fails
-    // stops the call.
+    // With a file open, they do, and a lookup that fails stops the call.
     put("/f", "x");
     put("/g", "y");
     fs_file_t w;
     CHECK_EQ(fs_open(&f, &FS_USER, "/f", FS_O_READ), FS_OK);
     hook_fail(HOOK_KEY_OF, 1, FS_IO);
-    CHECK_EQ(fs_remove(&FS_USER, "/g"), hook_own_lock() ? FS_OK : FS_IO);
-    CHECK_EQ(exists("/g"), !hook_own_lock());
+    CHECK_EQ(fs_remove(&FS_USER, "/g"), FS_IO);
+    CHECK(exists("/g"));
     hook_fail(HOOK_KEY_OF, 1, FS_IO);
-    fs_err_t err = fs_open(&w, &FS_USER, "/h", FS_O_WRITE | FS_O_CREATE);
-    CHECK_EQ(err, hook_own_lock() ? FS_OK : FS_IO);
-    if (hook_own_lock()) {
-        CHECK_EQ(hook_calls(HOOK_KEY_OF), keys);
-        CHECK_EQ(fs_close(&w), FS_OK);
-    } else {
-        CHECK(hook_calls(HOOK_KEY_OF) > keys);
-    }
+    CHECK_EQ(fs_open(&w, &FS_USER, "/h", FS_O_WRITE | FS_O_CREATE), FS_IO);
+    CHECK(hook_calls(HOOK_KEY_OF) > keys);
     hook_fail(HOOK_KEY_OF, 0, FS_OK);
-    // A path in /sys/log is looked up either way, for its readers. With the backend's own lock
-    // a failed lookup only skips the yield, as logreaders.c does (fs.c, log_lookup_failed()).
+    // A path in /sys/log too, for its readers: a failed lookup stops the call.
     put("/sys/log/x", "z");
     keys = hook_calls(HOOK_KEY_OF);
     hook_fail(HOOK_KEY_OF, 1, FS_IO);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/x"), hook_own_lock() ? FS_OK : FS_IO);
-    CHECK_EQ(exists("/sys/log/x"), !hook_own_lock());
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/log/x"), FS_IO);
+    CHECK(exists("/sys/log/x"));
     CHECK_EQ(hook_calls(HOOK_KEY_OF), keys + 1);
     CHECK_EQ(fs_close(&f), FS_OK);
 }
@@ -1249,11 +1226,9 @@ TEST(log_rewrite_revokes) {
     }
 }
 
-// Every lock slot held by readers of other files (16, FatFs's FF_FS_LOCK): the lookup of a log
-// path for its readers can't take a slot of its own (over FatFs it opens the file), yet a remove
-// or a rename of a log file goes on, as it does today without the layer; the file had no reader
-// to revoke (one would hold a slot the lookup could share). A log append needs a slot of its
-// own, and the backend refuses it.
+// Every entry of the open-file table held by readers of other files: a remove or a rename of a
+// log file takes no entry and goes on (the file had no reader to revoke). A log append needs an
+// entry of its own, and is refused.
 TEST(log_change_with_every_slot_taken) {
     setup();
     put(LOG, "a\n");
@@ -1642,7 +1617,7 @@ TEST(volume_unmount_and_mount) {
 
 // A file open for writing when the card is unmounted holds nothing afterwards: its handle is
 // stale and never closes in the backend, and the file opens, and is removed, again after the
-// mount (with the backend's own lock too, which a mount starts afresh, as FatFs's).
+// mount.
 TEST(volume_remount_releases_locks) {
     setup();
     fs_file_t f;

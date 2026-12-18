@@ -247,7 +247,7 @@ static pager_source_t file_source(view_t *v) {
 
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -337,7 +337,7 @@ void view_command(shell_t *sh, int argc, char **argv) {
 #endif
 
 void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);
@@ -352,7 +352,7 @@ void edit_view_take(shell_t *sh, const char *name, char *text, size_t len) {
 }
 
 bool edit_view_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    // DMA target: embeds an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     view_t *v = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%s: out of memory\n", name);

@@ -89,7 +89,7 @@ static int writes(void) {
 
 static void setup(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     now = 5 * SECOND;
     fs_mem_put("/old", "hello", 5);
 }
@@ -623,7 +623,7 @@ TEST(the_root_is_no_entry_to_change) {
     CHECK(!card_has("/empty") && !card_has("/old"));
     // A card with nothing put on it: its root is no more removable for being empty.
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     fs_mem_set_time(1800000000);            // a change would carry this time
     before = root_text();
     changes = card_changes();

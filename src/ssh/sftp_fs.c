@@ -105,8 +105,8 @@ _Static_assert(SFTP_FS_READ == FS_O_READ && SFTP_FS_WRITE == FS_O_WRITE,
 #define SFTP_MAX_DIRS 4
 #define SFTP_MAX_DIRS_SESSION 2
 
-// The open files: one heap block each (the layer's fs_file_t, which holds FatFs's FIL), from the
-// open to the close. A layer handle must not move while it is open, and a block doesn't.
+// The open files: one heap block each (the layer's fs_file_t), from the open to the close. A layer
+// handle must not move while it is open, and a block doesn't.
 static fs_file_t *open_files[SFTP_MAX_OPEN];
 // When each handle was opened or last synced (files_sync_if_due()). Set at every open: a
 // read-only handle never reaches the sync (its write fails), so setting it costs nothing but
@@ -169,7 +169,7 @@ int sftp_fs_open(const char *path, int flags) {
     for (int fd = 0; fd < SFTP_MAX_OPEN; fd++) {
         if (open_files[fd])
             continue;
-        // DMA target: the FIL inside (psram.md §3.2)
+        // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
         fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_INTERNAL, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
         if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {

@@ -173,10 +173,6 @@ static void setup(void) {
     fs_init(&hooked);
 }
 
-static inline bool hook_own_lock(void) {
-    return fs_ext4_backend.own_lock;
-}
-
 // Each directory on the way made if missing, then the file written whole, by lwext4 itself.
 static inline fs_err_t hook_put(const char *path, const void *data, size_t n) {
     char dir[1024];

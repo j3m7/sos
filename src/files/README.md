@@ -254,10 +254,11 @@ its own working directory (`shell_t.cwd`).
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
   (`files_cred(sh)`): `ls` and Tab list with `fs_opendir()`/`fs_readdir()` (the dates from the
   entry's UTC seconds, 0 included), `cat` and `cp` read and write `fs_file_t` handles in their
-  jobs (internal RAM: the FatFs `FIL` inside is a DMA target), and `mkdir`, `mv`, `cp`'s
-  `.part` and tee's file go through `fs_mkdir()`, `fs_rename()`, `fs_remove()` and `fs_open()`.
-  `pipe_file_open()` takes the line's shell for it. Each command still checks
-  `files_write_allowed()` first, and words a failure with `fs_strerror()`.
+  jobs (internal RAM until PSRAM phase 4, though a handle holds no buffer and is no DMA
+  target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
+  `fs_rename()`, `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for
+  it. Each command still checks `files_write_allowed()` first, and words a failure with
+  `fs_strerror()`.
   `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
@@ -473,9 +474,9 @@ includes, no SOS warnings).
   reads a directory entry and writes its header, or reads 4 KB of a file and writes it (through
   `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level an
   `fs_dir_t`, the entries read from it and its path's length, at most 16 levels; at most 4
-  directories are open at a time, because FatFs counts open subdirectories in its 16-entry lock
-  table (SFTP alone may hold 8): a level closed to make room is opened again on the way back and
-  read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
+  directories are open at a time, so a deep walk leaves room in the layer's `FS_HANDLES` (32,
+  shared with SFTP and the other jobs): a level closed to make room is opened again on the way
+  back and read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
   the open), unreadable files. The card through the file layer, as the shell
   (`files_cred(sh)`). Output to `<archive>.part`, put in place by `files_install_part()`. The
   card's dates are UTC, so they go into the headers unconverted. `tests/test_tar.c`

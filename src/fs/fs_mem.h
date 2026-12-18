@@ -32,14 +32,8 @@
 // differential test holds this to (a host test can't include fs_ext4.h without lwext4).
 #define FS_MEM_PATH_MAX 512
 
+// The backend to give fs_init() after fs_mem_reset().
 extern const fs_backend_t fs_mem_backend;
-
-// The backend to give fs_init() after fs_mem_reset(): fs_mem_backend (own_lock false) for
-// `on` false; for `on` true the same backend with own_lock set, which then refuses conflicting
-// opens, removes and renames itself, as FatFs's lock does (fs_mem.c lists its rules) and has no
-// replace on rename, so the layer's tests cover both ways the layer can work until FatFs goes.
-// fs_mem_reset() turns it off.
-const fs_backend_t *fs_mem_own_lock(bool on);
 
 // The backend's calls, for fs_mem_fail() and fs_mem_calls().
 typedef enum {

@@ -119,7 +119,7 @@ static void close_file(void) {
 
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
 static const char *open_file(const char *path) {
-    // DMA target: an fs_file_t, whose store holds FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     file = heap_alloc_in(HEAP_LUA, HEAP_INTERNAL, sizeof(*file));
     if (!file)
         return "not enough memory";

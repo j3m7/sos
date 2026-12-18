@@ -135,7 +135,7 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
 const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
                                 bool *changed) {
     *changed = false;
-    // A DMA target: embeds a FIL (psram.md §3.2); wiped (§3.3).
+    // Wiped (psram.md §3.3), so SRAM; its stage's handle is no DMA target (fs.h FS_HEAP_FILES).
     struct {
         mail_account_t a;                   // with the sealed secret: wiped below
         stage_t st;                         // its file's buffer, the account's text: the same

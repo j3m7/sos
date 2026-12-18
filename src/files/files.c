@@ -8,8 +8,8 @@
 // watchdog keep going, and Ctrl-C cancels. Output is sized by the channel's free space, so a slow
 // SSH client slows the command down instead of losing output. Each shell has its own working
 // directory. The commands reach the card through the file layer (src/fs), as their shell
-// (files_cred()); FatFs's lock under it (FF_FS_LOCK) refuses to open, delete or rename a file
-// another job has open (FS_BUSY).
+// (files_cred()); the layer's open-file table (fs/fs_table.h) refuses to open, delete or rename a
+// file another job has open for writing (FS_BUSY).
 
 #include "files/files.h"
 #include "files/partname.h"
@@ -824,7 +824,7 @@ pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t
         *why = FILES_CARD_CHANGED;
         return NULL;
     }
-    // DMA target: embeds a FIL, in the layer's handle (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     pipe_file_t *pf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*pf));
     if (!pf) {
         *why = "out of memory";
@@ -989,7 +989,7 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
                       bool marks) {
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    // DMA target: embeds a FIL, in the layer's handle (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(n, names) : NULL;
     if (!copy) {
@@ -1241,7 +1241,7 @@ static void cmd_cp(shell_t *sh, int argc, char **argv) {
     if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
         !sources_fit(sh, "cp", argc, argv))
         return;
-    // DMA target: embeds two FILs, in the layer's handles (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     cp_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {

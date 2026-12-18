@@ -99,7 +99,7 @@ static unsigned entries(const char *dir) {
 // A new card with /sys/man, and the old target if `replace`.
 static void fresh_card(bool replace) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/man"), FS_OK);
     if (replace)
@@ -389,7 +389,7 @@ static fs_err_t remove_but_refused(const char *path) {
 // F081: a .old that can't be removed keeps its record, the .dst.
 TEST(a_kept_old_keeps_its_record) {
     fresh_card(true);
-    refusing = *fs_mem_own_lock(false);
+    refusing = fs_mem_backend;
     refusing.remove = remove_but_refused;
     fs_init(&refusing);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/tmp"), FS_OK);
@@ -405,7 +405,7 @@ TEST(a_kept_old_keeps_its_record) {
     stage_sweep(&FS_SYSTEM, NULL, NULL);
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(which(TARGET), 1);
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
 }
 
 // A set whose .new is gone (damage) with the target moved aside: the record names it, and .old
@@ -439,7 +439,7 @@ TEST(a_flooded_directory_is_read_in_bounds) {
 // F068: a file where a layout directory goes fails the layout, with its path.
 TEST(a_file_in_the_layouts_way) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
     CHECK(write_file("/var/tmp", 10, 1));
     char where[STAGE_WHERE_MAX] = "x";
@@ -449,7 +449,7 @@ TEST(a_file_in_the_layouts_way) {
 
 TEST(layout_made_on_a_new_card) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {

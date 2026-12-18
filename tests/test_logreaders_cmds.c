@@ -117,7 +117,7 @@ static unsigned readers(void) {
 
 static void start(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     static char text[20000];                    // more than a step and a terminal take
     for (size_t i = 0; i < sizeof(text) - 1; i++)
         text[i] = (i % 64 == 63) ? '\n' : (char)('a' + i % 26);

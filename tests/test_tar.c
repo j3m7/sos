@@ -556,7 +556,7 @@ static void setup(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CARD_ROOM);
     fs_mem_set_time(T_NOW);
-    fs_init(fs_mem_own_lock(false));    // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     heap_free_now = 300 * 1024;
     heap_counts = false;
     write_space = 4096;
