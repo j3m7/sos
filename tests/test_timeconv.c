@@ -252,6 +252,29 @@ TEST(crystal_load) {
     timeconv_format_setup(b, sizeof(b), 21, 0);     CHECK(!strcmp(b, "cal 91.1"));
 }
 
+// The `timectl` countdowns ("next in", "retry in"): rounded up, two units from 2 h up (a 24 h
+// interval read "23h" for its whole first hour when hours were floored).
+TEST(countdown) {
+    static const struct { uint64_t s; const char *want; } cases[] = {
+        {0, "0s"}, {1, "1s"}, {119, "119s"},
+        {120, "2m"}, {121, "3m"}, {7140, "119m"},
+        {7199, "2h"}, {7200, "2h"}, {7201, "2h 1m"},
+        {82740, "22h 59m"}, {82799, "23h"}, {82800, "23h"},
+        {86280, "23h 58m"}, {86340, "23h 59m"}, {86341, "24h"},
+        {86399, "24h"}, {86400, "24h"}, {172799, "2d"},
+        {172800, "2d"}, {172801, "2d 1h"},
+        {720 * 3600 - 3600, "29d 23h"}, {720 * 3600, "30d"},
+    };
+    char buf[24];
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        timeconv_format_countdown(buf, sizeof(buf), cases[i].s);
+        if (strcmp(buf, cases[i].want))
+            fprintf(stderr, "countdown(%llu) = \"%s\", want \"%s\"\n",
+                    (unsigned long long)cases[i].s, buf, cases[i].want);
+        CHECK(!strcmp(buf, cases[i].want));
+    }
+}
+
 TEST(baseline_restarts_on_a_change) {
     // The same calibration and load: the baseline can be measured from.
     CHECK_EQ(timeconv_baseline(0, 125, 0, 125), TIMECONV_DRIFT_BASELINE);
@@ -280,5 +303,6 @@ TEST_MAIN(
     RUN(parse_ppm);
     RUN(cal_steps);
     RUN(crystal_load);
+    RUN(countdown);
     RUN(baseline_restarts_on_a_change);
 )
