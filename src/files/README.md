@@ -474,9 +474,9 @@ includes, no SOS warnings).
   reads a directory entry and writes its header, or reads 4 KB of a file and writes it (through
   `gzw.c` for `cz`), until `STEP_US`. The walk's stack is in the job: per level an
   `fs_dir_t`, the entries read from it and its path's length, at most 16 levels; at most 4
-  directories are open at a time, because FatFs counts open subdirectories in its 16-entry lock
-  table (SFTP alone may hold 8): a level closed to make room is opened again on the way back and
-  read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
+  directories are open at a time, so a deep walk leaves room in the layer's `FS_HANDLES` (32,
+  shared with SFTP and the other jobs): a level closed to make room is opened again on the way
+  back and read past what it gave. Skips the archive and its `.part`, files being written (`FS_BUSY` at
   the open), unreadable files. The card through the file layer, as the shell
   (`files_cred(sh)`). Output to `<archive>.part`, put in place by `files_install_part()`. The
   card's dates are UTC, so they go into the headers unconverted. `tests/test_tar.c`

@@ -8,8 +8,8 @@
 // watchdog keep going, and Ctrl-C cancels. Output is sized by the channel's free space, so a slow
 // SSH client slows the command down instead of losing output. Each shell has its own working
 // directory. The commands reach the card through the file layer (src/fs), as their shell
-// (files_cred()); FatFs's lock under it (FF_FS_LOCK) refuses to open, delete or rename a file
-// another job has open (FS_BUSY).
+// (files_cred()); the layer's open-file table (fs/fs_table.h) refuses to open, delete or rename a
+// file another job has open for writing (FS_BUSY).
 
 #include "files/files.h"
 #include "files/partname.h"

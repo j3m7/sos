@@ -129,7 +129,7 @@ typedef struct {
 typedef uint32_t fs_card_t;
 
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
-// is FS_NFILE. The open-file table's 16 files (fs_table.h) come first.
+// is FS_NFILE; of those at most FS_TABLE_ENTRIES (16) distinct files (fs_table.h).
 #define FS_HANDLES 32
 
 // The backend's storage in a handle: the ext4 backend's state, which fs_ext4.c asserts is
