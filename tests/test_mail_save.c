@@ -143,7 +143,7 @@ static void card(void) {
         card_made = true;
         fs_mem_reset();
         fs_mem_set_capacity(4u << 20);
-        layer_backend = *fs_mem_own_lock(false);
+        layer_backend = fs_mem_backend;
         layer_backend.card_id = one_mount;
         fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
         CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);

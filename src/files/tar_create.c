@@ -711,7 +711,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         shell_job_failed(sh);
         return;
     }
-    // DMA target: its handles embed FatFs's FIL (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): handles are no DMA target (fs.h FS_HEAP_FILES)
     tarc_t *j = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*j));
     char **names = j ? copy_names(archive, n, paths) : NULL;
     if (!names || (gz && !gzw_init(&j->gzw, GZW_LEVEL))) {

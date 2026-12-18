@@ -73,30 +73,12 @@
 //   - The volume calls as ext4 has them: a format here asks for FS_MEM_FORMAT_WORK bytes of
 //     work memory (FS_NOMEM with less), which the layer's tests of that path need, where the
 //     ext4 backend asks for none; and the words and code for no card are this backend's own.
-//
-// Until step 7 of phase 4 takes it out (docs/design/ext4.md §17): FatFs's lock (FF_FS_LOCK 16),
-// only with fs_mem_own_lock(true), for the layer's tests of a backend that refuses conflicts
-// itself (own_lock, fs_backend.h). Its rules are chk_share()'s and inc_share()'s: 16 objects
-// open at once, files and directories (one more: FS_NFILE, checked before a file is created;
-// the root directory takes none, as f_opendir() locks only a subdirectory); a file open to
-// write (any flag but FS_O_READ, as FatFs counts any mode bit but FA_READ) excludes every other
-// open; any open excludes a writer, and a remove or rename of the file (FS_BUSY). It also does
-// what logreaders.c's link-time wraps do around FatFs: before an open to write (FS_O_WRITE,
-// FS_O_TRUNC, FS_O_EXCL), a remove or a rename of a file in /sys/log, its readers give their
-// lock back, and read on; and every other open (a reader, to logreaders.c) takes one of its 24
-// records (LOGREADERS_MAX) until it closes, one more being FS_NFILE before anything is looked
-// at. The lookup of a file's key opens it to read as the FatFs backend's does, so it is refused
-// as such an open is. A close that fails still lets go of its lock and record, as f_close()'s
-// wrap does in the firmware (fclose_wrap.c, #494). With the lock there is no replace on rename
-// (FS_INVAL from the layer), as over FatFs.
 
 #include "fs/fs_mem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "files/path.h"
 
 #define ROOT (-1)
 #define NONE (-2)
@@ -106,8 +88,6 @@
 #define FIRST_INO 12u                   // ... and the first one a file gets
 #define TIME_MAX 0x7FFFFFFF             // 2038-01-19: ext4's 32-bit times as fs_ext4.c holds them
 #define RM_NAME ".removing"             // the ext4 backend's own directory in the root
-#define LOCKS 16                        // FatFs's FF_FS_LOCK
-#define READER_RECORDS 24               // logreaders.c's LOGREADERS_MAX: FF_FS_LOCK + 8
 
 typedef struct {
     bool used, dir;
@@ -120,9 +100,6 @@ typedef struct {
     size_t size;
     uint64_t size_said;                 // fs_mem_set_size()'s, while not 0
     unsigned opens;                     // directory handles open on it
-    unsigned lk_readers;                // with the lock: file handles that read it
-    bool lk_writer;                     // ... and whether one writes it
-    uint32_t lk_gen;                    // moves on when its readers give their lock back
     char name[NAME_MAX_BYTES + 1];
 } node_t;
 
@@ -132,10 +109,6 @@ typedef struct {
     uint64_t pos;
     unsigned flags;
     bool written;                       // made, emptied, written or cut since the last stamp
-    bool locked;                        // holds the lock (as a writer if flags has more than
-                                        //   FS_O_READ), while lk_gen is its node's
-    uint32_t lk_gen;
-    fs_card_t record;                   // with the lock, a reader: the card its record is on
     fs_card_t opened_on;                // the card it was opened on (fs_mem_open_files())
 } mem_file_t;
 
@@ -154,8 +127,6 @@ static node_t nodes[FS_MEM_ENTRIES];
 static node_t root_node;                // the root's date, mode and owner
 static bool rm_dir_made;                // the card has its removal directory (rename_())
 static unsigned root_opens;
-static unsigned reader_records;         // with the lock: logreaders.c's records in use
-static bool lock_mode;                  // FatFs's lock modelled (fs_mem_own_lock())
 static uint64_t capacity = FS_MEM_CAPACITY, used_bytes;
 static int64_t clock_now;
 static uint32_t serials;
@@ -424,50 +395,12 @@ static fs_key_t key_for(int i) {
     return (fs_key_t){ id.ino, id.gen };
 }
 
-// --- FatFs's lock (with fs_mem_own_lock(true)) -----------------------------------------------
-
-static unsigned locks_in_use(void) {
-    unsigned n = 0;
-    for (int i = 0; i < FS_MEM_ENTRIES; i++)
-        if (nodes[i].used && (nodes[i].opens || nodes[i].lk_readers || nodes[i].lk_writer))
-            n++;
-    return n;
-}
-
-static bool lock_held(int i) {
-    const node_t *nd = &nodes[i];
-    return nd->opens || nd->lk_readers || nd->lk_writer;
-}
-
-// chk_share(): `acc` 0 to read, 1 to write, 2 to remove or rename. It looks for the entry's
-// own slot, which only file handles take: a directory handle's slot is keyed elsewhere (the
-// directory's first cluster), so it never conflicts here.
-static fs_err_t lock_check(int i, int acc) {
-    if (!lock_mode)
-        return FS_OK;
-    if (nodes[i].lk_readers || nodes[i].lk_writer)
-        return acc || nodes[i].lk_writer ? FS_BUSY : FS_OK;
-    return acc != 2 && locks_in_use() >= LOCKS ? FS_NFILE : FS_OK;
-}
-
-// logreaders.c's writer_at(): before the log's writer changes a file in /sys/log, the file's
-// readers give their lock back (and read on).
-static void log_release(const char *path, int i) {
-    if (lock_mode && !nodes[i].dir && path_is_in_log_dir(path)) {
-        nodes[i].lk_readers = 0;
-        nodes[i].lk_gen++;
-    }
-}
-
 // --- files ----------------------------------------------------------------------------------
 
 static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_key_t *key) {
     if (flags & ~FS_O_READ)
         write_opens++;
     CALL(FS_MEM_OPEN);
-    bool reader = !(flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL));
-    if (lock_mode && reader && reader_records >= READER_RECORDS)
-        return FS_NFILE;                // logreaders.c's wrap, before the open
     walk_t w;
     fs_err_t err = walk(path, &w);
     if (err != FS_OK)
@@ -475,14 +408,8 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     if (w.origin)
         return FS_INVAL;
     bool written = false;
-    int acc = flags & ~FS_O_READ ? 1 : 0;
     if (w.node != NONE) {
         node_t *nd = &nodes[w.node];
-        if (flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_EXCL))
-            log_release(path, w.node);
-        err = lock_check(w.node, acc);
-        if (err != FS_OK)
-            return err;
         if (nd->dir)
             return FS_ISDIR;
         if (flags & FS_O_EXCL)
@@ -496,8 +423,6 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
             return FS_NOENT;
         if (w.dir_only)
             return FS_ISDIR;            // a file can't be made with a '/' after it
-        if (lock_mode && locks_in_use() >= LOCKS)
-            return FS_NFILE;            // enq_share(), before the entry is made
         w.node = node_new(w.dir, w.name, false);
         if (w.node == NONE)
             return FS_NOSPC;
@@ -505,17 +430,8 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     }
     mem_file_t *f = file_of(s);
     *f = (mem_file_t){ .node = w.node, .serial = nodes[w.node].serial, .flags = flags,
-                       .written = written, .locked = lock_mode,
-                       .lk_gen = nodes[w.node].lk_gen, .opened_on = card };
+                       .written = written, .opened_on = card };
     open_files++;
-    if (lock_mode && reader) {
-        reader_records++;
-        f->record = card;
-    }
-    if (lock_mode && acc)
-        nodes[w.node].lk_writer = true;
-    else if (lock_mode)
-        nodes[w.node].lk_readers++;
     if (flags & FS_O_APPEND)
         f->pos = nodes[w.node].size;    // once, here: not at each write
     *key = key_for(w.node);
@@ -649,15 +565,12 @@ static fs_err_t m_sync(fs_file_store_t *s) {
     return FS_OK;
 }
 
-// A close set to fail fails after it has let go of the file (fclose_wrap.c).
+// A close set to fail fails after it has let go of the file.
 static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
     fs_err_t result = FS_OK;
     watch(FS_MEM_CLOSE, s);
     hit(FS_MEM_CLOSE, &result);
     mem_file_t *f = file_of(s);
-    if (f->record && f->record == card && reader_records)
-        reader_records--;
-    f->record = 0;
     if (f->opened_on == card && open_files)
         open_files--;
     f->opened_on = 0;
@@ -668,10 +581,6 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
         nodes[i].mtime = *mtime;
     else
         stamp(f, i);                    // a date the card can't hold: a plain close
-    if (f->locked && (f->flags & ~FS_O_READ))
-        nodes[i].lk_writer = false;
-    else if (f->locked && f->lk_gen == nodes[i].lk_gen && nodes[i].lk_readers)
-        nodes[i].lk_readers--;
     f->node = NONE;
     return result;
 }
@@ -702,8 +611,6 @@ static fs_err_t m_opendir(fs_dir_store_t *s, const char *path) {
         return FS_NOPATH;               // "no such directory"
     if (!is_dir(w.node))
         return FS_NOTDIR;
-    if (lock_mode && w.node != ROOT && !lock_held(w.node) && locks_in_use() >= LOCKS)
-        return FS_NFILE;                // inc_share() finds no slot
     mem_dir_t *d = dir_of(s);
     *d = (mem_dir_t){ .node = w.node, .serial = w.node == ROOT ? 0 : nodes[w.node].serial };
     if (w.node == ROOT)
@@ -811,10 +718,6 @@ static fs_err_t m_remove(const char *path) {
     if (err != FS_OK)
         return err;
     node_t *nd = &nodes[w.node];
-    log_release(path, w.node);
-    err = lock_check(w.node, 2);
-    if (err != FS_OK)
-        return err;
     if (nd->dir && has_entries(w.node))
         return FS_NOTEMPTY;
     node_free(w.node);
@@ -840,12 +743,7 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
         return FS_INVAL;
     if (wf.node == NONE)
         return FS_NOENT;
-    // The source first, as f_rename() checks its lock before it looks at the new name.
     node_t *nd = &nodes[wf.node];
-    log_release(from, wf.node);
-    err = lock_check(wf.node, 2);
-    if (err != FS_OK)
-        return err;
     err = walk(to, &wt);
     if (err != FS_OK)
         return err;
@@ -951,8 +849,6 @@ static fs_card_t m_card_id(void) {
     return card;
 }
 
-// With the lock, as the FatFs backend's lookup, which opens the file to read (logreaders.c's
-// probe): a file open to write is FS_BUSY, and one holding no slot needs a free one (FS_NFILE).
 static fs_err_t m_key_of(const char *path, fs_key_t *key) {
     CALL(FS_MEM_KEY_OF);
     walk_t w;
@@ -961,11 +857,6 @@ static fs_err_t m_key_of(const char *path, fs_key_t *key) {
         return err;
     if (w.node == NONE)
         return FS_NOENT;
-    if (lock_mode && w.node != ROOT && !nodes[w.node].dir) {
-        err = lock_check(w.node, 0);
-        if (err != FS_OK)
-            return err;
-    }
     *key = key_for(w.node);
     return FS_OK;
 }
@@ -981,9 +872,9 @@ static fs_err_t failed(fs_why_t *why, fs_err_t err) {
     return err;
 }
 
-// The card moves on: every lock and open count goes (a mount starts FatFs's lock afresh), and
-// the files with them unless they are kept. A card without them is one just formatted: its
-// root has the format's time and no one's mode or owner.
+// The card moves on: every open count goes, and the files with them unless they are kept. A
+// card without them is one just formatted: its root has the format's time and no one's mode or
+// owner.
 static void card_moves(bool keep_files) {
     if (!keep_files) {
         forget_files();
@@ -991,12 +882,9 @@ static void card_moves(bool keep_files) {
         rm_dir_made = false;
     }
     root_opens = 0;
-    reader_records = 0;
     open_files = 0;
-    for (int i = 0; i < FS_MEM_ENTRIES; i++) {
-        nodes[i].opens = nodes[i].lk_readers = 0;
-        nodes[i].lk_writer = false;
-    }
+    for (int i = 0; i < FS_MEM_ENTRIES; i++)
+        nodes[i].opens = 0;
     card++;
 }
 
@@ -1053,29 +941,21 @@ static void m_card_event(fs_card_event_t e) {
     last_event = (int)e;
 }
 
-#define MEM_OPS                                                                             \
-    .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,       \
-    .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,           \
-    .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,           \
-    .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell,                     \
-    .dir_seek = m_dir_seek,                                                                 \
-    .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,       \
-    .set_times = m_set_times, .time_ok = m_time_ok, .set_mode = m_set_mode,                 \
-    .set_owner = m_set_owner,                                                               \
-    .space = m_space, .card_id = m_card_id, .key_of = m_key_of,                             \
-    .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,                                  \
-    .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,                      \
-    .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event
-
-// Two tables, and fs_mem_own_lock() picks one: the card as it is, and the card with a lock of
-// its own, which has no replace on rename, as FatFs, the one backend with such a lock, has none.
-const fs_backend_t fs_mem_backend = { .own_lock = false, .replace = m_replace, MEM_OPS };
-static const fs_backend_t mem_backend_locking = { .own_lock = true, MEM_OPS };
-
-const fs_backend_t *fs_mem_own_lock(bool on) {
-    lock_mode = on;
-    return on ? &mem_backend_locking : &fs_mem_backend;
-}
+const fs_backend_t fs_mem_backend = {
+    .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,
+    .size = m_size, .file_id = m_file_id, .truncate = m_truncate, .sync = m_sync,
+    .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,
+    .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell,
+    .dir_seek = m_dir_seek,
+    .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,
+    .replace = m_replace,
+    .set_times = m_set_times, .time_ok = m_time_ok, .set_mode = m_set_mode,
+    .set_owner = m_set_owner,
+    .space = m_space, .card_id = m_card_id, .key_of = m_key_of,
+    .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,
+    .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,
+    .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event,
+};
 
 // --- the test hooks -------------------------------------------------------------------------
 
@@ -1089,9 +969,7 @@ static void forget_files(void) {
 void fs_mem_reset(void) {
     forget_files();
     root_opens = 0;
-    reader_records = 0;
     open_files = write_opens = 0;
-    lock_mode = false;
     capacity = FS_MEM_CAPACITY;
     clock_now = 0;
     memset(calls, 0, sizeof calls);

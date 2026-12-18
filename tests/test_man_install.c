@@ -316,7 +316,7 @@ static shell_t sh;
 
 static void start(void) {
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));           // stage.c's calls go through the layer to this card
+    fs_init(&fs_mem_backend);           // stage.c's calls go through the layer to this card
     files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;

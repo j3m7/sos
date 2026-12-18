@@ -268,7 +268,7 @@ static void run(const char *line) {
 
 static void setup(void) {
     fs_mem_reset();                     // an empty card, no failure set
-    fs_init(fs_mem_own_lock(false));    // the layer forgets every handle
+    fs_init(&fs_mem_backend);    // the layer forgets every handle
     cred_calls = 0;
     cred_shell = NULL;
     holders = 0;

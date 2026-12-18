@@ -261,7 +261,7 @@ static void reset(void) {
     heap_spare = (size_t)512 * 1024;
     cred = &FS_USER;
     fs_mem_reset();
-    fs_init(fs_mem_own_lock(false));
+    fs_init(&fs_mem_backend);
     fs_mem_set_time(CLOCK);
     t_reset(24, 80);
 }

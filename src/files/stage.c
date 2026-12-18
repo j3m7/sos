@@ -531,7 +531,7 @@ static unsigned sweep_dir(sweep_t *w, const char *tmp, stage_say_fn fn, void *ar
 }
 
 unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
-    // DMA target: embeds a FIL in its file handle (psram.md §3.2)
+    // SRAM until PSRAM phase 4 (psram.md §7): a handle is no DMA target (fs.h FS_HEAP_FILES)
     sweep_t *w = heap_alloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*w));
     if (!w) {
         if (fn)

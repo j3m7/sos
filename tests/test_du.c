@@ -185,7 +185,7 @@ static void card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(64u << 20);
     fs_mem_set_time(1798329600);            // 2026-12-27 00:00 UTC
-    fs_init(fs_mem_own_lock(false));        // no lock of its own, as ext4: the layer referees
+    fs_init(&fs_mem_backend);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_ssh;
     strcpy(sh.cwd, "/");
