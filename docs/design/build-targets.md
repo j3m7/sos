@@ -308,7 +308,6 @@ purpose:
 | `shell/pipe.c` | `pipe_file`, `pipe_is_stage` | the pipeline's API; the stages they serve are shared |
 | `shell/fileform.c`, `shell/progline.c` | `fileform_grep_text`, `progline_per_s` | small shared helpers |
 | `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |
-| `time/timeconv.c`, `time/tzshow.c` | `timeconv_to_fat`, `tzshow_fat` | pure conversions, host-tested with the module's others |
 | `net/http_msg.c` | `http_url_name` | a pure HTTP helper next to its siblings |
 | `tls/tls.c`, `tls/trust.c` | `tls_open`, `tls_load_root` | one-line wrappers of `tls_open_ex()`, `tls_load_root_ex()` (callers: MAIL; the card's root store) |
 | `lua/lua_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `lua_host_bg_state()`; with no card GCC drops them and their stores |

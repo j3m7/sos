@@ -368,9 +368,8 @@ over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 How a name is shown (GNU's `\` escape for `\n` and `\\`; other control characters as `?`), a
 list split into lines of up to 4 KB (`line <n>: too long` beyond), each line parsed (GNU text and
 binary, the escape form, BSD with the command's own tag, hex of either case and the right
-length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/` and `\` as
-FatFs splits, and dots-and-spaces components FatFs may read as `..`), no `:` or control
-character. `tests/test_sums_parse.c`; fuzz target `sums`.
+length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/`; a name is its
+bytes, so `...` and `.. ` are names), no `:` or control character. `tests/test_sums_parse.c`; fuzz target `sums`.
 
 ## `gzip.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
 
@@ -538,8 +537,8 @@ removal directory, and runs `e2fsck -fn` on every cut image.
   layer refuses), counts as protected.
 - **`path_name_check()`** checks one name that came from outside (the name a download's URL
   suggests, each component of a name in a tar archive) before anything is created under it: not empty,
-  `.` or `..`, no `/`, `:` or control characters (C1 too), valid UTF-8, at most 255 UTF-16
-  units. `\`, `"*<>?|` and a space or dot at the end are a name's bytes like any other.
+  `.` or `..`, no `/`, `:` or control characters (C1 too), valid UTF-8, at most 255
+  bytes. `\`, `"*<>?|` and a space or dot at the end are a name's bytes like any other.
 
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 
