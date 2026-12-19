@@ -163,7 +163,10 @@ static void tick_start(void) {
     timer_hw->intr = 1u << tick_alarm;
     hw_set_bits(&timer_hw->inte, 1u << tick_alarm);
     irq_set_enabled(irq, true);                                   // on this core, core 1
-    timer_hw->alarm[tick_alarm] = timer_hw->timerawl + TICK_US;
+    // The first tick now, from the interrupt, which arms the alarm. Arming it here could be cut
+    // between reading the time and writing the target by core 0's flash pause; a target that
+    // passed meanwhile would fire only when the 32-bit counter wraps, 71 minutes on.
+    irq_set_pending(irq);
 }
 
 static void tick_stop(void) {
@@ -176,13 +179,20 @@ static void tick_stop(void) {
 
 // coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
 // is the running thread until it yields, returns or fails, and then the one that resumed it is
-// again. lua_resume() doesn't raise in `from`, so the restore always runs.
+// again. lua_resume() sets it (sos_lua_resuming()) only once its own checks are past: one that
+// fails ("cannot resume dead coroutine") can raise a memory error in the resumer, which skips the
+// restore here, and running_L must then still be the resumer. Once the coroutine runs, lua_resume()
+// returns whatever happens in it.
 int sos_lua_resume(lua_State *co, lua_State *from, int nargs, int *nresults) {
     lua_State *was = running_L;
-    running_L = co;
     int r = lua_resume(co, from, nargs, nresults);
     running_L = was;
     return r;
+}
+
+// luai_userstateresume (lua_port.h): lua_resume() is about to run the coroutine.
+void sos_lua_resuming(lua_State *co) {
+    running_L = co;
 }
 
 // coroutine.close, and coroutine.wrap after an error, close a coroutine's to-be-closed variables:

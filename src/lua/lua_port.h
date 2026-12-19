@@ -75,6 +75,9 @@ void sos_lua_match_tick(struct lua_State *L);
 // lstate.c, which define them, don't see the macros.
 int sos_lua_resume(struct lua_State *co, struct lua_State *from, int nargs, int *nresults);
 int sos_lua_closethread(struct lua_State *co, struct lua_State *from);
+// lua_resume() calls this once its checks are past, just before it runs the coroutine (ldo.c).
+void sos_lua_resuming(struct lua_State *co);
+#define luai_userstateresume(L, n)      sos_lua_resuming(L)
 #ifdef SOS_LUA_COROLIB
 #define lua_resume(co, from, n, r)      sos_lua_resume((co), (from), (n), (r))
 #define lua_closethread(co, from)       sos_lua_closethread((co), (from))
