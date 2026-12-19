@@ -2081,7 +2081,8 @@ target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_
 target_link_libraries(test_tar_limits PRIVATE zlib_host)
 add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 # tar's jobs over a PSRAM pool, as the Plus 2 W builds them (psram.md §7 phase 4): the jobs hold
-# file handles (FS_HEAP_FILES) and go to the pool; the start's check counts SRAM's part only.
+# file handles (FS_HEAP_FILES) and go to the pool; the start's check counts SRAM's part only. A
+# Plus 2 W build: tar remembers 16,384 paths (#1171), so its card holds 16,500 entries.
 add_executable(test_tar_psram ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
@@ -2093,7 +2094,7 @@ add_executable(test_tar_psram ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_R
 target_include_directories(test_tar_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_tar_psram PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
-    FS_MEM_ENTRIES=4200 SOS_PSHEAP_RESET=1 SOS_TAR_PSRAM=1)
+    FS_MEM_ENTRIES=16500 SOS_PSHEAP_RESET=1 SOS_TAR_PSRAM=1)
 set_target_properties(test_tar_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_tar_psram PRIVATE zlib_host)
 add_test(NAME tar_psram COMMAND test_tar_psram)

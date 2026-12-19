@@ -77,8 +77,9 @@ WRITING
     the new one has its name. An existing directory is merged into.
 
     To tell its own files from ones already there (for the same-name rule
-    above), tar remembers each path it creates: up to 4096,
-    fewer when memory is short, 512 at a time. When it can't remember more
+    above), tar remembers each path it creates: up to 4096 on the
+    Pico 2 W and 16384 on the Pico Plus 2 W, fewer when memory is short,
+    512 at a time. When it can't remember more
     it says so once ('too many names to remember (<n>)'). From then on a
     file it made earlier looks like any existing file: a name repeated
     later in the archive keeps its first copy, unless -f, which replaces

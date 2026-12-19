@@ -6,28 +6,28 @@
 > console's alone. Where this note gives a reason that needed the console ("SSH can't
 > ..."), read it for an ordinary user's SSH session.
 
-Status (2026-12-18): phases 0 to 4 are built (the editor and pager with #1167, which finished
-#1162); phase 5's limits are under way. Built: the
-measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the tunable
-limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a #1125), the
-directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the secrets and DMA
-targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159, §8.1); phase 3's mail
-(#1161, PR #1178), rings (#1164, PR #1180), captures, pipe rings and glob lists (PR #1181) and
-certificates (#1163, PR #1182). Phase 4 moves whole, with no split, since FatFs is gone (#1351; §7):
-mail first (#1166, PR #1378), then the file commands' jobs, tar's among them (#1168, which took
-in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1), and the drafts block (the
-user, 2026-12-18: a draft is not a secret, §3.3), then the editor's text (by path, §3.3) and the
-pager's window (#1167, PR #1429, with what #1162 left; the editor's and viewers' own structures
-stay in SRAM, small and read on every redraw). Phase 5: `lua -m <size>`, a script's limit for one
-run, in the `lua` command and cron's Lua tasks (#1137, §6), and `lua -p`'s default raised to 2 MB
-(#1169, the user's pick from §8.1's figures; PR #1430).
-Open: phase 5's last limits, each the user's pick from dev-3's figures (§7, phase 5): tar's paths
-(#1171; the Plus 2 W gets a default of its own) and the editor's text (`mem limit edit`, 128 KB
-until measured); #1170 closed as not planned. Closed too: the
-uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
-second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
-design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
-user's answers to §10's questions are in §10.1 to §10.3.
+Status (2026-12-19): **done.** Phases 0 to 5 are built and the design (#1111) is finished. Built:
+the measurements (phase 0, #1113, results in §8.1); the pool, the API, what shows it and the
+tunable limits (phase 1: 1a #1119, 1b #1120, 1c #1122); inflate's window and tar's paths (2a
+#1125), the directory tables (2b #1127) and `lua -p` (2c #1131; M5's figures in §8.1); the
+secrets and DMA targets marked `HEAP_INTERNAL` (#1160); phase 2's scenario measured (#1159,
+§8.1); phase 3's mail (#1161, PR #1178), rings (#1164, PR #1180), captures, pipe rings and glob
+lists (PR #1181) and certificates (#1163, PR #1182). Phase 4 moves whole, with no split, since
+FatFs is gone (#1351; §7): mail first (#1166, PR #1378), then the file commands' jobs, tar's among
+them (#1168, which took in #1165; gzip's and the checksums' jobs stay in SRAM, measured, §8.1),
+and the drafts block (the user, 2026-12-18: a draft is not a secret, §3.3), then the editor's
+text (by path, §3.3) and the pager's window (#1167, PR #1429, with what #1162 left; the editor's
+and viewers' own structures stay in SRAM, small and read on every redraw). Phase 5, each limit the
+user's pick from dev-3's figures (§8.1): `lua -m <size>`, a script's limit for one run, in the
+`lua` command and cron's Lua tasks (#1137, §6); `lua -p`'s default raised to 2 MB (#1169; PR
+#1430); tar's remembered paths 16,384 on the Plus 2 W (#1171; PR #1432), past which the card's
+own file count is the limit (about 30,000 on an 8 GB card); and the editor's text kept at 128 KB
+(PR #1432: a test build's `mem limit edit` measured larger ones, and a save of a large file holds
+the main loop). Not planned or closed: the directory tables' budget (#1170), the uncached window
+(#1172, measured with phase 4's file jobs, §8.1), the pager's window and the mail caps (§7, phase
+5). M2's second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed
+(§3.2). The design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7,
+§9). The user's answers to §10's questions are in §10.1 to §10.3.
 
 Goal: use the Plus 2 W's 8 MB of PSRAM for the large, long-held buffers that crowd the 378 KB
 SRAM heap today, so that SSH logins, TLS connections and `mail sync` stop being refused while
@@ -728,14 +728,18 @@ with what #1162 left, PR #1429, 2026-12-18).
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
 limit (#1169, 2 MB, PR #1430), the directory tables' budget on the Plus (#1170, not planned),
 tar's remembered paths (#1171); the editor's, the pager's and the mail caps follow their phase 3
-moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the user picks:
+moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the user picked
+(2026-12-19, §8.1):
 
 - **tar's remembered paths** (#1171): the Plus 2 W gets a default of its own in `memlimit.h`
   (the Pico 2 W keeps 4,096, 32 KB of SRAM); its blocks are `HEAP_BULK`, in the pool. `tar.c`
   sizes its array of blocks for the board's default (a test build: for the ceiling, 65,536,
   128 pointers, 512 bytes of the job); a lookup searches every block, so the cost per entry
   grows with the count, which the measurement shows. Measured with a test build at 4,096,
-  16,384 and 65,536, archives of that many files (`~/slop/psram-m2/p1171_tar.py`).
+  16,384 and 65,536, archives of that many files (`~/slop/psram-m2/p1171_tar.py`). *The user's
+  pick:* **16,384** on the Plus 2 W (128 KB of PSRAM; no cost in time against 4,096). Past it the
+  card is the limit, not tar: SOS's ext4 has an inode per 256 KB (`fs/ext4_format.c`), about
+  30,000 files on an 8 GB card, and 65,536 empty files didn't fit on dev-3's.
 - **The editor's text** (128 KB, `EDITOR_MAX_TEXT`): worth raising on the Plus 2 W, where a
   file's text is in the pool (#1167). Now a tunable limit, `mem limit edit` (16 KB to 2 MB) in a
   test build. The limit caps the largest file the editor accepts (and what is typed into it):
@@ -744,6 +748,9 @@ moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the us
   is the open, the find and the wipe: PR B measured +11 % on a 96 KB file's open and 14 ms on
   its quit. Measured with files of about 3/4 of 128 KB, 512 KB, 1 MB and 2 MB, and a protected
   file (in SRAM, `~/slop/psram-m2/p_editcap.py`). A mail reply's quote (96 KB) stays sized for 128 KB.
+  *The user's pick:* **128 KB**, as before. A save of a large file holds the main loop: it took
+  0.8 s for 384 KB and 3.1 s for 1.5 MB, and from 768 KB the longest pass was the save's (1.7 s,
+  3.1 s), the board frozen for it. A larger cap needs saves done in steps first. `mem limit edit` stays in test builds for that work.
 - **The pager's window** (16 KB): not raised. It caps no file's size (the pager reads any size
   through it); a larger window makes each refill (G, g, a search) longer, and those already cost
   23-78 % in the pool (§8.1, phase 4).
@@ -1231,6 +1238,48 @@ and reverts if it becomes an issue. Merged as PR #1429 (`8079471f`).
 *The user's pick* (2026-12-18): **2 MB** as `lua -p`'s default (`MEMLIMIT_LUA_PSRAM_DEFAULT`, §10.3
 answer 14). While no script runs, `psram-march` now keeps that 2 MB free and tests the rest.
 
+**Phase 5: tar's remembered paths and the editor's text (#1171, PR #1432, 2026-12-19).** dev-3, a
+Plus 2 W Release test build of PR #1432 (`f99ea1b3`, `-DSOS_TEST_COMMANDS=ON`: `mem limit tar`,
+`mem limit edit`), its encrypted 7.7 GB ext4 card.
+
+tar (`~/slop/psram-m2/p1171_tar.py`): `tar xzf` of an archive of N empty files in directories of
+256, whose last entry repeats the one before; `mem`'s files row and `load` read over SSH every
+60 s; `rm -r` of the tree after each.
+
+| Entries, `mem limit tar` | `tar x` | files/s | longest pass | tar's PSRAM (files row) | `rm -r` |
+|---|---|---|---|---|---|
+| 4,096, 4,096 | 45.9 s | 89.3 | (under a minute: not read) | | 62 s |
+| 16,384, 16,384 | 197.3 s | 83.1 | 824 ms | 148 KB | 271 s |
+| 16,384, 4,096 (control) | 200.4 s | 81.8 | 799 ms | 58 KB | 268 s |
+| 65,536, 65,536 | stopped at about 30,400 files: "the card is full" | | | 283 KB peak | 503 s (30,352 files) |
+
+- **16,384 paths cost no time:** the same archive took 197 s remembering them all and 200 s
+  remembering 4,096; the longest pass is the same. They cost 90 KB more of the pool.
+- **The card is the ceiling:** SOS's ext4 has an inode per 256 KB (`fs/ext4_format.c`), 30,816 on
+  dev-3's card, so 65,536 files can't be made, whatever tar remembers. A path costs 8 bytes; the
+  card's file count is reached long before the pool matters.
+- "too many names" came where expected each time (at the limit itself, the directories tar
+  makes are paths too, so the archive's end is past it); no bulk request fell back to SRAM;
+  heap-sum passed.
+
+The editor (`~/slop/psram-m2/p_editcap.py`; the opens timed again by `p_editopen.py`, to the
+editor's status line): a file of 3/4 of each limit, in the pool; 3 rounds, medians.
+
+| `mem limit edit`, file | open | find to the last line | save | quit (the wipe) | page down | `mem`'s editor row (PSRAM) | longest pass |
+|---|---|---|---|---|---|---|---|
+| 128 KB, 96 KB | 0.78 s | 0.19 s | 0.25 s | 21 ms | 158 ms | 131 KB | 662 ms |
+| 512 KB, 384 KB | 1.14 s | 0.35 s | 0.79 s | 63 ms | 176 ms | 426 KB | 662 ms |
+| 1 MB, 768 KB | 1.60 s | 0.56 s | 1.42 s | 118 ms | 200 ms | 819 KB | 1,735 ms |
+| 2 MB, 1,536 KB | 2.53 s | 0.74 s | 3.08 s | 283 ms | 99 ms | 1,606 KB | 3,134 ms |
+
+- A raised limit costs nothing for a small file: the open takes the file and its room, never the
+  limit. A protected 96 KB file (in SRAM) was the same under every limit (open 0.26 s, save
+  0.24 s).
+- **The save is the cost:** 0.25 s for 96 KB, 0.8 s for 384 KB, 3.1 s for 1.5 MB. From 768 KB
+  the longest pass is the save's (1.7 s, 3.1 s): SSH, the console and everything else wait that
+  long. At 384 KB the longest pass stayed at the run's 662 ms.
+- *The user's pick* (2026-12-19): **128 KB** stays; a larger cap needs the save done in steps.
+
 ## 9. Testing
 
 - **Host:** the PSRAM allocator and `heap_alloc_in` over a buffer standing in for PSRAM
@@ -1310,11 +1359,17 @@ answer 14). While no script runs, `psram-march` now keeps that 2 MB free and tes
     than main and the uncached window mends it, else closed with the figures (§8.1). *Outcome:*
     two moves were over 10 % slower (the checksums' and gzip's jobs) and the window didn't mend
     them: those jobs stay in SRAM (the user's choice) and #1172 is closed (§8.1, phase 4).
-13. **The ext4 soak** (#1329), planned "after the PSRAM work": not run in this effort; it stays
-    open.
+13. **The ext4 soak** (#1329), planned "after the PSRAM work": run overnight 2026-12-18/19 on
+    dev-3, on PR #1432's test image; its result is ext4.md §9's (#1329).
 14. **`lua -p`'s default limit** (#1169), from §8.1's figures: **2 MB** (2026-12-18). As fast as
     512 KB and 8 MB on every measure, 16 times the old room, and about 5 MB of the pool left for
     the rest and for `psram-march` to test.
+15. **tar's remembered paths on the Plus 2 W** (#1171), from §8.1's figures: **16,384**
+    (2026-12-19). No cost in time against 4,096, 128 KB of the pool; past it the card's file
+    count is the limit.
+16. **The editor's text** (PR #1432), from §8.1's figures: **128 KB stays** (2026-12-19). A save
+    of a large file holds the main loop: 0.8 s for 384 KB, 3.1 s for 1.5 MB (the longest pass
+    from 768 KB); a larger cap needs saves done in steps first.
 
 ## 11. Risks
 

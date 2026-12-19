@@ -394,7 +394,8 @@ continues.
 - **Case:** FAT is case-insensitive. A second entry differing only in case from one written in
   this run: refused (`<name>: same name as <other> on FAT`), not written over it. Entries named
   the same exactly (a tar can hold a file twice): the later one wins, as Unix tar. (Phase 5: the
-  run keeps a 64-bit hash of each path it created, 8 bytes each, up to 4096 of them (32 KB), in
+  run keeps a 64-bit hash of each path it created, 8 bytes each, up to 4096 of them (32 KB; on the
+  Plus 2 W 16,384, 128 KB of PSRAM, #1171), in
   sorted 4 KB blocks of 512 taken as needed, each only while HEAP_KEEP stays free, fewer on a
   busy heap (#687: a doubling realloc left holes and pushed the heap's top up; the cap keeps the
   heap for TLS and mail during a long run); when

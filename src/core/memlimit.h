@@ -39,11 +39,12 @@ typedef enum {
 #define MEMLIMIT_LUA_PSRAM_DEFAULT    (2u * 1024u * 1024u)  // the user's pick from #1169 (§8.1)
 #define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
 // Per board (#1171): the Pico 2 W keeps 4,096 (32 KB of SRAM while a run lasts); on the Plus 2 W
-// the blocks are HEAP_BULK, in PSRAM, so its figure is set from #1171's measurements on dev-3
-// (psram.md §5, §8.1). Until then both are 4,096. tar.c sizes its array of blocks for the board's
-// default (a test build: for MEMLIMIT_TAR_PATHS_MAX).
+// the blocks are HEAP_BULK, in PSRAM, and 16,384 (128 KB of PSRAM) is the user's pick from dev-3's
+// figures: 16,384 paths cost no time against 4,096 (psram.md §8.1). Past it the card's own file
+// count is the limit: SOS's ext4 has an inode per 256 KB, about 30,000 on an 8 GB card. tar.c
+// sizes its array of blocks for the board's default (a test build: for MEMLIMIT_TAR_PATHS_MAX).
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
-#define MEMLIMIT_TAR_PATHS_DEFAULT    4096u
+#define MEMLIMIT_TAR_PATHS_DEFAULT    16384u
 #else
 #define MEMLIMIT_TAR_PATHS_DEFAULT    4096u
 #endif
@@ -71,7 +72,8 @@ typedef enum {
 #define MEMLIMIT_EXT4_BUDGET_MIN      (32u * 1024u)
 #define MEMLIMIT_EXT4_BUDGET_MAX      (4u * 1024u * 1024u)
 // The editor's text (#1167 put a file's text in the Plus 2 W's pool, by path): 128 KB on every
-// board until a test build's `mem limit edit` measures larger ones (psram.md §5, phase 5). It caps
+// board, the user's pick from dev-3's figures (psram.md §8.1, phase 5): a save of a large file
+// holds the main loop (3.1 s for 1.5 MB), so a larger cap waits for saves in steps. It caps
 // the largest file accepted and the text typed in: an open allocates the file's size plus at most
 // 32 KB of room (fsedit.c), not the limit, so a larger figure costs only for a larger file.
 #define MEMLIMIT_EDIT_TEXT_DEFAULT    (128u * 1024u)

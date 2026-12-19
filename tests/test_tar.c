@@ -2456,27 +2456,37 @@ TEST(xf_remembers_paths_across_blocks) {
     check_released();
 }
 
-// With room on the heap, tar remembers 4096 paths (8 blocks) and no more: the heap is kept for
-// TLS and mail during a long run. Past the cap it says so once, with the count. The figure is the
-// board's default (memlimit.h): when #1171 gives the Plus 2 W its own, this test (also built as
-// test_tar_psram, a Plus build) takes that board's figure and an archive to match.
-_Static_assert(MEMLIMIT_TAR_PATHS_DEFAULT == 4096u,
-               "tar's default changed (#1171): update xf_remembers_at_most_4096_paths");
-TEST(xf_remembers_at_most_4096_paths) {
+// With room on the heap, tar remembers the board's default (memlimit.h) and no more: on the Pico
+// 2 W 4096 paths (8 blocks), so the heap is kept for TLS and mail during a long run; on the Plus 2
+// W 16,384 (32 blocks, in PSRAM; test_tar_psram is a Plus build). Past the cap it says so once,
+// with the count.
+#define CAP         MEMLIMIT_TAR_PATHS_DEFAULT
+#define CAP_BLOCKS  (CAP / 512)
+TEST(xf_remembers_at_most_the_boards_default) {
     setup();
-    static uint8_t a[4300 * 1024];
-    // Paths 1 to 4096 (d, f0000 ... f4094) are remembered, f4095 on not.
-    static const char *const more[] = {"d/f0010.txt", "d/F4000.TXT", "d/f4098.txt"};
-    size_t n = many_files(a, sizeof(a), 4100, more, 3);
+    static uint8_t a[(CAP + 300) * 1024];
+    // Paths 1 to CAP (d, f0000 ... f<CAP-2>) are remembered, f<CAP-1> on not.
+    char first[32], again[32], past[32], cap_said[96], counts[64];
+    snprintf(first, sizeof(first), "d/f%04u.txt", 10u);
+    snprintf(again, sizeof(again), "d/F%04u.TXT", CAP - 96);
+    snprintf(past, sizeof(past), "d/f%04u.txt", CAP + 2);
+    const char *const more[] = {first, again, past};
+    size_t n = many_files(a, sizeof(a), CAP + 4, more, 3);
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("tar: too many names to remember (4096): from here an existing file is replaced "
-              "only with -f\n");
+    snprintf(cap_said, sizeof(cap_said), "tar: too many names to remember (%u): from here an "
+             "existing file is replaced only with -f\n", CAP);
+    CHECK_HAS(cap_said);
     CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
-    CHECK_HAS("tar: d/f4098.txt: exists (-f replaces it)\n");             // past the cap
-    CHECK_HAS("4102 files, 1 directories, 1 skipped: ");
-    CHECK(card_text("/out/d/F4000.TXT", "x"));
+    char past_said[64];
+    snprintf(past_said, sizeof(past_said), "tar: %s: exists (-f replaces it)\n", past);
+    CHECK_HAS(past_said);                                                   // past the cap
+    snprintf(counts, sizeof(counts), "%u files, 1 directories, 1 skipped: ", CAP + 6);
+    CHECK_HAS(counts);
+    char again_path[48];
+    snprintf(again_path, sizeof(again_path), "/out/%s", again);
+    CHECK(card_text(again_path, "x"));
     size_t most = files_most;
     CHECK(!card_has_part());
     check_released();
@@ -2488,7 +2498,7 @@ TEST(xf_remembers_at_most_4096_paths) {
     tick = 20000;                               // a piece of work a step: the job is seen whole
     run("tar xf /one.tar -C /o1");
     tick = 1000;
-    CHECK(most == files_most - hash_block() + 8 * hash_block());                            // 8 blocks, not 9
+    CHECK(most == files_most - hash_block() + CAP_BLOCKS * hash_block());   // CAP_BLOCKS, not more
     check_released();
 }
 
@@ -2710,7 +2720,7 @@ TEST_MAIN(
     RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
     RUN(xf_dates_a_directory_listed_twice_by_its_later_entry);
     RUN(xf_remembers_paths_across_blocks);
-    RUN(xf_remembers_at_most_4096_paths);
+    RUN(xf_remembers_at_most_the_boards_default);
     RUN(xf_remembers_what_the_heap_allows);
     fs_mem_reset();
     free(out);
