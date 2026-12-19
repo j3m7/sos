@@ -33,6 +33,12 @@
 #define FSHOST_NOW  0
 #define FSHOST_NONE UINT64_MAX
 
+// What the program does once its last view has closed and the screen is the shell's again, from
+// the host's step: start its next job (shell_run_job) and return true, or return false to end
+// the job there. If the session ends instead, it is called with `cancel` after the views are
+// freed, to end what it would have run (its result is then ignored).
+typedef bool (*fshost_then_fn)(shell_t *sh, void *arg, bool cancel);
+
 typedef struct fshost fshost_t;
 
 typedef struct {
@@ -88,6 +94,9 @@ struct fshost {
     // it shows nothing else (a question, a message, progress). A view without a bottom line
     // (watch) draws narrower without a word.
     int cols_refused;
+    // What runs once the last view has closed (fshost_then()); NULL: the job ends.
+    fshost_then_fn then;
+    void *then_arg;
 };
 
 // The host's memory (two blocks, about 4 KB with the row scratch of an 80-column terminal, about
@@ -102,6 +111,9 @@ fshost_t *fshost_new(void);
 // above said as it closed); NULL for a view without one, which drops them.
 void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, screen_t *scr,
                 prompt_t *prompt);
+// Set it before fshost_run(): a program that opened the screen from a job of its own (a Lua
+// script's, sos.screen) goes on with that job.
+void fshost_then(fshost_t *h, fshost_then_fn then, void *arg);
 // A host that won't run (the first view couldn't start): given back. NULL is ignored.
 void fshost_discard(fshost_t *h);
 // The most rows of the terminal the host's views use, every one of them (0: the terminal's, up to

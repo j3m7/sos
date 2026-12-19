@@ -1048,6 +1048,14 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 26. `lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) f[1] = 0.1 print(string.format("%.6f %.6f %.6f", b[1], b[2], b[3]), #f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'`
    You should see: `0.000000 0.333333 0.666667` (the solution of the 3 by 3 system), then `2`,
    `false` (0.1 rounded to single precision isn't the double 0.1), `true` and `nil`.
+27. **[ssh]** `echo 'local s <close> = sos.screen.open() local n = 0 while true do local r, c = s:size() s:row(1, {{" keys ", "reverse"}, " " .. r .. "x" .. c}) s:row(3, {"n = ", {tostring(n), "bold red"}}) local k = s:key() if k == "q" then break end s:row(5, "last: " .. k) n = n + 1 end' > /review/scr.lua`,
+   then `lua /review/scr.lua`; type `a`, Up, `é`, resize the window, then `q`.
+   You should see: the whole terminal taken, ` keys ` in reverse video with the size beside it,
+   `n = ` counting in bold red, `last: up` for Up and `last: é` for `é`; a resize shows
+   `last: resize` and the new size. `q` gives back the shell's screen as it was, with the prompt.
+   Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `lua ps` says no script is
+   running. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
+   value (local 's')` (no screen in a pipe: `open` returned nil and why).
 
 ## 16. SD card
 

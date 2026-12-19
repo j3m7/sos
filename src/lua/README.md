@@ -235,6 +235,38 @@ entries (`lua_held_is_child()`).
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
+## A full screen: `sos.screen`, `lua_screen.c`, `lua_screen_view.c`
+
+`sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
+
+- **Core 1:** `LR_SCREEN`, its `offset` one of `LUA_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
+  (`lua_screen.h`, which also has the draw's format). `lua_screen.c` (pure Lua C API) is the
+  screen object: `s:row()` packs a row's spans into the object's 4 KB buffer (the attributes as
+  a NUL and two bytes in the text, a NUL in the text sent as DEL), a full buffer goes out as a
+  draw that doesn't end the frame, and `s:flush()` (or `s:key()`) sends the rest as the one that
+  does. A key answer carries up to 64 keys and the size; the object hands them out one at a
+  time, by name. `__gc` and `__close` close it (a C finalizer, which only sends the close).
+- **Core 0:** `serve_screen_open()`, from the script's job step once the output ring is empty,
+  as `serve_input()` does, turns the job into the one view of a full-screen host
+  (`edit/fshost.h`). The view's step answers the script's requests as `lua_step()` does
+  (`lua_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
+  terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
+  a key, its time or the script stopping. `lua_screen_view.c` (pure, host tested with the Lua side
+  in `tests/test_lua_screen.c`) keeps each row's bytes (a heap block a row, grown as needed),
+  renders them for the frame driver (`edit/screen.h`), with the attributes as SGR switches and
+  the row cut short rather than outgrow the row scratch, and queues the keys, a character past
+  ASCII whole.
+- **Closing:** the script's close, its end (`CORE1_DONE`, seen by the view's step), Ctrl-C and
+  `lua stop` close the view; `fshost_then()` then starts `lua_step()` again as the shell's job,
+  which shows the error and finishes as usual. A Ctrl-C ends it as a Ctrl-C ends `lua_step()`
+  (`^C`, the script stopped, no message). The session ending cancels the host, which stops the
+  script the same way. Output the script printed while the screen was open is dropped from the
+  ring and counted (`lscr_stop()`).
+- **Refused** with a reason: from `serve()` for a background script and at the prompt, from
+  `serve_screen_open()` for a script with a pipe on either side, run by a shell script or in the
+  background of its shell. `serve()` leaves every other screen request to the view while it is
+  open, untouched (a draw's length is the view's to read).
+
 ## Board health: `lua_info.c`, `lua_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`

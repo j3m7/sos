@@ -30,6 +30,7 @@
 #include "core/memlimit.h"
 #include "core/settings.h"
 #include "core/wdog.h"
+#include "edit/fshost.h"
 #include "files/path.h"
 #if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
 #include "files/files.h"
@@ -44,6 +45,8 @@
 #include "lua/lua_hash.h"
 #include "lua/lua_health.h"
 #include "lua/lua_input.h"
+#include "lua/lua_screen.h"
+#include "lua/lua_screen_view.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_net.h"
 #include "lua/lua_opts.h"
@@ -70,6 +73,7 @@ static bool input_asked;
 static char input_prompt[LUA_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
+static bool screen_view_open(void);
 static char job_desc[48];               // what's running, for `lua ps` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
@@ -770,6 +774,25 @@ static void serve(bool main_loop) {
             req_error(input_nobody());
         else
             return;
+    } else if (lua_req.type == LR_SCREEN) {
+        // Opened from lua_step() (serve_screen_open()) and answered by the screen's view after;
+        // here only when the script is stopping, has no terminal, or no screen is open.
+        // Nothing of the request is touched until it is answered here: a draw's length is
+        // the view's to read.
+        bool stopping = core1_stop_asked() || !script_alive();
+        if (!stopping && (screen_view_open() ||
+                          (lua_req.offset == LUA_SCREEN_OPEN && !input_nobody())))
+            return;
+        lua_req.result = 0;
+        lua_req.error[0] = '\0';
+        lua_req.len = 0;
+        if (stopping)
+            req_error("interrupted");
+        else if (lua_req.offset == LUA_SCREEN_OPEN)
+            req_error(background ? "no screen: the script runs in the background"
+                                 : "no screen at the lua prompt: it reads the keyboard itself");
+        else if (lua_req.offset != LUA_SCREEN_CLOSE)    // (a close of a closed screen is done)
+            req_error("the screen isn't open");
     } else if (lua_req.type == LR_HTTP_REQUEST || lua_req.type == LR_HTTP_READ ||
                lua_req.type == LR_HTTP_CLOSE) {
         if (!main_loop)
@@ -1174,6 +1197,265 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 }
 
 // Shell job: show the script's output; when it's done, say how it ended.
+// --- sos.screen: the script's full screen (lua_screen.h) -----------------------------------------
+//
+// sos.screen.open() turns the script's job into the one view of a full-screen host (fshost.h):
+// its step answers the script's requests as lua_step() does, its screen draws the rows the
+// script sent (lua_screen_view.h), and its keys wait for s:key(). The last close, the script's
+// or its end, gives the terminal back and lua_step() goes on as the job (fshost_then()). What the
+// script prints meanwhile would land in the middle of the screen: it is dropped, and counted.
+
+// The first answer waits this long for the terminal's size, after which it is the screen's
+// default (24 x 80); fsterm.c draws its first frame by then too.
+#define SCREEN_SIZE_WAIT_US 600000u
+
+typedef struct {
+    screen_t scr;
+    lsv_t v;
+    bool sized;                         // the terminal has said its size
+    bool opened;                        // the open has been answered
+    uint64_t open_by;                   // ... at the latest then
+    bool key_asked;                     // a key request is waiting, until key_until (0: no limit)
+    uint64_t key_until;
+    bool closing;                       // the script closed it, or it ended
+    uint32_t dropped;                   // bytes printed while it was open
+} lscr_t;
+
+static lscr_t *lscr;                    // the open screen's view; NULL when none
+static bool screen_interrupted;         // Ctrl-C on it: the script ends as a Ctrl-C ends one
+
+static bool screen_view_open(void) {
+    return lscr != NULL;
+}
+
+static void put16(uint8_t *p, unsigned v) {
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void screen_answer(int64_t result) {
+    lua_req.result = result;
+    __dmb();
+    lua_req.done = true;
+    __sev();
+}
+
+// The size as the script gets it, at data[0..3].
+static void screen_size_out(const lscr_t *s) {
+    put16(lua_req.data, (unsigned)s->scr.rows);
+    put16(lua_req.data + 2, (unsigned)s->scr.cols);
+    lua_req.len = 4;
+}
+
+static void lscr_begin(void *ctx) {
+    (void)ctx;
+}
+
+static size_t lscr_render(void *ctx, int r, char *out) {
+    lscr_t *s = ctx;
+    return lsv_render(&s->v, r, s->scr.cols, out);
+}
+
+static void lscr_cursor(void *ctx, int *row, int *col, bool *shown) {
+    lscr_t *s = ctx;
+    *row = s->v.crow + 1;
+    *col = s->v.ccol + 1;
+    *shown = s->v.cshown && s->v.crow < s->scr.rows && s->v.ccol < s->scr.cols;
+    if (!*shown)
+        *row = *col = 1;
+}
+
+static void lscr_key(fshost_t *h, void *self, int key) {
+    lscr_t *s = self;
+    if (key == 0x03) {                  // Ctrl-C: the script stops, as anywhere else
+        screen_interrupted = true;
+        fshost_close(h, 0);
+        return;
+    }
+    if (key == 0x0c) {                  // Ctrl-L: drawn again, the size asked again
+        screen_invalidate(&s->scr);
+        fshost_ask_size(h);
+        return;
+    }
+    lsv_key(&s->v, key);
+}
+
+static void lscr_resize(void *self, int rows, int cols) {
+    lscr_t *s = self;
+    int was_rows = s->scr.rows, was_cols = s->scr.cols;
+    screen_resize(&s->scr, rows, cols);
+    if (s->sized && (s->scr.rows != was_rows || s->scr.cols != was_cols))
+        lsv_resized(&s->v);
+    s->sized = true;
+}
+
+// The script's request to the open screen, if one waits. Returns when the step is next due.
+static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
+    if (!lua_req.pending || lua_req.done)
+        return FSHOST_NOW;
+    __dmb();                            // the payload after `pending` (#518)
+    if (lua_req.type != LR_SCREEN)
+        return FSHOST_NOW;              // (served by lua_host_poll(), or not yet)
+    uint32_t len = lua_req.len < LUA_REQ_DATA ? lua_req.len : LUA_REQ_DATA;
+    lua_req.error[0] = '\0';
+    lua_req.len = 0;
+    const char *why;
+    bool end;
+    switch (lua_req.offset) {
+    case LUA_SCREEN_DRAW:
+        if (!lsv_draw(&s->v, lua_req.data, len, &end, &why)) {
+            req_error(why);
+            screen_answer(-1);
+            break;
+        }
+        if (end)
+            screen_changed(&s->scr);
+        screen_answer(0);
+        break;
+    case LUA_SCREEN_KEY: {
+        uint32_t ms = lua_req.arg;
+        if (!s->key_asked) {
+            s->key_asked = true;
+            s->key_until = ms == LUA_SCREEN_FOREVER ? 0 : now + (uint64_t)ms * 1000u;
+        }
+        bool due = s->key_until && now >= s->key_until;
+        if (!lsv_has_keys(&s->v) && !due && ms != 0)
+            return s->key_until ? s->key_until : FSHOST_NONE;
+        s->key_asked = false;
+        uint32_t keys[LUA_SCREEN_KEYS_MAX];
+        int n = lsv_take(&s->v, keys, LUA_SCREEN_KEYS_MAX);
+        screen_size_out(s);
+        memcpy(lua_req.data + 4, keys, (size_t)n * sizeof(uint32_t));
+        lua_req.len = 4 + (uint32_t)n * 4;
+        screen_answer(n);
+        break;
+    }
+    case LUA_SCREEN_CLOSE:
+        s->closing = true;
+        fshost_close(h, 0);
+        screen_answer(0);
+        break;
+    case LUA_SCREEN_OPEN:
+        if (s->closing)
+            return FSHOST_NOW;          // another, once this one has gone: lua_step()'s
+        req_error("a screen is already open");
+        screen_answer(-1);
+        break;
+    default:
+        req_error("unknown request");
+        screen_answer(-1);
+        break;
+    }
+    return FSHOST_NOW;
+}
+
+static uint64_t lscr_step(fshost_t *h, void *self) {
+    lscr_t *s = self;
+    lua_host_poll(false);               // the script's other requests (its files, the time)
+    __dmb();
+    uint32_t head = lua_out.head;
+    if (head != lua_out.tail) {         // printed while the screen is open: nowhere to go
+        s->dropped += head - lua_out.tail;
+        lua_out.tail = head;
+        __sev();                        // core 1 may be waiting for room
+    }
+    if (!owner || job_state() == CORE1_DONE || job_state() == CORE1_IDLE) {
+        s->closing = true;              // the script ended (or was stopped): lua_step() says how
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
+    if (s->closing)
+        return FSHOST_NOW;
+    uint64_t now = time_us_64();
+    if (!s->opened) {
+        if (!s->sized && now < s->open_by)
+            return s->open_by;
+        s->opened = true;
+        if (lua_req.pending && !lua_req.done && lua_req.type == LR_SCREEN &&
+            lua_req.offset == LUA_SCREEN_OPEN) {
+            lua_req.error[0] = '\0';
+            screen_size_out(s);
+            screen_answer(0);
+        }
+        return FSHOST_NOW;
+    }
+    return lscr_serve(h, s, now);
+}
+
+static void lscr_stop(fshost_t *h, void *self, bool cancel) {
+    lscr_t *s = self;
+    if (s->dropped && !cancel && !screen_interrupted)
+        fshost_say(h, false, "lua: %lu bytes printed while the screen was open were dropped",
+                   (unsigned long)s->dropped);
+}
+
+static void lscr_free(void *self) {
+    lscr_t *s = self;
+    lsv_free(&s->v);
+    heap_release(HEAP_EDIT, s);
+    if (lscr == s)
+        lscr = NULL;
+}
+
+static const fsview_ops_t lscr_ops = {
+    .key = lscr_key,
+    .step = lscr_step,
+    .resize = lscr_resize,
+    .stop = lscr_stop,
+    .free = lscr_free,
+};
+
+// The screen has closed: the script's own job again; or the session ended, and it stops.
+static bool screen_then(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    bool interrupted = screen_interrupted;
+    screen_interrupted = false;
+    if (cancel || interrupted) {
+        if (interrupted)
+            shell_printf(sh, "^C\n");
+        lua_step(sh, NULL, true);
+        return false;
+    }
+    shell_run_job(sh, lua_step, NULL);
+    return true;
+}
+
+// sos.screen.open()'s request, from the script's own step once everything it printed before is
+// out: the job becomes the screen's view (true). Refused for a script with no terminal of its
+// own (a pipe, a shell script's line, the background).
+static bool serve_screen_open(shell_t *sh) {
+    if (!lua_req.pending || lua_req.done)
+        return false;
+    __dmb();                            // the payload after `pending` (#518)
+    if (lua_req.type != LR_SCREEN || lua_req.offset != LUA_SCREEN_OPEN || core1_stop_asked() ||
+        lua_out.head != lua_out.tail || lscr)
+        return false;                   // (a stopping script's is answered by serve())
+    lua_req.error[0] = '\0';
+    lua_req.len = 0;
+    if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh)) {
+        req_error(shell_in_background(sh) ? "no screen: the script runs in the background"
+                                          : "no screen: the script runs in a pipe or a shell "
+                                            "script");
+        screen_answer(-1);
+        return false;
+    }
+    fshost_t *h = fshost_new();
+    lscr_t *s = h ? heap_zalloc(HEAP_EDIT, sizeof(*s)) : NULL;
+    if (!s) {
+        fshost_discard(h);
+        req_error("not enough memory for the screen");
+        screen_answer(-1);
+        return false;
+    }
+    screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
+    s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
+    lscr = s;
+    screen_interrupted = false;
+    fshost_then(h, screen_then, NULL);
+    fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
+    return true;
+}
+
 static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     if (cancel) {                               // Ctrl-C, or the session ended
@@ -1184,6 +1466,8 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
     serve_stdin(sh);                            // sos.stdin: the pipe is read from here
     lua_host_poll(false);                       // answer a request without waiting a pass
     drain(sh);
+    if (serve_screen_open(sh))                  // sos.screen: the job is the screen's view now,
+        return true;                            // and this job again once it closes
     if (serve_input(sh))                        // sos.input: the shell asks; input_answer()
         return false;                           // starts this job again
     if (job_state() != CORE1_DONE || lua_out.head != lua_out.tail)

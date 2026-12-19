@@ -71,6 +71,17 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
     job_key = key;
     job_arg = arg;
 }
+// What the program does after its last view (fshost_then()): counted, and it says whether it
+// started a job of its own.
+static int then_steps, then_cancels;
+static bool then_starts;
+static bool then_step(shell_t *s, void *arg, bool cancel) {
+    (void)s;
+    CHECK(arg == &then_steps);
+    then_steps++;
+    then_cancels += cancel;
+    return then_starts;
+}
 // The host's blocks (itself and its row scratch), each of exactly the bytes asked for, so the
 // sanitizer catches a row that outgrows the scratch.
 #define NBLOCK 8
@@ -1026,7 +1037,57 @@ TEST(a_programs_row_limit_cuts_a_taller_terminal_for_every_view) {
     CHECK(!pass());
 }
 
+// With a job to go on with (fshost_then(), sos.screen's script): the last view's close gives the
+// screen back, frees the host and hands the shell that job; the host's step says the job goes on.
+TEST(the_job_set_with_then_runs_after_the_last_view) {
+    start();
+    fshost_then(host(), then_step, &then_steps);
+    then_steps = then_cancels = 0;
+    then_starts = true;
+    key('o');
+    key('q');
+    CHECK(pass());                          // the upper one closes: not yet
+    CHECK_EQ(then_steps, 0);
+    key('q');
+    CHECK(pass());                          // the last: the program's job goes on
+    CHECK_EQ(then_steps, 1);
+    CHECK_EQ(then_cancels, 0);
+    CHECK_EQ(host_blocks, 0);
+    CHECK(shows("\x1b[?1049l"));            // the shell's screen again first
+}
+
+// A program that starts no job after all: the host's job ends there.
+TEST(then_without_a_job_ends_the_job) {
+    start();
+    fshost_then(host(), then_step, &then_steps);
+    then_steps = 0;
+    then_starts = false;
+    key('q');
+    CHECK(!pass());
+    CHECK_EQ(then_steps, 1);
+    CHECK_EQ(host_blocks, 0);
+}
+
+// The session ends with a job to go on with: every view is stopped and freed, then the job is
+// told once, with `cancel`, so it can end what it would have run.
+TEST(a_cancel_tells_the_job_set_with_then) {
+    start();
+    fshost_then(host(), then_step, &then_steps);
+    then_steps = then_cancels = 0;
+    key('o');
+    CHECK(!job(&sh, job_arg, true));
+    job = NULL;
+    CHECK_EQ(freed[0], 1);
+    CHECK_EQ(freed[1], 1);
+    CHECK_EQ(then_steps, 1);
+    CHECK_EQ(then_cancels, 1);
+    CHECK_EQ(host_blocks, 0);
+}
+
 TEST_MAIN(
+    RUN(the_job_set_with_then_runs_after_the_last_view);
+    RUN(then_without_a_job_ends_the_job);
+    RUN(a_cancel_tells_the_job_set_with_then);
     RUN(a_view_opens_another_and_gets_its_result);
     RUN(a_new_size_reaches_every_view);
     RUN(an_open_on_a_full_stack_is_refused);

@@ -129,6 +129,11 @@ typedef enum {
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
     LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
+    // The script's full screen (sos.screen, lua_screen.h): opened from the script's job step,
+    // which becomes a view of the full-screen host while it is open; that view answers the rest.
+    // A key waits as long as the script asked, or until Ctrl-C, `lua stop` or the shell going.
+    LR_SCREEN,                      // offset: LUA_SCREEN_*, arg: a key's wait in ms, data/len:
+                                    // a draw -> data: the size (and keys), result: keys
 } lua_req_type_t;
 
 // LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The

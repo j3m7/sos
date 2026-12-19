@@ -146,6 +146,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.stdin.read([n])` | after a `\|` (`<command> \| lua <file>`): up to `n` bytes (1 to 4096, 4096 by default) of what the command before wrote, as soon as there are any; `nil` at the end, and at once when nothing is piped in or the script runs in the background; `nil, "input failed"` when the command before failed or was stopped (#336) |
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
 | `sos.input([prompt])` | a line typed by the person at the shell that started the script, without its newline (see [Asking a question](#asking-a-question)): `nil` at Ctrl-D on an empty line; `nil` and why when there is nobody to ask (a background script, a script in a pipe or a shell script, the `lua` prompt). `prompt` is at most 80 bytes, on one line |
+| `sos.screen.open()` | the whole terminal for the script, drawn by rows, with keys by name (see [A full screen](#a-full-screen)): the screen, or `nil` and why (another is open, nobody's terminal: a background script, a pipe, a shell script, the `lua` prompt) |
 | `sos.random(n)` | `n` random bytes (up to 128 KB, a script's memory) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
 | `sos.sleep(ms)`, `sos.log(msg [, level])` | wait `ms` milliseconds, any length (0 or less: none; Ctrl-C still works), write a line to the system log: facility `user`, tagged with the script's path (`lua -e` for code given with `-e`, `lua prompt` at the prompt), at `"notice"` unless a level (`"err"`, `"warning"`, `"notice"`, `"info"`, `"debug"`) is given. Shares the background output's limit of 10 lines a second |
 | `sos.every(s, fn)`, `sos.after(s, fn)` | call `fn(id)` every `s` seconds (at least 0.01) / once after `s`; returns the timer's id. Timers run once the script's main code has returned: the script then keeps going until no timers are left, it's stopped, or a callback fails. Not at the prompt |
@@ -223,6 +224,60 @@ if answer == "y" then print(sos.remove("/var/log/" .. name)) end
   without echo: a script can't collect a password unseen.
 - While it waits, `lua ps` says `waiting for an answer`, and nothing else is held up: the
   script's timers don't run until the answer comes, like during any other call.
+
+
+## A full screen
+
+`sos.screen.open()` gives the script the whole terminal, for menus and forms: the script says
+what each row shows, and reads keys by name. The board keeps the rows and sends only the ones that
+changed, as `edit` and `more` do; the script never writes escape sequences itself.
+
+```lua
+-- /scripts/pick.lua: choose a log with the arrow keys
+local s <close> = assert(sos.screen.open())
+local names, at = {"messages", "mail", "cron"}, 1
+while true do
+  local rows, cols = s:size()
+  s:row(1, {{" pick a log ", "reverse bold"}, "  Enter opens, q quits"})
+  for i, n in ipairs(names) do
+    s:row(i + 2, i == at and {{"> " .. n, "reverse"}} or "  " .. n)
+  end
+  local k = s:key()                          -- draws what changed, then waits
+  if k == "q" then return end
+  if k == "up" and at > 1 then at = at - 1 end
+  if k == "down" and at < #names then at = at + 1 end
+  if k == "enter" then s:close() print(names[at]) return end
+end
+```
+
+| Call | What it does |
+| --- | --- |
+| `s:size()` | the rows and columns, the terminal's (up to 200 x 400) |
+| `s:row(r, spans)` | row `r` (from 1) shows `spans`: a string, or a list of strings and `{text, attributes}`. Attributes are words: `bold`, `dim`, `underline`, `reverse`, a colour (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`) and `on_<colour>` for the background, as in `{"0.500", "bold yellow on_blue"}`. A row past the bottom is ignored; a row is cut at the right edge |
+| `s:cursor(r, c)`, `s:cursor()` | show the cursor there (from 1), or hide it (hidden at first) |
+| `s:flush()` | send the rows set since the last flush: `true`, or `nil` and why |
+| `s:key([seconds])` | flush, then the next key's name; `nil` once `seconds` have passed (none: wait as long as it takes; 0: only a key already typed); `nil` and why if it can't wait (the script is being stopped) |
+| `s:close()` | the shell's screen again; also when a `<close>` variable goes, when the screen object is collected, and when the script ends |
+
+- **Keys:** a character as itself (`"a"`, `"A"`, `"é"`), `"enter"`, `"tab"`, `"backspace"`,
+  `"esc"`, `"C-a"` to `"C-z"`, `"up"`, `"down"`, `"left"`, `"right"`, `"home"`, `"end"`,
+  `"insert"`, `"delete"`, `"pgup"`, `"pgdn"`, `"C-left"`, `"C-right"`, `"C-home"`, `"C-end"`,
+  `"S-"` before the arrows, `home`, `end` and the page keys (Shift held), `"S-C-left"` and the
+  like, `"M-d"` and `"M-backspace"`. `"resize"` means the terminal's size changed: `s:size()` has
+  the new one, and every row should be drawn again. Esc can't be told from the start of a key's
+  sequence, so it waits for the next key; don't make it the only way out.
+- **Ctrl-C** stops the script, as anywhere else, and gives the screen back. **Ctrl-L** draws the
+  screen again and asks the terminal its size (a `"resize"` follows if it changed).
+- **What the script prints** while the screen is open is dropped, and counted once it closes
+  (`lua: 16 bytes printed while the screen was open were dropped`). An error ends the script
+  as always: the screen closes first, so the message is readable.
+- **Text** is laid out as `edit` lays it out: wide characters take two columns, and control
+  characters and escapes show as `?`, so a row can't move the cursor or change the terminal.
+- **One screen at a time**, only for a script in the foreground of a shell with a terminal.
+  `nil` and why for a background script (`lua -b`, autorun, cron), one in a pipe or run by a
+  shell script, and at the `lua` prompt.
+- **Memory:** about 7 KB of the board's while the screen is open (more for a terminal wider
+  than 80 columns), plus the rows' text; in the script, about 4.5 KB for the screen object.
 
 ## Modules
 
