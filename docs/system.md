@@ -250,7 +250,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 |---|---|
 | A fresh boot | 11 KB in use with no SSH session, about 62 KB with one |
 | Each SSH session | about 47 KB idle (142 KB for three), up to about 100 KB while it transfers (SFTP) |
-| A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W zlib's 32 KB window and the paths are in PSRAM while it has room; see [`man tar`](../man/tar.txt), MEMORY |
+| A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | `mail sync` | its own check: the sync's state, its TLS connection and 32 KB kept free, about 171 KB at the default cap of 500 (the figure was 146 KB when #687 measured it; the sync has grown since). On a Pico Plus 2 W the folder list and the targets' choice (33 KB) go to PSRAM while it has room and the check asks SRAM for the rest, about 138 KB ([psram.md](design/psram.md) §5, #1161) |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
@@ -259,8 +259,8 @@ data), shared by everything on both cores. These are the figures measured on dev
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
 tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB of
-zlib's state and 21 KB of its own job in the heap, with the 32 KB window and the remembered paths in
-PSRAM (dev-3, #1125, #1159); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
+zlib's state and 21 KB of its own job in the heap, with the 32 KB window and the remembered paths
+(up to 128 KB, #1171) in PSRAM (dev-3, #1125, #1159); a `lua -p` script holds 38 KB in the heap and its state in PSRAM
 (dev-3, #1131).
 `mem` shows a heap and a PSRAM column there. Measured on dev-3 (#1159, psram.md §8.1): three idle
 SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before

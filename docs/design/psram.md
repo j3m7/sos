@@ -412,7 +412,7 @@ the source constants):
 | Lua | the script's state (`lua_mem.c`, one `lua_Alloc`) | up to 128 KB in SRAM; 2 MB with `lua -p` (#1169), 16 KB to 8 MB with `lua -m` | bulk (§6) |
 | Lua | core 1's stack; the 6 KB request/output block shared with core 0 | 32 KB; 6 KB | fast |
 | zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | the inflate window bulk, its state fast; **deflate fast** (measured below, #1125) |
-| tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB; grow with the file count | bulk |
+| tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB (Pico 2 W) or 128 KB (Plus 2 W, #1171); grow with the file count | bulk |
 | tar | the job structures (`tarjob_t` 24 KB, `tarc_t` 13 KB) | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1168): bulk on the Plus 2 W, internal on the Pico 2 W; moved whole, their admission counting SRAM's part (`heap_bulk_sram()`) |
 | gzip | the job structure (`gzjob_t` 9 KB: two handles, the buffers, the coder's state) | | fast, its admission counting all of it: the coder's state is touched for every byte (§3.4); in the pool `zcat \| sha256sum` was 22 % slower (§8.1, phase 4) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
@@ -747,7 +747,8 @@ moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the us
   that much, so a larger limit costs only when a larger file is opened. What grows with the file
   is the open, the find and the wipe: PR B measured +11 % on a 96 KB file's open and 14 ms on
   its quit. Measured with files of about 3/4 of 128 KB, 512 KB, 1 MB and 2 MB, and a protected
-  file (in SRAM, `~/slop/psram-m2/p_editcap.py`). A mail reply's quote (96 KB) stays sized for 128 KB.
+  file (in SRAM, `~/slop/psram-m2/p_editcap.py`). A mail reply's quote (96 KB) stays sized for
+  128 KB.
   *The user's pick:* **128 KB**, as before. A save of a large file holds the main loop: it took
   0.8 s for 384 KB and 3.1 s for 1.5 MB, and from 768 KB the longest pass was the save's (1.7 s,
   3.1 s), the board frozen for it. A larger cap needs saves done in steps first. `mem limit edit` stays in test builds for that work.
@@ -1254,12 +1255,14 @@ tar (`~/slop/psram-m2/p1171_tar.py`): `tar xzf` of an archive of N empty files i
 | 65,536, 65,536 | stopped at about 30,400 files: "the card is full" | | | 283 KB peak | 503 s (30,352 files) |
 
 - **16,384 paths cost no time:** the same archive took 197 s remembering them all and 200 s
-  remembering 4,096; the longest pass is the same. They cost 90 KB more of the pool.
+  remembering 4,096; the longest pass is the same. They cost 96 KB more of the pool (24 more
+  4 KB blocks); the table's figures are `mem` readings taken every 60 s, so they show 90 KB of it.
 - **The card is the ceiling:** SOS's ext4 has an inode per 256 KB (`fs/ext4_format.c`), 30,816 on
   dev-3's card, so 65,536 files can't be made, whatever tar remembers. A path costs 8 bytes; the
   card's file count is reached long before the pool matters.
-- "too many names" came where expected each time (at the limit itself, the directories tar
-  makes are paths too, so the archive's end is past it); no bulk request fell back to SRAM;
+- "too many names" came where expected in the 4,096 run and both 16,384 runs (at the limit
+  itself, the directories tar makes are paths too, so the archive's end is past it); the 65,536
+  run stopped at the card's file count before its limit. No bulk request fell back to SRAM;
   heap-sum passed.
 
 The editor (`~/slop/psram-m2/p_editcap.py`; the opens timed again by `p_editopen.py`, to the

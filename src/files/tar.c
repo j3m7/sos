@@ -94,8 +94,9 @@
                                     // block allocated when needed and never moved (#687)
 // The most blocks: the board's default (memlimit.h; on the Pico 2 W 8 blocks, 4096 hashes, 32 KB,
 // so the heap is kept for TLS and mail during a long run, #687; on the Plus 2 W 32 blocks, 16,384
-// hashes, 128 KB of PSRAM, #1171). A run takes its count from `mem limit tar` when it starts; a test build sizes the
-// array for the limit's ceiling (core/memlimit.h): 128 pointers, 512 bytes of the job.
+// hashes, 128 KB of PSRAM, #1171). A run takes its count from `mem limit tar` when it starts; a
+// test build sizes the array for the limit's ceiling (core/memlimit.h): 128 pointers, 512 bytes of
+// the job.
 #ifdef SOS_TEST_COMMANDS
 #define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_MAX / SEEN_BLOCK)
 #else

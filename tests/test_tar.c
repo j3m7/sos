@@ -46,8 +46,9 @@
 
 // --- the card: the file layer's backend in memory (src/fs/fs_mem.c) ----------------------------
 
-// FS_MEM_ENTRIES is 4200 for this program (tests/CMakeLists.txt): room for an archive past the
-// 4096 paths tar remembers (#687).
+// FS_MEM_ENTRIES is 4200 for this program, 16,500 for test_tar_psram (tests/CMakeLists.txt): room
+// for an archive past the paths tar remembers, 4096 (#687) or, in the Plus 2 W build, 16,384
+// (#1171).
 #define CARD_PATH  1100
 #define CARD_ROOM  (64u << 20)  // the card's size unless a test fills it (fs_mem_set_capacity())
 #define T_NOW 1795737600        // 2026-11-27 00:00:00 UTC: fs_mem's clock, what a file closed gets
@@ -2460,6 +2461,11 @@ TEST(xf_remembers_paths_across_blocks) {
 // 2 W 4096 paths (8 blocks), so the heap is kept for TLS and mail during a long run; on the Plus 2
 // W 16,384 (32 blocks, in PSRAM; test_tar_psram is a Plus build). Past the cap it says so once,
 // with the count.
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+_Static_assert(MEMLIMIT_TAR_PATHS_DEFAULT == 16384u, "the Plus 2 W's tar default (#1171)");
+#else
+_Static_assert(MEMLIMIT_TAR_PATHS_DEFAULT == 4096u, "the Pico 2 W's tar default (#687)");
+#endif
 #define CAP         MEMLIMIT_TAR_PATHS_DEFAULT
 #define CAP_BLOCKS  (CAP / 512)
 TEST(xf_remembers_at_most_the_boards_default) {
