@@ -91,7 +91,12 @@ DESCRIPTION
     script: nil at Ctrl-D; nil and why with nobody to ask, as in the
     background, in a pipe or in a shell script; Ctrl-C stops the script;
     the prompt is one line, 80 bytes at most, an answer 256; an SSH
-    connection that drops leaves the question for 'attach'); timers
+    connection that drops leaves the question for 'attach');
+    sos.screen.open() (the whole terminal for menus and forms: s:row(r,
+    spans) with attributes such as "bold red on_blue", s:cursor(r, c),
+    s:key([seconds]) gives keys by name ("up", "enter", "C-s", "a",
+    "resize"), s:size(), s:flush(), s:close(); one at a time, only in the
+    foreground; Ctrl-C stops the script); timers
     sos.every/after/cancel (a background script keeps going while timers
     are left); sos.wifi.scan,
     sos.net.resolve and sos.ping; sos.http.get/post/head/request and

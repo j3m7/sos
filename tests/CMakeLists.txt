@@ -1507,6 +1507,15 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_input PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_input PRIVATE lua_host)
     add_test(NAME lua_input COMMAND test_lua_input)
+    # src/lua/lua_screen.c and lua_screen_view.c: sos.screen's Lua side over the real rows and
+    # keys of core 0's side, and the rows as the frame driver gets them.
+    add_executable(test_lua_screen test_lua_screen.c ${SOS_ROOT}/src/lua/lua_screen.c
+        ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+        ${SOS_ROOT}/src/shell/charwidth.c)
+    target_include_directories(test_lua_screen PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lua_screen PRIVATE lua_host)
+    add_test(NAME lua_screen COMMAND test_lua_screen)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
     add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c

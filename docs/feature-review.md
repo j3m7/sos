@@ -1050,6 +1050,14 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    `false` (0.1 rounded to single precision isn't the double 0.1), `true` and `nil`.
 27. `lua -e 'local d = {} sos.la.mv(d, {{1, 2}, {3, 4}}, {5, 6}, 1, 2, 2) print(d[1], d[2])'`
    You should see: `17.0` and `39.0`, the matrix times the vector (1·5 + 2·6, 3·5 + 4·6).
+28. **[ssh]** `echo 'local s <close> = sos.screen.open() local n = 0 while true do local r, c = s:size() s:row(1, {{" keys ", "reverse"}, " " .. r .. "x" .. c}) s:row(3, {"n = ", {tostring(n), "bold red"}}) local k = s:key() if k == "q" then break end s:row(5, "last: " .. k) n = n + 1 end' > /review/scr.lua`,
+   then `lua /review/scr.lua`; type `a`, Up, `é`, resize the window, then `q`.
+   You should see: the whole terminal taken, ` keys ` in reverse video with the size beside it,
+   `n = ` counting in bold red, `last: up` for Up and `last: é` for `é`; a resize shows
+   `last: resize` and the new size. `q` gives back the shell's screen as it was, with the prompt.
+   Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `lua ps` says no script is
+   running. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
+   value (local 's')` (no screen in a pipe: `open` returned nil and why).
 
 ## 16. SD card
 
