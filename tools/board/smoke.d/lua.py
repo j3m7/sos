@@ -148,6 +148,11 @@ def interrupt():
 STEPS = [
     ("json", ("lua -e 'print(sos.json.encode({a=1, b={true, false}}))'",
               [r'"a":1', r'"b":\[true,false\]'])),
+    ("linear algebra", ("lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} "
+                        "sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) "
+                        "f[1] = 0.1 print(string.format(\"%.6f %.6f %.6f\", b[1], b[2], b[3]), "
+                        "#f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'",
+                        [r"^-?0\.000000 0\.333333 0\.666667\t2\tfalse\ttrue\tnil$"])),
     ("require", module()),
     ("arguments", arguments()),
     ("require beside the script", module_beside()),

@@ -42,6 +42,7 @@
 #include "lua/lua_hash.h"
 #include "lua/lua_headers.h"
 #include "lua/lua_json.h"
+#include "lua/lua_la.h"
 #include "lua/lua_dir.h"
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
@@ -1887,6 +1888,8 @@ static int open_sos(lua_State *L) {
     lua_json_push_null(L);
     lua_setfield(L, -2, "null");
     lua_setfield(L, -2, "json");
+    lua_la_push(L);
+    lua_setfield(L, -2, "la");
     luaL_newmetatable(L, HTTP_CLOSER);
     lua_pushcfunction(L, http_closer);
     lua_setfield(L, -2, "__close");

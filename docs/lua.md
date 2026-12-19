@@ -165,6 +165,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
 | `sos.json.decode(s)`, `sos.json.encode(v)`, `sos.json.null` | JSON to Lua values and back (see [JSON](#json)) |
+| `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)) |
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
@@ -612,6 +613,72 @@ local body = sos.json.encode{text = "disk almost full", level = 2, tags = {"sos"
 sos.http.post("https://hooks.example/sos", body, {content_type = "application/json"})
 ```
 
+## Linear algebra
+
+`sos.la` does the loops of dense linear algebra in C, for scripts that solve large systems (a
+panel method, a boundary layer, a vortex lattice). An LU factorization's inner loop costs about
+5 µs a multiply-add in Lua on the board, so a 400 by 400 LU factorization (21 million of them)
+takes about two minutes in Lua; these functions run the same loops in C.
+
+Vectors and matrix rows are ordinary tables of numbers indexed from 1, and a matrix is a table
+of rows (`a[i][j]`). Each function's arithmetic is the Lua expression given here, in the same
+order, so it gives exactly the bits the script's own Lua would: a script can keep that Lua as
+its fallback (on a computer, or an older image) and test one against the other. Results are
+stored as floats; integers are read as their value. Access is raw: metatables aren't consulted.
+
+| Function | What it does |
+|---|---|
+| `sos.la.lu(a, n [, indx])` | factors the n by n matrix `a` in place (partial pivoting on implicitly scaled rows, a later row winning a tie, as Numerical Recipes' `ludcmp`; rows are swapped as tables). `indx[j]` is the row swapped with row `j` at step `j`. Returns `indx` (a new table if none is given), or `nil` and `"singular matrix (row i)"` or `"(column j)"` |
+| `sos.la.solve(a, n, indx, b)` | solves with `lu`'s factors: `b` (length n) is replaced by the solution |
+| `sos.la.sub(r, i0, i1, t1, m1 [, t2, m2 [, t3, m3]])` | for `l = i0, i1`: `r[l] = r[l] - t1 * m1[l]`, or `r[l] - (t1 * m1[l] + t2 * m2[l] + t3 * m3[l])` with two or three pairs |
+| `sos.la.comb(d, i0, i1, c1, v1 [, c2, v2 ...])` | for `l = i0, i1`: `d[l] = c1 * v1[l] + c2 * v2[l] + ...` (up to 8 pairs, added from the left). `d` may be one of the `v`: `comb(v, 1, n, s, v)` scales `v` |
+| `sos.la.gather(d, c, w, src, idx, n)` | for `j = 1, n`: `d[j] = c * w[j] * src[idx[j]]` |
+| `sos.la.gdot(c, w, src, idx, n, x1 [, x2])` | the sum over `j = 1, n` of `c * w[j] * src[idx[j]] * x1[j]`, added in order from 0 (and the same with `x2`): one or two numbers |
+| `sos.la.getcol(d, a, j, i0, i1)`, `sos.la.setcol(a, j, s, i0, i1)` | for `k = i0, i1`: `d[k] = a[k][j]`, and `a[k][j] = s[k]`: a column in one call (rows may be tables or `floats`) |
+| `sos.la.floats(n)` | a vector of `n` single-precision numbers, all 0: `v[i]` reads one (`nil` outside 1 to `n`), `v[i] = x` stores `x` rounded to single precision (an error outside 1 to `n`: the size is fixed), `#v` is `n` |
+
+Numbers are read straight from a table's array part, which is where `table.create(n)` and
+filling a table from 1 up put them. An element anywhere else (a table filled out of order) is
+read through the slower general path, so any table works, only slower. `lu` and `solve` need
+each row's first `n` elements in its array part ("row 3 isn't an array of 161 numbers"
+otherwise): make rows with `table.create`. A missing or non-number element is an error that
+names it ("element 12 of argument #1 isn't a number", "element 3 of row 5 of argument #2 isn't a
+number"). After an error, or a stop, the tables and `floats` a function changes are left
+part-way: a factorization half done, `b` partly solved.
+
+**Single precision.** The board has no hardware for doubles: each double operation goes through
+the DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua
+table, so C gains only two to four times over Lua on doubles. Single precision has a hardware
+unit, and a `floats(n)` vector takes 4 bytes an element instead of a table's 9. Every
+function takes `floats` for its vectors of numbers and its matrix rows (all `floats` or all
+tables, as the first row is), but not for the index vectors `idx` and `indx`, which hold
+integers. It works in single precision when its result goes to `floats`: for `lu` and `solve` a
+matrix of `floats` rows, for `gdot` a `floats` `src`, otherwise the destination (`r`, `d`).
+`solve` with a table matrix and a `floats` `b` computes in doubles but rounds each value it
+stores in `b`. Then every operand and
+coefficient is rounded to single precision and each operation is a single-precision one, in the
+order the Lua shows, so a script can check the bits with `string.pack("f", x)`. When the
+destination is a table, the arithmetic is in doubles as above, whatever the operands. Single
+precision suits a matrix whose error the method forgives, such as a Newton iteration's
+Jacobian; the residuals, and a system whose solution is the answer, are better left in doubles.
+When every vector is `floats` and holds the range, the loops run on plain arrays (on dev-3 an LU
+step cost 0.13 µs an element in SRAM against 1.1 µs in doubles). Reading or writing one element
+of a `floats` vector from Lua goes through a metamethod, about 13 µs in SRAM and 25 µs in PSRAM
+against 0.7 µs for a table's: keep element access out of inner loops, and move columns with
+`getcol` and `setcol`.
+
+```lua
+local n = 3
+local a, b = {}, table.create(n)
+for i = 1, n do
+  a[i] = table.create(n)
+  for j = 1, n do a[i][j] = i == j and 4.0 or 1.0 end
+  b[i] = i
+end
+local indx = assert(sos.la.lu(a, n))
+sos.la.solve(a, n, indx, b)      -- b is now x with A x = (1, 2, 3)
+```
+
 ## The log
 
 `sos.dmesg([cursor])` reads the system log kept in memory, the lines `dmesg` shows. It returns
@@ -656,7 +723,9 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
-  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483).
+  backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483),
+  and so does `sos.la`, at each row of a factorization or solve and every 8192 elements
+  otherwise.
   No other C call a script can make runs long: the rest of the libraries are bounded by the
   script's 128 KB, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
