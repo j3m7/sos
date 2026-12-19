@@ -103,7 +103,8 @@ DESCRIPTION
     cursor, for only the newer lines); sos.hash, sos.hmac (SHA-1, SHA-2),
     sos.hashfile (a file's digest, read on core 0, any size), sos.base64,
     sos.json, and sos.la (dense linear algebra in C: lu, solve and vector
-    loops); and sos.reboot([why]), refused until the board has been up 10
+    loops, on tables or in single precision on sos.la.floats(n) vectors);
+    and sos.reboot([why]), refused until the board has been up 10
     minutes. There is no io, os or debug. Failures return nil and a message.
     On a board with no card, sos.features().FILES is false: every file
     function returns nil, "no card on this board", require raises that error,

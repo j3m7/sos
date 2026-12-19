@@ -4,7 +4,9 @@
 // Unit tests for sos.la (src/lua/lua_la.c): each function gives the same bits as the Lua it
 // documents, on tables made every way a script makes them (table.create, filled in order, filled
 // out of order so elements sit in the hash part, integers among the floats); bad arguments are
-// refused with a message; a long factorization stops when the script is stopped.
+// refused with a message; a long factorization stops when the script is stopped. With a floats
+// vector as the destination, the bits of the same Lua with every operation rounded to single
+// precision (f32 below: a double operation on singles, rounded to single, is the single one).
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -55,19 +57,23 @@ static bool run_ok(const char *code) {
 
 // Lua versions of each function (sos-apps foil/la.lua's), and table makers, as globals.
 static const char *const PRELUDE =
-    "function ref_lu(a, n, indx)\n"
+    "function same_number(x) return x end\n"
+    "function f32(x) return (string.unpack('f', string.pack('f', x))) end\n"
+    // R rounds each operation's result: same_number for the doubles, f32 for single precision.
+    "function ref_lu(a, n, indx, R)\n"
+    "  R = R or same_number\n"
     "  indx = indx or {}\n"
     "  local vv = {}\n"
     "  for i = 1, n do\n"
     "    local r, big = a[i], 0.0\n"
     "    for j = 1, n do local v = math.abs(r[j]) if v > big then big = v end end\n"
     "    if big == 0.0 then return nil, 'singular matrix (row ' .. i .. ')' end\n"
-    "    vv[i] = 1.0 / big\n"
+    "    vv[i] = R(1.0 / big)\n"
     "  end\n"
     "  for j = 1, n do\n"
     "    local imax, big = j, 0.0\n"
     "    for i = j, n do\n"
-    "      local dum = vv[i] * math.abs(a[i][j])\n"
+    "      local dum = R(vv[i] * math.abs(a[i][j]))\n"
     "      if dum >= big then imax, big = i, dum end\n"
     "    end\n"
     "    if imax ~= j then a[imax], a[j] = a[j], a[imax]; vv[imax] = vv[j] end\n"
@@ -75,32 +81,39 @@ static const char *const PRELUDE =
     "    local rj = a[j]\n"
     "    if rj[j] == 0.0 then return nil, 'singular matrix (column ' .. j .. ')' end\n"
     "    if j ~= n then\n"
-    "      local dum = 1.0 / rj[j]\n"
+    "      local dum = R(1.0 / rj[j])\n"
     "      for i = j + 1, n do\n"
     "        local ri = a[i]\n"
-    "        local f = ri[j] * dum\n"
+    "        local f = R(ri[j] * dum)\n"
     "        ri[j] = f\n"
-    "        if f ~= 0.0 then for k = j + 1, n do ri[k] = ri[k] - f * rj[k] end end\n"
+    "        if f ~= 0.0 then for k = j + 1, n do ri[k] = R(ri[k] - R(f * rj[k])) end end\n"
     "      end\n"
     "    end\n"
     "  end\n"
     "  return indx\n"
     "end\n"
-    "function ref_solve(a, n, indx, b)\n"
+    "function ref_solve(a, n, indx, b, R)\n"
+    "  R = R or same_number\n"
     "  local ii = 0\n"
     "  for i = 1, n do\n"
     "    local ll = indx[i]\n"
-    "    local sum = b[ll]\n"
-    "    b[ll] = b[i]\n"
-    "    if ii ~= 0 then for j = ii, i - 1 do sum = sum - a[i][j] * b[j] end\n"
+    "    local sum = R(b[ll])\n"
+    "    b[ll] = R(b[i])\n"
+    "    if ii ~= 0 then for j = ii, i - 1 do sum = R(sum - R(a[i][j] * R(b[j]))) end\n"
     "    elseif sum ~= 0.0 then ii = i end\n"
     "    b[i] = sum\n"
     "  end\n"
     "  for i = n, 1, -1 do\n"
-    "    local sum = b[i]\n"
-    "    for j = i + 1, n do sum = sum - a[i][j] * b[j] end\n"
-    "    b[i] = sum / a[i][i]\n"
+    "    local sum = R(b[i])\n"
+    "    for j = i + 1, n do sum = R(sum - R(a[i][j] * R(b[j]))) end\n"
+    "    b[i] = R(sum / a[i][i])\n"
     "  end\n"
+    "end\n"
+    // A floats vector holding t's first n values.
+    "function floats_of(t, n)\n"
+    "  local v = sos.la.floats(n)\n"
+    "  for i = 1, n do v[i] = t[i] end\n"
+    "  return v\n"
     "end\n"
     // A vector of n values from f(i), made four ways: 'create' (table.create, all in the array
     // part), 'append' (filled 1..n into {}), 'reverse' (filled n..1), 'hash' (a constructor with
@@ -294,6 +307,102 @@ TEST(bad_arguments_are_refused) {
     CHECK(strstr(out, "isn't a number") != NULL);
 }
 
+TEST(floats_hold_single_precision_numbers) {
+    RUN_OK("local v = sos.la.floats(3)\n"
+           "assert(#v == 3 and v[1] == 0.0 and v[3] == 0.0 and math.type(v[2]) == 'float')\n"
+           "v[1] = 0.1; v[2] = 7\n"
+           "assert(v[1] == f32(0.1) and v[1] ~= 0.1, 'rounded to single precision')\n"
+           "assert(v[2] == 7.0 and math.type(v[2]) == 'float')\n"
+           "assert(v[0] == nil and v[4] == nil and v.x == nil and v[1.5] == nil, 'nil outside')\n"
+           "assert(#sos.la.floats(0) == 0)\n"
+           "return true");
+    char out[256];
+    CHECK(!run("local v = sos.la.floats(3) v[4] = 1", out, sizeof(out)));
+    CHECK(strstr(out, "index outside floats of 3") != NULL);
+    CHECK(!run("local v = sos.la.floats(3) v[1] = 'x'", out, sizeof(out)));
+    CHECK(strstr(out, "number expected") != NULL);
+    CHECK(!run("sos.la.floats(-1)", out, sizeof(out)));
+    CHECK(strstr(out, "n must be from 0") != NULL);
+}
+
+TEST(vector_functions_into_floats_compute_in_single_precision) {
+    // The destination decides: floats, single precision (tables and floats both read as
+    // singles); a table, double precision whatever the operands.
+    RUN_OK("local n = 40\n"
+           "local function t() return make(n, 'create', function() return rnd() end) end\n"
+           "local a, b, c, d = t(), t(), t(), t()\n"
+           "local fb, fc = floats_of(b, n), floats_of(c, n)\n"
+           "local s1, s2, s3 = rnd(), rnd(), rnd()\n"
+           "local r = floats_of(a, n)\n"
+           "local e = {}\n"
+           "for l = 1, n do e[l] = f32(a[l]) end\n"
+           "for l = 2, 30 do e[l] = f32(e[l] - f32(f32(f32(s1) * f32(b[l])) + f32(f32(s2) * f32(c[l])))) end\n"
+           "sos.la.sub(r, 2, 30, s1, fb, s2, c)\n"
+           "same(e, r, n)\n"
+           "for l = 1, n do\n"
+           "  e[l] = f32(f32(f32(f32(s1) * f32(a[l])) + f32(f32(s2) * f32(b[l]))) + f32(f32(s3) * f32(c[l])))\n"
+           "end\n"
+           "sos.la.comb(r, 1, n, s1, a, s2, fb, s3, fc)\n"
+           "same(e, r, n)\n"
+           // into a table: doubles, with the floats read as they are
+           "local dd = t()\n"
+           "local de = copy(dd, n)\n"
+           "for l = 1, n do de[l] = de[l] - s1 * fb[l] end\n"
+           "sos.la.sub(dd, 1, n, s1, fb)\n"
+           "same(de, dd, n)\n"
+           // gather and gdot: src floats
+           "local idx = make(n, 'create', function() return math.random(1, n) end)\n"
+           "local g = sos.la.floats(n)\n"
+           "local ge = {}\n"
+           "for j = 1, n do ge[j] = f32(f32(f32(s1) * f32(a[j])) * fb[idx[j]]) end\n"
+           "sos.la.gather(g, s1, a, fb, idx, n)\n"
+           "same(ge, g, n)\n"
+           "local x1, x2 = 0.0, 0.0\n"
+           "for j = 1, n do\n"
+           "  local u = f32(f32(f32(s1) * f32(a[j])) * fb[idx[j]])\n"
+           "  x1 = f32(x1 + f32(u * f32(c[j])))\n"
+           "  x2 = f32(x2 + f32(u * f32(d[j])))\n"
+           "end\n"
+           "local y1, y2 = sos.la.gdot(s1, a, fb, idx, n, c, d)\n"
+           "assert(y1 == x1 and y2 == x2, 'gdot in single precision')\n"
+           "return true");
+    char out[256];
+    CHECK(!run("sos.la.sub(sos.la.floats(2), 1, 3, 1, {1, 2, 3})", out, sizeof(out)));
+    CHECK(strstr(out, "index 3 is outside argument #1 (floats of 2)") != NULL);
+    CHECK(!run("sos.la.gather({0}, 1, {1}, {1}, sos.la.floats(1), 1)", out, sizeof(out)));
+    CHECK(strstr(out, "argument #5 holds floats, not integers") != NULL);
+    CHECK(!run("sos.la.comb({0}, 1, 1, 1, 'x')", out, sizeof(out)));
+    CHECK(strstr(out, "table or floats expected") != NULL);
+}
+
+TEST(lu_and_solve_on_floats_rows_compute_in_single_precision) {
+    RUN_OK("local n = 30\n"
+           "local a = matrix(n, function(i, j) return (j == 1 and i % 5 == 0) and 0.5 or rnd() end)\n"
+           "for i = 1, n do for j = 1, n do a[i][j] = f32(a[i][j]) end end\n"
+           "local fa = {}\n"
+           "for i = 1, n do fa[i] = floats_of(a[i], n) end\n"
+           "local b = make(n, 'create', function() return rnd() end)\n"
+           "local b2 = copy(b, n)\n"
+           "local p1 = assert(ref_lu(a, n, nil, f32))\n"
+           "local p2 = assert(sos.la.lu(fa, n))\n"
+           "same(p1, p2, n)\n"
+           "for i = 1, n do same(a[i], fa[i], n) end\n"
+           "ref_solve(a, n, p1, b, f32)\n"
+           "sos.la.solve(fa, n, p2, b2)\n"
+           "same(b, b2, n)\n"
+           // and b as floats
+           "local b3 = floats_of(make(n, 'create', function(i) return i end), n)\n"
+           "local b4 = make(n, 'create', function(i) return i + 0.0 end)\n"
+           "sos.la.solve(fa, n, p2, b3)\n"
+           "ref_solve(a, n, p1, b4, f32)\n"
+           "return same(b4, b3, n)");
+    char out[256];
+    CHECK(!run("sos.la.lu({sos.la.floats(2), {1, 2}}, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 isn't floats, as row 1 is") != NULL);
+    CHECK(!run("sos.la.lu({sos.la.floats(2), sos.la.floats(1)}, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 holds 1 floats, fewer than 2") != NULL);
+}
+
 TEST(a_long_factorization_stops_when_the_script_is_stopped) {
     char out[256];
     ticks = 0;
@@ -330,6 +439,9 @@ TEST_MAIN(
     RUN(comb_gives_the_lua_bits);
     RUN(gather_and_gdot_give_the_lua_bits);
     RUN(bad_arguments_are_refused);
+    RUN(floats_hold_single_precision_numbers);
+    RUN(vector_functions_into_floats_compute_in_single_precision);
+    RUN(lu_and_solve_on_floats_rows_compute_in_single_precision);
     RUN(a_long_factorization_stops_when_the_script_is_stopped);
     lua_close(L);
 )

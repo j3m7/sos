@@ -13,8 +13,17 @@
 // so the compiler can't fuse a multiply and an add). A script can keep its Lua version as the
 // fallback where sos.la isn't there and test against it.
 //
-// Vectors and matrix rows are plain Lua tables of numbers, indexed from 1; a matrix is a table of
-// rows. Access is raw (no metamethods). Results are stored as floats. Numbers are read straight
+// Vectors and matrix rows are Lua tables of numbers, indexed from 1, or single-precision vectors
+// (floats(n), below); a matrix is a table of rows. Access to tables is raw (no metamethods).
+// Results are stored as Lua floats.
+//
+// Single precision: a script with big systems can keep them in floats(n) vectors, which take 4
+// bytes an element instead of a table's 9 and are computed with the RP2350's hardware
+// single-precision unit; doubles go through the DCP coprocessor's routines, which cost about a
+// hundred cycles an operation. When a function's result goes to a floats vector (a matrix of them
+// for lu() and solve(); src for gdot()), every operand and coefficient is rounded to single
+// precision first and each operation is a single-precision one, in the order the Lua shows.
+// Otherwise the arithmetic is the Lua's, in doubles, as above, whatever the operands. Numbers are read straight
 // from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
 // (lua_rawgeti per element) these loops would be only two to three times faster than Lua. An
 // element outside the array part (a table filled out of order, or grown past its last resize)
@@ -50,11 +59,22 @@
 #define MAX_N 100000                    // lu() and solve(): far above what memory holds
 #define TICK_EVERY 8192u                // elements between stop checks
 
-// A vector argument: its table, and where it is on the stack for the C API's slower path.
+// A vector argument: its table, or its floats; and where it is on the stack for the C API's
+// slower path.
 typedef struct {
-    Table *t;
+    Table *t;                           // NULL for floats
+    float *f;
+    lua_Integer fn;                     // floats: how many
     int arg;
 } vec_t;
+
+// A floats(n) vector: n single-precision numbers.
+typedef struct {
+    lua_Integer n;
+    float v[];
+} floats_t;
+
+#define FLOATS "sos.la.floats"
 
 typedef struct {
     lua_State *L;
@@ -71,10 +91,31 @@ static Table *table_at(lua_State *L, int idx) {
     return (Table *)(uintptr_t)lua_topointer(L, idx);
 }
 
+static floats_t *to_floats(lua_State *L, int idx) {
+    return (floats_t *)luaL_testudata(L, idx, FLOATS);
+}
+
+// A table or a floats vector.
 static vec_t vec_arg(lua_State *L, int arg) {
-    luaL_checktype(L, arg, LUA_TTABLE);
-    vec_t v = {table_at(L, arg), arg};
+    vec_t v = {NULL, NULL, 0, arg};
+    if (lua_type(L, arg) == LUA_TTABLE) {
+        v.t = table_at(L, arg);
+        return v;
+    }
+    floats_t *fl = to_floats(L, arg);
+    if (fl == NULL) {
+        luaL_typeerror(L, arg, "table or floats");
+        __builtin_unreachable();        // luaL_typeerror doesn't return
+    }
+    v.f = fl->v;
+    v.fn = fl->n;
     return v;
+}
+
+static l_noret floats_range(lua_State *L, const vec_t *v, lua_Integer i) {
+    luaL_error(L, "index %I is outside argument #%d (floats of %I)", (LUAI_UACINT)i, v->arg,
+               (LUAI_UACINT)v->fn);
+    __builtin_unreachable();            // luaL_error doesn't return
 }
 
 static lua_Number vget_slow(lua_State *L, const vec_t *v, lua_Integer i) {
@@ -87,6 +128,11 @@ static lua_Number vget_slow(lua_State *L, const vec_t *v, lua_Integer i) {
 
 // v[i] as a float (an integer is converted).
 static inline lua_Number vget(lua_State *L, const vec_t *v, lua_Integer i) {
+    if (v->f != NULL) {
+        if (i < 1 || i > v->fn)
+            floats_range(L, v, i);
+        return (lua_Number)v->f[i - 1];
+    }
     Table *t = v->t;
     lua_Unsigned u = (lua_Unsigned)i - 1u;
     if (u < t->asize) {
@@ -101,6 +147,12 @@ static inline lua_Number vget(lua_State *L, const vec_t *v, lua_Integer i) {
 
 // v[i] = d. Floats aren't collectable, so writing one needs no GC barrier.
 static inline void vset(lua_State *L, const vec_t *v, lua_Integer i, lua_Number d) {
+    if (v->f != NULL) {
+        if (i < 1 || i > v->fn)
+            floats_range(L, v, i);
+        v->f[i - 1] = (float)d;
+        return;
+    }
     Table *t = v->t;
     lua_Unsigned u = (lua_Unsigned)i - 1u;
     if (u < t->asize) {
@@ -112,8 +164,31 @@ static inline void vset(lua_State *L, const vec_t *v, lua_Integer i, lua_Number 
     lua_rawseti(L, v->arg, i);
 }
 
+// v[i] in single precision.
+static inline float fget(lua_State *L, const vec_t *v, lua_Integer i) {
+    if (v->f != NULL) {
+        if (i < 1 || i > v->fn)
+            floats_range(L, v, i);
+        return v->f[i - 1];
+    }
+    return (float)vget(L, v, i);
+}
+
+// v[i] = x, in single precision (a table gets x as a Lua float).
+static inline void fset(lua_State *L, const vec_t *v, lua_Integer i, float x) {
+    if (v->f != NULL) {
+        if (i < 1 || i > v->fn)
+            floats_range(L, v, i);
+        v->f[i - 1] = x;
+        return;
+    }
+    vset(L, v, i, (lua_Number)x);
+}
+
 // v[i] as an integer (a float with an exact integer value is converted).
 static lua_Integer vgeti(lua_State *L, const vec_t *v, lua_Integer i) {
+    if (v->f != NULL)
+        return luaL_error(L, "argument #%d holds floats, not integers", v->arg);
     Table *t = v->t;
     lua_Unsigned u = (lua_Unsigned)i - 1u;
     if (u < t->asize && *getArrTag(t, u) == LUA_VNUMINT)
@@ -128,6 +203,10 @@ static lua_Integer vgeti(lua_State *L, const vec_t *v, lua_Integer i) {
 }
 
 static void vseti(lua_State *L, const vec_t *v, lua_Integer i, lua_Integer k) {
+    if (v->f != NULL) {
+        luaL_error(L, "argument #%d holds floats, not integers", v->arg);
+        return;
+    }
     Table *t = v->t;
     lua_Unsigned u = (lua_Unsigned)i - 1u;
     if (u < t->asize) {
@@ -171,10 +250,134 @@ static void get_rows(lua_State *L, int n, Table **rows) {
     }
 }
 
+// Whether matrix a's (argument 1) first row is floats.
+static int floats_rows(lua_State *L) {
+    lua_rawgeti(L, 1, 1);
+    int yes = to_floats(L, -1) != NULL;
+    lua_pop(L, 1);
+    return yes;
+}
+
+// Rows 1 to n of a floats matrix (argument 1) into rows[0..n-1], each checked to hold n.
+static void get_frows(lua_State *L, int n, float **rows) {
+    for (int i = 1; i <= n; i++) {
+        lua_rawgeti(L, 1, i);
+        floats_t *fl = to_floats(L, -1);
+        lua_pop(L, 1);                  // still held by the matrix
+        if (fl == NULL) {
+            luaL_error(L, "row %d isn't floats, as row 1 is", i);
+            __builtin_unreachable();
+        }
+        if (fl->n < n)
+            luaL_error(L, "row %d holds %d floats, fewer than %d", i, (int)fl->n, n);
+        rows[i - 1] = fl->v;
+    }
+}
+
+// Swaps rows i and j (0-based) of matrix a (argument 1), as tables or floats.
+static void swap_rows(lua_State *L, int i, int j) {
+    lua_rawgeti(L, 1, i + 1);
+    lua_rawgeti(L, 1, j + 1);
+    lua_rawseti(L, 1, i + 1);           // a[i] = the old a[j]
+    lua_rawseti(L, 1, j + 1);           // a[j] = the old a[i]
+}
+
 static int check_n(lua_State *L, int arg) {
     lua_Integer n = luaL_checkinteger(L, arg);
     luaL_argcheck(L, n >= 1 && n <= MAX_N, arg, "n must be from 1 to 100000");
     return (int)n;
+}
+
+// lu() on rows of floats, in single precision: l_lu's loops with float for lua_Number.
+static int lu_floats(lua_State *L, int n, const vec_t *indx) {
+    float **rows = (float **)lua_newuserdatauv(L, (size_t)n * sizeof(float *), 0);
+    float *vv = (float *)lua_newuserdatauv(L, (size_t)n * sizeof(float), 0);
+    get_frows(L, n, rows);
+
+    for (int i = 0; i < n; i++) {
+        float big = 0.0f;
+        for (int j = 0; j < n; j++) {
+            float v = fabsf(rows[i][j]);
+            if (v > big)
+                big = v;
+        }
+        if (big == 0.0f) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "singular matrix (row %d)", i + 1);
+            return 2;
+        }
+        vv[i] = 1.0f / big;
+    }
+    for (int j = 0; j < n; j++) {
+        sos_lua_match_tick(L);
+        int imax = j;
+        float big = 0.0f;
+        for (int i = j; i < n; i++) {
+            float dum = vv[i] * fabsf(rows[i][j]);
+            if (dum >= big) {
+                imax = i;
+                big = dum;
+            }
+        }
+        if (imax != j) {
+            swap_rows(L, imax, j);
+            float *t = rows[imax];
+            rows[imax] = rows[j];
+            rows[j] = t;
+            vv[imax] = vv[j];
+        }
+        vseti(L, indx, j + 1, imax + 1);
+        float *rj = rows[j];
+        if (rj[j] == 0.0f) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "singular matrix (column %d)", j + 1);
+            return 2;
+        }
+        if (j == n - 1)
+            break;
+        float dum = 1.0f / rj[j];
+        for (int i = j + 1; i < n; i++) {
+            float *ri = rows[i];
+            float f = ri[j] * dum;
+            ri[j] = f;
+            if (f != 0.0f) {
+                for (int k = j + 1; k < n; k++)
+                    ri[k] = ri[k] - f * rj[k];
+            }
+        }
+    }
+    lua_pushvalue(L, 3);
+    return 1;
+}
+
+// solve() with rows of floats, in single precision; b keeps whatever it is.
+static int solve_floats(lua_State *L, int n, const vec_t *indx, const vec_t *b) {
+    float **rows = (float **)lua_newuserdatauv(L, (size_t)n * sizeof(float *), 0);
+    get_frows(L, n, rows);
+    int ii = 0;
+    for (int i = 1; i <= n; i++) {
+        lua_Integer ll = vgeti(L, indx, i);
+        if (ll < 1 || ll > n)
+            return luaL_error(L, "indx[%d] isn't a row from 1 to %d", i, n);
+        float sum = fget(L, b, ll);
+        vset(L, b, ll, (lua_Number)fget(L, b, i));
+        if (ii != 0) {
+            const float *ri = rows[i - 1];
+            for (int j = ii; j <= i - 1; j++)
+                sum = sum - ri[j - 1] * fget(L, b, j);
+        } else if (sum != 0.0f) {
+            ii = i;
+        }
+        vset(L, b, i, (lua_Number)sum);
+    }
+    for (int i = n; i >= 1; i--) {
+        const float *ri = rows[i - 1];
+        float sum = fget(L, b, i);
+        for (int j = i + 1; j <= n; j++)
+            sum = sum - ri[j - 1] * fget(L, b, j);
+        vset(L, b, i, (lua_Number)(sum / ri[i - 1]));
+    }
+    return 0;
 }
 
 // sos.la.lu(a, n [, indx]): factors the n by n matrix a in place, with partial pivoting on
@@ -198,6 +401,8 @@ static int l_lu(lua_State *L) {
         lua_settop(L, 3);
     }
     vec_t indx = vec_arg(L, 3);
+    if (floats_rows(L))
+        return lu_floats(L, n, &indx);
     Table **rows = (Table **)lua_newuserdatauv(L, (size_t)n * sizeof(Table *), 0);
     lua_Number *vv = (lua_Number *)lua_newuserdatauv(L, (size_t)n * sizeof(lua_Number), 0);
     get_rows(L, n, rows);
@@ -228,10 +433,7 @@ static int l_lu(lua_State *L) {
             }
         }
         if (imax != j) {
-            lua_rawgeti(L, 1, imax + 1);
-            lua_rawgeti(L, 1, j + 1);
-            lua_rawseti(L, 1, imax + 1);    // a[imax] = the old a[j]
-            lua_rawseti(L, 1, j + 1);       // a[j] = the old a[imax]
+            swap_rows(L, imax, j);
             Table *t = rows[imax];
             rows[imax] = rows[j];
             rows[j] = t;
@@ -279,6 +481,8 @@ static int l_solve(lua_State *L) {
     vec_t indx = vec_arg(L, 3);
     vec_t b = vec_arg(L, 4);
     lua_settop(L, 4);
+    if (floats_rows(L))
+        return solve_floats(L, n, &indx, &b);
     Table **rows = (Table **)lua_newuserdatauv(L, (size_t)n * sizeof(Table *), 0);
     get_rows(L, n, rows);
 
@@ -348,6 +552,21 @@ static int l_sub(lua_State *L) {
     vec_t m[3];
     int pairs = term_args(L, 4, 3, t, m);
     ticker_t tk = {L, 0};
+    if (r.f != NULL) {
+        float ft[3] = {(float)t[0], (float)t[1], (float)t[2]};
+        for (lua_Integer l = i0; l <= i1; l++) {
+            float rl = fget(L, &r, l);
+            float fs = ft[0] * fget(L, &m[0], l);
+            if (pairs > 1) {
+                fs = fs + ft[1] * fget(L, &m[1], l);
+                if (pairs > 2)
+                    fs = fs + ft[2] * fget(L, &m[2], l);
+            }
+            fset(L, &r, l, rl - fs);
+            tick(&tk);
+        }
+        return 0;
+    }
     for (lua_Integer l = i0; l <= i1; l++) {
         lua_Number rl = vget(L, &r, l);
         lua_Number s = t[0] * vget(L, &m[0], l);
@@ -373,6 +592,19 @@ static int l_comb(lua_State *L) {
     vec_t v[MAX_TERMS];
     int pairs = term_args(L, 4, MAX_TERMS, c, v);
     ticker_t tk = {L, 0};
+    if (d.f != NULL) {
+        float fc[MAX_TERMS];
+        for (int k = 0; k < MAX_TERMS; k++)
+            fc[k] = (float)c[k];
+        for (lua_Integer l = i0; l <= i1; l++) {
+            float fs = fc[0] * fget(L, &v[0], l);
+            for (int k = 1; k < pairs; k++)
+                fs = fs + fc[k] * fget(L, &v[k], l);
+            fset(L, &d, l, fs);
+            tick(&tk);
+        }
+        return 0;
+    }
     for (lua_Integer l = i0; l <= i1; l++) {
         lua_Number s = c[0] * vget(L, &v[0], l);
         for (int k = 1; k < pairs; k++)
@@ -393,6 +625,15 @@ static int l_gather(lua_State *L) {
     vec_t idx = vec_arg(L, 5);
     lua_Integer n = luaL_checkinteger(L, 6);
     ticker_t tk = {L, 0};
+    if (d.f != NULL) {
+        float fc = (float)c;
+        for (lua_Integer j = 1; j <= n; j++) {
+            float x = fget(L, &src, vgeti(L, &idx, j));
+            fset(L, &d, j, fc * fget(L, &w, j) * x);
+            tick(&tk);
+        }
+        return 0;
+    }
     for (lua_Integer j = 1; j <= n; j++) {
         lua_Number x = vget(L, &src, vgeti(L, &idx, j));
         vset(L, &d, j, c * vget(L, &w, j) * x);
@@ -415,12 +656,25 @@ static int l_gdot(lua_State *L) {
     vec_t x2 = two ? vec_arg(L, 7) : x1;
     lua_Number s1 = 0.0, s2 = 0.0;
     ticker_t tk = {L, 0};
-    for (lua_Integer j = 1; j <= n; j++) {
-        lua_Number e = c * vget(L, &w, j) * vget(L, &src, vgeti(L, &idx, j));
-        s1 = s1 + e * vget(L, &x1, j);
-        if (two)
-            s2 = s2 + e * vget(L, &x2, j);
-        tick(&tk);
+    if (src.f != NULL) {
+        float fc = (float)c, f1 = 0.0f, f2 = 0.0f;
+        for (lua_Integer j = 1; j <= n; j++) {
+            float e = fc * fget(L, &w, j) * fget(L, &src, vgeti(L, &idx, j));
+            f1 = f1 + e * fget(L, &x1, j);
+            if (two)
+                f2 = f2 + e * fget(L, &x2, j);
+            tick(&tk);
+        }
+        s1 = (lua_Number)f1;
+        s2 = (lua_Number)f2;
+    } else {
+        for (lua_Integer j = 1; j <= n; j++) {
+            lua_Number e = c * vget(L, &w, j) * vget(L, &src, vgeti(L, &idx, j));
+            s1 = s1 + e * vget(L, &x1, j);
+            if (two)
+                s2 = s2 + e * vget(L, &x2, j);
+            tick(&tk);
+        }
     }
     lua_pushnumber(L, s1);
     if (!two)
@@ -429,11 +683,67 @@ static int l_gdot(lua_State *L) {
     return 2;
 }
 
+// --- floats(n) ----------------------------------------------------------------------------------
+
+#define MAX_FLOATS (16 * 1024 * 1024)
+
+// sos.la.floats(n): n single-precision numbers, all 0, indexed from 1 like a table: v[i] reads
+// one (a Lua float; nil outside 1..n), v[i] = x rounds x to single precision (an error outside
+// 1..n: the size is fixed), #v is n.
+static int l_floats(lua_State *L) {
+    lua_Integer n = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, n >= 0 && n <= MAX_FLOATS, 1, "n must be from 0 to 16777216");
+    floats_t *fl =
+        (floats_t *)lua_newuserdatauv(L, sizeof(floats_t) + (size_t)n * sizeof(float), 0);
+    fl->n = n;
+    for (lua_Integer i = 0; i < n; i++)
+        fl->v[i] = 0.0f;
+    luaL_setmetatable(L, FLOATS);
+    return 1;
+}
+
+static int floats_index(lua_State *L) {
+    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    int ok;
+    lua_Integer i = lua_tointegerx(L, 2, &ok);
+    if (ok && (lua_Unsigned)i - 1u < (lua_Unsigned)fl->n)
+        lua_pushnumber(L, (lua_Number)fl->v[i - 1]);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+static int floats_newindex(lua_State *L) {
+    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    int ok;
+    lua_Integer i = lua_tointegerx(L, 2, &ok);
+    if (!ok || (lua_Unsigned)i - 1u >= (lua_Unsigned)fl->n)
+        return luaL_error(L, "index outside floats of %I", (LUAI_UACINT)fl->n);
+    fl->v[i - 1] = (float)luaL_checknumber(L, 3);
+    return 0;
+}
+
+static int floats_len(lua_State *L) {
+    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    lua_pushinteger(L, fl->n);
+    return 1;
+}
+
+static const luaL_Reg floats_meta[] = {
+    {"__index", floats_index},
+    {"__newindex", floats_newindex},
+    {"__len", floats_len},
+    {NULL, NULL},
+};
+
 static const luaL_Reg la_lib[] = {
-    {"lu", l_lu},     {"solve", l_solve},   {"sub", l_sub},   {"comb", l_comb},
-    {"gather", l_gather}, {"gdot", l_gdot}, {NULL, NULL},
+    {"lu", l_lu},         {"solve", l_solve}, {"sub", l_sub},       {"comb", l_comb},
+    {"gather", l_gather}, {"gdot", l_gdot},   {"floats", l_floats}, {NULL, NULL},
 };
 
 void lua_la_push(lua_State *L) {
+    if (luaL_newmetatable(L, FLOATS))
+        luaL_setfuncs(L, floats_meta, 0);
+    lua_pop(L, 1);
     luaL_newlib(L, la_lib);
 }

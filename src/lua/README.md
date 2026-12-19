@@ -316,8 +316,14 @@ would. It reads and writes numbers straight in a table's array part, using Lua's
 `lua_rawgeti` would cost about as much as the arithmetic saved. Elements outside the array part
 go through the C API, so any table works. Only floats are written, which need no GC barrier;
 `lu` swaps rows through the API. The loops call `sos_lua_match_tick()` (each column of `lu`,
-every 8192 elements otherwise), so Ctrl-C stops them. Tested on the host
-(`tests/test_lua_la.c`: the same bits as the Lua, on tables made every way, and the stop).
+every 8192 elements otherwise), so Ctrl-C stops them. `floats(n)` is a userdata of n
+single-precision numbers (metatable `sos.la.floats`: `__index`, `__newindex`, `__len`); with one
+as the destination the loops run in single precision on the M33's FPU (`-mfloat-abi=softfp`
+with `+fp`: inline `vmul.f32`), where a double operation costs about a hundred cycles in the
+DCP routines. Tested on the host (`tests/test_lua_la.c`: the same bits as the Lua, on tables
+made every way, in single precision against the Lua rounded with `string.pack("f")`, and the
+stop); the host's SSE single precision and the M33's FPU both round IEEE singles to
+nearest, so they agree on numbers in the normal range.
 
 ## Network: `lua_net.c`
 
