@@ -65,7 +65,8 @@ replace questions, and the pager's "Search: " all go through it.
 ## `editor.c`: the editor's text and keys (pure C, host tested)
 
 - **Text** is bytes in a gap buffer, allocated whole at the editor's limit: what edit.c found the
-  heap could spare when the file was opened, at most `EDITOR_MAX_TEXT`. The cursor moves a UTF-8
+  heap could spare when the file was opened, at most `EDITOR_MAX_TEXT` (or `mem limit edit` in a
+  test build). The cursor moves a UTF-8
   character at a time (a letter and its marks as one). A file with CRLF line ends is edited with
   LF and saved with CRLF again (`editor_export()`).
 - **Keys** come from `keys.h`; `editor_key()` returns what the caller must do: save, quit, or ask
@@ -265,7 +266,7 @@ give back (`fsedit_discard()`), and `closed` isn't called.
   says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
   or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
   client (`fsedit_why_text()`).
-- **The limit** is `EDITOR_MAX_TEXT` (128 KB), or less if the client says so (the most a mail
+- **The limit** is `EDITOR_MAX_TEXT` (128 KB; `mem limit edit` in a test build), or less if the client says so (the most a mail
   body may be, say). A text with under 1 KB left to its limit opens with what is left.
 - The view's block and the text's are zeroed when given back; a command takes the host's memory
   first (`fshost_new()`), so the text is sized with it gone.

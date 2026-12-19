@@ -65,7 +65,7 @@ fsedit_t *fsedit_new(const fsedit_client_t *client, void *arg);
 
 // Room for `len` bytes of text, which the caller fills whole before fsedit_opened(). `name` is
 // shown in the status bar (a long one by its end). `limit`: the most text the caller takes back,
-// 0 for the editor's own (EDITOR_MAX_TEXT).
+// 0 for the editor's own (EDITOR_MAX_TEXT, or `mem limit edit` in a test build).
 //
 // Memory: the editor's buffer is allocated whole here, for the text plus 32 KB of typing room,
 // so a small text costs little while an editor sits open. Less when the heap has less to spare:

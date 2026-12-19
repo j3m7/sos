@@ -23,6 +23,7 @@
 #include "fs/fs_mem.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/memlimit.h"
 #ifdef SOS_EDIT_PSRAM
 #include "core/psheap.h"
 #endif
@@ -532,6 +533,38 @@ TEST(a_full_pool_falls_back_to_sram) {
 }
 #endif
 
+#ifdef SOS_TEST_COMMANDS
+// `mem limit edit` (a test build, psram.md phase 5): raised to 512 KB, a 200 KB file opens, with
+// its text in the pool, the file's size and the room only (not the limit); a file over it is
+// refused with the limit's figure. The default is back at the end.
+TEST(the_mem_limit_raises_the_largest_file) {
+    reset();
+    pool_up();
+    static char text[200 * 1024];
+    memset(text, 'a', sizeof(text));
+    for (size_t i = 99; i < sizeof(text); i += 100)
+        text[i] = '\n';
+    fs_mem_set_time(DAY + 2 * HOUR);
+    CHECK_EQ(fs_mem_put("/big.txt", text, sizeof(text)), FS_OK);
+    fs_mem_set_time(CLOCK);
+    CHECK(!edit("/big.txt"));                               // over 128 KB by default
+    CHECK(strstr(out, "too big to edit (200 KB, 128 KB at most)") != NULL);
+    const char *why = NULL;
+    CHECK(memlimit_set("edit", 512 * 1024, NULL, &why));
+    CHECK(edit("/big.txt"));
+    CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_PSRAM);
+    size_t used = heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM);
+    CHECK(used >= sizeof(text) + 32 * 1024);                // the text and its room...
+    CHECK(used < 300 * 1024);                               // ...not the 512 KB limit
+    quit();
+    CHECK_EQ(fs_mem_set_size("/big.txt", 512 * 1024 + 1), FS_OK);
+    CHECK(!edit("/big.txt"));
+    CHECK(strstr(out, "too big to edit (512 KB, 512 KB at most)") != NULL);
+    memlimit_reset();
+    psheap_reset_for_test();
+}
+#endif
+
 TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
@@ -552,6 +585,9 @@ TEST_MAIN(
     RUN(a_recovered_protected_file_stays_in_sram);
     RUN(the_room_is_the_pools_for_a_plain_file);
     RUN(a_full_pool_falls_back_to_sram);
+#ifdef SOS_TEST_COMMANDS
+    RUN(the_mem_limit_raises_the_largest_file);
+#endif
     // And the cases above, which ran first over a pool that wasn't set up, again over one.
     pool_up();
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);

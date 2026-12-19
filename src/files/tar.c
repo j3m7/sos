@@ -54,10 +54,11 @@
 // one, FS_HEAP_FILES in fs/fs.h) and, for a gzipped archive, zlib's ~40 KB, refused at the start
 // when what lands in SRAM would leave less than HEAP_KEEP free; one at a time
 // across the shells (files/bigjob.h). Then the hashes of the paths created: 8 bytes each, in
-// 4 KB blocks as needed, up to 4096 (32 KB; a test build's `mem limit tar` sets another count),
-// in the PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in
-// SRAM isn't taken, and the run says it can't remember more paths: on a busy heap that can come
-// before 4096 (#687).
+// 4 KB blocks as needed, up to the board's default (memlimit.h: 4096, 32 KB, on the Pico 2 W;
+// 16,384, 128 KB, on the Plus 2 W; a test build's `mem limit tar` sets another count), in the
+// PSRAM pool on a board with one. A block that would leave less than HEAP_KEEP free in SRAM isn't
+// taken, and the run says it can't remember more paths: on a busy heap that can come before the
+// default (#687).
 
 #include "files/tar.h"
 
@@ -91,9 +92,11 @@
 #define HEAP_KEEP   ((unsigned)heap_reserve())
 #define SEEN_BLOCK  MEMLIMIT_TAR_PATHS_STEP  // hashes of created paths per block (4 KB), each
                                     // block allocated when needed and never moved (#687)
-// The most blocks: by default 8, 4096 hashes, 32 KB, so the heap is kept for TLS and mail during
-// a long run (#687). A run takes its count from `mem limit tar` when it starts; a test build
-// sizes the array for the limit's ceiling (core/memlimit.h).
+// The most blocks: the board's default (memlimit.h; on the Pico 2 W 8 blocks, 4096 hashes, 32 KB,
+// so the heap is kept for TLS and mail during a long run, #687; on the Plus 2 W 32 blocks, 16,384
+// hashes, 128 KB of PSRAM, #1171). A run takes its count from `mem limit tar` when it starts; a
+// test build sizes the array for the limit's ceiling (core/memlimit.h): 128 pointers, 512 bytes of
+// the job.
 #ifdef SOS_TEST_COMMANDS
 #define SEEN_BLOCKS (MEMLIMIT_TAR_PATHS_MAX / SEEN_BLOCK)
 #else
@@ -203,7 +206,8 @@ static void skip(shell_t *sh, tarjob_t *j, const char *name, const char *why) {
 // --- paths created in this run ---------------------------------------------------------------
 // 64-bit FNV-1a hashes. Two different paths with the same hash would make an existing file look
 // like one this run created, so it would be replaced without -f; with at most 4096 paths the
-// chance is about 2^-41 (5e-13), accepted (with a test build's 65,536, about 2^-33).
+// chance is about 2^-41 (5e-13), accepted (with the Plus 2 W's 16,384 about 2^-37, with a test
+// build's 65,536 about 2^-33).
 
 static uint64_t path_hash(const char *s) {
     uint64_t h = 0xcbf29ce484222325ull;

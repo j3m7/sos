@@ -1266,7 +1266,8 @@ void mail_send_drop(uint32_t seq) {
 #define REPLY_HEADER_READ (16u << 10)       // bytes of the message read for its header fields
 #define REPLY_FIELD_MAX   4096
 // The quote's cap: the draft (head + quote + the answer) must open in the editor, which takes
-// EDITOR_MAX_TEXT (128 KB) and needs the file's size plus 64 KB of heap free.
+// EDITOR_MAX_TEXT (128 KB, or `mem limit edit` in a test build) and needs the file's size plus
+// 64 KB of heap free.
 #define REPLY_QUOTE_MAX   (96u << 10)
 
 #define REPLY_STEP_BYTES 4096              // of the view file quoted per step (as 3b, 3c)
