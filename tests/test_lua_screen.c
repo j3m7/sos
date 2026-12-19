@@ -6,6 +6,7 @@
 // requests, and the rows as the frame driver gets them rendered.
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,11 +82,32 @@ static void reset(void) {
     opens = draws = frames = closes = key_asks = 0;
 }
 
+// An allocator that leaves new memory dirty, as a heap that was used before does: word k of an n-word
+// block holds n - k, so the last words of a block are small and fall in order (1, 2, ...).
+static bool dirty;
+static void *dirty_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+    (void)ud;
+    if (nsize == 0) {
+        free(ptr);
+        return NULL;
+    }
+    size_t old = ptr ? osize : 0;
+    uint8_t *p = realloc(ptr, nsize);
+    if (p && nsize > old) {
+        size_t n = nsize / 4;
+        for (size_t k = (old + 3) / 4; k < n; k++) {
+            uint32_t v = (uint32_t)(n - k);
+            memcpy(p + 4 * k, &v, 4);
+        }
+    }
+    return p;
+}
+
 // Run `code` with sos.screen as `screen`. The result is the global `out` as a string, or
 // "raised: <message>".
 static char result[1024];
 static const char *run(const char *code) {
-    lua_State *L = luaL_newstate();
+    lua_State *L = dirty ? lua_newstate(dirty_alloc, NULL, 0) : luaL_newstate();
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
@@ -350,6 +372,18 @@ TEST(a_key_flushes_first) {
     CHECK(!strcmp(row(0, 80), "menu"));
 }
 
+// The keys left over from the last answer start at none, whatever the memory held (#1442: a
+// state that had freed memory gave a count and an index left in it, and a key read outside them).
+TEST(a_new_screen_has_no_keys_waiting_in_used_memory) {
+    reset();
+    dirty = true;
+    const char *out = run("local s = screen.open() s:row(1, 'menu') out = tostring(s:key(0))");
+    dirty = false;
+    CHECK(!strcmp(out, "nil"));
+    CHECK_EQ(frames, 1);
+    CHECK(!strcmp(row(0, 80), "menu"));
+}
+
 TEST(a_failed_key_is_nil_and_why) {
     reset();
     key_why = "interrupted";
@@ -437,6 +471,7 @@ TEST_MAIN(
     RUN(a_key_waits_as_long_as_asked);
     RUN(unnamed_keys_do_not_stretch_a_timeout);
     RUN(a_key_flushes_first);
+    RUN(a_new_screen_has_no_keys_waiting_in_used_memory);
     RUN(a_failed_key_is_nil_and_why);
     RUN(the_size_follows_the_terminal);
     RUN(keys_the_script_does_not_get);

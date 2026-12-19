@@ -419,7 +419,8 @@ static int l_open(lua_State *L) {
         close_owed = NULL;
     }
     scr_t *s = lua_newuserdatauv(L, sizeof(*s), 0);
-    memset(s, 0, offsetof(scr_t, buf));
+    memset(s, 0, offsetof(scr_t, buf));  // (buf and keys need no clearing: len and kn say what is in them)
+    s->kn = s->ki = 0;                  // after buf: not cleared above, and the memory may hold anything
     s->ops = ops;
     s->len = LUA_SCREEN_HEAD;
     luaL_setmetatable(L, SCREEN_META);
