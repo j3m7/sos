@@ -91,8 +91,21 @@ static Table *table_at(lua_State *L, int idx) {
     return (Table *)(uintptr_t)lua_topointer(L, idx);
 }
 
+// The floats at idx, or NULL. Every function here holds floats' metatable as upvalue 1: comparing
+// with it is much cheaper than luaL_testudata's lookup by name in the registry, which cost about
+// 7 us an argument on the board.
 static floats_t *to_floats(lua_State *L, int idx) {
-    return (floats_t *)luaL_testudata(L, idx, FLOATS);
+    void *p = lua_touserdata(L, idx);
+    if (p == NULL || !lua_getmetatable(L, idx))
+        return NULL;
+    int yes = lua_rawequal(L, -1, lua_upvalueindex(1));
+    lua_pop(L, 1);
+    return yes ? (floats_t *)p : NULL;
+}
+
+// v's elements if it is floats holding at least i1, else NULL: the fast loops' test.
+static float *span(const vec_t *v, lua_Integer i1) {
+    return (v->f != NULL && i1 <= v->fn) ? v->f : NULL;
 }
 
 // A table or a floats vector.
@@ -554,6 +567,27 @@ static int l_sub(lua_State *L) {
     ticker_t tk = {L, 0};
     if (r.f != NULL) {
         float ft[3] = {(float)t[0], (float)t[1], (float)t[2]};
+        float *rp = span(&r, i1), *p0 = span(&m[0], i1), *p1 = span(&m[1], i1);
+        float *p2 = span(&m[2], i1);
+        if (i0 >= 1 && i0 <= i1 && rp && p0 && p1 && p2) {   // (range_args checked i0)
+            // all floats, the range in all: plain loops (0-based), a stop check per chunk
+            for (int lo = (int)i0 - 1, end = (int)i1; lo < end; lo += (int)TICK_EVERY) {
+                int hi = end - lo > (int)TICK_EVERY ? lo + (int)TICK_EVERY : end;
+                if (pairs == 1) {
+                    for (int l = lo; l < hi; l++)
+                        rp[l] = rp[l] - ft[0] * p0[l];
+                } else if (pairs == 2) {
+                    for (int l = lo; l < hi; l++)
+                        rp[l] = rp[l] - (ft[0] * p0[l] + ft[1] * p1[l]);
+                } else {
+                    for (int l = lo; l < hi; l++)
+                        rp[l] = rp[l] - (ft[0] * p0[l] + ft[1] * p1[l] + ft[2] * p2[l]);
+                }
+                if (hi - lo == (int)TICK_EVERY)
+                    sos_lua_match_tick(L);
+            }
+            return 0;
+        }
         for (lua_Integer l = i0; l <= i1; l++) {
             float rl = fget(L, &r, l);
             float fs = ft[0] * fget(L, &m[0], l);
@@ -594,8 +628,27 @@ static int l_comb(lua_State *L) {
     ticker_t tk = {L, 0};
     if (d.f != NULL) {
         float fc[MAX_TERMS];
-        for (int k = 0; k < MAX_TERMS; k++)
+        float *dp = span(&d, i1), *vp[MAX_TERMS];
+        int all = i0 >= 1 && i0 <= i1 && dp != NULL;
+        for (int k = 0; k < MAX_TERMS; k++) {
             fc[k] = (float)c[k];
+            vp[k] = span(&v[k], i1);
+            all = all && vp[k] != NULL;
+        }
+        if (all) {
+            for (int lo = (int)i0 - 1, end = (int)i1; lo < end; lo += (int)TICK_EVERY) {
+                int hi = end - lo > (int)TICK_EVERY ? lo + (int)TICK_EVERY : end;
+                for (int l = lo; l < hi; l++) {
+                    float fs = fc[0] * vp[0][l];
+                    for (int k = 1; k < pairs; k++)
+                        fs = fs + fc[k] * vp[k][l];
+                    dp[l] = fs;
+                }
+                if (hi - lo == (int)TICK_EVERY)
+                    sos_lua_match_tick(L);
+            }
+            return 0;
+        }
         for (lua_Integer l = i0; l <= i1; l++) {
             float fs = fc[0] * fget(L, &v[0], l);
             for (int k = 1; k < pairs; k++)
@@ -683,6 +736,64 @@ static int l_gdot(lua_State *L) {
     return 2;
 }
 
+// --- columns ------------------------------------------------------------------------------------
+
+// Row k of the matrix at argument `arg`, pushed on the stack, as a vector.
+static vec_t row_at(lua_State *L, int arg, lua_Integer k) {
+    lua_rawgeti(L, arg, k);
+    int top = lua_gettop(L);
+    vec_t v = {NULL, NULL, 0, top};
+    if (lua_type(L, top) == LUA_TTABLE) {
+        v.t = table_at(L, top);
+        return v;
+    }
+    floats_t *fl = to_floats(L, top);
+    if (fl == NULL) {
+        luaL_error(L, "row %I of argument #%d isn't a table or floats", (LUAI_UACINT)k, arg);
+        __builtin_unreachable();
+    }
+    v.f = fl->v;
+    v.fn = fl->n;
+    return v;
+}
+
+// sos.la.getcol(d, a, j, i0, i1): for k = i0, i1: d[k] = a[k][j]. One call instead of a Lua
+// loop, where reading floats costs a metamethod each.
+static int l_getcol(lua_State *L) {
+    vec_t d = vec_arg(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    lua_Integer j = luaL_checkinteger(L, 3);
+    lua_Integer i0, i1;
+    range_args(L, 4, &i0, &i1);
+    ticker_t tk = {L, 0};
+    for (lua_Integer k = i0; k <= i1; k++) {
+        vec_t r = row_at(L, 2, k);
+        lua_Number x = vget(L, &r, j);
+        lua_pop(L, 1);
+        vset(L, &d, k, x);
+        tick(&tk);
+    }
+    return 0;
+}
+
+// sos.la.setcol(a, j, s, i0, i1): for k = i0, i1: a[k][j] = s[k].
+static int l_setcol(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_Integer j = luaL_checkinteger(L, 2);
+    vec_t src = vec_arg(L, 3);
+    lua_Integer i0, i1;
+    range_args(L, 4, &i0, &i1);
+    ticker_t tk = {L, 0};
+    for (lua_Integer k = i0; k <= i1; k++) {
+        lua_Number x = vget(L, &src, k);
+        vec_t r = row_at(L, 1, k);
+        vset(L, &r, j, x);
+        lua_pop(L, 1);
+        tick(&tk);
+    }
+    return 0;
+}
+
 // --- floats(n) ----------------------------------------------------------------------------------
 
 #define MAX_FLOATS (16 * 1024 * 1024)
@@ -698,12 +809,15 @@ static int l_floats(lua_State *L) {
     fl->n = n;
     for (lua_Integer i = 0; i < n; i++)
         fl->v[i] = 0.0f;
-    luaL_setmetatable(L, FLOATS);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_setmetatable(L, -2);
     return 1;
 }
 
 static int floats_index(lua_State *L) {
-    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    floats_t *fl = to_floats(L, 1);
+    if (fl == NULL)
+        return luaL_typeerror(L, 1, "floats");
     int ok;
     lua_Integer i = lua_tointegerx(L, 2, &ok);
     if (ok && (lua_Unsigned)i - 1u < (lua_Unsigned)fl->n)
@@ -714,7 +828,9 @@ static int floats_index(lua_State *L) {
 }
 
 static int floats_newindex(lua_State *L) {
-    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    floats_t *fl = to_floats(L, 1);
+    if (fl == NULL)
+        return luaL_typeerror(L, 1, "floats");
     int ok;
     lua_Integer i = lua_tointegerx(L, 2, &ok);
     if (!ok || (lua_Unsigned)i - 1u >= (lua_Unsigned)fl->n)
@@ -724,7 +840,9 @@ static int floats_newindex(lua_State *L) {
 }
 
 static int floats_len(lua_State *L) {
-    floats_t *fl = (floats_t *)luaL_checkudata(L, 1, FLOATS);
+    floats_t *fl = to_floats(L, 1);
+    if (fl == NULL)
+        return luaL_typeerror(L, 1, "floats");
     lua_pushinteger(L, fl->n);
     return 1;
 }
@@ -737,13 +855,19 @@ static const luaL_Reg floats_meta[] = {
 };
 
 static const luaL_Reg la_lib[] = {
-    {"lu", l_lu},         {"solve", l_solve}, {"sub", l_sub},       {"comb", l_comb},
-    {"gather", l_gather}, {"gdot", l_gdot},   {"floats", l_floats}, {NULL, NULL},
+    {"lu", l_lu},         {"solve", l_solve},   {"sub", l_sub},
+    {"comb", l_comb},     {"gather", l_gather}, {"gdot", l_gdot},
+    {"getcol", l_getcol}, {"setcol", l_setcol}, {"floats", l_floats},
+    {NULL, NULL},
 };
 
+// The library; floats' metatable is upvalue 1 of every function and metamethod (to_floats).
 void lua_la_push(lua_State *L) {
-    if (luaL_newmetatable(L, FLOATS))
-        luaL_setfuncs(L, floats_meta, 0);
-    lua_pop(L, 1);
-    luaL_newlib(L, la_lib);
+    luaL_newmetatable(L, FLOATS);
+    lua_pushvalue(L, -1);
+    luaL_setfuncs(L, floats_meta, 1);
+    luaL_newlibtable(L, la_lib);
+    lua_pushvalue(L, -2);
+    luaL_setfuncs(L, la_lib, 1);
+    lua_remove(L, -2);
 }

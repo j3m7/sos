@@ -165,7 +165,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
 | `sos.json.decode(s)`, `sos.json.encode(v)`, `sos.json.null` | JSON to Lua values and back (see [JSON](#json)) |
-| `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
+| `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)) |
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
@@ -634,6 +634,7 @@ stored as floats; integers are read as their value. Access is raw: metatables ar
 | `sos.la.comb(d, i0, i1, c1, v1 [, c2, v2 ...])` | for `l = i0, i1`: `d[l] = c1 * v1[l] + c2 * v2[l] + ...` (up to 8 pairs, added from the left). `d` may be one of the `v`: `comb(v, 1, n, s, v)` scales `v` |
 | `sos.la.gather(d, c, w, src, idx, n)` | for `j = 1, n`: `d[j] = c * w[j] * src[idx[j]]` |
 | `sos.la.gdot(c, w, src, idx, n, x1 [, x2])` | the sum over `j = 1, n` of `c * w[j] * src[idx[j]] * x1[j]`, added in order from 0 (and the same with `x2`): one or two numbers |
+| `sos.la.getcol(d, a, j, i0, i1)`, `sos.la.setcol(a, j, s, i0, i1)` | for `k = i0, i1`: `d[k] = a[k][j]`, and `a[k][j] = s[k]`: a column in one call (rows may be tables or `floats`) |
 | `sos.la.floats(n)` | a vector of `n` single-precision numbers, all 0: `v[i]` reads one (`nil` outside 1 to `n`), `v[i] = x` stores `x` rounded to single precision (an error outside 1 to `n`: the size is fixed), `#v` is `n` |
 
 Numbers are read straight from a table's array part, which is where `table.create(n)` and
@@ -655,6 +656,11 @@ order the Lua shows, so a script can check the bits with `string.pack("f", x)`. 
 destination is a table, the arithmetic is in doubles as above, whatever the operands. Single
 precision suits a matrix whose error the method forgives, such as a Newton iteration's
 Jacobian; the residuals, and a system whose solution is the answer, are better left in doubles.
+When every vector is `floats` and holds the range, the loops run on plain arrays (on dev-3 an LU
+step cost 0.13 µs an element in SRAM against 1.1 µs in doubles). Reading or writing one element
+of a `floats` vector from Lua goes through a metamethod, about 13 µs in SRAM and 25 µs in PSRAM
+against 0.7 µs for a table's: keep element access out of inner loops, and move columns with
+`getcol` and `setcol`.
 
 ```lua
 local n = 3

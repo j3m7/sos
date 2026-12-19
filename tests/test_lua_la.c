@@ -375,6 +375,65 @@ TEST(vector_functions_into_floats_compute_in_single_precision) {
     CHECK(strstr(out, "table or floats expected") != NULL);
 }
 
+TEST(all_floats_take_the_plain_loops_with_the_same_bits) {
+    // Every vector floats and the range inside all: sub's and comb's plain loops, against the
+    // Lua rounded at each step; a range past one vector's end takes the checked loop and fails.
+    RUN_OK("local n = 50\n"
+           "local function t() return make(n, 'create', function() return rnd() end) end\n"
+           "local a, b, c, d = t(), t(), t(), t()\n"
+           "local fa, fb, fc, fd = floats_of(a, n), floats_of(b, n), floats_of(c, n), floats_of(d, n)\n"
+           "local s1, s2, s3 = f32(rnd()), f32(rnd()), f32(rnd())\n"
+           "local e = {}\n"
+           "for l = 1, n do e[l] = fa[l] end\n"
+           "for l = 4, 45 do e[l] = f32(e[l] - f32(s1 * fb[l])) end\n"
+           "sos.la.sub(fa, 4, 45, s1, fb)\n"
+           "same(e, fa, n)\n"
+           "for l = 1, n do e[l] = f32(e[l] - f32(f32(s1 * fb[l]) + f32(s2 * fc[l]))) end\n"
+           "sos.la.sub(fa, 1, n, s1, fb, s2, fc)\n"
+           "same(e, fa, n)\n"
+           "for l = 2, n do\n"
+           "  e[l] = f32(e[l] - f32(f32(f32(s1 * fb[l]) + f32(s2 * fc[l])) + f32(s3 * fd[l])))\n"
+           "end\n"
+           "sos.la.sub(fa, 2, n, s1, fb, s2, fc, s3, fd)\n"
+           "same(e, fa, n)\n"
+           "for l = 1, n do e[l] = f32(e[l] - f32(s2 * e[l])) end\n"
+           "sos.la.sub(fa, 1, n, s2, fa)\n"
+           "same(e, fa, n)\n"
+           "for l = 3, n do e[l] = f32(f32(f32(s1 * fb[l]) + f32(s2 * fc[l])) + f32(s3 * fa[l])) end\n"
+           "sos.la.comb(fa, 3, n, s1, fb, s2, fc, s3, fa)\n"
+           "same(e, fa, n)\n"
+           "sos.la.sub(fa, 5, 4, s1, fb)\n"
+           "same(e, fa, n)\n"
+           "local ok = pcall(sos.la.sub, fa, 1, n, s1, sos.la.floats(n - 1))\n"
+           "return not ok");
+}
+
+TEST(getcol_and_setcol_copy_a_column) {
+    RUN_OK("local n = 6\n"
+           "local a = {}\n"
+           "for i = 1, n do\n"
+           "  a[i] = i % 2 == 0 and floats_of(make(n, 'create', function(j) return i * 10 + j end), n)\n"
+           "         or make(n, 'hash', function(j) return i * 10 + j + 0.5 end)\n"
+           "end\n"
+           "local d = {}\n"
+           "sos.la.getcol(d, a, 3, 2, 5)\n"
+           "assert(d[1] == nil and d[2] == 23 and d[3] == 33.5 and d[5] == 53.5 and d[6] == nil)\n"
+           "local f = sos.la.floats(n)\n"
+           "sos.la.getcol(f, a, 4, 1, n)\n"
+           "assert(f[1] == 14.5 and f[2] == 24 and f[6] == 64)\n"
+           "sos.la.setcol(a, 2, {0.25, 1.25, 2.25, 3.25, 4.25, 5.25}, 2, 4)\n"
+           "assert(a[1][2] == 12.5 and a[2][2] == 1.25 and a[3][2] == 2.25 and a[4][2] == 3.25\n"
+           "       and a[5][2] == 52.5)\n"
+           "sos.la.setcol(a, 1, f, 1, n)\n"
+           "for i = 1, n do assert(a[i][1] == f[i]) end\n"
+           "return true");
+    char out[256];
+    CHECK(!run("sos.la.getcol({}, {{1}, 'x'}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 of argument #2 isn't a table or floats") != NULL);
+    CHECK(!run("sos.la.setcol({sos.la.floats(2)}, 3, {1}, 1, 1)", out, sizeof(out)));
+    CHECK(strstr(out, "outside") != NULL);
+}
+
 TEST(lu_and_solve_on_floats_rows_compute_in_single_precision) {
     RUN_OK("local n = 30\n"
            "local a = matrix(n, function(i, j) return (j == 1 and i % 5 == 0) and 0.5 or rnd() end)\n"
@@ -441,6 +500,8 @@ TEST_MAIN(
     RUN(bad_arguments_are_refused);
     RUN(floats_hold_single_precision_numbers);
     RUN(vector_functions_into_floats_compute_in_single_precision);
+    RUN(all_floats_take_the_plain_loops_with_the_same_bits);
+    RUN(getcol_and_setcol_copy_a_column);
     RUN(lu_and_solve_on_floats_rows_compute_in_single_precision);
     RUN(a_long_factorization_stops_when_the_script_is_stopped);
     lua_close(L);
