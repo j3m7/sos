@@ -734,8 +734,11 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
   the last script used.
-- **Speed** (release build, Pico 2 W): `fib(25)` takes 1.3 s; a million-iteration
-  floating-point loop 2.7 s.
+- **Speed** (release build, Pico 2 W, 2026-12-18): `for i = 1, 1500000 do s = s + i % 7 end`
+  takes 2.7 s (1.8 µs an iteration), and two million `x = x + i` (locals) 1.2 s. Ctrl-C and `lua stop` cost
+  nothing while a script runs: a 50 ms tick on core 1 checks for a stop (#1431; before, a hook
+  checked every 1000 instructions and made every script about 1.7 times slower). A stop ends a
+  script within about 50 ms of Lua code running.
 - **Numerals:** text is converted to a float only up to 200 characters, spaces around it
   included (Lua's own limit for its second try at a numeral). `tonumber` of longer text is
   `nil`, arithmetic on it is an error, and a longer numeral in code is "malformed number".
