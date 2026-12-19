@@ -15,9 +15,8 @@ marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping wr
 transaction (#1324); §16 is their design, with what the implementation measured.
 Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16). The soak
 waited for phase 4 and the PSRAM work (decision 47, #1329); it ran on 2026-12-19 and passed
-(§9.7). Phase 4 has a plan, §17 (2026-12-16),
-with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
-step 2's table of what becomes of each test.
+(§9.7). Phase 4 has a plan, §17 (2026-12-16), with its three questions answered (decisions
+50 to 52) and its issues #1347 to #1356; §18 is step 2's table of what becomes of each test.
 
 Status of phase 4 (2026-12-18): its ten steps are done, and ext4 is the card's only file system:
 FatFs's checker went in step 3 (PR #1399), the directory tables in step 4 (#1389), the FatFs backend
@@ -1462,10 +1461,12 @@ it); they come from a later main, so they don't isolate read-ahead's part.
 ### 9.7 The soak, 2026-12-19
 
 The soak (§15, decision §12, 47; #1329) ran once, overnight, after phase 4 and the PSRAM work.
-The board was dev-3, the Plus 2 W, with an encrypted 7.7 GB ext4 card. The image was the test
-build of PR #1432 at f99ea1b3: main at 26e6b8e5 plus that PR's tar and editor limits, with
-`SOS_TEST_COMMANDS` on for `sd fault` and `load polls`. The script is `ext4_soak.py`, kept
-outside the repository.
+The board was dev-3, the Plus 2 W, with its 7.7 GB ext4 card. The image was the test build of
+PR #1432 at f99ea1b3: main at 26e6b8e5 plus that PR's tar and editor limits, with
+`SOS_TEST_COMMANDS` on for `sd fault` and `load polls`. It predates #1432's final commits (the
+Plus 2 W's tar default, comments and tests) and main's Lua `sos.la`; neither touches the file
+system. The script is `ext4_soak.py`, kept outside the repository. It was stopped and resumed
+once in round 1, to fix a check that misread `tar`'s output.
 
 **Each round:**
 1. `rm -r` of the oldest of the extracted trees.
@@ -1476,7 +1477,7 @@ outside the repository.
 6. `mem` and `uptime`.
 
 **The faults:** every 30 minutes, a round started with `sd fault reboot N`, where N is a random
-count up to the round's card writes (7,898, measured in round 1). After each reset, `sd check`
+count up to twice the round's card writes (7,898, measured in round 3). After each reset, `sd check`
 ran, then `sha256sum -c` of every finished file. A file counts as finished once it is synced or
 older than the group's age (decision §12, 36).
 
@@ -1487,7 +1488,7 @@ older than the group's age (decision §12, 36).
 | Run | 8.02 h, 348 rounds |
 | Faults | 15 fired (8 h holds 15 of the 16 planned), all recovered, no other reset |
 | Mount after a fault | 13 clean, 2 after replaying the journal (rounds 24 and 155) |
-| Files checked after the faults | 7,122, none bad; the final check 620 of 620 |
+| Files checked | 7,122, none bad: 203 at the start, 6,299 after the faults, 620 at the end |
 | Mail syncs, log read-backs | 332 and 332, none failed |
 | The script's events | none |
 
@@ -1495,14 +1496,16 @@ The faults came after these numbers of card writes: 213, 6,341, 11,281, 13,027, 
 9,711, 9,962, 1,573, 15,484, 11,473, 6,649, 6,955, 9,417 and 15,522.
 
 **Memory:** from 325 `mem` readings taken after the first fault.
-- ext4's peak was 275,692 bytes: 6,264 in SRAM and 258,552 in the PSRAM pool.
+- ext4's peak was 275,692 bytes. In use, it held at most 6,264 bytes in SRAM and 258,552 in
+  the PSRAM pool.
 - The other peaks were files 41,248, mail 64,412, and heap in use 21,948.
 - The smallest largest free block was 233,444.
 - The stack peaked at 4,372 of 8,192 bytes.
 - No large buffer fell back to SRAM.
 
-**Responsiveness:** from the 15 `load polls` readings taken before the faults, the longest
-main-loop pass was 1.60 s (sshd), with a median of 1.12 s.
+**Responsiveness:** from the 15 `load polls` readings taken after the first fault (before
+faults 2 to 15, and at the end), the longest main-loop pass was 1.60 s (most of it sshd), with
+a median of 1.12 s.
 
 The figures in the script's own summary, an ext4 peak of 283,432 and a longest pass of 3,134 ms,
 include the tar and editor sizing runs of the same night (psram.md §8.1), which ran before the
@@ -1867,7 +1870,7 @@ flash stays the sealed record, not littlefs.
 ## 13. Questions for the user
 
 None open: phase 3's plan's questions are decisions §12, 29 to 34, the grouping's are 35
-to 46, the validation's are 47 (when the soak runs), 48 (the health check's row) and
+to 46, the validation's are 47 (when the soak runs; it ran, §9.7), 48 (the health check's row) and
 49 (read-ahead), and phase 4's plan's are 50 (not waiting for dev-1), 51 (the in-memory
 backend) and 52 (phase 1's `ext4` command).
 
