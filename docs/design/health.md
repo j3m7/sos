@@ -1408,8 +1408,8 @@ script is named as before. What follows was written when core 1 ran only Lua.
 
 - **Nothing on core 0 waits for core 1.** Core 0 answers a script's requests from the main loop
   and never blocks on it (`lua_host_poll()` polls `lua_req`; the shell job polls the job's state).
-- **Ctrl-C and `lua stop`** only set `lua_job.cancel`; the instruction-count hook (every 1000
-  Lua instructions, `HOOK_EVERY`) raises the error. A shell job stops waiting at once on Ctrl-C
+- **Ctrl-C and `lua stop`** only set `lua_job.cancel`; the count hook (set by a 50 ms tick on
+  core 1 since #1431; before, every 1000 Lua instructions) raises the error. A shell job stops waiting at once on Ctrl-C
   (the prompt comes back; the script is then "stopping" in `lua ps`), but a script inside a long
   C call (a pathological `string.find` pattern, `string.rep` of megabytes) runs no Lua
   instruction, so the hook doesn't run and it doesn't stop until the call returns.
@@ -1426,11 +1426,11 @@ script is named as before. What follows was written when core 1 ran only Lua.
 So the check's FAIL says what the user loses: scripts, until the call returns or a reboot.
 
 **The heartbeat.** A new shared word pair in `lua_bridge.h`: `beats`, which core 1 increments in
-the hook (every 1000 instructions, or every instruction after a stop) and in its own wait loops
+the hook (once per 50 ms tick since #1431, or every instruction after a stop) and in its own wait loops
 (`sos.sleep()`'s 5 ms loop, the timers' wait), and `waiting`, which core 1 sets while it waits
 for core 0 (`request()`: an HTTP request, a ping of up to 100 s, a file read), for room in the
-output buffer, or for the prompt's next line, and clears after. One increment per 1000
-instructions costs nothing measurable. Core 0's check reads `lua_job.state`, `lua_job.cancel`,
+output buffer, or for the prompt's next line, and clears after. One increment per hook call
+costs nothing measurable. Core 0's check reads `lua_job.state`, `lua_job.cancel`,
 `beats` and `waiting`, and keeps in its own state the last `beats` seen and when it last moved.
 
 **Rules.** A long C call (`sos.http` waiting on core 0) reads as waiting, not as a hang; a silent
@@ -1440,7 +1440,7 @@ JSON, hashing a few hundred KB) is well under a second.
 
 | Status | When | Text (example) |
 |---|---|---|
-| PASS | a task runs and `beats` moved since the last run | `loop.lua running 42 s, 9800 hooks/s`; the word is the task kind's (`core1_kind_t.beat`): `sd scan running 6 s, 36 blocks/s`, `psram load running 6 s, 512 chunks/s` |
+| PASS | a task runs and `beats` moved since the last run | `loop.lua running 42 s, 20 hooks/s`; the word is the task kind's (`core1_kind_t.beat`): `sd scan running 6 s, 36 blocks/s`, `psram load running 6 s, 512 chunks/s` |
 | PASS | core 1 is waiting for core 0, the output or a line | `loop.lua waiting for core 0 (http) for 12 s` |
 | WARN | no beat for 30 s, not waiting, no stop asked | `loop.lua in one C call for 31 s: Ctrl-C waits for it` |
 | FAIL | a stop was asked 10 s ago or more, and no beat since and still running | `core 1 ignored stop for 40 s: no new script until it returns` (seen on dev-1: the stuck call returning frees core 1 again, and the check says so; a call that never returns needs a reboot; the pattern matcher, the one such call known, checks for a stop itself since #483 and beats while it runs, and resetting core 1 for any other is designed in docs/design/lua-stop.md, parked) |

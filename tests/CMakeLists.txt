@@ -1536,6 +1536,13 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_numeral COMMAND test_lua_numeral)
 
     # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
+    # src/lua/lua_la.c: sos.la gives the bits of the Lua it replaces, on tables made every way.
+    add_executable(test_lua_la test_lua_la.c ${SOS_ROOT}/src/lua/lua_la.c)
+    target_include_directories(test_lua_la PRIVATE ${SOS_ROOT}/src)
+    target_compile_options(test_lua_la PRIVATE -ffp-contract=off)
+    target_link_libraries(test_lua_la PRIVATE lua_host)
+    add_test(NAME lua_la COMMAND test_lua_la)
+
     add_executable(test_lua_match test_lua_match.c)
     target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_match PRIVATE lua_host)

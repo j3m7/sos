@@ -1045,6 +1045,9 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    shows `name? ` again, and the answers end the script as in step 23. (An SSH connection that
    drops doesn't stop a script that waits for an answer; `lua stop` does, and so does the
    detached shell's release after 30 minutes.)
+26. `lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) f[1] = 0.1 print(string.format("%.6f %.6f %.6f", b[1], b[2], b[3]), #f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'`
+   You should see: `0.000000 0.333333 0.666667` (the solution of the 3 by 3 system), then `2`,
+   `false` (0.1 rounded to single precision isn't the double 0.1), `true` and `nil`.
 
 ## 16. SD card
 

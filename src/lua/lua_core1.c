@@ -11,7 +11,9 @@
 #include <string.h>
 #include <strings.h>
 
+#include "hardware/irq.h"
 #include "hardware/sync.h"
+#include "hardware/timer.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -40,6 +42,7 @@
 #include "lua/lua_hash.h"
 #include "lua/lua_headers.h"
 #include "lua/lua_json.h"
+#include "lua/lua_la.h"
 #include "lua/lua_dir.h"
 #include "lua/lua_stdin.h"
 #include "lua/lua_health.h"
@@ -49,7 +52,7 @@
 #include "lua/lua_sleep.h"
 #include "net/http.h"
 
-#define HOOK_EVERY 1000             // instructions between cancel checks
+#define TICK_US 50000               // between the stop checks (the tick, below)
 
 static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 
@@ -114,13 +117,109 @@ void sos_lua_write(const char *s, size_t len) {
 
 static lua_State *main_L;               // the running script's state (its main thread)
 
+// --- the stop check: a tick on core 1 ----------------------------------------------------------
+//
+// Ctrl-C, `lua stop` and the `core1` health check's heartbeat need the VM to call back now and
+// then. Any count hook makes the VM take its hook path before every instruction, whatever the
+// count, which halved script speed (#1431). So no hook is installed while a script simply runs.
+// Instead a hardware timer alarm, whose interrupt runs on core 1, the core running the VM, installs
+// a count hook of 1 on the running thread every TICK_US. lua_sethook() may be called that way
+// ("during a signal", ldebug.c); the VM notices it at its next call, return or jump.
+//
+// The hook then runs once: one heartbeat, and either interrupt() (a stop was asked) or it removes
+// itself. So the heartbeat still comes from the VM running Lua code, and a script stuck in one C
+// call still shows no progress. Each tick costs one instruction's hook path.
+//
+// A hook belongs to one thread (coroutine), so the interrupt needs the one running: running_L,
+// kept by sos_lua_resume() (coroutine.resume and wrap) and cleared by sos_lua_closing() before
+// lua_close() frees the state. Both run on core 1, so a plain store is all the interrupt needs.
+//
+// While core 0 writes flash it pauses core 1 with its interrupts off (flash_safe_execute), and
+// the tick waits for that like everything else on core 1. The alarm is armed only while a job's
+// state is open (run_job), and the interrupt is enabled on core 1 only then: a parked core 1
+// (lua_host.c) has none.
+
 static void hook(lua_State *L, lua_Debug *ar);
+
+static lua_State *volatile running_L;  // the thread the VM runs: main_L or a coroutine; NULL: none
+static int tick_alarm = -1;             // the claimed alarm of the default timer
+
+static void tick_irq(void) {
+    timer_hw->intr = 1u << tick_alarm;
+    timer_hw->alarm[tick_alarm] = timer_hw->timerawl + TICK_US;     // writing arms it again
+    lua_State *L = running_L;
+    if (L)
+        lua_sethook(L, hook, LUA_MASKCOUNT, 1);
+}
+
+static void tick_start(void) {
+    if (tick_alarm < 0) {
+        tick_alarm = hardware_alarm_claim_unused(true);
+        // The vector table is shared by both cores, so the handler stays across jobs and core 1's
+        // resets; enabling it is per core (below).
+        irq_set_exclusive_handler(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm),
+                                  tick_irq);
+    }
+    uint irq = timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm);
+    timer_hw->intr = 1u << tick_alarm;
+    hw_set_bits(&timer_hw->inte, 1u << tick_alarm);
+    irq_set_enabled(irq, true);                                   // on this core, core 1
+    // The first tick now, from the interrupt, which arms the alarm. Arming it here could be cut
+    // between reading the time and writing the target by core 0's flash pause; a target that
+    // passed meanwhile would fire only when the 32-bit counter wraps, 71 minutes on.
+    irq_set_pending(irq);
+}
+
+static void tick_stop(void) {
+    running_L = NULL;
+    irq_set_enabled(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm), false);
+    timer_hw->armed = 1u << tick_alarm;                           // write 1 to disarm
+    hw_clear_bits(&timer_hw->inte, 1u << tick_alarm);
+    timer_hw->intr = 1u << tick_alarm;
+}
+
+// coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
+// is the running thread until it yields, returns or fails, and then the one that resumed it is
+// again. lua_resume() sets it (sos_lua_resuming()) only once its own checks are past: one that
+// fails ("cannot resume dead coroutine") can raise a memory error in the resumer, which skips the
+// restore here, and running_L must then still be the resumer. Once the coroutine runs, lua_resume()
+// returns whatever happens in it.
+int sos_lua_resume(lua_State *co, lua_State *from, int nargs, int *nresults) {
+    lua_State *was = running_L;
+    int r = lua_resume(co, from, nargs, nresults);
+    running_L = was;
+    return r;
+}
+
+// luai_userstateresume (lua_port.h): lua_resume() is about to run the coroutine.
+void sos_lua_resuming(lua_State *co) {
+    running_L = co;
+}
+
+// coroutine.close, and coroutine.wrap after an error, close a coroutine's to-be-closed variables:
+// that runs its code too, so it is the running thread meanwhile. Closing the running coroutine
+// doesn't return here; the lua_resume() that started it restores running_L.
+int sos_lua_closethread(lua_State *co, lua_State *from) {
+    lua_State *was = running_L;
+    running_L = co;
+    int r = lua_closethread(co, from);
+    running_L = was;
+    return r;
+}
+
+// lua_close()'s last step before it frees the state (lua_port.h, luai_userstateclose): no more
+// hooks from the tick. The to-be-closed variables it ran before this could still be stopped.
+void sos_lua_closing(lua_State *L) {
+    (void)L;
+    running_L = NULL;
+}
 
 // Stop the script: Ctrl-C, or its shell has gone (core1_stop_asked()). The error alone isn't
 // enough, since a script's pcall can catch it and carry on. So from now on the hook runs before
 // every instruction, in this thread and the main one, and raises the error again: the script ends
 // as soon as it runs any code outside a pcall, and its main chunk is never inside one.
-// (Coroutines copy the hook from the thread that creates them, and end the same way.)
+// (Coroutines copy the hook from the thread that creates them, and end the same way; one that
+// is resumed later gets the tick's hook.)
 static int interrupt(lua_State *L) {
     lua_sethook(L, hook, LUA_MASKCOUNT, 1);
     if (main_L && main_L != L)
@@ -141,11 +240,10 @@ static void hook(lua_State *L, lua_Debug *ar) {
     core1_task.beats++;                       // the `core1` health check's heartbeat
     if (core1_stop_asked())
         interrupt(L);
-    else if (lua_gethookcount(L) != HOOK_EVERY)
-        // The stop is over (the prompt's next line): back to the usual rate. The prompt resets
-        // its own thread; this covers a coroutine that interrupt() left at every instruction
-        // and that is resumed later (#518).
-        lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
+    else
+        // Done until the next tick. This also ends the every-instruction hook interrupt() left
+        // once the stop is over: the prompt's next line, or a coroutine resumed later (#518).
+        lua_sethook(L, NULL, 0, 0);
 }
 
 static int traceback(lua_State *L) {
@@ -1790,6 +1888,8 @@ static int open_sos(lua_State *L) {
     lua_json_push_null(L);
     lua_setfield(L, -2, "null");
     lua_setfield(L, -2, "json");
+    lua_la_push(L);
+    lua_setfield(L, -2, "la");
     luaL_newmetatable(L, HTTP_CLOSER);
     lua_pushcfunction(L, http_closer);
     lua_setfield(L, -2, "__close");
@@ -1912,7 +2012,7 @@ static void run_repl(lua_State *L) {
             continue;
         }
         // A Ctrl-C during the last line left the hook running every instruction (interrupt()).
-        lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
+        lua_sethook(L, NULL, 0, 0);
         if (lua_job.repl_reset) {
             lua_pushnil(L);
             lua_replace(L, 2);
@@ -1930,7 +2030,6 @@ static void run_repl(lua_State *L) {
 // the traceback handler. *status gets the script's status (LUA_OK at the prompt).
 static void run_script(lua_State *L, void *status) {
     int *r = status;
-    lua_sethook(L, hook, LUA_MASKCOUNT, HOOK_EVERY);
     lua_pushcfunction(L, traceback);                // stack index 1: message handler
     if (lua_job.repl) {
         run_repl(L);
@@ -1955,13 +2054,19 @@ static void run_job(void) {
     // The string hash seed is Lua's own (lauxlib.c), which reads lua_seed.h's clock here.
     lua_State *L = lua_newstate(lua_mem_alloc, &mem, luaL_makeseed(NULL));
     main_L = L;
+    if (L) {
+        running_L = L;
+        tick_start();
+    }
     if (!L) {
         snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");
     } else if (!state_opened(L)) {
         // Opening the libraries ran out of memory (the reserve, #710).
         const char *msg = lua_tostring(L, -1);
         snprintf(lua_job.error, sizeof(lua_job.error), "%s", msg ? msg : "not enough memory");
+        running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
+        tick_stop();
         main_L = NULL;
     } else {
         next_timer_id = 0;
@@ -1986,7 +2091,9 @@ static void run_job(void) {
             snprintf(lua_job.error, sizeof(lua_job.error), "%s",
                      msg ? msg : "error (not a string)");
         }
+        running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
+        tick_stop();
         main_L = NULL;
     }
     lua_job.mem_peak = mem.peak;

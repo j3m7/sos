@@ -68,4 +68,24 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 struct lua_State;
 void sos_lua_match_tick(struct lua_State *L);
 
+// The stop check's tick (src/lua/lua_core1.c, #1431) sets a hook on the thread the VM runs, so
+// it follows coroutines: lcorolib.c's resume and close go through these (SOS_LUA_COROLIB is
+// defined for that file only, in CMakeLists.txt). lua.h declares the functions with their names
+// in parentheses, so these function-like macros leave the declarations alone. ldo.c and
+// lstate.c, which define them, don't see the macros.
+int sos_lua_resume(struct lua_State *co, struct lua_State *from, int nargs, int *nresults);
+int sos_lua_closethread(struct lua_State *co, struct lua_State *from);
+// lua_resume() calls this once its checks are past, just before it runs the coroutine (ldo.c).
+void sos_lua_resuming(struct lua_State *co);
+#define luai_userstateresume(L, n)      sos_lua_resuming(L)
+#ifdef SOS_LUA_COROLIB
+#define lua_resume(co, from, n, r)      sos_lua_resume((co), (from), (n), (r))
+#define lua_closethread(co, from)       sos_lua_closethread((co), (from))
+#endif
+
+// lua_close() calls this after its last Lua code and before it frees the state: the tick stops
+// setting hooks on it (src/lua/lua_core1.c).
+void sos_lua_closing(struct lua_State *L);
+#define luai_userstateclose(L)          sos_lua_closing(L)
+
 #endif

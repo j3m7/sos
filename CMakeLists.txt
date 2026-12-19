@@ -175,6 +175,9 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # (lua_numbertocstring), so it writes what tostring does.
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=__real_snprintf")
+# lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
+# stop check's tick (#1431, lua_port.h).
+set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
 # (src/files/gzw.c).
@@ -501,6 +504,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_json.c
+    src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
     src/lua/lua_script.c
     src/lua/lua_stdin.c
@@ -613,6 +617,8 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
 set_source_files_properties(${SOS_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+# sos.la repeats a Lua expression's arithmetic exactly: no multiply-add fused into one rounding.
+set_property(SOURCE src/lua/lua_la.c APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
 # The copied pico-sshd files come in through the sos-ssh and sos-ringbuffer interface libraries,
 # not SOS_SOURCES. The property is per source file, so it holds whichever features link them.
 set_source_files_properties(
