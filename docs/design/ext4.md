@@ -13,8 +13,9 @@ the last twelve (13 to 24) on the plan for phase 2; no question is open. lwext4 
 commit `b2d8fe0` (2026-11-21); every statement about it below is from that reading unless
 marked measured or estimated. Decisions 35 to 46 (2026-12-15) are on grouping writes into one
 transaction (#1324); §16 is their design, with what the implementation measured.
-Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16); the soak waits
-for phase 4 and the PSRAM work (decision 47, #1329). Phase 4 has a plan, §17 (2026-12-16),
+Phase 3's code is merged and its validation on the boards is §9.5 (2026-12-16). The soak
+waited for phase 4 and the PSRAM work (decision 47, #1329); it ran on 2026-12-19 and passed
+(§9.7). Phase 4 has a plan, §17 (2026-12-16),
 with its three questions answered (decisions 50 to 52) and its issues #1347 to #1356; §18 is
 step 2's table of what becomes of each test.
 
@@ -744,7 +745,8 @@ both rewrite the FatFs paths in `tests/CMakeLists.txt` (sd-vendor.md §6).
    check over lwext4 at its end (§15).
    *Done when:* a build with the ext4 backend passes the suite on the boards, with the
    end-of-phase stack check (§9.5). The soak on dev-3 that this item first asked for as well
-   is run after phase 4 and the PSRAM work instead (decision §12, 47).
+   is run after phase 4 and the PSRAM work instead (decision §12, 47); it passed on
+   2026-12-19 (§9.7).
    The plan and its issues (#1266 to #1273): §15.
 4. **Switch and delete** (§6, §11). ext4 becomes the only backend; the boards' cards are
    reformatted; the FatFs-only code and its tests go. *Done when:* §6's table is empty. The
@@ -1457,6 +1459,55 @@ Read-ahead halves a file read sent a sector at a time (`cat`), as on dev-3; the 
 take the same time either way. dev-1's stack figures above are taken with it (main's image has
 it); they come from a later main, so they don't isolate read-ahead's part.
 
+### 9.7 The soak, 2026-12-19
+
+The soak (§15, decision §12, 47; #1329) ran once, overnight, after phase 4 and the PSRAM work.
+The board was dev-3, the Plus 2 W, with an encrypted 7.7 GB ext4 card. The image was the test
+build of PR #1432 at f99ea1b3: main at 26e6b8e5 plus that PR's tar and editor limits, with
+`SOS_TEST_COMMANDS` on for `sd fault` and `load polls`. The script is `ext4_soak.py`, kept
+outside the repository.
+
+**Each round:**
+1. `rm -r` of the oldest of the extracted trees.
+2. `tar xzf` of a fixed ~3 MB archive of 200 nested files into a new tree.
+3. Three of twenty upload files replaced over SFTP.
+4. A `mail sync` of a test account.
+5. A `logger` line, read back with `grep`.
+6. `mem` and `uptime`.
+
+**The faults:** every 30 minutes, a round started with `sd fault reboot N`, where N is a random
+count up to the round's card writes (7,898, measured in round 1). After each reset, `sd check`
+ran, then `sha256sum -c` of every finished file. A file counts as finished once it is synced or
+older than the group's age (decision §12, 36).
+
+**Result: PASS.**
+
+| | |
+|---|---|
+| Run | 8.02 h, 348 rounds |
+| Faults | 15 fired (8 h holds 15 of the 16 planned), all recovered, no other reset |
+| Mount after a fault | 13 clean, 2 after replaying the journal (rounds 24 and 155) |
+| Files checked after the faults | 7,122, none bad; the final check 620 of 620 |
+| Mail syncs, log read-backs | 332 and 332, none failed |
+| The script's events | none |
+
+The faults came after these numbers of card writes: 213, 6,341, 11,281, 13,027, 6,318, 6,613,
+9,711, 9,962, 1,573, 15,484, 11,473, 6,649, 6,955, 9,417 and 15,522.
+
+**Memory:** from 325 `mem` readings taken after the first fault.
+- ext4's peak was 275,692 bytes: 6,264 in SRAM and 258,552 in the PSRAM pool.
+- The other peaks were files 41,248, mail 64,412, and heap in use 21,948.
+- The smallest largest free block was 233,444.
+- The stack peaked at 4,372 of 8,192 bytes.
+- No large buffer fell back to SRAM.
+
+**Responsiveness:** from the 15 `load polls` readings taken before the faults, the longest
+main-loop pass was 1.60 s (sshd), with a median of 1.12 s.
+
+The figures in the script's own summary, an ext4 peak of 283,432 and a longest pass of 3,134 ms,
+include the tar and editor sizing runs of the same night (psram.md §8.1), which ran before the
+soak. They are not the soak's.
+
 ## 10. Testing
 
 - **The layer** (phase 2): the existing behaviour tests, moved from `f_*` to `fs_*`. Their
@@ -1766,6 +1817,7 @@ On phase 3's validation (2026-12-16):
     the PSRAM work ([psram.md](psram.md)). The soak's plan stands as §15 has it, with one
     change that grouping brings: a file counts as finished once it is synced or older than
     the group's age, not at its close (decision 36).
+    *Later:* it ran on 2026-12-19, after both, and passed (§9.7).
 48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
     exists** (2026-12-16): SKIP, `not checked: not in the ext4 build yet`, as `sd check fix`
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
@@ -1963,7 +2015,8 @@ backends.
   tests #1273 lists (smoke, mail, SFTP, `tar x`, Lua, the log's readers).
 - **The soak:** 8 hours on dev-3 of a repeating load with an `sd fault` reset every 30
   minutes, every finished file read back after each recovery (#1273). Not run in phase 3:
-  it follows phase 4 and the PSRAM work (decision §12, 47; #1329).
+  it followed phase 4 and the PSRAM work (decision §12, 47; #1329). It ran on 2026-12-19
+  and passed: §9.7.
 - **Stack** (§9.4): during the phase, static depth only: `tools/stack-depth.py` on lwext4's
   deepest entry points (a journal commit, an extent-tree split), in the pull request that adds
   the path. No pull request is measured on the boards unless it puts a large buffer on core
