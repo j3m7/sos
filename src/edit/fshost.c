@@ -69,6 +69,11 @@ void fshost_discard(fshost_t *h) {
         host_release(h);
 }
 
+void fshost_then(fshost_t *h, fshost_then_fn then, void *arg) {
+    h->then = then;
+    h->then_arg = arg;
+}
+
 void fshost_max_rows(fshost_t *h, int rows) {
     h->max_rows = rows < 0 ? 0 : rows;
 }
@@ -145,8 +150,10 @@ static bool pop(fshost_t *h) {
             shell_eprintf(sh, "%s\n", h->msg);
         if (h->msg_failed)
             shell_job_failed(sh);
+        fshost_then_fn then = h->then;
+        void *arg = h->then_arg;
         host_release(h);
-        return false;
+        return then && then(sh, arg, false);    // true: it started the shell's next job
     }
     fsview_t *under = top(h);
     screen_invalidate(under->scr);
@@ -167,7 +174,11 @@ static void cancel_all(fshost_t *h) {
     fsterm_leave(sh, top(h)->scr, true);
     for (int i = top_index(h); i >= 0; i--)
         h->stack[i].ops->free(h->stack[i].self);
+    fshost_then_fn then = h->then;
+    void *arg = h->then_arg;
     host_release(h);
+    if (then)
+        then(sh, arg, true);
 }
 
 // The terminal is wider than the row scratch the heap had: said on the top view's bottom line,

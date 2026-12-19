@@ -503,6 +503,8 @@ set(SOS_SOURCES_LUA
     src/lua/lua_health_table.c
     src/lua/lua_info.c
     src/lua/lua_input.c
+    src/lua/lua_screen.c
+    src/lua/lua_screen_view.c
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c

@@ -48,6 +48,7 @@
 #include "lua/lua_health.h"
 #include "lua/lua_info.h"
 #include "lua/lua_input.h"
+#include "lua/lua_screen.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_sleep.h"
 #include "net/http.h"
@@ -1857,6 +1858,62 @@ static int input_ask(const char *prompt, const char **line, size_t *len, const c
     return 1;
 }
 
+// --- sos.screen: the script's full screen (lua_screen.h) ---------------------------------------
+
+static unsigned get16(const uint8_t *p) {
+    return (unsigned)p[0] | (unsigned)p[1] << 8;
+}
+
+static int screen_request(unsigned op, const char **why) {
+    lua_req.type = LR_SCREEN;
+    lua_req.offset = op;
+    request();
+    if (lua_req.result < 0) {
+        *why = lua_req.error;
+        return -1;
+    }
+    return (int)lua_req.result;
+}
+
+static int screen_open(int *rows, int *cols, const char **why) {
+    lua_req.len = 0;
+    if (screen_request(LUA_SCREEN_OPEN, why) < 0)
+        return -1;
+    *rows = (int)get16(lua_req.data);
+    *cols = (int)get16(lua_req.data + 2);
+    return 0;
+}
+
+static int screen_draw(const uint8_t *data, size_t len, const char **why) {
+    memcpy(lua_req.data, data, len);
+    lua_req.len = (uint32_t)len;
+    return screen_request(LUA_SCREEN_DRAW, why);
+}
+
+static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const char **why) {
+    lua_req.len = 0;
+    lua_req.arg = ms;
+    int n = screen_request(LUA_SCREEN_KEY, why);
+    if (n < 0)
+        return -1;
+    *rows = (int)get16(lua_req.data);
+    *cols = (int)get16(lua_req.data + 2);
+    if (n > LUA_SCREEN_KEYS_MAX)
+        n = LUA_SCREEN_KEYS_MAX;
+    memcpy(keys, lua_req.data + 4, (size_t)n * sizeof(uint32_t));
+    return n;
+}
+
+static void screen_close(void) {
+    const char *why;
+    lua_req.len = 0;
+    screen_request(LUA_SCREEN_CLOSE, &why);
+}
+
+static const lua_screen_ops_t screen_ops = {screen_open, screen_draw, screen_key, screen_close};
+_Static_assert(LUA_SCREEN_DATA <= LUA_REQ_DATA, "a draw must fit in a request");
+_Static_assert(4 + LUA_SCREEN_KEYS_MAX * 4 <= LUA_REQ_DATA, "a key answer must fit in a request");
+
 static int open_sos(lua_State *L) {
     lua_dir_init(L, list_page, list_close);
     luaL_newlib(L, sos_lib);
@@ -1864,6 +1921,8 @@ static int open_sos(lua_State *L) {
     lua_setfield(L, -2, "stdin");
     lua_input_push(L, input_ask);
     lua_setfield(L, -2, "input");
+    lua_screen_push(L, &screen_ops);
+    lua_setfield(L, -2, "screen");
     lua_lines_push(L, l_read_chunk);
     lua_setfield(L, -2, "lines");
     lua_read_push(L, l_read, range_chunk);     // sos.read: the whole file, or a range (#698)
