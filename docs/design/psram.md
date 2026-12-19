@@ -20,8 +20,10 @@ user, 2026-12-18: a draft is not a secret, §3.3), then the editor's text (by pa
 pager's window (#1167, PR #1429, with what #1162 left; the editor's and viewers' own structures
 stay in SRAM, small and read on every redraw). Phase 5: `lua -m <size>`, a script's limit for one
 run, in the `lua` command and cron's Lua tasks (#1137, §6), and `lua -p`'s default raised to 2 MB
-(#1169, the user's pick from §8.1's figures).
-Open: phase 5's other limit, tar's paths (#1171), with #1170 closed as not planned; and the
+(#1169, the user's pick from §8.1's figures; PR #1430).
+Open: phase 5's last limits, each the user's pick from dev-3's figures (§7, phase 5): tar's paths
+(#1171; the Plus 2 W gets a default of its own) and the editor's text (`mem limit edit`, 128 KB
+until measured); #1170 closed as not planned. Closed too: the
 uncached window (#1172), measured with phase 4's file jobs and closed as not worth it (§8.1). M2's
 second run (#1173) is in §8.1: writes from PSRAM fail at any size, reads into it passed (§3.2). The
 design itself was #1111, phase 4 of the Plus 2 W port (docs/design/board-plus2w.md §7, §9). The
@@ -724,8 +726,31 @@ the drafts block (#1168, PR #1428, 2026-12-18); the editor's text and the pager'
 with what #1162 left, PR #1429, 2026-12-18).
 
 **Phase 5: raised limits**, one decision at a time (§5's list), each with the user: Lua's PSRAM
-limit (#1169), the directory tables' budget on the Plus (#1170, not planned), tar's remembered paths (#1171);
-the editor's, the pager's and the mail caps follow their phase 3 moves.
+limit (#1169, 2 MB, PR #1430), the directory tables' budget on the Plus (#1170, not planned),
+tar's remembered paths (#1171); the editor's, the pager's and the mail caps follow their phase 3
+moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the user picks:
+
+- **tar's remembered paths** (#1171): the Plus 2 W gets a default of its own in `memlimit.h`
+  (the Pico 2 W keeps 4,096, 32 KB of SRAM); its blocks are `HEAP_BULK`, in the pool. `tar.c`
+  sizes its array of blocks for the board's default (a test build: for the ceiling, 65,536,
+  128 pointers, 512 bytes of the job); a lookup searches every block, so the cost per entry
+  grows with the count, which the measurement shows. Measured with a test build at 4,096,
+  16,384 and 65,536, archives of that many files (`~/slop/psram-m2/p1171_tar.py`).
+- **The editor's text** (128 KB, `EDITOR_MAX_TEXT`): worth raising on the Plus 2 W, where a
+  file's text is in the pool (#1167). Now a tunable limit, `mem limit edit` (16 KB to 2 MB) in a
+  test build. The limit caps the largest file the editor accepts (and what is typed into it):
+  an open takes the file's size plus at most 32 KB of typing room (fsedit.c), and the quit wipes
+  that much, so a larger limit costs only when a larger file is opened. What grows with the file
+  is the open, the find and the wipe: PR B measured +11 % on a 96 KB file's open and 14 ms on
+  its quit. Measured with files of about 3/4 of 128 KB, 512 KB, 1 MB and 2 MB, and a protected
+  file (in SRAM, `~/slop/psram-m2/p_editcap.py`). A mail reply's quote (96 KB) stays sized for 128 KB.
+- **The pager's window** (16 KB): not raised. It caps no file's size (the pager reads any size
+  through it); a larger window makes each refill (G, g, a search) longer, and those already cost
+  23-78 % in the pool (§8.1, phase 4).
+- **The mail caps:** not raised here. A folder's cap is already the account's choice, 1 to 2,000
+  (`MAIL_STATE_MAX`, P1); on the Plus 2 W the sync's SRAM ask no longer grows with it (phase 4),
+  so 2,000 costs the pool only. Past 2,000 is a mail design question (the state file's size, a
+  sync's batches), not a memory one.
 
 Static data (`__uninitialized_psram`) is not planned: SOS's large static blocks are lwIP's pools
 and driver state, which stay in SRAM.
@@ -1160,7 +1185,8 @@ runs' mean). The editor on a 96 KB file in `/tmp`; the pager (`more`) on a 2 MB 
 | `load`'s longest pass | ~314 ms | ~329 ms |
 
 `mem`'s edit row while the 96 KB file is open: main 137,220 B of SRAM; the branch 6,152 B of
-SRAM and 131,068 B of PSRAM, so about 128 KB of SRAM is free while a large file is edited. A
+SRAM and 131,068 B of PSRAM (the 96 KB file plus its 32 KB of typing room, not the cap), so
+about 128 KB of SRAM is free while a large file is edited. A
 `/var/conf` file: 41,844 B of SRAM on both. dev-1 (Pico 2 W, no pool) as the control: the same
 as main within 5 %. Smoke 114/114 on both boards. The page-at-a-time keys cost 2-5 %; what reads
 the whole window (the editor's open and find, the pager's jumps and search, which refill its

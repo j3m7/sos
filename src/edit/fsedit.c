@@ -125,7 +125,8 @@ static size_t text_limit(size_t top, bool bulk) {
 
 char *fsedit_open(fsedit_t *v, const char *name, size_t len, size_t limit, bool bulk,
                   fsedit_why_t *why) {
-    size_t top = limit && limit < EDITOR_MAX_TEXT ? limit : EDITOR_MAX_TEXT;
+    size_t max = editor_max_text();
+    size_t top = limit && limit < max ? limit : max;
     *why = (fsedit_why_t){.err = FSEDIT_OK, .len = len, .most = top};
     if (len > top) {
         why->err = FSEDIT_TOO_BIG;

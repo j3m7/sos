@@ -829,8 +829,8 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                          (unsigned)in->min, (unsigned)in->max, in->unit,
                          memlimit_changed((memlimit_t)i) ? " (changed)" : "");
         }
-        shell_printf(sh, "In RAM only: a reboot restores the defaults. A script, tar or gzip "
-                         "takes its limit when it starts.\n");
+        shell_printf(sh, "In RAM only: a reboot restores the defaults. A script, tar, gzip or "
+                         "the editor takes its limit when it starts.\n");
         return;
     }
     if (!strcmp(name, "reset") && !value) {
@@ -861,7 +861,8 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua lua-psram tar gzip-window gzip-mem\n");
+                              "the names: lua lua-psram tar gzip-window gzip-mem ext4-cache "
+                              "ext4-budget edit\n");
         shell_job_failed(sh);
         return;
     }
@@ -2987,7 +2988,9 @@ static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
     {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
-    {"gzip-mem", mem_limit_value_words, 0}, W("reset"), END};
+    {"gzip-mem", mem_limit_value_words, 0}, {"ext4-cache", mem_limit_value_words, 0},
+    {"ext4-budget", mem_limit_value_words, 0}, {"edit", mem_limit_value_words, 0}, W("reset"),
+    END};
 static const shell_word_t mem_words[] = {
     {"hold", mem_hold_words, SHELL_ROOT}, {"release", mem_release_words, SHELL_ROOT},
     {"largest", NULL, SHELL_ROOT}, {"stack", mem_stack_words, SHELL_ROOT},

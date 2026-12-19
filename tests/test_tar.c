@@ -24,6 +24,7 @@
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/heaptag.h"
+#include "core/memlimit.h"
 #ifdef SOS_TAR_PSRAM
 #include "core/psheap.h"
 #endif
@@ -2456,7 +2457,11 @@ TEST(xf_remembers_paths_across_blocks) {
 }
 
 // With room on the heap, tar remembers 4096 paths (8 blocks) and no more: the heap is kept for
-// TLS and mail during a long run. Past the cap it says so once, with the count.
+// TLS and mail during a long run. Past the cap it says so once, with the count. The figure is the
+// board's default (memlimit.h): when #1171 gives the Plus 2 W its own, this test (also built as
+// test_tar_psram, a Plus build) takes that board's figure and an archive to match.
+_Static_assert(MEMLIMIT_TAR_PATHS_DEFAULT == 4096u,
+               "tar's default changed (#1171): update xf_remembers_at_most_4096_paths");
 TEST(xf_remembers_at_most_4096_paths) {
     setup();
     static uint8_t a[4300 * 1024];
