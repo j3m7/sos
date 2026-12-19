@@ -13,7 +13,7 @@ security model); audit F005.
 A script stops cooperatively. Ctrl-C and `lua stop` set `lua_job.cancel`. Core 1 notices it in
 two places:
 
-- the count hook, between VM instructions (`lua_core1.c:130-135`);
+- the count hook, between VM instructions (`hook()` in `lua_core1.c`; set by a 50 ms tick since #1431);
 - a few `sos.*` wait loops.
 
 A C library call that doesn't return has no instruction boundary. The known case is a pattern

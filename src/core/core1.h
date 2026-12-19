@@ -38,8 +38,8 @@ typedef struct {
     // What runs, more closely than `name` (the script's name), for the `core1` health check;
     // NULL: the name. Called on core 0.
     const char *(*detail)(void);
-    // What a beat is, for the `core1` health check's "<n> hooks/s": "hooks" (Lua's instruction
-    // hook), "blocks" (a card job), "chunks"; NULL: "beats".
+    // What a beat is, for the `core1` health check's "<n> hooks/s": "hooks" (Lua's count
+    // hook, about 20/s), "blocks" (a card job), "chunks"; NULL: "beats".
     const char *beat;
 } core1_kind_t;
 
@@ -54,7 +54,7 @@ typedef struct {
     volatile int state;                 // core 0: IDLE -> START, DONE -> IDLE; core 1: the rest
     volatile bool stop;                 // core 0 asks the task to stop; every kind polls it
     // The heartbeat, for the `core1` health check (docs/design/health.md §9.5): the task adds one
-    // to `beats` as it makes progress (Lua's instruction hook, a card job's block), and sets
+    // to `beats` as it makes progress (Lua's count hook, a card job's block), and sets
     // `waiting` while it waits for something. A task inside one long call does neither.
     volatile uint32_t beats;
     volatile uint8_t waiting;

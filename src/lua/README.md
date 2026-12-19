@@ -50,13 +50,19 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   before the script's first line into the global `arg` and the main chunk's `...`
   (`lua_script.c`, pure Lua C API, `tests/test_lua_script.c`). They are bounded by the shell's
   line, 256 bytes. `lua -e`, the prompt, autorun and cron's scripts pass none.
-- **Stopping:** a hook runs every 1000 instructions and checks the cancel flag. A request
-  always gets an answer, so waiting for one never hangs.
+- **Stopping (#1431):** no hook is installed while a script simply runs: any count hook makes
+  the VM take its hook path before every instruction, which halved script speed. A hardware
+  timer alarm whose interrupt runs on core 1 sets a count hook of 1 on the running thread every
+  50 ms (`lua_sethook()` may be called from a signal); the hook adds a heartbeat, checks the
+  cancel flag and removes itself. The running thread is kept by `sos_lua_resume()` and
+  `sos_lua_closethread()`, which `lcorolib.c`'s calls go through (`lua_port.h`), so a coroutine
+  in a tight loop is stopped too. A request always gets an answer, so waiting for one never
+  hangs.
   - **`pcall` can't keep a script going.** Once the flag is set, `interrupt()` makes the hook
     run before every instruction, in the current thread and the main one, and raise
     "interrupted" each time. A script that catches the error ends at its next instruction
     outside a `pcall`, and the main chunk is never inside one. Coroutines inherit the hook from
-    the thread that creates them.
+    the thread that creates them, and one resumed later gets the tick's.
   - **Two places Lua runs code with hooks off** are closed off. `xpcall` is wrapped, so its
     message handler is skipped while stopping: an error raised by the hook runs the handler with
     hooks off. `setmetatable` is wrapped to refuse `__gc`, since finalizers also run with hooks
@@ -115,7 +121,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 - **Core 1's side of the prompt** (`run_repl` in `lua_core1.c`) keeps one Lua state for the
   session and waits for each line. A first line is tried as `return <line>` so expressions print
   their value; a syntax error at `<eof>` means the statement continues, and the text is kept for
-  the next line. After a Ctrl-C it resets the hook that `interrupt()` left running every
+  the next line. After a Ctrl-C it removes the hook that `interrupt()` left running every
   instruction, and doesn't print the "interrupted" error.
 - **`lua_host_poll()`** answers at most one request per main-loop pass, each a bounded amount
   of work, so the watchdog, SSH and the console keep going whatever the script does.
@@ -257,7 +263,7 @@ that fit with `next` and `more`, and core 1 asks again while `more` is set and j
 
 The check is the runner's (`core/core1.c`, `core1_check_step()`; docs/design/health.md §9.5).
 Lua feeds its heartbeat (`core1_task`): core 1 adds one to `beats` each time its
-instruction-count hook runs and in its own wait loops (`sos.sleep`, the timers), and sets
+count hook runs (once per 50 ms tick while Lua code runs, so about 20 hooks/s) and in its own wait loops (`sos.sleep`, the timers), and sets
 `waiting` while it waits for core 0's answer, room in the output ring, or the prompt's next line
 (`CORE1_WAIT_*`). The check names a script by `lua_kind`'s `detail()`: the file's name, `lua -e`
 or `lua prompt`.

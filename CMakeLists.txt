@@ -175,6 +175,9 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # (lua_numbertocstring), so it writes what tostring does.
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=__real_snprintf")
+# lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
+# stop check's tick (#1431, lua_port.h).
+set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
 # (src/files/gzw.c).
