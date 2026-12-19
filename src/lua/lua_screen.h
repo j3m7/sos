@@ -19,14 +19,17 @@
 //   s:flush()                    -> true, or nil and why: the rows set since the last flush go out
 //   s:key([timeout])             -> a key's name; nil after `timeout` seconds (none: no limit);
 //                                   nil and why when it can't (interrupted). Flushes first.
-//   s:close()                    the shell's screen again (also when the object is collected or
-//                                closed as a to-be-closed variable, and when the script ends)
+//   s:close()                    the shell's screen again (also when closed as a to-be-closed
+//                                variable, and when the script ends; collected while open, at
+//                                the next open)
 //
-// Keys: a character as itself ("a", "é"), "enter", "tab", "backspace", "esc", "C-a" to "C-z",
-// "up" "down" "left" "right" "home" "end" "insert" "delete" "pgup" "pgdn", "C-left" "C-right"
-// "C-home" "C-end", "S-" before an arrow, home, end or page key (and "S-C-" before the Ctrl
-// ones), "M-d" and "M-backspace", and "resize" when the terminal's size changed (s:size() has
-// the new one). Ctrl-C isn't a key: it stops the script, as anywhere else.
+// Keys: a character as itself ("a", "é"), "enter" (also C-j, C-m), "tab" (C-i), "backspace"
+// (C-h), "esc", the other "C-a" to "C-z" but C-c (it stops the script, as anywhere else) and C-l
+// (it draws the screen again and asks the terminal's size), "up" "down" "left" "right" "home"
+// "end" "insert" "delete" "pgup" "pgdn", "C-left" "C-right" "C-home" "C-end", "S-" before an
+// arrow, home, end or page key (and "S-C-" before the Ctrl ones), "M-d" and "M-backspace", and
+// "resize" when the terminal's size changed (s:size() has the new one). Keys SOS doesn't name
+// (function keys) aren't given.
 
 #ifndef SOS_LUA_SCREEN_H
 #define SOS_LUA_SCREEN_H

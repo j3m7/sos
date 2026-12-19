@@ -245,7 +245,9 @@ entries (`lua_held_is_child()`).
   a NUL and two bytes in the text, a NUL in the text sent as DEL), a full buffer goes out as a
   draw that doesn't end the frame, and `s:flush()` (or `s:key()`) sends the rest as the one that
   does. A key answer carries up to 64 keys and the size; the object hands them out one at a
-  time, by name. `__gc` and `__close` close it (a C finalizer, which only sends the close).
+  time, by name. `__close` closes it. `__gc` only marks it closed and owes core 0 the close,
+  sent before the next open: a finalizer runs inside any allocation, possibly between another
+  request and the reading of its answer, so it must not make a request itself.
 - **Core 0:** `serve_screen_open()`, from the script's job step once the output ring is empty,
   as `serve_input()` does, turns the job into the one view of a full-screen host
   (`edit/fshost.h`). The view's step answers the script's requests as `lua_step()` does

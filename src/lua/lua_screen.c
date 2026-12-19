@@ -30,6 +30,10 @@ typedef struct {
 
 // A screen is open (core 0 holds one at a time).
 static bool screen_open;
+// A screen object was collected while open: its close goes to core 0 before the next open (a
+// finalizer runs inside any allocation, while another request's answer may still be read, so it
+// sends nothing itself). Core 0 also closes it when the script ends.
+static const lua_screen_ops_t *close_owed;
 
 static scr_t *check_open(lua_State *L) {
     scr_t *s = luaL_checkudata(L, 1, SCREEN_META);
@@ -136,7 +140,8 @@ static int l_row(lua_State *L) {
     if (r > s->rows)
         return 0;                       // off the screen (it just got smaller)
     // The buffer may take stack slots, and what is pushed between its calls must be popped
-    // before the next: each item's text is held by the spans table (a number's is copied).
+    // before the next: each item's text is held by the spans table (a number's is copied). The
+    // tables are read raw, so no __index can hand out a string nothing else holds.
     rowbuf_t rb = {.attr = 0};
     luaL_buffinit(L, &rb.b);
     size_t n;
@@ -145,16 +150,16 @@ static int l_row(lua_State *L) {
         const char *text = lua_tolstring(L, 3, &n);
         add_text(&rb, text, n, 0);
     } else {
-        lua_Integer items = luaL_len(L, 3);
+        lua_Integer items = (lua_Integer)lua_rawlen(L, 3);
         for (lua_Integer i = 1; i <= items; i++) {
-            int it = lua_geti(L, 3, i);
+            int it = lua_rawgeti(L, 3, i);
             unsigned attr = 0;
             if (it == LUA_TTABLE) {
-                lua_geti(L, -1, 2);
+                lua_rawgeti(L, -1, 2);
                 const char *a = lua_tostring(L, -1);
                 attr = a ? parse_attrs(L, a) : 0;
                 lua_pop(L, 1);
-                it = lua_geti(L, -1, 1);
+                it = lua_rawgeti(L, -1, 1);
                 lua_remove(L, -2);          // the item: its text is held by it, and it by spans
             }
             if (it != LUA_TSTRING && it != LUA_TNUMBER)
@@ -362,6 +367,11 @@ static int l_key(lua_State *L) {
         }
         s->kn = n > LUA_SCREEN_KEYS_MAX ? LUA_SCREEN_KEYS_MAX : n;
         s->ki = 0;
+        // Should none of them have a name, the next ask doesn't wait the whole time again: a
+        // limited wait ends with what is already typed (a nil a little early beats a wait that
+        // keys without names could make endless).
+        if (ms != LUA_SCREEN_FOREVER)
+            ms = 0;
     }
 }
 
@@ -380,6 +390,17 @@ static int l_close(lua_State *L) {
     return 0;
 }
 
+// __gc: only marks it closed (see close_owed).
+static int l_collect(lua_State *L) {
+    scr_t *s = luaL_checkudata(L, 1, SCREEN_META);
+    if (s->open) {
+        s->open = false;
+        screen_open = false;
+        close_owed = s->ops;
+    }
+    return 0;
+}
+
 static int l_tostring(lua_State *L) {
     scr_t *s = luaL_checkudata(L, 1, SCREEN_META);
     if (s->open)
@@ -393,6 +414,10 @@ static int l_open(lua_State *L) {
     const lua_screen_ops_t *ops = lua_touserdata(L, lua_upvalueindex(1));
     if (screen_open)
         return fail(L, "a screen is already open");
+    if (close_owed) {
+        close_owed->close();
+        close_owed = NULL;
+    }
     scr_t *s = lua_newuserdatauv(L, sizeof(*s), 0);
     memset(s, 0, offsetof(scr_t, buf));
     s->ops = ops;
@@ -413,12 +438,13 @@ static const luaL_Reg screen_methods[] = {
 
 void lua_screen_push(lua_State *L, const lua_screen_ops_t *ops) {
     screen_open = false;                // a new state: nothing of the last one's is open
+    close_owed = NULL;
     if (luaL_newmetatable(L, SCREEN_META)) {
         luaL_newlib(L, screen_methods);
         lua_setfield(L, -2, "__index");
         lua_pushcfunction(L, l_close);
         lua_setfield(L, -2, "__close");
-        lua_pushcfunction(L, l_close);
+        lua_pushcfunction(L, l_collect);
         lua_setfield(L, -2, "__gc");
         lua_pushcfunction(L, l_tostring);
         lua_setfield(L, -2, "__tostring");

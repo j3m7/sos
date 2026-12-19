@@ -257,15 +257,18 @@ end
 | `s:cursor(r, c)`, `s:cursor()` | show the cursor there (from 1), or hide it (hidden at first) |
 | `s:flush()` | send the rows set since the last flush: `true`, or `nil` and why |
 | `s:key([seconds])` | flush, then the next key's name; `nil` once `seconds` have passed (none: wait as long as it takes; 0: only a key already typed); `nil` and why if it can't wait (the script is being stopped) |
-| `s:close()` | the shell's screen again; also when a `<close>` variable goes, when the screen object is collected, and when the script ends |
+| `s:close()` | the shell's screen again; also when a `<close>` variable goes and when the script ends |
 
-- **Keys:** a character as itself (`"a"`, `"A"`, `"é"`), `"enter"`, `"tab"`, `"backspace"`,
-  `"esc"`, `"C-a"` to `"C-z"`, `"up"`, `"down"`, `"left"`, `"right"`, `"home"`, `"end"`,
+- **Keys:** a character as itself (`"a"`, `"A"`, `"é"`), `"enter"` (also Ctrl-J and Ctrl-M),
+  `"tab"` (Ctrl-I), `"backspace"` (Ctrl-H), `"esc"`, the other `"C-a"` to `"C-z"` but Ctrl-C and
+  Ctrl-L (below), `"up"`, `"down"`, `"left"`, `"right"`, `"home"`, `"end"`,
   `"insert"`, `"delete"`, `"pgup"`, `"pgdn"`, `"C-left"`, `"C-right"`, `"C-home"`, `"C-end"`,
   `"S-"` before the arrows, `home`, `end` and the page keys (Shift held), `"S-C-left"` and the
   like, `"M-d"` and `"M-backspace"`. `"resize"` means the terminal's size changed: `s:size()` has
   the new one, and every row should be drawn again. Esc can't be told from the start of a key's
-  sequence, so it waits for the next key; don't make it the only way out.
+  sequence, so it waits for the next key; don't make it the only way out. Keys SOS has no name
+  for (function keys) aren't given; while they are all that was typed, a `s:key(seconds)` may
+  return `nil` a little early.
 - **Ctrl-C** stops the script, as anywhere else, and gives the screen back. **Ctrl-L** draws the
   screen again and asks the terminal its size (a `"resize"` follows if it changed).
 - **What the script prints** while the screen is open is dropped, and counted once it closes
@@ -273,6 +276,10 @@ end
   as always: the screen closes first, so the message is readable.
 - **Text** is laid out as `edit` lays it out: wide characters take two columns, and control
   characters and escapes show as `?`, so a row can't move the cursor or change the terminal.
+- **`sos.input`** while the screen is open returns `nil` and why: its question would be under
+  the screen.
+- **A screen object collected while open** (not closed, not a `<close>` variable) stays on the
+  terminal until the next `sos.screen.open()` or the script's end.
 - **One screen at a time**, only for a script in the foreground of a shell with a terminal.
   `nil` and why for a background script (`lua -b`, autorun, cron), one in a pipe or run by a
   shell script, and at the `lua` prompt.

@@ -19,7 +19,7 @@ static unsigned get16(const uint8_t *p) {
 // is open, as most rows keep their length from frame to frame).
 static bool set_row(lsv_row_t *row, const uint8_t *text, size_t n) {
     if (n > row->cap) {
-        char *t = heap_realloc(HEAP_EDIT, row->text, n);
+        char *t = heap_realloc_reserved(HEAP_EDIT, row->text, n);
         if (!t)
             return false;
         row->text = t;
@@ -31,7 +31,8 @@ static bool set_row(lsv_row_t *row, const uint8_t *text, size_t n) {
     return true;
 }
 
-bool lsv_draw(lsv_t *v, const uint8_t *data, size_t len, bool *end, const char **why) {
+bool lsv_draw(lsv_t *v, const uint8_t *data, size_t len, int rows, int cols, bool *end,
+              const char **why) {
     *end = false;
     if (len < LUA_SCREEN_HEAD) {
         *why = "a draw without its header";
@@ -53,7 +54,8 @@ bool lsv_draw(lsv_t *v, const uint8_t *data, size_t len, bool *end, const char *
             *why = "a draw cut short";
             return false;
         }
-        if (r < SCREEN_ROWS_MAX && !set_row(&v->row[r], data + i, n)) {
+        size_t keep = n < LSV_ROW_MAX(cols) ? n : LSV_ROW_MAX(cols);
+        if ((int)r < rows && r < SCREEN_ROWS_MAX && !set_row(&v->row[r], data + i, keep)) {
             *why = "not enough memory for the screen's rows";
             return false;
         }

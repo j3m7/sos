@@ -772,6 +772,8 @@ static void serve(bool main_loop) {
             req_error("interrupted");
         else if (input_nobody())
             req_error(input_nobody());
+        else if (screen_view_open())    // its question would be under the screen
+            req_error("the screen is open: read keys with s:key(), or close it first");
         else
             return;
     } else if (lua_req.type == LR_SCREEN) {
@@ -1284,7 +1286,9 @@ static void lscr_resize(void *self, int rows, int cols) {
     lscr_t *s = self;
     int was_rows = s->scr.rows, was_cols = s->scr.cols;
     screen_resize(&s->scr, rows, cols);
-    if (s->sized && (s->scr.rows != was_rows || s->scr.cols != was_cols))
+    // Once the script has a size (the open's answer, perhaps the default before the terminal
+    // said its own), a different one is a key.
+    if (s->opened && (s->scr.rows != was_rows || s->scr.cols != was_cols))
         lsv_resized(&s->v);
     s->sized = true;
 }
@@ -1303,7 +1307,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
     bool end;
     switch (lua_req.offset) {
     case LUA_SCREEN_DRAW:
-        if (!lsv_draw(&s->v, lua_req.data, len, &end, &why)) {
+        if (!lsv_draw(&s->v, lua_req.data, len, s->scr.rows, s->scr.cols, &end, &why)) {
             req_error(why);
             screen_answer(-1);
             break;
@@ -1416,6 +1420,8 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
         lua_step(sh, NULL, true);
         return false;
     }
+    if (job_state() == CORE1_IDLE)
+        return false;                   // (the script was finished meanwhile: a guard)
     shell_run_job(sh, lua_step, NULL);
     return true;
 }

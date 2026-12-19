@@ -47,7 +47,7 @@ static int fake_draw(const uint8_t *data, size_t len, const char **why) {
     last_draw_len = len;
     CHECK(len <= LUA_SCREEN_DATA);
     bool end;
-    if (!lsv_draw(&view, data, len, &end, why))
+    if (!lsv_draw(&view, data, len, rows, cols, &end, why))
         return -1;
     frames += end;
     return 0;
@@ -151,14 +151,25 @@ TEST(one_screen_at_a_time) {
                   "screen (24 x 80)"));
 }
 
-TEST(the_screen_is_closed_when_the_state_ends_or_a_close_variable_goes) {
+TEST(the_screen_is_closed_when_a_close_variable_goes_and_not_by_the_collector) {
     reset();
     run("local s = screen.open()");
-    CHECK_EQ(closes, 1);                // lua_close() collects it
+    CHECK_EQ(closes, 0);                // lua_close() collects it: core 0 closes it at the end
     reset();
     run("do local s <close> = screen.open() end out = 'after'");
     CHECK_EQ(closes, 1);
     CHECK(!strcmp(result, "after"));
+}
+
+// Collected while open: no request from the finalizer (it may run between another request and
+// its answer); the close is sent before the next open.
+TEST(a_collected_screen_is_closed_at_the_next_open) {
+    reset();
+    CHECK(!strcmp(run("local function f() local s = screen.open() end f() collectgarbage() "
+                      "out = 'closes ' .. (select(2, screen.open()) or 'ok')"),
+                  "closes ok"));
+    CHECK_EQ(opens, 2);
+    CHECK_EQ(closes, 1);                // the owed one, before the second open
 }
 
 TEST(a_closed_screen_refuses_its_methods) {
@@ -322,6 +333,15 @@ TEST(a_key_waits_as_long_as_asked) {
     CHECK_EQ(last_ms, 24u * 3600u * 1000u);
 }
 
+// Keys without a name don't stretch a limited wait: the next ask doesn't wait again.
+TEST(unnamed_keys_do_not_stretch_a_timeout) {
+    reset();
+    lsv_key(&view, 0x7fff);             // no name
+    CHECK(!strcmp(run("local s = screen.open() out = tostring(s:key(5))"), "nil"));
+    CHECK_EQ(key_asks, 2);
+    CHECK_EQ(last_ms, 0u);
+}
+
 TEST(a_key_flushes_first) {
     reset();
     type("q");
@@ -365,18 +385,33 @@ TEST(keys_the_script_does_not_get) {
     CHECK_EQ(lsv_take(&view, k, LSV_KEYS + 10), LSV_KEYS);
 }
 
+// Core 0 keeps only what the screen can show: rows past it, and bytes past what its columns hold.
+TEST(rows_keep_only_what_the_screen_shows) {
+    reset();
+    rows = 5;
+    cols = 20;
+    run("local s = screen.open() s:row(5, string.rep('w', 3000)) s:flush()");
+    CHECK_EQ((size_t)view.row[4].cap, LSV_ROW_MAX(20));
+    CHECK_EQ(strlen(row(4, 20)), 20u);
+    bool end;
+    const char *why = NULL;
+    const uint8_t past[] = {LUA_SCREEN_DRAW_END, 0, 0, 0, 0, 9, 0, 1, 0, 'a'};
+    CHECK(lsv_draw(&view, past, sizeof(past), 5, 20, &end, &why));
+    CHECK(view.row[9].text == NULL);
+}
+
 TEST(a_malformed_draw_is_refused) {
     reset();
     bool end;
     const char *why = NULL;
     const uint8_t cut[] = {LUA_SCREEN_DRAW_END, 0, 0, 0, 0, 0, 0, 10, 0, 'a'};
-    CHECK(!lsv_draw(&view, cut, sizeof(cut), &end, &why));
+    CHECK(!lsv_draw(&view, cut, sizeof(cut), 24, 80, &end, &why));
     CHECK(!strcmp(why, "a draw cut short"));
     CHECK(!end);
-    CHECK(!lsv_draw(&view, cut, 3, &end, &why));
+    CHECK(!lsv_draw(&view, cut, 3, 24, 80, &end, &why));
     // A row past the most rows a screen has: ignored.
     const uint8_t far[] = {LUA_SCREEN_DRAW_END, 0, 0, 0, 0, 0xff, 0xff, 1, 0, 'a'};
-    CHECK(lsv_draw(&view, far, sizeof(far), &end, &why));
+    CHECK(lsv_draw(&view, far, sizeof(far), 24, 80, &end, &why));
     CHECK(end);
 }
 
@@ -384,7 +419,8 @@ TEST_MAIN(
     RUN(open_gives_the_size_and_close_gives_it_back);
     RUN(a_refused_open_is_nil_and_why);
     RUN(one_screen_at_a_time);
-    RUN(the_screen_is_closed_when_the_state_ends_or_a_close_variable_goes);
+    RUN(the_screen_is_closed_when_a_close_variable_goes_and_not_by_the_collector);
+    RUN(a_collected_screen_is_closed_at_the_next_open);
     RUN(a_closed_screen_refuses_its_methods);
     RUN(rows_go_out_at_the_flush);
     RUN(a_row_set_twice_shows_the_last);
@@ -399,10 +435,12 @@ TEST_MAIN(
     RUN(the_cursor);
     RUN(keys_have_names);
     RUN(a_key_waits_as_long_as_asked);
+    RUN(unnamed_keys_do_not_stretch_a_timeout);
     RUN(a_key_flushes_first);
     RUN(a_failed_key_is_nil_and_why);
     RUN(the_size_follows_the_terminal);
     RUN(keys_the_script_does_not_get);
+    RUN(rows_keep_only_what_the_screen_shows);
     RUN(a_malformed_draw_is_refused);
     lsv_free(&view);
 )
