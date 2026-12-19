@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for sos.la (src/lua/lua_la.c): each function gives the same bits as the Lua it
+// documents, on tables made every way a script makes them (table.create, filled in order, filled
+// out of order so elements sit in the hash part, integers among the floats); bad arguments are
+// refused with a message; a long factorization stops when the script is stopped.
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
+
+#include "lua/lua_la.h"
+#include "test.h"
+
+static unsigned ticks;
+static unsigned stop_after;             // 0: never stop
+
+// lua_core1.c's stop check, as the test sees it: count, and stop when told.
+void sos_lua_match_tick(lua_State *L);
+void sos_lua_match_tick(lua_State *L) {
+    ticks++;
+    if (stop_after && ticks >= stop_after)
+        luaL_error(L, "interrupted");
+}
+
+static lua_State *L;
+
+// Run `code`; its first result (or error) as text into out. True if it ran without error.
+static bool run(const char *code, char *out, size_t cap) {
+    int r = luaL_dostring(L, code);
+    const char *s = lua_tostring(L, -1);
+    snprintf(out, cap, "%s", s ? s : (lua_isnil(L, -1) ? "nil" : (lua_isboolean(L, -1) ?
+             (lua_toboolean(L, -1) ? "true" : "false") : "?")));
+    lua_settop(L, 0);
+    return r == LUA_OK;
+}
+
+// Run `code`, which must return true; otherwise print what it returned or raised.
+static bool run_ok(const char *code) {
+    char out[512];
+    bool ok = run(code, out, sizeof(out));
+    if (!ok || strcmp(out, "true")) {
+        printf("    %s\n", out);
+        return false;
+    }
+    return true;
+}
+
+#define RUN_OK(code) CHECK(run_ok(code))
+
+// Lua versions of each function (sos-apps foil/la.lua's), and table makers, as globals.
+static const char *const PRELUDE =
+    "function ref_lu(a, n, indx)\n"
+    "  indx = indx or {}\n"
+    "  local vv = {}\n"
+    "  for i = 1, n do\n"
+    "    local r, big = a[i], 0.0\n"
+    "    for j = 1, n do local v = math.abs(r[j]) if v > big then big = v end end\n"
+    "    if big == 0.0 then return nil, 'singular matrix (row ' .. i .. ')' end\n"
+    "    vv[i] = 1.0 / big\n"
+    "  end\n"
+    "  for j = 1, n do\n"
+    "    local imax, big = j, 0.0\n"
+    "    for i = j, n do\n"
+    "      local dum = vv[i] * math.abs(a[i][j])\n"
+    "      if dum >= big then imax, big = i, dum end\n"
+    "    end\n"
+    "    if imax ~= j then a[imax], a[j] = a[j], a[imax]; vv[imax] = vv[j] end\n"
+    "    indx[j] = imax\n"
+    "    local rj = a[j]\n"
+    "    if rj[j] == 0.0 then return nil, 'singular matrix (column ' .. j .. ')' end\n"
+    "    if j ~= n then\n"
+    "      local dum = 1.0 / rj[j]\n"
+    "      for i = j + 1, n do\n"
+    "        local ri = a[i]\n"
+    "        local f = ri[j] * dum\n"
+    "        ri[j] = f\n"
+    "        if f ~= 0.0 then for k = j + 1, n do ri[k] = ri[k] - f * rj[k] end end\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  return indx\n"
+    "end\n"
+    "function ref_solve(a, n, indx, b)\n"
+    "  local ii = 0\n"
+    "  for i = 1, n do\n"
+    "    local ll = indx[i]\n"
+    "    local sum = b[ll]\n"
+    "    b[ll] = b[i]\n"
+    "    if ii ~= 0 then for j = ii, i - 1 do sum = sum - a[i][j] * b[j] end\n"
+    "    elseif sum ~= 0.0 then ii = i end\n"
+    "    b[i] = sum\n"
+    "  end\n"
+    "  for i = n, 1, -1 do\n"
+    "    local sum = b[i]\n"
+    "    for j = i + 1, n do sum = sum - a[i][j] * b[j] end\n"
+    "    b[i] = sum / a[i][i]\n"
+    "  end\n"
+    "end\n"
+    // A vector of n values from f(i), made four ways: 'create' (table.create, all in the array
+    // part), 'append' (filled 1..n into {}), 'reverse' (filled n..1), 'hash' (a constructor with
+    // explicit keys: all in the hash part, so the C API's slower path).
+    "function make(n, how, f)\n"
+    "  if how == 'hash' then\n"
+    "    local parts = {}\n"
+    "    for i = 1, n do\n"
+    "      local v = f(i)\n"
+    "      parts[i] = ('[%d]=%s'):format(i, math.type(v) == 'float' and ('%a'):format(v) or tostring(v))\n"
+    "    end\n"
+    "    return load('return {' .. table.concat(parts, ',') .. '}')()\n"
+    "  end\n"
+    "  local t = how == 'create' and table.create(n) or {}\n"
+    "  if how == 'reverse' then for i = n, 1, -1 do t[i] = f(i) end\n"
+    "  else for i = 1, n do t[i] = f(i) end end\n"
+    "  return t\n"
+    "end\n"
+    "math.randomseed(42)\n"
+    "function rnd() return math.random() * 2 - 1 end\n"
+    "function copy(t, n, how) return make(n, how or 'create', function(i) return t[i] end) end\n"
+    "function same(a, b, n)\n"
+    "  for i = 1, n do\n"
+    "    if a[i] ~= b[i] or math.type(a[i]) ~= math.type(b[i]) then\n"
+    "      error(('element %d: %s against %s'):format(i, tostring(a[i]), tostring(b[i])), 2)\n"
+    "    end\n"
+    "  end\n"
+    "  return true\n"
+    "end\n"
+    "function matrix(n, f) return make(n, 'create', function(i)\n"
+    "  return make(n, 'create', function(j) return f(i, j) end) end) end\n";
+
+TEST(lu_and_solve_give_the_lua_bits) {
+    // A random 40 by 40 matrix, with a few equal entries in the first column so ties pick the
+    // later row, factored and solved both ways: the same factors, the same pivots, the same x.
+    RUN_OK("local n = 40\n"
+           "local a = matrix(n, function(i, j) return (j == 1 and i % 7 == 0) and 0.5 or rnd() end)\n"
+           "local b = make(n, 'create', function() return rnd() end)\n"
+           "local a2 = matrix(n, function(i, j) return a[i][j] end)\n"
+           "local b2 = copy(b, n)\n"
+           "local p1 = assert(ref_lu(a, n))\n"
+           "local p2 = assert(sos.la.lu(a2, n))\n"
+           "same(p1, p2, n)\n"
+           "for i = 1, n do same(a[i], a2[i], n) end\n"
+           "ref_solve(a, n, p1, b)\n"
+           "sos.la.solve(a2, n, p2, b2)\n"
+           "return same(b, b2, n)");
+}
+
+TEST(lu_fills_the_indx_given_and_reads_integers) {
+    // Integer elements (as a script writes 0 or 1) read as their value; results are floats.
+    RUN_OK("local n = 6\n"
+           "local a = matrix(n, function(i, j) return i == j and 7 or (i * j) % 3 end)\n"
+           "local a2 = matrix(n, function(i, j) return a[i][j] end)\n"
+           "local p = {}\n"
+           "local r = sos.la.lu(a2, n, p)\n"
+           "assert(r == p, 'returns the indx given')\n"
+           "local p1 = assert(ref_lu(a, n))\n"
+           "same(p1, p, n)\n"
+           "assert(math.type(p[1]) == 'integer')\n"
+           "for i = 1, n do for j = 1, n do\n"
+           "  local x, y = a[i][j], a2[i][j]\n"
+           "  assert(x == y, ('a[%d][%d]: %s against %s'):format(i, j, x, y))\n"
+           "  assert(math.type(y) == 'float' or y == x)\n"
+           "end end\n"
+           "return true");
+}
+
+TEST(a_singular_matrix_is_reported_as_the_lua_does) {
+    char out[256];
+    CHECK(run("local a = matrix(3, function(i, j) return i == 2 and 0 or i + j end)\n"
+              "local r, why = sos.la.lu(a, 3) return tostring(r) .. ' ' .. why", out, sizeof(out)));
+    CHECK(!strcmp(out, "nil singular matrix (row 2)"));
+    CHECK(run("local a = matrix(2, function(i, j) return 1 end)\n"
+              "local r, why = sos.la.lu(a, 2) return tostring(r) .. ' ' .. why", out, sizeof(out)));
+    CHECK(!strcmp(out, "nil singular matrix (column 2)"));
+}
+
+TEST(lu_needs_rows_in_the_array_part) {
+    char out[256];
+    CHECK(!run("local a = {make(2, 'create', function() return 1.0 end), make(2, 'hash', "
+               "function(i) return i end)} return sos.la.lu(a, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 isn't an array of 2 numbers") != NULL);
+    CHECK(!run("return sos.la.lu({{1, 'x'}, {0, 1}}, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 1, column 2 isn't a number") != NULL);
+    CHECK(!run("return sos.la.lu({{1}}, 0)", out, sizeof(out)));
+    CHECK(strstr(out, "n must be from 1") != NULL);
+    CHECK(!run("local a = {{2, 0}, {0, 2}} local p = sos.la.lu(a, 2) p[1] = 5 "
+               "sos.la.solve(a, 2, p, {1, 1})", out, sizeof(out)));
+    CHECK(strstr(out, "indx[1] isn't a row from 1 to 2") != NULL);
+}
+
+TEST(sub_gives_the_lua_bits_with_one_two_and_three_pairs) {
+    RUN_OK("for _, how in ipairs{'create', 'append', 'reverse', 'hash'} do\n"
+           "  local n = 50\n"
+           "  local function v() return make(n, how, function() return rnd() end) end\n"
+           "  local r, m1, m2, m3 = v(), v(), v(), v()\n"
+           "  local t1, t2, t3 = rnd(), rnd(), rnd()\n"
+           "  local e = copy(r, n)\n"
+           "  for l = 3, 40 do e[l] = e[l] - t1 * m1[l] end\n"
+           "  sos.la.sub(r, 3, 40, t1, m1)\n"
+           "  same(e, r, n)\n"
+           "  for l = 1, n do e[l] = e[l] - (t1 * m1[l] + t2 * m2[l]) end\n"
+           "  sos.la.sub(r, 1, n, t1, m1, t2, m2)\n"
+           "  same(e, r, n)\n"
+           "  for l = 2, n do e[l] = e[l] - (t1 * m1[l] + t2 * m2[l] + t3 * m3[l]) end\n"
+           "  sos.la.sub(r, 2, n, t1, m1, t2, m2, t3, m3)\n"
+           "  same(e, r, n)\n"
+           "  for l = 1, n do e[l] = e[l] - t2 * e[l] end\n"
+           "  sos.la.sub(r, 1, n, t2, r)\n"
+           "  same(e, r, n)\n"
+           "  sos.la.sub(r, 5, 4, t1, m1)\n"
+           "  same(e, r, n)\n"
+           "end\n"
+           "return true");
+}
+
+TEST(comb_gives_the_lua_bits) {
+    RUN_OK("for _, how in ipairs{'create', 'append', 'reverse', 'hash'} do\n"
+           "  local n = 30\n"
+           "  local vs, cs = {}, {}\n"
+           "  for k = 1, 8 do vs[k] = make(n, how, function() return rnd() end) cs[k] = rnd() end\n"
+           "  for pairs = 1, 8 do\n"
+           "    local d = make(n, how, function() return 0 end)\n"
+           "    local e = copy(d, n)\n"
+           "    for l = 1, n do\n"
+           "      local s = cs[1] * vs[1][l]\n"
+           "      for k = 2, pairs do s = s + cs[k] * vs[k][l] end\n"
+           "      e[l] = s\n"
+           "    end\n"
+           "    local args = {}\n"
+           "    for k = 1, pairs do args[2 * k - 1], args[2 * k] = cs[k], vs[k] end\n"
+           "    sos.la.comb(d, 1, n, table.unpack(args))\n"
+           "    same(e, d, n)\n"
+           "  end\n"
+           "  local v, s = vs[1], rnd()\n"
+           "  local e = copy(v, n)\n"
+           "  for l = 1, n do e[l] = e[l] * s end\n"
+           "  sos.la.comb(v, 1, n, s, v)\n"
+           "  same(e, v, n)\n"
+           "end\n"
+           "return true");
+}
+
+TEST(gather_and_gdot_give_the_lua_bits) {
+    RUN_OK("for _, how in ipairs{'create', 'append', 'reverse', 'hash'} do\n"
+           "  local n, m = 40, 60\n"
+           "  local w = make(n, how, function() return rnd() end)\n"
+           "  local src = make(m, how, function() return rnd() end)\n"
+           "  local idx = make(n, how, function() return math.random(1, m) end)\n"
+           "  idx[3] = 7.0\n"
+           "  local x1 = make(n, how, function() return rnd() end)\n"
+           "  local x2 = make(n, how, function() return rnd() end)\n"
+           "  local c = rnd()\n"
+           "  local d = make(n, how, function() return 0.0 end)\n"
+           "  local e = copy(d, n)\n"
+           "  for j = 1, n do e[j] = c * w[j] * src[math.tointeger(idx[j])] end\n"
+           "  sos.la.gather(d, c, w, src, idx, n)\n"
+           "  same(e, d, n)\n"
+           "  local s1, s2 = 0.0, 0.0\n"
+           "  for j = 1, n do\n"
+           "    local u = c * w[j] * src[math.tointeger(idx[j])]\n"
+           "    s1 = s1 + u * x1[j]\n"
+           "    s2 = s2 + u * x2[j]\n"
+           "  end\n"
+           "  local g1, g2 = sos.la.gdot(c, w, src, idx, n, x1, x2)\n"
+           "  assert(g1 == s1 and g2 == s2, 'two sums')\n"
+           "  local g = sos.la.gdot(c, w, src, idx, n, x1)\n"
+           "  assert(g == s1 and select('#', sos.la.gdot(c, w, src, idx, n, x1)) == 1, 'one sum')\n"
+           "end\n"
+           "return true");
+}
+
+TEST(bad_arguments_are_refused) {
+    char out[256];
+    CHECK(!run("sos.la.sub({1, 2}, 1, 3, 2, {1, 2, 3})", out, sizeof(out)));
+    CHECK(strstr(out, "element 3 of argument #1 isn't a number") != NULL);
+    CHECK(!run("sos.la.comb({1}, 1, 1, 2, {'a'})", out, sizeof(out)));
+    CHECK(strstr(out, "element 1 of argument #5 isn't a number") != NULL);
+    CHECK(!run("sos.la.comb({1}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "pairs of a number and a vector") != NULL);
+    CHECK(!run("sos.la.sub({1}, 0, 1, 2, {1})", out, sizeof(out)));
+    CHECK(strstr(out, "starts at 1") != NULL);
+    CHECK(!run("sos.la.gather({0}, 1, {1}, {1}, {1.5}, 1)", out, sizeof(out)));
+    CHECK(strstr(out, "element 1 of argument #5 isn't an integer") != NULL);
+    CHECK(!run("sos.la.gather({0}, 1, {1}, {1}, {2}, 1)", out, sizeof(out)));
+    CHECK(strstr(out, "element 2 of argument #4 isn't a number") != NULL);
+    // Raw access: a metatable's __index isn't consulted.
+    CHECK(!run("local v = setmetatable({}, {__index = function() return 1 end}) "
+               "sos.la.comb({0}, 1, 1, 1, v)", out, sizeof(out)));
+    CHECK(strstr(out, "isn't a number") != NULL);
+}
+
+TEST(a_long_factorization_stops_when_the_script_is_stopped) {
+    char out[256];
+    ticks = 0;
+    stop_after = 30;                    // a check per column: stopped at column 30 of 80
+    CHECK(!run("local a = matrix(80, function(i, j) return rnd() end) sos.la.lu(a, 80)",
+               out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    CHECK_EQ(ticks, 30u);
+    stop_after = 0;
+    RUN_OK("local a = matrix(3, function(i, j) return i == j and 1 or 0 end) "
+           "return sos.la.lu(a, 3) ~= nil");
+}
+
+TEST_MAIN(
+    L = luaL_newstate();
+    luaL_requiref(L, "_G", luaopen_base, 1);
+    luaL_requiref(L, "string", luaopen_string, 1);
+    luaL_requiref(L, "table", luaopen_table, 1);
+    luaL_requiref(L, "math", luaopen_math, 1);
+    lua_pop(L, 4);
+    lua_newtable(L);
+    lua_la_push(L);
+    lua_setfield(L, -2, "la");
+    lua_setglobal(L, "sos");
+    if (luaL_dostring(L, PRELUDE) != LUA_OK) {
+        printf("prelude: %s\n", lua_tostring(L, -1));
+        return 1;
+    }
+    RUN(lu_and_solve_give_the_lua_bits);
+    RUN(lu_fills_the_indx_given_and_reads_integers);
+    RUN(a_singular_matrix_is_reported_as_the_lua_does);
+    RUN(lu_needs_rows_in_the_array_part);
+    RUN(sub_gives_the_lua_bits_with_one_two_and_three_pairs);
+    RUN(comb_gives_the_lua_bits);
+    RUN(gather_and_gdot_give_the_lua_bits);
+    RUN(bad_arguments_are_refused);
+    RUN(a_long_factorization_stops_when_the_script_is_stopped);
+    lua_close(L);
+)

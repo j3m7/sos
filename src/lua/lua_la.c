@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// sos.la: dense linear algebra on Lua tables (docs/lua.md, "Linear algebra").
+//
+// For scripts that solve large systems: an airfoil's panel method and boundary layer (sos-apps
+// foil), a vortex lattice. Lua's arithmetic costs about 5 us a multiply-add on the board, so a
+// 400 by 400 LU factorization (21 million of them) takes two minutes in Lua. These functions do
+// the same loops in C.
+//
+// The arithmetic is the Lua expression each function documents, in the same order, so a script
+// gets the same bits as its own Lua code would (and this file is compiled with -ffp-contract=off
+// so the compiler can't fuse a multiply and an add). A script can keep its Lua version as the
+// fallback where sos.la isn't there and test against it.
+//
+// Vectors and matrix rows are plain Lua tables of numbers, indexed from 1; a matrix is a table of
+// rows. Access is raw (no metamethods). Results are stored as floats. Numbers are read straight
+// from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
+// (lua_rawgeti per element) these loops would be only two to three times faster than Lua. An
+// element outside the array part (a table filled out of order, or grown past its last resize)
+// is read and written through the C API instead, at that speed, so any table works. The
+// exception is lu() and solve(), which need each row's first n elements in its array part, as
+// table.create(n) makes it ("row 3 isn't an array of 161 numbers" otherwise).
+//
+// The loops are short except lu()'s, but each checks for a stop every so often
+// (sos_lua_match_tick, lua_core1.c), so Ctrl-C ends any of them.
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lua/lua_port.h"
+
+#include "lauxlib.h"
+#include "lua.h"
+
+// Lua's internals, for the array part's layout. The pinned Lua (lib/lua) is the one these are
+// written against; tests/test_lua_la.c checks tables made every way a script makes them.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wcast-qual"
+#pragma GCC diagnostic ignored "-Wcast-align"
+#include "lobject.h"
+#include "ltable.h"
+#pragma GCC diagnostic pop
+
+#include "lua/lua_la.h"
+
+#define MAX_N 100000                    // lu() and solve(): far above what memory holds
+#define TICK_EVERY 8192u                // elements between stop checks
+
+// A vector argument: its table, and where it is on the stack for the C API's slower path.
+typedef struct {
+    Table *t;
+    int arg;
+} vec_t;
+
+typedef struct {
+    lua_State *L;
+    unsigned count;
+} ticker_t;
+
+static void tick(ticker_t *tk) {
+    if (++tk->count % TICK_EVERY == 0)
+        sos_lua_match_tick(tk->L);
+}
+
+static Table *table_at(lua_State *L, int idx) {
+    // lua_topointer gives a table's Table *; it is the script's, and these functions change it.
+    return (Table *)(uintptr_t)lua_topointer(L, idx);
+}
+
+static vec_t vec_arg(lua_State *L, int arg) {
+    luaL_checktype(L, arg, LUA_TTABLE);
+    vec_t v = {table_at(L, arg), arg};
+    return v;
+}
+
+static lua_Number vget_slow(lua_State *L, const vec_t *v, lua_Integer i) {
+    if (lua_rawgeti(L, v->arg, i) != LUA_TNUMBER)
+        luaL_error(L, "element %I of argument #%d isn't a number", (LUAI_UACINT)i, v->arg);
+    lua_Number d = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return d;
+}
+
+// v[i] as a float (an integer is converted).
+static inline lua_Number vget(lua_State *L, const vec_t *v, lua_Integer i) {
+    Table *t = v->t;
+    lua_Unsigned u = (lua_Unsigned)i - 1u;
+    if (u < t->asize) {
+        lu_byte tag = *getArrTag(t, u);
+        if (tag == LUA_VNUMFLT)
+            return getArrVal(t, u)->n;
+        if (tag == LUA_VNUMINT)
+            return (lua_Number)getArrVal(t, u)->i;
+    }
+    return vget_slow(L, v, i);
+}
+
+// v[i] = d. Floats aren't collectable, so writing one needs no GC barrier.
+static inline void vset(lua_State *L, const vec_t *v, lua_Integer i, lua_Number d) {
+    Table *t = v->t;
+    lua_Unsigned u = (lua_Unsigned)i - 1u;
+    if (u < t->asize) {
+        *getArrTag(t, u) = LUA_VNUMFLT;
+        getArrVal(t, u)->n = d;
+        return;
+    }
+    lua_pushnumber(L, d);
+    lua_rawseti(L, v->arg, i);
+}
+
+// v[i] as an integer (a float with an exact integer value is converted).
+static lua_Integer vgeti(lua_State *L, const vec_t *v, lua_Integer i) {
+    Table *t = v->t;
+    lua_Unsigned u = (lua_Unsigned)i - 1u;
+    if (u < t->asize && *getArrTag(t, u) == LUA_VNUMINT)
+        return getArrVal(t, u)->i;
+    lua_rawgeti(L, v->arg, i);
+    int ok;
+    lua_Integer k = lua_tointegerx(L, -1, &ok);
+    if (!ok || lua_type(L, -1) != LUA_TNUMBER)
+        luaL_error(L, "element %I of argument #%d isn't an integer", (LUAI_UACINT)i, v->arg);
+    lua_pop(L, 1);
+    return k;
+}
+
+static void vseti(lua_State *L, const vec_t *v, lua_Integer i, lua_Integer k) {
+    Table *t = v->t;
+    lua_Unsigned u = (lua_Unsigned)i - 1u;
+    if (u < t->asize) {
+        *getArrTag(t, u) = LUA_VNUMINT;
+        getArrVal(t, u)->i = k;
+        return;
+    }
+    lua_pushinteger(L, k);
+    lua_rawseti(L, v->arg, i);
+}
+
+// --- matrices: lu() and solve() ---------------------------------------------------------------
+
+// Row r's element k (0-based) of a matrix whose rows hold at least n elements in their array part.
+static inline lua_Number rget(lua_State *L, Table *t, unsigned k, int row) {
+    lu_byte tag = *getArrTag(t, k);
+    if (tag == LUA_VNUMFLT)
+        return getArrVal(t, k)->n;
+    if (tag == LUA_VNUMINT)
+        return (lua_Number)getArrVal(t, k)->i;
+    luaL_error(L, "row %d, column %d isn't a number", row, (int)k + 1);
+    return 0.0;
+}
+
+static inline void rset(Table *t, unsigned k, lua_Number d) {
+    *getArrTag(t, k) = LUA_VNUMFLT;
+    getArrVal(t, k)->n = d;
+}
+
+// Rows 1 to n of matrix a (argument 1) into rows[0..n-1], each checked to have n elements in
+// its array part.
+static void get_rows(lua_State *L, int n, Table **rows) {
+    for (int i = 1; i <= n; i++) {
+        if (lua_rawgeti(L, 1, i) != LUA_TTABLE)
+            luaL_error(L, "row %d isn't a table", i);
+        Table *t = table_at(L, -1);
+        lua_pop(L, 1);                  // still held by the matrix
+        if (t->asize < (unsigned)n)
+            luaL_error(L, "row %d isn't an array of %d numbers (make it with table.create)", i, n);
+        rows[i - 1] = t;
+    }
+}
+
+static int check_n(lua_State *L, int arg) {
+    lua_Integer n = luaL_checkinteger(L, arg);
+    luaL_argcheck(L, n >= 1 && n <= MAX_N, arg, "n must be from 1 to 100000");
+    return (int)n;
+}
+
+// sos.la.lu(a, n [, indx]): factors the n by n matrix a in place, with partial pivoting on
+// implicitly scaled rows, a later row winning a tie (XFOIL's LUDCMP, Numerical Recipes'
+// ludcmp). Rows are swapped as tables, not copied. indx[j] is the row swapped with row j at step
+// j. Returns indx (a new table if none is given), or nil and why for a singular matrix. The Lua:
+//
+//   for i = 1, n: vv[i] = 1 / max_j |a[i][j]|
+//   for j = 1, n:
+//     imax = the last i >= j with the largest vv[i] * |a[i][j]|; swap rows imax and j
+//     for i = j+1, n: f = a[i][j] * (1 / a[j][j]); a[i][j] = f
+//       if f ~= 0: for k = j+1, n: a[i][k] = a[i][k] - f * a[j][k]
+static int l_lu(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    int n = check_n(L, 2);
+    if (lua_isnoneornil(L, 3)) {
+        lua_settop(L, 2);
+        lua_createtable(L, n, 0);
+    } else {
+        luaL_checktype(L, 3, LUA_TTABLE);
+        lua_settop(L, 3);
+    }
+    vec_t indx = vec_arg(L, 3);
+    Table **rows = (Table **)lua_newuserdatauv(L, (size_t)n * sizeof(Table *), 0);
+    lua_Number *vv = (lua_Number *)lua_newuserdatauv(L, (size_t)n * sizeof(lua_Number), 0);
+    get_rows(L, n, rows);
+
+    for (int i = 0; i < n; i++) {
+        lua_Number big = 0.0;
+        for (int j = 0; j < n; j++) {
+            lua_Number v = l_mathop(fabs)(rget(L, rows[i], (unsigned)j, i + 1));
+            if (v > big)
+                big = v;
+        }
+        if (big == 0.0) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "singular matrix (row %d)", i + 1);
+            return 2;
+        }
+        vv[i] = 1.0 / big;
+    }
+    for (int j = 0; j < n; j++) {
+        sos_lua_match_tick(L);
+        int imax = j;
+        lua_Number big = 0.0;
+        for (int i = j; i < n; i++) {
+            lua_Number dum = vv[i] * l_mathop(fabs)(rget(L, rows[i], (unsigned)j, i + 1));
+            if (dum >= big) {
+                imax = i;
+                big = dum;
+            }
+        }
+        if (imax != j) {
+            lua_rawgeti(L, 1, imax + 1);
+            lua_rawgeti(L, 1, j + 1);
+            lua_rawseti(L, 1, imax + 1);    // a[imax] = the old a[j]
+            lua_rawseti(L, 1, j + 1);       // a[j] = the old a[imax]
+            Table *t = rows[imax];
+            rows[imax] = rows[j];
+            rows[j] = t;
+            vv[imax] = vv[j];
+        }
+        vseti(L, &indx, j + 1, imax + 1);
+        Table *rj = rows[j];
+        lua_Number pivot = rget(L, rj, (unsigned)j, j + 1);
+        if (pivot == 0.0) {
+            lua_pushnil(L);
+            lua_pushfstring(L, "singular matrix (column %d)", j + 1);
+            return 2;
+        }
+        if (j == n - 1)
+            break;
+        lua_Number dum = 1.0 / pivot;
+        for (int i = j + 1; i < n; i++) {
+            Table *ri = rows[i];
+            lua_Number f = rget(L, ri, (unsigned)j, i + 1) * dum;
+            rset(ri, (unsigned)j, f);
+            if (f != 0.0) {
+                for (int k = j + 1; k < n; k++) {
+                    lua_Number rik = rget(L, ri, (unsigned)k, i + 1);
+                    rset(ri, (unsigned)k, rik - f * rget(L, rj, (unsigned)k, j + 1));
+                }
+            }
+        }
+    }
+    lua_pushvalue(L, 3);
+    return 1;
+}
+
+// sos.la.solve(a, n, indx, b): solves with lu()'s factors; b (length n) is replaced by the
+// solution. Nothing is returned. The Lua (BAKSUB):
+//
+//   ii = 0
+//   for i = 1, n: ll = indx[i]; sum = b[ll]; b[ll] = b[i]
+//     if ii ~= 0: for j = ii, i-1: sum = sum - a[i][j] * b[j]
+//     elseif sum ~= 0: ii = i
+//     b[i] = sum
+//   for i = n, 1, -1: sum = b[i]; for j = i+1, n: sum = sum - a[i][j] * b[j]; b[i] = sum / a[i][i]
+static int l_solve(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    int n = check_n(L, 2);
+    vec_t indx = vec_arg(L, 3);
+    vec_t b = vec_arg(L, 4);
+    lua_settop(L, 4);
+    Table **rows = (Table **)lua_newuserdatauv(L, (size_t)n * sizeof(Table *), 0);
+    get_rows(L, n, rows);
+
+    int ii = 0;
+    for (int i = 1; i <= n; i++) {
+        lua_Integer ll = vgeti(L, &indx, i);
+        if (ll < 1 || ll > n)
+            return luaL_error(L, "indx[%d] isn't a row from 1 to %d", i, n);
+        lua_Number sum = vget(L, &b, ll);
+        vset(L, &b, ll, vget(L, &b, i));
+        if (ii != 0) {
+            Table *ri = rows[i - 1];
+            for (int j = ii; j <= i - 1; j++)
+                sum = sum - rget(L, ri, (unsigned)(j - 1), i) * vget(L, &b, j);
+        } else if (sum != 0.0) {
+            ii = i;
+        }
+        vset(L, &b, i, sum);
+    }
+    for (int i = n; i >= 1; i--) {
+        Table *ri = rows[i - 1];
+        lua_Number sum = vget(L, &b, i);
+        for (int j = i + 1; j <= n; j++)
+            sum = sum - rget(L, ri, (unsigned)(j - 1), i) * vget(L, &b, j);
+        vset(L, &b, i, sum / rget(L, ri, (unsigned)(i - 1), i));
+    }
+    return 0;
+}
+
+// --- vectors ------------------------------------------------------------------------------------
+
+#define MAX_TERMS 8
+
+// The range i0..i1 from arguments arg and arg+1: i0 from 1; i1 below i0 is an empty range.
+static void range_args(lua_State *L, int arg, lua_Integer *i0, lua_Integer *i1) {
+    *i0 = luaL_checkinteger(L, arg);
+    *i1 = luaL_checkinteger(L, arg + 1);
+    luaL_argcheck(L, *i0 >= 1, arg, "the range starts at 1 or later");
+}
+
+// (coefficient, vector) pairs from argument `arg` on: how many (1 to max).
+static int term_args(lua_State *L, int arg, int max, lua_Number *c, vec_t *v) {
+    int top = lua_gettop(L);
+    int pairs = (top - arg + 1) / 2;
+    luaL_argcheck(L, pairs >= 1 && pairs <= max && (top - arg + 1) % 2 == 0, arg,
+                  "expected pairs of a number and a vector");
+    for (int k = 0; k < pairs; k++) {
+        c[k] = luaL_checknumber(L, arg + 2 * k);
+        v[k] = vec_arg(L, arg + 2 * k + 1);
+    }
+    for (int k = pairs; k < max; k++) {     // unused: a real table all the same
+        c[k] = 0.0;
+        v[k] = v[0];
+    }
+    return pairs;
+}
+
+// sos.la.sub(r, i0, i1, t1, m1 [, t2, m2 [, t3, m3]]): for l = i0, i1:
+//   r[l] = r[l] - t1 * m1[l]                                   (one pair)
+//   r[l] = r[l] - (t1 * m1[l] + t2 * m2[l] [+ t3 * m3[l]])     (two or three)
+// r may be one of the m.
+static int l_sub(lua_State *L) {
+    vec_t r = vec_arg(L, 1);
+    lua_Integer i0, i1;
+    range_args(L, 2, &i0, &i1);
+    lua_Number t[3];
+    vec_t m[3];
+    int pairs = term_args(L, 4, 3, t, m);
+    ticker_t tk = {L, 0};
+    for (lua_Integer l = i0; l <= i1; l++) {
+        lua_Number rl = vget(L, &r, l);
+        lua_Number s = t[0] * vget(L, &m[0], l);
+        if (pairs > 1) {
+            s = s + t[1] * vget(L, &m[1], l);
+            if (pairs > 2)
+                s = s + t[2] * vget(L, &m[2], l);
+        }
+        vset(L, &r, l, rl - s);
+        tick(&tk);
+    }
+    return 0;
+}
+
+// sos.la.comb(d, i0, i1, c1, v1 [, c2, v2 ...]) (up to 8 pairs): for l = i0, i1:
+//   d[l] = c1 * v1[l] + c2 * v2[l] + ...       (added from the left)
+// d may be one of the v: comb(v, i0, i1, s, v) scales v in place.
+static int l_comb(lua_State *L) {
+    vec_t d = vec_arg(L, 1);
+    lua_Integer i0, i1;
+    range_args(L, 2, &i0, &i1);
+    lua_Number c[MAX_TERMS];
+    vec_t v[MAX_TERMS];
+    int pairs = term_args(L, 4, MAX_TERMS, c, v);
+    ticker_t tk = {L, 0};
+    for (lua_Integer l = i0; l <= i1; l++) {
+        lua_Number s = c[0] * vget(L, &v[0], l);
+        for (int k = 1; k < pairs; k++)
+            s = s + c[k] * vget(L, &v[k], l);
+        vset(L, &d, l, s);
+        tick(&tk);
+    }
+    return 0;
+}
+
+// sos.la.gather(d, c, w, src, idx, n): for j = 1, n: d[j] = c * w[j] * src[idx[j]]
+// (that is (c * w[j]) * src[idx[j]]). idx holds integers.
+static int l_gather(lua_State *L) {
+    vec_t d = vec_arg(L, 1);
+    lua_Number c = luaL_checknumber(L, 2);
+    vec_t w = vec_arg(L, 3);
+    vec_t src = vec_arg(L, 4);
+    vec_t idx = vec_arg(L, 5);
+    lua_Integer n = luaL_checkinteger(L, 6);
+    ticker_t tk = {L, 0};
+    for (lua_Integer j = 1; j <= n; j++) {
+        lua_Number x = vget(L, &src, vgeti(L, &idx, j));
+        vset(L, &d, j, c * vget(L, &w, j) * x);
+        tick(&tk);
+    }
+    return 0;
+}
+
+// sos.la.gdot(c, w, src, idx, n, x1 [, x2]): the sum over j = 1, n of c * w[j] * src[idx[j]] *
+// x1[j], added from 0 in order of j (that is s = s + ((c * w[j]) * src[idx[j]]) * x1[j]); and
+// the same with x2. Returns one or two sums.
+static int l_gdot(lua_State *L) {
+    lua_Number c = luaL_checknumber(L, 1);
+    vec_t w = vec_arg(L, 2);
+    vec_t src = vec_arg(L, 3);
+    vec_t idx = vec_arg(L, 4);
+    lua_Integer n = luaL_checkinteger(L, 5);
+    vec_t x1 = vec_arg(L, 6);
+    int two = !lua_isnoneornil(L, 7);
+    vec_t x2 = two ? vec_arg(L, 7) : x1;
+    lua_Number s1 = 0.0, s2 = 0.0;
+    ticker_t tk = {L, 0};
+    for (lua_Integer j = 1; j <= n; j++) {
+        lua_Number e = c * vget(L, &w, j) * vget(L, &src, vgeti(L, &idx, j));
+        s1 = s1 + e * vget(L, &x1, j);
+        if (two)
+            s2 = s2 + e * vget(L, &x2, j);
+        tick(&tk);
+    }
+    lua_pushnumber(L, s1);
+    if (!two)
+        return 1;
+    lua_pushnumber(L, s2);
+    return 2;
+}
+
+static const luaL_Reg la_lib[] = {
+    {"lu", l_lu},     {"solve", l_solve},   {"sub", l_sub},   {"comb", l_comb},
+    {"gather", l_gather}, {"gdot", l_gdot}, {NULL, NULL},
+};
+
+void lua_la_push(lua_State *L) {
+    luaL_newlib(L, la_lib);
+}
