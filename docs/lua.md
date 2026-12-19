@@ -616,9 +616,9 @@ sos.http.post("https://hooks.example/sos", body, {content_type = "application/js
 ## Linear algebra
 
 `sos.la` does the loops of dense linear algebra in C, for scripts that solve large systems (a
-panel method, a boundary layer, a vortex lattice). Lua's arithmetic costs about a microsecond
-an operation on the board, so a 400 by 400 LU factorization (21 million multiply-adds) takes
-minutes in Lua; these functions run the same loops in C.
+panel method, a boundary layer, a vortex lattice). An LU factorization's inner loop costs about
+5 µs a multiply-add in Lua on the board, so a 400 by 400 LU factorization (21 million of them)
+takes about two minutes in Lua; these functions run the same loops in C.
 
 Vectors and matrix rows are ordinary tables of numbers indexed from 1, and a matrix is a table
 of rows (`a[i][j]`). Each function's arithmetic is the Lua expression given here, in the same
@@ -642,15 +642,20 @@ filling a table from 1 up put them. An element anywhere else (a table filled out
 read through the slower general path, so any table works, only slower. `lu` and `solve` need
 each row's first `n` elements in its array part ("row 3 isn't an array of 161 numbers"
 otherwise): make rows with `table.create`. A missing or non-number element is an error that
-names it ("element 12 of argument #1 isn't a number").
+names it ("element 12 of argument #1 isn't a number", "element 3 of row 5 of argument #2 isn't a
+number"). After an error, or a stop, the tables and `floats` a function changes are left
+part-way: a factorization half done, `b` partly solved.
 
 **Single precision.** The board has no hardware for doubles: each double operation goes through
 the DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua
 table, so C gains only two to four times over Lua on doubles. Single precision has a hardware
-unit, and a `floats(n)` vector takes 4 bytes an element instead of a table's 9. Every function
-takes `floats` wherever it takes a vector (and a matrix of `floats` rows), and works in single
-precision when its result goes to `floats`: for `lu` and `solve` a matrix of `floats` rows,
-for `gdot` a `floats` `src`, otherwise the destination (`r`, `d`). Then every operand and
+unit, and a `floats(n)` vector takes 4 bytes an element instead of a table's 9. Every
+function takes `floats` for its vectors of numbers and its matrix rows (all `floats` or all
+tables, as the first row is), but not for the index vectors `idx` and `indx`, which hold
+integers. It works in single precision when its result goes to `floats`: for `lu` and `solve` a
+matrix of `floats` rows, for `gdot` a `floats` `src`, otherwise the destination (`r`, `d`).
+`solve` with a table matrix and a `floats` `b` computes in doubles but rounds each value it
+stores in `b`. Then every operand and
 coefficient is rounded to single precision and each operation is a single-precision one, in the
 order the Lua shows, so a script can check the bits with `string.pack("f", x)`. When the
 destination is a table, the arithmetic is in doubles as above, whatever the operands. Single
@@ -719,7 +724,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
   backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483),
-  and so does `sos.la`, at each column of a factorization and every 8192 elements otherwise.
+  and so does `sos.la`, at each row of a factorization or solve and every 8192 elements
+  otherwise.
   No other C call a script can make runs long: the rest of the libraries are bounded by the
   script's 128 KB, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running, but no other script

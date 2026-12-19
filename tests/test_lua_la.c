@@ -464,15 +464,62 @@ TEST(lu_and_solve_on_floats_rows_compute_in_single_precision) {
 
 TEST(a_long_factorization_stops_when_the_script_is_stopped) {
     char out[256];
+    // a check per row of the scaling pass (80), per column, and per row eliminated
     ticks = 0;
-    stop_after = 30;                    // a check per column: stopped at column 30 of 80
+    stop_after = 30;                    // in the scaling pass
     CHECK(!run("local a = matrix(80, function(i, j) return rnd() end) sos.la.lu(a, 80)",
                out, sizeof(out)));
     CHECK(strstr(out, "interrupted") != NULL);
     CHECK_EQ(ticks, 30u);
+    ticks = 0;
+    stop_after = 200;                   // in the elimination
+    CHECK(!run("local a = matrix(80, function(i, j) return rnd() end) sos.la.lu(a, 80)",
+               out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    CHECK_EQ(ticks, 200u);
     stop_after = 0;
     RUN_OK("local a = matrix(3, function(i, j) return i == j and 1 or 0 end) "
            "return sos.la.lu(a, 3) ~= nil");
+}
+
+TEST(a_long_solve_stops_when_the_script_is_stopped) {
+    char out[256];
+    CHECK(run("A = matrix(80, function(i, j) return rnd() end) P = sos.la.lu(A, 80) "
+              "return P ~= nil", out, sizeof(out)));
+    ticks = 0;
+    stop_after = 100;                   // a check per row of each pass: in the back pass
+    CHECK(!run("local b = {} for i = 1, 80 do b[i] = i end sos.la.solve(A, 80, P, b)",
+               out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    CHECK_EQ(ticks, 100u);
+    ticks = 0;
+    stop_after = 1;                     // the vector loops: every 8192 elements
+    CHECK(!run("local r, m = {}, {} for i = 1, 20000 do r[i], m[i] = 1.0, 2.0 end "
+               "sos.la.sub(r, 1, 20000, 0.5, m)", out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    stop_after = 0;
+    RUN_OK("A, P = nil, nil return true");
+}
+
+TEST(a_bad_element_of_a_row_names_the_row_and_its_argument) {
+    char out[256];
+    CHECK(!run("sos.la.getcol({}, {{1}, {'x'}}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "element 1 of row 2 of argument #2 isn't a number") != NULL);
+    CHECK(!run("sos.la.getcol({}, {sos.la.floats(1)}, 3, 1, 1)", out, sizeof(out)));
+    CHECK(strstr(out, "index 3 is outside row 1 of argument #2 (floats of 1)") != NULL);
+    CHECK(!run("sos.la.setcol({{1}, 5}, 1, {1, 2}, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 of argument #1 isn't a table or floats") != NULL);
+    CHECK(!run("sos.la.getcol({}, {{1}}, 1, 1, 1) sos.la.comb({'x'}, 1, 1, 1, {'y'})", out,
+               sizeof(out)));
+    CHECK(strstr(out, "element 1 of argument #5 isn't a number") != NULL);
+}
+
+TEST(floats_take_only_number_keys) {
+    RUN_OK("local f = sos.la.floats(3) f[2] = 5 return f['2'] == nil and f[2] == 5 "
+           "and f[2.0] == 5");
+    char out[256];
+    CHECK(!run("local f = sos.la.floats(3) f['2'] = 1", out, sizeof(out)));
+    CHECK(strstr(out, "index outside floats of 3") != NULL);
 }
 
 TEST_MAIN(
@@ -504,5 +551,8 @@ TEST_MAIN(
     RUN(getcol_and_setcol_copy_a_column);
     RUN(lu_and_solve_on_floats_rows_compute_in_single_precision);
     RUN(a_long_factorization_stops_when_the_script_is_stopped);
+    RUN(a_long_solve_stops_when_the_script_is_stopped);
+    RUN(a_bad_element_of_a_row_names_the_row_and_its_argument);
+    RUN(floats_take_only_number_keys);
     lua_close(L);
 )

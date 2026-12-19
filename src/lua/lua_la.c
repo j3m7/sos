@@ -23,16 +23,17 @@
 // hundred cycles an operation. When a function's result goes to a floats vector (a matrix of them
 // for lu() and solve(); src for gdot()), every operand and coefficient is rounded to single
 // precision first and each operation is a single-precision one, in the order the Lua shows.
-// Otherwise the arithmetic is the Lua's, in doubles, as above, whatever the operands. Numbers are read straight
-// from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
+// Otherwise the arithmetic is the Lua's, in doubles, as above, whatever the operands. Numbers
+// are read straight from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
 // (lua_rawgeti per element) these loops would be only two to three times faster than Lua. An
 // element outside the array part (a table filled out of order, or grown past its last resize)
 // is read and written through the C API instead, at that speed, so any table works. The
 // exception is lu() and solve(), which need each row's first n elements in its array part, as
 // table.create(n) makes it ("row 3 isn't an array of 161 numbers" otherwise).
 //
-// The loops are short except lu()'s, but each checks for a stop every so often
-// (sos_lua_match_tick, lua_core1.c), so Ctrl-C ends any of them.
+// Every loop checks for a stop (sos_lua_match_tick, lua_core1.c): lu() and solve() at each row
+// of each pass, the others every TICK_EVERY elements, so Ctrl-C ends any of them. After an error
+// or a stop, the arguments a function changes are left part-way.
 
 #include <math.h>
 #include <stddef.h>
@@ -59,14 +60,23 @@
 #define MAX_N 100000                    // lu() and solve(): far above what memory holds
 #define TICK_EVERY 8192u                // elements between stop checks
 
-// A vector argument: its table, or its floats; and where it is on the stack for the C API's
-// slower path.
+// A vector argument: its table, or its floats; where it is on the stack for the C API's slower
+// path; and what error messages call it: argument #argno, or row `row` of it.
 typedef struct {
     Table *t;                           // NULL for floats
     float *f;
     lua_Integer fn;                     // floats: how many
-    int arg;
+    int arg;                            // stack index
+    int argno;                          // the argument it is, or whose row it is
+    lua_Integer row;                    // 0, or the row of argument #argno it is
 } vec_t;
+
+// "argument #2", or "row 3 of argument #2", for error messages.
+static const char *vname(lua_State *L, const vec_t *v) {
+    if (v->row == 0)
+        return lua_pushfstring(L, "argument #%d", v->argno);
+    return lua_pushfstring(L, "row %I of argument #%d", (LUAI_UACINT)v->row, v->argno);
+}
 
 // A floats(n) vector: n single-precision numbers.
 typedef struct {
@@ -110,7 +120,7 @@ static float *span(const vec_t *v, lua_Integer i1) {
 
 // A table or a floats vector.
 static vec_t vec_arg(lua_State *L, int arg) {
-    vec_t v = {NULL, NULL, 0, arg};
+    vec_t v = {NULL, NULL, 0, arg, arg, 0};
     if (lua_type(L, arg) == LUA_TTABLE) {
         v.t = table_at(L, arg);
         return v;
@@ -126,14 +136,14 @@ static vec_t vec_arg(lua_State *L, int arg) {
 }
 
 static l_noret floats_range(lua_State *L, const vec_t *v, lua_Integer i) {
-    luaL_error(L, "index %I is outside argument #%d (floats of %I)", (LUAI_UACINT)i, v->arg,
+    luaL_error(L, "index %I is outside %s (floats of %I)", (LUAI_UACINT)i, vname(L, v),
                (LUAI_UACINT)v->fn);
     __builtin_unreachable();            // luaL_error doesn't return
 }
 
 static lua_Number vget_slow(lua_State *L, const vec_t *v, lua_Integer i) {
     if (lua_rawgeti(L, v->arg, i) != LUA_TNUMBER)
-        luaL_error(L, "element %I of argument #%d isn't a number", (LUAI_UACINT)i, v->arg);
+        luaL_error(L, "element %I of %s isn't a number", (LUAI_UACINT)i, vname(L, v));
     lua_Number d = lua_tonumber(L, -1);
     lua_pop(L, 1);
     return d;
@@ -201,7 +211,7 @@ static inline void fset(lua_State *L, const vec_t *v, lua_Integer i, float x) {
 // v[i] as an integer (a float with an exact integer value is converted).
 static lua_Integer vgeti(lua_State *L, const vec_t *v, lua_Integer i) {
     if (v->f != NULL)
-        return luaL_error(L, "argument #%d holds floats, not integers", v->arg);
+        return luaL_error(L, "%s holds floats, not integers", vname(L, v));
     Table *t = v->t;
     lua_Unsigned u = (lua_Unsigned)i - 1u;
     if (u < t->asize && *getArrTag(t, u) == LUA_VNUMINT)
@@ -210,14 +220,14 @@ static lua_Integer vgeti(lua_State *L, const vec_t *v, lua_Integer i) {
     int ok;
     lua_Integer k = lua_tointegerx(L, -1, &ok);
     if (!ok || lua_type(L, -1) != LUA_TNUMBER)
-        luaL_error(L, "element %I of argument #%d isn't an integer", (LUAI_UACINT)i, v->arg);
+        luaL_error(L, "element %I of %s isn't an integer", (LUAI_UACINT)i, vname(L, v));
     lua_pop(L, 1);
     return k;
 }
 
 static void vseti(lua_State *L, const vec_t *v, lua_Integer i, lua_Integer k) {
     if (v->f != NULL) {
-        luaL_error(L, "argument #%d holds floats, not integers", v->arg);
+        luaL_error(L, "%s holds floats, not integers", vname(L, v));
         return;
     }
     Table *t = v->t;
@@ -308,6 +318,7 @@ static int lu_floats(lua_State *L, int n, const vec_t *indx) {
     get_frows(L, n, rows);
 
     for (int i = 0; i < n; i++) {
+        sos_lua_match_tick(L);
         float big = 0.0f;
         for (int j = 0; j < n; j++) {
             float v = fabsf(rows[i][j]);
@@ -350,6 +361,7 @@ static int lu_floats(lua_State *L, int n, const vec_t *indx) {
             break;
         float dum = 1.0f / rj[j];
         for (int i = j + 1; i < n; i++) {
+            sos_lua_match_tick(L);
             float *ri = rows[i];
             float f = ri[j] * dum;
             ri[j] = f;
@@ -369,6 +381,7 @@ static int solve_floats(lua_State *L, int n, const vec_t *indx, const vec_t *b) 
     get_frows(L, n, rows);
     int ii = 0;
     for (int i = 1; i <= n; i++) {
+        sos_lua_match_tick(L);
         lua_Integer ll = vgeti(L, indx, i);
         if (ll < 1 || ll > n)
             return luaL_error(L, "indx[%d] isn't a row from 1 to %d", i, n);
@@ -384,6 +397,7 @@ static int solve_floats(lua_State *L, int n, const vec_t *indx, const vec_t *b) 
         vset(L, b, i, (lua_Number)sum);
     }
     for (int i = n; i >= 1; i--) {
+        sos_lua_match_tick(L);
         const float *ri = rows[i - 1];
         float sum = fget(L, b, i);
         for (int j = i + 1; j <= n; j++)
@@ -421,6 +435,7 @@ static int l_lu(lua_State *L) {
     get_rows(L, n, rows);
 
     for (int i = 0; i < n; i++) {
+        sos_lua_match_tick(L);
         lua_Number big = 0.0;
         for (int j = 0; j < n; j++) {
             lua_Number v = l_mathop(fabs)(rget(L, rows[i], (unsigned)j, i + 1));
@@ -464,6 +479,7 @@ static int l_lu(lua_State *L) {
             break;
         lua_Number dum = 1.0 / pivot;
         for (int i = j + 1; i < n; i++) {
+            sos_lua_match_tick(L);
             Table *ri = rows[i];
             lua_Number f = rget(L, ri, (unsigned)j, i + 1) * dum;
             rset(ri, (unsigned)j, f);
@@ -501,6 +517,7 @@ static int l_solve(lua_State *L) {
 
     int ii = 0;
     for (int i = 1; i <= n; i++) {
+        sos_lua_match_tick(L);
         lua_Integer ll = vgeti(L, &indx, i);
         if (ll < 1 || ll > n)
             return luaL_error(L, "indx[%d] isn't a row from 1 to %d", i, n);
@@ -516,6 +533,7 @@ static int l_solve(lua_State *L) {
         vset(L, &b, i, sum);
     }
     for (int i = n; i >= 1; i--) {
+        sos_lua_match_tick(L);
         Table *ri = rows[i - 1];
         lua_Number sum = vget(L, &b, i);
         for (int j = i + 1; j <= n; j++)
@@ -742,7 +760,7 @@ static int l_gdot(lua_State *L) {
 static vec_t row_at(lua_State *L, int arg, lua_Integer k) {
     lua_rawgeti(L, arg, k);
     int top = lua_gettop(L);
-    vec_t v = {NULL, NULL, 0, top};
+    vec_t v = {NULL, NULL, 0, top, arg, k};
     if (lua_type(L, top) == LUA_TTABLE) {
         v.t = table_at(L, top);
         return v;
@@ -818,8 +836,8 @@ static int floats_index(lua_State *L) {
     floats_t *fl = to_floats(L, 1);
     if (fl == NULL)
         return luaL_typeerror(L, 1, "floats");
-    int ok;
-    lua_Integer i = lua_tointegerx(L, 2, &ok);
+    int ok = 0;
+    lua_Integer i = lua_type(L, 2) == LUA_TNUMBER ? lua_tointegerx(L, 2, &ok) : 0;
     if (ok && (lua_Unsigned)i - 1u < (lua_Unsigned)fl->n)
         lua_pushnumber(L, (lua_Number)fl->v[i - 1]);
     else
@@ -831,8 +849,8 @@ static int floats_newindex(lua_State *L) {
     floats_t *fl = to_floats(L, 1);
     if (fl == NULL)
         return luaL_typeerror(L, 1, "floats");
-    int ok;
-    lua_Integer i = lua_tointegerx(L, 2, &ok);
+    int ok = 0;
+    lua_Integer i = lua_type(L, 2) == LUA_TNUMBER ? lua_tointegerx(L, 2, &ok) : 0;
     if (!ok || (lua_Unsigned)i - 1u >= (lua_Unsigned)fl->n)
         return luaL_error(L, "index outside floats of %I", (LUAI_UACINT)fl->n);
     fl->v[i - 1] = (float)luaL_checknumber(L, 3);
