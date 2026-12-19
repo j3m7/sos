@@ -514,6 +514,83 @@ TEST(a_bad_element_of_a_row_names_the_row_and_its_argument) {
     CHECK(strstr(out, "element 1 of argument #5 isn't a number") != NULL);
 }
 
+TEST(mv_gives_the_lua_bits) {
+    // Rows and vectors made every way; three pairs, a range inside the rows, n short of a row:
+    // the Lua's sums, and d untouched outside the range.
+    RUN_OK("for _, how in ipairs{'create', 'append', 'reverse', 'hash'} do\n"
+           "  local m, n = 30, 25\n"
+           "  local a = make(m, 'create', function(i)\n"
+           "    return make(n + 3, how, function(j) return (i + j) % 9 == 0 and 2 or rnd() end) end)\n"
+           "  local x, d, e = {}, {}, {}\n"
+           "  for k = 1, 3 do\n"
+           "    x[k] = make(n, how, function() return rnd() end)\n"
+           "    d[k] = make(m, how, function() return -1.0 end)\n"
+           "    e[k] = copy(d[k], m)\n"
+           "    for i = 4, 27 do\n"
+           "      local s = 0.0\n"
+           "      for j = 1, n do s = s + a[i][j] * x[k][j] end\n"
+           "      e[k][i] = s\n"
+           "    end\n"
+           "  end\n"
+           "  sos.la.mv(d[1], a, x[1], 4, 27, n, d[2], x[2], d[3], x[3])\n"
+           "  for k = 1, 3 do same(e[k], d[k], m) end\n"
+           "  sos.la.mv(d[1], a, x[1], 5, 4, n)\n"     // an empty range changes nothing
+           "  same(e[1], d[1], m)\n"
+           "end\n"
+           "return true");
+}
+
+TEST(mv_into_floats_computes_in_single_precision) {
+    // Floats rows, x and d: the plain loops; table rows or x: the checked loop; both the Lua with
+    // each step rounded to single. Into a table: doubles, the floats read as they are.
+    RUN_OK("local m, n = 20, 30\n"
+           "local a = matrix(n, function() return rnd() end)\n"
+           "local fa = {}\n"
+           "for i = 1, m do fa[i] = floats_of(a[i], n) end\n"
+           "local x = make(n, 'create', function() return rnd() end)\n"
+           "local fx = floats_of(x, n)\n"
+           "local e, de = {}, {}\n"
+           "for i = 1, m do\n"
+           "  local s, ds = 0.0, 0.0\n"
+           "  for j = 1, n do\n"
+           "    s = f32(s + f32(f32(a[i][j]) * f32(x[j])))\n"
+           "    ds = ds + fa[i][j] * x[j]\n"
+           "  end\n"
+           "  e[i], de[i] = s, ds\n"
+           "end\n"
+           "local d1, d2, d3 = sos.la.floats(m), sos.la.floats(m), sos.la.floats(m)\n"
+           "local dd = make(m, 'create', function() return 0.0 end)\n"
+           "sos.la.mv(d1, fa, fx, 1, m, n, d2, x, dd, x)\n"
+           "same(e, d1, m)\n"
+           "same(e, d2, m)\n"
+           "same(de, dd, m)\n"
+           "sos.la.mv(d3, a, fx, 1, m, n)\n"
+           "return same(e, d3, m)");
+}
+
+TEST(mv_refuses_bad_arguments_and_stops) {
+    char out[256];
+    CHECK(!run("local x = {1, 2} sos.la.mv(x, {{1, 2}, {3, 4}}, x, 1, 2, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "a d can't be one of the x") != NULL);
+    CHECK(!run("local x, d = {1}, {0} sos.la.mv(d, {{1}}, x, 1, 1, 1, x, d)", out, sizeof(out)));
+    CHECK(strstr(out, "a d can't be one of the x") != NULL);
+    CHECK(!run("sos.la.mv({0}, {{1}}, {1}, 1, 1, 1, {0})", out, sizeof(out)));
+    CHECK(strstr(out, "pairs of d and x") != NULL);
+    CHECK(!run("sos.la.mv({0}, {{1}}, {1}, 1, 2, 1)", out, sizeof(out)));
+    CHECK(strstr(out, "row 2 of argument #2 isn't a table or floats") != NULL);
+    CHECK(!run("sos.la.mv({0}, {{1}}, {1}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "element 2 of row 1 of argument #2 isn't a number") != NULL);
+    // a stop check per row
+    ticks = 0;
+    stop_after = 7;
+    CHECK(!run("local a = matrix(20, function() return 1.0 end) "
+               "local x = make(20, 'create', function() return 1.0 end) "
+               "sos.la.mv({}, a, x, 1, 20, 20)", out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    CHECK_EQ(ticks, 7u);
+    stop_after = 0;
+}
+
 TEST(floats_take_only_number_keys) {
     RUN_OK("local f = sos.la.floats(3) f[2] = 5 return f['2'] == nil and f[2] == 5 "
            "and f[2.0] == 5");
@@ -554,5 +631,8 @@ TEST_MAIN(
     RUN(a_long_solve_stops_when_the_script_is_stopped);
     RUN(a_bad_element_of_a_row_names_the_row_and_its_argument);
     RUN(floats_take_only_number_keys);
+    RUN(mv_gives_the_lua_bits);
+    RUN(mv_into_floats_computes_in_single_precision);
+    RUN(mv_refuses_bad_arguments_and_stops);
     lua_close(L);
 )

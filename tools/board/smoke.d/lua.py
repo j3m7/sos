@@ -153,6 +153,8 @@ STEPS = [
                         "f[1] = 0.1 print(string.format(\"%.6f %.6f %.6f\", b[1], b[2], b[3]), "
                         "#f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'",
                         [r"^-?0\.000000 0\.333333 0\.666667\t2\tfalse\ttrue\tnil$"])),
+    ("matrix times vector", ("lua -e 'local d = {} sos.la.mv(d, {{1, 2}, {3, 4}}, {5, 6}, 1, 2, 2) "
+                             "print(d[1], d[2])'", [r"^17\.0\t39\.0$"])),
     ("require", module()),
     ("arguments", arguments()),
     ("require beside the script", module_beside()),

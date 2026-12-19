@@ -1048,6 +1048,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 26. `lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) f[1] = 0.1 print(string.format("%.6f %.6f %.6f", b[1], b[2], b[3]), #f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'`
    You should see: `0.000000 0.333333 0.666667` (the solution of the 3 by 3 system), then `2`,
    `false` (0.1 rounded to single precision isn't the double 0.1), `true` and `nil`.
+27. `lua -e 'local d = {} sos.la.mv(d, {{1, 2}, {3, 4}}, {5, 6}, 1, 2, 2) print(d[1], d[2])'`
+   You should see: `17.0` and `39.0`, the matrix times the vector (1·5 + 2·6, 3·5 + 4·6).
 
 ## 16. SD card
 

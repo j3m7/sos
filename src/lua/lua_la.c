@@ -21,7 +21,7 @@
 // bytes an element instead of a table's 9 and are computed with the RP2350's hardware
 // single-precision unit; doubles go through the DCP coprocessor's routines, which cost about a
 // hundred cycles an operation. When a function's result goes to a floats vector (a matrix of them
-// for lu() and solve(); src for gdot()), every operand and coefficient is rounded to single
+// for lu() and solve(); src for gdot(); each d for mv()), every operand and coefficient is rounded to single
 // precision first and each operation is a single-precision one, in the order the Lua shows.
 // Otherwise the arithmetic is the Lua's, in doubles, as above, whatever the operands. Numbers
 // are read straight from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
@@ -32,8 +32,8 @@
 // table.create(n) makes it ("row 3 isn't an array of 161 numbers" otherwise).
 //
 // Every loop checks for a stop (sos_lua_match_tick, lua_core1.c): lu() and solve() at each row
-// of each pass, the others every TICK_EVERY elements, so Ctrl-C ends any of them. After an error
-// or a stop, the arguments a function changes are left part-way.
+// of each pass, mv() at each row, the others every TICK_EVERY elements, so Ctrl-C ends any of
+// them. After an error or a stop, the arguments a function changes are left part-way.
 
 #include <math.h>
 #include <stddef.h>
@@ -756,6 +756,71 @@ static int l_gdot(lua_State *L) {
 
 // --- columns ------------------------------------------------------------------------------------
 
+static vec_t row_at(lua_State *L, int arg, lua_Integer k);
+
+// sos.la.mv(d, a, x, i0, i1, n [, d2, x2 ...]) (up to 8 pairs of d and x): for i = i0, i1:
+//   d[i] = the sum over j = 1, n of a[i][j] * x[j], added from 0 in order of j
+// (s = s + a[i][j] * x[j]), and the same for each further pair, row i being read once for all of
+// them. A pair is computed in single precision when its d is floats. No d may be one of the x,
+// nor a row of a: d[i] is written while later rows still read them.
+static int l_mv(lua_State *L) {
+    int top = lua_gettop(L);
+    luaL_argcheck(L, top >= 6 && (top - 6) % 2 == 0 && (top - 6) / 2 + 1 <= MAX_TERMS, top,
+                  "expected d, a, x, i0, i1, n and up to 7 more pairs of d and x");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    lua_Integer i0, i1;
+    range_args(L, 4, &i0, &i1);
+    lua_Integer n = luaL_checkinteger(L, 6);
+    luaL_argcheck(L, n >= 0 && n <= MAX_N, 6, "n must be from 0 to 100000");
+    int pairs = (top - 6) / 2 + 1;
+    vec_t d[MAX_TERMS], x[MAX_TERMS];
+    float *xp[MAX_TERMS];
+    for (int k = 0; k < pairs; k++) {
+        int darg = k == 0 ? 1 : 7 + 2 * (k - 1);
+        int xarg = k == 0 ? 3 : 8 + 2 * (k - 1);
+        d[k] = vec_arg(L, darg);
+        x[k] = vec_arg(L, xarg);
+        xp[k] = span(&x[k], n);
+    }
+    for (int k = 0; k < pairs; k++) {
+        int darg = k == 0 ? 1 : 7 + 2 * (k - 1);
+        for (int m = 0; m < pairs; m++)
+            luaL_argcheck(L, !lua_rawequal(L, darg, m == 0 ? 3 : 8 + 2 * (m - 1)), darg,
+                          "a d can't be one of the x");
+    }
+    ticker_t tk = {L, 0};
+    for (lua_Integer i = i0; i <= i1; i++) {
+        sos_lua_match_tick(L);
+        vec_t r = row_at(L, 2, i);
+        float *rp = span(&r, n);
+        for (int k = 0; k < pairs; k++) {
+            if (d[k].f != NULL) {
+                float s = 0.0f;
+                if (rp != NULL && xp[k] != NULL) {      // plain arrays
+                    const float *xk = xp[k];
+                    for (lua_Integer j = 0; j < n; j++)
+                        s = s + rp[j] * xk[j];
+                } else {
+                    for (lua_Integer j = 1; j <= n; j++) {
+                        s = s + fget(L, &r, j) * fget(L, &x[k], j);
+                        tick(&tk);
+                    }
+                }
+                fset(L, &d[k], i, s);
+            } else {
+                lua_Number s = 0.0;
+                for (lua_Integer j = 1; j <= n; j++) {
+                    s = s + vget(L, &r, j) * vget(L, &x[k], j);
+                    tick(&tk);
+                }
+                vset(L, &d[k], i, s);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    return 0;
+}
+
 // Row k of the matrix at argument `arg`, pushed on the stack, as a vector.
 static vec_t row_at(lua_State *L, int arg, lua_Integer k) {
     lua_rawgeti(L, arg, k);
@@ -875,7 +940,8 @@ static const luaL_Reg floats_meta[] = {
 static const luaL_Reg la_lib[] = {
     {"lu", l_lu},         {"solve", l_solve},   {"sub", l_sub},
     {"comb", l_comb},     {"gather", l_gather}, {"gdot", l_gdot},
-    {"getcol", l_getcol}, {"setcol", l_setcol}, {"floats", l_floats},
+    {"mv", l_mv},         {"getcol", l_getcol}, {"setcol", l_setcol},
+    {"floats", l_floats},
     {NULL, NULL},
 };
 

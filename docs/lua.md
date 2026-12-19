@@ -165,7 +165,7 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
 | `sos.json.decode(s)`, `sos.json.encode(v)`, `sos.json.null` | JSON to Lua values and back (see [JSON](#json)) |
-| `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
+| `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
 | `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)) |
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
@@ -634,6 +634,7 @@ stored as floats; integers are read as their value. Access is raw: metatables ar
 | `sos.la.comb(d, i0, i1, c1, v1 [, c2, v2 ...])` | for `l = i0, i1`: `d[l] = c1 * v1[l] + c2 * v2[l] + ...` (up to 8 pairs, added from the left). `d` may be one of the `v`: `comb(v, 1, n, s, v)` scales `v` |
 | `sos.la.gather(d, c, w, src, idx, n)` | for `j = 1, n`: `d[j] = c * w[j] * src[idx[j]]` |
 | `sos.la.gdot(c, w, src, idx, n, x1 [, x2])` | the sum over `j = 1, n` of `c * w[j] * src[idx[j]] * x1[j]`, added in order from 0 (and the same with `x2`): one or two numbers |
+| `sos.la.mv(d, a, x, i0, i1, n [, d2, x2 ...])` | a matrix times a vector: for `i = i0, i1`: `d[i]` = the sum over `j = 1, n` of `a[i][j] * x[j]`, added in order from 0; up to 8 pairs of `d` and `x`, each row read once for all of them (rows may be tables or `floats`). No `d` may be one of the `x` |
 | `sos.la.getcol(d, a, j, i0, i1)`, `sos.la.setcol(a, j, s, i0, i1)` | for `k = i0, i1`: `d[k] = a[k][j]`, and `a[k][j] = s[k]`: a column in one call (rows may be tables or `floats`) |
 | `sos.la.floats(n)` | a vector of `n` single-precision numbers, all 0: `v[i]` reads one (`nil` outside 1 to `n`), `v[i] = x` stores `x` rounded to single precision (an error outside 1 to `n`: the size is fixed), `#v` is `n` |
 
@@ -653,7 +654,7 @@ unit, and a `floats(n)` vector takes 4 bytes an element instead of a table's 9. 
 function takes `floats` for its vectors of numbers and its matrix rows (all `floats` or all
 tables, as the first row is), but not for the index vectors `idx` and `indx`, which hold
 integers. It works in single precision when its result goes to `floats`: for `lu` and `solve` a
-matrix of `floats` rows, for `gdot` a `floats` `src`, otherwise the destination (`r`, `d`).
+matrix of `floats` rows, for `gdot` a `floats` `src`, for `mv` each pair's `d`, otherwise the destination (`r`, `d`).
 `solve` with a table matrix and a `floats` `b` computes in doubles but rounds each value it
 stores in `b`. Then every operand and
 coefficient is rounded to single precision and each operation is a single-precision one, in the
