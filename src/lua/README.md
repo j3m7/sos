@@ -342,23 +342,24 @@ input decodes or is refused, and encoding what decodes is stable).
 
 ## Linear algebra: `lua_la.c`
 
-`sos.la` is pure computation on core 1: LU factorization and solve, and the vector loops of a
-block solver (`sub`, `comb`, `gather`, `gdot`) and a matrix times vectors (`mv`), each repeating a documented Lua expression in
-the same order (compiled with `-ffp-contract=off`), so a script gets the bits its Lua fallback
-would. It reads and writes numbers straight in a table's array part, using Lua's internals
-(`lobject.h`, `ltable.h`: the 5.5 layout with tags and values apart): one element through
-`lua_rawgeti` would cost about as much as the arithmetic saved. Elements outside the array part
-go through the C API, so any table works. Only floats (and integers, into `indx`) are written, which need no GC barrier;
-`lu` swaps rows through the API. The loops call `sos_lua_match_tick()` (each row of `lu`'s
-and `solve`'s passes and of `mv`, every 8192 elements otherwise), so Ctrl-C stops them. `floats(n)` is a userdata of n
-single-precision numbers (metatable `sos.la.floats`: `__index`, `__newindex`, `__len`); with one
-as the destination the loops run in single precision on the M33's FPU (inline `vmul.f32`:
-the Pico SDK already compiles every file with `+fp` and `-mfloat-abi=softfp`; this file only
-adds `-ffp-contract=off`), where a double operation costs about a hundred cycles in the
-DCP routines. Tested on the host (`tests/test_lua_la.c`: the same bits as the Lua, on tables
-made every way, in single precision against the Lua rounded with `string.pack("f")`, the
-error messages, and the stop in each function); the host's SSE single precision and the M33's FPU both round IEEE singles to
-nearest, so they agree on numbers in the normal range.
+`sos.la` is pure computation on core 1: LU factorization and solve, the vector loops of a block
+solver (`sub`, `comb`, `gather`, `gdot`) and a matrix times vectors (`mv`), each repeating a
+documented Lua expression in the same order (compiled with `-ffp-contract=off`), so a script gets
+the bits its Lua fallback would. It reads and writes numbers straight in a table's array part,
+using Lua's internals (`lobject.h`, `ltable.h`: the 5.5 layout with tags and values apart): one
+element through `lua_rawgeti` would cost about as much as the arithmetic saved. Elements outside
+the array part go through the C API, so any table works. Only floats (and integers, into `indx`)
+are written, which need no GC barrier; `lu` swaps rows through the API. The loops call
+`sos_lua_match_tick()` (each row of `lu`'s and `solve`'s passes and of `mv`, every 8192 elements
+otherwise), so Ctrl-C stops them. `floats(n)` is a userdata of n single-precision numbers
+(metatable `sos.la.floats`: `__index`, `__newindex`, `__len`); with one as the destination the
+loops run in single precision on the M33's FPU (inline `vmul.f32`: the Pico SDK already compiles
+every file with `+fp` and `-mfloat-abi=softfp`; this file only adds `-ffp-contract=off`), where a
+double operation costs about a hundred cycles in the DCP routines. Tested on the host
+(`tests/test_lua_la.c`: the same bits as the Lua, on tables made every way, in single precision
+against the Lua rounded with `string.pack("f")`, the error messages, and the stop in each
+function); the host's SSE single precision and the M33's FPU both round IEEE singles to nearest, so
+they agree on numbers in the normal range.
 
 ## Network: `lua_net.c`
 

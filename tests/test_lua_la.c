@@ -568,6 +568,36 @@ TEST(mv_into_floats_computes_in_single_precision) {
            "return same(e, d3, m)");
 }
 
+TEST(mv_takes_eight_pairs_mixed_rows_and_empty_sums) {
+    // Eight pairs, d alternately a table and floats; rows of a mixing tables and floats; rows
+    // from 3; n = 0 gives 0.0 (a float).
+    RUN_OK("local m, n = 12, 9\n"
+           "local a = {}\n"
+           "for i = 1, m do\n"
+           "  local r = make(n, 'create', function() return rnd() end)\n"
+           "  a[i] = i % 3 == 0 and floats_of(r, n) or r\n"
+           "end\n"
+           "local args, x, d = {}, {}, {}\n"
+           "for k = 1, 8 do\n"
+           "  x[k] = make(n, 'create', function() return rnd() end)\n"
+           "  d[k] = k % 2 == 0 and sos.la.floats(m)\n"
+           "    or make(m, 'create', function() return 0.0 end)\n"
+           "  if k > 1 then args[#args + 1] = d[k] args[#args + 1] = x[k] end\n"
+           "end\n"
+           "sos.la.mv(d[1], a, x[1], 3, m, n, table.unpack(args))\n"
+           "for k = 1, 8 do\n"
+           "  local R = k % 2 == 0 and f32 or same_number\n"
+           "  for i = 1, m do\n"
+           "    local s = 0.0\n"
+           "    if i >= 3 then for j = 1, n do s = R(s + R(R(a[i][j]) * R(x[k][j]))) end end\n"
+           "    assert(d[k][i] == s, ('pair %d row %d'):format(k, i))\n"
+           "  end\n"
+           "end\n"
+           "local e = {}\n"
+           "sos.la.mv(e, a, x[1], 1, 2, 0)\n"
+           "return e[1] == 0.0 and math.type(e[2]) == 'float'");
+}
+
 TEST(mv_refuses_bad_arguments_and_stops) {
     char out[256];
     CHECK(!run("local x = {1, 2} sos.la.mv(x, {{1, 2}, {3, 4}}, x, 1, 2, 2)", out, sizeof(out)));
@@ -578,8 +608,16 @@ TEST(mv_refuses_bad_arguments_and_stops) {
     CHECK(strstr(out, "pairs of d and x") != NULL);
     CHECK(!run("sos.la.mv({0}, {{1}}, {1}, 1, 2, 1)", out, sizeof(out)));
     CHECK(strstr(out, "row 2 of argument #2 isn't a table or floats") != NULL);
-    CHECK(!run("sos.la.mv({0}, {{1}}, {1}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(!run("sos.la.mv({0}, {{1}}, {1, 2}, 1, 1, 2)", out, sizeof(out)));
     CHECK(strstr(out, "element 2 of row 1 of argument #2 isn't a number") != NULL);
+    CHECK(!run("sos.la.mv({0}, {{1, 2}}, {1}, 1, 1, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "element 2 of argument #3 isn't a number") != NULL);
+    CHECK(!run("sos.la.mv(sos.la.floats(2), {sos.la.floats(2), sos.la.floats(2), "
+               "sos.la.floats(2)}, sos.la.floats(2), 1, 3, 2)", out, sizeof(out)));
+    CHECK(strstr(out, "index 3 is outside argument #1 (floats of 2)") != NULL);
+    // a range ending at math.maxinteger: no overflow, the one row there read
+    RUN_OK("local d = {} sos.la.mv(d, {[math.maxinteger] = {3}}, {2}, math.maxinteger, "
+           "math.maxinteger, 1) return d[math.maxinteger] == 6.0");
     // a stop check per row
     ticks = 0;
     stop_after = 7;
@@ -633,6 +671,7 @@ TEST_MAIN(
     RUN(floats_take_only_number_keys);
     RUN(mv_gives_the_lua_bits);
     RUN(mv_into_floats_computes_in_single_precision);
+    RUN(mv_takes_eight_pairs_mixed_rows_and_empty_sums);
     RUN(mv_refuses_bad_arguments_and_stops);
     lua_close(L);
 )

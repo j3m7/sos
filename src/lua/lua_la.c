@@ -21,8 +21,9 @@
 // bytes an element instead of a table's 9 and are computed with the RP2350's hardware
 // single-precision unit; doubles go through the DCP coprocessor's routines, which cost about a
 // hundred cycles an operation. When a function's result goes to a floats vector (a matrix of them
-// for lu() and solve(); src for gdot(); each d for mv()), every operand and coefficient is rounded to single
-// precision first and each operation is a single-precision one, in the order the Lua shows.
+// for lu() and solve(); src for gdot(); each d for mv()), every operand and coefficient is
+// rounded to single precision first and each operation is a single-precision one, in the order
+// the Lua shows.
 // Otherwise the arithmetic is the Lua's, in doubles, as above, whatever the operands. Numbers
 // are read straight from the table's array part (Lua 5.5's layout, lobject.h and ltable.h): through the C API
 // (lua_rawgeti per element) these loops would be only two to three times faster than Lua. An
@@ -554,6 +555,12 @@ static void range_args(lua_State *L, int arg, lua_Integer *i0, lua_Integer *i1) 
     luaL_argcheck(L, *i0 >= 1, arg, "the range starts at 1 or later");
 }
 
+// The number of indices from i0 to i1 (0 when i1 < i0): loops count with it, so i1 may be
+// math.maxinteger without the index overflowing. range_args checked i0 >= 1.
+static lua_Unsigned range_len(lua_Integer i0, lua_Integer i1) {
+    return i1 < i0 ? 0u : (lua_Unsigned)(i1 - i0) + 1u;
+}
+
 // (coefficient, vector) pairs from argument `arg` on: how many (1 to max).
 static int term_args(lua_State *L, int arg, int max, lua_Number *c, vec_t *v) {
     int top = lua_gettop(L);
@@ -761,8 +768,8 @@ static vec_t row_at(lua_State *L, int arg, lua_Integer k);
 // sos.la.mv(d, a, x, i0, i1, n [, d2, x2 ...]) (up to 8 pairs of d and x): for i = i0, i1:
 //   d[i] = the sum over j = 1, n of a[i][j] * x[j], added from 0 in order of j
 // (s = s + a[i][j] * x[j]), and the same for each further pair, row i being read once for all of
-// them. A pair is computed in single precision when its d is floats. No d may be one of the x,
-// nor a row of a: d[i] is written while later rows still read them.
+// them. A pair is computed in single precision when its d is floats. No d may be one of the x
+// (refused). A d that is a row of a is not refused: its elements change as they are computed.
 static int l_mv(lua_State *L) {
     int top = lua_gettop(L);
     luaL_argcheck(L, top >= 6 && (top - 6) % 2 == 0 && (top - 6) / 2 + 1 <= MAX_TERMS, top,
@@ -789,7 +796,8 @@ static int l_mv(lua_State *L) {
                           "a d can't be one of the x");
     }
     ticker_t tk = {L, 0};
-    for (lua_Integer i = i0; i <= i1; i++) {
+    for (lua_Unsigned c = 0, len = range_len(i0, i1); c < len; c++) {
+        lua_Integer i = i0 + (lua_Integer)c;
         sos_lua_match_tick(L);
         vec_t r = row_at(L, 2, i);
         float *rp = span(&r, n);
@@ -849,7 +857,8 @@ static int l_getcol(lua_State *L) {
     lua_Integer i0, i1;
     range_args(L, 4, &i0, &i1);
     ticker_t tk = {L, 0};
-    for (lua_Integer k = i0; k <= i1; k++) {
+    for (lua_Unsigned c = 0, len = range_len(i0, i1); c < len; c++) {
+        lua_Integer k = i0 + (lua_Integer)c;
         vec_t r = row_at(L, 2, k);
         lua_Number x = vget(L, &r, j);
         lua_pop(L, 1);
@@ -867,7 +876,8 @@ static int l_setcol(lua_State *L) {
     lua_Integer i0, i1;
     range_args(L, 4, &i0, &i1);
     ticker_t tk = {L, 0};
-    for (lua_Integer k = i0; k <= i1; k++) {
+    for (lua_Unsigned c = 0, len = range_len(i0, i1); c < len; c++) {
+        lua_Integer k = i0 + (lua_Integer)c;
         lua_Number x = vget(L, &src, k);
         vec_t r = row_at(L, 1, k);
         vset(L, &r, j, x);

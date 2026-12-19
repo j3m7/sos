@@ -709,26 +709,25 @@ names it ("element 12 of argument #1 isn't a number", "element 3 of row 5 of arg
 number"). After an error, or a stop, the tables and `floats` a function changes are left
 part-way: a factorization half done, `b` partly solved.
 
-**Single precision.** The board has no hardware for doubles: each double operation goes through
-the DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua
-table, so C gains only two to four times over Lua on doubles. Single precision has a hardware
-unit, and a `floats(n)` vector takes 4 bytes an element instead of a table's 9. Every
-function takes `floats` for its vectors of numbers and its matrix rows (all `floats` or all
-tables, as the first row is), but not for the index vectors `idx` and `indx`, which hold
-integers. It works in single precision when its result goes to `floats`: for `lu` and `solve` a
-matrix of `floats` rows, for `gdot` a `floats` `src`, for `mv` each pair's `d`, otherwise the destination (`r`, `d`).
-`solve` with a table matrix and a `floats` `b` computes in doubles but rounds each value it
-stores in `b`. Then every operand and
-coefficient is rounded to single precision and each operation is a single-precision one, in the
-order the Lua shows, so a script can check the bits with `string.pack("f", x)`. When the
-destination is a table, the arithmetic is in doubles as above, whatever the operands. Single
-precision suits a matrix whose error the method forgives, such as a Newton iteration's
-Jacobian; the residuals, and a system whose solution is the answer, are better left in doubles.
-When every vector is `floats` and holds the range, the loops run on plain arrays (on dev-3 an LU
-step cost 0.13 µs an element in SRAM against 1.1 µs in doubles). Reading or writing one element
-of a `floats` vector from Lua goes through a metamethod, about 13 µs in SRAM and 25 µs in PSRAM
-against 0.7 µs for a table's: keep element access out of inner loops, and move columns with
-`getcol` and `setcol`.
+**Single precision.** The board has no hardware for doubles: each double operation goes through the
+DCP coprocessor's routines, and costs about as much in C as the memory traffic of a Lua table, so C
+gains only two to four times over Lua on doubles. Single precision has a hardware unit, and a
+`floats(n)` vector takes 4 bytes an element instead of a table's 9. Every function takes `floats`
+for its vectors of numbers and its matrix rows (all `floats` or all tables, as the first row is),
+but not for the index vectors `idx` and `indx`, which hold integers. It works in single precision
+when its result goes to `floats`: for `lu` and `solve` a matrix of `floats` rows, for `gdot` a
+`floats` `src`, for `mv` each pair's `d`, otherwise the destination (`r`, `d`). `solve` with a
+table matrix and a `floats` `b` computes in doubles but rounds each value it stores in `b`. Then
+every operand and coefficient is rounded to single precision and each operation is a
+single-precision one, in the order the Lua shows, so a script can check the bits with
+`string.pack("f", x)`. When the destination is a table, the arithmetic is in doubles as above,
+whatever the operands. Single precision suits a matrix whose error the method forgives, such as a
+Newton iteration's Jacobian; the residuals, and a system whose solution is the answer, are better
+left in doubles. When every vector is `floats` and holds the range, the loops run on plain arrays
+(on dev-3 an LU step cost 0.13 µs an element in SRAM against 1.1 µs in doubles). Reading or writing
+one element of a `floats` vector from Lua goes through a metamethod, about 13 µs in SRAM and 25 µs
+in PSRAM against 0.7 µs for a table's: keep element access out of inner loops, and move columns
+with `getcol` and `setcol`.
 
 ```lua
 local n = 3
