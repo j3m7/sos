@@ -164,6 +164,40 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
     }
 }
 
+// Who may hold which session (permissions.md §8, §11). A slot holds an ordinary user's session
+// from the moment its login was verified (its key and user are recorded, in CS_ACCEPT still) until
+// the connection is gone; root's holds none against the users, and a detached shell has no slot.
+// slot_admitted[k] is the session_id session_login_ok() let through, 0 = none: what SFTP waits for.
+static uint32_t slot_admitted[SOS_SSH_MAX_SESSIONS];
+
+// Root by the flag of the credential (never uid 0 written out), and whether the user has a
+// credential record of their own.
+static bool user_cred(uint16_t uid, bool *has_cred) {
+#if SOS_HAVE_FILES
+    const fs_cred_t *cred = files_cred_own(uid);
+    *has_cred = cred != NULL;
+    return cred && (cred->flags & FS_CRED_ROOT);
+#else
+    *has_cred = true;
+    return shell_user_is_root(uid);
+#endif
+}
+
+// May `uid` hold a session, as slot `self` (SOS_SSH_MAX_SESSIONS: none yet, a login being
+// verified, whose own record is empty)?
+static ssh_admit_t admit(uint16_t uid, unsigned self) {
+    bool has_cred;
+    bool root = user_cred(uid, &has_cred);
+    bool ordinary[SOS_SSH_MAX_SESSIONS];
+    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
+        const ssh_session_t *o = server ? ssh_server_session(server, k) : NULL;
+        bool has_cred_k = true;
+        ordinary[k] = o && o->auth_key_len && (o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT) &&
+                      !user_cred(o->auth_user, &has_cred_k);
+    }
+    return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
+}
+
 // The decision, made again where the signature has been verified (pico-sshd's
 // user_auth_result_cb()): the same check on the verified request's name and key, and the user it
 // finds is recorded beside the key. Refusing here stops a login the offer let through.
@@ -171,8 +205,19 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
                         word32 key_len, uint16_t *user) {
     (void)ctx;
     ssh_login_result_t r = ssh_login_check(settings(), login, login_len, key, key_len, user);
-    if (r == SSH_LOGIN_OK)
-        return true;
+    if (r == SSH_LOGIN_OK) {
+        // The rules that need the user, here and not after the handshake: a refusal is a failed
+        // login, the connection stays in CS_ACCEPT and the address penalty counts it, so a user
+        // can't keep reconnecting to hold the last slot against root. `ordinary` excludes this
+        // session: its key is recorded only when this returns true.
+        ssh_admit_t a = admit(*user, SOS_SSH_MAX_SESSIONS);
+        if (a == SSH_ADMIT_OK)
+            return true;
+        const char *name = config_user_name(settings(), *user);
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s", name ? name : "?",
+                ssh_admit_why(a));
+        return false;
+    }
     // The offer let it through and this did not: the users or keys changed in between. pico-sshd
     // logs the refusal with the name and the key; this says which reason it was.
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a verified login refused: %s", ssh_login_why(r));
@@ -196,7 +241,12 @@ static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
         sftp_fs_serving_end();
     else
         sftp_fs_serving(ss->auth_user,
-                        ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len));
+                        ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len) &&
+                            // only a session session_login_ok() has admitted, and a user with
+                            // a record of their own: never "nobody"'s through sftp_fs_cred()
+                            ss->index < SOS_SSH_MAX_SESSIONS && slot_admitted[ss->index] &&
+                            slot_admitted[ss->index] == ss->session_id &&
+                            files_cred_own(ss->auth_user) != NULL);
 }
 #endif
 
@@ -563,18 +613,13 @@ static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *
     return shown;
 }
 
-// Sessions held by ordinary users (not root), and by which slots: set when a slot's login was
-// admitted (session_login_ok()), cleared when the connection is gone. Detached shells have no
-// slot and are not counted, as the slot limit does not count them.
-static bool slot_ordinary[SOS_SSH_MAX_SESSIONS];
-
 // The login a session was made with, checked once more where the session starts (shell or SFTP;
 // docs/design/users.md §5.2): a key and a user were recorded, and the key is still listed for
 // that user. If not, the session is ended before it gets a shell or serves a file. Then the rules
-// that need the user (permissions.md §8, §11): the user has a credential record of their own, and
-// ordinary users hold at most SOS_SSH_MAX_SESSIONS - 1 sessions, the last being root's.
+// that need the user are asked again (admit(): permissions.md §8, §11), the second check after
+// verified_cb()'s, which has refused nearly every case before the channel opens.
 static bool session_login_ok(unsigned i, ssh_session_t *ss) {
-    slot_ordinary[i] = false;
+    slot_admitted[i] = 0;
     if (!ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len)) {
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                 "sshd: session %u has no login that is still valid (no key recorded, or it is no "
@@ -583,21 +628,9 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
         ss->busy = false;
         return false;
     }
-#if SOS_HAVE_FILES
-    const fs_cred_t *cred = files_cred_own(ss->auth_user);
-    bool root = cred && (cred->flags & FS_CRED_ROOT);
-    bool has_cred = cred != NULL;
-#else
-    bool root = shell_user_is_root(ss->auth_user);
-    bool has_cred = true;
-#endif
-    unsigned held = 0;
-    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++)
-        if (k != i && slot_ordinary[k])
-            held++;
-    ssh_admit_t r = ssh_login_admit(root, has_cred, held, SOS_SSH_MAX_SESSIONS);
+    ssh_admit_t r = admit(ss->auth_user, i);
     if (r == SSH_ADMIT_OK) {
-        slot_ordinary[i] = !root;
+        slot_admitted[i] = ss->session_id;
         return true;
     }
     const char *user = config_user_name(settings(), ss->auth_user);
@@ -736,7 +769,7 @@ void sshd_stop(void) {
     for (unsigned i = 0; i < server->max_sessions; i++) {
         session_end(i);
         session_ids[i] = 0;
-        slot_ordinary[i] = false;
+        slot_admitted[i] = 0;
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
@@ -755,7 +788,7 @@ void sshd_poll(void) {
         if (ss->cstate != CS_CONNECT) {
             session_dropped(i);
             session_ids[i] = 0;
-            slot_ordinary[i] = false;
+            slot_admitted[i] = 0;
             continue;
         }
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {

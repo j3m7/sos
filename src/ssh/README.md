@@ -18,12 +18,16 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   authentication and channel I/O there, and so does connection teardown.
 - **Sessions:** up to `SOS_SSH_MAX_SESSIONS` (3) run at once, each an `ssh_session_t`. Ordinary users hold at most
   `SOS_SSH_MAX_SESSIONS - 1` of them and the last is kept for root (permissions.md §11):
-  `session_login_ok()` counts the other slots whose login was admitted as an ordinary user (`slot_ordinary[]`: shell or SFTP; a
-  detached shell has no slot and is not counted) and asks `ssh_login_admit()`. Root, by the `FS_CRED_ROOT` flag of its
+  `verified_cb()` decides it where the login is verified, so a refusal is a failed login (it
+  stays in `CS_ACCEPT` and the address penalty counts it), and `session_login_ok()` asks again at
+  the session's start. `admit()` counts the other slots whose login is recorded as an ordinary
+  user's (shell or SFTP; a detached shell has no slot) and asks `ssh_login_admit_slots()`. Root, by the `FS_CRED_ROOT` flag of its
   credential and never by uid 0, is always admitted and does not count against the users. The
   same check refuses a user who has no credential record of their own (`files_cred_own()`: the
-  16-entry table is full), telling a shell session that the board needs a restart. A refusal is
-  logged to the auth log; SFTP is disconnected with no text. Its
+  16-entry table is full). A refusal is logged to the auth log; the second check also tells a
+  shell session that the board needs a restart. SFTP serves only a slot `session_login_ok()` has
+  admitted (`slot_admitted[]`) whose user has such a record. The guarantee covers logged-in
+  users: a connection still waiting in authentication (30 s) holds a slot as before. Its
   buffers are allocated when a connection is set up and freed when it closes, so an idle slot
   costs no heap. When every slot is busy, the client gets an SSH disconnect message saying so
   (no bare reset). That message is built once when the server starts, and the refusal is

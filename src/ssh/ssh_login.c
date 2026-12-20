@@ -59,6 +59,15 @@ ssh_admit_t ssh_login_admit(bool root, bool has_cred, unsigned ordinary_held, un
     return SSH_ADMIT_OK;
 }
 
+ssh_admit_t ssh_login_admit_slots(const bool *ordinary, unsigned n, unsigned self, bool root,
+                                  bool has_cred) {
+    unsigned held = 0;
+    for (unsigned k = 0; k < n; k++)
+        if (k != self && ordinary[k])
+            held++;
+    return ssh_login_admit(root, has_cred, held, n);
+}
+
 const char *ssh_admit_why(ssh_admit_t r) {
     switch (r) {
     case SSH_ADMIT_OK:
