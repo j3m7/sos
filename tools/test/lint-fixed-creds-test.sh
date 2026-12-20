@@ -4,7 +4,9 @@
 #
 # Test of tools/lint-fixed-creds.py on fixtures: a fixed credential listed by its function or by
 # a line's text passes; a new use not on the list fails, named with its line and function, and
-# so does one outside any function; comments, strings and src/fs don't count; an entry that
+# so does one outside any function; the root flag (FS_CRED_ROOT) and files_cred_own() or
+# files_cred_of() asked for a number or a root-uid macro count too, and a variable doesn't;
+# comments, strings and src/fs don't count; an entry that
 # matches no use fails as stale, and a malformed one fails. Exits with the number of failed
 # checks.
 #
@@ -87,6 +89,41 @@ sed -i 's|^src/core/log.c:log_open|src/core/other.c:log_open|' "$tmp/t/tools/lin
 run
 [[ $status -eq 1 && $out == *'src/core/log.c:4: a fixed credential in log_open()'* ]] ||
     fail "entry of another file: $out"
+
+# The root flag outside src/fs is a use like the credentials.
+fresh
+printf 'bool is_root(const fs_cred_t *c) {\n    return c->flags & FS_CRED_ROOT;\n}\n' \
+    >>"$tmp/t/src/core/log.c"
+run
+[[ $status -eq 1 && $out == *'src/core/log.c:14: the root flag in is_root(), not on the list'* ]] ||
+    fail "FS_CRED_ROOT: status $status: $out"
+echo 'src/core/log.c:is_root | tests the flag, never grants it' >>"$tmp/t/tools/lint-fixed-creds.allow"
+run
+[[ $status -eq 0 ]] || fail "FS_CRED_ROOT listed: status $status: $out"
+echo '// FS_CRED_ROOT in a comment, and "FS_CRED_ROOT" in a string, are no uses' >"$tmp/t/src/core/c.c"
+echo 'const fs_cred_t X = { .flags = FS_CRED_ROOT };' >"$tmp/t/src/fs/fs.h"
+run
+[[ $status -eq 0 ]] || fail "FS_CRED_ROOT in a comment, a string, src/fs: status $status: $out"
+
+# files_cred_own() and files_cred_of() with a literal or a root-uid macro: root's record asked for
+# by name. A variable, or a cast variable, is the caller's own.
+for call in 'files_cred_own(0)' 'files_cred_of(0u)' 'files_cred_own(0x0)' 'files_cred_of(CONFIG_UID_ROOT)' \
+            'files_cred_own( SHELL_UID_ROOT )' 'files_cred_of((uint16_t)0)' 'files_cred_own(1000)'; do
+    fresh
+    printf 'void who(void) {\n    const fs_cred_t *c = %s;\n}\n' "$call" >>"$tmp/t/src/core/log.c"
+    run
+    [[ $status -eq 1 && $out == *"src/core/log.c:14: root's record asked for by number in who()"* ]] ||
+        fail "$call: status $status: $out"
+    echo 'src/core/log.c:who | the board'"'"'s own record' >>"$tmp/t/tools/lint-fixed-creds.allow"
+    run
+    [[ $status -eq 0 ]] || fail "$call listed: status $status: $out"
+done
+fresh
+printf 'void who(uint16_t uid) {\n    const fs_cred_t *c = files_cred_own(uid);\n    c = files_cred_of((uint16_t)uid);\n    c = files_cred_own(root_uid);\n}\n' \
+    >>"$tmp/t/src/core/log.c"
+printf 'uint16_t f(void) { return 0; }\n// files_cred_own(0) in a comment\n' >"$tmp/t/src/core/c.c"
+run
+[[ $status -eq 0 ]] || fail "a variable's record, a comment: status $status: $out"
 
 # The checkout's own tree is clean.
 out=$(python3 "$root/tools/lint-fixed-creds.py" "$root" 2>&1) || fail "the tree: $out"
