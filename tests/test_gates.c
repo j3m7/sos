@@ -190,11 +190,11 @@ static const count_t expected[] = {
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 1, 0, 1},                // cron edits; its own channel is not the console;
                                                    // cron_restart_allowed(): root, or the runner
-    {"lua/lua_host.c", 0, 0, 1, 0, 0},             // `lua ps` names a root-started script "root"
-    {"lua/lua_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
+    {"lua/lua_host.c", 0, 0, 2, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody
+    {"lua/lua_rights.c", 0, 0, 2, 0, 0},           // who may stop the script: its starter, root; the uid it runs as
     {"files/sdcard.c", 3, 0, 10, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
-    {"mail/mail_cmd.c", 0, 0, 3, 0, 0},
+    {"mail/mail_cmd.c", 0, 0, 4, 0, 0},
     {"man/man.c", 0, 0, 3, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
@@ -202,7 +202,8 @@ static const count_t expected[] = {
     // The file credential: files_cred() gives the user to files_cred_of(), which asks
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
-    {"files/files.c", 0, 0, 2, 0, 0},
+    {"files/files.c", 0, 0, 3, 0, 0},
+    {"ssh/sftp_fs.c", 0, 0, 1, 0, 0},              // a client's chown is root's (permissions.md §10)
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
@@ -245,6 +246,7 @@ static const flags_t expected_flags[] = {
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
     {"mail/mail_cmd.c", 3, 0, 0},
+    {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
     {"shell/complete.c", 3, 3, 0},
