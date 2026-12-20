@@ -158,7 +158,7 @@ if $firmware || $board; then
 else
     echo "needs: review only (no firmware or flash tooling changed)"
 fi
-echo "PR text: \"Fixes #N\" only to close an issue, otherwise \"Part of #N\"; then send it to Reviewer."
+echo "PR text: \"Fixes #N\" only to close an issue, otherwise \"Part of #N\"."
 if ((failed)); then
     echo "pr-ready: NOT ready"
     exit 1
