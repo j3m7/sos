@@ -72,11 +72,15 @@ FULL_RE = re.compile(r"no space|card is full", re.I)
 NOEXEC_RE = re.compile(r"not marked to run|permission denied", re.I)
 
 
+# What a command that went through says (cp: "copied 69 bytes in 18 ms (3 KB/s)"; rm -r: "rm: /d: 1 directory, 0 files deleted"): not an error.
+SUCCESS_RE = re.compile(r"^(?:copied \d+ bytes in .*|rm: .*: \d+ (?:directory|directories), \d+ files? deleted)$", re.M)
+
+
 def classify_shell(out):
     """What a shell line came to, from its output: 'refused' ("permission denied"), 'full' (no
     space: "the card is full"), 'clean' (nothing printed: it went through) or 'other'. A read that
     works prints its file, so only 'refused' passes for a try that must be refused."""
-    text = out.strip()
+    text = SUCCESS_RE.sub("", out).strip()
     if not text:
         return "clean"
     if DENIED_RE.search(text):
@@ -92,12 +96,22 @@ def sftp_denied(stderr):
     return sum(1 for line in stderr.splitlines() if DENIED_RE.search(line))
 
 
-def sftp_batch_refused(stderr, n):
-    """(True, "") when each of the n commands of a batch was refused; else (False, why)."""
-    got = sftp_denied(stderr)
-    if got >= n:
+NOTFOUND_RE = re.compile(r"not found|no such file", re.I)
+
+
+def sftp_batch_refused(stderr, n, stat_first=0):
+    """(True, "") when each of the n commands of a batch was refused; else (False, why).
+    `stat_first` of the commands (get, ls of a path inside a private directory) start with the
+    client's stat, which the board answers "not found" rather than "Permission denied" (what the
+    board does, found on its first dry run); up to that many "not found" lines count for them. Such
+    a command that went through prints no error line, so it is still counted missing."""
+    lines = stderr.splitlines()
+    denied = sum(1 for x in lines if DENIED_RE.search(x))
+    hidden = sum(1 for x in lines if NOTFOUND_RE.search(x) and not DENIED_RE.search(x))
+    if denied + min(hidden, stat_first) >= n and denied >= n - stat_first:
         return True, ""
-    return False, f"{n - got} of {n} sftp commands were not refused; sftp said: {stderr.strip()[:400]!r}"
+    return False, (f"{n - denied - min(hidden, stat_first)} of {n} sftp commands were not refused; "
+                   f"sftp said: {stderr.strip()[:400]!r}")
 
 
 # --- the model of a user's tree ---------------------------------------------------------------
@@ -532,6 +546,12 @@ def separation_sftp_lines(user, other, local, got):
     return ["-" + c for c in cmds]
 
 
+def stat_first_count(lines):
+    """How many of the separation batch's commands the client starts with a stat: a get, and an ls
+    of a path that is not the top of a directory ('ls /home/x/soak', '/sys/log' is read as one)."""
+    return sum(1 for x in lines if x.startswith("-get ") or re.match(r"-ls /home/[^/]+/.+", x))
+
+
 # --- the run ------------------------------------------------------------------------------------
 
 class Soak:
@@ -662,7 +682,7 @@ class Soak:
         lines = separation_sftp_lines(user, other, local, os.path.join(self.tmp, "sep-down"))
         rc, err = self.board.sftp(user, lines)
         stats["sep_tries"] += len(lines)
-        ok, why = sftp_batch_refused(err, len(lines))
+        ok, why = sftp_batch_refused(err, len(lines), stat_first_count(lines))
         if not ok:
             raise SoakFailure("separation (sftp)", f"{user} against {other}: {why}")
         stats["sep_refused"] += len(lines)

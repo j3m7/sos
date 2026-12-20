@@ -32,6 +32,9 @@ def check(cond, what):
 check(ps.classify_shell("cat: /home/claude/x: permission denied\n") == "refused", "shell refusal")
 check(ps.classify_shell("Permission denied") == "refused", "refusal, any case")
 check(ps.classify_shell("") == "clean" and ps.classify_shell(" \n") == "clean", "clean")
+check(ps.classify_shell("copied 69 bytes in 18 ms (3 KB/s)") == "clean", "cp success line")
+check(ps.classify_shell("rm: /home/c/soak/d2: 1 directory, 0 files deleted") == "clean" and ps.classify_shell("rm: /x: 2 directories, 1 file deleted") == "clean", "rm -r success line")
+check(ps.classify_shell("copied 1 bytes in 2 ms\ncp: x: permission denied") == "refused", "refusal beside success line")
 check(ps.classify_shell("hello from the file\n") == "other", "a read that worked isn't a refusal")
 check(ps.classify_shell("cp: the card is full") == "full" and ps.classify_shell("no space") == "full", "full")
 check(ps.classify_shell("mv: no such file") == "other", "no such file isn't a refusal")
@@ -39,6 +42,11 @@ sf = 'remote open("/home/c/x"): Permission denied\nCouldn\'t delete file: Permis
 check(ps.sftp_batch_refused(sf, 2)[0], "sftp, both refused")
 ok, why = ps.sftp_batch_refused(sf, 3)
 check(not ok and "1 of 3" in why, f"sftp, one went through: {why}")
+nf = 'File "/home/c/x" not found.\nremote readdir("/home/c/"): Permission denied\n'
+check(ps.sftp_batch_refused(nf, 2, 1)[0], "a get answered not found counts when it is a stat-first one")
+check(not ps.sftp_batch_refused(nf, 2, 0)[0], "not found alone is no refusal")
+check(not ps.sftp_batch_refused("remote readdir: Permission denied\n", 2, 1)[0], "a silent command is not refused")
+check(ps.stat_first_count(ps.separation_sftp_lines("claude", "jmartinez", "/l", "/g")) == 4, "stat-first commands")
 check(not ps.sftp_batch_refused("", 1)[0], "sftp, silence is not a refusal")
 check(ps.NOEXEC_RE.search("sh: x.sh: not marked to run: chmod +x"), "exec refusal words")
 
