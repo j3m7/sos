@@ -95,7 +95,7 @@ card with no id), and §17's answers that rested on them are history.
 | # | Point | Decided |
 |---|---|---|
 | 1 | Cards from before | Formatted again. Every board that runs an image from before this note has its card made anew with `sd format`, and its users copy their files back, as ext4.md §11 did for the move to ext4. The configuration in flash (users, keys) is untouched: only the card changes |
-| 2 | A card from before, under the new image | Mounted for root and the firmware only, as a card that isn't adopted (§6): every ordinary credential is refused, nothing runs from it, and root copies off over SFTP what is to be kept. `sd adopt` refuses it and says to copy off and `sd format` |
+| 2 | A card from before, under the new image | Mounted for root and the firmware only, as a card that isn't adopted (§6): every ordinary credential is refused, nothing runs from it, and root copies off over SFTP what is to be kept. `sd adopt` (from step 5) refuses it and says to copy off and `sd format` |
 | 3 | Releases | None until the whole of §15 has landed. Between the steps a dev board is formatted once, at step 3, and at step 6 its mail accounts are added again (§15) |
 
 - **Copy off under the new image.** Today's SFTP reports 0755 for every file
@@ -274,11 +274,11 @@ Unix's, cut down to what the board has.
   gains `/home` and `/var/man`, and writes `/sys/owners` (§6). Its own fresh lwext4 format
   leaves the top and `/lost+found` 0777, which it narrows.
 - **Every mount puts it right.** At mount the firmware looks at each directory of the table
-  and each user's three (home, mail, staging), and sets its owner and mode if they
-  differ: a few dozen lookups, and a write only where something is wrong. It is a repair,
-  for a card changed on a computer or a mode root got wrong, not a conversion (§2.2): the
-  card is made in this shape by `sd format`. On a card that isn't adopted (§6) it does
-  nothing.
+  and each user's three (home, mail from step 6 of §15, staging), and sets its owner and
+  mode if they differ: a few dozen lookups, and a write only where something is wrong. It is
+  a repair, for a card changed on a computer or a mode root got wrong, not a conversion
+  (§2.2): the card is made in this shape by `sd format`. On a card that isn't adopted (§6)
+  it does nothing.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
@@ -609,11 +609,13 @@ every account; accounts and mail are in one set of directories for the board.
   user adds their accounts again; the messages sync again from the server.
 - **A store in the old shape is refused, not read.** A card formatted between steps 3 and 6
   of §15 can hold accounts in today's shape, which a dev board needs while the mail reader is
-  tested. In that shape `/var/conf/mail` holds files and `/var/mail` holds `_state`; in the
-  new one each holds only directories named by a uid. When mail finds the old shape it
-  does nothing and says so: root removes the contents of both and adds the accounts again.
-  That is a test, not a conversion, and it can't take an account named `1000` for a user's
-  directory.
+  tested. In that shape `/var/conf/mail` holds an account's file at its top, or
+  `/var/mail/_state` holds an account's state; in the new one each holds only directories
+  named by a uid. When mail finds either it does nothing and says so: root removes the
+  contents of both and adds the accounts again. That is a test, not a conversion, and it
+  can't take an account named `1000` for a user's directory. `sd format` stops making
+  `/var/mail/_state` in step 6, and an empty one that an earlier format made is removed at
+  mount, so a card with no accounts is never refused.
 - **Only version 3 account files are read.** A version 2 file (no owner in its seal) is
   refused wherever it is. `mail owner` seals the password again for its new owner, without
   asking for it.
@@ -822,7 +824,9 @@ Then:
    mail directories, which wait for step 6; the configuration's id and `/sys/owners`
    written by `sd format`, and a card without it mounted for root alone (§6, §2.2), so that
    the repair, the homes and the sweep never touch a card from before. Each dev board's card
-   is copied off, formatted and copied back here, once;
+   is copied off, formatted and copied back here, once. Until step 5 a card whose
+   `/sys/owners` names another configuration (after `config reset`) has no `sd adopt`
+   either: root copies it off and formats it;
    where shells and SFTP start. The first measurements of §13. A board behaves as before
    except that files have their makers' names.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
