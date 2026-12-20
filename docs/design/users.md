@@ -232,8 +232,10 @@ as the key's label. The console stays `console`.
   root on any channel, where `FS_CRED_CONSOLE` was. No path needs the console itself.
 - **Credentials live in a small fixed table**, one per user, root's and the unprivileged one
   beside them. Jobs keep the pointer `files_cred()` gave them (a download, a mail sync, a
-  tree walk), and a job can outlive its shell's memory. A pointer into the table never dangles;
-  a removed user's entry stays, with no rights, until the board restarts.
+  tree walk, a Lua script), and a job can outlive its shell's memory. A pointer into the table
+  never dangles. A removed user's entry becomes "nobody"'s (uid 65534, no flag) at `user del`,
+  so whatever still holds it goes on as nobody, never as the user, and the uid gets no entry
+  again until the board restarts (permissions.md §8).
 - **Privilege is the flag, never `uid == 0`.** A credential with uid 0 and no flag has no
   rights beyond a user's. That is what lets root's scripts run unprivileged.
 - **`files_write_allowed()`** takes the same credential. It is the file commands' check before
@@ -243,8 +245,10 @@ as the key's label. The console stays `console`.
   server sets "the session being served" around each SFTP step (it serves one at a time, from
   the main loop), and the SFTP calls take that session's credential. With none set they take
   the unprivileged one.
-- **Lua scripts** keep the unprivileged credential whoever started them, the console included
-  (decision 8).
+- **A Lua script** has the credential of the shell that starts it, with root's turned into
+  "nobody" (permissions.md §8, decision 3): a script a user starts is that user's, one root or
+  the console starts is "nobody"'s, and so are the boot script and cron's (decision 8: Lua never
+  has root's rights). It is kept with the script, which may outlive its shell (`lua -b`).
 - **Cron's runner** keeps it too. The table file is written with root's, where the console's
   is named today.
 - **The unprivileged credential gets a uid of its own** (65534, "nobody") where it has 0 today,

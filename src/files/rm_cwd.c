@@ -8,6 +8,7 @@
 
 #include <string.h>
 
+#include "files/files.h"
 #include "files/samepath.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_host.h"
@@ -16,20 +17,20 @@
 
 // Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
 // compare counts as inside.
-bool rm_cwd_within(const char *top, const char *path) {
-    samepath_t r = samepath_move(top, path);
+bool rm_cwd_within(const fs_cred_t *who, const char *top, const char *path) {
+    samepath_t r = samepath_move(who, top, path);
     return r != SAMEPATH_APART;
 }
 
 const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
     *who = NULL;
-    if (!strcmp(path, "/") || rm_cwd_within(path, sh->cwd))
+    if (!strcmp(path, "/") || rm_cwd_within(files_cred(sh), path, sh->cwd))
         return "is the current directory or above it";
     for (unsigned i = 0;; i++) {            // a directory another session is in
         const shell_t *other = shell_nth(i);
         if (!other)
             break;
-        if (other != sh && rm_cwd_within(path, other->cwd)) {
+        if (other != sh && rm_cwd_within(files_cred(sh), path, other->cwd)) {
             *who = other->io ? other->io->name : "?";
             return "another shell's working directory is in it";
         }
@@ -39,7 +40,7 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
         const char *cwd = script_cwd_nth(i, &owner);
         if (!cwd)
             break;
-        if (rm_cwd_within(path, cwd)) {
+        if (rm_cwd_within(files_cred(sh), path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a running script's working directory is in it";
         }
@@ -47,7 +48,7 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
 #if SOS_HAVE_LUA
     const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
     const char *lua_cwd = lua_host_cwd(&lua_owner);
-    if (lua_cwd && rm_cwd_within(path, lua_cwd)) {
+    if (lua_cwd && rm_cwd_within(files_cred(sh), path, lua_cwd)) {
         *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
         return "a running Lua script's working directory is in it";
     }

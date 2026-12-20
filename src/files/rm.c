@@ -229,7 +229,8 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     if (why)
         return why;
     for (int i = 0; i < RM_RUNNING_MAX; i++)
-        if (running[i] && (rm_cwd_within(path, running[i]->top) || rm_cwd_within(running[i]->top, path)))
+        if (running[i] && (rm_cwd_within(files_cred(sh), path, running[i]->top) ||
+                            rm_cwd_within(files_cred(sh), running[i]->top, path)))
             return "another rm -r is deleting it, or a tree around it";
     return NULL;
 }
@@ -256,7 +257,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     // is it" (#1011: in a large directory each lookup scans it). Not found (or too long to
     // compare), fs_stat() says why, as f_stat() did.
     samepath_stat_t ps = {0};
-    samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(path, sh->cwd, &ps, NULL)
+    samepath_t in_cwd = strcmp(path, "/") ? samepath_move_stat(files_cred(sh), path, sh->cwd, &ps,
+                                                                NULL)
                                           : SAMEPATH_INSIDE;
     fs_err_t err = FS_OK;
     bool dir = ps.found && ps.st.kind == FS_KIND_DIR;

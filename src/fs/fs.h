@@ -79,7 +79,7 @@ typedef struct {
 #define FS_UID_NOBODY   65534           // the unprivileged credential's uid and gid (users.md §7)
 
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
-extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_USER;         // "nobody": no shell, cron's runner, root's Lua
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
 
 // May `who` change `path`: false for a protected path unless `who` has FS_CRED_ROOT or

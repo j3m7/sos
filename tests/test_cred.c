@@ -44,6 +44,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 
 #define ALICE 1000
 #define BOB   1001
+#define CAROL 1002
 
 static const shell_io_t io_console = {.name = "console", .console = true};
 static const shell_io_t io_ssh = {.name = "ssh", .console = false};
@@ -115,10 +116,43 @@ TEST(a_record_never_moves_or_changes_meaning) {
     CHECK(a->uid == keep.uid && a->gid == keep.gid && a->flags == keep.flags);
 }
 
+// A `lua -b` script keeps the record its start took (lua_host.c: files_cred_own() of its starter,
+// lua_script_uid()): the shell ended and its slot used again by another user, the record is still
+// hers, at the same place.
+TEST(a_kept_record_outlives_its_shell) {
+    shell_t sh = shell_as(&io_ssh, ALICE);
+    const fs_cred_t *kept = files_cred_own(sh.uid);
+    memset(&sh, 0, sizeof(sh));                     // the shell is gone
+    sh = shell_as(&io_ssh, BOB);                    // and its slot is bob's
+    CHECK(files_cred(&sh) != kept);
+    CHECK(kept == files_cred_of(ALICE) && kept->uid == ALICE && kept->flags == 0);
+}
+
+// `user del` (permissions.md §8): the record a job or a script still holds becomes "nobody"'s in
+// place, the pointer unchanged; the uid gets no record again, and no shell of hers is anyone but
+// nobody. Another user's record, root's and nobody's are untouched.
+TEST(a_removed_users_record_becomes_nobodys) {
+    const fs_cred_t *carol = files_cred_own(CAROL), *bob = files_cred_of(BOB);
+    CHECK(carol && carol->uid == CAROL);
+    shell_t sh = shell_as(&io_ssh, CAROL);
+    CHECK(files_cred(&sh) == carol);
+    files_cred_removed(CAROL);
+    CHECK_EQ(carol->uid, FS_UID_NOBODY);            // what held it is nobody now
+    CHECK_EQ(carol->gid, FS_UID_NOBODY);
+    CHECK_EQ(carol->flags, 0);
+    CHECK(files_cred_own(CAROL) == NULL);           // no login, no script as her
+    CHECK(files_cred_of(CAROL) == &FS_USER);
+    CHECK(files_cred(&sh) == &FS_USER);             // a shell of hers not yet ended
+    CHECK(files_cred_of(BOB) == bob && bob->uid == BOB);
+    files_cred_removed(SHELL_UID_ROOT);             // nothing to do for root or nobody
+    files_cred_removed(SHELL_UID_NOBODY);
+    CHECK(FS_ROOT.flags == FS_CRED_ROOT && FS_USER.uid == FS_UID_NOBODY);
+    CHECK(files_cred_own(SHELL_UID_ROOT) == &FS_ROOT);
+}
+
 // Users added and removed often enough to use up the table: the uids that have no room get the
 // unprivileged credential, never another user's record and never root's; the records already
-// given out stay as they were. (A removed user's record is no different from a live one's: the
-// table doesn't know about removal, and a uid is not given out again.)
+// given out stay as they were.
 TEST(a_full_table_gives_the_unprivileged_credential) {
     const fs_cred_t *first[64];
     unsigned have = 0, none = 0;
@@ -430,6 +464,8 @@ TEST_MAIN(
     RUN(root_over_ssh_has_roots_credential_too);
     RUN(a_user_has_a_record_of_their_own_with_no_flag);
     RUN(a_record_never_moves_or_changes_meaning);
+    RUN(a_kept_record_outlives_its_shell);
+    RUN(a_removed_users_record_becomes_nobodys);
     RUN(uid_0_alone_is_no_privilege);
     RUN(the_rule_of_where_root_may_act_is_one_function);
     RUN(only_root_may_change_a_protected_path);

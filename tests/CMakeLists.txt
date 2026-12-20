@@ -110,9 +110,13 @@ if (PYTHON3_EXE)
     # tools/lint-sd-log.py: the card's core 1 code logs through sd_log() (card-jobs.md §5.4).
     add_test(NAME lint_sd_log COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-sd-log.py ${SOS_ROOT})
     add_test(NAME lint_sd_log_check COMMAND ${SOS_ROOT}/tools/test/lint-sd-log-test.sh)
+    # tools/lint-fixed-creds.py: every fixed credential outside src/fs is listed with its reason
+    # (permissions.md §8, §14).
+    add_test(NAME lint_fixed_creds COMMAND ${PYTHON3_EXE} ${SOS_ROOT}/tools/lint-fixed-creds.py ${SOS_ROOT})
+    add_test(NAME lint_fixed_creds_check COMMAND ${SOS_ROOT}/tools/test/lint-fixed-creds-test.sh)
 else()
     # Said, so a missing interpreter isn't a quietly shorter suite (CI fails on the warning, #551).
-    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers and lint_sd_log tests are skipped")
+    message(WARNING "python3 not found: the lint_messages, lint_console_only, lint_fs_headers, lint_sd_log and lint_fixed_creds tests are skipped")
 endif()
 
 # src/ssh/pico-sshd/ringbuffer.c: buffers for all SSH session I/O.

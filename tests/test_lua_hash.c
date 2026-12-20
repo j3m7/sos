@@ -156,7 +156,7 @@ static const char *run_file(unsigned alg, const char *path, size_t cap, uint64_t
     *steps = 0;
     const char *err = lua_hash_step(LUA_HASH_BEGIN, alg, NULL, 0, out, &n);
     while (!err) {
-        err = lua_hash_file(path, buf, cap, budget_us, &got);
+        err = lua_hash_file(&FS_USER, path, buf, cap, budget_us, &got);
         ++*steps;
         CHECK(holders == (int)fs_mem_open_files());     // held exactly while open
         CHECK_EQ(fs_mem_write_opens(), 0);              // opened to read only
@@ -228,17 +228,17 @@ static void files(void) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     uint8_t buf[16];
     uint64_t got;
-    CHECK(!strcmp(lua_hash_file(file_path, buf, sizeof(buf), 1, &got), "no hash running"));
+    CHECK(!strcmp(lua_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
     uint8_t out[LUA_HASH_MAX];
     size_t n;
     CHECK(!lua_hash_step(LUA_HASH_BEGIN, LUA_HASH_SHA256 | LUA_HASH_HMAC, (const uint8_t *)"k", 1,
                          out, &n));
-    CHECK(!strcmp(lua_hash_file(file_path, buf, sizeof(buf), 1, &got), "no hash running"));
+    CHECK(!strcmp(lua_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
 
     // Stopped in the middle (Ctrl-C): the file stays open until the hash is dropped, or the next
     // one begins.
     CHECK(!lua_hash_step(LUA_HASH_BEGIN, LUA_HASH_SHA256, NULL, 0, out, &n));
-    CHECK(!lua_hash_file(file_path, buf, sizeof(buf), 1, &got));
+    CHECK(!lua_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got));
     CHECK_EQ(got, sizeof(buf));
     CHECK_EQ(fs_mem_open_files(), 1);
     CHECK_EQ(holders, 1);
@@ -246,7 +246,7 @@ static void files(void) {
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
     CHECK(!lua_hash_step(LUA_HASH_BEGIN, LUA_HASH_SHA256, NULL, 0, out, &n));
-    CHECK(!lua_hash_file(file_path, buf, sizeof(buf), 1, &got));
+    CHECK(!lua_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got));
     CHECK_HEX(run_file(LUA_HASH_SHA256, file_path, 4096, 1, &steps), want);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);

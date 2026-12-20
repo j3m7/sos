@@ -866,6 +866,22 @@ Then:
    files are in the user's staging directory; `cron.tab` is written private.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
+   *Built:* `lua_script_uid()` (`lua_rights.c`) maps the starting shell to a uid, root's, cron's
+   runner's and no shell's to "nobody"; `start_job()` (`lua_host.c`) keeps
+   `files_cred_own()` of it as `script_cred` for the job, refusing the start without a record,
+   and every file call core 0 serves for the script is made with it (`lua_held_t.who`,
+   `lua_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
+   `rm_cwd_within()` take the caller's credential. The fixed credentials outside `src/fs`, 62
+   uses, were checked one by one: those that served a script or a typed path took the
+   script's or the caller's, the rest name the firmware's own paths (the log, the layout,
+   homes and staging, `cron.tab`, the roots file, the manual and the zones, and mail's
+   account files until step 6) and are listed with their reasons in
+   `tools/lint-fixed-creds.allow`, which `tools/lint-fixed-creds.py` (`just lint`) holds the
+   tree to. `user del` stops a script of the user's (`lua_host_stop_user()`) and turns their
+   record into "nobody"'s (`files_cred_removed()`, `files.c`; the uid gets none again until the
+   restart); their sessions end at sshd's next pass, and their jobs, a mail command among them,
+   with the shells. The lint's second half of §14, the places that run a file from the card,
+   comes with the execute flag in step 7.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and
    the reserves (§11).
 6. **Mail per user** (§9): the resolver, the owner's credential for an account's files,

@@ -22,8 +22,8 @@
 // LUA_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
-// as FS_USER: a script's reads are SFTP's, even when it was started on the console (lua_host.c,
-// req_may_write()). Results are the layer's (fs_strerror() words them), or one of lua_held's own
+// as the script (`who`, docs/design/permissions.md §8): its starter's credential, with root's
+// turned into "nobody" (lua_host.c, lua_script_uid()). Results are the layer's (fs_strerror() words them), or one of lua_held's own
 // two below.
 //
 // No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over
@@ -62,6 +62,8 @@ typedef struct {
     uint64_t carry_place;   // DIR: the place after carry (fs_dir_tell())
     uint32_t opens;         // fs_open/fs_opendir calls since boot (for the tests)
     uint32_t hold;          // the files hold while f or d is open (files/holds.h, #849)
+    const fs_cred_t *who;   // whose the opens and stats are: the running script's, set by
+                            // lua_host.c at each start; NULL is "nobody" (FS_USER)
 } lua_held_t;
 
 // The results of a read or a list: an fs_err_t (FS_OK, or the layer's failure), or one of these

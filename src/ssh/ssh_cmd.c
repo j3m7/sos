@@ -20,7 +20,11 @@
 #include "core/settings.h"
 #include "ssh/sshd.h"
 #if SOS_HAVE_FILES
+#include "files/files.h"
 #include "files/sdcard.h"
+#endif
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
 #endif
 
 // --- users ---------------------------------------------------------------------------------------
@@ -128,6 +132,19 @@ static void user_del(shell_t *sh, const char *name) {
     if (keys)
         shell_eprintf(sh, " and %u key%s listed for no one else", keys, keys == 1 ? "" : "s");
     shell_eprintf(sh, "\n");
+    // Nothing runs on as them (docs/design/permissions.md §8). Their sessions end at sshd's next
+    // pass, their key no longer listed for them (sshd_poll(), detach_poll()), and every job of
+    // those shells with them, a mail command among them (mail runs only as a shell's job). A
+    // `lua -b` script outlives its shell: stopped here. And the credential record anything late
+    // may still hold (a job not yet ended, the script until it stops) becomes "nobody"'s.
+#if SOS_HAVE_LUA
+    if (uid > 0 && lua_host_stop_user((uint16_t)uid))
+        shell_eprintf(sh, "stopping %s's Lua script\n", name);
+#endif
+#if SOS_HAVE_FILES
+    if (uid > 0)
+        files_cred_removed((uint16_t)uid);
+#endif
     // The files stay (docs/design/permissions.md §5), shown by the uid's number from now on.
     shell_eprintf(sh, "files kept: %s/%s and whatever %s owned, shown as uid %d ('chown -R' "
                       "or 'rm -r' them)\n", CARD_HOME, name, name, uid);
