@@ -27,7 +27,7 @@ shell, SSH included, and each shell has its own working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
-| `sd format [plain]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery |
+| `sd format [plain] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | root: mount the card again after `sd unmount` or a card job |
