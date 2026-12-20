@@ -28,6 +28,7 @@
 #include "core/settings.h"
 #include "shell/record.h"
 #if SOS_HAVE_FILES
+#include "files/files.h"
 #include "files/sdcard.h"
 #include "ssh/sftp_fs.h"
 #endif
@@ -562,15 +563,52 @@ static unsigned list_detached(shell_t *sh, const ssh_shell_t *self, const char *
     return shown;
 }
 
+// Sessions held by ordinary users (not root), and by which slots: set when a slot's login was
+// admitted (session_login_ok()), cleared when the connection is gone. Detached shells have no
+// slot and are not counted, as the slot limit does not count them.
+static bool slot_ordinary[SOS_SSH_MAX_SESSIONS];
+
 // The login a session was made with, checked once more where the session starts (shell or SFTP;
 // docs/design/users.md §5.2): a key and a user were recorded, and the key is still listed for
-// that user. If not, the session is ended before it gets a shell or serves a file.
+// that user. If not, the session is ended before it gets a shell or serves a file. Then the rules
+// that need the user (permissions.md §8, §11): the user has a credential record of their own, and
+// ordinary users hold at most SOS_SSH_MAX_SESSIONS - 1 sessions, the last being root's.
 static bool session_login_ok(unsigned i, ssh_session_t *ss) {
-    if (ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len))
+    slot_ordinary[i] = false;
+    if (!ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len)) {
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                "sshd: session %u has no login that is still valid (no key recorded, or it is no "
+                "longer listed for its user): ended", i + 1);
+        ssh_session_disconnect(ss);
+        ss->busy = false;
+        return false;
+    }
+#if SOS_HAVE_FILES
+    const fs_cred_t *cred = files_cred_own(ss->auth_user);
+    bool root = cred && (cred->flags & FS_CRED_ROOT);
+    bool has_cred = cred != NULL;
+#else
+    bool root = shell_user_is_root(ss->auth_user);
+    bool has_cred = true;
+#endif
+    unsigned held = 0;
+    for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++)
+        if (k != i && slot_ordinary[k])
+            held++;
+    ssh_admit_t r = ssh_login_admit(root, has_cred, held, SOS_SSH_MAX_SESSIONS);
+    if (r == SSH_ADMIT_OK) {
+        slot_ordinary[i] = !root;
         return true;
-    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-            "sshd: session %u has no login that is still valid (no key recorded, or it is no "
-            "longer listed for its user): ended", i + 1);
+    }
+    const char *user = config_user_name(settings(), ss->auth_user);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "sshd: a login as %s refused: %s (session %u)",
+            user ? user : "?", ssh_admit_why(r), i + 1);
+    if (!ss->sftp) {                        // SFTP's channel carries packets, not text
+        char msg[128];
+        int n = snprintf(msg, sizeof(msg), "%s\r\n", ssh_admit_tell(r));
+        ssh_session_write(ss, msg, n);
+        ssh_session_send_output(ss);
+    }
     ssh_session_disconnect(ss);
     ss->busy = false;
     return false;
@@ -698,6 +736,7 @@ void sshd_stop(void) {
     for (unsigned i = 0; i < server->max_sessions; i++) {
         session_end(i);
         session_ids[i] = 0;
+        slot_ordinary[i] = false;
     }
     ssh_server_destroy(server);         // closes the connections and the listener
     server = NULL;
@@ -716,6 +755,7 @@ void sshd_poll(void) {
         if (ss->cstate != CS_CONNECT) {
             session_dropped(i);
             session_ids[i] = 0;
+            slot_ordinary[i] = false;
             continue;
         }
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {

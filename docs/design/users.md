@@ -450,6 +450,7 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
      idle limit for root logins, the same 10 minutes as the console.
    - *Ordinary users can occupy every SSH session slot* and so keep root out remotely; the
      console is the way back. A slot kept for root would be a change to the session table.
+     *Built* (permissions.md §15 step 2): ordinary users hold at most 2 of the 3 sessions.
    - *A pin root sets over SSH stays driven* until it is set again or the board restarts: the
      console's lock does not take it back, as it is not the console's.
    - *Lua and cron stay unprivileged* as §8.3 says: a cron task runs with an ordinary user's

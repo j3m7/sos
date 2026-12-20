@@ -814,6 +814,10 @@ First, two steps that store nothing new on the card:
    working. Until step 7 a user can still read the log's files directly; the commands are
    closed first because they are independent.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
+   *Built:* `session_login_ok()` in `sshd.c` decides both once the user is known, with
+   `ssh_login_admit()` and `files_cred_own()`. The count is of the slots other ordinary users
+   hold (shell or SFTP; detached shells hold none); root's sessions are not counted, so the
+   users' limit is 2 whoever else is logged in, and three of root's are fine.
 
 Then:
 

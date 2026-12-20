@@ -142,6 +142,15 @@ TEST(a_full_table_gives_the_unprivileged_credential) {
     CHECK(files_cred_of(3000 + 63) == &FS_USER);
     // Root's record is not in that table's way.
     CHECK(files_cred_of(0) == &FS_ROOT);
+    // A login asks for a record of the user's own instead (files_cred_own()) and is refused
+    // without one: the full table has none for a new uid, and still has the ones it gave.
+    CHECK(files_cred_own(3000 + 63) == NULL);
+    CHECK(files_cred_own(5000) == NULL);
+    for (unsigned i = 0; i < have; i++)
+        CHECK(files_cred_own((uint16_t)(3000 + i)) == first[i]);
+    CHECK(files_cred_own(SHELL_UID_ROOT) == &FS_ROOT);       // root and nobody never need room
+    CHECK(files_cred_own(SHELL_UID_NOBODY) == &FS_USER);
+    CHECK(files_cred_of(5000) == &FS_USER);                  // the others' answer is unchanged
 }
 
 // --- who may change a protected path (the invariant of step 3) ---------------------------------

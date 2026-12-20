@@ -270,6 +270,85 @@ TEST(config_reset_ends_every_session) {
     CHECK_EQ(named("alice", &key_a), SSH_LOGIN_NO_USER);
 }
 
+// --- who is admitted once the user is known (permissions.md §8, §11) ---------------------------
+
+#define SLOTS 3                             // SOS_SSH_MAX_SESSIONS
+
+// A model of sshd.c's slots: each is free, an ordinary user's or root's, and a login takes a free
+// one (a full board is "busy" before any rule is asked) and is then asked ssh_login_admit() with
+// the ordinary sessions the others hold, as session_login_ok() counts them.
+typedef struct {
+    int who[SLOTS];                         // 0 free, 1 ordinary, 2 root
+} board_t;
+
+#define LOGIN_BUSY 100
+
+static int login(board_t *b, bool root, bool has_cred) {
+    int free_slot = -1;
+    unsigned held = 0;
+    for (int i = 0; i < SLOTS; i++) {
+        if (!b->who[i] && free_slot < 0)
+            free_slot = i;
+        held += b->who[i] == 1;
+    }
+    if (free_slot < 0)
+        return LOGIN_BUSY;
+    ssh_admit_t r = ssh_login_admit(root, has_cred, held, SLOTS);
+    if (r == SSH_ADMIT_OK)
+        b->who[free_slot] = root ? 2 : 1;   // else the session is disconnected: the slot stays free
+    return (int)r;
+}
+
+TEST(two_users_then_a_third_is_refused_and_root_is_admitted) {
+    board_t b = {{0}};
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_OK);
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_OK);
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_LAST_FOR_ROOT);
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_LAST_FOR_ROOT);      // and again: the slot is free
+    CHECK_EQ(login(&b, true, true), SSH_ADMIT_OK);                  // root takes the last
+    CHECK_EQ(login(&b, true, true), LOGIN_BUSY);                    // all three are held now
+}
+
+TEST(a_user_that_logs_out_makes_room_for_another_user) {
+    board_t b = {{0}};
+    login(&b, false, true);
+    login(&b, false, true);
+    b.who[0] = 0;
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_OK);
+}
+
+TEST(roots_sessions_do_not_lower_the_users_limit_beyond_the_rule) {
+    // The limit counts the users' own sessions only: 2, whoever else is logged in.
+    CHECK_EQ(ssh_login_admit(false, true, 0, SLOTS), SSH_ADMIT_OK);
+    CHECK_EQ(ssh_login_admit(false, true, 1, SLOTS), SSH_ADMIT_OK);
+    CHECK_EQ(ssh_login_admit(false, true, 2, SLOTS), SSH_ADMIT_LAST_FOR_ROOT);
+    // Root holding sessions takes slots the board has, nothing more: a user is still admitted
+    // beside two of root's, and turned away only for want of a free slot.
+    board_t b = {{0}};
+    CHECK_EQ(login(&b, true, true), SSH_ADMIT_OK);
+    CHECK_EQ(login(&b, true, true), SSH_ADMIT_OK);
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_OK);
+    CHECK_EQ(login(&b, false, true), LOGIN_BUSY);
+    // Three of root's are fine.
+    board_t r = {{0}};
+    for (int i = 0; i < SLOTS; i++)
+        CHECK_EQ(login(&r, true, true), SSH_ADMIT_OK);
+}
+
+TEST(a_user_with_no_credential_record_is_refused_and_root_never_is) {
+    board_t b = {{0}};
+    CHECK_EQ(login(&b, false, false), SSH_ADMIT_NO_CRED);
+    CHECK_EQ(login(&b, false, true), SSH_ADMIT_OK);                 // one with a record, still
+    CHECK_EQ(login(&b, true, true), SSH_ADMIT_OK);
+}
+
+TEST(a_refusal_says_why_in_the_log_and_to_the_user) {
+    CHECK(strstr(ssh_admit_why(SSH_ADMIT_LAST_FOR_ROOT), "kept for root"));
+    CHECK(strstr(ssh_admit_tell(SSH_ADMIT_LAST_FOR_ROOT), "last session is kept for root"));
+    CHECK(strstr(ssh_admit_why(SSH_ADMIT_NO_CRED), "credential"));
+    CHECK(strstr(ssh_admit_tell(SSH_ADMIT_NO_CRED), "needs a restart"));
+}
+
 TEST_MAIN(
     RUN(a_listed_key_logs_in_as_each_of_its_users);
     RUN(a_key_listed_for_another_user_only_is_refused);
@@ -287,4 +366,9 @@ TEST_MAIN(
     RUN(user_del_ends_that_users_sessions_not_the_same_keys_other_user);
     RUN(removing_a_different_user_from_a_shared_key_ends_nothing_of_the_others);
     RUN(config_reset_ends_every_session);
+    RUN(two_users_then_a_third_is_refused_and_root_is_admitted);
+    RUN(a_user_that_logs_out_makes_room_for_another_user);
+    RUN(roots_sessions_do_not_lower_the_users_limit_beyond_the_rule);
+    RUN(a_user_with_no_credential_record_is_refused_and_root_never_is);
+    RUN(a_refusal_says_why_in_the_log_and_to_the_user);
 )

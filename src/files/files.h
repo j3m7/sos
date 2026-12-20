@@ -60,6 +60,11 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // fixed table of credentials has no room for gets FS_USER, never another user's.
 const fs_cred_t *files_cred_of(uint16_t uid);
 
+// The record of uid's own, made if there is room for it: NULL when the table is full and has none
+// for this uid (files_cred_of() gives FS_USER then). What an SSH login asks, so that a user
+// without a record of their own is refused and never works as "nobody".
+const fs_cred_t *files_cred_own(uint16_t uid);
+
 // Until a sync, what a writer wrote is only promised to reach the card within the backend's limits
 // (fs.h, fs_sync()), so a reset can lose it (#218; under FatFs `ls` also saw a new file at size 0
 // and date zero until then). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar,
