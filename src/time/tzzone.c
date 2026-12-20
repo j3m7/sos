@@ -695,6 +695,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // looks at what root installs (permissions.md §7).
     if (!sdcard_mount(sh))
         return;
+    files_warn_untrusted(sh, "timectl zone install --from", src);
     // The person's file, read as the console's shell (files_cred(): FS_ROOT).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;

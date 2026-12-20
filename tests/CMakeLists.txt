@@ -1895,6 +1895,7 @@ add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
 if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
+        ${SOS_ROOT}/src/files/untrusted.c
         ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -1914,6 +1915,7 @@ endif()
 # checks, damaged and hostile files, Ctrl-C, and --from plain or gzipped.
 if (TARGET wolfcrypt_host)
     add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c
+        ${SOS_ROOT}/src/files/untrusted.c
         ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/time/tzbundle.c
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -1979,6 +1981,7 @@ add_test(NAME glob_fs COMMAND test_glob_fs)
 # memory (FS_MEM_SRC; over ext4 as its twin): reads from an offset, the identity script.c
 # compares (decision 23), the results its failures are worded from, the shell's cred.
 add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
+        ${SOS_ROOT}/src/files/untrusted.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

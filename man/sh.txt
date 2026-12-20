@@ -86,10 +86,22 @@ RIGHTS
     each line: a script that is unmarked, given away or changed while it
     runs stops at the line where it is seen.
 
-    A script can be anywhere: no place is trusted for a root shell any more.
-    What a root shell runs is only what the file's mode lets it run, so
-    read what you mark. Cron's scripts and the boot script run as
-    "nobody" (man cron), so they need the x and the read bit for others;
+    A script can be anywhere: no place is trusted for a root shell any more,
+    and root is not refused a file somebody else can change. A root shell
+    says so once, before it runs one that isn't root's, or that group or
+    others can write:
+
+        sh: warning: /tmp/x.sh isn't root's, or group or others can write
+        it: read it before you trust it
+
+    and runs it anyway. That is the limit: the warning is only a line, and
+    a file can change between the warning and the run, or between two
+    lines of a long script (the check at each line sees it, if its owner
+    or mode changed, but not a file rewritten in place by its owner). Keep
+    what root runs in root's files at 0755 or less.
+
+    Cron's scripts and the boot script run as "nobody" (man cron), so they
+    need the x and the read bit for others;
     Lua scripts ('lua <file>') never have root's rights, wherever they
     are.
 

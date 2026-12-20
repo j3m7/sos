@@ -386,6 +386,38 @@ static void shell_of(uint16_t uid) {
     strcpy(sh.user, uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "alice" : "bob");
 }
 
+// A root shell is told, once, before it runs a file that isn't root's or that group or others can
+// write (permissions.md §7 doesn't refuse it): nothing for a root-owned file nobody else may
+// write, nothing for another user's shell, nothing for a file that isn't there.
+TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
+    static const char want[] =
+        "sh: warning: /s.sh isn't root's, or group or others can write it: read it before you trust it\n";
+    static const struct { uint16_t owner; unsigned mode; bool warns; } rows[] = {
+        {0, 0755, false}, {0, 0700, false}, {0, 0644, false}, {0, 0775, true}, {0, 0757, true},
+        {0, 0777, true}, {0, 0664, true}, {1000, 0755, true}, {FS_UID_NOBODY, 0700, true},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        card();
+        put_as(rows[i].owner, rows[i].mode, "/s.sh", "echo\n");
+        shell_of(SHELL_UID_ROOT);
+        CHECK(resolved("/s.sh") != NULL);
+        if (rows[i].warns ? strcmp(said, want) : said[0] != '\0') {
+            printf("row %zu (owner %u, mode %o): said \"%s\"\n", i, (unsigned)rows[i].owner,
+                   rows[i].mode, said);
+            CHECK(0);
+        }
+        shell_of(1000);                                  // an ordinary user's shell: no word
+        CHECK(resolved("/s.sh") != NULL);
+        CHECK_EQ(said[0], '\0');
+        card_end();
+    }
+    card();
+    shell_of(SHELL_UID_ROOT);
+    CHECK(resolved("/missing.sh") != NULL);              // not there: the read says so, not this
+    CHECK_EQ(said[0], '\0');
+    card_end();
+}
+
 TEST(a_script_is_read_to_run_by_owner_and_mode) {
     card();
     for (size_t i = 0; i < sizeof(run_rows) / sizeof(run_rows[0]); i++) {
@@ -463,6 +495,7 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
 
 TEST_MAIN(
     RUN(any_path_resolves_for_every_shell);
+    RUN(root_is_warned_about_a_file_that_is_not_roots_alone);
     RUN(a_script_is_read_to_run_by_owner_and_mode);
     RUN(the_way_to_a_script_needs_search_on_each_directory);
     RUN(a_script_unmarked_given_away_or_swapped_between_two_reads);

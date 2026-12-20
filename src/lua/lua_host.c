@@ -1736,6 +1736,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         const char *no_run = may_run(cred, path);
         if (no_run)
             return no_run;
+        // A root shell's `lua <file>` or `lua -b <file>`: say so if the file isn't root's alone
+        // to change (it runs as "nobody", but it is what root typed).
+        if (sh)
+            files_warn_untrusted(sh, "lua", path);
     }
 #endif
     if (!alloc_buffers())

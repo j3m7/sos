@@ -24,7 +24,10 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
         shell_eprintf(sh, "sh: path too long\n");
         return false;
     }
-    return sdcard_mount(sh);
+    if (!sdcard_mount(sh))
+        return false;
+    files_warn_untrusted(sh, "sh", path);     // root's shell runs it with root's rights
+    return true;
 }
 
 // What `path` is: FS_OK and whether it is a directory, its time, owner and mode, or why not. The

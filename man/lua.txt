@@ -53,6 +53,10 @@ DESCRIPTION
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.
 
+    A root shell that starts a script file that isn't root's, or that group
+    or others can write, prints one warning line first and runs it as
+    usual (see 'man sh').
+
     A script works on the card's files as the user who started it, in the
     background too, and what it writes is that user's. One root starts, on
     the console or over SSH, works as "nobody" (uid 65534), as the boot

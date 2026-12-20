@@ -603,6 +603,28 @@ TEST(from_the_root_a_colon_or_a_directory_is_no_file) {
 // permissions.md §7: the path rule is gone. --from takes a file from any path root can read, the
 // path as it resolves (the working directory, "..", a trailing '/'): the inbox, the top of the
 // card, /tmp, wherever it is.
+// Root is told before a file that isn't root's alone to change is installed (it still is).
+TEST(from_warns_root_about_a_file_others_can_write) {
+    static const char word[] =
+        "timectl zone install --from: warning: /zones.bundle isn't root's, or group or others can write it: read it before you trust it\n";
+    static const struct { uint16_t owner; unsigned mode; bool warns; } rows[] = {
+        {0, 0644, false}, {0, 0600, false}, {0, 0664, true}, {0, 0666, true}, {1000, 0644, true},
+    };
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        start();
+        write_file("/zones.bundle", bundle.data, bundle.len);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/zones.bundle", rows[i].owner, rows[i].owner), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/zones.bundle", (uint16_t)rows[i].mode), FS_OK);
+        tz("install --from /zones.bundle");
+        bool said_it = strstr(out, word) != NULL;
+        if (said_it != rows[i].warns || !installed()) {
+            printf("row %u: warned %d, wanted %d\n%s", i, said_it, rows[i].warns, out);
+            CHECK(0);
+        }
+        finish();
+    }
+}
+
 TEST(from_takes_a_file_from_anywhere) {
     static const char *const from[][2] = {              // {working directory, name}
         {"/", "/var/inbox/zones.bundle"}, {"/", "/zones.bundle"}, {"/", "/tmp/zones.bundle"},
@@ -954,6 +976,7 @@ TEST_MAIN(
     RUN(setting_the_zone_is_roots_on_any_channel);
     RUN(from_the_root_a_colon_or_a_directory_is_no_file);
     RUN(from_takes_a_file_from_anywhere);
+    RUN(from_warns_root_about_a_file_others_can_write);
     RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);

@@ -1251,6 +1251,29 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
 // (the inbox, the top of the card, /tmp, a spelling that goes round by "..", a relative name from
 // the working directory); a file that isn't there is the layer's "no such file", not a refusal
 // for its place, and nothing is installed or removed then.
+// Root is told before a file that isn't root's alone to change is installed (the install still
+// goes on): one line, and none for a root-owned file nobody else writes.
+TEST(from_warns_root_about_a_file_others_can_write) {
+    static const char word[] =
+        "man install --from: warning: /man.tgz isn't root's, or group or others can write it: read it before you trust it\n";
+    static const struct { uint16_t owner; unsigned mode; bool warns; } rows[] = {
+        {0, 0644, false}, {0, 0600, false}, {0, 0664, true}, {0, 0666, true}, {1000, 0644, true},
+    };
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        start();
+        put_file("/man.tgz", pages);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/man.tgz", rows[i].owner, rows[i].owner), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/man.tgz", (uint16_t)rows[i].mode), FS_OK);
+        man("install --from /man.tgz");
+        bool said_it = strstr(out, word) != NULL;
+        if (said_it != rows[i].warns || !strstr(out, "2 pages installed")) {
+            printf("row %u: warned %d, wanted %d\n%s", i, said_it, rows[i].warns, out);
+            CHECK(0);
+        }
+        finish();
+    }
+}
+
 TEST(from_takes_a_file_from_anywhere) {
     static const char *const from[][2] = {          // {cwd, name}
         {"/", "/var/inbox/man.tgz"}, {"/", "/man.tgz"}, {"/", "/tmp/man.tgz"},
@@ -1518,6 +1541,7 @@ TEST_MAIN(
     RUN(clean_by_root_over_ssh_asks_and_removes);
     RUN(from_is_roots_not_a_users);
     RUN(from_takes_a_file_from_anywhere);
+    RUN(from_warns_root_about_a_file_others_can_write);
     RUN(a_partial_install_never_cleans);
     RUN(many_old_pages_over_two_questions);
     RUN(a_stop_or_card_change_before_the_pages_installs_nothing);

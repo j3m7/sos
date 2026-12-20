@@ -40,6 +40,13 @@ char **files_copy_names(int n, const char *const *names);
 // firmware's own writers (FS_SYSTEM: the log files, config saves) do not come here.
 void files_note_change(shell_t *sh, const char *path);
 
+// A root shell that is about to run or install the file at `path` (resolved) says so on its error
+// stream when the file isn't root's, or has the write bit for group or others: what it holds is
+// then not only root's to say (permissions.md §7 keeps no path rule, and doesn't refuse). One
+// line, `cmd: warning: ...`; nothing for another shell, a file that isn't there (the command
+// says that) or a stat that fails.
+void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path);
+
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
 // FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
 // for cron's runner and for no shell. (A Lua script's is its starter's: lua_script_uid().) A fixed record: the pointer stays good for

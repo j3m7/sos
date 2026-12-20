@@ -962,6 +962,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     // installs, and reads it from anywhere root can (permissions.md §7).
     if (!sdcard_mount(sh))
         return;
+    files_warn_untrusted(sh, "man install --from", src);
     // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
     install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {

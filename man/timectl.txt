@@ -135,7 +135,9 @@ TIME ZONES
 
     'timectl zone install --from <file>' (root only: it names the source of
     the bundle) installs a bundle that is already on the card, from
-    anywhere root can read, plain or gzipped (zones.bundle.gz): it is
+    anywhere root can read (a file that isn't root's, or that group or
+    others can write, gets one warning line first), plain or gzipped
+    (zones.bundle.gz): it is
     checked as a download is (but not against the firmware's SHA-256), put
     in /sys/tz/zones.bundle, and the file is removed. From a computer, as root:
 
