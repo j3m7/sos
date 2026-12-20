@@ -31,6 +31,8 @@
 #include "fs/fs.h"
 #include "mail/account.h"
 
+#define MAIL_UID_NOBODY 65534u                  // shell.h's SHELL_UID_NOBODY
+
 typedef struct {
     uint16_t uid;                       // the account's owner
     char name[MAIL_NAME_MAX + 1];

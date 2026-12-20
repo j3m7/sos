@@ -1788,7 +1788,7 @@ TEST(cron_finds_no_accounts) {
     memset(&a, 0, sizeof(a));
     W.cron_runner = true;
     CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK(stub_said("no such account"));
+    CHECK(stub_said("\"nobody\" has no mail accounts"));
     CHECK_EQ(files_in("/var/mail/0/" ACCOUNT "/cur"), 0u);
     CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
     W.out_len = 0;

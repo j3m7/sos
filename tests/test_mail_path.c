@@ -72,6 +72,8 @@ TEST(root_names_any_account_by_user_or_uid) {
     CHECK(mail_ref_parse(0, "carol/work", &ref) != NULL);
     CHECK(mail_ref_parse(0, "070/work", &ref) != NULL);          // not the digits of a uid
     CHECK(mail_ref_parse(0, "65536/work", &ref) != NULL);
+    CHECK(mail_ref_parse(0, "65534/work", &ref) != NULL);       // nobody has no accounts
+    CHECK(mail_ref_parse(65534, "work", &ref) != NULL);
     CHECK(mail_ref_parse(0, "/work", &ref) != NULL);
     CHECK(mail_ref_parse(0, "alice/", &ref) != NULL);
 }

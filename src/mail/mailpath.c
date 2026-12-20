@@ -34,6 +34,8 @@ const char *mail_ref_make(uint16_t uid, const char *name, mail_ref_t *ref) {
     memset(ref, 0, sizeof(*ref));
     if (!mail_name_ok(name))
         return "an account name is 1-16 of a-z, 0-9 and '-'";
+    if (uid == MAIL_UID_NOBODY)                 // every nobody shell (cron's, Lua's) would share it
+        return "\"nobody\" has no mail accounts";
     ref->uid = uid;
     memcpy(ref->name, name, strlen(name) + 1);
     ref->who = mail_owner_cred(uid);
