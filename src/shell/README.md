@@ -8,7 +8,7 @@ is `shell_is_root()` and `shell_is_console()`).
 
 A `shell_t` also knows its user (`uid`, `user`; docs/design/users.md §6.1): `shell_bind()` makes
 the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no name), and an SSH
-session sets its login's user with `shell_set_user()`. cron's and Lua's shells keep no user.
+session sets its login's user with `shell_set_user()`. Lua's shells keep no user; cron's runner is given its entry's user (`io->unattended`: it never takes over another shell's question).
 `shell_is_root()` is a root user (uid 0) on any channel: the console, and a login as root over SSH.
 The rule is one function, `shell_user_is_root(uid)`, which the shell's commands
 (`shell_is_root()`) and the file credential (`files_cred()`, `files_cred_of()`: a shell's and
@@ -327,8 +327,7 @@ elsewhere (docs/design/build-features.md §4.1).
 The core's commands are implemented here: `help`, `config`, `hostname`, `setup`, `passwd`,
 `log`, `dmesg`, `logger`, `mem`, `uptime`, `temp`, `power`, `version`, `glitch`, `health`,
 `bootkey`, `rootsecret`, `reboot`, `logout`/`exit`. `dmesg` is root's; `reboot` and `poweroff` are
-root's, and cron's runner may still use them (`cron_restart_allowed()`, until each scheduled
-entry has an owner: permissions.md §15, step 8). Others belong to a subsystem, which exports
+root's (`cron_restart_allowed()`: a root entry's runner is root; a user's entry's is refused). Others belong to a subsystem, which exports
 the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_cmd.c`),
 `ping_command()`, `timectl_command()` and `nts_command()` (`time/time_cmd.c`), `tls_command()`
 (`tls/tls_cmd.c`), `user_command()`, `key_command()` and `ssh_command()` (`ssh/ssh_cmd.c`), `sdcard_command()`

@@ -289,7 +289,7 @@ its own working directory (`shell_t.cwd`).
 - **`files_cred(sh)`:** the shell's user's credential (docs/design/users.md §7), which the file
   layer (`src/fs`) checks inside every call (owner and mode). `FS_ROOT` for a shell where
   `shell_user_is_root()` says (the console's root, for now); `FS_USER` ("nobody", uid 65534)
-  for the shells of cron and Lua and for no shell; any other user a record of their own (uid
+  for the shells of Lua and for no shell (cron's runner has its entry's user's record); any other user a record of their own (uid
   and gid, no flag). **`files_cred_of(uid, console)`** is the same without a shell (SFTP's
   session). The records beyond those two are a fixed table of 16 (`files.c`), made when a uid
   first asks and never freed or moved: a job keeps the pointer after its shell is gone, and
@@ -556,8 +556,8 @@ At every mount `sdcard.c` calls `owners_mount()` with the id and the configurati
 `owners_adopt()` is `sd adopt`'s part (docs/design/permissions.md §6; `cmd_adopt()` in `sdcard.c`
 asks root and calls it), on a mounted card whose file names another configuration: every home
 (directory of `/home`) is kept only for a user with its name and its owner's uid, else given to
-root at 0700 (`stage_put_right()`; the inside isn't walked); every scheduled entry is switched
-off through the hook it is given (`cron_switch_all_off()`); every `/var/tmp/<uid>` is emptied as
+root at 0700 (`stage_put_right()`; the inside isn't walked); root's scheduled entries are switched
+off, and every other user's removed, through the hook it is given (`cron_switch_all_off()`); every `/var/tmp/<uid>` is emptied as
 the system (`empty_tree()`: files, links not followed and directories, to any depth the path buffer
 holds, failing before the id if it can't); an entry of `/home` that isn't a directory is given to root
 too; the top-level entries that aren't root's are named; then
