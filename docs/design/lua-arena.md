@@ -1,7 +1,8 @@
 # A script's own memory on the Plus 2 W: an arena, the MPU on core 1, a fault that ends the script
 
-Status (2026-12-19): draft for review. Nothing is built. The user's decisions so far are in §4;
-what is still open is in §10. Input to #415 (the Lua security model); prompted by #1442.
+Status (2026-12-19): draft, reviewed once by an independent agent whose findings are folded in.
+Nothing is built. The user's decisions so far are in §4; what is still open is in §10. Input to
+#415 (the Lua security model); prompted by #1442.
 
 Nothing here was run on a board. The figures come from main at 52481a9a and a Plus 2 W release
 image built from it; what rests on the chip's documentation and not on a measurement is listed in
@@ -43,7 +44,8 @@ What shapes the design:
 
 ## 3. What stands in the way today
 
-Switching the MPU on over today's layout would protect almost nothing, for four reasons.
+Switching the MPU on over today's layout would protect almost nothing, or fault at once, for five
+reasons.
 
 **3.1 A script's blocks are mixed into the shared heap.** `lua_mem_alloc()` calls
 `heap_realloc()`, so core 1 runs newlib's malloc itself and writes the allocator's bookkeeping
@@ -62,20 +64,34 @@ script's blocks from the rest.
 | `lua_guard.c` | `landing` (its `setjmp` buffer), `panic_cap`, `panic_msg` | 168 |
 | `lua_screen.c`, `lua_dir.c`, `lua_stdin.c`, `lua_input.c`, `lstrlib_sos.c` | flags and function pointers | about 30 |
 
-They sit between 0x20002b00 and 0x200220a2, among everything else. `lib/lua` itself has no
-writable statics in use. The list is from reading symbols, not from watching writes: §5.5's test
-build is what proves it complete.
+They sit between 0x200021c4 and 0x200220ee, among everything else. Two of them start from a value
+that isn't zero (`tick_alarm` is -1, `sos_match_ticks` a count), so they are in `.data`.
+`lib/lua` itself has no writable statics in use. The list is from reading symbols, not from
+watching writes: §5.5's test build is what proves it complete.
 
 **3.3 Float conversions allocate behind Lua's back.** Lua formats floats with the C library's
 `snprintf` (`-Dsnprintf=__real_snprintf`) and reads them with its `strtod`
-(`sos_lua_strtod()`). Both go through newlib's `_dtoa_r` and `_Balloc`, which take memory from
-the shared heap under `heap_lock` and keep it in the library's one global state
-(`_impure_data`, 288 bytes in `.data`). Nothing on core 0 uses these routines, so there is no
-race today, but under protection every float a script prints would fault.
+(`sos_lua_strtod()`). Formatting goes through newlib's `_dtoa_r`, reading through `_strtod_l`,
+and both through `_Balloc`, which takes memory from the shared heap under `heap_lock` and keeps
+it in the library's one global state (`_impure_data`, 288 bytes in `.data`). Nothing on core 0
+uses these routines, so there is no race today, but under protection every float a script prints
+would fault.
 
 **3.4 The stop tick installs its handler from core 1.** `tick_start()` claims a timer alarm and
 writes the shared vector table (`irq_set_exclusive_handler()`) the first time a script runs.
 Both are writes to core 0's statics.
+
+**3.5 SDK calls on core 1 write the SDK's statics.** Three were found in review:
+
+- **Sleeping.** `sos.sleep` and the timers call `sleep_ms()` and `sleep_us()`
+  (`lua_core1.c`), which put an alarm in the SDK's default alarm pool: writes to
+  `default_alarm_pool` and its entries, made while holding the pool's spin lock.
+- **Spin locks are bytes in RAM.** On the RP2350 the SDK's spin locks are software ones
+  (`PICO_USE_SW_SPIN_LOCKS`), each a byte of `_sw_spin_locks[32]` in `.bss`. So taking any spin
+  lock, or any mutex built on one, is a write to core 0's statics.
+- **The SDK's `snprintf`.** SOS's own C files on core 1 use it for error messages and key names.
+  Each call stores a pointer in a static (`lazy_vsnprintf`) unless the build sets
+  `PICO_PRINTF_ALWAYS_INCLUDED`.
 
 ## 4. Decisions (the user, 2026-12-19)
 
@@ -83,8 +99,8 @@ Both are writes to core 0's statics.
    W keeps today's shared heap, its 128 KB limit and today's fault behaviour. None of §5's arena,
    MPU or containment is built for it.
 2. **On the Plus 2 W a script runs in PSRAM by default**, and SRAM is what a script asks for.
-   This reverses the choice of 2026-12-07 (psram.md §10.2, answer 8), made when PSRAM scripts measured
-   1.6 to 2.3 times slower; the user accepts that cost for the default.
+   This reverses the choice of 2026-12-07 (psram.md §10.2, answer 8), made when PSRAM scripts
+   measured 1.6 to 2.3 times slower; the user accepts that cost for the default.
 3. **The SRAM default is lowered** from 128 KB. The figure is open (§10).
 
 ## 5. The design
@@ -103,7 +119,8 @@ nowhere else.
   about 9.3 KB. For an SRAM script the arena is part of that same block.
 - **The limit becomes the arena.** A script can't outgrow it, and can't take from core 0 as it
   grows: `may_grow()`'s looks at the heap (`mallinfo()` under `heap_lock`, every 4 KB) go away.
-  `used`, `peak` and `limit` stay as Lua counts them, for `lua ps` and `sos.mem().script`.
+  `used`, `peak` and `limit` stay as Lua counts them, for `sos.mem().script`; `lua ps` goes on
+  showing where the state is and its limit.
   TLSF's headers and fragmentation come out of the arena, so a script gets a little less than
   the limit says.
 - **The end of a script** frees the arena whole. `lua_close()` still runs when the script ended
@@ -113,13 +130,21 @@ nowhere else.
   `heap_lock`, the SDK's malloc mutex or the pool's lock. §5.6 and §5.7 rest on this.
 
 What changes for the person: the arena is held whole while the script runs. `mem` shows the
-arena under `lua`, not what the script has taken so far. In PSRAM that is 2 MB of 8 MB, and the
-`psram-march` check already sets a running script's whole limit aside. In SRAM it is why the
-default comes down (§5.2).
+arena under `lua`, not what the script has taken so far. In PSRAM that is 2 MB of 8 MB. In SRAM
+it is why the default comes down (§5.2).
 
-A script needs its arena in one piece. The pool has to have 2 MB contiguous at the start, or the
-script is refused as today ("not enough free PSRAM to start a script in it"), now for the whole
-arena and not for 24 KB.
+- **`psram-march` changes.** Today it sets a script's limit aside from the pool's free bytes
+  (`psramcheck_board.c`). A running script's arena is already out of the pool, so the check
+  would count it twice: while a PSRAM script runs it keeps nothing more, and with none running
+  it keeps the default 2 MB as now.
+- **One piece.** A script needs its arena in one block. The pool has to have 2 MB contiguous at
+  the start, or the script is refused as today ("not enough free PSRAM to start a script in
+  it"), now for the whole arena and not for 24 KB. The admission check (`lua_mem_start_check()`)
+  asks the pool and the heap for their largest free block, not only their free bytes.
+- **`-m`'s upper end** stays 8 MB in the parser, but an arena that size can never be had (the
+  pool is a little under 8 MB and shared), and an SRAM arena over about 140 KB neither. A size
+  that doesn't fit is refused at the start with the largest that would. `man lua`'s
+  `lua -p -m 8M` example goes.
 
 ### 5.2 Where a script runs, and the options
 
@@ -127,52 +152,86 @@ arena and not for 24 KB.
 |---|---|---|
 | `lua <file>` | shared heap, 128 KB limit (unchanged) | PSRAM arena, 2 MB |
 | `lua -s <file>` | accepted, same as without | SRAM arena, 64 KB proposed (§10) |
-| `lua -p <file>` | refused, as today | accepted, same as without |
+| `lua -p <file>` | refused, as today | PSRAM arena; refused if the PSRAM doesn't answer, as today |
 | `-m <size>` | the limit, as today | the arena's size, 16 KB to 8 MB |
 
 - **`-s` is new** and is the user's wording of 2026-12-07 ("choose SRAM when invoking lua").
   `-p` stays accepted on the Plus 2 W so cron lines and habits keep working.
-- **Autorun and cron follow the default**, so on the Plus 2 W they move to PSRAM unless a cron
-  line says `-s`. Autorun has no line to put it on (§10).
-- **A Plus 2 W whose PSRAM doesn't answer** has no pool: a script runs in an SRAM arena, as with
-  `-s`.
+- **Cron follows the default**, so on the Plus 2 W a cron task moves to PSRAM unless its line
+  says `-s`. A script that faults ends as a failed task with the fault's message, like any error.
+- **Autorun** is started in SRAM explicitly today and takes no options (`lua_host.c`, #1137).
+  Whether it moves with the default is the user's (§10).
+- **A Plus 2 W whose PSRAM doesn't answer** has no pool: a script without `-p` runs in an SRAM
+  arena, as with `-s`.
 - **Why 64 KB:** the heap is 376 KB, and dev-3 measured 168 KB held with three idle SSH sessions
   (docs/system.md). Above the 64 KB reserve that leaves 144 KB. A 128 KB arena with the 32 KB
   stack and the 9.3 KB block needs 169 KB and would be refused where a script starts today; a
-  64 KB one needs 105 KB and fits.
+  64 KB one needs 105 KB and fits. The arena and the block are one piece of about 73 KB; under
+  load dev-3's largest free block was 88 to 107 KB (docs/system.md), so it fits there too, with
+  less to spare.
 
 `lua_opts.c` takes `-s`; `man lua`, docs/lua.md and psram.md §6 follow.
 
 ### 5.3 Float conversions
 
-Core 1 gets its own C library state: a `struct _reent` of its own, set up afresh for each
-script. Lua's `snprintf` and `strtod` become `_snprintf_r()` and `_strtod_r()` on it
-(`lua_port.h`), so the library's writes (the conversion's result, its cache of big numbers,
-`errno`) land in core 1's state, not in `_impure_data`.
+Two ways, and the first PR of step 2 decides between them by tracing the library.
 
-The memory those routines allocate is asked through `_malloc_r()`, `_calloc_r()`,
-`_realloc_r()` and `_free_r()` with that state as their first argument. The link wraps the four:
-a call that carries core 1's state goes to the script's arena, any other goes to newlib as
-today. The cache dies with the arena, and the state is set up again before the next script.
+**A. Newlib on core 1's own state.** Core 1 gets a `struct _reent` of its own (288 bytes, in
+§5.4's section), set up afresh for each script. Lua's `snprintf` and `strtod` become
+`_snprintf_r()` and `_strtod_r()` on it (`lua_port.h`), so the library's writes (the
+conversion's result, its cache of big numbers, `errno`) land there and not in `_impure_data`.
+The review traced this toolchain's library (newlib 4.6.0) and found what it takes:
 
-This keeps newlib's correctly rounded conversions and touches no Lua source. Its risk is that
-the wraps sit on every allocation in the firmware (one compare each), so it gets its own PR with
-the heap tests. The alternatives are in §12.
+- **The allocator calls** go through `_malloc_r()`, `_calloc_r()`, `_realloc_r()` and
+  `_free_r()` with the state as first argument. The link wraps the four: a call carrying core
+  1's state is served from core 1's memory, any other goes to newlib as today. `--wrap` does
+  catch these references between the library's own objects.
+- **A reserve of its own, not Lua's arena.** `_Balloc`'s callers assert that it succeeded. With
+  the arena as the script's hard limit, a full arena is an ordinary state ("not enough
+  memory"), and a float converted just then would hit the assertion. So the library's blocks
+  come from a few KB set aside in the script's SRAM block. What it needs is bounded, because
+  numerals are (`LUA_NUMERAL_MAX`) and a format's precision is (99); the bound is measured.
+- **`__errno()`.** One range-error path in `_strtod_l` stores through `__errno()`, which
+  answers with the global state's. It is wrapped too, to answer with core 1's on core 1.
+- **`__assert_func()`.** The SDK's prints through stdio and stops at a breakpoint. SOS defines
+  its own, which goes the way of a panic (§5.6).
+
+That is five wraps of the C library's internals, checked against one library version; the heap
+walk in `bgcheck_board.c` already carries a warning of the same kind.
+
+**B. SOS's own conversions.** Float to text (`%.15g`, `%.17g`, and `string.format`'s `%e`,
+`%f`, `%g`, `%a` up to precision 99) and text to float, written without allocation and with no
+state, as `lua_date.c` did for `strftime`. The host's `snprintf` and `strtod` are an exact
+oracle, so it can be tested and fuzzed to the last bit. More code to write; nothing in it
+depends on the toolchain.
+
+A is proposed if the trace finds nothing beyond the list above, B otherwise. Either way it gets
+its own PR, with the heap tests if the wraps go in.
 
 ### 5.4 The statics core 1 writes, and what core 0 trusts
 
 - **One linker section** holds every static of §3.2, aligned to 32 bytes at both ends and placed
-  at the end of `.bss`, just under the heap. A macro marks them in the source. Harmless on the
-  Pico 2 W, so it is built for both boards.
+  at the end of `.bss`, just under the heap. A macro marks them in the source. The section is
+  zero-filled: a static that needs another first value gets it when the task starts
+  (`sos_match_ticks`; `tick_alarm` moves to core 0). Harmless on the Pico 2 W, so it is built
+  for both boards.
 - **The tick's alarm and handler** are claimed and installed once by core 0, at boot. Enabling
   the interrupt stays per core, on core 1, which writes only the interrupt controller.
+- **Sleeping** on core 1 stops using the SDK's alarm pool: `sos.sleep` and the timers wait on
+  core 1's own alarm (the tick's), with `__wfe()`.
+- **The build sets `PICO_PRINTF_ALWAYS_INCLUDED`**, so the SDK's `snprintf` writes no static.
+- **No spin lock and no mutex in the code of a kind that keeps to its box** (§5.5). After the
+  three changes above none is left in Lua's path (to be confirmed by the test build). The
+  protection enforces it: the lock bytes are in region 0, so an attempt to take one faults
+  before the lock is held.
 - **Core 0 stops trusting that section.** A script's bug can write anything there, protection or
-  not, and today core 0 follows pointers it finds in it: `lua_req.data` and `lua_out.buf` (which
-  core 0 writes through), `lua_req.opts` and the strings it points to. Core 0 keeps its own
-  copies of the pointers it set, outside the section, and checks that a pointer core 1 hands
-  over lies inside core 1's stack or arena, which is a simple range check once there is an
-  arena. Lengths and the ring's indexes are checked the same way. This is #415's "what core 0
-  trusts from core 1"; the audit of `lua_host.c` for it is part of the step.
+  not, and core 0 acts on what it finds in it: pointers it follows or frees, lengths, strings it
+  expects to be terminated, the output ring's indexes, the job's settings, and the task's state
+  itself. Core 0 keeps its own copies of what it set (the block's pointers, the job's settings,
+  the state it last saw) outside the section, checks that a pointer core 1 hands over lies
+  inside core 1's stack or arena, and bounds every length, string and index before use. This is
+  #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
+  the step, and the review's first list for it is kept out of this public note.
 
 ### 5.5 The MPU on core 1
 
@@ -191,7 +250,7 @@ are spare.
 
 - **The runner owns it** (`core/core1.c`). A task kind says it keeps to its box and names its
   writable ranges; the runner programs the regions just before the kind's entry and turns the
-  MPU off when the entry returns. Other kinds (`psram test`, the card jobs to come) run without.
+  MPU off when the entry returns. Other kinds (`psram test`, the card jobs) run without.
 - **Alignment:** core 1's stack, the script's block and the arena are allocated on 32-byte
   boundaries, so a window is exactly the block.
 - **Memory attributes** are set for ordinary memory (`MPU_MAIR0`); left at reset they would mark
@@ -215,20 +274,39 @@ resetting stays the right answer.
 - **The handler:** a hard fault on core 1, in a kind that keeps to its box, taken from thread
   mode, is not a reset. The handler writes the record (program counter, link register, fault
   status, address) to a static, marks the task faulted, wakes core 0 and stays in a loop.
-- **Core 0** sees it on its next pass (`core1_poll()`): it resets core 1
-  (`multicore_reset_core1()`, as parking does), gives the stack back, runs the end-of-job path
-  (`finish()`, which already drops a half-done request, the HTTP connection, the screen), frees
-  the arena, and tells the script's shell and the log, for example
-  `lua: geom.lua stopped: bad memory access at 0x1006a3c4 (write to 0x2003f1a0)`.
+  For this the entry code passes on where the fault came from (`EXC_RETURN`), and each core gets
+  its own handler stack: today both share `fault_stack`, and core 0 may fault while core 1 sits
+  in its loop.
+- **A panic, a failed assertion or a failed stack canary** on core 1, in the same kind and from
+  thread mode, takes the same way out. Today all three reset.
+- **Core 0** sees it on its next pass (`core1_poll()`), and in this order:
+  1. stops serving the request mailbox, so a half-written request is never served;
+  2. resets core 1 (`multicore_reset_core1()`, as parking does) and gives the stack back;
+  3. disarms the tick's alarm, which the script's own end would have done;
+  4. checks that no spin lock is held (every byte of `_sw_spin_locks` clear, with core 0's
+     interrupts off and core 0 holding none) and that `heap_lock` has no owner. If one is, the
+     rule of §5.4 was broken: reset the chip, as today;
+  5. marks the task done and runs the end-of-job path, which drops the HTTP connection (it
+     reads its options from the script's memory, so before the arena goes), a half-done hash,
+     the screen (`lscr_step()` closes it when the task is done);
+  6. frees the arena, and tells the script's shell and the log, for example
+     `lua: geom.lua stopped: bad memory access at 0x1006a3c4 (write to 0x2003f1a0)`.
+- **What core 0 waits on from core 1** is bounded everywhere but one place: Tab at the prompt
+  (20 ms), the flash pause (1 s), and the reset's own wait for core 1's boot code to answer,
+  which has no limit and is the SDK's.
 - **Flash writes.** A core stuck in the handler can't answer the pause a flash write asks of it.
-  `core/flashop.c` collects a faulted core 1 before it asks; after the reset the SDK no longer
-  counts core 1 as running.
-- **Still a reset:** a fault in an interrupt handler on core 1 (the tick, the flash pause), any
-  fault on core 0, a fault in a kind without a box, and a fault after which core 0 finds a lock
-  held by core 1 (a hardware spin lock, `heap_lock`). The last can't happen if §5.1's rule
-  holds; it is checked, not assumed.
+  `core/flashop.c` collects a faulted core 1 before it asks. If core 1 faults while core 0 is
+  already waiting, the wait runs out after 1 s (`LOCKOUT_TIMEOUT_MS`); flashop then finds the
+  fault, collects it and asks once more. Whether the SDK's pause can be asked again cleanly
+  after it ran out is to be confirmed (§11).
+- **Still a reset:** a fault in an interrupt handler on core 1 (the tick, the flash pause), a
+  fault that can't be told from one (a bus fault reported late carries no address and may
+  arrive after an interrupt began), any fault on core 0, a fault in a kind without a box, and
+  step 4's failure.
 - **A stack overflow on core 1** (MSPLIM) is contained the same way. Its frame isn't valid, so
   the message has no address.
+- **The `core1` health check** sees a task that ended. The fault is in the log (at error level)
+  and nowhere else (§10).
 - **Autorun:** a contained fault is not a reset, so the "skip autorun after a crash" rule
   doesn't see it (§10).
 
@@ -237,6 +315,8 @@ resetting stays the right answer.
 lua-stop.md parked resetting core 1 under a script stuck in one long C call, because core 1
 could be inside the allocator and its blocks couldn't be found afterwards (its B.1 and B.2).
 The arena removes both: core 1 holds no allocator lock, and the script's memory is one block.
+(Its B.1 also expects to read which hardware spin locks are held; on this chip they are bytes in
+RAM, checked as in §5.6.)
 The reset is §5.6's path with no fault: `lua stop` on a script that ignored the stop for 10 s
 (`BGCHECK_CORE1_STOP_US`) resets core 1 and reports it. lua-stop.md's B.3 to B.5 stand as
 written. Optional, and last.
@@ -264,9 +344,9 @@ written. Optional, and last.
 |---|---|
 | Default scripts on the Plus 2 W | 1.6 to 2.3 times slower (psram.md §6 and §8, measured for `-p`), and core 0 slows more beside one |
 | PSRAM while a script runs | its whole limit: 2 MB by default |
-| SRAM while a script runs | 32 KB stack + 9.3 KB block; an SRAM script adds its whole arena |
+| SRAM while a script runs | 32 KB stack + 9.3 KB block (a few KB more with §5.3's reserve); an SRAM script adds its whole arena |
 | SRAM scripts | the default limit comes down from 128 KB |
-| Image, Plus 2 W | the MPU setup, the fault path, four allocator wraps; TLSF is already there |
+| Image, Plus 2 W | the MPU setup, the fault path, §5.3's wraps or its own conversions; TLSF is already there |
 | Image, Pico 2 W | the section's alignment padding; `-s` in the parser |
 | Two paths in `lua_mem.c` | the shared heap (Pico 2 W) and the arena (Plus 2 W), each with tests |
 
@@ -279,8 +359,8 @@ Each is one PR; each stands alone.
 
 1. **The arena, `-s`, and the new defaults** (§5.1, §5.2). Speed against main on dev-3; the Pico
    2 W as the control.
-2. **Float conversions on core 1's own state** (§5.3), and **the section, the tick's handler and
-   what core 0 trusts** (§5.4).
+2. **Float conversions** (§5.3, its own PR), and **the section, the tick, sleeping and what core
+   0 trusts** (§5.4).
 3. **The MPU and the contained fault, in test builds** (§5.5, §5.6), until dev-3 runs quiet.
 4. **Both in release builds.**
 5. **The hard stop** (§5.7), if wanted.
@@ -293,11 +373,22 @@ people with step 4.
 - **Host:** `lua_mem` over an arena (the limit, a block that grows to half the arena,
   fragmentation, the end of a script); the region table as a pure function (windows in, regions
   out: aligned, sorted, never overlapping, adjacent windows); `lua_opts` with `-s`; the fault
-  record's wording.
-- **dev-3, test build:** each of §5.5's provoked faults ends the script with the right address
-  and leaves SSH sessions up; a fault from the tick's handler still resets; a flash write (a
-  config save) right after a fault; `health heap-walk` and the pool's check after each; a second
-  script starts afterwards; the Lua tests, smoke and the apps run with no fault.
+  record's wording; core 0's checks against a forged length, path, ring index and task state;
+  with §5.3 B, the conversions against the host's, fuzzed.
+- **dev-3, test build, under the MPU:**
+  - each of §5.5's provoked faults ends the script with the right address and leaves SSH
+    sessions up; so do a panic, an assertion and a canary on core 1;
+  - a fault from the tick's handler still resets;
+  - `sos.sleep` and the timers; error messages and `s:key()`'s names; `tonumber` of numerals
+    that underflow and overflow; a float formatted with the arena full;
+  - a fault with a screen open, with an HTTP request in flight, with `sos.input` waiting, at the
+    prompt, in a background script and in a cron task;
+  - a config save right after a fault, and one racing it; a fault on core 0 while core 1 sits
+    in its handler;
+  - 100 faults in a row, then `health heap-walk`, the pool's check, the spin lock bytes and the
+    alarm: nothing leaked, and a script starts;
+  - `psram-march` with a script holding its arena;
+  - the Lua tests, smoke and the apps run with no fault.
 - **dev-3, release:** smoke; the speed figures of step 1.
 - **Pico 2 W control:** smoke, and the image's sizes against main.
 
@@ -305,22 +396,27 @@ people with step 4.
 
 1. **The SRAM arena's default.** 64 KB is proposed from the heap's figures; nobody has measured
    what the SRAM scripts in use (vlm, foil) peak at. Measure in step 1, then pick.
-2. **Autorun on the Plus 2 W** follows the default into PSRAM and has no command line for `-s`.
-   Leave it, or give it a way to ask for SRAM?
+2. **Autorun on the Plus 2 W.** Today it is started in SRAM and takes no options. Move it to
+   PSRAM with the default, keep it in SRAM at the new lower limit, or give it a way to choose?
 3. **An autorun script that faults** is contained and so runs again at the next boot. Leave it
    (the board stays up either way), or count contained faults towards skipping it?
-4. **Release builds:** the MPU and the contained fault together in one step (as §8 has it), or
+4. **A contained fault and `health`.** The log line only, or should the `core1` check warn until
+   the next boot that a script faulted?
+5. **Release builds:** the MPU and the contained fault together in one step (as §8 has it), or
    the MPU first?
 
 ## 11. Not verified
 
 - **The MPU's behaviour as §2 describes it** is from Arm's documentation for the Cortex-M33
-  (docs/README.md lists it), not from a run on this chip.
-- **That the four wraps of §5.3 see every allocation** `_snprintf_r()` and `_strtod_r()` make in
-  this toolchain's newlib. The symbols are there (`_snprintf_r`, `_strtod_r`, and `_Balloc`
-  calling `_calloc_r`); the paths were not traced. Step 3's test build faults on any that were
-  missed.
-- **§3.2's list** (see there).
+  (docs/README.md lists it) and the SDK's register header, not from a run on this chip. One
+  point is unsettled even on paper: `loop_wake()` uses exclusive accesses, which work across the
+  cores only in main SRAM, and whether a region's attributes change that.
+- **§5.3 A's list.** The review traced the library's objects and found the paths listed there;
+  it tied the `__errno()` call to a range-error path by inference, and nothing was run.
+- **§3.2's and §3.5's lists** (see there). Not looked at: the floating point coprocessor's saved
+  state, and the stack trace hooks of a `SOS_STACK_TRACE` build, on core 1.
+- **Asking the flash pause again after it ran out** (§5.6), and what the reset does with a word
+  left in the cores' mailbox.
 - **Speed** of a script in an arena, in either memory.
 
 ## 12. Alternatives considered
@@ -335,8 +431,6 @@ people with step 4.
   conversion). Core 1 would hold core 0's locks again, which §5.6 can't allow.
 - **Float conversions as requests to core 0.** Sound, and far too slow: a request waits for a
   pass of the main loop, and scripts print floats in loops.
-- **SOS's own float conversions.** No library state at all, but correctly rounded conversion in
-  both directions is a lot of new code to get exactly right.
 - **Deny everything not listed** (the default map off). It also stops stray reads of core 0's
   heap, at 7 or 8 regions and with every read on core 1 to account for. The preparation is the
   same, so it can follow once write protection has run quiet.
