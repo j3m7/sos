@@ -36,8 +36,22 @@ extern const ext4_format_params_t ext4_format_small;
 
 // The inodes ext4_format() asks ext4_mkfs() for on a volume of `volume_bytes`: one per
 // bytes_per_inode, at least min_inodes, at most 2^32 - 1. ext4_mkfs() rounds it up to fill each
-// group's inode table blocks.
+// group's inode table blocks (ext4_format_geometry() gives what it makes).
 uint64_t ext4_format_inodes(const ext4_format_params_t *p, uint64_t volume_bytes);
+
+// What ext4_format() makes on a volume of `volume_bytes`, worked out as ext4_mkfs() does it
+// (lib/lwext4/src/ext4_mkfs.c: compute_inodes_per_group(), create_fs_aux_info()): the inodes
+// asked for spread over the groups and rounded up to whole inode-table blocks, then a partial
+// last group too small for its own metadata dropped, with its inodes. `sd format`'s question
+// shows it; test_ext4 checks it against the superblocks of formatted volumes.
+typedef struct {
+    uint32_t groups;
+    uint32_t inodes_per_group;
+    uint64_t inodes;            // groups x inodes_per_group: the superblock's inode count
+    uint64_t table_bytes;       // the inode tables: what the format writes, less its bitmaps
+    bool floored;               // min_inodes set the count, not bytes_per_inode
+} ext4_format_geometry_t;
+ext4_format_geometry_t ext4_format_geometry(const ext4_format_params_t *p, uint64_t volume_bytes);
 
 // What the shape check accepts for a volume of `volume_bytes` that `p` made.
 ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volume_bytes);

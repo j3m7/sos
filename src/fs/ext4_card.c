@@ -124,9 +124,10 @@ void ext4_card_group_apply(const sos_config_t *c) {
     fs_ext4_group_set(&g);
 }
 
-// The parameters the attached device formats with: ext4_format_default, with the inode ratio
-// `sd format` was given (ext4_card_format_prepare()). The mount's shape check reads only the
-// block size and journal from them, so a card of any ratio mounts.
+// The parameters the attached device formats with. ext4_card_format_prepare() sets them for
+// each format: ext4_format_default, with the inode ratio `sd format` was given. They stay so
+// until the next format, which is the only reader of the ratio: the mount's shape check reads
+// only the block size and journal, so a card of any ratio mounts.
 static ext4_format_params_t params;
 
 bool ext4_card_attach(fs_why_t *why) {

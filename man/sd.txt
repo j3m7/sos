@@ -143,8 +143,9 @@ DESCRIPTION
     and make the format longer, since it writes every inode table. Pick a
     ratio near the average size of the files the card will hold: a file
     takes at least 4 KB anyway. The question before the format says how
-    many files the card will hold. The ratio is fixed until the card is
-    formatted again; a card of any ratio mounts.
+    many files the card will hold and how large its inode tables are. The
+    ratio is fixed until the card is formatted again; a card of any ratio
+    mounts.
 
     OWNERS. A card is this configuration's (adopted) when its /sys/owners
     holds the configuration's id, which comes from the owner secret, so

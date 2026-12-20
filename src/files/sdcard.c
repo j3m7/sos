@@ -1721,11 +1721,6 @@ static void show_new_key(shell_t *sh) {
 // yet, src/fs/fs.c): the backend's format is called straight, and the layer's own records start
 // again on core 0 before the mount (fs_unmount()), as fs_format() would have.
 
-// About what ext4_mkfs() writes with ext4_format_default, in sectors: the inode tables (256
-// bytes an inode) and a block and an inode bitmap per group of 8 x block_size blocks. Not the
-// journal: lwext4 allocates its blocks and writes only its superblock (on dev-3's 8 GB card,
-// 8.6 MB written against 8.4 MB estimated this way). Only the progress line's total: a block
-// written past it raises it (format_wrote()).
 // The format's parameters: this board's, with the ratio `sd format inodes <KB>` gave.
 static ext4_format_params_t format_params(void) {
     ext4_format_params_t p = ext4_format_default;
@@ -1734,14 +1729,14 @@ static ext4_format_params_t format_params(void) {
     return p;
 }
 
+// About what ext4_mkfs() writes, in sectors: the inode tables and a block and an inode bitmap
+// per group (ext4_format_geometry()). Not the journal: lwext4 allocates its blocks and writes
+// only its superblock (on dev-3's 8 GB card, 8.6 MB written against 8.4 MB estimated this way).
+// Only the progress line's total: a block written past it raises it (format_wrote()).
 static uint64_t format_estimate(uint64_t sectors) {
-    const ext4_format_params_t params = format_params(), *p = &params;
-    uint64_t bytes = sectors * 512u;
-    uint64_t inodes = ext4_format_inodes(p, bytes);
-    uint64_t group = 8ull * p->block_size * p->block_size;
-    uint64_t groups = (bytes + group - 1) / group;
-    uint64_t est = inodes * 256u + groups * 2u * p->block_size;
-    return est / 512u;
+    const ext4_format_params_t p = format_params();
+    ext4_format_geometry_t g = ext4_format_geometry(&p, sectors * 512u);
+    return (g.table_bytes + (uint64_t)g.groups * 2u * p.block_size) / 512u;
 }
 
 // Core 1, from write_blocks_fed(): the job's progress and heartbeat, a block at a time.
@@ -2063,15 +2058,24 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
         shell_printf(sh, "unencrypted, use a new card instead.\n");
     }
     {
-        // The partition's size is the card's less the encryption header and the 4 MB before
-        // the partition: near enough for the count ext4_mkfs() rounds up by group.
+        // The partition: the card less the encryption header and the 4 MB before it, as
+        // ext4_part_table() lays it out (the size refusal above keeps this positive). The
+        // count is the one the format makes (ext4_format_geometry()), and the inode tables are
+        // most of what it writes, so their size says how long it takes.
         uint64_t raw = get_num_sectors_cached(&card);
         uint64_t part = raw - (format_plain ? 0 : SDCRYPT_OFFSET) - EXT4_PART_START;
         ext4_format_params_t p = format_params();
-        shell_printf(sh, "Room for about %llu files and directories: one inode per %lu KB%s.\n",
-                     (unsigned long long)ext4_format_inodes(&p, part * 512u),
-                     (unsigned long)(p.bytes_per_inode >> 10),
-                     format_inode_kb ? "" : " (the default)");
+        ext4_format_geometry_t g = ext4_format_geometry(&p, part * 512u);
+        char why[48];
+        if (g.floored)
+            snprintf(why, sizeof why, "the least SOS makes");
+        else
+            snprintf(why, sizeof why, "one per %lu KB%s", (unsigned long)(p.bytes_per_inode >> 10),
+                     format_inode_kb ? "" : ", the default");
+        shell_printf(sh, "Room for %llu files and directories (%s):\n",
+                     (unsigned long long)g.inodes, why);
+        shell_printf(sh, "%llu MB of inode tables, most of what the format writes.\n",
+                     (unsigned long long)((g.table_bytes + (1u << 20) - 1) >> 20));
     }
     shell_printf(sh, "It runs on core 1; Ctrl-C gives the prompt back but doesn't stop it.\n");
     say_card(sh, CARD_SAY_ASK, false);          // which card, even one that can't be opened (#663)

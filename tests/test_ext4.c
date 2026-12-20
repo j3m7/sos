@@ -108,39 +108,57 @@ static uint32_t sb32(const ramdisk_t *rd, unsigned off)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-// `sd format inodes <KB>` (ext4.md §5.6): the ends of its range and one between give the
-// inodes asked for, rounded up to whole inode-table blocks in each group; the volume is clean,
-// takes files, and passes the shape check of this board's default parameters, as a mount
-// checks it (ext4_card.c attaches with the ratio but the check reads only blocks and journal).
+// `sd format inodes <KB>` (ext4.md §5.6), on sizes that end in a full group, a partial one
+// kept and a partial one dropped (with its inodes), at ratios from the least to the most: what
+// ext4_format_geometry() says is what the superblock has; the volume is clean, takes files,
+// and passes the shape check of this board's default parameters, as a mount checks it
+// (ext4_card.c attaches with the ratio but the check reads only blocks and journal).
 TEST(another_inode_ratio_formats_clean_and_mounts_as_the_default)
 {
-    static const uint32_t kb[] = {EXT4_INODE_RATIO_MIN_KB, 64, EXT4_INODE_RATIO_MAX_KB};
-    const uint64_t bytes = 256 * MB;    // two groups of 128 MB at 4 KB blocks
-    for (unsigned i = 0; i < sizeof kb / sizeof kb[0]; i++) {
-        ext4_format_params_t p = ext4_format_default;
-        p.bytes_per_inode = kb[i] << 10;
-        ramdisk_t rd;
-        CHECK(ramdisk_open(&rd, bytes));
-        CHECK_EQ(ext4_format(&rd.bd, &p, uuid, NULL), EOK);
-        uint64_t want = ext4_format_inodes(&p, bytes);
-        uint32_t per_group = (uint32_t)((want / 2 + 15) / 16 * 16);
-        CHECK_EQ(sb32(&rd, 0x28), per_group);           // s_inodes_per_group
-        CHECK_EQ(sb32(&rd, 0x00), 2 * per_group);       // s_inodes_count
-        CHECK_EQ(shape(&rd, &ext4_format_default, NULL, 0), EXT4_SHAPE_OK);
-        mount_rw(&rd);
-        CHECK_EQ(ext4_dir_mk(MP "var"), EOK);
-        put(MP "var/one", "one\n", 4);
-        umount_rw();
-        check_clean(&rd);
-        ramdisk_close(&rd);
-    }
+    // MB: one group at the least the card takes; one and a sliver (the sliver dropped at 4 and
+    // 8 KB, whose inode tables don't fit it); two groups exactly; two and a partial kept; and
+    // seven and a partial, past the backup in group 5.
+    static const uint32_t mb[] = {64, 129, 256, 260, 1000};
+    static const uint32_t kb[] = {EXT4_INODE_RATIO_MIN_KB, 7, 8, 64, 256, EXT4_INODE_RATIO_MAX_KB};
+    unsigned dropped = 0, above_floor = 0;
+    for (unsigned m = 0; m < sizeof mb / sizeof mb[0]; m++)
+        for (unsigned i = 0; i < sizeof kb / sizeof kb[0]; i++) {
+            const uint64_t bytes = (uint64_t)mb[m] * MB;
+            ext4_format_params_t p = ext4_format_default;
+            p.bytes_per_inode = kb[i] << 10;
+            ramdisk_t rd;
+            CHECK(ramdisk_open(&rd, bytes));
+            CHECK_EQ(ext4_format(&rd.bd, &p, uuid, NULL), EOK);
+            ext4_format_geometry_t g = ext4_format_geometry(&p, bytes);
+            CHECK_EQ(sb32(&rd, 0x28), g.inodes_per_group);  // s_inodes_per_group
+            CHECK_EQ(sb32(&rd, 0x00), g.inodes);            // s_inodes_count
+            CHECK(g.inodes_per_group <= 8u * p.block_size);
+            if (g.inodes < ext4_format_inodes(&p, bytes))
+                dropped++;
+            if (!g.floored)
+                above_floor++;
+            CHECK_EQ(shape(&rd, &ext4_format_default, NULL, 0), EXT4_SHAPE_OK);
+            mount_rw(&rd);
+            CHECK_EQ(ext4_dir_mk(MP "var"), EOK);
+            put(MP "var/one", "one\n", 4);
+            umount_rw();
+            check_clean(&rd);
+            ramdisk_close(&rd);
+        }
+    CHECK(dropped > 0);         // the sizes reach the dropped group
+    CHECK(above_floor > 10);    // and the ratios count, not only min_inodes
     // 4 KB a group's most: 32,768 inodes, an inode bitmap of one block.
     ext4_format_params_t p = ext4_format_default;
     p.bytes_per_inode = EXT4_INODE_RATIO_MIN_KB << 10;
-    CHECK_EQ(ext4_format_inodes(&p, bytes) / 2, 8u * ext4_format_default.block_size);
-    // Past 16 MB the floor decides: a 128 GB card at the largest ratio.
+    CHECK_EQ(ext4_format_geometry(&p, 256 * MB).inodes_per_group, 8u * p.block_size);
+    // A 128 GB card: the default's 487,936 (the figure man sd gives); at the largest ratio the
+    // floor decides.
+    CHECK_EQ(ext4_format_geometry(&ext4_format_default, 127865454592ull - 8192 * 512).inodes,
+             487936u);
     p.bytes_per_inode = EXT4_INODE_RATIO_MAX_KB << 10;
-    CHECK_EQ(ext4_format_inodes(&p, 128ull << 30), (uint64_t)ext4_format_default.min_inodes);
+    ext4_format_geometry_t big = ext4_format_geometry(&p, 128ull << 30);
+    CHECK(big.floored);
+    CHECK(big.inodes >= ext4_format_default.min_inodes);
 }
 
 // A workload through the journal, then a remount: what was written reads back, and e2fsck
