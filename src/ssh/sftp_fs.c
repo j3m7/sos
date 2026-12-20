@@ -167,6 +167,7 @@ static unsigned layer_flags(int flags) {
 }
 
 static int entry_kind(const char *path);
+static bool no_entry(const char *path);
 
 // A file the open makes: private first, then the client's mode under the mask (permissions.md
 // §3: made private and widened, never made wide and narrowed). Only the bits of 0777.
@@ -196,8 +197,9 @@ int sftp_fs_open_mode(const char *path, int flags, unsigned mode) {
         // Small (80 B): stays in SRAM, not worth the pool (psram.md §5); HEAP_NET is never bulk
         fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_FAST, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
-        // Whether the open makes the file: then it takes the client's mode.
-        bool makes = (fl & FS_O_CREATE) && entry_kind(path) < 0;
+        // Whether the open makes the file: then it takes the client's mode. Only a name that is
+        // known not to be there: a look that failed otherwise could re-mode a file that is.
+        bool makes = (fl & FS_O_CREATE) && no_entry(path);
         if (makes)
             fl |= FS_O_PRIVATE;
         if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {
@@ -319,6 +321,15 @@ static __attribute__((noinline)) int entry_kind(const char *path) {
     if (!who || fs_stat(who, path, &st) != FS_OK || !st.name[0])
         return -1;
     return st.kind == FS_KIND_DIR;
+}
+
+// The layer says there is nothing at `path` (FS_NOENT, FS_NOPATH): never for a look that failed
+// for another reason. Not inlined, as entry_kind().
+static __attribute__((noinline)) bool no_entry(const char *path) {
+    fs_stat_t st;
+    const fs_cred_t *who = sftp_fs_cred();
+    fs_err_t err = who ? fs_stat(who, path, &st) : FS_ACCES;
+    return err == FS_NOENT || err == FS_NOPATH;
 }
 
 // The rest return what the callers in wolfsftp.c test for: remove and rename fail on < 0;

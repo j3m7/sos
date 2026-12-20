@@ -45,6 +45,12 @@
 // the rest keep the extraction's date. A stopped run sets the dates it kept too, unless the card
 // changed (its paths are another card's).
 //
+// Modes (permissions.md §3, §10): the archive's bits under the mask, never set-uid or set-gid,
+// sticky on a directory only. A directory this run makes is private until the end and gets its
+// entry's mode with its date (dir_finish()), so a 0500 one doesn't shut out its own entries once
+// modes are checked; one that was there before, and is the extractor's, is narrowed to its
+// entry's bits as the entry comes (narrow_existing()).
+//
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
 // from the archive or the command line, so a protected path is the console's alone, as
 // files_write_allowed() says first. Results are worded by fs_strerror().
@@ -112,6 +118,8 @@
 
 typedef struct {
     int64_t mtime;
+    bool dated;                     // mtime is the entry's (else the extraction's stays)
+    uint16_t mode;                  // the entry's mode under the mask (made_mode()), set at the end
     char path[PATH_LEN];
 } dir_date_t;
 
@@ -305,33 +313,26 @@ static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const ch
 
 // --- directories' dates ------------------------------------------------------------------------
 
-// The directory j->dest, made by this run, has an entry dated `mtime`: kept, to be dated after
-// the last entry. One already kept takes the later entry's date, as GNU tar gives it; past
-// DIR_DATES, dated now (and the log says so once). A date the card can't hold is refused
-// (FS_INVAL) and the directory keeps the extraction's, as any failure here leaves it: the result
-// is not looked at.
-static void date_dir(tarjob_t *j, const fs_cred_t *who, int64_t mtime) {
-    for (size_t i = 0; i < j->dates_n; i++) {
-        if (!strcmp(j->dates[i].path, j->dest)) {
-            j->dates[i].mtime = mtime;
-            return;
-        }
-    }
-    if (j->dates_n < DIR_DATES) {
-        dir_date_t *d = &j->dates[j->dates_n++];
-        d->mtime = mtime;
-        strcpy(d->path, j->dest);
-        return;
-    }
-    if (!j->said_dates)
-        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, (unsigned)DIR_DATES);
-    j->said_dates = true;
-    fs_set_times(who, j->dest, mtime);
+// What an entry is made with (permissions.md §3, §10): the archive's bits under the mask, never
+// set-uid or set-gid, sticky only on a directory. The owner is whoever extracts.
+static uint16_t made_mode(const tar_entry_t *e) {
+    unsigned keep = e->kind == TAR_DIR ? 01777u : 0777u;
+    return (uint16_t)(e->mode & keep & ~FS_UMASK);
 }
 
-// An entry with no date the parser could read (tar_entry_t.dated) was extracted: it has the
-// time of extraction, as anything else written to the card has, not the 0 the parser gives,
-// which over ext4 is 1970. Said once an archive (#1330).
+// A directory's date and mode, now (past DIR_DATES, or at the end). Its mode last: a directory
+// made private is the extractor's to fill until then, and an archive's 0500 or 0000 directory
+// would otherwise shut its own entries out once modes are checked (permissions.md §15 step 7).
+// A failure leaves it as it was: the result is not looked at.
+static void dir_finish(const fs_cred_t *who, const dir_date_t *d) {
+    if (d->dated)
+        fs_set_times(who, d->path, d->mtime);
+    if (d->mode != FS_MODE_DIR_PRIVATE)
+        fs_set_mode(who, d->path, d->mode);
+}
+
+// An entry that was undated: it has the time of extraction, as anything else written to the
+// card has, not the 0 the parser gives, which over ext4 is 1970. Said once an archive (#1330).
 static void say_undated(shell_t *sh, tarjob_t *j) {
     if (j->said_undated)
         return;
@@ -341,30 +342,58 @@ static void say_undated(shell_t *sh, tarjob_t *j) {
     j->said_undated = true;
 }
 
-// The directory j->dest, made by this run, has the entry `e`: its date kept for the end
-// (date_dir()). With no date in the entry the directory keeps the extraction's: one kept for it
-// from an earlier entry is dropped, the later entry deciding here too (one already set past
-// DIR_DATES stays).
-static void date_dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_entry_t *e) {
-    if (e->dated) {
-        date_dir(j, who, e->mtime);
-        return;
-    }
+// The directory j->dest, made by this run (made private, by its entry or by make_parents()), has
+// the entry `e`: its date and mode kept for the end (dir_finish()). One already kept takes the
+// later entry's, as GNU tar gives it; with no date in the entry the directory keeps the
+// extraction's, the later entry deciding here too. Past DIR_DATES both are set now, and the log
+// says so once. A date the card can't hold is refused (FS_INVAL) and the directory keeps the
+// extraction's.
+static void dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_entry_t *e) {
+    dir_date_t now = { .mtime = e->mtime, .dated = e->dated, .mode = made_mode(e) };
+    if (!e->dated)
+        say_undated(sh, j);
     for (size_t i = 0; i < j->dates_n; i++) {
         if (!strcmp(j->dates[i].path, j->dest)) {
-            j->dates[i] = j->dates[--j->dates_n];
-            break;
+            j->dates[i].mtime = now.mtime;
+            j->dates[i].dated = now.dated;
+            j->dates[i].mode = now.mode;
+            return;
         }
     }
-    say_undated(sh, j);
+    if (j->dates_n < DIR_DATES) {
+        dir_date_t *d = &j->dates[j->dates_n++];
+        *d = now;
+        strcpy(d->path, j->dest);
+        return;
+    }
+    if (!j->said_dates)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, (unsigned)DIR_DATES);
+    j->said_dates = true;
+    strcpy(now.path, j->dest);
+    dir_finish(who, &now);
 }
 
-// After the last entry, or a stop: the kept directories dated. Not on another card.
+// After the last entry, or a stop: the kept directories dated and given their modes. Not on
+// another card.
 static void date_dirs(shell_t *sh, tarjob_t *j) {
     if (!files_card_changed(j->hold))
         for (size_t i = 0; i < j->dates_n; i++)
-            fs_set_times(files_cred(sh), j->dates[i].path, j->dates[i].mtime);
+            dir_finish(files_cred(sh), &j->dates[i]);
     j->dates_n = 0;
+}
+
+// A directory that was there before the run, which an entry names: narrowed to the entry's mode
+// under the mask (only bits both have), if it is the extractor's. Never widened, never another's.
+// Not inlined: the fs_stat_t (288 bytes) is on the stack only while it runs (as kind_at()).
+static __attribute__((noinline)) void narrow_existing(tarjob_t *j, const fs_cred_t *who,
+                                                      const tar_entry_t *e) {
+    fs_stat_t st;
+    if (fs_stat(who, j->dest, &st) != FS_OK || st.kind != FS_KIND_DIR ||
+        st.uid != (fs_cred_is_root(who) ? 0 : who->uid))      // the uid it makes as
+        return;
+    unsigned was = st.mode & 07777u, want = was & made_mode(e);
+    if (want != was)
+        fs_set_mode(who, j->dest, want);
 }
 
 // --- extracting --------------------------------------------------------------------------------
@@ -441,6 +470,8 @@ static way_t in_the_way(shell_t *sh, tarjob_t *j) {
     if (dir) {
         if (!is_dir)
             skip(sh, j, name, "a file is in the way");
+        else if (!ours)                     // there before the run: merged, narrowed
+            narrow_existing(j, files_cred(sh), &j->tar.entry);
         return is_dir && ours ? WAY_OURS : WAY_SKIP;   // an existing directory: merged
     }
     if (is_dir) {
@@ -464,13 +495,6 @@ static bool parent_made(tarjob_t *j) {
     bool made = seen_has(j, j->dest);
     *slash = '/';
     return made;
-}
-
-// What an entry is made with (permissions.md §3, §10): the archive's bits under the mask, never
-// set-uid or set-gid, sticky only on a directory. The owner is whoever extracts.
-static uint16_t made_mode(const tar_entry_t *e) {
-    unsigned keep = e->kind == TAR_DIR ? 01777u : 0777u;
-    return (uint16_t)(e->mode & keep & ~FS_UMASK);
 }
 
 // The archive told of a file or directory: decide, and for a file open its .part.
@@ -533,13 +557,12 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     const fs_cred_t *who = files_cred(sh);
     j->replace = false;
     if (dir) {
-        // Private, then the archive's bits: never wider for a moment (permissions.md §3).
+        // Private, and the archive's bits at the end (dir_from()): never wider for a moment
+        // (permissions.md §3), and open to the extractor until its entries are in.
         fs_err_t err = fs_mkdir_flags(who, j->dest, FS_O_PRIVATE);
-        if (err == FS_OK && made_mode(e) != FS_MODE_DIR_PRIVATE)
-            fs_set_mode(who, j->dest, made_mode(e));
         way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
-            date_dir_from(sh, j, who, e);   // earlier entry): this entry's date, as GNU tar
+            dir_from(sh, j, who, e);        // earlier entry): this entry's, as GNU tar
         if (way != WAY_CLEAR)
             return;                         // merged, or skipped
         if (err != FS_OK) {
@@ -547,7 +570,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
             return;
         }
         seen_add(sh, j, j->dest);
-        date_dir_from(sh, j, who, e);       // the entry's date (UTC, as the card keeps it)
+        dir_from(sh, j, who, e);            // the entry's date (UTC, as the card keeps it), mode
         j->dirs++;
         if (j->verbose)
             say(sh, j, j->rel, "directory");

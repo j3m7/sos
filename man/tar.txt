@@ -63,9 +63,13 @@ WRITING
     Directories are made as needed. Files and directories get the date
     and the mode stored in the archive, less group and others' write and
     any set-uid or set-gid bit; the owner is whoever extracts, whatever
-    the archive says. A file is private until whole. A directory gets
-    its date after the last entry, as Unix tar does; past 16 directories,
-    the rest may keep the time they were extracted (the log says so once).
+    the archive says; only a directory keeps a sticky bit. A file is
+    private until whole. A directory tar makes is private until the last
+    entry, then gets its date and mode, as Unix tar does; past 16
+    directories, the rest get them as they are made, and may keep the time
+    they were extracted (the log says so once). A directory that was there
+    already, and is yours, is narrowed to the bits its entry allows; never
+    widened, and another's is left as it is.
     An entry whose date can't be read gets the time of extraction, and tar
     says so once: 'tar: an entry's date can't be read: such entries get
     the time of extraction'. 'tar tf' shows '(date unreadable)' for it.

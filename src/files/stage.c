@@ -213,17 +213,16 @@ static fs_err_t commit(stage_t *s, bool may_replace) {
     s->closed = false;
     const fs_cred_t *who = &s->who;
     uint8_t at;
-    uint16_t mode;
-    r = kind_at(who, s->target, &at, &mode);
+    r = kind_at(who, s->target, &at, NULL);
     bool replace = r == FS_OK;
     if (replace && (at == FS_KIND_DIR || !may_replace))
         r = FS_EXIST;                  // a directory in the way, or a file not to be replaced
     else if (r == FS_NOENT)
         r = FS_OK;
-    // The mode of the file it replaces, or a new file's; failing, it stays private.
-    unsigned want = replace ? mode & 0777u : FS_MODE_FILE;
-    if (r == FS_OK && want != FS_MODE_FILE_PRIVATE)
-        fs_set_mode(who, pnew, want);
+    // The mode of the regular file it replaces (a link's 0777 is not a file's), or a new file's;
+    // failing, it stays private.
+    if (r == FS_OK)
+        fs_take_mode(who, pnew, s->target, FS_MODE_FILE);
     if (r == FS_OK)
         r = fs_rename(who, pnew, s->target, replace ? FS_RENAME_REPLACE : 0);
     if (r != FS_OK)

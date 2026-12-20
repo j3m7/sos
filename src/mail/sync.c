@@ -1354,7 +1354,8 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         fail(y, "a message's file name doesn't fit", NULL);
         return;
     }
-    fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp,
+                           FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE);
     if (err != FS_OK) {
         stop_now(y, err_text(err));
         return;
@@ -1613,7 +1614,8 @@ static void finish_part(mail_sync_t *y) {
     for (unsigned k = 0; k < y->nbatch; k++)
         more = more || !y->batch[k].taken;
     if (more && !y->too_much && !y->write_failed) {
-        fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+        fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp,
+                               FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE);
         if (err == FS_OK) {
             file_opened(y);
         } else {
