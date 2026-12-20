@@ -58,10 +58,15 @@ SCHEDULES
     spaces.
 
 WHAT RUNS
-    One task at a time on the whole board. Entries due in the same minute
-    run in turn, one after another ('cron status' lists those waiting). An
-    entry that comes due while an earlier minute's task still runs is
-    skipped (and logged), not run later. Each task has a
+    One task at a time on the whole board. An entry that comes due while a
+    task runs waits for its turn ('cron status' lists those waiting, yours
+    only): root's entries first, in the order they came due, then one for
+    each user in turn, the user who had a turn longest ago first. So root's
+    entry waits at most for the running task, which a user's 10 minute limit
+    bounds, and one user's entry every minute can't starve the others'.
+    An entry that comes due again while it is still waiting, or while it is
+    the task that runs, is skipped (the log says so once, and so does your
+    list). Each task has a
     time limit, 10 minutes unless 'limit=<minutes>' (1 to 1440) says
     otherwise; at the limit it is stopped as Ctrl-C stops a command.
 
@@ -108,14 +113,19 @@ WHAT RUNS
     left to Lua ('lua ps', 'lua stop'), the run is logged as failed, and
     cron goes on with other entries.
 
-    A task has no terminal. Each line of its output goes to the log,
-    tagged with the entry's number ('cron 3: ...'), ten lines a second at
-    most; lines over that are counted, not logged. Its working directory
-    is its user's home ('/' for root's). The log says when each task starts
-    and ends, with its user for a user's:
+    A task has no terminal. Each line of its output is tagged with the
+    entry's number ('cron 3: ...'), ten lines a second at most; lines over
+    that are counted, not kept. A root entry's output goes to the log. A
+    user's goes to 'cron.log' in their home, which is theirs and private
+    to them: past 64 KB it becomes 'cron.log.1' (replacing an older one) and
+    a new one starts. A Lua script's prints and 'sos.log' go there too. The
+    board's log has the start and end of each run and none of its output,
+    with its user for a user's:
 
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
         cron: entry 4 of alice 'mail sync work' ended: ok after 12 s
+
+    Its working directory is its user's home ('/' for root's).
 
     A change a task makes to the board is recorded as the task's: "by root
     (scheduled entry 1)".
@@ -130,6 +140,16 @@ THE CLOCK
     they run the first time only. A new time zone starts the schedule
     again from the new local time, as a clock step does: the times it
     jumps over aren't run, and none are held back.
+
+RUNS THAT DID NOT HAPPEN
+    A user can't read the log, so what happened to their entries is in
+    their own list: 'cron' shows a note under an entry, and 'cron status'
+    lists them, for an entry that was switched off because it was running
+    when the board crashed, one that was skipped (still running, still
+    waiting, or cron off), one that was refused (no credential record, no
+    memory, a Lua script that wouldn't start) or whose output couldn't be
+    written to cron.log. A refusal is also written to cron.log. The note
+    stays until the entry's next run starts, or until it is enabled.
 
 ON AND OFF
     'cron off' skips every entry until 'cron on', across reboots too (the
@@ -154,8 +174,11 @@ REMOVED USERS AND MOVED CARDS
     them. A card made under another configuration runs nothing until root
     adopts it ('sd adopt'): that switches root's entries off, for root to
     look at before 'cron enable', and removes every other user's, since the
-    numbers in them are the old configuration's. An entry whose user is none
-    now is dropped, and logged, when the table is read or the entry starts.
+    numbers in them are the old configuration's. Until then a card that isn't
+    adopted loads none of its users' lines (root's see them listed as not
+    loaded, and nothing else sees them, so a user with the same number
+    can't read or change them). An entry whose user is none now is dropped,
+    and logged, when the table is read or the entry starts.
 
 FILES
     /var/conf/cron.tab holds the entries, one per line, written by 'cron'

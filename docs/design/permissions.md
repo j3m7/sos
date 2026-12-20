@@ -1043,11 +1043,16 @@ Then:
    tests: `test_cron.c` (per user, no reach into another's, as whom a task runs, credentials,
    limits, adopt, `user del`), `test_cron_sched.c`, `test_cron_file.c`, `test_owners.c`,
    `test_user_cmd.c`, `test_mail_cmd.c` (scheduled mail), `test_question.c`, `test_gates.c`.
-   *Not built:* the fairness turns of §8.1 (a waiting root entry first, then users in rotation:
-   the one-task rule and the skip rule are as before), a task's output in a `cron.log` in the
-   user's home (it goes to the log, tagged), and notices in a user's own list for an entry
-   cron disabled or refused (the log says). *Compiled only, not run:* `cron_board.c`,
-   `lua_host.c`, `ssh_cmd.c`'s calls, `sdcard.c`'s log line. Also in this step: SFTP answers a refusal by
+   *Turns:* an entry that comes due while a task runs waits (`st.queue`, an entry at most once);
+   root's first, then one for each user, the user who had a turn longest ago first; one due again
+   while it waits or runs is skipped, said once and noted. *Output:* a user's goes to
+   `cron.log` in their home as them (`cron_port_user_log()`, 64 KB then `cron.log.1`, the 10
+   lines a second as before), a user's Lua script's too (`lua_host.c`); the log has each run's
+   start and end. *Notices:* a crash's switch-off, a skip and a refusal show in the owner's
+   `cron` and `cron status`; a refusal is written to `cron.log`. A card not adopted loads none of
+   its users' lines; `sd adopt` reads them to remove them. A line with two scripts warns for each.
+   *Compiled only, not run:* `cron_board.c`,
+   `lua_host.c` (including its output to `cron.log`), `ssh_cmd.c`'s calls, `sdcard.c`'s log line. Also in this step: SFTP answers a refusal by
    the mode checks (`FS_ACCES`, `FS_NOEXEC`) as permission denied, not "no such file" or a
    failure (`sftp_fs.c`, and `wolfsftp-permission-denied.patch` for the server's own codes).
 
