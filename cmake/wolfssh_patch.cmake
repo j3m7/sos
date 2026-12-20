@@ -9,6 +9,9 @@
 #      user file system SOS builds now, upstream compiles them.
 #   2. wolfsftp-readdir-bound.patch: upstream commit eba6020 (READDIR replies of at most
 #      WOLFSSH_MAX_SFTP_READDIR entries), not in a release yet.
+#   3. wolfsftp-permission-denied.patch: SOS's own: the port's refusal for want of a right
+#      (WS_PERMISSIONS) is answered with SSH_FX_PERMISSION_DENIED by OPEN, OPENDIR, REMOVE,
+#      RENAME, STAT and LSTAT, not with FAILURE or NOFILE.
 # src/internal.c (SOS_WOLFSSH_INTERNAL_C; it takes the place of upstream's in the wolfSSH sources
 # of the firmware, cmake/wolfssh_pico.cmake, and of the host tests):
 #   1. wolfssh-kex-key-init.patch: upstream commit 505df91 (the key exchange frees only the keys
@@ -40,7 +43,8 @@ endfunction()
 function(sos_wolfsftp_patched root)
     sos_wolfssh_patch_file(${root} wolfsftp.c ${SOS_WOLFSFTP_UPSTREAM_SHA256} out
         ${SOS_WOLFSSH_PATCHES}/wolfsftp-dirs-full.patch
-        ${SOS_WOLFSSH_PATCHES}/wolfsftp-readdir-bound.patch)
+        ${SOS_WOLFSSH_PATCHES}/wolfsftp-readdir-bound.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfsftp-permission-denied.patch)
     set(SOS_WOLFSFTP_C ${out} PARENT_SCOPE)
 endfunction()
 

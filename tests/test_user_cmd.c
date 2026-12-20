@@ -18,6 +18,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "cron/cron.h"
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
 #include "files/files.h"
@@ -156,6 +157,16 @@ bool lua_host_stop_user(uint16_t uid) {
         return false;
     lua_stopped_uid = uid;
     return true;
+}
+// What `user del` asks cron to remove (cron.h): the uids asked about, and what is "removed".
+static int cron_asked_uid = -1;
+static unsigned cron_asked_n, cron_entries = 0;
+static bool cron_task = false;
+unsigned cron_user_removed(uint16_t uid, bool *stopped) {
+    cron_asked_uid = uid;
+    cron_asked_n++;
+    *stopped = cron_task;
+    return cron_entries;
 }
 static unsigned cred_removed_count;
 void files_cred_removed(uint16_t uid) {
@@ -378,6 +389,31 @@ TEST(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused) {
     run("user", "add carol");
     CHECK_EQ(failed, 0);
     CHECK_EQ(config.user_count, 1);
+}
+
+// `user del` removes the user's scheduled entries and stops the task running for them (§8.1), and
+// says so; a user with none is not mentioned. `config reset` asks for every user's at once.
+TEST(user_del_removes_her_scheduled_entries) {
+    fresh(true);
+    run("user", "add alice");
+    run("user", "add bob");
+    cron_asked_n = 0;
+    cron_entries = 0;
+    run("user", "del alice");
+    CHECK_EQ(cron_asked_uid, 1000);
+    CHECK(!said("scheduled"));
+    cron_entries = 2;
+    cron_task = true;
+    run("user", "del bob");
+    CHECK_EQ(cron_asked_uid, 1001);
+    CHECK_EQ(cron_asked_n, 2);
+    CHECK(said("removed 2 scheduled entries of bob and stopped its task"));
+    run("user", "del nosuch");                      // nothing removed: cron isn't asked
+    CHECK_EQ(cron_asked_n, 2);
+    cron_entries = 0;
+    cron_task = false;
+    user_reset_all();
+    CHECK_EQ(cron_asked_uid, 0xffff);               // every user's
 }
 
 TEST(user_del_the_last_key_warns) {
@@ -859,6 +895,7 @@ TEST_MAIN(
     RUN(user_add_refuses_what_the_rule_refuses);
     RUN(user_usage);
     RUN(user_del_removes_a_user_and_the_keys_only_it_had);
+    RUN(user_del_removes_her_scheduled_entries);
     RUN(user_del_the_last_key_warns);
     RUN(user_del_stops_her_script_and_hands_her_record_to_nobody);
     RUN(user_del_refuses_root_and_strangers);

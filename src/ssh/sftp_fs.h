@@ -56,7 +56,14 @@ void sftp_fs_set_change_hook(sftp_fs_change_fn fn);
 // session whose login isn't valid (nothing is served then).
 const fs_cred_t *sftp_fs_cred(void);
 
-// `flags` are the SFTP_FS_* above. Returns a descriptor, or -1. Each open file is a heap block
+// A layer refusal for want of a right (FS_ACCES, FS_NOEXEC): the calls below return WS_PERMISSIONS
+// for it, which the patched wolfsftp.c (wolfsftp-permission-denied.patch) answers with
+// SSH_FX_PERMISSION_DENIED, where any other failure stays -1 ("no such file" for an opendir, a
+// plain failure for the rest).
+bool sftp_fs_refused(fs_err_t err);
+
+// `flags` are the SFTP_FS_* above. Returns a descriptor, or -1 (WS_PERMISSIONS: refused for want
+// of a right). Each open file is a heap block
 // (the layer's fs_file_t), at most SFTP_MAX_OPEN with the directory handles (sftp_fs.c).
 int sftp_fs_open(const char *path, int flags);
 // The same, where a file the open makes takes `mode` (the client's, 0644 when it sent none) under
@@ -78,10 +85,14 @@ int sftp_fs_close(int fd);
 // refused by a limit: wolfSSH (the patched wolfsftp.c) asks it before opening, and refuses with
 // FAILURE "Too Many Open Directory Handles".
 bool sftp_fs_dirs_full(const void *session);
-int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);
+int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);  // or WS_PERMISSIONS
+// STAT, LSTAT, FSTAT and a listing's entries: the layer's fs_stat() as the session's credential.
+// 0, WS_PERMISSIONS for a refusal, or -1.
+int sftp_fs_stat(const char *path, fs_stat_t *st);
 int sftp_fs_closedir(fs_dir_t *dir, const void *session);
 int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)
 
+// remove and rename: 0, WS_PERMISSIONS for a refusal, or -1.
 int sftp_fs_remove(const char *path);
 int sftp_fs_rename(const char *from, const char *to);
 int sftp_fs_mkdir(const char *path);

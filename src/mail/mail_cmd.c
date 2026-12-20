@@ -59,9 +59,9 @@ static void fail(shell_t *sh, const char *cmd, const char *what, const char *why
     shell_job_failed(sh);
 }
 
-// Whose accounts a command's are: the shell's user's. Cron's runner is nobody (permissions.md
-// §8.1), who has none, so a scheduled mail command finds no account until step 8 gives each user
-// a schedule of their own.
+// Whose accounts a command's are: the shell's user's. Cron's runner has its entry's user
+// (permissions.md §8.1), so a scheduled mail command is that user's: their accounts, and no one
+// else's unless the entry is root's.
 uint16_t mail_caller_uid(const shell_t *sh) {
     return sh->uid;
 }

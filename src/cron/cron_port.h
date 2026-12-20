@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fs/fs.h"
 #include "lua/lua_opts.h"
 #include "shell/shell.h"
 
@@ -34,9 +35,32 @@ uint32_t cron_port_card(void);
 bool cron_port_card_adopted(void);
 
 // Whether a script a scheduled line names (`sh <file>`, `lua <file>`; an absolute path) may run as
-// the runner: NULL, or why not (the file layer's words: "not marked to run: chmod +x", "permission
-// denied", "no such file"). The test of docs/design/permissions.md §3 for whoever the entry runs as.
-const char *cron_port_may_run(const char *path);
+// `who`, the credential of the entry's user: NULL, or why not (the file layer's words: "not marked
+// to run: chmod +x", "permission denied", "no such file"). The test of docs/design/permissions.md
+// §3 for whoever the entry runs as.
+const char *cron_port_may_run(const fs_cred_t *who, const char *path);
+
+// Who an entry may belong to (docs/design/permissions.md §8.1). uid 0 is root, always a user.
+// The name of uid into name (size SHELL_USER_MAX + 1) and true when that uid is a user now; false
+// for a uid nobody has (removed, or from another configuration's card).
+bool cron_port_user(uint16_t uid, char *name, size_t size);
+// The uid of the user called name ("root" is 0), or -1.
+int cron_port_uid(const char *name);
+// uid's credential for a task (files_cred_own()): root's for 0, NULL for a user the credential
+// table has no record for (§8): the run is then refused.
+const fs_cred_t *cron_port_cred(uint16_t uid);
+// Where that user's task starts (files_home_dir()): their home, "/" for root or with no home.
+void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap);
+// Whether the file at `path` (resolved) can be changed by someone but root and uid: NULL, or why
+// (files_untrusted_why()). For the warning at `cron add` and at each run of a root entry.
+const char *cron_port_untrusted(uint16_t uid, const char *path);
+
+// A user's task output (docs/design/permissions.md §8.1): `line` appended to `<home>/cron.log`
+// as `who`, the entry's user, private; past USER_LOG_MAX the file becomes cron.log.1 (replacing
+// one) and a new one starts. NULL, or why the line wasn't written (no home, no room).
+#define CRON_USER_LOG "cron.log"
+#define CRON_USER_LOG_MAX (64u * 1024u)
+const char *cron_port_user_log(const fs_cred_t *who, const char *home, const char *line);
 
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table
 // through them in an order a crash can't lose it in).
@@ -73,8 +97,10 @@ void cron_port_shell_gone(shell_t *sh);
 // (another script runs, not enough memory, -p without PSRAM, a build without Lua). Its state by
 // handle; a stop asked for ends it at a later poll.
 enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
+// The script runs as uid (name, for `lua ps`): its credential by docs/design/permissions.md §8's
+// mapping (root's is "nobody"'s), and starting from `cwd`.
 const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
-                                uint32_t *handle);
+                                uint16_t uid, const char *name, uint32_t *handle);
 int cron_port_lua_state(uint32_t handle);
 void cron_port_lua_stop(uint32_t handle);
 

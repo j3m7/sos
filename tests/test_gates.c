@@ -188,10 +188,14 @@ static const count_t expected[] = {
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
     {"time/time_cmd.c", 8, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
-    {"cron/cron.c", 1, 0, 1, 0, 1},                // cron edits; its own channel is not the console;
-                                                   // cron_restart_allowed(): root, or the runner
-    {"lua/lua_host.c", 0, 0, 2, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody
-    {"lua/lua_rights.c", 0, 0, 2, 0, 0},           // who may stop the script: its starter, root; the uid it runs as
+    {"cron/cron.c", 1, 0, 10, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
+                                                   // (mine(): root's every entry, a user's theirs, the table's
+                                                   // -u and stop, the credential of the run); cron_restart_allowed():
+                                                   // root (a root entry's runner is root's); its channel is not the console
+    {"lua/lua_host.c", 0, 0, 3, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody;
+                                                   // a user's cron task is theirs, a root one nobody's
+    {"lua/lua_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
+                                                   // only a root entry's runner is "root's schedule"
     {"files/sdcard.c", 3, 0, 11, 0, 0},
     {"mail/mail_cmd.c", 0, 0, 1, 0, 0},
     {"mail/mail_owner.c", 0, 0, 1, 0, 0},          // a mail owner is moved by root, and by name
@@ -244,7 +248,7 @@ static const flags_t expected_flags[] = {
     {"shell/shell.c", 38, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"time/time_cmd.c", 6, 0, 0},
-    {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
+    {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
     {"mail/mail_cmd.c", 1, 0, 0},                  // owner (add, remove and sent are their account owner's: permissions.md §9)
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
@@ -364,7 +368,7 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "cmd_temp_cal", 1, 0, 0, 0},
     {"shell/shell.c", "run_crash", 1, 0, 0, 0},
     {"shell/shell.c", "run_load", 0, 0, 1, 0},
-    {"shell/shell.c", "restart_allowed", 0, 0, 1, 0},     // reboot, poweroff: root, or cron's runner
+    {"shell/shell.c", "restart_allowed", 0, 0, 1, 0},     // reboot, poweroff: root (a root entry's runner is)
     {"shell/shell.c", "run_poweroff", 0, 0, 0, 1},
     {"shell/shell.c", "set_field", 1, 0, 0, 0},
     {"shell/shell.c", "tab_health_names", 0, 0, 1, 0},
@@ -644,8 +648,8 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"hostname", "hostname <name>", "root"},
         {"mail", "mail add", "any"}, {"mail", "mail sent", "any"},
         {"mail", "mail remove", "any"}, {"mail", "mail accounts", "any"},
-        {"cron", "cron add", "root"}, {"cron", "cron del", "root"}, {"cron", "cron run", "root"},
-        {"cron", "cron enable", "root"}, {"cron", "cron on", "root"},
+        {"cron", "cron add", "any"}, {"cron", "cron del", "any"}, {"cron", "cron run", "any"},
+        {"cron", "cron enable", "any"}, {"cron", "cron on", "root"},
         {"cron", "cron status", "any"}, {"cron", "cron stop", "any"},
         // every `sd` command that changes or tests the card
         {"sd", "sd unmount", "root"}, {"sd", "sd mount", "root"}, {"sd", "sd check", "root"},

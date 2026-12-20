@@ -436,9 +436,9 @@ static void set_user(shell_t *sh, uint16_t uid, const char *name) {    // shell_
 
 static void as_the_user(void) {
     W.sh.io = W.console ? &console_io : &ssh_io;
-    if (W.cron_runner)
-        set_user(&W.sh, SHELL_UID_NOBODY, "");
-    else if (W.console || W.ssh_root)
+    // A scheduled entry's runner is its entry's user, who is any of these (permissions.md §8.1):
+    // cron_runner only says no one is typing.
+    if (W.console || W.ssh_root)
         set_user(&W.sh, SHELL_UID_ROOT, "root");
     else if (W.user == 1001)
         set_user(&W.sh, 1001, "bob");

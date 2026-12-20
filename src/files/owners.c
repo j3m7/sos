@@ -596,15 +596,19 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
     if (err == FS_OK)
         err = adopt_mail(a, users, n, fn, arg, rep);
     if (err == FS_OK && cron_off) {
-        // All of them: root's too, since root's now run as root. Those that aren't root's would
-        // be removed, but every entry is root's until step 8 (§8.1).
-        const char *why = cron_off(&rep->entries_off);
+        // Root's are switched off, since they now run as root; those that aren't root's are
+        // removed: their uids are the old configuration's (§6, §8.1).
+        const char *why = cron_off(&rep->entries_off, &rep->entries_removed);
         if (why) {
             say(fn, arg, "adopt: the scheduled entries can't be switched off: %s", why);
             err = FS_IO;
-        } else if (rep->entries_off) {
-            say(fn, arg, "adopt: %u scheduled entr%s switched off: root looks before 'cron enable'",
-                rep->entries_off, rep->entries_off == 1 ? "y" : "ies");
+        } else {
+            if (rep->entries_off)
+                say(fn, arg, "adopt: %u scheduled entr%s switched off: root looks before 'cron "
+                             "enable'", rep->entries_off, rep->entries_off == 1 ? "y" : "ies");
+            if (rep->entries_removed)
+                say(fn, arg, "adopt: %u scheduled entr%s of users removed",
+                    rep->entries_removed, rep->entries_removed == 1 ? "y" : "ies");
         }
     }
     if (err == FS_OK)

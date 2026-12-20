@@ -308,6 +308,20 @@ const char *cron_limit_parse(const char *s, unsigned *limit, char *why, size_t s
     return skip_spaces(v + len);
 }
 
+const char *cron_user_parse(const char *s, uint16_t *uid, char *why, size_t size) {
+    if (strncmp(s, "user=", 5) != 0)
+        return s;
+    const char *v = s + 5;
+    size_t len = word_len(v);
+    unsigned n;
+    if (!number(v, len, &n) || n >= CRON_UID_MAX) {
+        say(why, size, "user=%.*s: a user's number", shown(len), v);
+        return NULL;
+    }
+    *uid = (uint16_t)n;
+    return skip_spaces(v + len);
+}
+
 bool cron_line_parse(const char *line, cron_line_t *e, char *why, size_t size) {
     memset(e, 0, sizeof(*e));
     const char *s = skip_spaces(line);
@@ -323,6 +337,9 @@ bool cron_line_parse(const char *line, cron_line_t *e, char *why, size_t size) {
         return false;
     e->limit = CRON_LIMIT_DEFAULT;
     s = cron_limit_parse(s, &e->limit, why, size);
+    if (!s)
+        return false;
+    s = cron_user_parse(s, &e->uid, why, size);
     if (!s)
         return false;
     len = word_len(s);
@@ -347,6 +364,9 @@ int cron_line_format(const cron_line_t *e, char *buf, size_t size) {
     char limit[16] = "";
     if (e->limit != CRON_LIMIT_DEFAULT)
         snprintf(limit, sizeof(limit), " limit=%u", e->limit);
-    return snprintf(buf, size, "%u %s%s %s %s", e->num, sched, limit, e->on ? "on" : "off",
-                    e->what ? e->what : "");
+    char user[16] = "";                 // root's lines carry none
+    if (e->uid)
+        snprintf(user, sizeof(user), " user=%u", (unsigned)e->uid);
+    return snprintf(buf, size, "%u %s%s%s %s %s", e->num, sched, limit, user,
+                    e->on ? "on" : "off", e->what ? e->what : "");
 }

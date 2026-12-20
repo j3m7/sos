@@ -20,6 +20,7 @@
 #include "core/settings.h"
 #include "ssh/sshd.h"
 #if SOS_HAVE_FILES
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #endif
@@ -107,6 +108,12 @@ unsigned user_reset_all(void) {
 #endif
         (void)uid;
     }
+#if SOS_HAVE_FILES
+    bool task;
+    cron_user_removed(CRON_ALL_USERS, &task);       // every user's entries go with the users
+    if (task)
+        stopped++;
+#endif
     return stopped;
 }
 
@@ -171,8 +178,15 @@ static void user_del(shell_t *sh, const char *name) {
         shell_eprintf(sh, "stopping %s's Lua script\n", name);
 #endif
 #if SOS_HAVE_FILES
-    if (uid > 0)
+    // Their scheduled entries are removed, and the task running for them stopped (§8.1).
+    if (uid > 0) {
+        bool stopped;
+        unsigned entries = cron_user_removed((uint16_t)uid, &stopped);
+        if (entries)
+            shell_eprintf(sh, "removed %u scheduled entr%s of %s%s\n", entries,
+                          entries == 1 ? "y" : "ies", name, stopped ? " and stopped its task" : "");
         files_cred_removed((uint16_t)uid);
+    }
 #endif
     // The files stay (docs/design/permissions.md §5), shown by the uid's number from now on.
     shell_eprintf(sh, "files kept: %s/%s and whatever %s owned, shown as uid %d ('chown -R' "

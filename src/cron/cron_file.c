@@ -5,6 +5,7 @@
 // layer (src/fs). Apart from cron_board.c so that a host test runs it over the card in memory.
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/heaptag.h"
@@ -12,26 +13,62 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
-// The table's files are root's: /var/conf is protected, and only root changes the table (`cron
-// add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is FS_ROOT), or cron
-// itself on root's behalf when no shell is in reach (a load, an entry disabled after a crash). So
-// every call below asks as FS_ROOT. The scripts cron runs are another matter: its runner is an
-// unprivileged shell (nobody's credential, FS_USER), whoever added the entry (users.md §7), until
-// permissions.md §15 step 8 gives each entry its user.
+// The table's files are root's: /var/conf is protected, and no user opens them (permissions.md
+// §8.1). cron writes the table on behalf of whoever ran `cron add`, `del`, `enable` or `disable`
+// (their own entries, or root's for any), as it writes a mail account's file, and on its own when
+// no shell is in reach (a load, an entry disabled after a crash). So every call below asks as
+// FS_ROOT. The scripts cron runs are another matter: they are opened as the entry's user.
 #define CRON_CRED (&FS_ROOT)
 
-// A script an entry names runs as the runner (permissions.md §3, §8.1): read and execute for
-// "nobody", wherever the file is. The same test the run makes at its open, so that a mistake shows
-// at `cron add`; the test that counts is the one at the run.
-const char *cron_port_may_run(const char *path) {
+// A script an entry names runs as the entry's user (permissions.md §3, §8.1): read and execute
+// for `who`, wherever the file is. The same test the run makes at its open, so that a mistake
+// shows at `cron add`; the test that counts is the one at the run.
+const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_FAST, sizeof(fs_file_t));
     if (!f)
         return "not enough memory";
-    fs_err_t err = fs_open(f, &FS_USER, path, FS_O_READ | FS_O_EXEC);
+    fs_err_t err = fs_open(f, who, path, FS_O_READ | FS_O_EXEC);
     if (err == FS_OK)
         fs_close(f);
     heap_release(HEAP_SHELL, f);
     return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+// A user's task output: one line appended to <home>/cron.log as the user (private), the file
+// turned into cron.log.1 first once it holds CRON_USER_LOG_MAX bytes. The user's own credential
+// does all of it: their home is theirs to write, and nothing else is reached.
+const char *cron_port_user_log(const fs_cred_t *who, const char *home, const char *line) {
+    char path[160], old[168];
+    if (!who || !home || strlen(home) + sizeof("/" CRON_USER_LOG ".1") > sizeof(path))
+        return "no home";
+    snprintf(path, sizeof(path), "%s/" CRON_USER_LOG, home);
+    snprintf(old, sizeof(old), "%s.1", path);
+    fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_FAST, sizeof(fs_file_t));
+    if (!f)
+        return "not enough memory";
+    const char *why = NULL;
+    for (int pass = 0; pass < 2 && !why; pass++) {
+        fs_err_t err = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_APPEND | FS_O_PRIVATE);
+        if (err != FS_OK) {
+            why = err == FS_ACCES ? "permission denied" : "can't be opened";
+            break;
+        }
+        if (pass == 0 && fs_size(f) >= CRON_USER_LOG_MAX) {
+            fs_close(f);
+            if (fs_rename(who, path, old, FS_RENAME_REPLACE) != FS_OK)
+                why = "can't be turned over";
+            continue;                   // the new file, pass 1
+        }
+        size_t len = strlen(line), put = 0;
+        if (fs_write(f, line, len, &put) != FS_OK || put != len ||
+            fs_write(f, "\n", 1, &put) != FS_OK || put != 1)
+            why = "the card is full or failed";
+        if (fs_close(f) != FS_OK && !why)
+            why = "the card failed";
+        break;
+    }
+    heap_release(HEAP_SHELL, f);
+    return why;
 }
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {

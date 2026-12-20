@@ -145,11 +145,12 @@ static int sftp_opendir(sftp_dir_t **d, const char *path, const void *session) {
     if (!nd)
         return -1;
     memset(nd, 0, sizeof(*nd));
-    if (sftp_fs_opendir(&nd->dir, path, session) != 0) {
+    int err = sftp_fs_opendir(&nd->dir, path, session);
+    if (err != 0) {
         WFREE(nd, NULL, DYNTYPE_SFTP);
         *d = NULL;
-        return -1;
-    }
+        return err;                     // WS_PERMISSIONS: the patched OPENDIR says so (wolfsftp-
+    }                                   // permission-denied.patch)
     return 0;
 }
 
@@ -227,9 +228,9 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
 // and nothing here is reentered.
 static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     static fs_stat_t st;
-    const fs_cred_t *who = sftp_fs_cred();      // the session being served (sftp_fs.h)
-    if (!who || fs_stat(who, path, &st) != FS_OK)
-        return WS_BAD_FILE_E;
+    int err = sftp_fs_stat(path, &st);          // the session being served (sftp_fs.h)
+    if (err != 0)
+        return err == WS_PERMISSIONS ? WS_PERMISSIONS : WS_BAD_FILE_E;
     sftp_attrs(&st, atr);
     return WS_SUCCESS;
 }
@@ -258,7 +259,8 @@ static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_F
     (void)fd;
     if (name == NULL || atr == NULL)
         return WS_FATAL_ERROR;
-    if (sftp_stat(name, atr) != WS_SUCCESS)    // as the port: atr untouched on a failure
+    if (sftp_stat(name, atr) != WS_SUCCESS)    // as the port: atr untouched on a failure (FSTAT's
+                                               // wolfSSH code says only "failure")
         return WS_FATAL_ERROR;
     return WS_SUCCESS;
 }

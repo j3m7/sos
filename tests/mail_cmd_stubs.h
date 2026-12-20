@@ -38,7 +38,7 @@ typedef struct {
     bool secret_asked;              // a question asked with `secret`
     bool console;                   // the shell is the serial console (io->console), as root; else SSH
     bool ssh_root;                  // not the console: root over SSH (else an ordinary user's)
-    bool cron_runner;               // the shell is cron's runner: no user (nobody), cron_is_runner()
+    bool cron_runner;               // the shell is cron's runner, its entry's user's: cron_is_runner()
     uint16_t user;                  // the ordinary user's uid (0: alice, 1000); 1001 is bob
     bool other_ssh;                 // `other` is root over SSH, slot 2, not the console
     unsigned failed;                // shell_job_failed() calls

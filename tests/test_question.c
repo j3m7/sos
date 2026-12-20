@@ -41,6 +41,7 @@ static void who_ssh(const shell_t *sh, char *o, size_t len) {
 }
 static const shell_io_t console_io = {.name = "console", .console = true};
 static const shell_io_t ssh_io = {.name = "ssh", .console = false, .identity = who_ssh};
+static const shell_io_t cron_io = {.name = "cron", .console = false, .unattended = true};
 static shell_t con, ssh_sh;
 
 static void step_a(shell_t *sh, char *answer, void *arg) { (void)sh; (void)answer; (void)arg; }
@@ -103,7 +104,21 @@ TEST(a_refusal_records_nothing) {
     CHECK(con.ask.fn == step_a);
 }
 
+// A scheduled entry of root's is root, but unattended: no one is there to be told, or to answer.
+// It never takes over another root shell's idle question, however long it has been idle.
+TEST(an_unattended_root_never_takes_a_question_over) {
+    start();
+    CHECK(!shell_question_taken(&con, "wifi add", SHELL_QUESTIONS(steps)));
+    con.ask.fn = step_a;
+    nth_now_us += 30ull * 60 * 1000000;
+    ssh_sh.io = &cron_io;
+    CHECK(shell_question_taken(&ssh_sh, "wifi set", SHELL_QUESTIONS(steps)));
+    CHECK(con.ask.fn == step_a);
+    CHECK_EQ(logged[0], 0);
+}
+
 int main(void) {
+    RUN(an_unattended_root_never_takes_a_question_over);
     RUN(a_takeover_is_recorded_by_the_taker_and_names_the_questions_command);
     RUN(the_same_command_is_named_once);
     RUN(a_refusal_records_nothing);

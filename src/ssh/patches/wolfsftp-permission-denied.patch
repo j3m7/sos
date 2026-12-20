@@ -1,0 +1,145 @@
+SOS's change to src/wolfsftp.c (wolfSSH 1.6.0), applied by cmake/wolfssh_patch.cmake after the
+others: a port's refusal for want of a right is told to the client as SSH_FX_PERMISSION_DENIED
+(permissions.md §4, §10). The port (src/ssh/sftp_fs.c, sftp_wolf.c) returns WS_PERMISSIONS from
+OPEN, OPENDIR, REMOVE, RENAME, STAT and LSTAT when the file layer says FS_ACCES (or FS_NOEXEC).
+Upstream answers those calls with FAILURE ("Open File Error", "STAT error"), or for OPENDIR with
+NOFILE ("Unable To Open Directory"), whatever the reason: a client saw "No such file" for a
+directory it may not read, and "Failure" for a file it may not open. Any other failure is
+answered as before. (MKDIR, RMDIR and SETSTAT already tell WS_PERMISSIONS upstream.)
+
+--- src/wolfsftp.c
++++ src/wolfsftp.c
+@@ -2459,6 +2459,7 @@
+     char  naf[] = "Not A File";
+     char  per[] = "Permission denied";
+     char  tmf[] = "Too Many Open File Handles";
++    byte  failType = WOLFSSH_FTP_FAILURE;   /* SOS: PERMISSION when the port refused for a right */
+     int handleStored = 0;
+ 
+     if (ssh == NULL) {
+@@ -2590,7 +2591,11 @@
+         if (fd < 0) {
+             WLOG(WS_LOG_SFTP, "Error opening file %s", dir);
+             res = oer;
+-            if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_FAILURE, reqId, res,
++            if (fd == WS_PERMISSIONS) {     /* SOS: the port's refusal for a right */
++                res = per;
++                failType = WOLFSSH_FTP_PERMISSION;
++            }
++            if (wolfSSH_SFTP_CreateStatus(ssh, failType, reqId, res,
+                     "English", NULL, &outSz) != WS_SIZE_ONLY) {
+                 ret = WS_FATAL_ERROR;
+                 goto cleanup;
+@@ -2638,7 +2643,7 @@
+         }
+     }
+     else {
+-        if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_FAILURE, reqId, res,
++        if (wolfSSH_SFTP_CreateStatus(ssh, failType, reqId, res,
+                 "English", out, &outSz) != WS_SUCCESS) {
+             ret = WS_FATAL_ERROR;
+             goto cleanup;
+@@ -2918,6 +2923,8 @@
+     byte idFlat[WOLFSSH_HANDLE_ID_SZ];
+     char per[] = "Permission denied";
+     char tooMany[] = "Too Many Open Directory Handles";
++    byte openType = WOLFSSH_FTP_NOFILE;     /* SOS: PERMISSION when the port refused for a right */
++    int  openRet;
+ 
+     if (ssh == NULL) {
+         return WS_BAD_ARGUMENT;
+@@ -2951,9 +2958,13 @@
+         return (rc == WS_SUCCESS) ? WS_BAD_FILE_E : rc;
+     }
+ 
+-    if (WOPENDIR(ssh->fs, ssh->ctx->heap, &ctx, dir) != 0) {
++    openRet = WOPENDIR(ssh->fs, ssh->ctx->heap, &ctx, dir);
++    if (openRet != 0) {
+         WLOG(WS_LOG_SFTP, "Error with opening directory: %s", dir);
+-        if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_NOFILE, reqId,
++        if (openRet == WS_PERMISSIONS) {
++            openType = WOLFSSH_FTP_PERMISSION;
++        }
++        if (wolfSSH_SFTP_CreateStatus(ssh, openType, reqId,
+                 "Unable To Open Directory", "English", NULL, &outSz)
+                 != WS_SIZE_ONLY) {
+                 return WS_FATAL_ERROR;
+@@ -3006,7 +3017,7 @@
+                 idFlat, sizeof(idFlat));
+     }
+     else {
+-        if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_NOFILE, reqId,
++        if (wolfSSH_SFTP_CreateStatus(ssh, openType, reqId,
+                 "Unable To Open Directory", "English", out, &outSz)
+                 != WS_SUCCESS) {
+             WFREE(out, ssh->ctx->heap, DYNTYPE_BUFFER);
+@@ -5015,7 +5026,7 @@
+ 
+     if (ret == WS_SUCCESS) {
+     #ifndef USE_WINDOWS_API
+-        if (WREMOVE(ssh->fs, name) < 0)
++        if ((ret = WREMOVE(ssh->fs, name)) < 0)
+     #else /* USE_WINDOWS_API */
+         if (WS_DeleteFileA(name, ssh->ctx->heap) == 0)
+     #endif /* USE_WINDOWS_API */
+@@ -5031,7 +5042,8 @@
+             if (ret == NUF_NOFILE)
+                 WLOG(WS_LOG_SFTP, "%s file not found", name);
+         #endif
+-            ret = WS_BAD_FILE_E;
++            /* SOS: the port's refusal for a right is told to the client as such */
++            ret = (ret == WS_PERMISSIONS) ? WS_PERMISSIONS : WS_BAD_FILE_E;
+         }
+         else {
+             ret = WS_SUCCESS;
+@@ -5107,13 +5119,14 @@
+ 
+     if (ret == WS_SUCCESS) {
+     #ifndef USE_WINDOWS_API
+-        if (WRENAME(ssh->fs, old, name) < 0)
++        if ((ret = WRENAME(ssh->fs, old, name)) < 0)
+     #else /* USE_WINDOWS_API */
+         if (WS_MoveFileA(old, name, ssh->ctx->heap) == 0)
+     #endif /* USE_WINDOWS_API */
+         {
+             WLOG(WS_LOG_SFTP, "Error renaming file");
+-            ret = WS_BAD_FILE_E;
++            /* SOS: the port's refusal for a right is told to the client as such */
++            ret = (ret == WS_PERMISSIONS) ? WS_PERMISSIONS : WS_BAD_FILE_E;
+         }
+     }
+ 
+@@ -6067,11 +6080,15 @@
+ 
+     if (ret == WS_SUCCESS) {
+         WMEMSET((byte*)&atr, 0, sizeof(WS_SFTP_FILEATRB));
+-        if (SFTP_GetAttributes(ssh->fs, name, &atr, 0, ssh->ctx->heap)
++        if ((ret = SFTP_GetAttributes(ssh->fs, name, &atr, 0, ssh->ctx->heap))
+             != WS_SUCCESS) {
+             WLOG(WS_LOG_SFTP, "Unable to get stat of file/directory");
+-            if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_FAILURE, reqId,
+-                    ser, "English", NULL, &outSz) != WS_SIZE_ONLY) {
++            if (ret == WS_PERMISSIONS) {    /* SOS: the port's refusal for a right */
++                statusType = WOLFSSH_FTP_PERMISSION;
++                statusMsg  = per;
++            }
++            if (wolfSSH_SFTP_CreateStatus(ssh, statusType, reqId,
++                    statusMsg, "English", NULL, &outSz) != WS_SIZE_ONLY) {
+                 return WS_FATAL_ERROR;
+             }
+             ret = WS_BAD_FILE_E;
+@@ -6164,8 +6181,12 @@
+                 != WS_SUCCESS) {
+             /* tell peer that was not ok */
+             WLOG(WS_LOG_SFTP, "Unable to get lstat of file/directory");
+-            if (wolfSSH_SFTP_CreateStatus(ssh, WOLFSSH_FTP_FAILURE, reqId,
+-                    ser, "English", NULL, &outSz) != WS_SIZE_ONLY) {
++            if (ret == WS_PERMISSIONS) {    /* SOS: the port's refusal for a right */
++                statusType = WOLFSSH_FTP_PERMISSION;
++                statusMsg  = per;
++            }
++            if (wolfSSH_SFTP_CreateStatus(ssh, statusType, reqId,
++                    statusMsg, "English", NULL, &outSz) != WS_SIZE_ONLY) {
+                 return WS_FATAL_ERROR;
+             }
+             ret = WS_BAD_FILE_E;

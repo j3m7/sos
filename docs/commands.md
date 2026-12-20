@@ -149,7 +149,7 @@ pasted are left out.
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
 | `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
-| `cron`<br>`cron status`<br>`cron stop`<br>`cron add <schedule> [limit=<minutes>] -- <command line>` *(root)*<br>`cron del <n>` *(root)*<br>`cron run <n>` *(root)*<br>`cron enable <n> \| disable <n>` *(root)*<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
+| `cron`<br>`cron status`<br>`cron stop`<br>`cron add [-u <user>] <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |

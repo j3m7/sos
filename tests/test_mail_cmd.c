@@ -1851,39 +1851,54 @@ TEST(root_names_any_account_and_sees_them_all) {
     stub_done();
 }
 
-// The cron runner is nobody (permissions.md §8.1), who has no accounts: a scheduled mail command
-// finds none of root's or anyone's, can't name them, and can't give them away. Scheduled mail
-// waits for step 8's schedule per user.
-TEST(cron_finds_no_accounts) {
+// A scheduled mail command is its entry's user's (permissions.md §8.1, §9): cron's runner has
+// that user, so it syncs their accounts, can't name another user's (or root's) and can't give
+// one away. Root's runner is root's, which names any.
+TEST(a_scheduled_mail_command_is_its_users) {
     world(false);
     three_messages();
-    mail_account_t a;
-    CHECK(load_t1(&a) == NULL);
-    a.owner = 0;
-    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&a) == NULL);                // root has a t1 too
-    memset(&a, 0, sizeof(a));
-    W.cron_runner = true;
+    W.cron_runner = true;                           // alice's entry
     CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK(stub_said("\"nobody\" has no mail accounts"));
-    CHECK_EQ(files_in("/var/mail/0/" ACCOUNT "/cur"), 0u);
-    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(W.imap_opens, 1u);
+    CHECK(files_in(MAILDIR "/cur") > 0u);           // her account's, under her own directory
     W.out_len = 0;
     W.out[0] = '\0';
-    CHECK(MAIL("mail", "sync", "alice/" ACCOUNT));
+    CHECK(MAIL("mail", "sync", "bob/" ACCOUNT));
     CHECK(stub_said("named by its name alone"));
     CHECK(MAIL("mail", "sync", "root/" ACCOUNT));
     CHECK(stub_said("named by its name alone"));
     CHECK(MAIL("mail", "sync", "0/" ACCOUNT));
     CHECK(stub_said("named by its name alone"));
-    CHECK_EQ(W.imap_opens, 0u);
+    CHECK_EQ(W.imap_opens, 1u);                     // none of them reached a server
     W.out_len = 0;
     W.out[0] = '\0';
-    CHECK(MAIL("mail", "accounts"));
-    CHECK(!stub_said(ACCOUNT));                                 // none of them is listed
     CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
     CHECK(stub_said("mail owner: needs root"));
     CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    stub_done();
+
+    // Bob's entry finds none of alice's accounts: his own are what he has (none here).
+    world(false);
+    three_messages();
+    W.cron_runner = true;
+    W.user = 1001;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(!stub_said("syncing"));
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK(MAIL("mail", "sync", "alice/" ACCOUNT));
+    CHECK(stub_said("named by its name alone"));
+    CHECK_EQ(W.imap_opens, 0u);
+    stub_done();
+
+    // Root's entry runs as root, who names any account by <user>/<name>.
+    world(false);
+    three_messages();
+    W.cron_runner = true;
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "sync", "alice/" ACCOUNT));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(W.imap_opens, 1u);
     stub_done();
 }
 
@@ -3814,7 +3829,7 @@ TEST_MAIN(
     FREED(RUN(a_user_with_no_credential_record_is_refused);
     RUN(a_user_has_only_their_own_accounts));
     FREED(RUN(root_names_any_account_and_sees_them_all));
-    FREED(RUN(cron_finds_no_accounts));
+    FREED(RUN(a_scheduled_mail_command_is_its_users));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
     FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
     FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));

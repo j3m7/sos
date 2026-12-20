@@ -1023,6 +1023,38 @@ Then:
 8. **A schedule per user**, and root's entries as root (§8.1). A dev board's lines from
    before carry no user and are root's; they ran as "nobody" until then, so root looks at
    them when the step lands.
+   *Built:* each table line may carry `user=<uid>` after `limit=` (`cron_sched.c`); root's are
+   written without it, so a line from before reads as root's. `cron.c` gives each runner its
+   entry's user after the bind (`shell_set_user()`, the user's home as its directory, the
+   credential from `files_cred()`; a user with no record is refused, a user who is none is
+   dropped, at the read and at the start); a Lua task passes the uid and name to
+   `lua_host_start_bg()`, whose script is the user's (a root entry's stays "nobody"'s and
+   the schedule's for `sos.reboot`). `cron_is_runner()` implies nobody nowhere any more: mail's
+   caller, `cron_restart_allowed()` (plain root) and the question rule (`io->unattended`: an
+   unattended shell never takes another's idle question) use the shell's own user, and a change
+   a task makes is recorded "by root (scheduled entry 3)". `cron add`, `del`, `run`, `enable`,
+   `disable`, `status`, `stop` and the list are open to users for their own entries (another's
+   number answers "no entry"); `on` and `off` and `add -u <user>` are root's; 4 entries a user, 12
+   for the users, a user's limit at most 10 minutes; a control character in a line is refused (a
+   forged `user=` can't be typed). `cron add` warns when a script isn't its user's or root's to change
+   (`files_untrusted_why()`), and a root Lua task says so in the log at each run. `sd adopt`
+   (`cron_switch_all_off()`) switches root's entries off and removes every other; `user del`
+   and `config reset` (`cron_user_removed()`) remove a user's and stop their task. Host
+   tests: `test_cron.c` (per user, no reach into another's, as whom a task runs, credentials,
+   limits, adopt, `user del`), `test_cron_sched.c`, `test_cron_file.c`, `test_owners.c`,
+   `test_user_cmd.c`, `test_mail_cmd.c` (scheduled mail), `test_question.c`, `test_gates.c`.
+   *Turns:* an entry that comes due while a task runs waits (`st.queue`, an entry at most once);
+   root's first, then one for each user, the user who had a turn longest ago first; one due again
+   while it waits or runs is skipped, said once and noted. *Output:* a user's goes to
+   `cron.log` in their home as them (`cron_port_user_log()`, 64 KB then `cron.log.1`, the 10
+   lines a second as before), a user's Lua script's too (`lua_host.c`); the log has each run's
+   start and end. *Notices:* a crash's switch-off, a skip and a refusal show in the owner's
+   `cron` and `cron status`; a refusal is written to `cron.log`. A card not adopted loads none of
+   its users' lines; `sd adopt` reads them to remove them. A line with two scripts warns for each.
+   *Compiled only, not run:* `cron_board.c`,
+   `lua_host.c` (including its output to `cron.log`), `ssh_cmd.c`'s calls, `sdcard.c`'s log line. Also in this step: SFTP answers a refusal by
+   the mode checks (`FS_ACCES`, `FS_NOEXEC`) as permission denied, not "no such file" or a
+   failure (`sftp_fs.c`, and `wolfsftp-permission-denied.patch` for the server's own codes).
 
 - **Between steps 3 and 7 the board shows modes it doesn't enforce**: a home says 0700 and
   anyone reads it. (The line `ls -l` and `chmod` ended with, saying modes are stored and not
@@ -1058,13 +1090,13 @@ Each is changed in the step that builds it, not before.
   user's credential record becomes "nobody"'s where the note says it stays "with no
   rights"; "nothing checks owners or modes yet" ends.
 - **users.md §8.1**: "mail accounts" and "scheduled tasks" leave the list of what is
-  root's. (Mail's `add`, `remove` and `sent` opened in step 7; scheduled tasks wait for step 8.)
+  root's. (Mail's `add`, `remove` and `sent` opened in step 7; scheduled tasks in step 8.)
 - **users.md §13**, open items: the session kept for root is here (§11). The idle limit for
   root's SSH sessions, a detached root shell's rights and a pin left driven are about root,
   not about users apart, and stay there.
 - **ext4.md §4.1**: as it says, modes replace the path rule. **§12, decision 7** ("a card
   stays with its board"): `sd adopt` is a way for a plain card not to.
-- **cron.md**: §2 and §8 (who a task is), §3.2 (a script's path must be root-only), §4
+- **cron.md**: (marked in step 8 in cron.md and users.md) §2 and §8 (who a task is), §3.2 (a script's path must be root-only), §4
   (only the console writes the table and its scripts), §6.1 (the skip rule, the runner's
   directory), §6.2 (the refusals), §9 (the commands, `cron stop` for any session).
 - **mail-reader.md** §2: "at most 16 accounts", and where accounts are listed from. (Done in

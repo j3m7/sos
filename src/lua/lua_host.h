@@ -29,13 +29,16 @@ uint32_t lua_host_job_seconds(void);
 uint32_t lua_host_psram_limit(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p` and `-m` (`opts`, lua_opts.h).
+// `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
+// runs with that user's credential, starts in their home, is theirs for `lua stop` and `lua ps`,
+// and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
 // NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
 // board without PSRAM). Its state by handle until the next one ends: running,
 // then how it ended. lua_host_bg_stop() asks it to stop, as `lua stop` does; it ends at the next
 // lua_host_poll() passes.
 typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
 const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
-                              uint32_t *handle);
+                              uint16_t uid, const char *name, uint32_t *handle);
 lua_bg_state_t lua_host_bg_state(uint32_t handle);
 void lua_host_bg_stop(uint32_t handle);
 

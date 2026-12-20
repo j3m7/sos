@@ -47,6 +47,13 @@ void files_note_change(shell_t *sh, const char *path);
 // says that) or a stat that fails.
 void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path);
 
+// The same test without a shell, for a scheduled entry (docs/design/permissions.md §8.1): NULL, or
+// why the file at `path` (resolved), or its directory, can be changed by someone who isn't `owner`
+// or root: a file that isn't theirs, or that group or others can write, or a directory that isn't
+// theirs and isn't sticky when others can write it. `who` is the credential that looks (a file it
+// can't see is nobody's business here: NULL). `owner` 0 is root's alone, as the warning above.
+const char *files_untrusted_why(const fs_cred_t *who, uint16_t owner, const char *path);
+
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
 // FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
 // for cron's runner and for no shell. (A Lua script's is its starter's: lua_script_uid().) A fixed record: the pointer stays good for

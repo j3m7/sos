@@ -96,7 +96,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
   the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `script_cred`
   (permissions.md §8): `files_cred_own(lua_script_uid(sh))`, the starter's record with root's,
-  cron's runner's and no shell's turned into "nobody", and the start refused when the table has
+  a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
   goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
   (`lua_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
@@ -165,7 +165,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   (read and execute: `FS_O_EXEC`): `may_run()` in `lua_host.c` tests it at the command or the
   task, and each read of the load (`lua_held_read_id()` with `run` set, and the mark carrying
   the owner and mode) tests it again, so a file unmarked or given away while it loads is
-  refused. The boot script and cron's scripts are tested as "nobody". Once the script's shell is gone,
+  refused. The boot script and a root entry's Lua script are tested as "nobody"; a user's entry's script as that user. Once the script's shell is gone,
   its requests change nothing.
 
 ## Files

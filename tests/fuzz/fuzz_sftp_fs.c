@@ -33,6 +33,8 @@
 #include "fs/fs_backend.h"
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
+
+#include <wolfssh/error.h>         // WS_PERMISSIONS: a refusal, as sftp_fs.c answers it
 #include "ssh/sftp_fs.h"
 
 #include "ext4_model.h"
@@ -252,6 +254,11 @@ static int take_len(const uint8_t **data, size_t *size) {
     }
 }
 
+// A call's failure: -1, or WS_PERMISSIONS for a refusal by owner and mode (sftp_fs.c).
+static bool failed(int r) {
+    return r == -1 || r == WS_PERMISSIONS;
+}
+
 static int take_fd(const uint8_t **data, size_t *size) {
     return (int)(fuzz_byte(data, size) % 12) - 2;      // -2 .. 9: a few outside 0..7
 }
@@ -270,7 +277,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             char *p = take_path(&data, &size);
             int fd = p ? sftp_fs_open(p, flags) : -1;
             free(p);
-            if (fd < -1 || fd > 7 || (fd >= 0 && opened[fd]))
+            if ((fd < 0 && !failed(fd)) || fd > 7 || (fd >= 0 && opened[fd]))
                 abort();
             if (fd >= 0)
                 opened[fd] = true;
@@ -301,7 +308,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         case 3: {
             int fd = take_fd(&data, &size);
             int r = sftp_fs_close(fd);
-            if (r != -1 && r != 0)
+            if (r != 0 && !failed(r))
                 abort();
             if (fd >= 0 && fd <= 7 && opened[fd])
                 opened[fd] = false;
@@ -331,7 +338,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                     : sub == 2      ? sftp_fs_settime(p, v)
                                     : sftp_fs_truncate(p, v);
                 free(p);
-                if (sub && r != 0 && r != -1)
+                if (sub && r != 0 && !failed(r))
                     abort();
             } else {
                 int fd = take_fd(&data, &size);
@@ -339,7 +346,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 r = sub == 4 ? sftp_fs_ftruncate(fd, v)
                     : sub == 5 ? sftp_fs_fsettime(fd, v)
                                : sftp_fs_fsetstat_check(fd);
-                if ((r != 0 && r != -1) || (r == 0 && (fd < 0 || fd > 7 || !opened[fd])))
+                if ((r != 0 && !failed(r)) || (r == 0 && (fd < 0 || fd > 7 || !opened[fd])))
                     abort();
             }
             break;

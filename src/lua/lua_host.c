@@ -33,6 +33,7 @@
 #include "edit/fshost.h"
 #include "files/path.h"
 #if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
+#include "cron/cron_port.h"
 #include "files/files.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
@@ -73,6 +74,11 @@ static bool background;                 // started with `lua -b` or at boot: out
 static uint16_t starter_uid;
 static char starter_name[SHELL_USER_MAX + 1];
 static bool sched_started;
+// Whose a background script is that no shell started (cron's Lua tasks, lua_host_start_bg()): an
+// ordinary user's task has its user's uid and name, and is not "started by root's schedule". Else
+// (root's task, the boot's autorun) "nobody", and it is. Set around start_job() only.
+static uint16_t bg_uid = SHELL_UID_NOBODY;
+static const char *bg_name = "";
 #if SOS_HAVE_FILES
 // Who the running script is to the file layer (permissions.md §8): its starter's record, with
 // root's turned into "nobody" (lua_script_uid()), taken from files_cred_own() at the start and
@@ -107,11 +113,46 @@ static char job_tag[48];
 #define LUA_NET_POLL_US 100000u
 static log_quota_t script_quota;
 
+#if SOS_HAVE_FILES
+// A user's scheduled script (lua_host_start_bg() with a user): what it prints and logs goes to
+// the cron.log of their home, as them, not to the board's log (permissions.md §8.1). If that
+// can't be written it is said once in the log, and the lines go nowhere.
+static bool job_to_file;
+static bool job_file_failed;
+static const fs_cred_t *job_file_cred;
+static char job_file_home[SHELL_PATH_MAX];
+
+static void job_file_line(const char *text) {
+    char line[LOG_LINE_MAX + 64];
+    snprintf(line, sizeof(line), "%s: %s", job_tag, text);
+    const char *why = cron_port_user_log(job_file_cred, job_file_home, line);
+    if (why && !job_file_failed) {
+        job_file_failed = true;
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "%s: its output can't go to %s/" CRON_USER_LOG ": "
+                "%s", job_tag, job_file_home, why);
+    }
+}
+#endif
+
+// One line of the script's, at `level`: the log's, or the user's file.
+static void job_line(int level, const char *text) {
+#if SOS_HAVE_FILES
+    if (job_to_file) {
+        job_file_line(text);
+        return;
+    }
+#endif
+    log_msg(SOS_LOG_USER | level, "%s: %s", job_tag, text);
+}
+
 static void script_log_dropped(void) {
     unsigned n = log_quota_dropped(&script_quota);
-    if (n)
-        log_msg(SOS_LOG_USER | SOS_LOG_INFO, "%s: ... %u lines dropped (more than %d a second)",
-                job_tag, n, SCRIPT_LOG_PER_SEC);
+    if (n) {
+        char text[64];
+        snprintf(text, sizeof(text), "... %u lines dropped (more than %d a second)", n,
+                 SCRIPT_LOG_PER_SEC);
+        job_line(SOS_LOG_INFO, text);
+    }
 }
 
 // One line from the script, if the rate limit lets it through.
@@ -119,7 +160,7 @@ static void script_log(int level, const char *text) {
     if (!log_quota_take(&script_quota, SCRIPT_LOG_PER_SEC))
         return;
     script_log_dropped();
-    log_msg(SOS_LOG_USER | level, "%s: %s", job_tag, text);
+    job_line(level, text);
 }
 static uint64_t job_start_us;
 // Each job's number (lua_host_start_bg()'s handle), and how the last background job ended.
@@ -955,6 +996,9 @@ static void finish(void) {
     held_drop();
     cred_drop();
     script_log_dropped();
+#if SOS_HAVE_FILES
+    job_to_file = false;
+#endif
     http_drop();
     http_started = false;
     lua_net_drop();                     // a scan, lookup or ping the script didn't wait out
@@ -1041,8 +1085,11 @@ static void bg_log_error(unsigned secs) {
         int len = nl ? (int)(nl - e) : (int)strlen(e);
         while (len && (*e == '\t' || *e == ' '))
             e++, len--;
-        if (len)
-            log_msg(SOS_LOG_USER | SOS_LOG_INFO, "%s:   %.*s", job_tag, len, e);
+        if (len) {
+            char text[LOG_LINE_MAX + 8];
+            snprintf(text, sizeof(text), "  %.*s", len, e);
+            job_line(SOS_LOG_INFO, text);
+        }
     }
 }
 
@@ -1727,7 +1774,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (script_cred). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
-    const fs_cred_t *cred = files_cred_own(lua_script_uid(sh));
+    const fs_cred_t *cred = files_cred_own(sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     // A script file needs the execute flag for the credential it will run as (§3): said here, at
@@ -1787,9 +1834,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
     background = bg;
-    starter_uid = sh ? sh->uid : SHELL_UID_NOBODY;
-    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : "");
-    sched_started = lua_started_by_schedule_or_boot(sh);
+    starter_uid = sh ? sh->uid : bg_uid;
+    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : bg_name);
+    sched_started = sh ? lua_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
 #if SOS_HAVE_FILES
     script_cred = cred;
     held.who = cred;
@@ -1900,13 +1947,31 @@ const char *lua_host_cwd(const shell_t **sh) {
 }
 
 const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
-                              uint32_t *handle) {
+                              uint16_t uid, const char *name, uint32_t *handle) {
     if (opts->psram && !heap_pool_ready(HEAP_POOL_PSRAM))
         return "-p needs PSRAM, and this board has none";
-    const char *err = start_job(NULL, NULL, path, 0, NULL, "/", true, tag, opts->psram,
+    // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
+    // "nobody"'s, as the boot's script.
+    char home[SHELL_PATH_MAX] = "/";
+    if (!shell_user_is_root(uid) && uid != SHELL_UID_NOBODY) {
+        bg_uid = uid;
+        bg_name = name;
+        files_home_dir(uid, name, home, sizeof(home));
+    }
+    const char *err = start_job(NULL, NULL, path, 0, NULL, home, true, tag, opts->psram,
                                 opts->limit);
+    bool user_task = bg_uid != SHELL_UID_NOBODY;
+    bg_uid = SHELL_UID_NOBODY;
+    bg_name = "";
     if (err)
         return err;
+    // A user's script writes to their cron.log (§8.1); nothing it prints reaches the board's log.
+    job_to_file = user_task;
+    job_file_failed = false;
+    if (user_task) {
+        job_file_cred = script_cred;
+        snprintf(job_file_home, sizeof(job_file_home), "%s", home);
+    }
     *handle = job_gen;
     log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background (%s)", job_desc,
             job_tag);

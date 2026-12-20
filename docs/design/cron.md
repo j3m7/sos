@@ -29,8 +29,8 @@ own internal timers, none open to the user.
 | 10 | Log rotation | stays on its own timer (the Reviewer, 2026-12-02) |
 
 Also decided: Lua doesn't run shell commands (#415), so a task that needs commands is a shell
-script. Scripts a task runs live in console-only paths. Lua tasks have interactive scripts' 128 KB
-limit. Status and stop work from any session; off, on and the table are console-only. `cron off`
+script. Scripts a task runs live where its user may run them (*changed by permissions.md §8.1: a schedule per user*). Lua tasks have interactive scripts' 128 KB
+limit. Each entry is its user's: its commands work on the caller's own entries, root's on all, and `on` and `off` are root's (*step 8*). `cron off`
 persists across reboots.
 
 ## 3. The table
@@ -80,8 +80,7 @@ Three kinds, told apart by the first word:
 
 - `sh <file>`: a shell script (#685). The file must be one the runner may run (read and execute
   for it, any path; permissions.md §7 ended the root-only path rule of #820) when added. Its contents are checked
-  when it runs, by the script's own check (`man sh`), on the runner's non-admin shell, so an
-  admin-only line found then refuses the whole script before anything runs.
+  when it runs, by the script's own check (`man sh`), on the runner's shell, which is its entry's user's (*permissions.md §8.1: a user's entry has no rights beyond theirs, a root entry's runs as root*), so a line the user may not use then refuses the whole script before anything runs.
 - `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
   end (§6.2). The file must be one the runner may run, as for `sh`.
 - anything else: one command line, as typed at an SSH prompt. When added it gets the checks
@@ -262,7 +261,7 @@ recorded as failed, and the schedule goes on. The script runs on as Lua's own (`
 stop`); later Lua entries are refused while it does, and shell tasks run. Cron doesn't reset
 core 1. Logged: `cron: entry 3 stopped: the time limit (10 min)`.
 
-`cron stop` (any session) does the same, with the reason `cron stop from <session>` (`console`,
+`cron stop` (the caller's own task, or any for root) does the same, with the reason `cron stop from <session>` (`console`,
 `ssh <key name>`), and it is logged with that session.
 
 ### 6.4 The end

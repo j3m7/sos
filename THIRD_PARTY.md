@@ -207,7 +207,7 @@ reach it. Not reported upstream unless an item says so.
     file's SHA-256) adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
-11. Two upstream commits made after v1.6.0-stable, carried as patches until a wolfSSH release
+11. Two upstream commits made after v1.6.0-stable, and one change of SOS's own, carried as patches until a wolfSSH release
     has them (`cmake/wolfssh_patch.cmake`; each patch's header names its commit and what it
     leaves out):
     - `src/ssh/patches/wolfsftp-readdir-bound.patch`, commit eba6020 ("sftp: bound READDIR
@@ -215,6 +215,10 @@ reach it. Not reported upstream unless an item says so.
       `WOLFSSH_MAX_SFTP_READDIR` entries (upstream 100, SOS 32 in `config/user_settings.h`) in
       one READDIR reply, the handle keeping its place, and a failure answered with FAILURE
       (`tests/test_sftp_readdir_wolfssh.c`);
+    - `src/ssh/patches/wolfsftp-permission-denied.patch`, SOS's own (not an upstream commit):
+      OPEN, OPENDIR, STAT, LSTAT, REMOVE and RENAME answer a port's `WS_PERMISSIONS` with
+      `SSH_FX_PERMISSION_DENIED` instead of FAILURE or NOFILE (permissions.md §4; the port's side
+      is `sftp_fs_refused()` in `src/ssh/sftp_fs.c`);
     - `src/ssh/patches/wolfssh-kex-key-init.patch`, commit 505df91 ("Free only the KEX keys that
       were initialized"), applied to `internal.c`, which takes the place of upstream's in the
       build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in

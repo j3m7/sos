@@ -249,8 +249,8 @@ as the key's label. The console stays `console`.
   "nobody" (permissions.md §8, decision 3): a script a user starts is that user's, one root or
   the console starts is "nobody"'s, and so are the boot script and cron's (decision 8: Lua never
   has root's rights). It is kept with the script, which may outlive its shell (`lua -b`).
-- **Cron's runner** keeps it too. The table file is written with root's, where the console's
-  is named today.
+- **Cron's runner** has its entry's user's credential (*permissions.md §8.1, step 8*; it was
+  "nobody"'s). The table file is written with root's, where the console's is named today.
 - **The unprivileged credential gets a uid of its own** (65534, "nobody") where it has 0 today,
   before anything gives uid 0 a meaning on the card.
 - **Nothing checks owners or modes yet**, and nothing limits reading. A file made by `alice`
@@ -262,7 +262,7 @@ as the key's label. The console stays `console`.
 
 Everything that is console only today and isn't in §8.2: the Wi-Fi and network settings, the
 trusted roots, the clock and time zone settings, users and keys, the hostname, mail accounts,
-scheduled tasks, every `sd` command, the log levels and rotation, the pins, the glitch
+scheduled tasks (*a user's own since step 8: permissions.md §8.1*), every `sd` command, the log levels and rotation, the pins, the glitch
 detector, the calibrations, `health run` and `health full`, the manual's `--clean` and `--from`
 installs (below), the test builds' commands, and every write to `/sys` and `/var/conf`, the
 log files included.
@@ -311,8 +311,8 @@ absolute control of a running board, the log included (decision 11).
   console is a root shell, so this is a change there too.
 - **`sh <file>` in a user's shell** is as today.
 - **Lua** never has root's rights, so `lua <file>` runs any file from any shell, as today.
-- **Cron** is unchanged: its runner is unprivileged, and its scripts must already be in `/sys`
-  or `/var/conf`.
+- **Cron** (*changed by permissions.md §8.1, step 8*): each entry is its user's and runs as
+  that user; root's entries run as root, never with the console's rights.
 
 ### 8.4 The record of changes
 
@@ -457,7 +457,7 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
      *Built* (permissions.md §15 step 2): ordinary users hold at most 2 of the 3 sessions.
    - *A pin root sets over SSH stays driven* until it is set again or the board restarts: the
      console's lock does not take it back, as it is not the console's.
-   - *Lua and cron stay unprivileged* as §8.3 says: a cron task runs with an ordinary user's
+   - *Lua stays unprivileged* as §8.3 says (*cron's tasks run as their entry's user since step 8: permissions.md §8.1*): a cron task ran with an ordinary user's
      rights, so `cron add` refuses a line that needs root, and a script outside `/var/conf` and
      `/sys` (*the path rule is gone, permissions.md §7: `cron add` refuses a script the runner
      may not run, by its mode*).

@@ -23,6 +23,8 @@
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssh/error.h>              // WS_PERMISSIONS
 #include "test.h"
 
 #include <wolfssh/error.h>              // WS_PERMISSIONS (the stand-in of tests/stubs/sftp)
@@ -310,12 +312,12 @@ TEST(sftp_as_a_user_cannot_change_a_protected_path) {
     for (size_t i = 0; i < 3; i++) {
         setup();
         sftp_fs_serving(who[i], true);
-        CHECK_EQ(sftp_fs_open("/sys/y", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
-        CHECK_EQ(sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_TRUNC), -1);
-        CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_WRITE), -1);
-        CHECK_EQ(sftp_fs_remove("/sys/x"), -1);
-        CHECK_EQ(sftp_fs_rename("/var/inbox/x", "/var/conf/moved"), -1);
-        CHECK_EQ(sftp_fs_rename("/sys/x", "/var/inbox/moved"), -1);
+        CHECK_EQ(sftp_fs_open("/sys/y", SFTP_FS_WRITE | SFTP_FS_CREAT), WS_PERMISSIONS);
+        CHECK_EQ(sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_TRUNC), WS_PERMISSIONS);
+        CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_WRITE), WS_PERMISSIONS);
+        CHECK_EQ(sftp_fs_remove("/sys/x"), WS_PERMISSIONS);
+        CHECK_EQ(sftp_fs_rename("/var/inbox/x", "/var/conf/moved"), WS_PERMISSIONS);
+        CHECK_EQ(sftp_fs_rename("/sys/x", "/var/inbox/moved"), WS_PERMISSIONS);
         CHECK_EQ(sftp_fs_mkdir("/sys/d"), WS_PERMISSIONS);
         CHECK_EQ(sftp_fs_rmdir("/var/conf"), WS_PERMISSIONS);
         CHECK_EQ(sftp_fs_setstat_check("/sys/x"), 0);                // the layer says no to each change
@@ -365,7 +367,7 @@ TEST(sftp_as_root_may_change_a_protected_path) {
     CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
     CHECK_EQ(sftp_fs_remove("/var/conf/x"), -1);
     sftp_fs_serving_end();
-    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);   // none named
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), WS_PERMISSIONS);   // none named
 }
 
 // The record of changes (users.md §8.4): what root changes in a protected path over SFTP is
@@ -415,7 +417,7 @@ TEST(what_root_changes_over_sftp_in_a_protected_path_is_reported) {
     // A user may not change a protected path, so nothing is reported for the refusal.
     changes[0] = '\0';
     sftp_fs_serving(ALICE, true);
-    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), -1);
+    CHECK_EQ(sftp_fs_open("/var/conf/z", SFTP_FS_WRITE | SFTP_FS_CREAT), WS_PERMISSIONS);
     CHECK_EQ(changes[0], 0);
     // And with no session named nothing is reported.
     sftp_fs_serving_end();
