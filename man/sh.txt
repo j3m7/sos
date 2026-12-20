@@ -71,28 +71,27 @@ WORKING DIRECTORY
 
 RIGHTS
     A script runs with the rights of the shell that runs it: each line is
-    checked as if typed there. A root shell (the console, or a login as root
-    over SSH) runs a script only from /sys or /var/conf, where only root
-    writes. From anywhere else it refuses, and says to copy the file there
-    first:
+    checked as if typed there. The file itself has to be one that shell may
+    run: readable, and marked to run ('chmod +x <file>'; 'ls -l' shows the
+    x). An unmarked file is refused, and the answer says so:
 
-        sh: /tmp/x.sh: a root shell runs scripts only from /sys or
-        /var/conf, where only root writes: copy it there first
+        sh: /home/alice/x.sh: not marked to run: chmod +x
 
-    Otherwise a file that any user can write would run with root's rights.
-    The path is checked as the file layer reads it: '..', '.', doubled
-    slashes and the working directory are resolved first, so
-    '/var/conf/../tmp/x.sh' is /var/tmp/x.sh and is refused. The same
-    holds for a script that runs another with 'sh', but only when that
-    line runs: the check of the whole file before its first line does not
-    look inside the files it names, so a script in /sys that has the line
-    'sh /tmp/y.sh' runs the lines before it, then stops at that line: the
-    refusal above, then "failed; stopped" with the line's number. That the
-    file is in /sys or /var/conf does not say it is the
-    file root meant: read what you copy there. A shell that isn't
-    root runs a file from anywhere, with its own rights; cron's scripts
-    are held to the same two places (man cron), and Lua scripts ('lua
-    <file>') never have root's rights, wherever they are.
+    The file is looked at as the shell's own user: its owner's x bit for
+    the owner, others' for everyone else. Root runs a file that has an x
+    bit for anyone (root may read any file, but an unmarked one is not a
+    program). The same holds for a script that runs another with 'sh',
+    but only when that line runs: the check of the whole file before its
+    first line does not look inside the files it names. It is the same at
+    each line: a script that is unmarked, given away or changed while it
+    runs stops at the line where it is seen.
+
+    A script can be anywhere: no place is trusted for a root shell any more.
+    What a root shell runs is only what the file's mode lets it run, so
+    read what you mark. Cron's scripts and the boot script run as
+    "nobody" (man cron), so they need the x and the read bit for others;
+    Lua scripts ('lua <file>') never have root's rights, wherever they
+    are.
 
     A file that others can write can also change under a running script:
     the check at each line sees a file saved again, but not one rewritten

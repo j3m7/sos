@@ -134,12 +134,10 @@ TIME ZONES
     is built from IANA's signed tzdata releases.
 
     'timectl zone install --from <file>' (root only: it names the source of
-    the bundle) installs a bundle that is already on the card, in /sys or
-    /var/conf (where only root writes: from anywhere else it says 'the file
-    must be in /sys or /var/conf, where only root writes: copy it there
-    first'), plain or gzipped (zones.bundle.gz): it is checked as a download
-    is (but not against the firmware's SHA-256), put in /sys/tz/zones.bundle,
-    and the file is removed. From a computer, as root:
+    the bundle) installs a bundle that is already on the card, from
+    anywhere root can read, plain or gzipped (zones.bundle.gz): it is
+    checked as a download is (but not against the firmware's SHA-256), put
+    in /sys/tz/zones.bundle, and the file is removed. From a computer, as root:
 
         tools/tz-install.sh root@<host>
 

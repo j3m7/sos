@@ -151,8 +151,8 @@ Each connection's context loads two sets of roots:
   - **`tls roots approve`** (console) lists each certificate (name, key, CA flag, expiry,
     fingerprint) and test-loads it. After `yes` it pins the hash of exactly the bytes it listed.
     `tls roots forget` clears the pin.
-  - **Root-only directory:** only root can write `/var/conf`, which holds `tls/`
-    (`files/files_write_allowed()`). The path is `CARD_ROOTS_FILE` in `core/cardpaths.h`.
+  - **Root-only directory:** only root can write `/var/conf`, which holds `tls/` (root's by its
+    owner and mode: the file layer's test). The path is `CARD_ROOTS_FILE` in `core/cardpaths.h`.
 - **`certbundle.c`** (pure C, host tested) turns a PEM bundle, or concatenated DER
   certificates, into DER for wolfSSL. Comment text between PEM blocks is allowed. Any other
   PEM block (a private key, say), a malformed block, or more than 32 certificates makes the

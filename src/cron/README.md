@@ -41,9 +41,11 @@ its output in the log (#673). The design, with the decisions behind it, is
   entry with the same line (another card's entry of that number is left alone), and the log
   says so. After any other reset the latched marker is dropped.
 - **The add check.** `cron add` runs `shell_sub_check_as(0, ...)`, the script check against
-  no rights, and refuses `sh` with a file outside `/var/conf` and `/sys`. A Lua task is
+  no rights, and refuses `sh` with a file the runner ("nobody") may not run (`cron_port_may_run()`:
+  read and execute, any path; the same test the run's own open makes). A Lua task is
   exactly `lua [-p] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`
-  command parses them, #1137), with the file in those paths too.
+  command parses them, #1137), with the file tested the same way. The probe is made at `cron add`,
+  not when the table loads: a file unmarked later fails at its run and says so in the log.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,
   with the line's `-p` and `-m` (`lua_host_start_bg()`, its log lines tagged `cron <n>`; `-p` on
   a board without PSRAM is refused there, and logged as a refused run), and each pass asks its

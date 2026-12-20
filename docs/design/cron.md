@@ -78,12 +78,12 @@ under 1 KB in all.
 
 Three kinds, told apart by the first word:
 
-- `sh <file>`: a shell script (#685). The file's path must be root-only
-  (`path_is_root_only()`: under /var/conf or /sys, #820) when added. Its contents are checked
+- `sh <file>`: a shell script (#685). The file must be one the runner may run (read and execute
+  for it, any path; permissions.md §7 ended the root-only path rule of #820) when added. Its contents are checked
   when it runs, by the script's own check (`man sh`), on the runner's non-admin shell, so an
   admin-only line found then refuses the whole script before anything runs.
 - `lua <file>`: a Lua script, run as `lua -b` runs one (output to the log), but tracked to its
-  end (§6.2). The path must be root-only, as for `sh`.
+  end (§6.2). The file must be one the runner may run, as for `sh`.
 - anything else: one command line, as typed at an SSH prompt. When added it gets the checks
   #685 gives a script's lines (`shell_sub_check()` on a non-admin shell): quotes, no `&`, a known
   command, not full-screen, no admin-only command or word. Pipes and `>` work. A `>` path is
@@ -101,8 +101,8 @@ refused earlier by `cron add`'s check where the tables mark them.
 
 A task runs what its entry names with its own (SSH-level) rights. But a script's author decides
 what it does, so only the console may write the table and the scripts it names: the table is in
-/var/conf, and a script outside a protected path is refused by `cron add` (`cron: <file>: not in a
-console-only path (/var/conf, /sys)`). That closes the route by which an SSH session could put
+/var/conf, and a script the runner may not run is refused by `cron add` (`cron: <file>: not marked to run:
+chmod +x`; permissions.md §7 replaced the path rule by the file's mode). That closes the route by which an SSH session could put
 lines into a script the console runs on a schedule. #740's review noted that a file others can
 write can change under a running script even with #685's identity check (SFTP can set a file's
 date back), and this rule is what keeps cron out of that case.

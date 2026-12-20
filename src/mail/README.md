@@ -24,7 +24,7 @@ bytes (ext4), so folders whose names differ only in case ("Work", "work") are tw
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
-`mail add <name>` (root) asks for the server, port, user, From address and app password;
+`mail add <name>` (any user, for their own accounts; root for any user's as `<user>/<name>`) asks for the server, port, user, From address and app password;
 the answers wait in a static form, not on the heap, because a question can be dropped without its
 answer ever arriving (the console locks, the session ends). The password's answer is sealed at
 once (`mailkey_seal()`), kept in the login job only until the session has encoded it, then wiped.
@@ -54,8 +54,10 @@ with it**, whoever typed the command: `mail_change_t.who`, the `who` of `mail_st
 `mail_save_start()`, of `outbox_*()`, `mail_sync_opts_t.who`, and the `mail_ref_t` that
 `answered.c` and `mail_read.c` take. `mail_cmd.c`'s own calls (`mail add`'s claim of the sync
 state, the stamps) go as the owner too. The account files are the exception, as §9 has it: read
-as `FS_SYSTEM` (the directories are root's), written by the root shell that runs `mail add`,
-`mail sent` or `mail remove` and then given to their owner (`store.c`'s `give_to_owner()`).
+as `FS_SYSTEM` (the directories are root's), written by the firmware as `FS_SYSTEM` when the account's owner (or root) runs `mail add`,
+`mail sent` or `mail remove`, and then given to their owner (`store.c`'s `give_to_owner()`); the user's
+`/var/mail/<uid>` and `/var/tmp/<uid>` are made the same way (`mailpath.c`'s `mail_make_dirs()`,
+`stage_user_dir_make()`), since their parents are root's.
 Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`, `mail read` and the other
 commands' message lookup), `mime_view.c` (the render and its view file, private, in the user's
 staging directory `/var/tmp/<uid>`) and `mail_save.c` are the account owner's for the mail and
@@ -437,9 +439,9 @@ it line by line; version 3): every value has one spelling, so what parses format
 bytes and the lines the password is bound to are exactly what the file says. The owner is the
 directory's, never a line of the file, but the bound lines gain `owner=<uid>`, so a file copied
 into another user's directory opens nothing. Files of versions 1 and 2 are refused ("made before
-accounts were per user: remove the account and add it again"). `/var/conf` is a protected path
-(files/path.h): only root changes it, so a session that gets in as an ordinary user can't point an
-account at another server. The mail, in `/var/mail/<uid>/<account>/`, and its sync state, in
+accounts were per user: remove the account and add it again"). `/var/conf` is root's by owner and mode:
+only the firmware writes an account file there, for its owner, so a user changes their own accounts
+with `mail` and nobody else's. The mail, in `/var/mail/<uid>/<account>/`, and its sync state, in
 `/var/mail/<uid>/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2); they are the
 user's own.
 

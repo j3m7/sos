@@ -953,13 +953,64 @@ Then:
    the top of the card as an ordinary user move to its home, and those that run a script
    mark it first; on each dev board root marks the boot script and the scripts root
    schedules (§2.2). The second measurements, and the board run of §14 for files and mail.
+   *Built:* the test is in the backends (`fs_ext4.c` `lookup()` for each directory's search bit
+   and the file's own, `fs_mem.c` `walk()`/`has_access()`), through two comparison functions in
+   `fs.c` that nothing else repeats (`fs_access_ok()`, `fs_sticky_ok()`, declared in
+   `fs_backend.h`); every backend call takes the caller's credential (`who`, NULL for the
+   firmware's own internal calls, which test nothing), the layer asks for the test before
+   `FS_BUSY`. Owner, group, others, with the gid equal to the uid and no supplementary groups;
+   root (`FS_CRED_ROOT`, `FS_CRED_SYSTEM`; the flag, never the uid: an unflagged uid 0 matches
+   nothing of root's) passes all but running a file with no execute bit at all. A sticky
+   directory lets an entry go only for its owner, the directory's owner and root.
+   `files_write_allowed()`, `files_change_allowed()`, `fs_may_change()` and `path_is_protected()`
+   as a rule are gone; `files_note_change()` only records root's changes in the auth log.
+   *Running a file* is `fs_open()` with `FS_O_EXEC` (read and execute): a file with read but no
+   x is `FS_NOEXEC` ("not marked to run: chmod +x"), one that can't be read `FS_ACCES`
+   ("permission denied", which replaces "read-only" in the words). The places that run a file:
+   `script_read_at()` (`sh`, a script's `sh`, cron's script lines and the boot script, tested
+   again at each line), Lua's `lua_held_read_id()` with the `run` flag (each read of a loaded
+   script; the mark carries the owner and mode, so a file given away or re-marked meanwhile is
+   `file_changed`), `lua_host.c`'s `may_run()` (at `lua`, `lua -b`, cron's `lua` and the autorun
+   at boot, which logs why it didn't start) and `cron_port_may_run()` (at `cron add`; the table
+   isn't probed when it loads: the run's own open is the test that counts). §14's lint half is
+   `tools/lint-fixed-creds.py` with `tools/lint-run-files.allow`: every `FS_O_EXEC` use outside
+   `src/fs` is a listed function that opens with the token, every `script_command(`,
+   `luaL_loadbuffer*(` and `luaL_loadfile*(` call is a listed site, and a stale entry fails;
+   `tools/test/lint-fixed-creds-test.sh` holds the lint itself to this.
+   *The path rule off (§7):* `path_is_root_only()`, `PATH_ROOT_ONLY_WHY` and the hints built on
+   it are gone; a root shell's `sh`, `cron add`'s scripts and the `--from` installs take a
+   file from anywhere (the installs stay root's). `mail add`, `remove` and `sent` are open to
+   users for their own accounts (`alice/work` stays root's to type): the firmware writes the
+   account file as `FS_SYSTEM` and gives it to its owner, and makes `/var/mail/<uid>` and
+   `/var/tmp/<uid>` the same way, since their parents are root's (`mail_make_dirs()`,
+   `stage_user_dir_make()`). The board tools (`tools/board/*`, `smoke.py`, `bench.d`) put
+   an ordinary user's top-of-card files in the user's home (`Ssh.at_top()`, `to_board()`) and
+   run a script only after `chmod +x`; edited, and checked against their fakes
+   (`tools/test/bench-test.sh`, `board-scripts-test.sh`), not run on a board.
+   *The two review points.* (a) `config reset` without a restart: `user_reset_all()` stops
+   every user's running Lua script (`lua_host_stop_user()`) and hands every credential record
+   to "nobody" (`files_cred_removed()`) before the settings are erased; `user add` refuses a
+   next uid that has no record (it was used before this boot) and says to restart first, so a
+   new user can't be given an old uid while the old one's `lua -b` script or job still runs.
+   (b) `/var/tmp` is root's 0755 in the layout (`stage.c`) and the mount's repair puts it right
+   if it is anything else (test: `test_owners.c`, `var_tmp_stays_roots_and_the_mount_enforces_it`,
+   with its ext4 twin).
+   *Host tests:* `test_fs_layer.c` (every file mode by every class of caller, directories, search
+   on each directory on the way, the execute words, sticky, owner calls), `test_script_fs.c`
+   (the execute flag and the identity at each line; any path resolves), `test_lua_held.c` (the
+   run read and its mark), `test_cron_file.c` (the runner's test of a script), `test_cron.c`,
+   `test_mail_cmd.c` (add, sent and remove as users), `test_user_cmd.c` (`config reset`), and the
+   suites whose fixtures now belong to the user they run as (`tests/fs_own.h`). *Compiled only,
+   not run:* the board's own code (`lua_host.c`, `lua_core1.c`, `cron_board.c`, `shell.c`'s reset
+   message), built in `build-release` with no warning; the board tools; the second measurements
+   and the board run of §14 are not made.
 8. **A schedule per user**, and root's entries as root (§8.1). A dev board's lines from
    before carry no user and are root's; they ran as "nobody" until then, so root looks at
    them when the step lands.
 
 - **Between steps 3 and 7 the board shows modes it doesn't enforce**: a home says 0700 and
-  anyone reads it. Until step 7 `ls -l` and `chmod` end with a line saying modes are stored
-  and not yet checked.
+  anyone reads it. (The line `ls -l` and `chmod` ended with, saying modes are stored and not
+  yet checked, went with step 7.)
 - **The three orders that follow are about what code is on main together, not about
   releases.** With no release until step 8 a step needn't leave a board in shape for anyone
   outside, but it must still keep them.
@@ -981,7 +1032,8 @@ Each is changed in the step that builds it, not before.
 
 - **users.md §10** ("what doesn't change") is what this note ends, line by line.
 - **users.md decision 8, and §8.1, §8.3**: "only a file in `/sys` or `/var/conf`", for a
-  root shell's `sh`, a scheduled script and the `--from` installs, is dropped (§7). The
+  root shell's `sh`, a scheduled script and the `--from` installs, is dropped (§7). (Marked
+  in step 7 in users.md, cron.md and fs-layout.md; ext4.md §4.1 and the "nothing checks owners" line the same.) The
   rest of decision 8 stands: Lua never has root's rights, with the one exception of §8.
 - **users.md §7, §8.3 and §13** ("cron's runner keeps the unprivileged credential", "cron
   is unchanged", "`cron add` refuses a line that needs root, and a script outside
@@ -990,7 +1042,7 @@ Each is changed in the step that builds it, not before.
   user's credential record becomes "nobody"'s where the note says it stays "with no
   rights"; "nothing checks owners or modes yet" ends.
 - **users.md §8.1**: "mail accounts" and "scheduled tasks" leave the list of what is
-  root's. (Mail's `add`, `remove` and `sent` stay root's until step 7, so this waits for it.)
+  root's. (Mail's `add`, `remove` and `sent` opened in step 7; scheduled tasks wait for step 8.)
 - **users.md §13**, open items: the session kept for root is here (§11). The idle limit for
   root's SSH sessions, a detached root shell's rights and a pin left driven are about root,
   not about users apart, and stay there.
@@ -1007,7 +1059,10 @@ Each is changed in the step that builds it, not before.
   staging directory per user; §3.1's `--from` paragraph.
 - **email-sync.md and mail's other notes**: where accounts and mail are (§9). (Done in step 6:
   email-sync.md, email-send.md, email-mime.md, fs-layout.md, `docs/files.md` and `src/mail/README.md`.)
-- **Words in the code and the manual that state the old rules**: `PATH_ROOT_ONLY_WHY` and
+- **Words in the code and the manual that state the old rules** (done in step 7: the man pages
+  `sh`, `cron`, `lua`, `mail`, `man`, `timectl`, `config`, `chmod`, `ls`, and the READMEs of `files`,
+  `fs`, `ssh`, `edit`, `lua`, `tls`, `cron`, `mail` and `net`; `tools/man-install.sh` still says root,
+  which `/sys` needs): `PATH_ROOT_ONLY_WHY` and
   the hints built on it, `man sh`, `man cron`, `man mail`, `tools/man-install.sh` and
   `tools/tz-install.sh`, and the READMEs of `files`, `fs`, `ssh`, `edit`, `lua`, `tls`,
   `cron` and `mail`.

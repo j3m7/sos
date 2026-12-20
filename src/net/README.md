@@ -265,7 +265,7 @@ reached, the last chunk, `close_notify`, or the FIN on plain http). Any failure 
 deletes the `.part`. For an `http://` URL or hop it prints `http: not encrypted; check its hash`,
 and after a plain body without a length `size not known: check its hash`; `-k` lets a redirect
 go from https to http. Writes
-pass `files_write_allowed()` and go through the file layer (`src/fs`) as the shell's
+go through the file layer (`src/fs`), which checks owner and mode, as the shell's
 `files_cred()`, kept in the job; the job holds the card (`files_hold()`) and syncs once a second
 (`files_sync_if_due()`). The progress line is drawn only on the console (`io->console`) and not
 into a pipe. One archive job runs at a time (`files/bigjob.h`). The pure parts (Location,
