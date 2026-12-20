@@ -830,7 +830,11 @@ Then:
    `/sys/owners` names another configuration (after `config reset`) has no `sd adopt`
    either: root copies it off and formats it. Shells and SFTP sessions start in the home.
    The first measurements of §13. A board behaves as before except that files have their
-   makers' names.
+   makers' names. Built so far (part A): the create's owner and mode
+   (`ext4_fopen_owned()`, `ext4_dir_mk_owned()`, ext4.md §5.2 item 10; `fs_made_owner()` and
+   `FS_O_PRIVATE` in the layer, `fs_mkdir_flags()`), `fs_set_mode()` for the owner and root
+   and `fs_set_owner()` for root, refused as busy on an open file, and `ls -l`, `chmod` and
+   `chown` (`src/files/modes.c`).
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and

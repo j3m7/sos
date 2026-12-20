@@ -224,7 +224,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `ls [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
+| `ls [-l] [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |
@@ -232,6 +232,8 @@ pasted are left out.
 | `mv <from> <to>`<br>`mv <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
+| `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |
+| `chown [-R] <user>[:<user>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |

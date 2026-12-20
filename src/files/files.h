@@ -60,6 +60,11 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // fixed table of credentials has no room for gets FS_USER, never another user's.
 const fs_cred_t *files_cred_of(uint16_t uid);
 
+// The name of the user with `uid` for `ls -l` ("root" for 0), or NULL if none has it: the users
+// table's (modes.c). files.c's own, weak, says NULL, for a build without modes.c (the host tests
+// that don't link it): then every owner shows as its number.
+const char *files_user_name(uint16_t uid);
+
 // Until a sync, what a writer wrote is only promised to reach the card within the backend's limits
 // (fs.h, fs_sync()), so a reset can lose it (#218; under FatFs `ls` also saw a new file at size 0
 // and date zero until then). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar,

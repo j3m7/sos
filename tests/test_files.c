@@ -17,7 +17,10 @@
 
 #include "core/heap.h"
 #include "core/log.h"
+#include "core/config.h"
+#include "core/settings.h"
 #include "files/files.h"
+#include "files/modes.h"
 #include "files/rm.h"
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
@@ -320,7 +323,8 @@ static void echo_here(shell_t *s, char *args) {
     shell_printf(s, "%s\n", args ? args : "");
 }
 static const shell_cmd_t echo_commands[] = {{"echo", echo_here, NULL, NULL, 0}, {0}};
-static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, echo_commands, NULL};
+static const shell_cmd_t *const tables_run[] = {files_commands, rm_commands, modes_commands,
+                                                 echo_commands, NULL};
 
 static const shell_cmd_t *find_cmd(const char *name) {
     for (const shell_cmd_t *const *t = tables_run; *t; t++)
@@ -388,12 +392,17 @@ static void setup(void) {
 
 // ls lists a directory in its own order (the user's choice for phase 3, 2026-12-15): over ext4 that
 // is hash order, so there each run of entry lines (those that start with a space) is compared
-// sorted; headings, totals and messages stay where they are. On the card in memory, whose order
+// sorted (`ls -l`'s too, which start with the mode); headings, totals and messages stay where they
+// are. On the card in memory, whose order
 // is the one its entries were made in while none is removed, exactly: ls gives a directory's
 // entries as they come.
 #ifdef SOS_EXT4_TWIN_TEST
 static int line_cmp(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static bool entry_line(const char *l) {
+    return l[0] == ' ' || (strchr("-dl?", l[0]) && strlen(l) > 12 && l[10] == ' ' && l[11] == ' ');
 }
 
 static void runs_sorted(const char *in, char *outbuf, size_t cap) {
@@ -411,7 +420,7 @@ static void runs_sorted(const char *in, char *outbuf, size_t cap) {
     }
     for (size_t i = 0; i < n;) {
         size_t j = i;
-        while (j < n && lines[j][0] == ' ')
+        while (j < n && entry_line(lines[j]))
             j++;
         if (j > i + 1)
             qsort(lines + i, j - i, sizeof *lines, line_cmp);
@@ -444,7 +453,8 @@ TEST(files_commands_follow_the_table_rule) {
     CHECK(shell_tables_check(tables_run) == NULL);
     // The path commands of files.c and rm.c, by name (docs/design/shell-quoting.md §4): each
     // takes words.
-    static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir"};
+    static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir", "chmod",
+                                        "chown"};
     int found = 0;
     for (const shell_cmd_t *const *t = tables_run; *t; t++) {
         for (const shell_cmd_t *c = *t; c->name; c++) {
@@ -456,7 +466,7 @@ TEST(files_commands_follow_the_table_rule) {
             found += path;
         }
     }
-    CHECK_EQ(found, 7);
+    CHECK_EQ(found, 9);
 }
 
 TEST(table_check_finds_the_entry_that_breaks_the_rule) {
@@ -781,7 +791,7 @@ TEST(ls_takes_paths) {
     run("ls a b");
     CHECK_OUT("ls: a: no such file\nls: b: no such file\n");
     run("ls /plain ''");
-    CHECK_OUT("usage: ls [path...]\n");
+    CHECK_OUT("usage: ls [-l] [path...]\n");
 }
 
 // #986: each path in turn: a file's line, a directory's listing under `<path>:` when there are
@@ -870,6 +880,242 @@ TEST(ls_shows_a_zero_date) {
     run("ls");
     CHECK(strstr(out, "           3  1970-01-01 00:00 UTC     old\n") != NULL);
     CHECK(strstr(out, "being written") == NULL);
+}
+
+// --- owners and modes (docs/design/permissions.md §3, §10) -------------------------------------
+
+// The users table, for ls -l's names and chown's (modes.c): root, alice (1000), bob (1001).
+sos_config_t *settings(void) {
+    return NULL;
+}
+
+const char *config_user_name(const sos_config_t *cfg, uint16_t uid) {
+    (void)cfg;
+    return uid == 0 ? "root" : uid == 1000 ? "alice" : uid == 1001 ? "bob" : NULL;
+}
+
+int config_user_find(const sos_config_t *cfg, const char *name) {
+    (void)cfg;
+    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? 1000 : !strcmp(name, "bob") ? 1001
+                                                                                            : -1;
+}
+
+static fs_stat_t stat_at(const char *path) {
+    fs_stat_t st = { 0 };
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    return st;
+}
+
+TEST(chmod_parses_octal_and_symbolic_modes) {
+    static const char *const good[] = { "644", "0755", "7", "1777", "u+w", "go-r", "a=r", "+x",
+                                        "-w", "u=rw,go=", "ug+rwX", "+t", "o-t", "u+x-w",
+                                        "a=", "=r" };
+    for (size_t i = 0; i < sizeof good / sizeof *good; i++) {
+        CHECK(modes_check(good[i]) == NULL);
+        if (modes_check(good[i]))
+            fprintf(stderr, "  refused: %s\n", good[i]);
+    }
+    static const struct { const char *spec, *why; } bad[] = {
+        { "4755", "set-uid and set-gid are not used" },
+        { "2755", "set-uid and set-gid are not used" },
+        { "u+s", "set-uid and set-gid are not used" },
+        { "77777", "an octal mode is up to four digits of 0 to 7" },
+        { "8", "an octal mode is up to four digits of 0 to 7" },
+        { "u", "expected +, - or = in the mode" },
+        { "", "expected +, - or = in the mode" },
+        { "x+r", "expected +, - or = in the mode" },
+        { "u+q", "a mode's letters are r, w, x, X and t" },
+        { "u+w,", "a mode ends in ','" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        const char *why = modes_check(bad[i].spec);
+        CHECK(why && !strcmp(why, bad[i].why));
+        if (!why || strcmp(why, bad[i].why))
+            fprintf(stderr, "  %s: %s\n", bad[i].spec, why ? why : "(passed)");
+    }
+    static const struct { const char *spec; unsigned old; bool dir; unsigned want; } cases[] = {
+        { "600", 0644, false, 0600 },
+        { "0750", 0644, true, 0750 },
+        { "644", 04755, false, 04644 },         // a set-uid bit from elsewhere is kept, shown
+        { "u+w", 0444, false, 0644 },
+        { "go-r", 0644, false, 0600 },
+        { "a=r", 0755, false, 0444 },
+        { "+x", 0644, false, 0755 },
+        { "+w", 0444, false, 0644 },            // the mask: no class named, no group or other w
+        { "a+w", 0444, false, 0666 },           // named: chmod widens past the mask
+        { "-r", 0644, false, 0200 },
+        { "=rw", 0777, false, 0666 },           // = without a class: the mask's bits stay
+        { "=r", 0777, false, 0466 },
+        { "u=rw,go=", 0755, false, 0600 },
+        { "ug+X", 0640, true, 0750 },           // a directory: X is x
+        { "ug+X", 0640, false, 0640 },          // a file with no x: nothing
+        { "o+X", 0744, false, 0745 },           // a file with an x
+        { "+t", 0755, true, 01755 },
+        { "-t", 01777, true, 0777 },
+        { "a=rwx", 01755, true, 0777 },         // = clears sticky unless t is in it
+        { "u+x-w", 0644, false, 0544 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        unsigned got = modes_apply(cases[i].spec, cases[i].old, cases[i].dir);
+        CHECK_EQ(got, cases[i].want);
+        if (got != cases[i].want)
+            fprintf(stderr, "  %s on %o: %o\n", cases[i].spec, cases[i].old, got);
+    }
+    char t[11];
+    modes_text(0755, FS_KIND_DIR, t);
+    CHECK(!strcmp(t, "drwxr-xr-x"));
+    modes_text(0640, FS_KIND_FILE, t);
+    CHECK(!strcmp(t, "-rw-r-----"));
+    modes_text(01777, FS_KIND_DIR, t);
+    CHECK(!strcmp(t, "drwxrwxrwt"));
+    modes_text(07644, FS_KIND_FILE, t);
+    CHECK(!strcmp(t, "-rwSr-Sr-T"));
+    modes_text(06755, FS_KIND_FILE, t);
+    CHECK(!strcmp(t, "-rwsr-sr-x"));
+}
+
+#define NOT_CHECKED MODES_NOT_CHECKED "\n"
+
+// ls -l: mode, owner and group before the size and date; a uid that is no user as its number.
+TEST(ls_long_shows_mode_owner_and_group) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "hi\n");
+    card_add("/d/g", false, "abc");
+    card_add("/d/sub", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1000, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/d/f", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 65534), FS_OK);
+    run("ls -l /d");
+    CHECK_LS("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
+             "-rw-r--r--  4242      65534                3  2026-11-27 17:42 UTC     g\n"
+             "drwxr-xr-x  root      root             <dir>  2026-11-27 17:42 UTC     sub/\n"
+             "2 files, 1 directories, 6 bytes\n" NOT_CHECKED);
+    run("ls -l /d/f");                          // a file alone: its line, dated too
+    CHECK_OUT("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
+              NOT_CHECKED);
+    run("ls /d/f");                             // without -l, as before
+    CHECK_OUT("           3  f\n");
+    run("ls -l -l -- /d/sub");
+    CHECK_OUT("0 files, 0 directories, 0 bytes\n" NOT_CHECKED);
+    failed_calls = 0;
+    run("ls -x /d");
+    CHECK_OUT("usage: ls [-l] [path...]\n");
+    CHECK_EQ(failed_calls, 1);
+    // A file a user makes is theirs, 0644; a directory 0755.
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    run("mkdir /d/mine");
+    CHECK_EQ(stat_at("/d/mine").uid, 1000);
+    CHECK_EQ(stat_at("/d/mine").mode, 0755);
+    run("echo x > /d/mine/n");
+    CHECK_EQ(stat_at("/d/mine/n").uid, 1000);
+    CHECK_EQ(stat_at("/d/mine/n").gid, 1000);
+    CHECK_EQ(stat_at("/d/mine/n").mode, 0644);
+}
+
+TEST(chmod_changes_modes_for_the_owner_and_root) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "hi\n");
+    card_add("/d/sub", true, NULL);
+    card_add("/d/sub/x", false, "x");
+    failed_calls = 0;
+    run("chmod 600 /d/f");
+    CHECK_OUT(NOT_CHECKED);
+    CHECK_EQ(stat_at("/d/f").mode, 0600);
+    run("chmod go+r,u+x /d/f");
+    CHECK_EQ(stat_at("/d/f").mode, 0744);
+    run("chmod -w /d/f");                       // a mode that looks like an option
+    CHECK_EQ(stat_at("/d/f").mode, 0544);
+    run("chmod -R a=rX /d");                    // the tree, directories first
+    CHECK_EQ(stat_at("/d").mode, 0555);
+    CHECK_EQ(stat_at("/d/sub").mode, 0555);
+    CHECK_EQ(stat_at("/d/sub/x").mode, 0444);
+    CHECK_EQ(stat_at("/d/f").mode, 0555);       // it had an x
+    run("chmod 755 /d");                        // without -R the directory alone
+    CHECK_EQ(stat_at("/d").mode, 0755);
+    CHECK_EQ(stat_at("/d/sub").mode, 0555);
+    run("chmod 1777 /d/sub");                   // sticky on a directory
+    CHECK_EQ(stat_at("/d/sub").mode, 01777);
+    run("chmod 1644 /d/sub/x");                 // not on a file
+    CHECK_EQ(stat_at("/d/sub/x").mode, 0644);
+    CHECK_EQ(failed_calls, 0);
+    run("chmod 4755 /d/f");
+    CHECK_OUT("chmod: 4755: set-uid and set-gid are not used\n");
+    run("chmod u+s /d/f");
+    CHECK_OUT("chmod: u+s: set-uid and set-gid are not used\n");
+    run("chmod 644");
+    CHECK_OUT("usage: chmod [-R] <mode> <path>...\n");
+    run("chmod 644 /d/none /d/f");              // one missing, the other still changed
+    CHECK_OUT("chmod: /d/none: no such file\n" NOT_CHECKED);
+    CHECK_EQ(stat_at("/d/f").mode, 0644);
+    CHECK_EQ(failed_calls, 4);
+    // A user: their own file, not root's.
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    run("echo x > /d/sub/mine");
+    failed_calls = 0;
+    run("chmod 600 /d/sub/mine /d/f");
+    CHECK_OUT("chmod: /d/f: not the owner (or root)\n" NOT_CHECKED);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(stat_at("/d/sub/mine").mode, 0600);
+    CHECK_EQ(stat_at("/d/f").mode, 0644);
+    card_add("/sys/m", false, "x");
+    run("chmod 600 /sys/m");
+    CHECK_OUT("chmod: /sys/m: not allowed to change this path (needs root)\n" NOT_CHECKED);
+}
+
+TEST(chown_is_roots_and_refuses_an_open_file) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "hi\n");
+    card_add("/d/sub", true, NULL);
+    card_add("/d/sub/x", false, "x");
+    failed_calls = 0;
+    run("chown alice /d/f");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at("/d/f").uid, 1000);
+    CHECK_EQ(stat_at("/d/f").gid, 0);
+    run("chown :bob /d/f");
+    CHECK_EQ(stat_at("/d/f").uid, 1000);
+    CHECK_EQ(stat_at("/d/f").gid, 1001);
+    run("chown bob: /d/f");
+    CHECK_EQ(stat_at("/d/f").uid, 1001);
+    CHECK_EQ(stat_at("/d/f").gid, 1001);
+    run("chown -R root:alice /d");
+    CHECK_EQ(stat_at("/d").uid, 0);
+    CHECK_EQ(stat_at("/d/f").gid, 1000);
+    CHECK_EQ(stat_at("/d/sub/x").gid, 1000);
+    run("chown alice /d");                      // without -R the directory alone
+    CHECK_EQ(stat_at("/d").uid, 1000);
+    CHECK_EQ(stat_at("/d/sub").uid, 0);
+    CHECK_EQ(failed_calls, 0);
+    run("chown carol /d/f");
+    CHECK_OUT("chown: carol: no such user\n");
+    run("chown alice:carol /d/f");
+    CHECK_OUT("chown: carol: no such user\n");
+    CHECK_EQ(stat_at("/d/f").uid, 0);
+    run("chown : /d/f");
+    CHECK_OUT("usage: chown [-R] <user>[:<user>] <path>...\n");
+    // An open file is busy; the others still change.
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/d/f", FS_O_READ), FS_OK);
+    failed_calls = 0;
+    run("chown bob /d/f /d/sub/x");
+    CHECK(strstr(out, "chown: /d/f: ") == out);
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(stat_at("/d/f").uid, 0);
+    CHECK_EQ(stat_at("/d/sub/x").uid, 1001);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // Not for users, their own files included.
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    failed_calls = 0;
+    run("chown bob /d");
+    CHECK_OUT("chown: only root changes owners\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(stat_at("/d").uid, 1000);
 }
 
 TEST(redirect_syncs_the_file_once_a_second_and_not_before) {
@@ -1468,6 +1714,10 @@ TEST_MAIN(
     RUN(a_root_shells_changes_to_protected_paths_are_recorded);
     RUN(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out);
     RUN(ls_takes_paths);
+    RUN(chmod_parses_octal_and_symbolic_modes);
+    RUN(ls_long_shows_mode_owner_and_group);
+    RUN(chmod_changes_modes_for_the_owner_and_root);
+    RUN(chown_is_roots_and_refuses_an_open_file);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);

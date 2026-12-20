@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// chmod and chown (docs/design/permissions.md §3, §10), and the users' names `ls -l` shows. Each
+// is a shell job over the tree walker (walk.h), as `du` is: a bounded amount of work per
+// main-loop pass, Ctrl-C and a card change stop it. Without -R only the paths named are changed;
+// with it everything below a directory too, the directory first. A link or a special file met on
+// the way is passed over (the layer follows none). Changes go through the file layer as the shell
+// (files_cred()), which refuses a mode to anyone but the file's owner and root, and an owner to
+// anyone but root (fs_set_mode(), fs_set_owner()).
+
+#include "files/modes.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "core/config.h"
+#include "core/heaptag.h"
+#include "core/loopwake.h"
+#include "core/settings.h"
+#include "files/files.h"
+#include "files/path.h"
+#include "files/sdcard.h"
+#include "files/walk.h"
+
+#define PATH_LEN  WALK_PATH_LEN
+#define ARGS_MAX  8             // paths per command
+#define STEP_US   20000         // work per job step before letting the main loop run
+#define STEP_MAX  64            // and at most this many walk steps
+#define LINE_MAX  (PATH_LEN + 96)
+#define SPEC_MAX  32
+#define CHMOD_USAGE "chmod [-R] <mode> <path>..."
+#define CHOWN_USAGE "chown [-R] <user>[:<user>] <path>..."
+
+// --- the mode -----------------------------------------------------------------------------------
+
+static bool is_octal(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > 4)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (s[i] < '0' || s[i] > '7')
+            return false;
+    return true;
+}
+
+static unsigned octal(const char *s) {
+    unsigned v = 0;
+    for (; *s; s++)
+        v = v * 8 + (unsigned)(*s - '0');
+    return v;
+}
+
+// One clause of a symbolic mode, [ugoa]*([+-=][rwxXt]*)+, from *p to its ',' or end: applied to
+// *mode when `mode` isn't NULL. False if it isn't one; *why says why.
+static bool clause(const char **p, unsigned *mode, bool dir, const char **why) {
+    const char *s = *p;
+    unsigned who = 0;
+    for (; *s && strchr("ugoa", *s); s++)
+        who |= *s == 'u' ? 0700u : *s == 'g' ? 0070u : *s == 'o' ? 0007u : 0777u;
+    // No class named: all three, but not the mask's bits (Unix's umask, here fixed).
+    unsigned mask = who ? who : 0777u & ~FS_UMASK;
+    if (!*s || !strchr("+-=", *s)) {
+        *why = "expected +, - or = in the mode";
+        return false;
+    }
+    while (*s && strchr("+-=", *s)) {
+        char op = *s++;
+        unsigned bits = 0;
+        bool sticky = false;
+        for (; *s && *s != ',' && !strchr("+-=", *s); s++) {
+            switch (*s) {
+            case 'r': bits |= 0444; break;
+            case 'w': bits |= 0222; break;
+            case 'x': bits |= 0111; break;
+            case 'X':
+                if (dir || (mode && (*mode & 0111)))
+                    bits |= 0111;
+                break;
+            case 't': sticky = true; break;
+            case 's':
+                *why = "set-uid and set-gid are not used";
+                return false;
+            default:
+                *why = "a mode's letters are r, w, x, X and t";
+                return false;
+            }
+        }
+        if (!mode)
+            continue;
+        bits &= mask;
+        if (op == '+') {
+            *mode |= bits | (sticky ? FS_MODE_STICKY : 0);
+        } else if (op == '-') {
+            *mode &= ~(bits | (sticky ? FS_MODE_STICKY : 0));
+        } else {
+            *mode = (*mode & ~mask) | bits;
+            if (sticky)
+                *mode |= FS_MODE_STICKY;
+            else if (!who || (who & 0007))
+                *mode &= ~FS_MODE_STICKY;           // `=` and `o=` clear it, as Unix's
+        }
+    }
+    *p = s;
+    return true;
+}
+
+// The whole of a symbolic mode; *mode as for clause().
+static bool symbolic(const char *spec, unsigned *mode, bool dir, const char **why) {
+    const char *p = spec;
+    for (;;) {
+        if (!clause(&p, mode, dir, why))
+            return false;
+        if (!*p)
+            return true;
+        p++;                                        // ','
+        if (!*p) {
+            *why = "a mode ends in ','";
+            return false;
+        }
+    }
+}
+
+const char *modes_check(const char *spec) {
+    if (is_octal(spec))
+        return (octal(spec) & FS_MODE_SETID) ? "set-uid and set-gid are not used" : NULL;
+    if (*spec >= '0' && *spec <= '9')
+        return "an octal mode is up to four digits of 0 to 7";
+    const char *why = NULL;
+    return symbolic(spec, NULL, false, &why) ? NULL : why;
+}
+
+unsigned modes_apply(const char *spec, unsigned old, bool dir) {
+    if (is_octal(spec))
+        return (old & FS_MODE_SETID) | octal(spec);
+    unsigned mode = old & 07777;
+    const char *why = NULL;
+    return symbolic(spec, &mode, dir, &why) ? mode : old;
+}
+
+// --- the users' names -------------------------------------------------------------------------
+
+// For `ls -l` (files.h): the name of the user with `uid` in the users table, "root" for 0.
+const char *files_user_name(uint16_t uid) {
+    return config_user_name(settings(), uid);
+}
+
+// A user's uid by name, or -1.
+static int user_uid(const char *name) {
+    return config_user_find(settings(), name);
+}
+
+// --- the jobs -----------------------------------------------------------------------------------
+
+typedef struct {
+    walk_t walk;
+    char path[ARGS_MAX][PATH_LEN];  // resolved
+    char arg[ARGS_MAX][PATH_LEN];   // as typed, for messages
+    int nargs, cur;
+    bool chown, recursive, failed;
+    char spec[SPEC_MAX];            // chmod's mode
+    uint16_t uid, gid;              // chown's
+    bool set_uid, set_gid;          // which of them
+    files_hold_t hold;
+    const fs_cred_t *who;           // the shell's (files_cred()): every change is made as it
+} modes_job_t;
+
+static const char *cmd_of(const modes_job_t *j) {
+    return j->chown ? "chown" : "chmod";
+}
+
+static void say(shell_t *sh, const modes_job_t *j, const char *path, const char *why) {
+    files_say(sh, true, cmd_of(j), ": ", path, ": ", why, NULL);
+}
+
+// The words for a refusal: the layer's FS_ACCES is the path rule's or the owner's.
+static const char *why_not(const modes_job_t *j, const char *path, fs_err_t err) {
+    if (err != FS_ACCES)
+        return fs_strerror(err);
+    if (!fs_may_change(j->who, path))
+        return "not allowed to change this path (needs root)";
+    return j->chown ? "only root changes owners" : "not the owner (or root)";
+}
+
+// One entry changed; `st` its stat (kind and mode). Links and special files are passed over.
+static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_t *st) {
+    if (st->kind != FS_KIND_FILE && st->kind != FS_KIND_DIR)
+        return;
+    fs_err_t err;
+    if (j->chown) {
+        err = fs_set_owner(j->who, path, j->set_uid ? j->uid : st->uid,
+                           j->set_gid ? j->gid : st->gid);
+    } else {
+        err = fs_set_mode(j->who, path, modes_apply(j->spec, st->mode, st->kind == FS_KIND_DIR));
+    }
+    if (err != FS_OK) {
+        say(sh, j, path, why_not(j, path, err));
+        j->failed = true;
+    }
+}
+
+// The path an argument names, changed: its own stat (the walk gives the root none).
+static void change_top(shell_t *sh, modes_job_t *j, const fs_stat_t *walked) {
+    const char *path = j->path[j->cur];
+    fs_stat_t st = *walked;
+    if (!strcmp(path, "/") && fs_stat(j->who, path, &st) != FS_OK)
+        st = *walked;
+    change(sh, j, path, &st);
+}
+
+// Start the next argument's walk; false when there is none.
+static bool next_arg(modes_job_t *j) {
+    walk_stop(&j->walk);
+    if (++j->cur >= j->nargs)
+        return false;
+    memset(&j->walk, 0, sizeof(j->walk));
+    walk_start(&j->walk, j->who, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    return true;
+}
+
+static bool modes_end(shell_t *sh, modes_job_t *j, const char *stopped) {
+    if (stopped) {
+        files_say(sh, true, cmd_of(j), ": stopped (", stopped, ")", NULL);
+        j->failed = true;
+    }
+    walk_stop(&j->walk);
+    if (!j->chown)
+        shell_printf(sh, "%s\n", MODES_NOT_CHECKED);
+    if (j->failed)
+        shell_job_failed(sh);
+    files_release(j->hold);
+    heap_release(HEAP_FILES, j);
+    return false;
+}
+
+static bool modes_step(shell_t *sh, void *arg, bool cancel) {
+    modes_job_t *j = arg;
+    if (cancel)
+        return modes_end(sh, j, shell_stop_reason(sh));
+    if (files_card_changed(j->hold))
+        return modes_end(sh, j, FILES_CARD_CHANGED);
+    uint64_t t0 = time_us_64();
+    for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
+        if (!shell_job_room(sh, LINE_MAX))
+            return true;                    // wait for the client to read
+        fs_stat_t st;
+        int err;
+        walk_event_t e = walk_next(&j->walk, &st, &err);
+        int depth = walk_depth(&j->walk);
+        bool top = (e == WALK_FILE && depth == 0) || (e == WALK_ENTER && depth == 1);
+        switch (e) {
+        case WALK_FILE:
+        case WALK_ENTER:
+            if (top)
+                change_top(sh, j, &st);
+            else
+                change(sh, j, walk_path(&j->walk), &st);
+            if (top && e == WALK_ENTER && !j->recursive && !next_arg(j))
+                return modes_end(sh, j, NULL);
+            break;
+        case WALK_ERROR:
+            if (depth == 0)
+                say(sh, j, j->arg[j->cur], fs_strerror((fs_err_t)err));
+            else
+                say(sh, j, walk_path(&j->walk),
+                    err == WALK_TOO_LONG ? "path too long" : fs_strerror((fs_err_t)err));
+            j->failed = true;
+            break;
+        case WALK_LEAVE:
+        case WALK_MORE:
+            break;
+        case WALK_END:
+            if (!next_arg(j))
+                return modes_end(sh, j, NULL);
+            break;
+        }
+    }
+    shell_job_ready(sh);                    // the walk goes on: no sleep (#1079)
+    return true;
+}
+
+static void usage(shell_t *sh, const char *words) {
+    shell_eprintf(sh, "usage: %s\n", words);
+    shell_job_failed(sh);
+}
+
+// chown's <user>[:<user>]: the owner, the group, or both ("alice:" is alice's both, there being
+// no groups but the users: docs/design/users.md §4.1). False, said, if a name is no user.
+static bool owner_spec(shell_t *sh, char *spec, modes_job_t *j) {
+    char *colon = strchr(spec, ':');
+    char *owner = spec, *group = NULL;
+    if (colon) {
+        *colon = '\0';
+        group = colon + 1;
+        if (!*group)
+            group = owner;                  // "alice:"
+    }
+    if (*owner) {
+        int uid = user_uid(owner);
+        if (uid < 0) {
+            shell_eprintf(sh, "chown: %s: no such user\n", owner);
+            shell_job_failed(sh);
+            return false;
+        }
+        j->uid = (uint16_t)uid;
+        j->set_uid = true;
+    }
+    if (group && *group) {
+        int gid = user_uid(group);
+        if (gid < 0) {
+            shell_eprintf(sh, "chown: %s: no such user\n", group);
+            shell_job_failed(sh);
+            return false;
+        }
+        j->gid = (uint16_t)gid;
+        j->set_gid = true;
+    }
+    if (!j->set_uid && !j->set_gid) {
+        usage(sh, CHOWN_USAGE);
+        return false;
+    }
+    return true;
+}
+
+static void run(shell_t *sh, int argc, char **argv, bool chown) {
+    const char *words = chown ? CHOWN_USAGE : CHMOD_USAGE;
+    bool recursive = false;
+    int i = 1;
+    // -R, then the mode or owner. A word such as "-w" that isn't -R is chmod's mode.
+    for (; i < argc && argv[i][0] == '-'; i++) {
+        if (!strcmp(argv[i], "--")) {
+            i++;
+            break;
+        }
+        if (!strcmp(argv[i], "-R"))
+            recursive = true;
+        else if (chown || modes_check(argv[i]) != NULL) {
+            usage(sh, words);
+            return;
+        } else {
+            break;
+        }
+    }
+    if (argc - i < 2) {
+        usage(sh, words);
+        return;
+    }
+    if (argc - i - 1 > ARGS_MAX) {
+        shell_eprintf(sh, "%s: at most %d paths\n", chown ? "chown" : "chmod", ARGS_MAX);
+        shell_job_failed(sh);
+        return;
+    }
+    const fs_cred_t *who = files_cred(sh);
+    if (chown && !fs_cred_is_root(who)) {
+        shell_eprintf(sh, "chown: only root changes owners\n");
+        shell_job_failed(sh);
+        return;
+    }
+    const char *spec = argv[i++];
+    if (!chown) {
+        const char *why = strlen(spec) < SPEC_MAX ? modes_check(spec) : "too long";
+        if (why) {
+            shell_eprintf(sh, "chmod: %s: %s\n", spec, why);
+            shell_job_failed(sh);
+            return;
+        }
+    }
+    // Holds directory handles: FS_HEAP_FILES, as du's (fs/fs.h)
+    modes_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
+    if (!j) {
+        shell_eprintf(sh, "%s: out of memory\n", chown ? "chown" : "chmod");
+        shell_job_failed(sh);
+        return;
+    }
+    j->chown = chown;
+    j->recursive = recursive;
+    j->who = who;
+    if (chown) {
+        char owner[2 * 17 + 2];
+        snprintf(owner, sizeof owner, "%s", spec);
+        if (strlen(spec) >= sizeof owner || !owner_spec(sh, owner, j)) {
+            if (strlen(spec) >= sizeof owner)
+                usage(sh, words);
+            heap_release(HEAP_FILES, j);
+            return;
+        }
+    } else {
+        snprintf(j->spec, sizeof j->spec, "%s", spec);
+    }
+    j->nargs = argc - i;
+    for (int k = 0; k < j->nargs; k++) {
+        const char *a = argv[i + k];
+        if (!*a || !path_resolve(sh->cwd, a, j->path[k], PATH_LEN)) {
+            if (*a)
+                shell_eprintf(sh, "%s: path too long\n", cmd_of(j));
+            else
+                usage(sh, words);
+            shell_job_failed(sh);
+            heap_release(HEAP_FILES, j);
+            return;
+        }
+        snprintf(j->arg[k], PATH_LEN, "%s", a);
+    }
+    if (!sdcard_mount(sh)) {
+        heap_release(HEAP_FILES, j);
+        return;                             // (it said why, and failed the command)
+    }
+    // Root's changes to a protected path are recorded (files_change_allowed()); a refusal there
+    // is said by the walk, with the layer's answer.
+    for (int k = 0; k < j->nargs; k++)
+        (void)files_change_allowed(sh, j->path[k]);
+    j->cur = 0;
+    walk_start(&j->walk, j->who, j->path[0]);
+    j->hold = files_hold();
+    shell_run_job(sh, modes_step, j);
+}
+
+static void run_chmod(shell_t *sh, int argc, char **argv) {
+    run(sh, argc, argv, false);
+}
+
+static void run_chown(shell_t *sh, int argc, char **argv) {
+    run(sh, argc, argv, true);
+}
+
+const shell_cmd_t modes_commands[] = {
+    {"chmod", NULL, run_chmod, NULL, SHELL_PATH | SHELL_GLOB},
+    {"chown", NULL, run_chown, NULL, SHELL_PATH | SHELL_GLOB | SHELL_ROOT},
+    {0},
+};
