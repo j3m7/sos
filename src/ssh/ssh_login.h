@@ -37,4 +37,31 @@ const char *ssh_login_why(ssh_login_result_t r);
 // that user? What keeps a session, shell or SFTP, alive (docs/design/users.md §5.3).
 bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, size_t key_len);
 
+// What a login that is otherwise valid may still be refused for, decided once the user is known
+// (docs/design/permissions.md §8 and §11).
+typedef enum {
+    SSH_ADMIT_OK,
+    SSH_ADMIT_LAST_FOR_ROOT,        // the last session is kept for root
+    SSH_ADMIT_NO_CRED,              // no credential record for this user, and no room for one
+} ssh_admit_t;
+
+// May a login be admitted? `root`: the user holds root's credential (FS_CRED_ROOT, never uid 0
+// written out). `has_cred`: the user has a credential record of their own (files_cred_own()).
+// `ordinary_held`: the sessions other ordinary (non-root) users hold, shell or SFTP, a detached
+// shell holding none (it has no slot). Ordinary users hold at most max_sessions - 1 of the
+// max_sessions; root alone takes the last, and root's own sessions do not count against the
+// users: three of root's are fine, the users' limit stays 2 whoever else is logged in.
+ssh_admit_t ssh_login_admit(bool root, bool has_cred, unsigned ordinary_held, unsigned max_sessions);
+
+// The same over a board's slots: `ordinary[k]` says slot k holds a session of an ordinary user
+// (n slots; sshd.c fills it from the sessions logged in or past the key check). `self` is the
+// slot being admitted and is not counted; a `self` >= n means no slot yet (the login is still
+// being verified). The one place the count is made, so the tests run what the board runs.
+ssh_admit_t ssh_login_admit_slots(const bool *ordinary, unsigned n, unsigned self, bool root,
+                                  bool has_cred);
+
+// The auth log's words for a refusal, and what the user is told (a sentence, no newline).
+const char *ssh_admit_why(ssh_admit_t r);
+const char *ssh_admit_tell(ssh_admit_t r);
+
 #endif

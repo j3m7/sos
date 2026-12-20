@@ -690,7 +690,10 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 
 - **One SSH session.** Ordinary users hold at most 2 of the 3 sessions; the third is taken
   only by a login as root. This is the open item of users.md §13: without it users can keep
-  root out from afar.
+  root out from afar. The guarantee covers logged-in users: it is decided where the login is
+  verified, so a refused user has a failed login (penalized like one) and no session. A
+  connection that has not logged in yet, from anyone, may still wait in authentication for
+  its 30 s and hold a slot meanwhile; that is as before and not changed here.
 - **Card space and file count.** When less than a reserve is free (the larger of 16 MB and
   1% of the card, a first figure, and the same share of the card's inodes, whose number is
   fixed at format), a write or a create under an ordinary credential gets `FS_NOSPC`; root
@@ -816,6 +819,11 @@ First, two steps that store nothing new on the card:
    `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `lua_rights.c` for `lua stop`,
    `lua ps` and the flag Lua's `sos.reboot` and `sos.dmesg` ask.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
+   *Built:* `verified_cb()` in `sshd.c` decides both where the login is verified (a refusal is
+   a failed login), and `session_login_ok()` asks again at the session's start; both use
+   `ssh_login_admit_slots()` and `files_cred_own()`. SFTP serves only a session so admitted. The count is of the slots other ordinary users
+   hold (shell or SFTP; detached shells hold none); root's sessions are not counted, so the
+   users' limit is 2 whoever else is logged in, and three of root's are fine.
 
 Then:
 

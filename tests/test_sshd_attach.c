@@ -14,17 +14,18 @@
 static const uint8_t key_a[] = "key-a-blob", key_b[] = "key-b-blob";
 static uint16_t alice_uid, bob_uid;
 
-// Key A is listed for alice and bob, key B for bob alone.
+// Key A is listed for alice, bob and root, key B for bob alone.
 static void reset(void) {
     sshd_stop();
     memset(&cfg, 0, sizeof(cfg));
     CHECK(config_user_add(&cfg, "alice", &alice_uid) == NULL);
     CHECK(config_user_add(&cfg, "bob", &bob_uid) == NULL);
-    config_key_t a = {.len = sizeof(key_a), .uid_count = 2};
+    config_key_t a = {.len = sizeof(key_a), .uid_count = 3};
     memcpy(a.blob, key_a, sizeof(key_a));
     snprintf(a.comment, sizeof(a.comment), "laptop");
     a.uids[0] = alice_uid;
     a.uids[1] = bob_uid;
+    a.uids[2] = SHELL_UID_ROOT;
     CHECK(config_key_add(&cfg, &a) == NULL);
     config_key_t b = {.len = sizeof(key_b), .uid_count = 1};
     memcpy(b.blob, key_b, sizeof(key_b));
@@ -144,24 +145,26 @@ TEST(the_words_of_attach_are_the_same_users) {
 
 // Sites: `attach <n>` (the list of other live sessions, the refusal, the request) and the words.
 TEST(attach_takes_over_only_the_same_users_live_session) {
+    // Three live sessions at once: only 2 may be ordinary users' (permissions.md §11), so the
+    // other user whose session bob can't take over is root, on the same key.
     reset();
     ssh_shell_t *bob1 = login(0, key_a, sizeof(key_a), bob_uid);
-    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    ssh_shell_t *root = login(1, key_a, sizeof(key_a), SHELL_UID_ROOT);
     ssh_shell_t *bob2 = login(2, key_a, sizeof(key_a), bob_uid);
     stub_last_command = "make all";
     forget_output();
-    sshd_attach(&alice->sh, NULL);                  // she sees neither of bob's
+    sshd_attach(&root->sh, NULL);                  // root sees neither of bob's
     CHECK(strstr(stub_eprinted, "no detached shells of yours"));
     CHECK(!strstr(stub_printed, "make all"));
     forget_output();
-    sshd_attach(&alice->sh, "1");
-    sshd_attach(&alice->sh, "3");
+    sshd_attach(&root->sh, "1");
+    sshd_attach(&root->sh, "3");
     CHECK(strstr(stub_eprinted, "'1' is neither d<n> nor a session of yours"));
     CHECK(strstr(stub_eprinted, "'3' is neither d<n> nor a session of yours"));
     CHECK_EQ(attach_request[1], 0);
     words_seen = 0;
     words[0] = '\0';
-    sshd_attach_values(&alice->sh, word, NULL);
+    sshd_attach_values(&root->sh, word, NULL);
     CHECK_EQ(words_seen, 0);
     forget_output();
     sshd_attach(&bob2->sh, NULL);                   // bob's other session is listed
@@ -177,7 +180,7 @@ TEST(attach_takes_over_only_the_same_users_live_session) {
     CHECK(slot_shell[0] == NULL && slot_shell[2] == bob1);
     CHECK(!strcmp(bob1->sh.user, "bob"));
     CHECK(!strcmp(bob1->who, "bob/3"));
-    CHECK(slot_shell[1] == alice);
+    CHECK(slot_shell[1] == root);
 }
 
 // Site: the re-check in session_attach(), a pass after the request.
@@ -222,7 +225,10 @@ TEST(ssh_shows_a_detached_commands_to_its_user_and_the_console_only) {
     forget_output();
     sshd_status(&console_shell);
     CHECK(strstr(stub_printed, "make all"));
-    // bob on his other key: the same user, the key is not the shell's.
+    // bob on his other key: the same user, the key is not the shell's. Alice has left first: a
+    // third ordinary session is refused (permissions.md §11).
+    stub_worth_keeping = false;
+    drop(1);
     forget_output();
     ssh_shell_t *bob_b = login(0, key_b, sizeof(key_b), bob_uid);
     forget_output();

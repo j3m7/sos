@@ -156,7 +156,8 @@ bool files_change_allowed(shell_t *sh, const char *path) {
 // reused after `config reset` has the same record, which carries nothing but the uid).
 //
 // A full table gives out FS_USER, to a uid it has no room for: it fails safe, never to another
-// user's record and never to root's. It takes more users than this ever to have logged in since
+// user's record and never to root's. A login asks files_cred_own() instead and is refused when
+// there is no record (permissions.md §8): a user must never act as "nobody". It takes more users than this ever to have logged in since
 // the board started (7 at a time, and a uid only comes back with `config reset`).
 //
 // Only core 0 asks (the shells, SFTP, cron); core 1's Lua uses FS_USER, which is const.
@@ -165,7 +166,7 @@ bool files_change_allowed(shell_t *sh, const char *path) {
 static fs_cred_t cred_table[CRED_TABLE_MAX];
 static unsigned cred_used;
 
-const fs_cred_t *files_cred_of(uint16_t uid) {
+const fs_cred_t *files_cred_own(uint16_t uid) {
     if (shell_user_is_root(uid))
         return &FS_ROOT;
     if (uid == SHELL_UID_NOBODY)
@@ -174,11 +175,16 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
         if (cred_table[i].uid == uid)
             return &cred_table[i];
     if (cred_used == CRED_TABLE_MAX)
-        return &FS_USER;
+        return NULL;
     fs_cred_t *c = &cred_table[cred_used++];
     // gid = uid: there are no groups (users.md §4.1). No flag: that is FS_ROOT's alone.
     *c = (fs_cred_t){ .uid = uid, .gid = uid, .flags = 0, .owner = FS_OWNER_CORE0 };
     return c;
+}
+
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    const fs_cred_t *c = files_cred_own(uid);
+    return c ? c : &FS_USER;
 }
 
 // A shell's: its user's, on whatever channel (root's over SSH too: decision 6). No shell (Lua's

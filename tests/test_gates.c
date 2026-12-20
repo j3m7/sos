@@ -207,7 +207,7 @@ static const count_t expected[] = {
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
-    {"ssh/sshd.c", 0, 0, 1, 0, 1},                 // a session's channel; the detached commands
+    {"ssh/sshd.c", 0, 0, 2, 0, 1},                 // a session's channel; detached commands; root's seat
 };
 
 static const count_t *expect_of(const char *path) {
