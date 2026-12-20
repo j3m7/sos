@@ -7,6 +7,7 @@
 // server as its callbacks' arg, and the client's FIN, a reset or the 2 s poll then read and
 // decremented freed heap (ASan: heap-use-after-free in busy_release / busy_err).
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -175,6 +176,41 @@ TEST(session_window_held_and_given_back) {
     fake_lwip_reset(true);
 }
 
+// Before the user is authenticated a packet may be at most WOLFSSH_PREAUTH_MAX_PACKET_SZ
+// (src/ssh/patches/wolfssh-preauth-packet.patch). Here the first packet after the version line,
+// still unencrypted, gives only its first block: one under the limit is waited for, one over it
+// ends the connection.
+static bool open_after_announcing(uint32_t len, uint8_t net) {
+    sh_begin(SH_FRESH);
+    fake_conn_t *c = fake_connect(IP4(10, 0, net, 1), 46000);
+    sh_pass();
+    CHECK(c != NULL && fake_conn_open(c));
+    static const uint8_t hello[] = "SSH-2.0-OpenSSH_9.9\r\n";
+    fake_data(c, hello, sizeof(hello) - 1, 1);
+    const uint8_t block[8] = {(uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8),
+                              (uint8_t)len, 4, 20, 0, 0};   // padding length, SSH_MSG_KEXINIT
+    fake_data(c, block, sizeof block, 1);
+    for (int p = 0; p < 4; p++) {
+        fake_all_ack();
+        sh_pass();
+    }
+    bool open = fake_conn_open(c);
+    sh_destroy();
+    fake_all_hang_up();
+    fake_irq();
+    fake_lwip_reset(true);
+    return open;
+}
+
+TEST(packet_before_login_is_held_to_the_limit) {
+    CHECK(WOLFSSH_PREAUTH_MAX_PACKET_SZ < 35000);
+    CHECK(open_after_announcing(4092, 6));          // 4 + 4092: a multiple of the 8-byte block
+    CHECK(open_after_announcing(WOLFSSH_PREAUTH_MAX_PACKET_SZ - 4 - 8, 7));
+    CHECK(open_after_announcing(WOLFSSH_PREAUTH_MAX_PACKET_SZ - 4, 10));   // the largest
+    CHECK(!open_after_announcing(WOLFSSH_PREAUTH_MAX_PACKET_SZ + 4, 8));
+    CHECK(!open_after_announcing(30004, 9));        // under the 35,000 bytes allowed after login
+}
+
 // --- #1123: a refused client that doesn't hang up -----------------------------------------
 
 // Three clients hold the three slots; one more is refused and gets the busy message.
@@ -270,6 +306,7 @@ int main(void) {
     RUN(grace_long_lets_a_slow_login_finish);
     RUN(penalties_survive_rotation);
     RUN(session_window_held_and_given_back);
+    RUN(packet_before_login_is_held_to_the_limit);
     RUN(refused_client_that_stays_is_reset);
     RUN(refused_client_that_hangs_up_is_closed);
     RUN(refusal_carries_reason_12);

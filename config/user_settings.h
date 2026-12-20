@@ -184,6 +184,10 @@ extern "C"
 #define SOS_SSH_WND_INITIAL 4096
 #endif
 #define PICO_SSHD_SSH_WND_INITIAL SOS_SSH_WND_INITIAL
+/* Until a user is authenticated, packets are held to 8 KB instead of MAX_PACKET_SZ's 35,000
+   bytes (src/ssh/patches/wolfssh-preauth-packet.patch). The largest then, a client's KEXINIT,
+   is about 2 KB: logins are by Ed25519 or ECDSA key only. */
+#define WOLFSSH_PREAUTH_MAX_PACKET_SZ 8192
 
 #if 0
 extern time_t ssh_server_my_time(time_t *);
