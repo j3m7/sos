@@ -18,8 +18,14 @@ its output in the log (#673). The design, with the decisions behind it, is
   table (again when another card is mounted) and, the first time, checks the crash marker. On
   each new UTC minute, with a checked clock, it runs the `at boot` entries once, then asks
   `cron_tick()` for the span of local time since the last tick (started again after a clock
-  step or a new zone). The entries due in a tick go on a short list and start in turn, one
-  after another; an entry due while an earlier tick's task still runs is skipped and logged.
+  step or a new zone). The entries due in a tick go on the waiting list (`st.queue`, at most
+  one place per entry, so at most `CRON_MAX`), and start one at a time as the board is free:
+  `queue_next()` takes root's entries first, in the order they came due, then the user who had a
+  turn longest ago (`st.turns`, a counter at each user's start; a user who hasn't yet is first),
+  the earlier entry of a user with two waiting (§8.1). An entry due while it is itself the task
+  that runs, or while it already waits, is skipped, said once and noted to its owner; one due
+  while another entry's task runs waits, so root's 03:00 entry runs at the end of a user's
+  every-minute task instead of being skipped.
 - **The runner.** A `shell_t` on `HEAP_SHELL`, allocated when a task starts and freed when it
   ends, bound to cron's own channel: nothing to read, no terminal (`columns` -1), `admin` false.
   `shell_bind()` puts it in `shell_nth()`'s list, so `rm -r` respects its working directory
@@ -44,9 +50,20 @@ its output in the log (#673). The design, with the decisions behind it, is
   (`cron_switch_all_off()`) switches root's entries off and removes every other (the card's
   numbers are the old configuration's); `user del` and `config reset`
   (`cron_user_removed()`) remove a user's entries and stop their running task.
-- **Output.** The channel's `write` gathers lines and logs each at INFO on the daemon facility,
-  `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0 while the second's
-  quota is used up, so commands that pace themselves wait. Lines past the quota are counted.
+- **Output.** The channel's `write` gathers lines; a root entry's are logged at INFO on the
+  daemon facility, `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0
+  while the second's quota is used up, so commands that pace themselves wait. Lines past the
+  quota are counted. A user's go to `cron.log` in their home through
+  `cron_port_user_log(cred, home, line)` (`cron_file.c`: as the user, private, past 64 KB
+  `cron.log.1`), and the board's log has the run's start and end only; a Lua task's prints and
+  `sos.log` go there too (`lua_host.c`'s `job_line()`). A line that can't be written is said
+  once a run in the log and the entry's note.
+- **Notes.** `entry_t.note` (RAM; `note_t`): what an entry's owner reads in `cron` and `cron
+  status` of a run that didn't happen: switched off after a crash, skipped (running, waiting,
+  cron off), refused (no credential, no memory, a Lua script that didn't start), output
+  not written. It goes at the entry's next start and at `enable`; a refusal is also written to
+  the user's `cron.log`. A card not adopted loads none of its users' lines (kept as unread lines,
+  root's to see); `cron_switch_all_off()` reads them for the adopt that removes them.
 - **The crash marker.** While a task runs POWMAN scratch 5 holds the magic `0xC7A5`, 8 bits of
   an FNV-1a hash of the entry's line and its number (#830). The boot's first poll latches it and
   clears the register, card or not (#772). After a watchdog, fault or stack-smash reset, the

@@ -266,7 +266,64 @@ TEST(a_script_is_tested_as_the_entrys_user) {
     CHECK(why && !strcmp(why, "permission denied"));
 }
 
-TEST_MAIN(RUN(a_script_is_tested_as_the_runner); RUN(a_script_is_tested_as_the_entrys_user);
+// Slurps path as FS_ROOT into buf: its length, or -1.
+static int slurp(const char *path, char *buf, size_t size) {
+    fs_file_t f;
+    if (__real_fs_open(&f, &FS_ROOT, path, FS_O_READ) != FS_OK)
+        return -1;
+    size_t got = 0;
+    fs_read(&f, buf, size - 1, &got);
+    fs_close(&f);
+    buf[got] = 0;
+    return (int)got;
+}
+
+// A user's task output (permissions.md §8.1): lines appended to cron.log in their home, as them
+// (theirs, private); past 64 KB the file turns into cron.log.1 and a new one starts; a home they
+// can't write is refused, and none of it touches another user's files.
+TEST(a_users_output_goes_to_cron_log_in_their_home) {
+    fresh();
+    const fs_cred_t alice = {.uid = 1000, .gid = 1000}, bob = {.uid = 1001, .gid = 1001};
+    dir("/home");
+    dir("/home/alice");
+    dir("/home/bob");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/bob", 1001, 1001), FS_OK);
+    CHECK(cron_port_user_log(&alice, "/home/alice", "cron 1: one") == NULL);
+    CHECK(cron_port_user_log(&alice, "/home/alice", "cron 1: two") == NULL);
+    static char buf[CRON_USER_LOG_MAX + 1024];
+    CHECK(slurp("/home/alice/cron.log", buf, sizeof(buf)) > 0);
+    CHECK(!strcmp(buf, "cron 1: one\ncron 1: two\n"));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/home/alice/cron.log", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);                                  // hers
+    CHECK_EQ(st.mode & 0777u, 0600u);                        // private
+    // Past 64 KB: cron.log.1 has the old, cron.log starts again; a second turn replaces .1.
+    char line[201];
+    memset(line, 'x', 200);
+    line[200] = 0;
+    for (unsigned i = 0; i < CRON_USER_LOG_MAX / 201 + 2; i++)
+        CHECK(cron_port_user_log(&alice, "/home/alice", line) == NULL);
+    CHECK(cron_port_user_log(&alice, "/home/alice", "cron 1: after") == NULL);
+    int fresh_len = slurp("/home/alice/cron.log", buf, sizeof(buf));
+    CHECK(fresh_len > 0 && fresh_len < 1024 && strstr(buf, "cron 1: after"));
+    CHECK(slurp("/home/alice/cron.log.1", buf, sizeof(buf)) >= (int)CRON_USER_LOG_MAX);
+    CHECK(strstr(buf, "cron 1: one"));
+    for (unsigned i = 0; i < CRON_USER_LOG_MAX / 201 + 2; i++)
+        CHECK(cron_port_user_log(&alice, "/home/alice", line) == NULL);
+    CHECK(slurp("/home/alice/cron.log.1", buf, sizeof(buf)) >= (int)CRON_USER_LOG_MAX);
+    CHECK(!strstr(buf, "cron 1: one"));                      // the first turn's is gone
+    // Bob's task writes to bob's, and can't write in alice's closed home.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/alice", 0700), FS_OK);
+    const char *why = cron_port_user_log(&bob, "/home/alice", "cron 2: no");
+    CHECK(why && !strcmp(why, "permission denied"));
+    CHECK(cron_port_user_log(&bob, "/home/bob", "cron 2: yes") == NULL);
+    CHECK(slurp("/home/bob/cron.log", buf, sizeof(buf)) > 0 && !strcmp(buf, "cron 2: yes\n"));
+    CHECK(cron_port_user_log(NULL, "/home/bob", "x") != NULL);
+    CHECK(cron_port_user_log(&bob, NULL, "x") != NULL);
+}
+
+TEST_MAIN(RUN(a_users_output_goes_to_cron_log_in_their_home); RUN(a_script_is_tested_as_the_runner); RUN(a_script_is_tested_as_the_entrys_user);
 RUN(read_missing); RUN(write_and_read); RUN(read_too_long); RUN(write_refused);
           RUN(the_table_is_private);
           RUN(rename_and_unlink); RUN(asks_as_console);)

@@ -5,6 +5,7 @@
 
 #include "cron/cron.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +34,34 @@ typedef enum { LAST_NONE, LAST_OK, LAST_FAILED, LAST_STOPPED, LAST_REFUSED } las
 
 static const char *const last_names[] = {"", "ok", "failed", "stopped", "refused"};
 
+// What an entry's owner is told in their own list about a run that didn't happen (§8.1): a user
+// can't read the board's log, where each of these is also said. Kept in RAM, until the entry's
+// next run starts.
+typedef enum {
+    NOTE_NONE,
+    NOTE_CRASH,                     // switched off: it was running at a crash
+    NOTE_STILL_RUNNING,             // came due again while it still ran: skipped
+    NOTE_STILL_WAITING,             // came due again while it still waited: skipped
+    NOTE_CRON_OFF,                  // came due while cron was off: skipped
+    NOTE_NO_CRED,                   // refused: the user has no credential record
+    NOTE_NO_MEMORY,                 // refused: not enough memory
+    NOTE_NO_START,                  // refused: its Lua script didn't start
+    NOTE_USER_LOG,                  // its output couldn't be written to cron.log
+} note_t;
+
+static const char *const note_texts[] = {
+    "",
+    "switched off: it was running when the board crashed ('cron run <n>' tries it, 'cron enable "
+    "<n>' puts it back)",
+    "skipped: it came due again while it was still running",
+    "skipped: it came due again while it was still waiting for its turn",
+    "skipped: cron was off ('cron on' is root's)",
+    "refused: no credential record for the user: the board needs a restart",
+    "refused: not enough memory",
+    "refused: its Lua script didn't start (the log says why)",
+    "its output couldn't be written to cron.log in the home",
+};
+
 typedef struct {
     bool used;
     bool on;
@@ -44,6 +73,8 @@ typedef struct {
     int64_t last_at;                // its start, UTC (0: none)
     uint32_t last_secs;
     bool off_said;                  // "skipped: cron is off" logged in this off period
+    bool wait_said;                 // "due again, still waiting" logged since it started waiting
+    uint8_t note;                   // note_t: what its owner's list says of the run that wasn't
 } entry_t;
 
 typedef struct {
@@ -52,6 +83,9 @@ typedef struct {
     char what[SHELL_LINE_MAX + 1];  // the line, for messages (sub.line is split into words)
     uint16_t uid;                   // whose entry it is, and so whose the runner shell is
     char user[SHELL_USER_MAX + 1];  // that user's name ("root" for 0)
+    const fs_cred_t *cred;          // a user's: what writes their cron.log (NULL for root's)
+    char home[SHELL_PATH_MAX];      //   and where it is
+    bool log_failed;                //   a line of it didn't get there (said once a run)
     bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
     uint32_t lua_handle;            // cron_port_lua_start()'s
     uint64_t stop_us;               // when a Lua task was asked to stop
@@ -89,10 +123,16 @@ static struct {
                                     //   main loop's depth rather than under the typed line
     uint32_t refused_card;          // the card not adopted that the log has said so for
     unsigned dropped_users;         // lines the last load dropped for a user who is none now
+    uint32_t turn_seq;              // counts the starts of users' tasks
+    struct {
+        uint16_t uid;
+        uint32_t seq;               // turn_seq at the user's last start; 0 free
+    } turns[CRON_MAX];              // when each user last had a turn (§8.1)
 } st = {.minute = -1};
 
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd);
+static void turn_taken(uint16_t uid);
 
 // An entry's time limit: a user's is the default at most (§8.1), root's as it was written.
 static unsigned entry_limit(const entry_t *e) {
@@ -102,6 +142,44 @@ static unsigned entry_limit(const entry_t *e) {
 // Is entry e the caller's to see and change: root's every entry, a user's their own.
 static bool mine(const shell_t *sh, const entry_t *e) {
     return shell_is_root(sh) || (sh && sh->io && sh->uid == e->uid);
+}
+
+// --- the user's own notices and log (§8.1) ------------------------------------------------------
+
+// A user's line in the cron.log of their home, as them. NULL, or why not.
+static const char *user_log(const fs_cred_t *cred, const char *home, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+static const char *user_log(const fs_cred_t *cred, const char *home, const char *fmt, ...) {
+    char line[CRON_OUT_MAX + 48];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    return cron_port_user_log(cred, home, line);
+}
+
+// What the owner's list says of entry n: a note, if there is one.
+static void note_set(entry_t *e, note_t note) {
+    e->note = (uint8_t)note;
+}
+
+static void note_shown(shell_t *sh, unsigned n, const entry_t *e, const char *lead) {
+    if (!e->note)
+        return;
+    const char *t = note_texts[e->note];
+    char text[160];
+    char num[8];
+    snprintf(num, sizeof(num), "%u", n);
+    size_t k = 0;
+    for (; *t && k + 3 < sizeof(text); t++) {      // the "<n>" of the text is this entry's
+        if (!strncmp(t, "<n>", 3)) {
+            k += (size_t)snprintf(text + k, sizeof(text) - k, "%s", num);
+            t += 2;
+        } else
+            text[k++] = *t;
+    }
+    text[k] = 0;
+    shell_printf(sh, "%s%s\n", lead, text);
 }
 
 // --- the table -------------------------------------------------------------------------------
@@ -221,6 +299,11 @@ static unsigned kept_num(const char *line) {
 // A table that can't be read (a card error, no memory) leaves no entries, and is read again
 // every CRON_RETRY_US: until then nothing is saved, or the next save would write the empty
 // table over the file (#770). Said in the log once, and when a later read works.
+// `sd adopt` is reading the table to remove the users' entries (cron_switch_all_off()): their
+// lines load for that, where on a card that isn't adopted they are kept unread, so that a user
+// with the same number can't see or change them (§6, §8.1).
+static bool adopting;
+
 static void table_load(void) {
     for (int i = 0; i < CRON_MAX; i++)
         entry_clear(&tab[i]);
@@ -271,6 +354,8 @@ static void table_load(void) {
                 no = "the command line is too long";
             else if (tab[l.num - 1].used)
                 no = snprintf(bad, sizeof(bad), "entry %u twice", l.num) > 0 ? bad : "twice";
+            else if (l.uid && !adopting && !cron_port_card_adopted())
+                no = "a user's entry on a card that isn't adopted ('sd adopt')";
             else if (l.uid && !cron_port_user(l.uid, who, sizeof(who)))
                 gone = true;
             else
@@ -378,6 +463,23 @@ static bool quota_full(const log_quota_t *q) {
     return q->count >= CRON_LOG_PER_SEC && shell_now_us() - q->window_us < 1000000u;
 }
 
+// A line of a user's task's output goes to the cron.log of their home, as them; the board's log
+// has no word of it (§8.1). If the file can't be written that is said once a run, in the log and
+// in their list, and the lines go nowhere.
+static void user_out(runner_t *r, const char *text) {
+    char line[CRON_OUT_MAX + 48];
+    snprintf(line, sizeof(line), "cron %u: %s", r->num, text);
+    const char *why = cron_port_user_log(r->cred, r->home, line);
+    if (why && !r->log_failed) {
+        r->log_failed = true;
+        entry_t *e = &tab[r->num - 1];
+        if (e->used)
+            note_set(e, NOTE_USER_LOG);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u of %s: its output can't go to "
+                "%s/" CRON_USER_LOG ": %s", r->num, r->user, r->home, why);
+    }
+}
+
 static void out_line(runner_t *r) {
     if (!r->out_len)
         return;
@@ -388,11 +490,20 @@ static void out_line(runner_t *r) {
         return;
     }
     if (r->dropped) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: ... (%u line%s not logged)", r->num,
-                r->dropped, r->dropped == 1 ? "" : "s");
+        if (r->uid) {
+            char n[48];
+            snprintf(n, sizeof(n), "... (%u line%s not written)", r->dropped,
+                     r->dropped == 1 ? "" : "s");
+            user_out(r, n);
+        } else
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: ... (%u line%s not logged)", r->num,
+                    r->dropped, r->dropped == 1 ? "" : "s");
         r->dropped = 0;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: %s", r->num, r->out);
+    if (r->uid)
+        user_out(r, r->out);
+    else
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: %s", r->num, r->out);
 }
 
 static void cron_write(void *ctx, const char *buf, int len) {
@@ -500,8 +611,14 @@ static void task_finish(last_t last, const char *how) {
     runner_t *r = run;
     out_line(r);
     if (r->dropped) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: ... (%u line%s not logged)", r->num,
-                r->dropped, r->dropped == 1 ? "" : "s");
+        if (r->uid) {
+            char n[48];
+            snprintf(n, sizeof(n), "... (%u line%s not written)", r->dropped,
+                     r->dropped == 1 ? "" : "s");
+            user_out(r, n);
+        } else
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron %u: ... (%u line%s not logged)", r->num,
+                    r->dropped, r->dropped == 1 ? "" : "s");
         r->dropped = 0;
     }
     uint32_t secs = (uint32_t)((shell_now_us() - r->start_us) / 1000000u);
@@ -603,12 +720,14 @@ static void task_start(unsigned n) {
     }
     // Its credential, which the run's own files are opened with. None (the credential table is
     // full, §8): refused and logged, never "nobody"'s.
-    if (!cron_port_cred(e->uid)) {
+    const fs_cred_t *cred = cron_port_cred(e->uid);
+    if (!cred) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u '%s' refused: no credential "
                 "record for %s: the board needs a restart", n, shown, user);
         e->last = LAST_REFUSED;
         e->last_at = cron_port_now();
         e->last_secs = 0;
+        note_set(e, NOTE_NO_CRED);
         return;
     }
     char home[SHELL_PATH_MAX];
@@ -628,9 +747,19 @@ static void task_start(unsigned n) {
         e->last = LAST_REFUSED;
         e->last_at = cron_port_now();
         e->last_secs = 0;
+        note_set(e, NOTE_NO_MEMORY);
+        if (e->uid)
+            user_log(cred, home, "cron %u: refused: not enough memory", n);
         return;
     }
     run = r;
+    note_set(e, NOTE_NONE);                 // this run is the news now
+    e->wait_said = false;
+    if (e->uid) {                           // their turn is taken, and their output has a place
+        r->cred = cred;
+        snprintf(r->home, sizeof(r->home), "%s", home);
+        turn_taken(e->uid);
+    }
     r->num = n;
     r->uid = e->uid;
     snprintf(r->user, sizeof(r->user), "%s", user);
@@ -662,6 +791,9 @@ static void task_start(unsigned n) {
             e->last = LAST_REFUSED;
             e->last_at = r->start_at;
             e->last_secs = 0;
+            note_set(e, NOTE_NO_START);
+            if (e->uid)
+                user_log(cred, home, "cron %u: refused: %s", n, why);
             runner_free();
             return;
         }
@@ -741,30 +873,38 @@ static void off_skip(unsigned n) {
     if (e->off_said)
         return;
     e->off_said = true;
+    note_set(e, NOTE_CRON_OFF);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "cron: entry %u skipped: cron is off (said once until cron is on again)", n);
 }
 
-// Entry n is due in this tick: queued to start in turn after the others due in it (§6.1), or
-// skipped, said, if a task from an earlier tick still runs.
+// Entry n is due in this tick: it waits for its turn (§8.1). One task runs at a time, so an entry
+// that comes due while one runs is queued, not skipped (one user's task every minute would
+// otherwise make root's entries skip); queue_start() says whose turn is next. It is skipped, once
+// and said, only if it is itself the task that runs, or already waits.
 static void due(unsigned n) {
+    entry_t *e = &tab[n - 1];
     if (cron_port_off()) {
         off_skip(n);
         return;
     }
     for (unsigned i = 0; i < st.queued; i++)
         if (st.queue[i] == n) {
-            if (run)                // an earlier tick's turn is still to come
+            if (run && !e->wait_said) {     // an earlier tick's turn is still to come
+                e->wait_said = true;
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-                        "cron: entry %u is due again: already waiting to run", n);
+                        "cron: entry %u skipped: it came due again while it still waits for its "
+                        "turn (said once)", n);
+                note_set(e, NOTE_STILL_WAITING);
+            }
             return;
         }
-    if (run) {                      // a task of an earlier tick (queue_start() ran first)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: entry %u is still running",
-                n, run->num);
+    if (run && run->num == n) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: it is still running", n);
+        note_set(e, NOTE_STILL_RUNNING);
         return;
     }
-    st.queue[st.queued++] = (uint8_t)n;
+    st.queue[st.queued++] = (uint8_t)n;     // at most once each: CRON_MAX places
 }
 
 static void queue_drop(unsigned n) {
@@ -775,11 +915,54 @@ static void queue_drop(unsigned n) {
     st.queued = k;
 }
 
-// The next of a tick's due entries, while nothing runs: still there and on, cron still on.
+// When uid last had a turn (turn_seq at its start; 0: not since boot), and the start of one.
+static uint32_t turn_of(uint16_t uid) {
+    for (int i = 0; i < CRON_MAX; i++)
+        if (st.turns[i].seq && st.turns[i].uid == uid)
+            return st.turns[i].seq;
+    return 0;
+}
+
+static void turn_taken(uint16_t uid) {
+    int at = -1;
+    for (int i = 0; i < CRON_MAX && at < 0; i++)
+        if (st.turns[i].seq && st.turns[i].uid == uid)
+            at = i;
+    for (int i = 0; i < CRON_MAX && at < 0; i++)
+        if (!st.turns[i].seq)
+            at = i;
+    if (at < 0) {                   // none free: the one who ran longest ago goes (a user not
+        at = 0;                     // there is first in turn, as that one would be)
+        for (int i = 1; i < CRON_MAX; i++)
+            if (st.turns[i].seq < st.turns[at].seq)
+                at = i;
+    }
+    st.turns[at].uid = uid;
+    st.turns[at].seq = ++st.turn_seq;
+}
+
+// Whose turn it is: root's entries first, in the order they came due; then one for each user in
+// turn, the user who ran longest ago first (a user with two waiting has the earlier one first).
+static unsigned queue_next(void) {
+    unsigned best = 0;
+    uint32_t best_key = 0;
+    for (unsigned i = 0; i < st.queued; i++) {
+        const entry_t *e = &tab[st.queue[i] - 1];
+        uint32_t key = e->used && e->uid ? turn_of(e->uid) + 1 : 0;
+        if (i == 0 || key < best_key) {
+            best = i;
+            best_key = key;
+        }
+    }
+    return st.queue[best];
+}
+
+// The next of the waiting entries, while nothing runs: still there and on, cron still on.
 static void queue_start(void) {
     while (!run && st.queued) {
-        unsigned n = st.queue[0];
+        unsigned n = queue_next();
         queue_drop(n);
+        tab[n - 1].wait_said = false;
         if (!tab[n - 1].used || !tab[n - 1].on)
             continue;
         if (cron_port_off())
@@ -804,6 +987,7 @@ static void check_marker(void) {
     if (n < 1 || n > CRON_MAX || !tab[n - 1].used || m != marker_of(n))
         return;
     tab[n - 1].on = false;
+    note_set(&tab[n - 1], NOTE_CRASH);
     const char *why = table_save();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
             "cron: entry %u was running at the crash (%s): disabled ('cron run %u' tries it, "
@@ -910,7 +1094,9 @@ const char *cron_switch_all_off(unsigned *count, unsigned *removed) {
     // The table as the card has it now, read again: this is the file about to change.
     st.card = card;
     st.unread = NULL;
+    adopting = true;
     table_load();
+    adopting = false;
     if (st.unread)
         return st.unread;
     // Lines that didn't load are kept as they are, and can't be switched off in their text (what
@@ -940,6 +1126,7 @@ const char *cron_switch_all_off(unsigned *count, unsigned *removed) {
         table_load();                           // as it was: the file is unchanged
         return why;
     }
+    // The card is adopted now (the caller sets it next), its table without the users' entries.
     *count = off;
     *removed = gone;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: sd adopt switched off %u entr%s of root's and "
@@ -1049,6 +1236,7 @@ static void list(shell_t *sh) {
                          last_names[e->last], secs);
         } else
             shell_printf(sh, "    next: %s\n", next);
+        note_shown(sh, n, e, "    ");
     }
     // A line the table couldn't read is root's: only root sees it (§8.1).
     for (const char *k = shell_is_root(sh) ? st.kept : NULL; k && *k;) {
@@ -1093,10 +1281,17 @@ static void status(shell_t *sh) {
         if (!mine(sh, &tab[st.queue[i] - 1]))
             continue;
         bool last = shown_q + 1 == total_q;
-        shell_printf(sh, "%s%u%s", shown_q ? ", " : "waiting, due in the same minute: entry ",
+        shell_printf(sh, "%s%u%s", shown_q ? ", " : "waiting for its turn: entry ",
                      st.queue[i], last ? "\n" : "");
         shown_q++;
     }
+    // What didn't run, said to its owner (§8.1): root's list has them all.
+    for (unsigned n = 1; n <= CRON_MAX; n++)
+        if (tab[n - 1].used && tab[n - 1].note && mine(sh, &tab[n - 1])) {
+            char lead[24];
+            snprintf(lead, sizeof(lead), "entry %u: ", n);
+            note_shown(sh, n, &tab[n - 1], lead);
+        }
     // The next due runs, soonest first: at most three.
     if (cron_port_off() || !cron_port_clock_checked())
         return;
@@ -1173,9 +1368,27 @@ static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     return NULL;
 }
 
-// The script the last add_check() found, resolved (the last `sh <file>` or `lua <file>` of the
-// line): for `cron add`'s warning that someone else may change it (§8.1).
-static char chk_script[SHELL_PATH_MAX];
+// The scripts the last add_check() found that someone but the entry's user and root may change
+// (each `sh <file>` of the line, or its `lua <file>`), resolved, and why: for `cron add`'s warning
+// (§8.1). A line with more than CHK_WARNS of them names the first.
+#define CHK_WARNS 4
+static struct {
+    char path[SHELL_PATH_MAX];
+    const char *why;
+} chk_warn[CHK_WARNS];
+static unsigned chk_warns, chk_warns_more;
+
+static void chk_script_found(uint16_t uid, const char *path) {
+    const char *why = cron_port_untrusted(uid, path);
+    if (!why)
+        return;
+    if (chk_warns == CHK_WARNS) {
+        chk_warns_more++;
+        return;
+    }
+    snprintf(chk_warn[chk_warns].path, sizeof(chk_warn[0].path), "%s", path);
+    chk_warn[chk_warns++].why = why;
+}
 
 // The add check (§3.2, §4, §8.1): NULL, or why the line is refused, for the entry of `uid` (root's
 // lines may be anything root may type over SSH, a user's only what they may). `cwd` is where a
@@ -1186,7 +1399,7 @@ static char chk_script[SHELL_PATH_MAX];
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd) {
     char text[SHELL_LINE_MAX + 1];
-    chk_script[0] = 0;
+    chk_warns = chk_warns_more = 0;
     const fs_cred_t *who = probe ? cron_port_cred(uid) : NULL;
     if (probe && !who) {
         snprintf(why, size, "no credential record for this user: the board needs a restart");
@@ -1210,12 +1423,13 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%s", bad);
                 return why;
             }
-            snprintf(chk_script, sizeof(chk_script), "%s", path);
             const char *no = probe ? cron_port_may_run(who, path) : NULL;
             if (no) {
                 snprintf(why, size, "%.64s: %s", file, no);
                 return why;
             }
+            if (probe)
+                chk_script_found(uid, path);
             return NULL;
         }
         for (int i = 1; i < w.n; i++)
@@ -1244,12 +1458,13 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
             snprintf(why, size, "%.64s: path too long", w.v[i + 1]);
             return why;
         }
-        snprintf(chk_script, sizeof(chk_script), "%s", path);
         const char *no = probe ? cron_port_may_run(who, path) : NULL;
         if (no) {
             snprintf(why, size, "%.64s: %s", w.v[i + 1], no);
             return why;
         }
+        if (probe)
+            chk_script_found(uid, path);
     }
     return NULL;
 }
@@ -1389,12 +1604,12 @@ static void add(shell_t *sh, int argc, char **argv) {
     shell_eprintf(sh, "cron: entry %u added: next run %s\n", num, next);
     // A script that someone but the entry's user and root may change gives them the user's rights
     // at every run (§8.1): said, not refused. Root's entries are the ones that matter most.
-    if (chk_script[0]) {
-        const char *warn = cron_port_untrusted(uid, chk_script);
-        if (warn)
-            shell_eprintf(sh, "cron: warning: %.100s %s: whoever can change it gets %s's rights "
-                              "at every run\n", chk_script, warn, uid ? who : "root");
-    }
+    for (unsigned i = 0; i < chk_warns; i++)
+        shell_eprintf(sh, "cron: warning: %.100s %s: whoever can change it gets %s's rights at "
+                          "every run\n", chk_warn[i].path, chk_warn[i].why, uid ? who : "root");
+    if (chk_warns_more)
+        shell_eprintf(sh, "cron: warning: and %u more scripts the line runs are open to others "
+                          "too\n", chk_warns_more);
     // `at boot` and a reboot in the line: each boot's run would fail, a reboot being refused
     // so soon after boot (#769). Said, not refused: a word is all that is seen here.
     bool reboots = false;
@@ -1651,6 +1866,8 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         e->on = !on;
         return;
     }
+    if (on)
+        note_set(e, NOTE_NONE);
     shell_log_change(sh, "cron: entry %u %s", n, on ? "enabled" : "disabled");
     shell_eprintf(sh, "cron: entry %u %s\n", n, on ? "enabled" : "disabled");
 }

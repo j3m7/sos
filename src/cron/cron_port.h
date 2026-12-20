@@ -55,6 +55,13 @@ void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap);
 // (files_untrusted_why()). For the warning at `cron add` and at each run of a root entry.
 const char *cron_port_untrusted(uint16_t uid, const char *path);
 
+// A user's task output (docs/design/permissions.md §8.1): `line` appended to `<home>/cron.log`
+// as `who`, the entry's user, private; past USER_LOG_MAX the file becomes cron.log.1 (replacing
+// one) and a new one starts. NULL, or why the line wasn't written (no home, no room).
+#define CRON_USER_LOG "cron.log"
+#define CRON_USER_LOG_MAX (64u * 1024u)
+const char *cron_port_user_log(const fs_cred_t *who, const char *home, const char *line);
+
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table
 // through them in an order a crash can't lose it in).
 #define CRON_FILE_NONE (-2)         // no such file

@@ -5,6 +5,7 @@
 // layer (src/fs). Apart from cron_board.c so that a host test runs it over the card in memory.
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/heaptag.h"
@@ -31,6 +32,43 @@ const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
         fs_close(f);
     heap_release(HEAP_SHELL, f);
     return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+// A user's task output: one line appended to <home>/cron.log as the user (private), the file
+// turned into cron.log.1 first once it holds CRON_USER_LOG_MAX bytes. The user's own credential
+// does all of it: their home is theirs to write, and nothing else is reached.
+const char *cron_port_user_log(const fs_cred_t *who, const char *home, const char *line) {
+    char path[160], old[168];
+    if (!who || !home || strlen(home) + sizeof("/" CRON_USER_LOG ".1") > sizeof(path))
+        return "no home";
+    snprintf(path, sizeof(path), "%s/" CRON_USER_LOG, home);
+    snprintf(old, sizeof(old), "%s.1", path);
+    fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_FAST, sizeof(fs_file_t));
+    if (!f)
+        return "not enough memory";
+    const char *why = NULL;
+    for (int pass = 0; pass < 2 && !why; pass++) {
+        fs_err_t err = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_APPEND | FS_O_PRIVATE);
+        if (err != FS_OK) {
+            why = err == FS_ACCES ? "permission denied" : "can't be opened";
+            break;
+        }
+        if (pass == 0 && fs_size(f) >= CRON_USER_LOG_MAX) {
+            fs_close(f);
+            if (fs_rename(who, path, old, FS_RENAME_REPLACE) != FS_OK)
+                why = "can't be turned over";
+            continue;                   // the new file, pass 1
+        }
+        size_t len = strlen(line), put = 0;
+        if (fs_write(f, line, len, &put) != FS_OK || put != len ||
+            fs_write(f, "\n", 1, &put) != FS_OK || put != 1)
+            why = "the card is full or failed";
+        if (fs_close(f) != FS_OK && !why)
+            why = "the card failed";
+        break;
+    }
+    heap_release(HEAP_SHELL, f);
+    return why;
 }
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
