@@ -2734,6 +2734,52 @@ TEST(tar_keeps_modes_and_gives_files_to_the_extractor) {
     check_released();
 }
 
+// A crafted archive: a file at 06777 and a directory at 01777 lose set-uid and set-gid, the
+// directory keeps the sticky bit and the file doesn't get one; a directory at 0500 is filled
+// first and given its mode at the end; one that was there and is the extractor's is narrowed to
+// its entry's bits, never widened, and another's is left as it was.
+TEST(xf_strips_set_id_and_keeps_sticky_on_directories_only) {
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    n += tarw_header_owned(a + n, "m", true, 0, 1700000000, 01777, 0, 0);
+    n += tarw_header_owned(a + n, "m/suid", false, 1, 1700000000, 06777, 0, 0);
+    memcpy(a + n, "x", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "m/sticky", false, 1, 1700000000, 01644, 0, 0);
+    memcpy(a + n, "y", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "ro", true, 0, 1700000000, 0500, 0, 0);
+    n += tarw_header_owned(a + n, "ro/f", false, 1, 1700000000, 0644, 0, 0);
+    memcpy(a + n, "z", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "mine", true, 0, 1700000000, 06751, 0, 0);
+    n += tarw_header_owned(a + n, "theirs", true, 0, 1700000000, 0700, 0, 0);
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    setup();
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    card_add("/out/mine", true, "", 0);
+    card_add("/out/theirs", true, "", 0);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/out/theirs", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/mine", 0775), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/theirs", 0755), FS_OK);
+    run("tar xf /a.tar -C /out");                  // as root: everything it makes is uid 0's
+    CHECK_HAS("3 files, 2 directories, 0 skipped: ");
+    CHECK_EQ(mode_of("/out/m").mode, 01755);       // sticky kept, under the mask
+    CHECK_EQ(mode_of("/out/m/suid").mode, 0755);   // no set-uid, no set-gid
+    CHECK_EQ(mode_of("/out/m/sticky").mode, 0644); // no sticky bit on a file
+    CHECK_EQ(mode_of("/out/ro").mode, 0500);       // its mode at the end: its file went in first
+    CHECK(card_has("/out/ro/f"));
+    CHECK_EQ(mode_of("/out/mine").mode, 0751);     // narrowed: 0775 & 0751, no set-id
+    CHECK_EQ(mode_of("/out/theirs").mode, 0755);   // another's: left
+    check_released();
+}
+
 TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
@@ -2752,6 +2798,7 @@ TEST_MAIN(
     RUN(x_from_a_failed_pipe_leaves_no_part);
     RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
+    RUN(xf_strips_set_id_and_keeps_sticky_on_directories_only);
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
