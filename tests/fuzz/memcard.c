@@ -31,11 +31,15 @@ unsigned memcard_readdirs;
 
 // --- the oracle ------------------------------------------------------------------------------
 
-static void guard(const char *what, const char *path) {
-    if (ext4_model_path_protected(path)) {
-        fprintf(stderr, "memcard: %s(\"%s\") would change a protected path\n", what, path);
+// A change that was made to a protected path by someone who isn't root: the owners and modes of
+// the layout (permissions.md §5) keep an ordinary credential out of /sys, /var and /var/conf, and
+// this is the oracle that they do, whatever the layer and the backend do between them.
+static fs_err_t guard(const char *what, const fs_cred_t *who, const char *path, fs_err_t err) {
+    if (err == FS_OK && !fs_cred_is_root(who) && ext4_model_path_protected(path)) {
+        fprintf(stderr, "memcard: %s(\"%s\") changed a protected path\n", what, path);
         abort();
     }
+    return err;
 }
 
 // Is cp dp itself or below it?
@@ -46,9 +50,10 @@ static bool at_or_below(const char *cp, const char *dp) {
 
 static fs_err_t g_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
                        fs_key_t *key) {
-    if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
-        guard("open", path);
-    return mem->open(f, who, path, flags, key);
+    fs_err_t err = mem->open(f, who, path, flags, key);
+    if (flags & ~(FS_O_READ | FS_O_EXEC))   // any other flag may create, empty or write it
+        guard("open", who, path, err);
+    return err;
 }
 
 // With the fake lwIP linked (the sshd harness): closing a file, which on the board writes the
@@ -69,13 +74,11 @@ static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st) {
 }
 
 static fs_err_t g_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
-    guard("mkdir", path);
-    return mem->mkdir(who, path, flags);
+    return guard("mkdir", who, path, mem->mkdir(who, path, flags));
 }
 
-static fs_err_t g_remove(const char *path) {
-    guard("remove", path);
-    return mem->remove(path);
+static fs_err_t g_remove(const fs_cred_t *who, const char *path) {
+    return guard("remove", who, path, mem->remove(who, path));
 }
 
 // The path as the ext4 card reads it (ext4_model.h), in a buffer the caller frees; NULL where
@@ -97,41 +100,38 @@ static char *ext4_name(const char *p) {
 // ext4 backend refuses it too, FS_INVAL). The source a directory, the new name another entry
 // below it, missing, as ext4 reads the names (/HOME and "/home." are other directories than
 // /home: a move of /home into one of them is a move SOS rightly makes).
-static fs_err_t g_rename(const char *from, const char *to) {
-    guard("rename", from);
-    guard("rename", to);
+static fs_err_t g_rename(const fs_cred_t *who, const char *from, const char *to) {
     char *ef = ext4_name(from), *et = ext4_name(to);
     fs_stat_t st;
-    if (ef && et && strcmp(ef, et) && at_or_below(et, ef) && mem->stat(from, &st) == FS_OK &&
-        st.kind == FS_KIND_DIR && mem->stat(to, &st) == FS_NOENT) {
+    if (ef && et && strcmp(ef, et) && at_or_below(et, ef) && mem->stat(NULL, from, &st) == FS_OK &&
+        st.kind == FS_KIND_DIR && mem->stat(NULL, to, &st) == FS_NOENT) {
         fprintf(stderr, "memcard: rename(\"%s\", \"%s\") would lose the directory\n", from, to);
         abort();
     }
     free(ef);
     free(et);
-    return mem->rename(from, to);
+    fs_err_t err = mem->rename(who, from, to);
+    guard("rename", who, from, err);
+    return guard("rename", who, to, err);
 }
 
 // A replace changes both names as a rename does, and the file at the new one besides.
-static fs_err_t g_replace(const char *from, const char *to) {
-    guard("replace", from);
-    guard("replace", to);
-    return mem->replace(from, to);
+static fs_err_t g_replace(const fs_cred_t *who, const char *from, const char *to) {
+    fs_err_t err = mem->replace(who, from, to);
+    guard("replace", who, from, err);
+    return guard("replace", who, to, err);
 }
 
-static fs_err_t g_set_times(const char *path, int64_t mtime) {
-    guard("set_times", path);
-    return mem->set_times(path, mtime);
+static fs_err_t g_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+    return guard("set_times", who, path, mem->set_times(who, path, mtime));
 }
 
-static fs_err_t g_set_mode(const char *path, unsigned mode) {
-    guard("set_mode", path);
-    return mem->set_mode(path, mode);
+static fs_err_t g_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
+    return guard("set_mode", who, path, mem->set_mode(who, path, mode));
 }
 
-static fs_err_t g_set_owner(const char *path, uint16_t uid, uint16_t gid) {
-    guard("set_owner", path);
-    return mem->set_owner(path, uid, gid);
+static fs_err_t g_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
+    return guard("set_owner", who, path, mem->set_owner(who, path, uid, gid));
 }
 
 // --- the card --------------------------------------------------------------------------------

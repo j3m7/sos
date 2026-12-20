@@ -92,8 +92,28 @@ static unsigned hook_calls(hook_op_t op) {
 // Files open at once: the open-file table's entries (FS_TABLE_ENTRIES).
 #define TABLE_FILES 16
 
-static void put(const char *path, const char *s) {
+// A file put on the card for the tests, and the directories on its way, are nobody's (FS_USER's
+// own, 65534): the generic cases below run as FS_USER on what is theirs. A file of root's or of
+// another user's is made by put_as() (the tests of the rights).
+static void give_all(const char *path, uint16_t uid) {
+    char p[256];
+    size_t len = strlen(path);
+    for (size_t i = 1; i <= len && i < sizeof p; i++) {
+        if (path[i] != '/' && path[i] != '\0')
+            continue;
+        memcpy(p, path, i);
+        p[i] = '\0';
+        (void)fs_set_owner(&FS_SYSTEM, p, uid, uid);        // busy when open: it stays as it was
+    }
+}
+
+static void put_as(uint16_t uid, const char *path, const char *s) {
     CHECK_EQ(hook_put(path, s, strlen(s)), FS_OK);
+    give_all(path, uid);
+}
+
+static void put(const char *path, const char *s) {
+    put_as(FS_UID_NOBODY, path, s);
 }
 
 // The file's contents as a string ("" when missing or empty).
@@ -171,7 +191,9 @@ TEST(open_flags_invalid) {
         0, FS_O_CREATE, FS_O_APPEND,
         FS_O_WRITE | FS_O_EXCL, FS_O_WRITE | FS_O_TRUNC,
         FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC,
-        FS_O_READ | 0x80,
+        FS_O_READ | 0x100,
+        FS_O_EXEC, FS_O_READ | FS_O_EXEC | FS_O_WRITE, FS_O_READ | FS_O_EXEC | FS_O_APPEND,
+        FS_O_READ | FS_O_EXEC | FS_O_CREATE, FS_O_READ | FS_O_EXEC | FS_O_PRIVATE,
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         fs_file_t f;
@@ -629,7 +651,7 @@ TEST(close_at) {
 
 TEST(stat_kinds) {
     setup();
-    put("/d/f", "abc");
+    put_as(0, "/d/f", "abc");
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/d/f", &st), FS_OK);
     CHECK_EQ(st.kind, FS_KIND_FILE);
@@ -856,13 +878,16 @@ TEST(create_owner_and_mode) {
         CHECK_EQ(st.mode, 0755);
         CHECK_EQ(st.kind, FS_KIND_DIR);
     }
-    // In a directory of someone else's, the maker's still.
+    // In a directory of someone else's (that lets them in), the maker's still.
+    CHECK_EQ(make_file(&ALICE, "/d2/a", 0), FS_ACCES);          // root's 0755: not alice's to write
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/d2", 0777), FS_OK);
     CHECK_EQ(make_file(&ALICE, "/d2/a", 0), FS_OK);
     CHECK_EQ(stat_of("/d2/a").uid, 1001);
     // Opening a file that is there changes neither, whoever opens it.
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/f0", 0666), FS_OK);
     CHECK_EQ(make_file(&BOB, "/f0", FS_O_TRUNC | FS_O_PRIVATE), FS_OK);
     CHECK_EQ(stat_of("/f0").uid, 1001);
-    CHECK_EQ(stat_of("/f0").mode, 0644);
+    CHECK_EQ(stat_of("/f0").mode, 0666);
 }
 
 TEST(create_private) {
@@ -960,9 +985,9 @@ TEST(set_owner_rights) {
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/none", 0, 0), FS_NOENT);
 }
 
-// --- the write check ------------------------------------------------------------------------
+// --- the access test (docs/design/permissions.md §3, §4) ---------------------------------------
 
-// Each of the seven calls that change a path, on a protected path: FS_USER is refused before
+// Each of the seven calls that change a path: FS_USER is refused on what is root's before
 // anything happens, FS_ROOT and FS_SYSTEM pass. One call per cred and path, from scratch.
 static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
     char other[96];
@@ -984,79 +1009,302 @@ static fs_err_t change(int call, const fs_cred_t *who, const char *path) {
     }
 }
 
-TEST(write_check_each_call) {
-    static const char *const protected[] = { "/sys/x", "/var/conf/x", "/sys/a\\b", "/var" };
-    // Other names than the protected ones (a name is its bytes).
+TEST(root_owned_paths_change_only_for_root) {
+    static const char *const root_owned[] = { "/sys/x", "/var/conf/x", "/sys/a\\b" };
+    // Other names than the root-owned ones (a name is its bytes): put() makes them nobody's.
     static const char *const open_paths[] = { "/home/x", "/var/mail/x", "/sysx", "/SYS/x",
                                               "/sys.", "/sys\\x" };
     const fs_cred_t *creds[] = { &FS_USER, &FS_ROOT, &FS_SYSTEM };
     for (int call = 0; call < 7; call++) {
         bool make = call == 3;
-        for (size_t p = 0; p < sizeof protected / sizeof protected[0]; p++) {
-            const char *path = protected[p];
-            bool is_var = !strcmp(path, "/var");
+        for (size_t p = 0; p < sizeof root_owned / sizeof root_owned[0]; p++) {
+            const char *path = root_owned[p];
             for (int c = 0; c < 3; c++) {
                 setup();
                 // The mkdir makes `path` itself, in its parent; the rest change it.
-                if (make && !is_var) {
-                    put(path, "keep");
+                put_as(0, path, "keep");
+                if (make)
                     CHECK_EQ(fs_remove(&FS_SYSTEM, path), FS_OK);
-                } else if (make) {
-                    // the root is there already
-                } else if (is_var)
-                    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
-                else
-                    put(path, "keep");
                 fs_err_t err = make ? fs_mkdir(creds[c], path) : change(call, creds[c], path);
                 if (c == 0) {
                     CHECK_EQ(err, FS_ACCES);
                     CHECK_EQ(exists(path), !make);                  // nothing changed
-                    if (!make && !is_var)
+                    if (!make)
                         CHECK(!strcmp(got(path), "keep"));
-                } else if (is_var && call == 0) {
-                    CHECK_EQ(err, FS_ISDIR);                        // allowed; not a file
                 } else {
                     CHECK_EQ(err, FS_OK);
                 }
             }
         }
-        // The write check passes; a mode is the owner's to change, and an owner root's.
+        // What is nobody's: all pass for it but a change of owner, which is root's alone.
         for (size_t p = 0; p < sizeof open_paths / sizeof open_paths[0]; p++) {
             setup();
             put(open_paths[p], "keep");
-            if (call == 5)
-                CHECK_EQ(fs_set_owner(&FS_SYSTEM, open_paths[p], FS_UID_NOBODY, FS_UID_NOBODY),
-                         FS_OK);
             CHECK_EQ(change(call, &FS_USER, open_paths[p]), call == 6 ? FS_ACCES : FS_OK);
         }
     }
 }
 
-TEST(write_check_open_flags) {
+TEST(root_owned_open_flags) {
     setup();
-    put("/sys/f", "keep");
+    put_as(0, "/sys/f", "keep");
     static const unsigned writes[] = {
         FS_O_WRITE, FS_O_READ | FS_O_CREATE, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC,
         FS_O_READ | FS_O_APPEND, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL,
     };
     fs_file_t f;
-    for (size_t i = 0; i < sizeof writes / sizeof writes[0]; i++)
-        CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", writes[i]), FS_ACCES);
+    for (size_t i = 0; i < sizeof writes / sizeof writes[0]; i++) {
+        // CREATE of a name that is there asks only what the other flags ask: READ alone passes.
+        fs_err_t err = fs_open(&f, &FS_USER, "/sys/f", writes[i]);
+        CHECK_EQ(err, i == 1 ? FS_OK : i == 4 ? FS_EXIST : FS_ACCES);
+        if (err == FS_OK)
+            fs_close(&f);
+    }
     CHECK(!strcmp(got("/sys/f"), "keep"));
     CHECK_EQ(fs_open(&f, &FS_USER, "/sys/new", FS_O_WRITE | FS_O_CREATE), FS_ACCES);
     CHECK(!exists("/sys/new"));
-    // Reading is anyone's.
+    // Reading is anyone's while the mode lets it.
     CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", FS_O_READ), FS_OK);
     CHECK_EQ(fs_close(&f), FS_OK);
-    // The refusal comes before the backend is asked anything.
-    unsigned opens = hook_calls(HOOK_OPEN);
-    CHECK_EQ(fs_open(&f, &FS_USER, "/sys/f", FS_O_WRITE), FS_ACCES);
-    CHECK_EQ(hook_calls(HOOK_OPEN), opens);
-    // Renaming into a protected path is a change of it too.
+    // Renaming into a directory of root's is a change of it too.
     put("/home/f", "x");
     CHECK_EQ(fs_rename(&FS_USER, "/home/f", "/sys/f2", 0), FS_ACCES);
     CHECK(exists("/home/f"));
     CHECK_EQ(fs_rename(&FS_ROOT, "/home/f", "/sys/f2", 0), FS_OK);
+}
+
+// The comparison, one table (§3): owner, group and others; the three bits; the callers that are
+// not a class (root, the system). A file under a directory everyone may use, so only the file's
+// own bits count. gid == uid for the users, except CAROL, who has alice's gid (the group class:
+// no supplementary groups, so a group is only a gid).
+static const fs_cred_t CAROL = { .uid = 1003, .gid = 1001 };
+
+typedef struct {
+    const char *name;
+    const fs_cred_t *who;
+    int cls;                    // 0 owner, 1 group, 2 others, 3 root (flag)
+} actor_t;
+
+static const actor_t actors[] = {
+    { "alice (owner)", &ALICE, 0 }, { "carol (group)", &CAROL, 1 }, { "bob (others)", &BOB, 2 },
+    { "nobody (others)", &FS_USER, 2 }, { "root", &FS_ROOT, 3 }, { "the system", &FS_SYSTEM, 3 },
+    { "root with a user's uid", &ROOT_1000, 3 },
+};
+
+static unsigned bits_for(const actor_t *a, unsigned mode) {
+    return a->cls == 0 ? (mode >> 6) & 7u : a->cls == 1 ? (mode >> 3) & 7u : mode & 7u;
+}
+
+TEST(access_file_bits_by_class) {
+    setup();
+    put_as(1001, "/f", "abc");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    for (unsigned mode = 0; mode < 0777u + 1; mode += 1) {      // all 512 rows
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", (uint16_t)mode), FS_OK);
+        for (size_t i = 0; i < sizeof actors / sizeof actors[0]; i++) {
+            const actor_t *a = &actors[i];
+            unsigned b = a->cls == 3 ? 7u : bits_for(a, mode);
+            bool any_x = (mode & 0111u) != 0;
+            fs_file_t f;
+            fs_err_t err = fs_open(&f, a->who, "/f", FS_O_READ);
+            CHECK_EQ(err, (b & 4u) ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                fs_close(&f);
+            err = fs_open(&f, a->who, "/f", FS_O_WRITE);
+            CHECK_EQ(err, (b & 2u) ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                fs_close(&f);
+            // To run: read and execute. Root needs an x bit somewhere. A refusal for the lack of
+            // x only where the read passes (the layer's word is then "not marked to run").
+            err = fs_open(&f, a->who, "/f", FS_O_READ | FS_O_EXEC);
+            fs_err_t want = a->cls == 3 ? (any_x ? FS_OK : FS_NOEXEC)
+                          : !(b & 4u) ? FS_ACCES : (b & 1u) ? FS_OK : FS_NOEXEC;
+            CHECK_EQ(err, want);
+            if (err == FS_OK)
+                fs_close(&f);
+            // A stat only needs the way to it.
+            fs_stat_t st;
+            CHECK_EQ(fs_stat(a->who, "/f", &st), FS_OK);
+        }
+    }
+}
+
+TEST(access_directory_bits_by_class) {
+    setup();
+    put_as(1001, "/d/f", "abc");
+    put_as(1001, "/d/g", "abc");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/f", 0666), FS_OK);          // the file lets everyone in
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/g", 0666), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    for (unsigned mode = 0; mode < 0777u + 1; mode++) {              // all 512 rows
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", (uint16_t)mode), FS_OK);
+        for (size_t i = 0; i < sizeof actors / sizeof actors[0]; i++) {
+            const actor_t *a = &actors[i];
+            unsigned b = a->cls == 3 ? 7u : bits_for(a, mode);
+            bool r = b & 4u, w = b & 2u, x = b & 1u;
+            fs_stat_t st;
+            fs_file_t f;
+            fs_dir_t d;
+            // Search (x): every name inside, stat and open alike.
+            CHECK_EQ(fs_stat(a->who, "/d/f", &st), x ? FS_OK : FS_ACCES);
+            fs_err_t err = fs_open(&f, a->who, "/d/f", FS_O_READ);
+            CHECK_EQ(err, x ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                fs_close(&f);
+            // Listing: read and search.
+            err = fs_opendir(&d, a->who, "/d");
+            CHECK_EQ(err, (r && x) ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                fs_closedir(&d);
+            // Create, write and search.
+            err = fs_open(&f, a->who, "/d/new", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+            CHECK_EQ(err, (w && x) ? FS_OK : FS_ACCES);
+            if (err == FS_OK) {
+                fs_close(&f);
+                CHECK_EQ(fs_remove(&FS_SYSTEM, "/d/new"), FS_OK);
+            }
+            err = fs_mkdir(a->who, "/d/nd");
+            CHECK_EQ(err, (w && x) ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                CHECK_EQ(fs_remove(&FS_SYSTEM, "/d/nd"), FS_OK);
+            // Remove and rename within: write and search, whoever owns the file.
+            err = fs_rename(a->who, "/d/g", "/d/h", 0);
+            CHECK_EQ(err, (w && x) ? FS_OK : FS_ACCES);
+            if (err == FS_OK)
+                CHECK_EQ(fs_rename(&FS_SYSTEM, "/d/h", "/d/g", 0), FS_OK);
+            if (w && x) {
+                put_as(1001, "/d/tmp", "t");
+                CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/tmp", 0666), FS_OK);
+            }
+            err = fs_remove(a->who, "/d/tmp");
+            CHECK_EQ(err, (w && x) ? FS_OK : x ? FS_NOENT : FS_ACCES);
+        }
+    }
+}
+
+// The way to a file is every directory's x: a file anyone may run isn't run through a closed one.
+TEST(access_the_way_needs_search_on_each_directory) {
+    setup();
+    put_as(1001, "/a/b/f", "run");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a/b/f", 0755), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a/b", 0755), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a", 0711), FS_OK);           // search, no listing
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &BOB, "/a/b/f", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &BOB, "/a"), FS_ACCES);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a/b", 0744), FS_OK);          // r, no x: the way is shut
+    CHECK_EQ(fs_open(&f, &BOB, "/a/b/f", FS_O_READ | FS_O_EXEC), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &BOB, "/a/b/f", FS_O_READ), FS_ACCES);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&BOB, "/a/b/f", &st), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &ALICE, "/a/b/f", FS_O_READ | FS_O_EXEC), FS_OK);   // her own: owner bits
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a/b/f", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // A missing name is "no such file" only where the directory may be searched.
+    CHECK_EQ(fs_open(&f, &BOB, "/a/b/none", FS_O_READ), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &BOB, "/a/none", FS_O_READ), FS_NOENT);
+}
+
+// FS_NOEXEC only where the read passes; a file one may run but not read is "permission denied"
+// (to run is to read the script).
+TEST(access_exec_words) {
+    setup();
+    put_as(1001, "/f", "x");
+    fs_file_t f;
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", 0644), FS_OK);
+    CHECK_EQ(fs_open(&f, &BOB, "/f", FS_O_READ | FS_O_EXEC), FS_NOEXEC);
+    CHECK_EQ(fs_open(&f, &ALICE, "/f", FS_O_READ | FS_O_EXEC), FS_NOEXEC);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", 0711), FS_OK);
+    CHECK_EQ(fs_open(&f, &BOB, "/f", FS_O_READ | FS_O_EXEC), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &ALICE, "/f", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, &BOB, "/f", FS_O_READ), FS_ACCES);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", 0), FS_OK);                  // no bit at all
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/f", FS_O_READ | FS_O_EXEC), FS_NOEXEC);   // root: one x needed
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/f", FS_O_READ), FS_OK);                  // read, no flag asked
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // A directory is no program.
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/dir"), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/dir", FS_O_READ | FS_O_EXEC), FS_ISDIR);
+    // The word of each.
+    CHECK(!strcmp(fs_strerror(FS_NOEXEC), "not marked to run: chmod +x"));
+}
+
+// A file marked and opened to run stays what it was opened as: chmod and a swap after the open
+// change nothing for the open handle, and the next open tests again.
+TEST(access_exec_tested_at_each_open) {
+    setup();
+    put_as(1001, "/s", "one");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s", 0755), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &BOB, "/s", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(fs_set_mode(&ALICE, "/s", 0644), FS_OK);                   // unmarked meanwhile
+    char buf[4];
+    size_t n = 0;
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &n), FS_OK);                  // the open one reads on
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, &BOB, "/s", FS_O_READ | FS_O_EXEC), FS_NOEXEC);   // the next open asks
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/s", 1002, 1002), FS_OK);          // given away
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s", 0700), FS_OK);
+    CHECK_EQ(fs_open(&f, &ALICE, "/s", FS_O_READ | FS_O_EXEC), FS_ACCES);
+    CHECK_EQ(fs_open(&f, &BOB, "/s", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// The sticky directory (/var/inbox, /tmp): an entry goes only by its owner, the directory's owner
+// or root; the directory's write bit lets anyone add.
+TEST(access_sticky_directory) {
+    setup();
+    put_as(0, "/t/x", "root's");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/t", 01777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/t/x", 0666), FS_OK);
+    CHECK_EQ(make_file(&ALICE, "/t/a", 0), FS_OK);
+    CHECK_EQ(make_file(&BOB, "/t/b", 0), FS_OK);
+    CHECK_EQ(fs_mkdir(&ALICE, "/t/ad"), FS_OK);
+    // Others': not removed, not renamed away, not replaced; the file stays.
+    CHECK_EQ(fs_remove(&BOB, "/t/a"), FS_ACCES);
+    CHECK_EQ(fs_rename(&BOB, "/t/a", "/t/a2", 0), FS_ACCES);
+    CHECK_EQ(fs_rename(&BOB, "/t/b", "/t/a", FS_RENAME_REPLACE), FS_ACCES);
+    CHECK_EQ(fs_remove(&BOB, "/t/ad"), FS_ACCES);
+    CHECK_EQ(fs_remove(&ALICE, "/t/x"), FS_ACCES);                      // root's file
+    CHECK(exists("/t/a") && exists("/t/b") && exists("/t/x") && exists("/t/ad"));
+    // Their own, the directory owner's (root here), root's:
+    CHECK_EQ(fs_rename(&BOB, "/t/b", "/t/b2", 0), FS_OK);
+    CHECK_EQ(fs_remove(&BOB, "/t/b2"), FS_OK);
+    CHECK_EQ(fs_remove(&ALICE, "/t/ad"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/t/a"), FS_OK);
+    CHECK_EQ(make_file(&ALICE, "/t/c", 0), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/t/c"), FS_OK);
+    // The directory's own owner (not root: alice's directory) removes others' entries.
+    CHECK_EQ(fs_mkdir(&ALICE, "/at"), FS_OK);
+    CHECK_EQ(fs_set_mode(&ALICE, "/at", 01777), FS_OK);
+    CHECK_EQ(make_file(&BOB, "/at/b", 0), FS_OK);
+    CHECK_EQ(fs_remove(&CAROL, "/at/b"), FS_ACCES);
+    CHECK_EQ(fs_remove(&ALICE, "/at/b"), FS_OK);
+    // Without the bit anyone with w and x on the directory removes anything in it.
+    CHECK_EQ(fs_set_mode(&ALICE, "/at", 0777), FS_OK);
+    CHECK_EQ(make_file(&BOB, "/at/b", 0), FS_OK);
+    CHECK_EQ(fs_remove(&CAROL, "/at/b"), FS_OK);
+}
+
+// chmod and touch are the owner's and root's; chown root's (set_mode_rights has the rest).
+TEST(access_owner_calls) {
+    setup();
+    put_as(1001, "/f", "x");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f", 0666), FS_OK);               // everyone may write it
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(fs_set_times(&BOB, "/f", 1600000000), FS_ACCES);
+    CHECK_EQ(fs_set_mode(&BOB, "/f", 0600), FS_ACCES);
+    CHECK_EQ(fs_set_owner(&BOB, "/f", 1002, 1002), FS_ACCES);
+    CHECK_EQ(fs_set_times(&ALICE, "/f", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/f", 1600000001), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/f", 1600000002), FS_OK);
+    CHECK_EQ(fs_set_times(&CAROL, "/f", 1600000003), FS_ACCES);         // the group isn't the owner
 }
 
 // --- the open-file table --------------------------------------------------------------------
@@ -1707,7 +1955,7 @@ TEST(close_owner) {
     put("/a", "1");
     put("/b", "2");
     put("/c", "3");
-    const fs_cred_t job = { .owner = 7 };
+    const fs_cred_t job = { .uid = FS_UID_NOBODY, .gid = FS_UID_NOBODY, .owner = 7 };
     fs_file_t a, b, c;
     fs_dir_t d;
     CHECK_EQ(fs_open(&a, &job, "/a", FS_O_READ), FS_OK);
@@ -1900,7 +2148,8 @@ TEST(strerror_words) {
     CHECK(!strcmp(fs_strerror(FS_BUSY), "in use by another command"));
     CHECK(!strcmp(fs_strerror(FS_NOSPC), "the card is full"));
     CHECK(!strcmp(fs_strerror(FS_REVOKED), "the log file was rotated: open it again"));
-    CHECK(!strcmp(fs_strerror(FS_ACCES), "read-only"));
+    CHECK(!strcmp(fs_strerror(FS_ACCES), "permission denied"));
+    CHECK(!strcmp(fs_strerror(FS_NOEXEC), "not marked to run: chmod +x"));
     CHECK(!strcmp(fs_strerror(FS_NOTEMPTY), "directory not empty"));
     CHECK(!strcmp(fs_strerror(FS_NAMETOOLONG), "name too long"));
     CHECK(!strcmp(fs_strerror((fs_err_t)99), "Unknown"));
@@ -2163,8 +2412,15 @@ TEST_MAIN(
     RUN(create_mask);
     RUN(set_mode_rights);
     RUN(set_owner_rights);
-    RUN(write_check_each_call);
-    RUN(write_check_open_flags);
+    RUN(root_owned_paths_change_only_for_root);
+    RUN(access_file_bits_by_class);
+    RUN(access_directory_bits_by_class);
+    RUN(access_the_way_needs_search_on_each_directory);
+    RUN(access_exec_words);
+    RUN(access_exec_tested_at_each_open);
+    RUN(access_sticky_directory);
+    RUN(access_owner_calls);
+    RUN(root_owned_open_flags);
     RUN(table_conflicts);
     RUN(table_refusal_changes_nothing);
     RUN(table_emptying_opens_key_by_the_file);

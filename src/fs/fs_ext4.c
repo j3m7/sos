@@ -492,8 +492,11 @@ static bool is_sep(char c) {
     return c == '/';
 }
 
-// The entry `name` (`len` bytes) in directory `dir`.
-static int lookup(uint32_t dir, const char *name, size_t len, uint32_t *ino, uint8_t *type) {
+// The entry `name` (`len` bytes) in directory `dir`. With `who`, the directory must be one `who` may
+// pass through (execute, permissions.md §4): the test of every directory on a path, made where
+// its inode is already in hand. NULL tests nothing.
+static int lookup(const fs_cred_t *who, uint32_t dir, const char *name, size_t len, uint32_t *ino,
+                  uint8_t *type) {
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return ENODEV;
@@ -504,6 +507,12 @@ static int lookup(uint32_t dir, const char *name, size_t len, uint32_t *ino, uin
     if (!ext4_inode_is_type(&fs->sb, ref.inode, EXT4_INODE_MODE_DIRECTORY)) {
         ext4_fs_put_inode_ref(&ref);
         return ENOTDIR;
+    }
+    if (who && !fs_access_ok(who, (uint16_t)ext4_inode_get_uid(ref.inode),
+                             (uint16_t)ext4_inode_get_gid(ref.inode),
+                             ext4_inode_get_mode(&fs->sb, ref.inode) & 07777, true, FS_ACC_X)) {
+        ext4_fs_put_inode_ref(&ref);
+        return EACCES;
     }
     struct ext4_dir_search_result res;
     r = ext4_dir_find_entry(&res, &ref, name, (uint32_t)len);
@@ -532,7 +541,7 @@ static int resolve(const char *canon, uint32_t *ino) {
         size_t n = strcspn(p, "/");
         uint32_t next = 0;
         uint8_t t = 0;
-        int r = lookup(*ino, p, n, &next, &t);
+        int r = lookup(NULL, *ino, p, n, &next, &t);
         // Each name was a directory a moment ago: missing now, or not a directory, the card is
         // wrong (FS_CORRUPT, and read-only in a call that writes).
         if (r != EOK)
@@ -544,7 +553,7 @@ static int resolve(const char *canon, uint32_t *ino) {
     }
 }
 
-static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
+static fs_err_t walk(const fs_cred_t *who, const char *path, char *buf, at_t *at, bool writes) {
     if (!mounted)
         return FS_NOCARD;
     size_t o = 1;
@@ -600,7 +609,7 @@ static fs_err_t walk(const char *path, char *buf, at_t *at, bool writes) {
         at->origin = false;
         uint32_t ino = 0;
         uint8_t t = 0;
-        int r = lookup(at->parent, p, n, &ino, &t);
+        int r = lookup(who, at->parent, p, n, &ino, &t);
         if (r != EOK && r != ENOENT)
             return call_end(r, writes);
         at->ino = r == EOK ? ino : 0;
@@ -671,6 +680,82 @@ static int fill_stat(uint32_t ino, fs_stat_t *st) {
     return ext4_fs_put_inode_ref(&ref);
 }
 
+// --- the access test (permissions.md §3, §4) ------------------------------------------------
+
+typedef struct {
+    uint16_t uid, gid, mode;
+} own_t;
+
+static int inode_own(uint32_t ino, own_t *o) {
+    struct ext4_fs *fs = ext4_mount_fs(MP);
+    if (!fs)
+        return ENODEV;
+    struct ext4_inode_ref ref;
+    int r = ext4_fs_get_inode_ref(fs, ino, &ref);
+    if (r != EOK)
+        return r;
+    o->uid = (uint16_t)ext4_inode_get_uid(ref.inode);
+    o->gid = (uint16_t)ext4_inode_get_gid(ref.inode);
+    o->mode = (uint16_t)(ext4_inode_get_mode(&fs->sb, ref.inode) & 07777);
+    return ext4_fs_put_inode_ref(&ref);
+}
+
+// `want` (FS_ACC_*) on the directory `dir` the last name is in.
+static fs_err_t dir_access(const fs_cred_t *who, uint32_t dir, unsigned want, own_t *o) {
+    if (!who)
+        return FS_OK;
+    call_start();
+    fs_err_t err = call_end(inode_own(dir, o), false);
+    if (err == FS_OK && !fs_access_ok(who, o->uid, o->gid, o->mode, true, want))
+        err = FS_ACCES;
+    return err;
+}
+
+// The entry of `at` taken out of its directory (a remove, a rename's source, a name replaced):
+// write and execute on the directory, and the sticky rule for the entry.
+static fs_err_t entry_taken(const fs_cred_t *who, const at_t *at) {
+    if (!who)
+        return FS_OK;
+    own_t d, e;
+    fs_err_t err = dir_access(who, at->parent, FS_ACC_W | FS_ACC_X, &d);
+    if (err != FS_OK || !(d.mode & FS_MODE_STICKY))
+        return err;
+    call_start();
+    err = call_end(inode_own(at->ino, &e), false);
+    if (err == FS_OK && !fs_sticky_ok(who, d.uid, d.mode, e.uid))
+        err = FS_ACCES;
+    return err;
+}
+
+// What an open for `flags` of the file `at` names needs of it: read, write, and to run read and
+// execute. A file that may be read but not run is FS_NOEXEC; one that may not be read is FS_ACCES,
+// whatever its execute flag says.
+static fs_err_t file_access(const fs_cred_t *who, const at_t *at, unsigned flags) {
+    unsigned want = ((flags & FS_O_READ) ? FS_ACC_R : 0) |
+                    ((flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_APPEND)) ? FS_ACC_W : 0) |
+                    ((flags & FS_O_EXEC) ? FS_ACC_X : 0);
+    if (!who)
+        return FS_OK;
+    own_t o;
+    call_start();
+    fs_err_t err = call_end(inode_own(at->ino, &o), false);
+    if (err != FS_OK || fs_access_ok(who, o.uid, o.gid, o.mode, false, want))
+        return err;
+    return (flags & FS_O_EXEC) && fs_access_ok(who, o.uid, o.gid, o.mode, false, want & ~FS_ACC_X)
+               ? FS_NOEXEC : FS_ACCES;
+}
+
+// The test of key_of(): what the call that is about to be made would need of what `at` names.
+static fs_err_t want_access(const fs_cred_t *who, const at_t *at, unsigned want) {
+    if (!who || !at->ino || at->origin)
+        return FS_OK;
+    if (want & 0xFFu)
+        return at->type == EXT4_DE_REG_FILE ? file_access(who, at, want) : FS_OK;
+    if (want & (FS_WANT_REMOVE | FS_WANT_MOVE_FROM | FS_WANT_MOVE_TO))
+        return entry_taken(who, at);
+    return FS_OK;
+}
+
 // A time ext4 holds here, or false.
 static bool time_ok(int64_t t) {
     return t >= 0 && t <= TIME_MAX;
@@ -727,7 +812,7 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
     memset(h, 0, sizeof *h);
     at_t at;
     bool may_write = flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
-    fs_err_t err = walk(path, path_a, &at, may_write);
+    fs_err_t err = walk(who, path, path_a, &at, may_write);
     if (err != FS_OK)
         return err;
     if (at.origin)
@@ -739,10 +824,20 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
             return FS_INVAL;                    // a link or a special file (§4.7)
         if (flags & FS_O_EXCL)
             return FS_EXIST;
+        // The test comes before anything is changed: a truncating open empties nothing it is
+        // refused (permissions.md §4).
+        err = file_access(who, &at, flags);
+        if (err != FS_OK)
+            return err;
     } else if (!(flags & FS_O_CREATE)) {
         return FS_NOENT;
     } else if (at.dir_only) {
         return FS_ISDIR;                        // a file can't be made with a '/' after it
+    } else {
+        own_t d;
+        err = dir_access(who, at.parent, FS_ACC_W | FS_ACC_X, &d);
+        if (err != FS_OK)
+            return err;
     }
     bool truncates = at.ino && (flags & FS_O_TRUNC);
     if (ro && ((flags & FS_O_WRITE) || truncates || !at.ino))
@@ -974,9 +1069,9 @@ static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime) {
 
 // --- names and directories ------------------------------------------------------------------
 
-static fs_err_t e_stat(const char *path, fs_stat_t *st) {
+static fs_err_t e_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, false);
+    fs_err_t err = walk(who, path, path_a, &at, false);
     if (err != FS_OK)
         return err;
     if (!at.ino)
@@ -988,17 +1083,26 @@ static fs_err_t e_stat(const char *path, fs_stat_t *st) {
     return err;
 }
 
-static fs_err_t e_opendir(fs_dir_store_t *s, const char *path) {
+static fs_err_t e_opendir(fs_dir_store_t *s, const fs_cred_t *who, const char *path) {
     e4_dir_t *d = hdir(s);
     memset(d, 0, sizeof *d);
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, false);
+    fs_err_t err = walk(who, path, path_a, &at, false);
     if (err != FS_OK)
         return err;
     if (!at.ino)
         return FS_NOPATH;                // "no such directory", as FatFs said
     if (at.type != EXT4_DE_DIR)
         return FS_NOTDIR;
+    if (who) {                           // a listing gives sizes and dates: read and execute
+        own_t o;
+        call_start();
+        err = call_end(inode_own(at.ino, &o), false);
+        if (err == FS_OK && !fs_access_ok(who, o.uid, o.gid, o.mode, true, FS_ACC_R | FS_ACC_X))
+            err = FS_ACCES;
+        if (err != FS_OK)
+            return err;
+    }
     call_start();
     err = call_end(inode_info(at.ino, &d->gen, NULL, NULL), false);
     if (err == FS_OK)
@@ -1099,11 +1203,17 @@ static fs_err_t e_closedir(fs_dir_store_t *s) {
 
 static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, true);
+    fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (at.ino)
         return FS_EXIST;
+    if (!at.origin) {
+        own_t d;
+        err = dir_access(who, at.parent, FS_ACC_W | FS_ACC_X, &d);
+        if (err != FS_OK)
+            return err;
+    }
     if (ro)
         return FS_ROFS;
     call_start();
@@ -1174,13 +1284,13 @@ static int long_removal(uint32_t ino, bool *is_long) {
 static fs_err_t rm_dir(uint32_t *dir) {
     uint8_t type = 0;
     call_start();
-    int r = lookup(ROOT_INO, RM_NAME, sizeof RM_NAME - 1, dir, &type);
+    int r = lookup(NULL, ROOT_INO, RM_NAME, sizeof RM_NAME - 1, dir, &type);
     if (r == ENOENT) {
         fs_err_t err = call_end(ext4_dir_mk(RM_DIR), true);
         if (err != FS_OK)
             return err;
         call_start();
-        r = lookup(ROOT_INO, RM_NAME, sizeof RM_NAME - 1, dir, &type);
+        r = lookup(NULL, ROOT_INO, RM_NAME, sizeof RM_NAME - 1, dir, &type);
     }
     if (r == EOK && type != EXT4_DE_DIR)
         r = EIO;
@@ -1202,7 +1312,7 @@ static fs_err_t rm_free_name(uint32_t dir, char *buf) {
         uint32_t ino = 0;
         uint8_t type = 0;
         call_start();
-        int r = lookup(dir, buf + sizeof head - 1, n, &ino, &type);
+        int r = lookup(NULL, dir, buf + sizeof head - 1, n, &ino, &type);
         if (r == ENOENT)
             return call_end(EOK, true);
         if (r != EOK)
@@ -1298,15 +1408,18 @@ static fs_err_t swap_empty(uint32_t old) {
     return call_end(ext4_frename_replace(made, path_a, to), true);
 }
 
-static fs_err_t e_remove(const char *path) {
+static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, true);
+    fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (at.origin)
         return FS_INVAL;
     if (!at.ino)
         return FS_NOENT;
+    err = entry_taken(who, &at);
+    if (err != FS_OK)
+        return err;
     if (ro)
         return FS_ROFS;
     if (at.type == EXT4_DE_DIR) {
@@ -1365,16 +1478,16 @@ static fs_err_t replace_file(uint32_t displaced) {
 
 // Onto a name that is there: FS_EXIST, unless it is the same file, or FS_RENAME_REPLACE asks
 // for a file to replace a file (decision 29). A directory into itself: FS_INVAL, as Linux says.
-static fs_err_t rename_(const char *from, const char *to, bool replace) {
+static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, bool replace) {
     at_t a, b;
-    fs_err_t err = walk(from, path_a, &a, true);
+    fs_err_t err = walk(who, from, path_a, &a, true);
     if (err != FS_OK)
         return err;
     if (a.origin)
         return FS_INVAL;
     if (!a.ino)
         return FS_NOENT;
-    err = walk(to, path_b, &b, true);
+    err = walk(who, to, path_b, &b, true);
     if (err != FS_OK)
         return err;
     if (b.origin)
@@ -1383,6 +1496,25 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
         return !strcmp(path_a, path_b) || replace ? FS_OK : FS_EXIST;
     if (b.ino && !replace)
         return FS_EXIST;
+    // The test of permissions.md §4, before anything moves: the source's directory and the
+    // destination's, write and execute on each, the sticky rule for the entry moved and for one it
+    // replaces, and write on a directory that goes to another parent.
+    err = entry_taken(who, &a);
+    if (err == FS_OK && b.ino)
+        err = entry_taken(who, &b);
+    if (err == FS_OK && !b.ino) {
+        own_t d;
+        err = dir_access(who, b.parent, FS_ACC_W | FS_ACC_X, &d);
+    }
+    if (err == FS_OK && who && a.type == EXT4_DE_DIR && a.parent != b.parent) {
+        own_t o;
+        call_start();
+        err = call_end(inode_own(a.ino, &o), false);
+        if (err == FS_OK && !fs_access_ok(who, o.uid, o.gid, o.mode, true, FS_ACC_W))
+            err = FS_ACCES;
+    }
+    if (err != FS_OK)
+        return err;
     if (b.ino) {
         // Only a file replaces a file, as Linux has it: onto a directory FS_ISDIR, a directory
         // onto a file FS_NOTDIR; a directory onto a directory stays FS_EXIST.
@@ -1407,12 +1539,12 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
     return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
 }
 
-static fs_err_t e_rename(const char *from, const char *to) {
-    return rename_(from, to, false);
+static fs_err_t e_rename(const fs_cred_t *who, const char *from, const char *to) {
+    return rename_(who, from, to, false);
 }
 
-static fs_err_t e_replace(const char *from, const char *to) {
-    return rename_(from, to, true);
+static fs_err_t e_replace(const fs_cred_t *who, const char *from, const char *to) {
+    return rename_(who, from, to, true);
 }
 
 // The first file in the removal directory: its inode, into `ino`, and its path, into `path_a`;
@@ -1424,7 +1556,7 @@ static fs_err_t rm_first(uint32_t *ino) {
     uint32_t dir = 0;
     uint8_t type = 0;
     call_start();
-    int r = lookup(ROOT_INO, RM_NAME, sizeof RM_NAME - 1, &dir, &type);
+    int r = lookup(NULL, ROOT_INO, RM_NAME, sizeof RM_NAME - 1, &dir, &type);
     if (r == ENOENT || (r == EOK && type != EXT4_DE_DIR))
         return call_end(EOK, false);
     fs_err_t err = call_end(r, true);
@@ -1533,9 +1665,9 @@ uint32_t fs_ext4_removal_refused(void) {
     return rm_refused;
 }
 
-static fs_err_t e_set_times(const char *path, int64_t mtime) {
+static fs_err_t e_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, true);
+    fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (!at.ino)
@@ -1547,9 +1679,9 @@ static fs_err_t e_set_times(const char *path, int64_t mtime) {
     return stamp(at.ino, mtime);
 }
 
-static fs_err_t e_set_mode(const char *path, unsigned mode) {
+static fs_err_t e_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, true);
+    fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (!at.ino)
@@ -1560,9 +1692,9 @@ static fs_err_t e_set_mode(const char *path, unsigned mode) {
     return call_end(ext4_mode_set(path_a, mode & 07777), true);
 }
 
-static fs_err_t e_set_owner(const char *path, uint16_t uid, uint16_t gid) {
+static fs_err_t e_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, true);
+    fs_err_t err = walk(who, path, path_a, &at, true);
     if (err != FS_OK)
         return err;
     if (!at.ino)
@@ -1604,13 +1736,16 @@ static fs_card_t e_card_id(void) {
     return card_gen;
 }
 
-static fs_err_t e_key_of(const char *path, fs_key_t *key) {
+static fs_err_t e_key_of(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key) {
     at_t at;
-    fs_err_t err = walk(path, path_a, &at, false);
+    fs_err_t err = walk(who, path, path_a, &at, false);
     if (err != FS_OK)
         return err;
     if (!at.ino)
         return FS_NOENT;
+    err = want_access(who, &at, want);
+    if (err != FS_OK)
+        return err;
     uint32_t gen = 0;
     call_start();
     err = call_end(inode_info(at.ino, &gen, NULL, NULL), false);

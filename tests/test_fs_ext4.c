@@ -185,7 +185,7 @@ static void writes_refused(void) {
     fs_file_t f;
     CHECK_EQ(fs_mkdir(&FS_USER, "/ro-dir"), FS_ROFS);
     CHECK_EQ(fs_open(&f, &FS_USER, "/ro-new", FS_O_WRITE | FS_O_CREATE), FS_ROFS);
-    CHECK_EQ(fs_set_times(&FS_USER, "/", 1600000000), FS_ROFS);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/", 1600000000), FS_ROFS);
     CHECK(!exists("/ro-dir"));
 }
 
@@ -1152,6 +1152,9 @@ TEST(replace_displaces_to_the_background) {
 // An emptying open of a file whose blocks reach past one step swaps in a new empty file with
 // the old one's mode, owner and time (a new identity), and the old one's blocks go in the
 // background. The open's handle is on the new file.
+// The file's owner, whose file mode 0640 lets it write.
+static const fs_cred_t BIG_OWNER = {.uid = 1001, .gid = 1002};
+
 TEST(long_truncating_open_swaps) {
     memset(mb3, 0x5A, sizeof mb3);
     setup();
@@ -1159,11 +1162,11 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/big", 0640), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/big", 1001, 1002), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_USER, "/big", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/big", 1600000000), FS_OK);
     fs_stat_t before, now_st;
     CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
     fs_file_t f;
-    CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_open(&f, &BIG_OWNER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
     CHECK_EQ(fs_size(&f), 0);
     fs_id_t id;
     CHECK_EQ(fs_file_id(&f, &id), FS_OK);
@@ -1183,7 +1186,7 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(now_st.size, 5);
     CHECK_EQ(now_st.mtime, clock_now);          // stamped at its close, as an emptied file is
     CHECK_EQ(run_background(), 3);              // the old 3 MB, as a removal frees them
-    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/big"), FS_OK);
     CHECK_EQ(free_now(), free0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);

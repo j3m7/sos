@@ -245,8 +245,15 @@ static size_t canon_len(int i) {
     return n ? n : 1;
 }
 
+// Whether `who` has `want` (FS_ACC_*) on node `i`: fs_access_ok() on its owner and mode. `who` NULL
+// passes.
+static bool has_access(const fs_cred_t *who, int i, unsigned want) {
+    const node_t *nd = node_at(i);
+    return fs_access_ok(who, nd->uid, nd->gid, nd->mode, is_dir(i), want);
+}
+
 // fs_ext4.c's walk(), check for check and in its order.
-static fs_err_t walk(const char *path, walk_t *w) {
+static fs_err_t walk(const fs_cred_t *who, const char *path, walk_t *w) {
     if (!mounted)
         return FS_NOCARD;               // every path call comes through here
     if (!path || !is_sep(*path))
@@ -281,6 +288,10 @@ static fs_err_t walk(const char *path, walk_t *w) {
         o += (o > 1) + n;
         if (w->node == ROOT && n == sizeof RM_NAME - 1 && !memcmp(p, RM_NAME, n))
             return FS_ACCES;            // the removal directory is the ext4 backend's own
+        // Every directory a name is looked up in must be one `who` may pass through (§4). ".",
+        // ".." and the names before them were checked as they were passed.
+        if (!has_access(who, w->node, FS_ACC_X))
+            return FS_ACCES;
         memcpy(w->name, p, n);
         w->name[n] = 0;
         w->dir = w->node;
@@ -400,15 +411,38 @@ static fs_key_t key_for(int i) {
     return (fs_key_t){ id.ino, id.gen };
 }
 
+// --- the access test (permissions.md §3, §4), as the ext4 backend makes it ---------------------
+
+// The entry `i` of directory `dir` taken out of it: write and execute on the directory, and the
+// sticky rule for the entry.
+static fs_err_t entry_taken(const fs_cred_t *who, int dir, int i) {
+    if (!who)
+        return FS_OK;
+    if (!has_access(who, dir, FS_ACC_W | FS_ACC_X))
+        return FS_ACCES;
+    const node_t *d = node_at(dir);
+    return fs_sticky_ok(who, d->uid, d->mode, node_at(i)->uid) ? FS_OK : FS_ACCES;
+}
+
+// What an open for `flags` needs of the file `i`; FS_NOEXEC where only the execute flag is missing.
+static fs_err_t file_access(const fs_cred_t *who, int i, unsigned flags) {
+    unsigned want = ((flags & FS_O_READ) ? FS_ACC_R : 0) |
+                    ((flags & (FS_O_WRITE | FS_O_TRUNC | FS_O_APPEND)) ? FS_ACC_W : 0) |
+                    ((flags & FS_O_EXEC) ? FS_ACC_X : 0);
+    if (has_access(who, i, want))
+        return FS_OK;
+    return (flags & FS_O_EXEC) && has_access(who, i, want & ~FS_ACC_X) ? FS_NOEXEC : FS_ACCES;
+}
+
 // --- files ----------------------------------------------------------------------------------
 
 static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *path,
                        unsigned flags, fs_key_t *key) {
-    if (flags & ~FS_O_READ)
+    if (flags & ~(FS_O_READ | FS_O_EXEC))
         write_opens++;
     CALL(FS_MEM_OPEN);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.origin)
@@ -420,6 +454,9 @@ static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
             return FS_ISDIR;
         if (flags & FS_O_EXCL)
             return FS_EXIST;
+        err = file_access(who, w.node, flags);      // before anything is emptied
+        if (err != FS_OK)
+            return err;
         if (flags & FS_O_TRUNC) {
             resize(nd, 0);
             written = true;
@@ -429,6 +466,8 @@ static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
             return FS_NOENT;
         if (w.dir_only)
             return FS_ISDIR;            // a file can't be made with a '/' after it
+        if (!has_access(who, w.dir, FS_ACC_W | FS_ACC_X))
+            return FS_ACCES;
         fs_owner_t owner = fs_made_owner(who, false, flags);
         w.node = node_new(w.dir, w.name, false, &owner);
         if (w.node == NONE)
@@ -594,10 +633,10 @@ static fs_err_t m_close(fs_file_store_t *s, const int64_t *mtime) {
 
 // --- names and directories ------------------------------------------------------------------
 
-static fs_err_t m_stat(const char *path, fs_stat_t *st) {
+static fs_err_t m_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     CALL(FS_MEM_STAT);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
@@ -608,16 +647,18 @@ static fs_err_t m_stat(const char *path, fs_stat_t *st) {
     return FS_OK;
 }
 
-static fs_err_t m_opendir(fs_dir_store_t *s, const char *path) {
+static fs_err_t m_opendir(fs_dir_store_t *s, const fs_cred_t *who, const char *path) {
     CALL(FS_MEM_OPENDIR);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
         return FS_NOPATH;               // "no such directory"
     if (!is_dir(w.node))
         return FS_NOTDIR;
+    if (!has_access(who, w.node, FS_ACC_R | FS_ACC_X))
+        return FS_ACCES;                // a listing gives sizes and dates: read and execute
     mem_dir_t *d = dir_of(s);
     *d = (mem_dir_t){ .node = w.node, .serial = w.node == ROOT ? 0 : nodes[w.node].serial };
     if (w.node == ROOT)
@@ -691,11 +732,13 @@ static fs_err_t m_closedir(fs_dir_store_t *s) {
 static fs_err_t m_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     CALL(FS_MEM_MKDIR);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node != NONE)
         return FS_EXIST;                // a directory named by itself too
+    if (!has_access(who, w.dir, FS_ACC_W | FS_ACC_X))
+        return FS_ACCES;
     fs_owner_t owner = fs_made_owner(who, true, flags);
     if (node_new(w.dir, w.name, true, &owner) == NONE)
         return FS_NOSPC;
@@ -710,8 +753,8 @@ static bool has_entries(int dir) {
 }
 
 // The entry a path names, for the hooks: not a directory itself.
-static fs_err_t named(const char *path, walk_t *w) {
-    fs_err_t err = walk(path, w);
+static fs_err_t named(const fs_cred_t *who, const char *path, walk_t *w) {
+    fs_err_t err = walk(who, path, w);
     if (err != FS_OK)
         return err;
     if (w->origin)
@@ -719,10 +762,13 @@ static fs_err_t named(const char *path, walk_t *w) {
     return w->node == NONE ? FS_NOENT : FS_OK;
 }
 
-static fs_err_t m_remove(const char *path) {
+static fs_err_t m_remove(const fs_cred_t *who, const char *path) {
     CALL(FS_MEM_REMOVE);
     walk_t w;
-    fs_err_t err = named(path, &w);
+    fs_err_t err = named(who, path, &w);
+    if (err != FS_OK)
+        return err;
+    err = entry_taken(who, w.dir, w.node);
     if (err != FS_OK)
         return err;
     node_t *nd = &nodes[w.node];
@@ -742,9 +788,9 @@ static bool under(int inner, int outer) {
 }
 
 // fs_ext4.c's rename_(), check for check and in its order.
-static fs_err_t rename_(const char *from, const char *to, bool replace) {
+static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, bool replace) {
     walk_t wf, wt;
-    fs_err_t err = walk(from, &wf);
+    fs_err_t err = walk(who, from, &wf);
     if (err != FS_OK)
         return err;
     if (wf.origin)
@@ -752,7 +798,7 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
     if (wf.node == NONE)
         return FS_NOENT;
     node_t *nd = &nodes[wf.node];
-    err = walk(to, &wt);
+    err = walk(who, to, &wt);
     if (err != FS_OK)
         return err;
     if (wt.origin)
@@ -761,6 +807,16 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
         return FS_OK;                   // onto itself: nothing to do
     if (wt.node != NONE && !replace)
         return FS_EXIST;
+    // The test of permissions.md §4, as the ext4 backend makes it, before anything moves.
+    err = entry_taken(who, wf.dir, wf.node);
+    if (err == FS_OK && wt.node != NONE)
+        err = entry_taken(who, wt.dir, wt.node);
+    if (err == FS_OK && wt.node == NONE && !has_access(who, wt.dir, FS_ACC_W | FS_ACC_X))
+        err = FS_ACCES;
+    if (err == FS_OK && nd->dir && wf.dir != wt.dir && !has_access(who, wf.node, FS_ACC_W))
+        err = FS_ACCES;                 // a directory that goes to another parent is written
+    if (err != FS_OK)
+        return err;
     if (wt.node != NONE) {
         // Only a file replaces a file: onto a directory FS_ISDIR, a directory onto a file
         // FS_NOTDIR; a directory onto a directory stays FS_EXIST.
@@ -789,21 +845,21 @@ static fs_err_t rename_(const char *from, const char *to, bool replace) {
     return FS_OK;
 }
 
-static fs_err_t m_rename(const char *from, const char *to) {
+static fs_err_t m_rename(const fs_cred_t *who, const char *from, const char *to) {
     CALL(FS_MEM_RENAME);
-    return rename_(from, to, false);
+    return rename_(who, from, to, false);
 }
 
-static fs_err_t m_replace(const char *from, const char *to) {
+static fs_err_t m_replace(const fs_cred_t *who, const char *from, const char *to) {
     CALL(FS_MEM_RENAME);
-    return rename_(from, to, true);
+    return rename_(who, from, to, true);
 }
 
 // The attribute calls take a directory named by itself too, the root among them.
-static fs_err_t m_set_times(const char *path, int64_t mtime) {
+static fs_err_t m_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     CALL(FS_MEM_SET_TIMES);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
@@ -818,10 +874,10 @@ static bool m_time_ok(int64_t mtime) {
     return time_held(mtime);
 }
 
-static fs_err_t m_set_mode(const char *path, unsigned mode) {
+static fs_err_t m_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
     CALL(FS_MEM_SET_MODE);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
@@ -830,10 +886,10 @@ static fs_err_t m_set_mode(const char *path, unsigned mode) {
     return FS_OK;
 }
 
-static fs_err_t m_set_owner(const char *path, uint16_t uid, uint16_t gid) {
+static fs_err_t m_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     CALL(FS_MEM_SET_OWNER);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
@@ -869,14 +925,20 @@ static fs_card_t m_card_id(void) {
     return card;
 }
 
-static fs_err_t m_key_of(const char *path, fs_key_t *key) {
+static fs_err_t m_key_of(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key) {
     CALL(FS_MEM_KEY_OF);
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(who, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE)
         return FS_NOENT;
+    if (!w.origin && !is_dir(w.node) && (want & 0xFFu))
+        err = file_access(who, w.node, want);
+    else if (!w.origin && (want & (FS_WANT_REMOVE | FS_WANT_MOVE_FROM | FS_WANT_MOVE_TO)))
+        err = entry_taken(who, w.dir, w.node);
+    if (err != FS_OK)
+        return err;
     *key = key_for(w.node);
     return FS_OK;
 }
@@ -1069,14 +1131,14 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
         memcpy(dir, path, i);
         dir[i] = 0;
         walk_t w;
-        fs_err_t err = walk(dir, &w);
+        fs_err_t err = walk(NULL, dir, &w);
         if (err != FS_OK)
             return err;
         if (w.node == NONE && node_new(w.dir, w.name, true, NULL) == NONE)
             return FS_NOSPC;
     }
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(NULL, path, &w);
     if (err != FS_OK)
         return err;
     if (w.origin)
@@ -1102,7 +1164,7 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
 fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n) {
     *n = 0;
     walk_t w;
-    fs_err_t err = named(path, &w);
+    fs_err_t err = named(NULL, path, &w);
     if (err != FS_OK)
         return err;
     const node_t *nd = &nodes[w.node];
@@ -1134,7 +1196,7 @@ unsigned fs_mem_write_opens(void) {
 
 fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
     walk_t w;
-    fs_err_t err = named(path, &w);
+    fs_err_t err = named(NULL, path, &w);
     if (err != FS_OK)
         return err;
     if (nodes[w.node].dir)
@@ -1146,7 +1208,7 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
 // Test hook (fs_mem.h): the name of the entry at `path` set as it is, to one no path can spell.
 fs_err_t fs_mem_force_name(const char *path, const char *name) {
     walk_t w;
-    fs_err_t err = walk(path, &w);
+    fs_err_t err = walk(NULL, path, &w);
     if (err != FS_OK)
         return err;
     if (w.node == NONE || w.node == ROOT || strlen(name) >= sizeof(nodes[0].name))
