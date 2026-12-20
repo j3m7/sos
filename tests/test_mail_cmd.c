@@ -65,6 +65,26 @@ static unsigned files_in(const char *dir) {
     return n;
 }
 
+// The files staged under /var/tmp: at its top and in each user's staging directory (files/stage.h).
+static unsigned staged_files(void) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    char sub[16][32];
+    unsigned n = 0, subs = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, CARD_VAR_TMP) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        if (fi.kind != FS_KIND_DIR)
+            n++;
+        else if (subs < 16)
+            snprintf(sub[subs++], sizeof(sub[0]), "%s/%.16s", CARD_VAR_TMP, fi.name);
+    }
+    fs_closedir(&d);
+    for (unsigned i = 0; i < subs; i++)
+        n += files_in(sub[i]);
+    return n;
+}
+
 static void mkdirs(const char *path) {
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
@@ -772,7 +792,7 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK_EQ(uv, uv0);
         CHECK_EQ(n, n0);
         CHECK(exists_file(idx_new));                        // kept: the next sync merges it
-        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);               // the commit left nothing staged
+        CHECK_EQ(staged_files(), 0u);               // the commit left nothing staged
         // The list goes on and ends.
         W.sh.job.fn = job;
         W.sh.job.arg = arg;
@@ -790,7 +810,7 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK(index_header(idx, &uv, &n));
         CHECK_EQ(uv, W.imap.uidvalidity);
         CHECK_EQ(n, 45u);
-        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);
+        CHECK_EQ(staged_files(), 0u);
         old_list();
         W.out_len = 0;
         W.out[0] = '\0';
@@ -1398,6 +1418,33 @@ TEST(tab_offers_the_accounts_on_the_card) {
     CHECK(!strcmp(names, ACCOUNT " "));
     if (strcmp(names, ACCOUNT " "))
         printf("offered: '%s'\n", names);
+    stub_done();
+}
+
+// A card that isn't adopted (permissions.md §6): the account files are read as the firmware, so
+// the command itself refuses an ordinary user, and Tab offers no names; root's goes on.
+TEST(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone) {
+    world(false);
+    fs_set_card_owners(FS_OWNERS_OTHER);
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("mail: the card's owners aren't this configuration's"));
+    CHECK(!stub_said(ACCOUNT));
+    const shell_word_t *check = NULL;
+    for (const shell_word_t *w = mail_commands[0].words; w->name; w++)
+        if (!strcmp(w->name, "check"))
+            check = w;
+    CHECK(check != NULL && check->words);
+    if (!check || !check->words)
+        return;
+    char names[256] = "";
+    ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
+    CHECK(!strcmp(names, ""));
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "accounts"));                    // the shell is root's now
+    CHECK(stub_said(ACCOUNT));
+    ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
+    CHECK(!strcmp(names, ACCOUNT " "));
+    fs_set_card_owners(FS_OWNERS_UNSET);
     stub_done();
 }
 
@@ -3135,6 +3182,7 @@ TEST_MAIN(
     FREED(RUN(add_keeps_the_same_mailboxs_state));
     FREED(RUN(sync_reads_the_targets_file));
     FREED(RUN(tab_offers_the_accounts_on_the_card));
+    FREED(RUN(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone));
     FREED(RUN(store_writes_go_as_their_cred));
     FREED(RUN(send_refused_when_the_account_changed));
     FREED(RUN(add_refused_to_an_ordinary_user));

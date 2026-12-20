@@ -9,8 +9,9 @@
 Decision (the user, 2026-11-29): **data SOS keeps on the card moves into two trees. `/sys`
 holds system data, which SOS manages: logs, manual pages, the time zone bundle. `/var` holds the
 owner's settings and data: trusted roots, mail accounts, mail, Lua scripts.** Everything else on
-the card is the user's own, as today. Protection becomes three rules instead of a list of
-names. Each file is written in a staging directory with the same protection as its target,
+the card is root's to hand out (permissions.md §5): each user has a home, `/home/<name>`.
+Protection becomes three rules instead of a list of names. Each file is written in a staging
+directory with the same protection as its target, below `/var` the stager's own (one per user),
 then moved into place, and the staging directories are emptied at mount.
 
 The flash stores (configuration, host key, root secret, wrong-password count, history) are not
@@ -59,19 +60,28 @@ What this note fixes:
 
 ## 2. The layout
 
+Every directory is root's, at the mode in brackets (permissions.md §5, from step 3 of its §15:
+stored and shown, checked from step 7), but the users' own. `sd format` makes it with
+`/sys/owners`, the configuration's id (permissions.md §6), and every mount of an adopted card
+puts it right (`owners_mount()`, `src/files/owners.c`).
+
 ```
-/
+/                            [0755]
+├── home/                    [0755]
+│   └── <name>/              a user's home, theirs [0700]: made at `user add` and at mount
 ├── sys/                     system data: SOS manages it
-│   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated
+│   ├── owners               the configuration's id (permissions.md §6)
+│   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated [0700]
 │   ├── man/                 <topic>.txt
 │   ├── man.tgz              the last complete `man install`'s archive (#979, #991)
 │   ├── tz/                  zones.bundle
-│   └── tmp/                 staging for /sys
+│   └── tmp/                 staging for /sys [0700]
 ├── var/                     the owner's settings and data
 │   ├── conf/                settings, console-only
 │   │   ├── tls/roots.pem    extra trusted roots (approval hash still in the config record)
-│   │   ├── mail/<name>      mail accounts (format and sealing as in #400)
-│   │   └── tmp/             staging for /var/conf
+│   │   ├── mail/<name>      mail accounts (format and sealing as in #400) [0700]
+│   │   ├── cron.tab         the scheduled entries, private [0600]
+│   │   └── tmp/             staging for /var/conf [0700]
 │   ├── mail/
 │   │   ├── <account>/       Maildir++: cur/ new/ tmp/, .<folder>/{cur,new,tmp}/, .Drafts/
 │   │   ├── _state/<account>/<folder>.state   sync state, outside the Maildir tree
@@ -81,10 +91,12 @@ What this note fixes:
 │   ├── lua/
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
-│   ├── man/                 the user's own manual pages, <topic>.txt (#979)
-│   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle)
-│   └── tmp/                 staging for /var/mail and /var/lua
-└── everything else          the user's own files
+│   ├── man/                 the added manual pages, <topic>.txt (#979)
+│   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle) [1777]
+│   └── tmp/                 [0755]
+│       └── <uid>/           a user's staging for /var/mail and /var/lua, theirs [0700]; root's 0
+├── lost+found/              ext4's [0700]
+└── everything else          root's to hand out
 ```
 
 | Today | New |
@@ -184,12 +196,13 @@ its target, then moved into place:
 |---|---|
 | `/sys/**` | `/sys/tmp` |
 | `/var/conf/**` | `/var/conf/tmp` |
-| `/var/mail/**`, `/var/lua/**` | `/var/tmp` |
+| `/var/mail/**`, `/var/lua/**` | `/var/tmp/<uid>`, the stager's own (root's and the system's `0`) |
 | the user's own files | beside the file, as today (`.part`, `.~edit`) |
 
 The staging directory must not be writable by anyone who can't write the target. Otherwise a
 file staged for `/var/conf` in an SSH-writable `/var/tmp` could be swapped between the write and
-the move (Email Support). A rename moves a file between directories of one volume, so a staged
+the move (Email Support). Below `/var` each user stages in a directory of their own, so no user
+guesses another's stage names or opens another's staged file (permissions.md §5). A rename moves a file between directories of one volume, so a staged
 file is moved, not copied.
 
 **One way to replace a file** (since ext4 phase 4, step 8, #1354):
@@ -230,9 +243,12 @@ result (the last writer wins). No lock is needed. A store whose writers must not
 one job at a time, as `man install` and `time zone install` already do. The logs don't use this
 scheme: they append, and rotation renames to `.1`.
 
-**The sweep at mount** empties the three staging directories, as `FS_SYSTEM`. What it finds there
+**The sweep at mount** empties `/sys/tmp`, `/var/conf/tmp` and the files at `/var/tmp`'s top, as
+`FS_SYSTEM`, and each `/var/tmp/<uid>` as that user (`owners_mount()`): one whose number is no
+user now as `FS_SYSTEM`, and one of a user with no credential record this boot not at all. It
+runs on an adopted card only (permissions.md §6). What it finds there
 is a `.new` a cut left, the `.new`, `.dst` and `.old` files of an image from before step 8, or
-anything else someone put there (`/var/tmp` is SSH-writable). It removes every file and acts on
+anything else someone put there. It removes every file and acts on
 none: no record is read, no `.old` put back and no `.new` moved in, since a commit is one rename
 and the target already holds the old file or the new one. Directories inside a staging directory
 are left. It logs nothing for what it removes.

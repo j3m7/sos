@@ -210,7 +210,7 @@ set(FS_MEM_SRC ${FS_LAYER_SRC} ${SOS_ROOT}/src/fs/fs_mem.c)
 add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/shell/fileform.c
+    ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/modes.c
     ${FS_MEM_SRC})
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME files COMMAND test_files)
@@ -1828,7 +1828,7 @@ add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
 add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${FS_MEM_SRC})
 target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_view PRIVATE
@@ -1852,6 +1852,15 @@ add_executable(test_stage test_stage.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CUR
 target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_stage PRIVATE FS_MEM_ENTRIES=1024)   # a flooded staging directory
 add_test(NAME stage COMMAND test_stage)
+
+# src/files/owners.c: whose the card is (/sys/owners), the layout's modes, the repair at mount,
+# the homes and the sweep per user (docs/design/permissions.md §5, §6), over the card in memory
+# and over ext4 as its twin.
+add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
+add_test(NAME owners COMMAND test_owners)
 
 # Started first on a first run (later runs use ctest's own timings).
 set_tests_properties(tzrule PROPERTIES COST 100)
@@ -2524,6 +2533,8 @@ target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SO
 target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
 target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
 add_test(NAME fs_diff COMMAND test_fs_diff)
+# The users alone: no root to pass every rights test (docs/design/permissions.md §3).
+add_test(NAME fs_diff_users COMMAND test_fs_diff --as 1 --seeds 50)
 # The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
 # the ext4 backend itself: the judge of the SFTP and path targets, judged.
 add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})
@@ -2699,4 +2710,5 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
     cuts_old_new=the_index_through_power_cuts_past_an_old_idx_new)
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
+sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)

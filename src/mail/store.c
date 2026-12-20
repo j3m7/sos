@@ -111,7 +111,7 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
     else if ((err = make_dir(who, MAIL_ACCTS_DIR)) == NULL) {
         fs_remove(who, tmp);                    // a cut write's leftover
         fs_file_t f;                            // where the FIL was
-        fs_err_t rc = fs_open(&f, who, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        fs_err_t rc = fs_open(&f, who, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
         size_t wrote = 0;
         if (rc == FS_OK) {
             rc = fs_write(&f, text, n, &wrote);

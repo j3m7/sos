@@ -923,7 +923,7 @@ uint32_t ext4_fs_correspond_inode_mode(int filetype)
 }
 
 int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
-			int filetype)
+			int filetype, const struct ext4_inode_owner *owner)
 {
 	/* Check if newly allocated i-node will be a directory */
 	bool is_dir;
@@ -983,11 +983,15 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 		mode = 0644;
 		mode |= ext4_fs_correspond_inode_mode(filetype);
 	}
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's owner and
+	 * bits, written with the rest of the new inode. */
+	if (owner && filetype != EXT4_DE_SYMLINK)
+		mode = (mode & ~07777u) | (owner->mode & 07777);
 	ext4_inode_set_mode(&fs->sb, inode, mode);
 
 	ext4_inode_set_links_cnt(inode, 0);
-	ext4_inode_set_uid(inode, 0);
-	ext4_inode_set_gid(inode, 0);
+	ext4_inode_set_uid(inode, owner ? owner->uid : 0);
+	ext4_inode_set_gid(inode, owner ? owner->gid : 0);
 	ext4_inode_set_size(inode, 0);
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the caller's time. */
 	uint32_t now = ext4_time_hook ? ext4_time_hook() : 0;

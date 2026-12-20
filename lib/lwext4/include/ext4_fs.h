@@ -58,6 +58,17 @@ extern "C" {
  * ext4_mkfs()'s superblock's). NULL: 0, as upstream. */
 extern uint32_t (*ext4_time_hook)(void);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the owner and permission bits a
+ * create gives the inode it makes, in the transaction that makes it.
+ * mode: the bits of 07777 for the file or directory named; a directory made on
+ * the way to it takes the same owner and those bits with execute added where
+ * read is. */
+struct ext4_inode_owner {
+	uint32_t uid;
+	uint32_t gid;
+	uint32_t mode;
+};
+
 struct ext4_fs {
 	bool read_only;
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the open transaction
@@ -212,10 +223,12 @@ uint32_t ext4_fs_correspond_inode_mode(int filetype);
  * @param fs        Filesystem to allocated i-node on
  * @param inode_ref Output pointer to return reference to allocated i-node
  * @param filetype  File type of newly created i-node
+ * @param owner     Changed by SOS: its owner and permission bits; NULL: uid
+ *                  and gid 0, files 0644, directories 0755
  * @return Error code
  */
 int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
-			int filetype);
+			int filetype, const struct ext4_inode_owner *owner);
 
 /**@brief Release i-node and mark it as free.
  * @param inode_ref I-node to be released

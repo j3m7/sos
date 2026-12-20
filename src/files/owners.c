@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See owners.h. docs/design/permissions.md §5, §6.
+
+#include "files/owners.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "core/cardpaths.h"
+#include "core/heaptag.h"
+#include "fs/fs_vol.h"
+
+// The staging directories per uid the sweep takes a mount: more wait for the next.
+#define UIDS_MAX 32
+
+// The mount's memory, on the heap for its length: mount runs from any shell's command, deep in its
+// stack (stage.c's sweep says the same).
+typedef struct {
+    fs_stat_t st;
+    fs_dir_t d;
+    char path[48];
+    uint32_t uids[UIDS_MAX];
+} work_t;
+
+static void say(stage_say_fn fn, void *arg, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
+    if (!fn)
+        return;
+    char line[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    fn(line, arg);
+}
+
+static bool missing(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH;
+}
+
+void owners_home(const char *name, char *out, size_t cap) {
+    snprintf(out, cap, "%s/%s", CARD_HOME, name);
+}
+
+// --- /sys/owners ----------------------------------------------------------------------------
+
+static const char hexd[] = "0123456789abcdef";
+
+fs_err_t owners_write(const uint8_t id[OWNERS_ID_LEN]) {
+    char text[2 * OWNERS_ID_LEN + 1];
+    for (unsigned i = 0; i < OWNERS_ID_LEN; i++) {
+        text[2 * i] = hexd[id[i] >> 4];
+        text[2 * i + 1] = hexd[id[i] & 15];
+    }
+    text[2 * OWNERS_ID_LEN] = '\n';
+    stage_t *s = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*s));
+    if (!s)
+        return FS_NOMEM;
+    fs_err_t err = stage_open(s, &FS_SYSTEM, CARD_OWNERS);     // the firmware's: a fixed source
+    if (err == FS_OK) {
+        size_t put = 0;
+        err = fs_write(&s->f, text, sizeof(text), &put);
+        if (err == FS_OK && put != sizeof(text))
+            err = FS_NOSPC;
+        if (err == FS_OK)
+            err = stage_commit(s);
+        else
+            stage_abort(s);
+    }
+    heap_release(HEAP_FILES, s);
+    return err;
+}
+
+static int hexval(char c) {
+    const char *p = c ? strchr(hexd, c) : NULL;
+    return p ? (int)(p - hexd) : -1;
+}
+
+fs_owners_t owners_read(const uint8_t *ours) {
+    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
+    if (!f)
+        return FS_OWNERS_OTHER;
+    char text[2 * OWNERS_ID_LEN + 2];
+    size_t got = 0;
+    fs_err_t err = fs_open(f, &FS_SYSTEM, CARD_OWNERS, FS_O_READ);
+    if (missing(err) || err == FS_NOTDIR) {
+        heap_release(HEAP_FILES, f);
+        return FS_OWNERS_NONE;
+    }
+    if (err == FS_OK) {
+        err = fs_read(f, text, sizeof(text), &got);
+        fs_close(f);
+    }
+    heap_release(HEAP_FILES, f);
+    // Exactly the id's 16 digits, and a newline.
+    if (err != FS_OK || got != 2 * OWNERS_ID_LEN + 1 || text[2 * OWNERS_ID_LEN] != '\n' || !ours)
+        return FS_OWNERS_OTHER;
+    for (unsigned i = 0; i < OWNERS_ID_LEN; i++) {
+        int hi = hexval(text[2 * i]), lo = hexval(text[2 * i + 1]);
+        if (hi < 0 || lo < 0 || (uint8_t)(hi << 4 | lo) != ours[i])
+            return FS_OWNERS_OTHER;
+    }
+    return FS_OWNERS_OURS;
+}
+
+// --- the repair -----------------------------------------------------------------------------
+
+// Each directory of the layout, root's at its mode: made if missing (the top and lost+found
+// aren't), put right where it differs. Said for each change.
+static void repair_layout(stage_say_fn fn, void *arg) {
+    size_t n;
+    const stage_layout_t *l = stage_layout(&n);
+    for (size_t i = 0; i < n; i++) {
+        bool changed = false;
+        fs_err_t err = stage_put_right(&FS_SYSTEM, l[i].path, l[i].mode, 0, &changed);
+        if (missing(err) && l[i].made) {
+            err = fs_mkdir(&FS_SYSTEM, l[i].path);
+            if (err == FS_OK)
+                err = stage_put_right(&FS_SYSTEM, l[i].path, l[i].mode, 0, NULL);
+            if (err == FS_OK)
+                say(fn, arg, "owners: %s was missing: made, root's, %04o", l[i].path, l[i].mode);
+        } else if (changed) {
+            say(fn, arg, "owners: %s put right: root's, %04o", l[i].path, l[i].mode);
+        }
+        if (err == FS_EXIST)
+            say(fn, arg, "owners: %s is a file where the layout has a directory: left", l[i].path);
+        else if (err != FS_OK && !(missing(err) && !l[i].made))
+            say(fn, arg, "owners: %s can't be put right: %s", l[i].path, fs_strerror(err));
+    }
+}
+
+// One of a user's directories (`what`: "home", "staging directory"), the user's at 0700: made if
+// missing, put right if it is the user's; another's is left alone. Said for each change.
+static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *who,
+                         const char *what, stage_say_fn fn, void *arg) {
+    fs_err_t err = fs_stat(&FS_SYSTEM, path, &w->st);
+    if (missing(err)) {
+        err = fs_mkdir_flags(&FS_SYSTEM, path, FS_O_PRIVATE);
+        if (err == FS_OK)
+            err = stage_put_right(&FS_SYSTEM, path, FS_MODE_DIR_PRIVATE, uid, NULL);
+        if (err == FS_OK)
+            say(fn, arg, "owners: %s's %s %s made", who, what, path);
+        else
+            say(fn, arg, "owners: %s's %s %s can't be made: %s", who, what, path,
+                fs_strerror(err));
+        return err;
+    }
+    if (err != FS_OK) {
+        say(fn, arg, "owners: %s's %s %s can't be read: %s", who, what, path, fs_strerror(err));
+        return err;
+    }
+    if (w->st.kind != FS_KIND_DIR) {
+        say(fn, arg, "owners: %s's %s %s is not a directory: left alone", who, what, path);
+        return FS_EXIST;
+    }
+    if (w->st.uid != uid) {
+        // A user removed and added again has a new uid (permissions.md §5): root decides.
+        say(fn, arg, "owners: %s's %s %s is uid %u's: left alone (root's chown -R or rm -r)",
+            who, what, path, (unsigned)w->st.uid);
+        return FS_OK;
+    }
+    bool changed = false;
+    err = stage_put_right(&FS_SYSTEM, path, FS_MODE_DIR_PRIVATE, uid, &changed);
+    if (err != FS_OK)
+        say(fn, arg, "owners: %s's %s %s can't be put right: %s", who, what, path,
+            fs_strerror(err));
+    else if (changed)
+        say(fn, arg, "owners: %s's %s %s put right: %s's, 0700", who, what, path, who);
+    return err;
+}
+
+// A user's home and staging directory; root's staging directory with uid 0 and no home.
+static fs_err_t user_dirs(work_t *w, uint16_t uid, const char *name, stage_say_fn fn, void *arg) {
+    fs_err_t home = FS_OK;
+    if (uid) {
+        owners_home(name, w->path, sizeof(w->path));
+        home = user_dir(w, w->path, uid, name, "home", fn, arg);
+    }
+    snprintf(w->path, sizeof(w->path), "%s/%u", CARD_VAR_TMP, (unsigned)uid);
+    fs_err_t staging = user_dir(w, w->path, uid, uid ? name : "root", "staging directory", fn, arg);
+    return home != FS_OK ? home : staging;
+}
+
+// --- the sweep ------------------------------------------------------------------------------
+
+// A directory's name as a number, or -1.
+static long number(const char *s) {
+    long v = 0;
+    if (!*s || (s[0] == '0' && s[1]))
+        return -1;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || v > 99999)
+            return -1;
+        v = v * 10 + (*s - '0');
+    }
+    return v;
+}
+
+static void sweep(work_t *w, const owners_user_t *users, unsigned n, stage_say_fn fn, void *arg) {
+    stage_sweep(&FS_SYSTEM, fn, arg);
+    // The staging directories per uid, listed first: none is swept while /var/tmp is open.
+    unsigned count = 0;
+    if (fs_opendir(&w->d, &FS_SYSTEM, CARD_VAR_TMP) == FS_OK) {
+        while (count < UIDS_MAX && fs_readdir(&w->d, &w->st) == FS_OK && w->st.name[0]) {
+            long v = w->st.kind == FS_KIND_DIR ? number(w->st.name) : -1;
+            if (v >= 0)
+                w->uids[count++] = (uint32_t)v;
+        }
+        fs_closedir(&w->d);
+    }
+    for (unsigned i = 0; i < count; i++) {
+        uint32_t uid = w->uids[i];
+        const fs_cred_t *who = &FS_SYSTEM;          // root's (0), or a number that is no user now
+        const char *name = NULL;
+        for (unsigned k = 0; uid && k < n; k++)
+            if (users[k].uid == uid) {
+                who = users[k].cred;
+                name = users[k].name;
+            }
+        snprintf(w->path, sizeof(w->path), "%s/%lu", CARD_VAR_TMP, (unsigned long)uid);
+        if (!who) {
+            say(fn, arg, "owners: %s not swept: %s has no credential record this boot", w->path,
+                name);
+            continue;
+        }
+        unsigned removed = stage_sweep_dir(who, w->path, fn, arg);
+        if (removed && uid && !name)
+            say(fn, arg, "owners: %s, of no user now, emptied of %u file%s", w->path, removed,
+                removed == 1 ? "" : "s");
+    }
+}
+
+// --- the mount and user add -----------------------------------------------------------------
+
+fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsigned n,
+                         stage_say_fn fn, void *arg) {
+    fs_owners_t o = owners_read(ours);
+    fs_set_card_owners(o);
+    if (o != FS_OWNERS_OURS) {
+        say(fn, arg, "owners: not adopted, for root alone: %s",
+            o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);
+        return o;
+    }
+    work_t *w = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*w));
+    if (!w) {
+        say(fn, arg, "owners: out of memory; the repair and the sweep wait for the next mount");
+        return o;
+    }
+    repair_layout(fn, arg);
+    user_dirs(w, 0, "root", fn, arg);
+    for (unsigned i = 0; i < n; i++)
+        user_dirs(w, users[i].uid, users[i].name, fn, arg);
+    sweep(w, users, n, fn, arg);
+    heap_release(HEAP_FILES, w);
+    return o;
+}
+
+fs_err_t owners_user_add(const owners_user_t *u, stage_say_fn fn, void *arg) {
+    if (!fs_card_id() || fs_card_owners() != FS_OWNERS_OURS)
+        return FS_NOCARD;
+    work_t *w = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*w));
+    if (!w)
+        return FS_NOMEM;
+    fs_err_t err = user_dirs(w, u->uid, u->name, fn, arg);
+    heap_release(HEAP_FILES, w);
+    return err;
+}

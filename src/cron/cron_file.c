@@ -5,6 +5,7 @@
 // layer (src/fs). Apart from cron_board.c so that a host test runs it over the card in memory.
 
 #include <stdint.h>
+#include <string.h>
 
 #include "core/heaptag.h"
 #include "cron/cron_port.h"
@@ -61,7 +62,10 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
         return "not enough memory";
     const char *why = NULL;
     size_t put = 0;
-    if (fs_open(f, CRON_CRED, path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) != FS_OK) {
+    // The table is private (0600, docs/design/permissions.md §5), and so is every file written
+    // for it. A .part takes the mode of the table it is renamed over (0600 for a new one).
+    if (fs_open(f, CRON_CRED, path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE) !=
+        FS_OK) {
         why = "can't be written";
     } else {
         if (fs_write(f, buf, len, &put) != FS_OK || put != len)
@@ -70,6 +74,13 @@ const char *cron_port_write(const char *path, const char *buf, size_t len) {
             why = "the card failed";
     }
     heap_release(HEAP_SHELL, f);
+    size_t n = strlen(path);
+    char dest[48];
+    if (!why && n > 5 && n - 5 < sizeof(dest) && !strcmp(path + n - 5, ".part")) {
+        memcpy(dest, path, n - 5);
+        dest[n - 5] = '\0';
+        fs_take_mode(CRON_CRED, path, dest, FS_MODE_FILE_PRIVATE);
+    }
     return why;
 }
 

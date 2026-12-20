@@ -207,6 +207,23 @@ TEST(someone_elses_tilde_edit_survives_a_save) {
     quit();
 }
 
+// A save keeps the file's mode: the temporary is private while written, then takes x's mode
+// before its rename (permissions.md §5).
+TEST(a_save_keeps_the_files_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0750), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0750);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    quit();
+}
+
 // A newer x.~edit beside x is a finished save cut before its rename: it is what opens, and
 // Ctrl-S installs it (F183).
 TEST(a_newer_tilde_edit_is_a_finished_save) {
@@ -568,6 +585,7 @@ TEST(the_mem_limit_raises_the_largest_file) {
 TEST_MAIN(
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
+    RUN(a_save_keeps_the_files_mode);
     RUN(only_a_tilde_edit_is_recovered);
     RUN(a_file_changed_since_open_is_not_overwritten_unasked);
     RUN(our_own_leftover_is_replaced);

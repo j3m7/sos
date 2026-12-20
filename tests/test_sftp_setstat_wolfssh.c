@@ -17,6 +17,7 @@
 
 #include "fuzz/fake_lwip.h"
 #include "fuzz/sshd_harness.h"
+#include "fs/fs.h"
 #include "test.h"
 
 // --- building the client's messages --------------------------------------------------------------
@@ -63,6 +64,7 @@ static void sftp(uint8_t type, uint32_t id, const uint8_t *body, size_t n) {
 }
 
 #define ATTR_SIZE   0x1
+#define ATTR_UIDGID 0x2
 #define ATTR_PERM   0x4
 #define ATTR_TIME   0x8
 #define T_SRC       1700000000u
@@ -81,8 +83,12 @@ static void setstat(uint8_t type, uint32_t id, const char *path, uint32_t flags)
         p = put32(p, 0);
         p = put32(p, 3);
     }
+    if (flags & ATTR_UIDGID) {                      // "nobody"'s, the session's own
+        p = put32(p, 65534);
+        p = put32(p, 65534);
+    }
     if (flags & ATTR_PERM)
-        p = put32(p, 0644);
+        p = put32(p, 0640);
     if (flags & ATTR_TIME) {
         p = put32(p, T_SRC);
         p = put32(p, T_SRC);
@@ -190,15 +196,27 @@ TEST(setstat_and_fsetstat_reach_sos) {
     setstat(10, 4, NULL, ATTR_SIZE);                     // a size
     setstat(9, 5, "/sys/log/syslog", ATTR_PERM);         // a protected path: refused
     setstat(9, 6, "/missing", ATTR_TIME);                // no such file: refused
+    setstat(9, 8, "/home/notes.txt", ATTR_PERM);         // root's file: not the session's
+    setstat(9, 9, "/up.txt", ATTR_UIDGID);               // its own owner again: no change
     p = b;                                               // CLOSE handle 0
     const uint8_t handle0[8] = {0};
     p = putstr(p, handle0, sizeof(handle0));
     sftp(4, 7, b, (size_t)(p - b));
 
     sh_begin(SH_LOGGED_IN);
+    // The session is "nobody" here (no session named to sftp_fs.c): /up.txt is made its own, so
+    // its mode is the session's to set (permissions.md §3).
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/up.txt", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
     send_all();
     CHECK_EQ(sh_reached(), SH_SFTP);
     collect();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/notes.txt", &st), FS_OK);
+    CHECK_EQ(st.mode, 0644);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/up.txt", &st), FS_OK);
+    CHECK_EQ(st.mode, 0640);                        // the session's chmod, carried out
+    CHECK(status_of(8) > FX_OK);
+    CHECK_EQ(status_of(9), FX_OK);
     CHECK_EQ(status_of(2), FX_OK);
     CHECK_EQ(status_of(3), FX_OK);
     CHECK_EQ(status_of(4), FX_OK);

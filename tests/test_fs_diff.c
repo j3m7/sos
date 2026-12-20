@@ -37,7 +37,11 @@
 // length counted again). tests/test_fs_layer.c, which runs on both backends, has the first
 // two and the card change; the volume calls are each backend's own (fs_mem.c's list).
 //
-// ctest runs a fixed set of seeds. By hand: test_fs_diff --seeds N [--from S] [--steps K].
+// Each step is made by one of two users or root, drawn (--as below), and the owners and modes the
+// creates give are compared with the rest.
+//
+// ctest runs a fixed set of seeds. By hand: test_fs_diff --seeds N [--from S] [--steps K]
+// [--as 0|1|2] (all three, the users alone, root alone).
 
 #include <stdint.h>
 #include <stdio.h>
@@ -353,9 +357,25 @@ static void root_words(char *line) {
     snprintf(line + len, LINE - len, " | / %s %s", code(err), words);
 }
 
+// Who makes and changes things (docs/design/permissions.md §3): two users and root, drawn per
+// step with --as 0 (the default), the users alone with --as 1, root alone with --as 2. Files
+// take their maker's owner, a mode is changed by its owner and root, an owner by root.
+static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
+static const fs_cred_t BOB = { .uid = 1001, .gid = 1001 };
+static const fs_cred_t *const creds[] = { &ALICE, &BOB, &FS_ROOT };
+static const char *const cred_names[] = { "alice", "bob", "root" };
+static unsigned as_mode;
+
+static unsigned draw_cred(void) {
+    return as_mode == 1 ? below(2) : as_mode == 2 ? 2 : below(3);
+}
+
 // One step: what it did and what came back, in words that must be the same on both sides.
 static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
     static uint8_t buf[4096], got_buf[4096];
+    unsigned c = draw_cred();
+    const fs_cred_t *who = creds[c];
+    const char *as = cred_names[c];
     unsigned s = below(SLOTS);
     slot_t *sl = &slots[s];
     char path[PATH], to[PATH];
@@ -369,7 +389,9 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
             return;
         }
         unsigned flags = open_flags[below(sizeof open_flags / sizeof *open_flags)];
-        fs_err_t err = fs_open(&sl->f, &FS_USER, path, flags);
+        if ((flags & FS_O_CREATE) && below(4) == 0)
+            flags |= FS_O_PRIVATE;
+        fs_err_t err = fs_open(&sl->f, who, path, flags);
         const char *id_words = "";
         if (err == FS_OK) {
             // The handle's identity is the path's: what a caller compares to see the same file.
@@ -383,7 +405,8 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
                      : id.ino == st.id.ino && id.gen == st.id.gen ? ", id as stat's"
                      : ", id not stat's";
         }
-        snprintf(out, cap, "open %u %s %#x: %s%s", s, shown(path), flags, code(err), id_words);
+        snprintf(out, cap, "open %u %s %#x as %s: %s%s", s, shown(path), flags, as, code(err),
+                 id_words);
         return;
     }
     case 3:
@@ -435,11 +458,14 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
             break;
         close_slot(out, cap, s);
         return;
-    case 10:
-        snprintf(out, cap, "mkdir %s: %s", shown(path), code(fs_mkdir(&FS_USER, path)));
+    case 10: {
+        unsigned flags = below(4) == 0 ? FS_O_PRIVATE : 0;
+        snprintf(out, cap, "mkdir %s %#x as %s: %s", shown(path), flags, as,
+                 code(fs_mkdir_flags(who, path, flags)));
         return;
+    }
     case 11:
-        snprintf(out, cap, "remove %s: %s", shown(path), code(fs_remove(&FS_USER, path)));
+        snprintf(out, cap, "remove %s as %s: %s", shown(path), as, code(fs_remove(who, path)));
         return;
     case 12:
     case 13: {
@@ -452,23 +478,23 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
             snprintf(path, sizeof path, "/%s", d);
             snprintf(a, sizeof a, "/%s/%s", d, pool[below(3)]);
             snprintf(b, sizeof b, "/%s/%s", d, pool[3 + below(3)]);
-            fs_err_t made = fs_mkdir(&FS_USER, path), put[2];
+            fs_err_t made = fs_mkdir(who, path), put[2];
             for (int i = 0; i < 2; i++) {
                 fs_file_t f;
-                put[i] = fs_open(&f, &FS_USER, i ? b : a, FS_O_WRITE | FS_O_CREATE);
+                put[i] = fs_open(&f, who, i ? b : a, FS_O_WRITE | FS_O_CREATE);
                 if (put[i] == FS_OK)
                     put[i] = fs_close(&f);
             }
-            fs_err_t replaced = fs_rename(&FS_USER, a, b, FS_RENAME_REPLACE);
-            snprintf(out, cap, "pair %s %s: mkdir %s, files %s %s, replace %s", shown(a),
-                     shown(b), code(made), code(put[0]), code(put[1]), code(replaced));
+            fs_err_t replaced = fs_rename(who, a, b, FS_RENAME_REPLACE);
+            snprintf(out, cap, "pair %s %s as %s: mkdir %s, files %s %s, replace %s", shown(a),
+                     shown(b), as, code(made), code(put[0]), code(put[1]), code(replaced));
             return;
         }
         random_path(to, sizeof to);
         unsigned flags = below(2) == 0 ? FS_RENAME_REPLACE : 0;
         char before[64];
         kinds(before, sizeof before, path, to);
-        fs_err_t renamed = fs_rename(&FS_USER, path, to, flags);
+        fs_err_t renamed = fs_rename(who, path, to, flags);
         snprintf(out, cap, "rename %s %s %u (%s): %s", shown(path), shown(to), flags, before,
                  code(renamed));
         return;
@@ -498,19 +524,19 @@ static void step(char *out, size_t cap, uint32_t seed, unsigned k) {
         int64_t t = pick < sizeof times / sizeof *times ? times[pick]
                                                         : clock_now - (int64_t)below(100000);
         snprintf(out, cap, "set_times %s %lld: %s, ok %d", shown(path), (long long)t,
-                 code(fs_set_times(&FS_USER, path, t)), fs_time_ok(t));
+                 code(fs_set_times(who, path, t)), fs_time_ok(t));
         return;
     }
     case 17: {
-        static const unsigned modes[] = { 0600, 0644, 0755, 0400, 0666 };
+        static const unsigned modes[] = { 0600, 0644, 0755, 0400, 0666, 04755, 01777, 010000 };
         if (below(2)) {
             unsigned mode = modes[below(sizeof modes / sizeof *modes)];
-            snprintf(out, cap, "set_mode %s %o: %s", shown(path), mode,
-                     code(fs_set_mode(&FS_SYSTEM, path, mode)));
+            snprintf(out, cap, "set_mode %s %o as %s: %s", shown(path), mode, as,
+                     code(fs_set_mode(who, path, mode)));
         } else {
             uint16_t uid = (uint16_t)(below(2) ? 1000 : 0), gid = (uint16_t)(below(2) ? 100 : 0);
-            snprintf(out, cap, "set_owner %s %u %u: %s", shown(path), (unsigned)uid, (unsigned)gid,
-                     code(fs_set_owner(&FS_SYSTEM, path, uid, gid)));
+            snprintf(out, cap, "set_owner %s %u %u as %s: %s", shown(path), (unsigned)uid,
+                     (unsigned)gid, as, code(fs_set_owner(who, path, uid, gid)));
         }
         return;
     }
@@ -593,6 +619,7 @@ int main(int argc, char **argv) {
     unsigned steps = arg(argc, argv, "--steps", 400);
     test_current = "seeds";
     unsigned stop = arg(argc, argv, "--stop", 5);
+    as_mode = arg(argc, argv, "--as", 0);
     for (int i = 1; i < argc; i++)
         full |= !strcmp(argv[i], "--full");
     unsigned failed = 0;

@@ -452,10 +452,12 @@ set(SOS_SOURCES_FILES
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
+    src/files/modes.c
     src/files/tail.c
     src/files/glob_fs.c
     src/files/walk.c
     src/files/stage.c
+    src/files/owners.c              # whose the card is, the repair, the homes (permissions.md §6)
     src/files/samepath.c
     src/files/path.c                # path resolution: only the card's commands call it (#1097)
     src/files/sums.c

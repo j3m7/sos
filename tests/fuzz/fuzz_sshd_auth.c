@@ -240,6 +240,12 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
                      .flags = shell_user_is_root(uid) ? FS_CRED_ROOT : 0 };
     return &c;
 }
+// files_home_dir() (files/files.h): no card here, so "/" for everyone.
+void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
+    (void)uid;
+    (void)name;
+    snprintf(out, cap, "/");
+}
 void sftp_fs_set_change_hook(sftp_fs_change_fn fn) { (void)fn; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 void mime_view_forget(const shell_t *sh) { (void)sh; }

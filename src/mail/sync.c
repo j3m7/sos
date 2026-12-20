@@ -742,7 +742,7 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
     y->ix_on = y->ix_pend_cap > 0 && o->state_file &&
                mail_index_path(o->state_file, true, ip, sizeof(ip));
     if (cap == 0 || !o->who || !o->folder || !o->folder_len || !o->maildir || !o->state_file ||
-        !stage_dir_for(o->state_file)) {
+        !stage_dir_for(o->who, o->state_file, NULL, 0)) {
         fail(y, "the sync's options aren't valid", NULL);
         return false;
     }
@@ -1354,7 +1354,8 @@ static void send_batch(mail_sync_t *y, uint32_t now_ms) {
         fail(y, "a message's file name doesn't fit", NULL);
         return;
     }
-    fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp,
+                           FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE);
     if (err != FS_OK) {
         stop_now(y, err_text(err));
         return;
@@ -1613,7 +1614,8 @@ static void finish_part(mail_sync_t *y) {
     for (unsigned k = 0; k < y->nbatch; k++)
         more = more || !y->batch[k].taken;
     if (more && !y->too_much && !y->write_failed) {
-        fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+        fs_err_t err = fs_open(&y->f, y->o.who, y->dl_tmp,
+                               FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE);
         if (err == FS_OK) {
             file_opened(y);
         } else {

@@ -436,6 +436,23 @@ TEST(wrap_key_known_answer) {
     CHECK(memcmp(key, other, 32) != 0);
 }
 
+// The configuration's id for /sys/owners (permissions.md §6): HMAC-SHA256 keyed by the owner
+// secret over its own label, cut to 8 bytes (the answer from Python's hmac). Not the card key's
+// first bytes, and another owner has another.
+TEST(owners_id_known_answer) {
+    uint8_t owner[32], id[SDCRYPT_OWNERS_ID_LEN], other[SDCRYPT_OWNERS_ID_LEN];
+    static const uint8_t want[SDCRYPT_OWNERS_ID_LEN] = {
+        0x52, 0x7d, 0x3b, 0xf9, 0xd5, 0x20, 0x52, 0x98,
+    };
+    for (unsigned i = 0; i < 32; i++)
+        owner[i] = (uint8_t)(0x80 + i);
+    CHECK_EQ(sdcrypt_owners_id(id, owner), SDCRYPT_OK);
+    CHECK_MEM(id, want, sizeof(want));
+    owner[31] ^= 1;
+    CHECK_EQ(sdcrypt_owners_id(other, owner), SDCRYPT_OK);
+    CHECK(memcmp(id, other, sizeof(id)) != 0);
+}
+
 // The cipher states are allocated (wolfCrypt's allocator): without memory each call says so,
 // leaves nothing behind (no key, no info, a zeroed sector), and a card with a header isn't
 // called locked or plain while one copy wasn't tried. With memory again, all is as before.
@@ -544,6 +561,7 @@ TEST(old_device_key_cards_are_not_opened) {
 
 TEST_MAIN(
     RUN(wrap_key_known_answer);
+    RUN(owners_id_known_answer);
     RUN(no_memory_for_the_cipher_state_is_said_and_leaves_nothing);
     RUN(another_owner_does_not_open_the_card);
     RUN(old_device_key_cards_are_not_opened);

@@ -84,6 +84,7 @@ static struct {
     unsigned queued;
     uint8_t asked;                  // `cron run`'s entry: started by the next cron_poll(), at the
                                     //   main loop's depth rather than under the typed line
+    uint32_t refused_card;          // the card not adopted that the log has said so for
 } st = {.minute = -1};
 
 static const char *add_check(const char *what, char *why, size_t size);
@@ -533,6 +534,16 @@ static void latch_marker(void) {
 
 // Starts entry n now; a refusal (no memory, a Lua script that can't start) is logged.
 static void task_start(unsigned n) {
+    // Nothing runs from a card that isn't adopted (docs/design/permissions.md §6), root's
+    // entries or anyone's, `cron run` too: said once a card.
+    if (!cron_port_card_adopted()) {
+        uint32_t card = cron_port_card();
+        if (st.refused_card != card)
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: no entry runs from this card: it "
+                    "isn't adopted ('sd info'); entry %u and the others are skipped", n);
+        st.refused_card = card;
+        return;
+    }
     latch_marker();
     loop_due_now();                 // its first step, or the next in the queue
     entry_t *e = &tab[n - 1];

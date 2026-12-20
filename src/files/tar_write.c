@@ -59,13 +59,14 @@ static size_t utf8_cut(const char *s, size_t len, size_t max) {
 // One header block: name and prefix as given (each fitting its field), the rest as the
 // arguments say, and its checksum.
 static void block(uint8_t *b, const char *name, size_t name_len, const char *prefix,
-                  size_t prefix_len, char type, uint64_t size, int64_t mtime, unsigned mode) {
+                  size_t prefix_len, char type, uint64_t size, int64_t mtime, unsigned mode,
+                  unsigned uid, unsigned gid) {
     memset(b, 0, TAR_BLOCK);
     memcpy(b + H_NAME, name, name_len);
     memcpy(b + H_PREFIX, prefix, prefix_len);
     octal(b + H_MODE, H_ID_LEN, mode);
-    octal(b + H_UID, H_ID_LEN, 0);
-    octal(b + H_GID, H_ID_LEN, 0);
+    octal(b + H_UID, H_ID_LEN, uid);
+    octal(b + H_GID, H_ID_LEN, gid);
     number(b + H_SIZE, H_NUM_LEN, size);
     number(b + H_MTIME, H_NUM_LEN, mtime > 0 ? (uint64_t)mtime : 0);
     b[H_TYPE] = (uint8_t)type;
@@ -123,11 +124,16 @@ static size_t pax(uint8_t *out, const char *full, size_t len, int64_t mtime) {
     memcpy(name, PAX_DIR, n);
     size_t take = utf8_cut(full + base, end - base, H_NAME_LEN - n);
     memcpy(name + n, full + base, take);
-    block(out, name, n + take, "", 0, 'x', rec, mtime, 0644);
+    block(out, name, n + take, "", 0, 'x', rec, mtime, 0644, 0, 0);
     return TAR_BLOCK + rec + tarw_pad(rec);
 }
 
 size_t tarw_header(uint8_t *out, const char *name, bool dir, uint64_t size, int64_t mtime) {
+    return tarw_header_owned(out, name, dir, size, mtime, dir ? 0755 : 0644, 0, 0);
+}
+
+size_t tarw_header_owned(uint8_t *out, const char *name, bool dir, uint64_t size, int64_t mtime,
+                         unsigned mode, uint16_t uid, uint16_t gid) {
     size_t len = strlen(name);
     if (!len || len > TAR_NAME_MAX - 2 || name[len - 1] == '/')
         return 0;
@@ -137,23 +143,24 @@ size_t tarw_header(uint8_t *out, const char *name, bool dir, uint64_t size, int6
         full[len++] = '/';
     full[len] = '\0';
     char type = dir ? '5' : '0';
-    unsigned mode = dir ? 0755 : 0644;
+    mode &= 07777;
     if (dir)
         size = 0;
     if (len <= H_NAME_LEN) {
-        block(out, full, len, "", 0, type, size, mtime, mode);
+        block(out, full, len, "", 0, type, size, mtime, mode, uid, gid);
         return TAR_BLOCK;
     }
     // prefix '/' name: the prefix up to 155 bytes, the name 1 to 100.
     size_t lo = len - H_NAME_LEN - 1, hi = len - 2 < H_PREFIX_LEN ? len - 2 : H_PREFIX_LEN;
     for (size_t i = hi; i >= lo && i > 0; i--) {
         if (full[i] == '/') {
-            block(out, full + i + 1, len - i - 1, full, i, type, size, mtime, mode);
+            block(out, full + i + 1, len - i - 1, full, i, type, size, mtime, mode, uid, gid);
             return TAR_BLOCK;
         }
     }
     size_t at = pax(out, full, len, mtime);
-    block(out + at, full, utf8_cut(full, len, H_NAME_LEN), "", 0, type, size, mtime, mode);
+    block(out + at, full, utf8_cut(full, len, H_NAME_LEN), "", 0, type, size, mtime, mode, uid,
+          gid);
     return at + TAR_BLOCK;
 }
 

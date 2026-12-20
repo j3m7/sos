@@ -41,6 +41,16 @@ typedef enum {
 } cardkey_result_t;
 cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]);
 
+// The configuration's id for /sys/owners (files/owners.h, docs/design/permissions.md §6): derived
+// from the owner secret alone (sdcrypt_owners_id(), another label than the card key's), so `setup`
+// and `config reset` make it anew. Not a secret. False with no owner secret (or no memory).
+#define CARDKEY_OWNERS_ID_LEN 8
+bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]);
+
+// Before `sd format`: make sure there is an owner secret, as cardkey_ensure() does, for any card
+// (no root secret needed). False if that isn't possible.
+bool cardkey_owner_ready(void);
+
 // Before formatting an encrypted card: make sure there is an owner secret, making one and
 // saving the configuration if there wasn't. False if that isn't possible.
 bool cardkey_ensure(void);

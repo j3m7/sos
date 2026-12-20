@@ -52,15 +52,16 @@ static void check_unprotected(const char *path) {
 static const fs_backend_t *mem;         // fs_mem's table
 static fs_backend_t checked;            // the same, with the checks in front
 
-static fs_err_t c_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
+static fs_err_t c_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
+                       fs_key_t *key) {
     if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
         check_unprotected(path);
-    return mem->open(f, path, flags, key);
+    return mem->open(f, who, path, flags, key);
 }
 
-static fs_err_t c_mkdir(const char *path) {
+static fs_err_t c_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     check_unprotected(path);
-    return mem->mkdir(path);
+    return mem->mkdir(who, path, flags);
 }
 
 static fs_err_t c_remove(const char *path) {

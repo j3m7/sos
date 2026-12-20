@@ -1200,9 +1200,13 @@ static int ext4_trunc_dir(struct ext4_mountpoint *mp,
  * NOTICE: if filetype is equal to EXT4_DIRENTRY_UNKNOWN,
  * any filetype of the target dir entry will be accepted.
  */
-static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
-			      int ftype, uint32_t *parent_inode,
-			      uint32_t *name_off)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `owner` for what a create
+ * makes (NULL: ext4_fs_alloc_inode()'s defaults); ext4_generic_open2() is
+ * this with none. */
+static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
+				   int ftype, uint32_t *parent_inode,
+				   uint32_t *name_off,
+				   const struct ext4_inode_owner *owner)
 {
 	bool is_goal = false;
 	uint32_t imode = EXT4_INODE_MODE_DIRECTORY;
@@ -1280,8 +1284,18 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 
 			/*O_CREAT allows create new entry*/
 			struct ext4_inode_ref child_ref;
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a
+			 * directory on the way gets the owner, and execute
+			 * where the bits give read. */
+			struct ext4_inode_owner way;
+			const struct ext4_inode_owner *made = owner;
+			if (owner && !is_goal) {
+				way = *owner;
+				way.mode |= (way.mode & 0444) >> 2;
+				made = &way;
+			}
 			r = ext4_fs_alloc_inode(fs, &child_ref,
-					is_goal ? ftype : EXT4_DE_DIR);
+					is_goal ? ftype : EXT4_DE_DIR, made);
 
 			if (r != EOK)
 				break;
@@ -1387,9 +1401,21 @@ static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
 
 /****************************************************************************/
 
+/* Changed by SOS: see ext4_generic_open_owned(). */
+static int ext4_generic_open2(ext4_file *f, const char *path, int flags,
+			      int ftype, uint32_t *parent_inode,
+			      uint32_t *name_off)
+{
+	return ext4_generic_open_owned(f, path, flags, ftype, parent_inode,
+				       name_off, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): `owner`, as in
+ * ext4_generic_open_owned(). */
 static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 			     bool file_expect, uint32_t *parent_inode,
-			     uint32_t *name_off)
+			     uint32_t *name_off,
+			     const struct ext4_inode_owner *owner)
 {
 	uint32_t iflags;
 	int filetype;
@@ -1412,8 +1438,8 @@ static int ext4_generic_open(ext4_file *f, const char *path, const char *flags,
 			return r;
 	}
 
-	r = ext4_generic_open2(f, path, iflags, filetype, parent_inode,
-				name_off);
+	r = ext4_generic_open_owned(f, path, iflags, filetype, parent_inode,
+				    name_off, owner);
 
 	if (iflags & O_CREAT) {
 		if (r == EOK)
@@ -1996,7 +2022,7 @@ int ext4_fopen(ext4_file *file, const char *path, const char *flags)
 	EXT4_MP_LOCK(mp);
 
 	ext4_block_cache_write_back(mp->fs.bdev, 1);
-	r = ext4_generic_open(file, path, flags, true, 0, 0);
+	r = ext4_generic_open(file, path, flags, true, 0, 0, NULL);
 	ext4_block_cache_write_back(mp->fs.bdev, 0);
 
 	EXT4_MP_UNLOCK(mp);
@@ -2004,6 +2030,13 @@ int ext4_fopen(ext4_file *file, const char *path, const char *flags)
 }
 
 int ext4_fopen2(ext4_file *file, const char *path, int flags)
+{
+	return ext4_fopen_owned(file, path, flags, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
+		     const struct ext4_inode_owner *owner)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
 	int r;
@@ -2024,8 +2057,8 @@ int ext4_fopen2(ext4_file *file, const char *path, int flags)
 		r = ext4_trans_start(mp);
 
 	if (r == EOK)
-		r = ext4_generic_open2(file, path, flags, filetype, NULL,
-				       NULL);
+		r = ext4_generic_open_owned(file, path, flags, filetype, NULL,
+					    NULL, owner);
 
 	if (flags & O_CREAT) {
 		if (r == EOK)
@@ -3545,7 +3578,8 @@ int ext4_dir_rm(const char *path)
 	struct ext4_fs *const fs = &mp->fs;
 
 	/*Check if exist.*/
-	r = ext4_generic_open(&f, path, "r", false, &inode_up, &name_off);
+	r = ext4_generic_open(&f, path, "r", false, &inode_up, &name_off,
+			      NULL);
 	if (r != EOK) {
 		EXT4_MP_UNLOCK(mp);
 		return r;
@@ -3799,6 +3833,12 @@ int ext4_dir_mv(const char *path, const char *new_path)
 
 int ext4_dir_mk(const char *path)
 {
+	return ext4_dir_mk_owned(path, NULL);
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_dir_mk_owned(const char *path, const struct ext4_inode_owner *owner)
+{
 	int r;
 	ext4_file f;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -3812,12 +3852,12 @@ int ext4_dir_mk(const char *path)
 	EXT4_MP_LOCK(mp);
 
 	/*Check if exist.*/
-	r = ext4_generic_open(&f, path, "r", false, 0, 0);
+	r = ext4_generic_open(&f, path, "r", false, 0, 0, NULL);
 	if (r == EOK)
 		goto Finish;
 
 	/*Create new directory.*/
-	r = ext4_generic_open(&f, path, "w", false, 0, 0);
+	r = ext4_generic_open(&f, path, "w", false, 0, 0, owner);
 
 Finish:
 	EXT4_MP_UNLOCK(mp);
@@ -3833,7 +3873,7 @@ int ext4_dir_open(ext4_dir *dir, const char *path)
 		return ENOENT;
 
 	EXT4_MP_LOCK(mp);
-	r = ext4_generic_open(&dir->f, path, "r", false, 0, 0);
+	r = ext4_generic_open(&dir->f, path, "r", false, 0, 0, NULL);
 	dir->next_off = 0;
 	EXT4_MP_UNLOCK(mp);
 	return r;

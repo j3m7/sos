@@ -44,10 +44,11 @@ static bool at_or_below(const char *cp, const char *dp) {
     return !strncmp(cp, dp, n) && (cp[n] == '\0' || cp[n] == '/');
 }
 
-static fs_err_t g_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
+static fs_err_t g_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
+                       fs_key_t *key) {
     if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
         guard("open", path);
-    return mem->open(f, path, flags, key);
+    return mem->open(f, who, path, flags, key);
 }
 
 // With the fake lwIP linked (the sshd harness): closing a file, which on the board writes the
@@ -67,9 +68,9 @@ static fs_err_t g_readdir(fs_dir_store_t *d, fs_stat_t *st) {
     return mem->readdir(d, st);
 }
 
-static fs_err_t g_mkdir(const char *path) {
+static fs_err_t g_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     guard("mkdir", path);
-    return mem->mkdir(path);
+    return mem->mkdir(who, path, flags);
 }
 
 static fs_err_t g_remove(const char *path) {
@@ -161,9 +162,10 @@ void memcard_reset(void) {
         {"/home", NULL}, {"/home/notes.txt", "notes\n"}, {"/up.txt", "hello\n"},
     };
     for (size_t i = 0; i < sizeof(start) / sizeof(start[0]); i++) {
+        // A directory past the oracle, as the firmware's own (FS_SYSTEM).
         fs_err_t err = start[i].data ? fs_mem_put(start[i].path, start[i].data,
                                                   strlen(start[i].data))
-                                     : mem->mkdir(start[i].path);     // past the oracle
+                                     : mem->mkdir(&FS_SYSTEM, start[i].path, 0);
         if (err != FS_OK)
             abort();
     }

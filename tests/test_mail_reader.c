@@ -101,6 +101,8 @@ const fs_cred_t *files_cred(const shell_t *sh) {
     (void)sh;
     return &FS_USER;
 }
+// The first view file, in FS_USER's staging directory (mime_view.c).
+#define VIEW0 "/var/tmp/65534/mail-view-0.txt"
 bool files_write_allowed(const shell_t *sh, const char *path) {
     (void)sh; (void)path;
     return true;
@@ -647,7 +649,7 @@ TEST(enter_reads_the_message_in_the_pager_and_marks_it_seen_in_the_file_it_renam
     CHECK(!lock_held());                                     // the render gave the mail lock back
     char text[4096];
     size_t n = 0;
-    CHECK_EQ(fs_mem_get("/var/tmp/mail-view-0.txt", text, sizeof(text) - 1, &n), FS_OK);
+    CHECK_EQ(fs_mem_get(VIEW0, text, sizeof(text) - 1, &n), FS_OK);
     text[n < sizeof(text) ? n : sizeof(text) - 1] = '\0';
     CHECK(strstr(text, "Body of message 3") != NULL);
     keys("q");                                          // back to the list

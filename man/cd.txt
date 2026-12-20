@@ -5,8 +5,11 @@ SYNOPSIS
     cd [<dir>]
 
 DESCRIPTION
-    Changes this shell's working directory, to '/' without an argument. Each
-    shell (the console, every SSH session) has its own; paths given to the
+    Changes this shell's working directory; without an argument, to the
+    user's home, /home/<name>, and to '/' for root, with no card, or on a card
+    that isn't adopted ('man sd', OWNERS). Each shell (the console, every SSH
+    session) has its own, and a user's SSH shell and SFTP session start in
+    the home ('scp file alice@<device-ip>:' lands there); paths given to the
     file commands are relative to it unless they start with '/'.
 
 SEE ALSO

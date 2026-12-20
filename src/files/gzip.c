@@ -127,6 +127,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     }
     const char *why;
+    fs_take_mode(files_cred(sh), j->part_path, j->out_path, FS_MODE_FILE);
     files_install_t r = files_install_part(sh, j->cmd, "output", j->part_path, j->out_path,
                                            j->force, &why);
     if (r != FILES_INSTALLED) {
@@ -277,7 +278,8 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     // A new .part only: one already there is someone's file (#556).
     if (!j->to_out && (err = fs_open(&j->out, who, j->part_path,
-                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL)) != FS_OK) {
+                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL |
+                                         FS_O_PRIVATE)) != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else

@@ -50,6 +50,9 @@ static fs_card_t card_seen;             // the backend's card id at the last cal
 // backend's id is 0 already.
 static bool unmounted;
 static fs_card_t last_mounted;          // the card id when the volume was last let go
+// Whose the card is (fs_set_card_owners()), for the card `owners_card` alone: 0 is none.
+static fs_owners_t owners;
+static fs_card_t owners_card;
 
 // The volume is let go: the card it was is kept for fs_card_last().
 static void let_go(void) {
@@ -154,7 +157,47 @@ static void part_drop(fs_part_t *part) {
 // credential): a protected path (/sys, /var itself, /var/conf) is changed only with root's flag
 // or by the firmware from fixed sources. The flag, never the uid.
 bool fs_may_change(const fs_cred_t *who, const char *path) {
-    return !path_is_protected(path) || (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM));
+    return !path_is_protected(path) || fs_cred_is_root(who);
+}
+
+bool fs_cred_is_root(const fs_cred_t *who) {
+    return (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM)) != 0;
+}
+
+// The card seen last (follow_card() first, where the card mounted now must decide).
+static fs_owners_t owners_seen(void) {
+    return !unmounted && owners_card && owners_card == card_seen ? owners : FS_OWNERS_UNSET;
+}
+
+static bool not_adopted(fs_owners_t o) {
+    return o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER;
+}
+
+fs_owners_t fs_card_owners(void) {
+    fs_enter();
+    follow_card();
+    fs_owners_t o = owners_seen();
+    fs_leave();
+    return o;
+}
+
+bool fs_card_not_adopted(void) {
+    return not_adopted(fs_card_owners());
+}
+
+// The refusal on a card that isn't adopted (permissions.md §6): every ordinary credential, on
+// every path. Asked after follow_card(), so it is the card mounted now that decides.
+static bool card_refuses(const fs_cred_t *who) {
+    return !fs_cred_is_root(who) && not_adopted(owners_seen());
+}
+
+// Root and the system make as uid 0, never as whatever uid their credential carries.
+fs_owner_t fs_made_owner(const fs_cred_t *who, bool dir, unsigned flags) {
+    bool root = fs_cred_is_root(who);
+    unsigned mode = (flags & FS_O_PRIVATE) ? (dir ? FS_MODE_DIR_PRIVATE : FS_MODE_FILE_PRIVATE)
+                                           : (dir ? FS_MODE_DIR : FS_MODE_FILE);
+    return (fs_owner_t){ .uid = root ? 0 : who->uid, .gid = root ? 0 : who->gid,
+                         .mode = (uint16_t)(mode & ~FS_UMASK) };
 }
 
 static fs_err_t table_err(fs_table_result_t r) {
@@ -202,7 +245,8 @@ static bool path_ok(const char *path) {
 }
 
 static bool flags_valid(unsigned flags) {
-    if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND))
+    if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND |
+                  FS_O_PRIVATE))
         return false;
     if (!(flags & (FS_O_READ | FS_O_WRITE)))
         return false;
@@ -267,7 +311,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     }
 
     fs_key_t opened;
-    fs_err_t err = backend->open(&f->store, path, flags, &opened);
+    fs_err_t err = backend->open(&f->store, who, path, flags, &opened);
     if (err != FS_OK) {
         fs_table_close(&ticket);
         return err;
@@ -308,6 +352,8 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
         err = FS_INVAL;
     else if ((flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND)) &&
              !fs_may_change(who, path))
+        err = FS_ACCES;
+    else if (card_refuses(who))
         err = FS_ACCES;
     else if (!backend)
         err = FS_NOCARD;
@@ -439,11 +485,11 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     assert(who && path);
-    (void)who;                          // no rule limits reading yet: the user model's (§4.1)
     memset(st, 0, sizeof *st);
     fs_enter();
     follow_card();
-    fs_err_t err = !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
+    // No rule limits reading yet (the user model's, §4.1), but a card that isn't adopted.
+    fs_err_t err = card_refuses(who) ? FS_ACCES : !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
     fs_leave();
     return err;
 }
@@ -467,7 +513,10 @@ fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
     fs_err_t err = FS_NOCARD;
     if (backend) {
         int rec = record_free();
-        err = rec < 0 ? FS_NFILE : !path_ok(path) ? FS_INVAL : backend->opendir(&d->store, path);
+        err = rec < 0              ? FS_NFILE
+              : card_refuses(who)  ? FS_ACCES
+              : !path_ok(path)     ? FS_INVAL
+                                   : backend->opendir(&d->store, path);
         if (err == FS_OK)
             record_fill(rec, &d->part, d, who, true);
     }
@@ -540,14 +589,22 @@ static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
     if (!fs_may_change(who, path))
         return FS_ACCES;
     follow_card();
+    if (card_refuses(who))
+        return FS_ACCES;
     return !backend ? FS_NOCARD : path_ok(path) ? FS_OK : FS_INVAL;
 }
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path) {
+    return fs_mkdir_flags(who, path, 0);
+}
+
+fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && (flags & ~FS_O_PRIVATE))
+        err = FS_INVAL;
     if (err == FS_OK)
-        err = backend->mkdir(path);
+        err = backend->mkdir(who, path, flags);
     fs_leave();
     return err;
 }
@@ -597,18 +654,46 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     return err;
 }
 
+// The one test before step 7 (permissions.md §3, §15): a mode is its owner's to change, and
+// root's. The file's owner and kind from the backend; a static, as every call here runs whole
+// on core 0, and 288 bytes there are better not on the stack.
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
+    static fs_stat_t st;
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && mode > 07777)
+        err = FS_INVAL;
     if (err == FS_OK)
+        err = backend->stat(path, &st);
+    if (err == FS_OK && !fs_cred_is_root(who) && st.uid != who->uid)
+        err = FS_ACCES;
+    if (err == FS_OK) {
+        mode &= ~FS_MODE_SETID;
+        if (st.kind != FS_KIND_DIR)
+            mode &= ~FS_MODE_STICKY;
         err = backend->set_mode(path, mode);
+    }
     fs_leave();
     return err;
 }
 
+fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
+    static fs_stat_t st;            // 288 bytes off the stack; core 0 alone calls the layer
+    unsigned mode = fs_stat(who, dest, &st) == FS_OK && st.kind == FS_KIND_FILE
+                        ? st.mode & 0777u
+                        : fresh & 0777u & ~FS_UMASK;
+    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);
+}
+
+// Root's alone (permissions.md §3), and never of a file someone has open: refused as busy, as
+// a remove of it is.
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && !fs_cred_is_root(who))
+        err = FS_ACCES;
+    if (err == FS_OK)
+        err = clear_to_change(path, false);
     if (err == FS_OK)
         err = backend->set_owner(path, uid, gid);
     fs_leave();
@@ -664,6 +749,12 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
         let_go();
     }
     restart_card();
+    if (m == FS_MOUNTED) {
+        // Not adopted until owners_mount() has read /sys/owners and widened it (fs_set_card_owners()):
+        // a mount nothing has judged refuses the ordinary credentials, never lets them in.
+        owners = FS_OWNERS_NONE;
+        owners_card = card_seen;
+    }
     fs_leave();
     return m;
 }
@@ -725,6 +816,14 @@ void fs_no_card(fs_why_t *why) {
         *why = backend->no_card;
     else
         why_nocard(why);
+}
+
+void fs_set_card_owners(fs_owners_t o) {
+    fs_enter();
+    follow_card();
+    owners = o;
+    owners_card = unmounted ? 0 : card_seen;
+    fs_leave();
 }
 
 void fs_card_event(fs_card_event_t e) {
@@ -823,6 +922,11 @@ static const char *const words[] = {
 };
 
 const char *fs_strerror(fs_err_t err) {
+    // On a card that isn't adopted every refusal an ordinary user meets is that one (fs.h).
+    // Words only: the card as the last call saw it, with no call into the backend.
+    fs_owners_t o = owners_seen();
+    if (err == FS_ACCES && not_adopted(o))
+        return o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY;
     if ((unsigned)err < sizeof words / sizeof words[0] && words[err])
         return words[err];
     return "Unknown";

@@ -43,8 +43,10 @@
 //   - Identity (decision 23): a number and a generation from the moment an entry is made, the
 //     same from open, stat, a listing and the key lookup; the root's is (2, 0). A later entry
 //     may take a removed one's number, never its generation.
-//   - Mode 0644 for a new file and 0755 for a new directory, the root 0777; uid and gid 0.
-//     fs_set_mode() and fs_set_owner() change them, on a directory named by itself too.
+//   - A new file or directory has fs_made_owner()'s owner and mode for the credential that made
+//     it (0644 or 0755, private 0600 or 0700); the root 0777 and uid and gid 0, and so is what
+//     fs_mem_put() makes. fs_set_mode() and fs_set_owner() change them, on a directory named by
+//     itself too.
 //   - The card id moves on at fs_mem_reset() and fs_mem_card_change(); a card change forgets
 //     open directories and files. A format starts from an empty root with the clock's time
 //     and mode 0777; another card (fs_mem_card_change(false)) from one with time 0, as the
@@ -319,13 +321,16 @@ static void dir_changed(int dir) {
     node_at(dir)->mtime = clock_stamp();
 }
 
-static int node_new(int parent, const char *name, bool dir) {
+// `owner`: NULL for uid and gid 0 and 0644 or 0755.
+static int node_new(int parent, const char *name, bool dir, const fs_owner_t *owner) {
     for (int i = 0; i < FS_MEM_ENTRIES; i++) {
         if (nodes[i].used)
             continue;
         node_t *nd = &nodes[i];
         *nd = (node_t){ .used = true, .dir = dir, .parent = parent, .serial = ++serials,
-                        .mtime = clock_stamp(), .mode = dir ? 0755 : 0644 };
+                        .mtime = clock_stamp(),
+                        .mode = owner ? owner->mode : dir ? FS_MODE_DIR : FS_MODE_FILE,
+                        .uid = owner ? owner->uid : 0, .gid = owner ? owner->gid : 0 };
         strcpy(nd->name, name);
         dir_changed(parent);
         return i;
@@ -397,7 +402,8 @@ static fs_key_t key_for(int i) {
 
 // --- files ----------------------------------------------------------------------------------
 
-static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_key_t *key) {
+static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *path,
+                       unsigned flags, fs_key_t *key) {
     if (flags & ~FS_O_READ)
         write_opens++;
     CALL(FS_MEM_OPEN);
@@ -423,7 +429,8 @@ static fs_err_t m_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
             return FS_NOENT;
         if (w.dir_only)
             return FS_ISDIR;            // a file can't be made with a '/' after it
-        w.node = node_new(w.dir, w.name, false);
+        fs_owner_t owner = fs_made_owner(who, false, flags);
+        w.node = node_new(w.dir, w.name, false, &owner);
         if (w.node == NONE)
             return FS_NOSPC;
         written = true;
@@ -681,7 +688,7 @@ static fs_err_t m_closedir(fs_dir_store_t *s) {
     return FS_OK;
 }
 
-static fs_err_t m_mkdir(const char *path) {
+static fs_err_t m_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     CALL(FS_MEM_MKDIR);
     walk_t w;
     fs_err_t err = walk(path, &w);
@@ -689,7 +696,8 @@ static fs_err_t m_mkdir(const char *path) {
         return err;
     if (w.node != NONE)
         return FS_EXIST;                // a directory named by itself too
-    if (node_new(w.dir, w.name, true) == NONE)
+    fs_owner_t owner = fs_made_owner(who, true, flags);
+    if (node_new(w.dir, w.name, true, &owner) == NONE)
         return FS_NOSPC;
     return FS_OK;
 }
@@ -1052,7 +1060,7 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
         fs_err_t err = walk(dir, &w);
         if (err != FS_OK)
             return err;
-        if (w.node == NONE && node_new(w.dir, w.name, true) == NONE)
+        if (w.node == NONE && node_new(w.dir, w.name, true, NULL) == NONE)
             return FS_NOSPC;
     }
     walk_t w;
@@ -1062,7 +1070,7 @@ fs_err_t fs_mem_put(const char *path, const void *data, size_t n) {
     if (w.origin)
         return FS_INVAL;
     if (w.node == NONE) {
-        w.node = node_new(w.dir, w.name, false);
+        w.node = node_new(w.dir, w.name, false, NULL);
         if (w.node == NONE)
             return FS_NOSPC;
     } else if (nodes[w.node].dir) {
