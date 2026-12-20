@@ -22,7 +22,20 @@
 # through a macro is listed where the macro is defined: its uses are the macro's name, not the
 # credential's.
 #
-#   tools/lint-fixed-creds.py [<checkout>] [<list>]   (`just lint`, ctest lint_fixed_creds)
+# The second half (permissions.md §14, "Lint": the places that run a file from the card, §4), on its
+# own list tools/lint-run-files.allow:
+#   - every place that hands a card file's text to an interpreter (a call of script_command(), the
+#     sh command, or luaL_loadbuffer*(), Lua's loader) is a "site" on the list with its reason; a
+#     new one fails until it is added;
+#   - every use of FS_O_EXEC, the open "to run" (read and execute, tested at each open), outside
+#     the file layer is an "opens" entry, and the function must contain its token: a place that
+#     reads a script and no longer asks for the flag fails;
+#   - an entry that matches nothing is stale.
+#   opens <file>:<function> | <token> | <reason>
+#   site <file>:<function> | <reason>
+#
+#   tools/lint-fixed-creds.py [<checkout>] [<list>] [<run list>]   (`just lint`, ctest
+#   lint_fixed_creds)
 #
 # Exits 0 when clean, 1 listing what is wrong.
 
@@ -34,6 +47,8 @@ import sys
 root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..")
 allow_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "tools",
                                                                 "lint-fixed-creds.allow")
+run_path = sys.argv[3] if len(sys.argv) > 3 else os.path.join(root, "tools",
+                                                              "lint-run-files.allow")
 os.chdir(root)
 
 CRED = re.compile(
@@ -53,8 +68,9 @@ def blank(src):
     return LITERAL.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), src)
 
 
-def uses(path):
+def uses(path, pattern=None):
     """(line number, function or None, the line's text) for each use in the file."""
+    cred = pattern or CRED
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
     code = blank(text)
@@ -63,7 +79,7 @@ def uses(path):
     depth, head, func = 0, "", None
     for n, line in enumerate(code.split("\n"), 1):
         if depth == 0 and line.lstrip().startswith("#"):
-            if CRED.search(line):
+            if cred.search(line):
                 found.append((n, None, lines[n - 1]))
             head = ""
             continue
@@ -86,7 +102,7 @@ def uses(path):
             else:
                 if depth == 0:
                     head += piece + " "
-                if CRED.search(piece):
+                if cred.search(piece):
                     found.append((n, func if depth else None, lines[n - 1]))
     return found
 
@@ -135,6 +151,105 @@ for e in entries:
         name = f'"{e[2]}"' if e[2] else e[1]
         problems.append(f"{os.path.relpath(allow_path)}:{e[4]}: {e[0]}:{name} matches no use: "
                         "remove the entry")
+
+# --- the places that run a file (permissions.md §14) ------------------------------------------
+
+EXEC = re.compile(r"\bFS_O_EXEC\b")
+HAND = re.compile(r"\bscript_command\s*\(|\bluaL_loadbufferx?\s*\(|\bluaL_loadfilex?\s*\(")
+
+
+def function_bodies(path):
+    """{function name: body text, comments and literals blanked} for the functions of a file."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        code = blank(f.read())
+    # A preprocessor line is no part of a head (a #define's parenthesis would name the function).
+    code = re.sub(r"(?m)^[ \t]*#.*$", lambda m: " " * len(m.group(0)), code)
+    bodies, depth, head, func, start = {}, 0, "", None, 0
+    for m in re.finditer(r"[{};]|[^{};]+", code):
+        piece = m.group(0)
+        if piece == "{":
+            if depth == 0:
+                names = [x for x in NAME.findall(head) if x not in NOT_NAMES]
+                func = names[0] if names and head.rstrip().endswith(")") else None
+                start = m.end()
+            depth += 1
+        elif piece == "}":
+            depth = max(depth - 1, 0)
+            if depth == 0:
+                if func:
+                    bodies[func] = code[start:m.start()]
+                func, head = None, ""
+        elif piece == ";":
+            if depth == 0:
+                head = ""
+        elif depth == 0:
+            head += piece + " "
+    return bodies
+
+
+def load_run_list(path):
+    opens, sites, bad = [], [], []
+    if not os.path.isfile(path):
+        return opens, sites, bad
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [x.strip() for x in line.split("|")]
+            kind, _, where = parts[0].partition(" ")
+            m = re.fullmatch(r"([^:\s]+):(\w+)", where.strip())
+            if kind == "opens" and m and len(parts) == 3 and parts[1] and parts[2]:
+                opens.append((m.group(1), m.group(2), parts[1], n))
+            elif kind == "site" and m and len(parts) == 2 and parts[1]:
+                sites.append((m.group(1), m.group(2), n))
+            else:
+                bad.append(f"{path}:{n}: not 'opens <file>:<function> | <token> | <reason>' or "
+                           "'site <file>:<function> | <reason>'")
+    return opens, sites, bad
+
+
+opens, sites, bad = load_run_list(run_path)
+problems += bad
+rel = os.path.relpath(run_path)
+used_opens, used_sites = set(), set()
+for path in sorted(glob.glob("src/**/*.[ch]", recursive=True)):
+    if path.startswith(("src/fs/", "src/lua/patches/")) or not os.path.isfile(path):
+        continue
+    for n, func, line in uses(path, EXEC):
+        hit = [o for o in opens if o[0] == path and o[1] == func]
+        if hit:
+            used_opens.update(o[3] for o in hit)
+        else:
+            problems.append(f"{path}:{n}: FS_O_EXEC in {func or 'no function'}, not an 'opens' "
+                            f"entry of {rel}: {line.strip()[:70]}")
+    for n, func, line in uses(path, HAND):
+        # The definition of script_command() itself is no use of it.
+        if re.match(r"\s*(?:void|static)\b.*\bscript_command\s*\([^;]*$", line) or \
+                re.match(r"\s*void\s+script_command\b", line):
+            continue
+        hit = [x for x in sites if x[0] == path and x[1] == func]
+        if hit:
+            used_sites.update(x[2] for x in hit)
+        else:
+            problems.append(f"{path}:{n}: a card file's text handed to an interpreter in "
+                            f"{func or 'no function'}(), not a 'site' of {rel}: {line.strip()[:60]}")
+            problems.append("    a place that runs a file from the card opens it to run "
+                            "(FS_O_EXEC, permissions.md §3, §4); if this is one, or is no file's "
+                            f"text, list it in {rel} with its reason")
+for file, func, token, n in opens:
+    body = function_bodies(file).get(func) if os.path.isfile(file) else None
+    if body is None:
+        problems.append(f"{rel}:{n}: {file}:{func} is no function: remove the entry")
+        continue
+    if token not in body:
+        problems.append(f"{rel}:{n}: {func}() no longer contains {token}: a place that runs a "
+                        "file must open it to run")
+    if n not in used_opens and token == "FS_O_EXEC":
+        problems.append(f"{rel}:{n}: {file}:{func} matches no use of FS_O_EXEC: remove the entry")
+for file, func, n in sites:
+    if n not in used_sites:
+        problems.append(f"{rel}:{n}: {file}:{func} matches no use: remove the entry")
 
 for p in problems:
     print(p)

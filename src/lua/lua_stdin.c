@@ -96,7 +96,7 @@ static int read_range(lua_State *L) {
     luaL_Buffer b;
     char *dst = luaL_buffinitsize(L, &b, (size_t)n);
     size_t got = 0;
-    lua_file_mark_t mark = {0, 0, 0, 0};
+    lua_file_mark_t mark = {0, 0, 0, 0, 0, 0};
     for (;;) {                                  // one request even for n 0 (its failure shows)
         const char *data;
         size_t len;
@@ -121,7 +121,7 @@ lua_file_mark_t lua_mark_check(lua_State *L, int arg) {
     uint64_t id = (uint64_t)luaL_checkinteger(L, arg);
     uint64_t stamp = (uint64_t)luaL_optinteger(L, arg + 1, 0);
     return (lua_file_mark_t){(uint32_t)id, (uint32_t)(id >> 32), (uint32_t)stamp,
-                             (uint32_t)(stamp >> 32)};
+                             (uint32_t)(stamp >> 32), 0, 0};
 }
 
 void lua_read_push(lua_State *L, lua_CFunction whole, lua_read_chunk_fn chunk) {

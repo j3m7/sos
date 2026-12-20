@@ -171,10 +171,11 @@ static bool req_path(char *out) {
 }
 
 static bool req_may_write(const char *path) {
-    // A script never has root's rights, even when root started it: the console's extra rights
-    // (/sys, /var/conf) are for what the person there types, not for code they run. So every file
-    // layer call a script's request makes is as script_cred, which the layer checks again.
-    if (!script_alive() || !fs_may_change(script_cred, path))
+    // A script never has root's rights, even when root started it: the console's extra rights are
+    // for what the person there types, not for code they run. So every file layer call a script's
+    // request makes is as script_cred, whose owners and modes the layer tests (permissions.md §8).
+    (void)path;
+    if (!script_alive())
         return req_error("not allowed to change this path");
     return true;
 }
@@ -198,8 +199,10 @@ static void serve_read(void) {
         lua_held_release(&held);
         return;
     }
+    held.run = lua_req.run;                     // the script's own file is read to run (§4)
     int r = lua_held_read_id(&held, path, lua_req.offset, files_card(), time_us_64(),
                              &lua_req.mark, lua_req.data, LUA_REQ_DATA, &n, &lua_req.mark);
+    held.run = false;
     if (r == LUA_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
@@ -1683,6 +1686,26 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 
 // --- the lua command ---------------------------------------------------------------------------
 
+#if SOS_HAVE_FILES
+// Whether the script file `path` may be run by `who`: read and execute, tested here at the
+// command where the user sees the answer (permissions.md §3), and again at each read of the
+// load (lua_held_read_id(): the run flag). NULL, or why not.
+static const char *may_run(const fs_cred_t *who, const char *path) {
+    static char why[LUA_PATH_MAX + 40];
+    fs_file_t *f = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*f));
+    if (!f)
+        return "out of memory";
+    fs_err_t err = fs_open(f, who, path, FS_O_READ | FS_O_EXEC);
+    if (err == FS_OK)
+        fs_close(f);
+    heap_release(HEAP_LUA, f);
+    if (err == FS_OK)
+        return NULL;
+    snprintf(why, sizeof(why), "%s: %s", path, fs_strerror(err));
+    return why;
+}
+#endif
+
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
@@ -1707,6 +1730,13 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     const fs_cred_t *cred = files_cred_own(lua_script_uid(sh));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
+    // A script file needs the execute flag for the credential it will run as (§3): said here, at
+    // the command, or in the log for a task or the boot script.
+    if (path) {
+        const char *no_run = may_run(cred, path);
+        if (no_run)
+            return no_run;
+    }
 #endif
     if (!alloc_buffers())
         return LUA_START_REFUSED;

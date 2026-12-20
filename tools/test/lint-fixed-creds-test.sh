@@ -8,7 +8,9 @@
 # files_cred_of() asked for a number or a root-uid macro count too, and a variable doesn't;
 # comments, strings and src/fs don't count; an entry that
 # matches no use fails as stale, and a malformed one fails. Exits with the number of failed
-# checks.
+# checks. The second half (the places that run a file, tools/lint-run-files.allow) is tested the
+# same way: an FS_O_EXEC use or a handing of text to an interpreter that isn't listed fails, a
+# listed function that lost its token fails, a stale entry fails.
 #
 # Usage: tools/test/lint-fixed-creds-test.sh
 
@@ -124,6 +126,54 @@ printf 'void who(uint16_t uid) {\n    const fs_cred_t *c = files_cred_own(uid);\
 printf 'uint16_t f(void) { return 0; }\n// files_cred_own(0) in a comment\n' >"$tmp/t/src/core/c.c"
 run
 [[ $status -eq 0 ]] || fail "a variable's record, a comment: status $status: $out"
+
+# --- the places that run a file ------------------------------------------------------------------
+
+runfresh() {
+    fresh
+    printf 'static fs_err_t read_at(fs_file_t *f, const char *p) {\n    return fs_open(f, who, p, FS_O_READ | FS_O_EXEC);\n}\nvoid run_it(void) {\n    script_command(sh, 1, v, &fs);\n}\n' \
+        >"$tmp/t/src/core/run.c"
+    cat >"$tmp/t/tools/lint-run-files.allow" <<'L'
+opens src/core/run.c:read_at | FS_O_EXEC | the script's own reads
+site src/core/run.c:run_it | its text is read by read_at
+L
+}
+runlint() {
+    out=$(python3 "$root/tools/lint-fixed-creds.py" "$tmp/t" 2>&1)
+    status=$?
+}
+
+runfresh
+runlint
+[[ $status -eq 0 ]] || fail "run places listed: status $status: $out"
+
+# A new open to run, not listed.
+runfresh
+printf 'static fs_err_t more(fs_file_t *f) {\n    return fs_open(f, who, "/x", FS_O_READ | FS_O_EXEC);\n}\n' >>"$tmp/t/src/core/run.c"
+runlint
+[[ $status -eq 1 && $out == *'src/core/run.c:8: FS_O_EXEC in more, not an'* ]] || fail "new FS_O_EXEC: $status: $out"
+
+# A new hand-over of text to an interpreter, not listed.
+runfresh
+printf 'void load(void) {\n    luaL_loadbufferx(L, s, n, "x", "t");\n}\n' >>"$tmp/t/src/core/run.c"
+runlint
+[[ $status -eq 1 && $out == *'src/core/run.c:8: a card file'* ]] || fail "new interpreter site: $status: $out"
+
+# A listed place that no longer opens to run.
+runfresh
+sed -i 's/ | FS_O_EXEC);/);/' "$tmp/t/src/core/run.c"
+runlint
+[[ $status -eq 1 && $out == *'read_at() no longer contains FS_O_EXEC'* ]] || fail "lost the flag: $status: $out"
+
+# A stale entry of either kind.
+runfresh
+echo 'site src/core/run.c:gone | nothing' >>"$tmp/t/tools/lint-run-files.allow"
+runlint
+[[ $status -eq 1 && $out == *'matches no use: remove the entry'* ]] || fail "stale site: $status: $out"
+runfresh
+echo 'opens src/core/run.c:gone | FS_O_EXEC | nothing' >>"$tmp/t/tools/lint-run-files.allow"
+runlint
+[[ $status -eq 1 && $out == *'is no function: remove the entry'* ]] || fail "stale opens: $status: $out"
 
 # The checkout's own tree is clean.
 out=$(python3 "$root/tools/lint-fixed-creds.py" "$root" 2>&1) || fail "the tree: $out"

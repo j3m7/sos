@@ -451,13 +451,18 @@ static int l_crash_canary(lua_State *L) {
 #endif
 
 // Read the whole file at lua_req.path: pushes its contents and returns 0, or pushes nothing and
-// returns the failed request's result (< 0; lua_req.error says why).
-static int read_file(lua_State *L) {
+// returns the failed request's result (< 0; lua_req.error says why). With `run` the file is the
+// script's own, opened to run: core 0 tests read and execute for its starter at every open, and
+// each piece after the first carries the first's mark, so a file replaced, given away or unmarked
+// between two pieces stops the load (permissions.md §4).
+static int read_file_as(lua_State *L, bool run) {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
     for (uint32_t off = 0;; off += lua_req.len) {
         lua_req.type = LR_READ;
-        memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
+        if (!run || off == 0)
+            memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
+        lua_req.run = run;
         lua_req.offset = off;
         request();
         if (lua_req.result < 0) {
@@ -473,12 +478,17 @@ static int read_file(lua_State *L) {
     return 0;
 }
 
+static int read_file(lua_State *L) {
+    return read_file_as(L, false);
+}
+
 // One LR_READ of path's chunk at `offset`, checked against `expect` (lua_held_read_id(): all 0
 // for none). Result < 0 on failure (lua_req.error says why); else lua_req.len bytes in
 // lua_req.data, and lua_req.mark this chunk's mark.
 static int64_t read_chunk(uint32_t offset, const lua_file_mark_t *expect) {
     lua_req.type = LR_READ;
     lua_req.offset = offset;
+    lua_req.run = false;
     lua_req.mark = *expect;
     request();
     return lua_req.result;
@@ -488,6 +498,14 @@ static int64_t read_chunk(uint32_t offset, const lua_file_mark_t *expect) {
 static int l_read(lua_State *L) {
     set_path(L, 1);
     if (read_file(L) < 0)
+        return fail(L);
+    return 1;
+}
+
+// load_script()'s read of the script's own file, opened to run (read_file_as()).
+static int l_read_script(lua_State *L) {
+    set_path(L, 1);
+    if (read_file_as(L, true) < 0)
         return fail(L);
     return 1;
 }
@@ -2005,7 +2023,7 @@ static int load_script(lua_State *L) {
     if (lua_job.code)
         return luaL_loadbufferx(L, lua_job.code, lua_job.code_len, "=(command line)", "t");
     lua_pushstring(L, lua_job.path);
-    lua_pushcfunction(L, l_read);
+    lua_pushcfunction(L, l_read_script);
     lua_insert(L, -2);
     if (lua_pcall(L, 1, 2, 0) != LUA_OK)
         return LUA_ERRFILE;

@@ -211,6 +211,38 @@ TEST(asks_as_console) {
     CHECK_EQ(fs_remove(&FS_USER, TAB), FS_ACCES);
 }
 
-TEST_MAIN(RUN(read_missing); RUN(write_and_read); RUN(read_too_long); RUN(write_refused);
+// A script an entry names is tested as the runner, "nobody" (cron.c's add check, and the run's own
+// open): read and execute, whatever the path; each directory on the way needs search. Root's
+// bit-free file isn't "run" for anyone.
+static void script(const char *path, uint16_t owner, unsigned mode) {
+    CHECK_EQ(fs_mem_put(path, "echo\n", 5), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, owner, owner), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, (uint16_t)mode), FS_OK);
+}
+
+TEST(a_script_is_tested_as_the_runner) {
+    fresh();
+    const char *why;
+    script("/home/alice/job.sh", 1000, 0755);
+    CHECK(cron_port_may_run("/home/alice/job.sh") == NULL);           // marked for others
+    CHECK(cron_port_may_run("/tmp/job.sh") != NULL);                  // not there
+    script("/home/alice/plain.sh", 1000, 0644);
+    why = cron_port_may_run("/home/alice/plain.sh");
+    CHECK(why && !strcmp(why, "not marked to run: chmod +x"));
+    script("/home/alice/mine.sh", 1000, 0700);                        // alice's, not for nobody
+    why = cron_port_may_run("/home/alice/mine.sh");
+    CHECK(why && !strcmp(why, "permission denied"));
+    script("/home/alice/exec-only.sh", 1000, 0711);                   // no read: nothing to run
+    why = cron_port_may_run("/home/alice/exec-only.sh");
+    CHECK(why && !strcmp(why, "permission denied"));
+    script("/var/conf/boot.sh", 0, 0755);                             // root's, marked: any path
+    CHECK(cron_port_may_run("/var/conf/boot.sh") == NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/alice", 0700), FS_OK);    // closed to others
+    why = cron_port_may_run("/home/alice/job.sh");
+    CHECK(why && !strcmp(why, "permission denied"));
+}
+
+TEST_MAIN(RUN(a_script_is_tested_as_the_runner);
+RUN(read_missing); RUN(write_and_read); RUN(read_too_long); RUN(write_refused);
           RUN(the_table_is_private);
           RUN(rename_and_unlink); RUN(asks_as_console);)

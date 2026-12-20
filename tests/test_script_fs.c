@@ -42,13 +42,17 @@ files_card_t files_card(void) {
     return card_gen;
 }
 
-// files.c's rule, stood in for: the shell each read asked for.
+// files.c's rule, stood in for: the shell each read asked for, and who it is: root's record for
+// root, alice's (1000) and bob's (1001) own, nobody's for the rest.
 static const shell_t *cred_sh;
 static unsigned cred_asks;
+static const fs_cred_t ALICE = {.uid = 1000, .gid = 1000};
+static const fs_cred_t BOB = {.uid = 1001, .gid = 1001};
 const fs_cred_t *files_cred(const shell_t *s) {
     cred_sh = s;
     cred_asks++;
-    return &FS_USER;
+    return s->uid == SHELL_UID_ROOT ? &FS_ROOT : s->uid == 1000 ? &ALICE
+           : s->uid == 1001 ? &BOB : &FS_USER;
 }
 
 static char said[512];
@@ -71,8 +75,15 @@ void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs) {
 
 static shell_t sh;
 
-static void put(const char *path, const char *text) {
+// A script on the card: marked to run (0755), nobody's own unless `uid` says (0: root's).
+static void put_as(uint16_t uid, unsigned mode, const char *path, const char *text) {
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, uid, uid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, (uint16_t)mode), FS_OK);
+}
+
+static void put(const char *path, const char *text) {
+    put_as(FS_UID_NOBODY, 0755, path, text);
 }
 
 // `path`'s modification time, set beside the reader.
@@ -286,22 +297,10 @@ TEST(resolve_against_the_working_directory) {
     card_end();
 }
 
-// --- the script rule (docs/design/users.md §8.3) -------------------------------------------
+// --- the path rule is gone (docs/design/permissions.md §7) --------------------------------------
 
 static const shell_io_t console_io = {.console = true};
 static const shell_io_t ssh_io = {.console = false};
-
-static void as_root(void) {
-    sh.io = &console_io;
-    sh.uid = SHELL_UID_ROOT;
-    strcpy(sh.user, "root");
-}
-
-static void as_user(void) {
-    sh.io = &ssh_io;
-    sh.uid = 1000;
-    strcpy(sh.user, "alice");
-}
 
 // What resolve() does with `name`: the path it gives, or NULL after refusing (said holds why).
 static const char *resolved(const char *name) {
@@ -310,118 +309,163 @@ static const char *resolved(const char *name) {
     return reader->resolve(&sh, name, path, sizeof(path)) ? path : NULL;
 }
 
-#define REFUSED_START "sh: "
-#define REFUSED_TAIL "a root shell runs scripts only from /sys or /var/conf"
-
-TEST(a_root_shell_runs_a_script_only_from_sys_or_var_conf) {
-    card();
-    as_root();
-    CHECK(shell_is_root(&sh));
-    CHECK(!strcmp(resolved("/sys/x.sh"), "/sys/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf/x.sh"), "/var/conf/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf/jobs/x.sh"), "/var/conf/jobs/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf//x.sh"), "/var/conf/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf/./x.sh"), "/var/conf/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf/jobs/../x.sh"), "/var/conf/x.sh"));
-    CHECK(!strcmp(resolved("/var/conf/x.sh/"), "/var/conf/x.sh"));      // a trailing '/' is dropped
-    CHECK_EQ(said[0], '\0');
-    const char *refused[] = {
-        "/x.sh", "x.sh", "/tmp/x.sh", "/tmp/x.sh/", "/var/x.sh", "/var/lua/x.sh",
-        "/var/inbox/x.sh", "/var/confx/x.sh", "/var/conf.d/x.sh", "/sysx/x.sh", "/system/x.sh",
-        "/var/conf/../x.sh", "/var/conf/../lua/x.sh", "/sys/../x.sh", "/sys/../tmp/x.sh",
-        "/tmp/../sys/../x.sh", "/var/conf/../../x.sh", "/var/../x.sh", "//x.sh", "/var",
-        "/var/conf/..", "..", "../x.sh", "0:/sys/x.sh", "/sys:/x.sh", "/sys/a:b.sh",
-        "/Var/Conf/x.sh", "/SYS/x.sh", "/sys\\x.sh",
-    };
-    for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
-        if (resolved(refused[i])) {
-            printf("not refused: %s\n", refused[i]);
-            CHECK(0);
-        } else if (strncmp(said, REFUSED_START, 4) || !strstr(said, REFUSED_TAIL) ||
-                   !strstr(said, "copy it there first")) {
-            printf("refused with: %s -> %s", refused[i], said);
-            CHECK(0);
-        }
-    }
-    card_end();
-}
-
-// The working directory counts as a path does: `sh x.sh` is /var/conf/x.sh from there.
-TEST(a_root_shell_resolves_a_relative_script_before_it_checks) {
-    card();
-    as_root();
-    strcpy(sh.cwd, "/var/conf");
-    CHECK(!strcmp(resolved("x.sh"), "/var/conf/x.sh"));
-    CHECK(!strcmp(resolved("../conf/x.sh"), "/var/conf/x.sh"));
-    CHECK(resolved("../x.sh") == NULL);
-    CHECK(resolved("../lua/x.sh") == NULL);
-    strcpy(sh.cwd, "/sys");
-    CHECK(!strcmp(resolved("log/x.sh"), "/sys/log/x.sh"));
-    CHECK(resolved("../x.sh") == NULL);
-    strcpy(sh.cwd, "/tmp");
-    CHECK(resolved("x.sh") == NULL);
-    CHECK(!strcmp(resolved("/sys/x.sh"), "/sys/x.sh"));         // an absolute one needs no cwd
-    CHECK(!strcmp(resolved("../sys/x.sh"), "/sys/x.sh"));
-    strcpy(sh.cwd, "/var/conf");
-    CHECK(resolved("../../tmp/x.sh") == NULL);
-    card_end();
-}
-
-// The refusal comes before the card is touched: the message is the rule's, whether or not the
-// file exists, and a refused name names itself (cut at 64 characters).
-TEST(the_refusal_names_the_script_and_comes_before_the_card) {
-    card();
-    as_root();
-    mount_ok = false;                               // no card: the rule says so first
-    CHECK(resolved("/tmp/x.sh") == NULL);
-    CHECK(!strcmp(said, "sh: /tmp/x.sh: a root shell runs scripts only from /sys or /var/conf, "
-                        "where only root writes: copy it there first\n"));
-    char longname[200];
-    memset(longname, 'a', sizeof(longname) - 1);
-    longname[sizeof(longname) - 1] = '\0';
-    CHECK(resolved(longname) == NULL);
-    CHECK(strlen(said) < 200);                      // lint-printf's limit
-    CHECK(strstr(said, "copy it there first\n") != NULL);
-    CHECK(resolved("/sys/x.sh") == NULL);           // allowed by the rule, then the mount fails
-    CHECK_EQ(said[0], '\0');
-    card_end();
-}
-
-// A user's shell runs a script from anywhere, as it did.
-TEST(a_users_shell_runs_a_script_from_anywhere) {
-    card();
-    as_user();
-    CHECK(!shell_is_root(&sh));
+// The path rule is gone (permissions.md §7): any path resolves, for root too. What decides is the
+// file's owner and mode at the read, below.
+TEST(any_path_resolves_for_every_shell) {
     const char *any[] = {"/x.sh", "x.sh", "/tmp/x.sh", "/var/inbox/x.sh", "/var/conf/x.sh",
-                         "/sys/x.sh", "/var/confx/x.sh", "../x.sh", "/var/conf/../x.sh"};
-    for (unsigned i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
-        if (!resolved(any[i])) {
-            printf("refused: %s -> %s", any[i], said);
+                         "/sys/x.sh", "/var/confx/x.sh", "../x.sh", "/var/conf/../x.sh",
+                         "/var/lua/x.sh", "/sys/../x.sh", "//x.sh", "/var/conf/x.sh/", "0:/x.sh"};
+    for (int who = 0; who < 3; who++) {
+        card();
+        if (who == 0) {
+            sh.io = &console_io;
+            sh.uid = SHELL_UID_ROOT;
+            strcpy(sh.user, "root");
+        } else if (who == 1) {
+            sh.io = &ssh_io;
+            sh.uid = SHELL_UID_ROOT;                // root over SSH: root too (decision 6)
+            strcpy(sh.user, "root");
+        } else {
+            sh.io = &ssh_io;
+            sh.uid = 1000;
+            strcpy(sh.user, "alice");
+        }
+        for (unsigned i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
+            if (!resolved(any[i])) {
+                printf("refused: %s -> %s", any[i], said);
+                CHECK(0);
+            }
+        }
+        CHECK_EQ(said[0], '\0');
+        CHECK(!strcmp(resolved("/var/conf/x.sh"), "/var/conf/x.sh"));
+        CHECK(!strcmp(resolved("/tmp/x.sh"), "/tmp/x.sh"));
+        strcpy(sh.cwd, "/tmp");
+        CHECK(!strcmp(resolved("x.sh"), "/tmp/x.sh"));
+        strcpy(sh.cwd, "/");
+        mount_ok = false;                           // the mount is the card's word, as before
+        CHECK(resolved("/tmp/x.sh") == NULL);
+        card_end();
+    }
+}
+
+// --- the execute flag (permissions.md §3, §4) ----------------------------------------------------
+
+// Each row: the shell's user, the file's owner and mode, and the words of the read: NULL for read.
+typedef struct {
+    uint16_t uid;            // the shell: SHELL_UID_ROOT, 1000 (alice), 1001 (bob), nobody
+    uint16_t owner;          // the file's: 1000 here
+    unsigned mode;
+    const char *says;        // why not: the layer's words, or NULL
+} run_row_t;
+
+#define NOEXEC "not marked to run: chmod +x"
+#define DENIED "permission denied"
+
+static const run_row_t run_rows[] = {
+    // The owner: owner bits.
+    {1000, 1000, 0700, NULL}, {1000, 1000, 0500, NULL}, {1000, 1000, 0600, NOEXEC},
+    {1000, 1000, 0644, NOEXEC}, {1000, 1000, 0100, DENIED}, {1000, 1000, 0300, DENIED},
+    {1000, 1000, 0000, DENIED}, {1000, 1000, 0077, DENIED}, {1000, 1000, 0755, NULL},
+    // Others: the others' bits, whatever the owner's.
+    {1001, 1000, 0755, NULL}, {1001, 1000, 0705, NULL}, {1001, 1000, 0750, DENIED},
+    {1001, 1000, 0744, NOEXEC}, {1001, 1000, 0700, DENIED}, {1001, 1000, 0701, DENIED},
+    {1001, 1000, 0777, NULL},
+    // Nobody (cron's runner, Lua's shell): others too.
+    {SHELL_UID_NOBODY, 1000, 0755, NULL}, {SHELL_UID_NOBODY, 1000, 0750, DENIED},
+    {SHELL_UID_NOBODY, 1000, 0644, NOEXEC},
+    // Root: reads anything, but runs only what has an x bit somewhere.
+    {SHELL_UID_ROOT, 1000, 0644, NOEXEC}, {SHELL_UID_ROOT, 1000, 0000, NOEXEC},
+    {SHELL_UID_ROOT, 1000, 0100, NULL}, {SHELL_UID_ROOT, 1000, 0010, NULL},
+    {SHELL_UID_ROOT, 1000, 0001, NULL}, {SHELL_UID_ROOT, 1000, 0755, NULL},
+    {SHELL_UID_ROOT, 1000, 0700, NULL},
+};
+
+static void shell_of(uint16_t uid) {
+    sh.io = uid == SHELL_UID_ROOT ? &console_io : &ssh_io;
+    sh.uid = uid;
+    strcpy(sh.user, uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "alice" : "bob");
+}
+
+TEST(a_script_is_read_to_run_by_owner_and_mode) {
+    card();
+    for (size_t i = 0; i < sizeof(run_rows) / sizeof(run_rows[0]); i++) {
+        const run_row_t *r = &run_rows[i];
+        put_as(r->owner, r->mode, "/s.sh", "echo\n");
+        shell_of(r->uid);
+        script_id_t id;
+        int n = read_at("/s.sh", 0, &id);
+        if (r->says ? (n >= 0 || !why || strcmp(why, r->says)) : n != 5) {
+            printf("row %zu: uid %u owner %u mode %o: read %d, said %s, wanted %s\n", i,
+                   (unsigned)r->uid, (unsigned)r->owner, r->mode, n, why ? why : "(nothing)",
+                   r->says ? r->says : "(a read)");
             CHECK(0);
         }
     }
-    CHECK_EQ(said[0], '\0');
-    // Root's uid on a channel that isn't root (SSH, until users.md step 5): the rule follows
-    // shell_is_root(), whichever way that goes.
-    sh.io = &ssh_io;
-    sh.uid = SHELL_UID_ROOT;
-    strcpy(sh.user, "root");
-    CHECK_EQ(resolved("/tmp/x.sh") != NULL, !shell_is_root(&sh));
-    CHECK_EQ(resolved("/var/conf/x.sh") != NULL, true);
-    // Cron's and Lua's shells (nobody, no channel rights) run as a user.
-    memset(&sh, 0, sizeof(sh));
-    strcpy(sh.cwd, "/");
-    sh.io = &ssh_io;
-    sh.uid = SHELL_UID_NOBODY;
-    CHECK(resolved("/tmp/x.sh") != NULL);
+    card_end();
+}
+
+// The directories on the way need search (x) for the shell too: a marked script in a closed
+// directory isn't read.
+TEST(the_way_to_a_script_needs_search_on_each_directory) {
+    card();
+    put_as(1000, 0755, "/d/s.sh", "echo\n");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0711), FS_OK);
+    script_id_t id;
+    shell_of(1001);
+    CHECK_EQ(read_at("/d/s.sh", 0, &id), 5);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0744), FS_OK);          // no search for others
+    CHECK(read_at("/d/s.sh", 0, &id) < 0);
+    CHECK(why && !strcmp(why, DENIED));
+    shell_of(SHELL_UID_ROOT);
+    CHECK_EQ(read_at("/d/s.sh", 0, &id), 5);
+    card_end();
+}
+
+// A script read in pieces is tested at each: unmarked between two lines, the next read is refused;
+// given away or marked differently, its identity is another's (the shell stops there); swapped
+// for another file, the same.
+TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
+    card();
+    put_as(1000, 0755, "/s.sh", "echo one\necho two\n");
+    shell_of(1000);
+    script_id_t first, again;
+    CHECK_EQ(read_at("/s.sh", 0, &first), 18);
+    CHECK_EQ(first.owner, 1000u | (1000u << 16));       // uid, and the gid above it
+    CHECK_EQ(first.mode, 0755u);
+    CHECK_EQ(read_at("/s.sh", 9, &again), 9);
+    CHECK(!memcmp(&first, &again, sizeof(first)));               // the same file, the same identity
+    // Another mode (still marked): the identity moves.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0700), FS_OK);
+    CHECK_EQ(read_at("/s.sh", 9, &again), 9);
+    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
+    CHECK_EQ(again.mode, 0700u);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0755), FS_OK);
+    // Given away: the owner differs.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/s.sh", 1001, 1001), FS_OK);
+    CHECK_EQ(read_at("/s.sh", 9, &again), 9);                    // alice runs it as others: 0755
+    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
+    CHECK_EQ(again.owner, 1001u | (1001u << 16));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/s.sh", 1000, 1000), FS_OK);
+    // Unmarked: the next read is refused, with the layer's words.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0644), FS_OK);
+    CHECK(read_at("/s.sh", 9, &again) < 0);
+    CHECK(why && !strcmp(why, NOEXEC));
+    // Swapped for another file: the inode differs.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s.sh", 0755), FS_OK);
+    CHECK_EQ(read_at("/s.sh", 0, &first), 18);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/s.sh"), FS_OK);
+    put_as(1000, 0755, "/s.sh", "echo one\necho tre\n");
+    CHECK_EQ(read_at("/s.sh", 9, &again), 9);
+    CHECK(memcmp(&first, &again, sizeof(first)) != 0);
     card_end();
 }
 
 TEST_MAIN(
-    RUN(a_root_shell_runs_a_script_only_from_sys_or_var_conf);
-    RUN(a_root_shell_resolves_a_relative_script_before_it_checks);
-    RUN(the_refusal_names_the_script_and_comes_before_the_card);
-    RUN(a_users_shell_runs_a_script_from_anywhere);
+    RUN(any_path_resolves_for_every_shell);
+    RUN(a_script_is_read_to_run_by_owner_and_mode);
+    RUN(the_way_to_a_script_needs_search_on_each_directory);
+    RUN(a_script_unmarked_given_away_or_swapped_between_two_reads);
     RUN(reads_from_an_offset);
     RUN(the_identity_is_the_card_the_inode_the_size_and_the_time);
     RUN(the_same_file_is_the_same_identity_and_a_change_is_not);

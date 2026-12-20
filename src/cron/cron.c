@@ -87,7 +87,7 @@ static struct {
     uint32_t refused_card;          // the card not adopted that the log has said so for
 } st = {.minute = -1};
 
-static const char *add_check(const char *what, char *why, size_t size);
+static const char *add_check(const char *what, char *why, size_t size, bool probe);
 
 // --- the table -------------------------------------------------------------------------------
 
@@ -254,7 +254,7 @@ static void table_load(void) {
             else if (tab[l.num - 1].used)
                 no = snprintf(bad, sizeof(bad), "entry %u twice", l.num) > 0 ? bad : "twice";
             else
-                no = add_check(l.what, bad, sizeof(bad));
+                no = add_check(l.what, bad, sizeof(bad), false);
             if (!no && !entry_set(&tab[l.num - 1], &l)) {
                 no = "not enough memory";
                 short_of_memory = true;
@@ -1038,8 +1038,11 @@ static const char *what_join(char **argv, int argc, char *buf, size_t size) {
     return NULL;
 }
 
-// The add check (§3.2, §4): NULL, or why the line is refused.
-static const char *add_check(const char *what, char *why, size_t size) {
+// The add check (§3.2, §4): NULL, or why the line is refused. With `probe` (`cron add`) a script
+// the line names must be one the runner may run, read and execute (permissions.md §3, §8.1): the
+// same test the run makes, so that a mistake shows at once. A table's load asks without it: a file
+// that isn't marked yet is no reason to set an entry aside, and the test that counts is the run's.
+static const char *add_check(const char *what, char *why, size_t size, bool probe) {
     char text[SHELL_LINE_MAX + 1];
     if (strlen(what) > SHELL_LINE_MAX) {
         snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
@@ -1048,9 +1051,9 @@ static const char *add_check(const char *what, char *why, size_t size) {
     snprintf(text, sizeof(text), "%s", what);
     words_t w;
     if (!words_split(text, &w)) {
-        // A Lua task is the whole line, `lua [-p] [-m <size>] <file>` (#1137), the file in a path
-        // only root writes: not -e, and not lua after a pipe (it reads one: `... | lua <file>`),
-        // whatever runs before. -p on a board without PSRAM is refused when it starts (logged).
+        // A Lua task is the whole line, `lua [-p] [-m <size>] <file>` (#1137): not -e, and not lua
+        // after a pipe (it reads one: `... | lua <file>`), whatever runs before. -p on a board
+        // without PSRAM is refused when it starts (logged).
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
             char path[SHELL_PATH_MAX], file[65];
             lua_opts_t o;
@@ -1059,9 +1062,9 @@ static const char *add_check(const char *what, char *why, size_t size) {
                 snprintf(why, size, "%s", bad);
                 return why;
             }
-            if (!path_is_root_only(path)) {
-                snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes",
-                         file);
+            const char *no = probe ? cron_port_may_run(path) : NULL;
+            if (no) {
+                snprintf(why, size, "%.64s: %s", file, no);
                 return why;
             }
             return NULL;
@@ -1086,9 +1089,11 @@ static const char *add_check(const char *what, char *why, size_t size) {
             return why;
         }
         char path[SHELL_PATH_MAX];
-        if (!path_resolve("/", w.v[i + 1], path, sizeof(path)) ||
-            !path_is_root_only(path)) {
-            snprintf(why, size, "%.64s: not in /var/conf or /sys, where only root writes", w.v[i + 1]);
+        const char *no = !path_resolve("/", w.v[i + 1], path, sizeof(path)) ? "path too long"
+                         : probe                                              ? cron_port_may_run(path)
+                                                                              : NULL;
+        if (no) {
+            snprintf(why, size, "%.64s: %s", w.v[i + 1], no);
             return why;
         }
     }
@@ -1131,7 +1136,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     char what[SHELL_LINE_MAX + 1];
     const char *bad = what_join(argv + dash + 1, argc - dash - 1, what, sizeof(what));
     if (!bad)
-        bad = add_check(what, why, sizeof(why));
+        bad = add_check(what, why, sizeof(why), true);
     if (bad) {
         shell_eprintf(sh, "cron: %s\n", bad);
         return;

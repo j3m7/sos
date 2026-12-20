@@ -16,8 +16,23 @@
 // add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is FS_ROOT), or cron
 // itself on root's behalf when no shell is in reach (a load, an entry disabled after a crash). So
 // every call below asks as FS_ROOT. The scripts cron runs are another matter: its runner is an
-// unprivileged shell (nobody's credential, FS_USER), whoever added the entry (users.md §7).
+// unprivileged shell (nobody's credential, FS_USER), whoever added the entry (users.md §7), until
+// permissions.md §15 step 8 gives each entry its user.
 #define CRON_CRED (&FS_ROOT)
+
+// A script an entry names runs as the runner (permissions.md §3, §8.1): read and execute for
+// "nobody", wherever the file is. The same test the run makes at its open, so that a mistake shows
+// at `cron add`; the test that counts is the one at the run.
+const char *cron_port_may_run(const char *path) {
+    fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_FAST, sizeof(fs_file_t));
+    if (!f)
+        return "not enough memory";
+    fs_err_t err = fs_open(f, &FS_USER, path, FS_O_READ | FS_O_EXEC);
+    if (err == FS_OK)
+        fs_close(f);
+    heap_release(HEAP_SHELL, f);
+    return err == FS_OK ? NULL : fs_strerror(err);
+}
 
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
     // Small (80 B): stays in SRAM, not worth the pool (psram.md §5)
