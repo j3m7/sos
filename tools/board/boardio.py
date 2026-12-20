@@ -127,14 +127,19 @@ def console_port(board):
     return f"/dev/serial/by-id/usb-Raspberry_Pi_Pico_{board['serial']}-if00"
 
 
-def slot_holder_check(who, board, lock=None):
+def slot_holder_check(who, board, lock=None, timeout=None):
     """Whether `who` holds `board`'s slot: None if so, else why not (a line to print).
 
     Asks `lock.sh holder`, which prints the holder's name alone, and compares it exactly, as
     tools/board/boards.sh does for flash.sh: `--who Alice` doesn't pass while "Alice Smith" holds
-    the slot (#550). `lock`: lock.sh's path (default: beside this file)."""
+    the slot (#550). `lock`: lock.sh's path (default: beside this file); `timeout`: seconds
+    to wait for lock.sh (a run that goes on for hours asks again and again; None: no limit)."""
     lock = lock or os.path.join(_HERE, "lock.sh")
-    st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True)
+    try:
+        st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True,
+                            timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"lock.sh holder --board {board} gave no answer in {timeout} s"
     if st.returncode == 3:
         return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \
                "--expect <time>"
@@ -344,12 +349,15 @@ class Console(_Channel):
 class Ssh(_Channel):
     """A shell over `ssh -T`."""
 
-    def __init__(self, host, user=None, extra=()):
+    def __init__(self, host, user=None, extra=(), new_session=False):
+        """new_session: ssh gets a session of its own, so a Ctrl-C at the terminal reaches the
+        script alone, not its connection (tools/board/perm-soak.py stops by itself)."""
         self.host, self.user, self.extra = host, user, tuple(extra)
         target = f"{user}@{host}" if user else host
         self.proc = subprocess.Popen(
             ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *extra, target],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+            start_new_session=new_session)
         super().__init__(self.proc.stdout.fileno())
         self.fd_out = self.proc.stdin.fileno()
 
