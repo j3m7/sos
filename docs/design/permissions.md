@@ -710,6 +710,9 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   (ext4.md §3); encryption is what protects a card at rest. A card that has been edited
   elsewhere and put back is root's problem; §5's repair at mount limits what such a card
   can do, and that is all.
+- **The card's id is no authenticator.** It is public: anyone who can read `/sys/owners` from
+  an adopted card can write it onto a crafted card, and that card's `cron.tab` and autorun
+  would then run. Encryption is what protects a card, not its id.
 - **Shares.** The heap, the processor, the 16 open files, the background jobs and the card's
   space beyond §11's reserve are first come, first served. One user can slow the board or
   fill the card for the others. The same goes for the three things the board does one at a

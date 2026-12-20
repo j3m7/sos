@@ -2780,6 +2780,37 @@ TEST(xf_strips_set_id_and_keeps_sticky_on_directories_only) {
     check_released();
 }
 
+// Past the 16 directories kept for the end, a directory's mode is set at once only if it keeps
+// the owner's rwx: a 0500 one stays private (0700) so that its own file goes in.
+TEST(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_nothing) {
+    static uint8_t a[32 << 10];
+    size_t n = 0;
+    for (unsigned k = 0; k < 16; k++) {
+        char name[8];
+        snprintf(name, sizeof(name), "d%02u", k);
+        n += tarw_header_owned(a + n, name, true, 0, 1700000000, 0755, 0, 0);
+    }
+    n += tarw_header_owned(a + n, "ro", true, 0, 1700000000, 0500, 0, 0);
+    n += tarw_header_owned(a + n, "ro/f", false, 1, 1700000000, 0644, 0, 0);
+    memcpy(a + n, "z", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "wide", true, 0, 1700000000, 0750, 0, 0);
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    setup();
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("1 files, 18 directories, 0 skipped: ");
+    CHECK(card_has("/out/ro/f"));                  // it was let in
+    CHECK_EQ(mode_of("/out/ro").mode, 0700);       // private, not 0500
+    CHECK_EQ(mode_of("/out/wide").mode, 0750);     // keeps the owner's rwx: set now
+    CHECK_EQ(mode_of("/out/d15").mode, 0755);
+    check_released();
+}
+
 TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
@@ -2798,6 +2829,7 @@ TEST_MAIN(
     RUN(x_from_a_failed_pipe_leaves_no_part);
     RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
+    RUN(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_nothing);
     RUN(xf_strips_set_id_and_keeps_sticky_on_directories_only);
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);

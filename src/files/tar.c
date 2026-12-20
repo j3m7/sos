@@ -113,7 +113,7 @@
 // in SRAM with the rest of it). Past them, a directory is dated as it is made.
 #define DIR_DATES   16
 // Logged once when a run makes more directories than it can date at its end.
-#define DIR_DATES_PAST "tar: over %u directories: the rest may not keep the archive's dates"
+#define DIR_DATES_PAST "tar: over %u directories: the rest may not keep the archive's dates or modes"
 #define PART        ".part"
 
 typedef struct {
@@ -342,12 +342,13 @@ static void say_undated(shell_t *sh, tarjob_t *j) {
     j->said_undated = true;
 }
 
-// The directory j->dest, made by this run (made private, by its entry or by make_parents()), has
-// the entry `e`: its date and mode kept for the end (dir_finish()). One already kept takes the
-// later entry's, as GNU tar gives it; with no date in the entry the directory keeps the
-// extraction's, the later entry deciding here too. Past DIR_DATES both are set now, and the log
-// says so once. A date the card can't hold is refused (FS_INVAL) and the directory keeps the
-// extraction's.
+// The directory j->dest, made by this run (private, by its entry; or by make_parents(), as any new
+// directory, 0755: only an entry for it sets its mode), has the entry `e`: its date and mode kept
+// for the end (dir_finish()). One already kept takes the later entry's, as GNU tar gives it; with
+// no date in the entry the directory keeps the extraction's, the later entry deciding here too.
+// Past DIR_DATES both are set now (the mode only if it keeps the owner's rwx; else the directory
+// stays private), and the log says so once. A date the card can't hold is refused (FS_INVAL) and
+// the directory keeps the extraction's.
 static void dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_entry_t *e) {
     dir_date_t now = { .mtime = e->mtime, .dated = e->dated, .mode = made_mode(e) };
     if (!e->dated)
@@ -370,6 +371,10 @@ static void dir_from(shell_t *sh, tarjob_t *j, const fs_cred_t *who, const tar_e
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, (unsigned)DIR_DATES);
     j->said_dates = true;
     strcpy(now.path, j->dest);
+    // Its mode now only if it keeps the owner's rwx: a 0500 or 0000 directory would shut out its
+    // own entries still to come. Otherwise it stays private (0700), and the log line says so.
+    if ((now.mode & 0700u) != 0700u)
+        now.mode = FS_MODE_DIR_PRIVATE;
     dir_finish(who, &now);
 }
 
