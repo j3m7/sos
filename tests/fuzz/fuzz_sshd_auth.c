@@ -328,6 +328,15 @@ static void read_keys(const uint8_t **data, size_t *size) {
             unsigned pick = fuzz_byte(data, size) % (cfg.user_count + 1u);
             k->uids[j] = pick ? cfg.users[pick - 1].uid : 0;        // 0: root
         }
+        // No blob twice, as a record must be (users_valid_keys(); config_key_add() merges a key
+        // added again): a second copy would be one listed() finds and the server never reaches.
+        for (unsigned j = 0; j < i; j++)
+            if (cfg.keys[j].len == k->len && !memcmp(cfg.keys[j].blob, k->blob, k->len)) {
+                memset(k, 0, sizeof(*k));
+                cfg.key_count--;
+                i--;
+                break;
+            }
     }
 }
 
