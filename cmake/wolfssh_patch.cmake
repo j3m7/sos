@@ -15,6 +15,8 @@
 #      it initialized), not in a release yet.
 #   2. wolfssh-channel-grow.patch: SOS's own wolfSSH_ChannelGrowWindow(), so an SFTP channel's
 #      window grows from the shells' 4 KB to 16 KB (src/ssh/pico-sshd/server.c).
+#   3. wolfssh-preauth-packet.patch: SOS's own limit on a packet's size until the user is
+#      authenticated (WOLFSSH_PREAUTH_MAX_PACKET_SZ, config/user_settings.h; 35,000 bytes after).
 #
 # Each file's patches were made against the upstream file with the SHA-256 below; a wolfSSH update
 # that changes it must make them again (or drop them, once upstream has the change: each patch's
@@ -47,6 +49,7 @@ endfunction()
 function(sos_wolfssh_internal_patched root)
     sos_wolfssh_patch_file(${root} internal.c ${SOS_WOLFSSH_INTERNAL_UPSTREAM_SHA256} out
         ${SOS_WOLFSSH_PATCHES}/wolfssh-kex-key-init.patch
-        ${SOS_WOLFSSH_PATCHES}/wolfssh-channel-grow.patch)
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-channel-grow.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-preauth-packet.patch)
     set(SOS_WOLFSSH_INTERNAL_C ${out} PARENT_SCOPE)
 endfunction()
