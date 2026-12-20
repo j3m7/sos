@@ -13,6 +13,8 @@
 # of the firmware, cmake/wolfssh_pico.cmake, and of the host tests):
 #   1. wolfssh-kex-key-init.patch: upstream commit 505df91 (the key exchange frees only the keys
 #      it initialized), not in a release yet.
+#   2. wolfssh-channel-grow.patch: SOS's own wolfSSH_ChannelGrowWindow(), so an SFTP channel's
+#      window grows from the shells' 4 KB to 16 KB (src/ssh/pico-sshd/server.c).
 #
 # Each file's patches were made against the upstream file with the SHA-256 below; a wolfSSH update
 # that changes it must make them again (or drop them, once upstream has the change: each patch's
@@ -44,6 +46,7 @@ endfunction()
 # ${root}/src/internal.c.
 function(sos_wolfssh_internal_patched root)
     sos_wolfssh_patch_file(${root} internal.c ${SOS_WOLFSSH_INTERNAL_UPSTREAM_SHA256} out
-        ${SOS_WOLFSSH_PATCHES}/wolfssh-kex-key-init.patch)
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-kex-key-init.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-channel-grow.patch)
     set(SOS_WOLFSSH_INTERNAL_C ${out} PARENT_SCOPE)
 endfunction()
