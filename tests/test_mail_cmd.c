@@ -1421,6 +1421,33 @@ TEST(tab_offers_the_accounts_on_the_card) {
     stub_done();
 }
 
+// A card that isn't adopted (permissions.md §6): the account files are read as the firmware, so
+// the command itself refuses an ordinary user, and Tab offers no names; root's goes on.
+TEST(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone) {
+    world(false);
+    fs_set_card_owners(FS_OWNERS_OTHER);
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("mail: the card's owners aren't this configuration's"));
+    CHECK(!stub_said(ACCOUNT));
+    const shell_word_t *check = NULL;
+    for (const shell_word_t *w = mail_commands[0].words; w->name; w++)
+        if (!strcmp(w->name, "check"))
+            check = w;
+    CHECK(check != NULL && check->words);
+    if (!check || !check->words)
+        return;
+    char names[256] = "";
+    ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
+    CHECK(!strcmp(names, ""));
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "accounts"));                    // the shell is root's now
+    CHECK(stub_said(ACCOUNT));
+    ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
+    CHECK(!strcmp(names, ACCOUNT " "));
+    fs_set_card_owners(FS_OWNERS_UNSET);
+    stub_done();
+}
+
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
@@ -3155,6 +3182,7 @@ TEST_MAIN(
     FREED(RUN(add_keeps_the_same_mailboxs_state));
     FREED(RUN(sync_reads_the_targets_file));
     FREED(RUN(tab_offers_the_accounts_on_the_card));
+    FREED(RUN(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone));
     FREED(RUN(store_writes_go_as_their_cred));
     FREED(RUN(send_refused_when_the_account_changed));
     FREED(RUN(add_refused_to_an_ordinary_user));
