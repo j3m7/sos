@@ -9,6 +9,11 @@
 
 #include "files/holds.h"
 
+// Whose the layer's calls are: the script's (lua_held.h), or "nobody" when none was set.
+static const fs_cred_t *held_who(const lua_held_t *h) {
+    return h->who ? h->who : &FS_USER;
+}
+
 // The handle is open: hold the files layer until it closes (#849).
 static void opened(lua_held_t *h) {
     h->open = true;
@@ -96,10 +101,11 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
 
 // `path`'s modification time, its halves xored (lua_file_mark_t), into *mtime. The fs_stat_t
 // (288 bytes) is this frame's alone, not under the open file's reads.
-static __attribute__((noinline)) fs_err_t mark_time(const char *path, uint32_t *mtime) {
+static __attribute__((noinline)) fs_err_t mark_time(const lua_held_t *h, const char *path,
+                                                    uint32_t *mtime) {
     fs_stat_t st;
     *mtime = 0;
-    fs_err_t err = fs_stat(&FS_USER, path, &st);
+    fs_err_t err = fs_stat(held_who(h), path, &st);
     if (err != FS_OK)
         return err;
     uint64_t t = (uint64_t)st.mtime;
@@ -140,7 +146,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         take(h, LUA_HELD_FILE, path, card);
         h->used_us = now_us;
         h->opens++;
-        fs_err_t err = fs_open(&h->f, &FS_USER, path, FS_O_READ);
+        fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ);
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
             return err;
@@ -154,7 +160,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         h->mark.ino = fid.ino;
         h->mark.gen = fid.gen;
         h->mark.size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
-        err = mark_time(path, &h->mark.mtime);
+        err = mark_time(h, path, &h->mark.mtime);
         if (err != FS_OK) {
             lua_held_release(h);
             return err;
@@ -248,7 +254,7 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
         take(h, LUA_HELD_DIR, path, card);
         h->used_us = now_us;
         h->opens++;
-        fs_err_t err = fs_opendir(&h->d, &FS_USER, path);
+        fs_err_t err = fs_opendir(&h->d, held_who(h), path);
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
             return err;

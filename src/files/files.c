@@ -97,8 +97,8 @@ void files_release(files_hold_t hold) {
 // Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
 // (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
 // accounts). They are changed only with root's credential (FS_CRED_ROOT): the console's, and a
-// login as root over SSH, in its shell and in SFTP. The shells of other users, their SFTP and Lua
-// (sh NULL) may read them but not change them, so a session that gets in as an ordinary user
+// login as root over SSH, in its shell and in SFTP. The shells of other users, their SFTP and every
+// Lua script may read them but not change them, so a session that gets in as an ordinary user
 // can't erase its own traces from the log. For the roots file, TLS also checks the contents
 // against a hash approved by root, so this is a second line.
 // Whose credential is whose: files_cred() below.
@@ -271,7 +271,7 @@ static bool is_dir(const fs_cred_t *who, const char *path) {
 static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
                      samepath_stat_t *ss) {
     samepath_stat_t ds;
-    *same = samepath_move_stat(src, dst, ss, &ds);
+    *same = samepath_move_stat(files_cred(sh), src, dst, ss, &ds);
     // As is_dir(dst): a path too long to compare is looked up by itself.
     bool dir = *same == SAMEPATH_TOO_LONG ? is_dir(files_cred(sh), dst)
                                           : ds.found && ds.st.kind == FS_KIND_DIR;
@@ -284,7 +284,7 @@ static bool into_dir(shell_t *sh, const char *src, char *dst, samepath_t *same,
         shell_job_failed(sh);
         return false;
     }
-    *same = samepath_move_stat(src, dst, ss, NULL);
+    *same = samepath_move_stat(files_cred(sh), src, dst, ss, NULL);
     return true;
 }
 
@@ -740,7 +740,7 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
-    *same = samepath_move_stat(src, dst, ss, NULL);
+    *same = samepath_move_stat(files_cred(sh), src, dst, ss, NULL);
     return true;
 }
 

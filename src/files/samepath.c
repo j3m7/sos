@@ -38,10 +38,11 @@ static bool canonical(const char *path, char *out, size_t cap) {
 }
 
 // canonical(), and what the card has there (st, if not NULL): its fs_stat_t when the path
-// exists, one lookup. The root is found, a directory, without a lookup. The lookup is FS_USER's:
-// the layer checks no reads yet, and the caller renames with its own cred afterwards; the user
-// model gives samepath the caller's.
-static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t *st) {
+// exists, one lookup. The root is found, a directory, without a lookup. The lookup is the
+// caller's (`who`), as the rename that follows is: what it finds is what that caller may see
+// (docs/design/permissions.md §8).
+static bool stored_stat(const fs_cred_t *who, const char *path, char *out, size_t cap,
+                        samepath_stat_t *st) {
     if (st) {
         memset(st, 0, sizeof(*st));
         st->found = true;
@@ -50,7 +51,7 @@ static bool stored_stat(const char *path, char *out, size_t cap, samepath_stat_t
     if (!canonical(path, out, cap))
         return false;
     if (st && strcmp(out, "/"))
-        st->found = fs_stat(&FS_USER, out, &st->st) == FS_OK;
+        st->found = fs_stat(who, out, &st->st) == FS_OK;
     return true;
 }
 
@@ -65,13 +66,14 @@ static bool same_inode(const samepath_stat_t *a, const samepath_stat_t *b) {
            a->st.id.gen == b->st.id.gen;
 }
 
-samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t *ss,
-                              samepath_stat_t *ds) {
+samepath_t samepath_move_stat(const fs_cred_t *who, const char *src, const char *dst,
+                              samepath_stat_t *ss, samepath_stat_t *ds) {
     // The one scratch pair (samepath.h: used only inside this call; core 0, never re-entered).
     static char s[SAMEPATH_MAX], d[SAMEPATH_MAX];
     samepath_stat_t own, own_d;         // src's and dst's, when the caller doesn't want them
     samepath_stat_t *sst = ss ? ss : &own, *dst_st = ds ? ds : &own_d;
-    if (!stored_stat(src, s, sizeof(s), sst) || !stored_stat(dst, d, sizeof(d), dst_st)) {
+    if (!stored_stat(who, src, s, sizeof(s), sst) ||
+        !stored_stat(who, dst, d, sizeof(d), dst_st)) {
         memset(sst, 0, sizeof(*sst));   // not looked at in full: nothing found
         memset(dst_st, 0, sizeof(*dst_st));
         return SAMEPATH_TOO_LONG;
@@ -91,8 +93,8 @@ samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t 
     return SAMEPATH_APART;
 }
 
-samepath_t samepath_move(const char *src, const char *dst) {
-    return samepath_move_stat(src, dst, NULL, NULL);
+samepath_t samepath_move(const fs_cred_t *who, const char *src, const char *dst) {
+    return samepath_move_stat(who, src, dst, NULL, NULL);
 }
 
 const char *samepath_refusal(samepath_t r) {

@@ -31,8 +31,9 @@ char **files_copy_names(int n, const char *const *names);
 // The card a job works on and the holds on open files: files/holds.h.
 
 // The check before every write, create, delete, rename (both names), mkdir and attribute change,
-// with the absolute path, by the shell file commands (`sh`: the session's shell) and by Lua
-// (sh NULL): is the shell's credential (files_cred()) allowed to change it? /sys, /var itself
+// with the absolute path, by the shell file commands (`sh`: the session's shell; NULL is
+// "nobody"): is the shell's credential (files_cred()) allowed to change it? (Lua asks
+// fs_may_change() with its script's credential, lua_host.c.) /sys, /var itself
 // and /var/conf (path_is_protected()) only with root's credential. The same rule as the file
 // layer's own check, fs_may_change(), asked first so a refusal can say so. SFTP asks it
 // with its session's credential (sftp_fs.c).
@@ -52,7 +53,7 @@ void files_note_change(shell_t *sh, const char *path);
 
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
 // FS_ROOT for root, on any channel (shell_user_is_root()), FS_USER ("nobody")
-// for the shells of cron and Lua and for no shell. A fixed record: the pointer stays good for
+// for cron's runner and for no shell. (A Lua script's is its starter's: lua_script_uid().) A fixed record: the pointer stays good for
 // as long as the board runs, so a job may keep it after its shell is gone.
 const fs_cred_t *files_cred(const shell_t *sh);
 

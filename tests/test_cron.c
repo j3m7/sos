@@ -411,10 +411,11 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "luacheck")) {        // what lua_host.c asks of the shell that starts a script
-        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d\n",
+        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
+                        "as=%u\n",
                      lua_started_by_schedule_or_boot(s), lua_may_control(s, 1000),
                      lua_may_control(s, 1001), lua_may_control(s, SHELL_UID_NOBODY),
-                     lua_may_control(s, SHELL_UID_ROOT));
+                     lua_may_control(s, SHELL_UID_ROOT), (unsigned)lua_script_uid(s));
         return true;
     }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
@@ -948,26 +949,37 @@ TEST(reboot_and_poweroff_are_roots_and_the_runner_may_still) {
 }
 
 // Who may stop the running Lua script and see its path, and which scripts count as started by
-// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner.
+// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner. And whose
+// credential the script gets (`as`, lua_script_uid(), permissions.md §8): its starter's, with root
+// and the runner "nobody", a `lua` line in a script `sh` runs its shell's.
 TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot) {
     fresh();
     CHECK(lua_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
+    CHECK_EQ(lua_script_uid(NULL), SHELL_UID_NOBODY);           // and they are "nobody"
+    shell_t unbound = {0};                                      // a shell on no channel: no one's
+    shell_set_user(&unbound, 1000, "alice");
+    CHECK_EQ(lua_script_uid(&unbound), SHELL_UID_NOBODY);
     CHECK(lua_may_control(&con, 1000));                         // root: any script
     CHECK(lua_may_control(&con, SHELL_UID_NOBODY));
     CHECK(says(&con, &con_chan, "luacheck",
-               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1"));
+               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534"));
     shell_set_user(&ssh, 1000, "alice");
     CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
-               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0"));
+               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000"));
+    ff_put("/s.sh", "luacheck\n");                             // a `lua` line in her `sh` script
+    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 "
+                                            "stop(root)=0 as=1000"));
     shell_set_user(&ssh, 1001, "bob");
     CHECK(says(&ssh, &ssh_chan, "luacheck",
-               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0"));
-    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));
+               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001"));
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no, and
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));     // "nobody" over SSH too
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "as=65534"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
     log_clear();
     CHECK(run_now(1));                                          // a `lua` line of root's runner
-    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0"));
+    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0 "
+                 "as=65534"));
     cron_reset();
 }
 

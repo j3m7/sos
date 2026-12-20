@@ -24,4 +24,11 @@ bool lua_started_by_schedule_or_boot(const shell_t *sh);
 // shown to everyone.
 bool lua_may_control(const shell_t *sh, uint16_t starter);
 
+// Whose credential a script that `sh` starts gets (§8): its user's, with root's turned into
+// "nobody" (decision 3), and "nobody" for no shell (a Lua task of cron's, the boot script), a
+// shell bound to no channel and cron's runner (SHELL_UID_NOBODY). lua_host.c asks it once, at
+// the start, and keeps the record files_cred_own() gives for this uid with the job: a `lua -b`
+// script outlives its shell. A `lua` line in a script `sh` runs is its shell's like any other.
+uint16_t lua_script_uid(const shell_t *sh);
+
 #endif
