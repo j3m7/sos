@@ -1131,7 +1131,8 @@ TEST(table_remove_rename_busy) {
     CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
 }
 
-// 16 files at once (the table), 32 handles at once (the records).
+// 16 files at once (the table), 32 handles at once (the records), by root: an ordinary credential
+// has 12 and 24 (ordinary_opens_leave_root_room).
 TEST(table_full) {
     setup();
     static fs_file_t f[FS_HANDLES + 1];
@@ -1139,21 +1140,21 @@ TEST(table_full) {
     put("/old", "x");                       // before: putting it in opens it too
     for (int i = 0; i < TABLE_FILES; i++) {
         snprintf(path, sizeof path, "/f%d", i);
-        CHECK_EQ(fs_open(&f[i], &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_open(&f[i], &FS_ROOT, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
     }
-    CHECK_EQ(fs_open(&f[16], &FS_USER, "/new", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
+    CHECK_EQ(fs_open(&f[16], &FS_ROOT, "/new", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
     CHECK(!exists("/new"));                                        // refused before made
-    CHECK_EQ(fs_open(&f[16], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+    CHECK_EQ(fs_open(&f[16], &FS_ROOT, "/old", FS_O_READ), FS_NFILE);
     CHECK_EQ(fs_close(&f[0]), FS_OK);
-    CHECK_EQ(fs_open(&f[0], &FS_USER, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[0], &FS_ROOT, "/old", FS_O_READ), FS_OK);
     // Readers of one file share its entry, but each takes a record.
     for (int i = TABLE_FILES; i < FS_HANDLES; i++)
-        CHECK_EQ(fs_open(&f[i], &FS_USER, "/old", FS_O_READ), FS_OK);
-    CHECK_EQ(fs_open(&f[FS_HANDLES], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+        CHECK_EQ(fs_open(&f[i], &FS_ROOT, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[FS_HANDLES], &FS_ROOT, "/old", FS_O_READ), FS_NFILE);
     fs_dir_t d;
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_NFILE);              // directories too
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, "/"), FS_NFILE);              // directories too
     CHECK_EQ(fs_close(&f[5]), FS_OK);
-    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, "/"), FS_OK);
     CHECK_EQ(fs_closedir(&d), FS_OK);
     for (int i = 0; i < FS_HANDLES; i++)
         fs_close(&f[i]);
@@ -1299,6 +1300,189 @@ TEST(log_rewrite_revokes) {
     }
 }
 
+// The last 4 files and 8 handles are root's and the system's (permissions.md §11): an ordinary
+// credential gets 12 files and 24 handles, a reader of a file already open shares its entry, and
+// what an ordinary credential refuses root and the system still open.
+TEST(ordinary_opens_leave_root_room) {
+    setup();
+    static fs_file_t f[FS_HANDLES + 1];
+    char path[32];
+    put("/old", "x");
+    for (int i = 0; i < TABLE_FILES - FS_ROOT_FILES; i++) {
+        snprintf(path, sizeof path, "/f%d", i);
+        CHECK_EQ(fs_open(&f[i], &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+    }
+    int n = TABLE_FILES - FS_ROOT_FILES;
+    CHECK_EQ(fs_open(&f[n], &FS_USER, "/new", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
+    CHECK(!exists("/new"));                                 // refused before made
+    CHECK_EQ(fs_open(&f[n], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+    CHECK_EQ(fs_open(&f[n], &FS_USER, "/f0", FS_O_READ), FS_BUSY);    // not a full table's error
+    // Root and the system take the last four entries.
+    CHECK_EQ(fs_open(&f[n], &FS_ROOT, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[n + 1], &FS_SYSTEM, "/s1", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&f[n + 2], &FS_SYSTEM, "/s2", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&f[n + 3], &FS_ROOT, "/s3", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&f[n + 4], &FS_ROOT, "/s4", FS_O_WRITE | FS_O_CREATE), FS_NFILE);
+    // An ordinary reader of a file root holds open shares that entry.
+    CHECK_EQ(fs_open(&f[n + 4], &FS_USER, "/old", FS_O_READ), FS_OK);
+    for (int i = 0; i < n + 5; i++)
+        fs_close(&f[i]);
+
+    // Handles: 24 for an ordinary credential (readers of one file share an entry), then root's.
+    for (int i = 0; i < FS_HANDLES - FS_ROOT_HANDLES; i++)
+        CHECK_EQ(fs_open(&f[i], &FS_USER, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[24], &FS_USER, "/old", FS_O_READ), FS_NFILE);
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/"), FS_NFILE);
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, "/"), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    for (int i = FS_HANDLES - FS_ROOT_HANDLES; i < FS_HANDLES; i++)
+        CHECK_EQ(fs_open(&f[i], i % 2 ? &FS_ROOT : &FS_SYSTEM, "/old", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_open(&f[FS_HANDLES], &FS_ROOT, "/old", FS_O_READ), FS_NFILE);
+    for (int i = 0; i < FS_HANDLES; i++)
+        fs_close(&f[i]);
+}
+
+#if HOOK_BYTE_SPACE
+// Room kept for root (permissions.md §11): with the floor at 64 KB on a card of 1 MB, an ordinary
+// credential's writes stop 64 KB short of the card's end and root's go on; the handle keeps the
+// credential of its open.
+#define FLOOR (64u * 1024)
+#define CARD  (1024u * 1024)
+
+static fs_err_t fill(fs_file_t *f, size_t chunk, uint64_t *total) {
+    static char block[8192];
+    fs_err_t err = FS_OK;
+    while (err == FS_OK) {
+        size_t put_n;
+        err = fs_write(f, block, chunk, &put_n);
+        *total += put_n;
+    }
+    return err;
+}
+
+TEST(ordinary_writes_stop_at_the_reserve) {
+    setup();
+    fs_reserve_floor(FLOOR);
+    hook_set_capacity(CARD);
+    fs_file_t u, r;
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    uint64_t mine = 0, space_total, space_free;
+    CHECK_EQ(fill(&u, 4096, &mine), FS_NOSPC);
+    CHECK_EQ(fs_space(&space_total, &space_free), FS_OK);
+    CHECK(space_free >= FLOOR && space_free < FLOOR + 4096);    // 64 KB left, to a block
+    CHECK_EQ(mine, CARD - space_free);
+    // Root's handle goes on, past the line, to the card's end; and the system's.
+    CHECK_EQ(fs_open(&r, &FS_ROOT, "/r", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    uint64_t roots = 0;
+    CHECK_EQ(fill(&r, 4096, &roots), FS_NOSPC);                 // the card itself is full
+    CHECK(roots >= FLOOR);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    // Space freed: the ordinary credential writes again (the cache follows the card), but not
+    // from the reserve, which root's removal of its own file gave back and no more.
+    size_t n;
+    CHECK_EQ(fs_remove(&FS_ROOT, "/r"), FS_OK);
+    CHECK_EQ(fs_write(&u, "abcd", 4, &n), FS_NOSPC);
+    CHECK_EQ(fs_close(&u), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/u"), FS_OK);
+    CHECK_EQ(fs_open(&u, &FS_USER, "/v", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&u, "abcd", 4, &n), FS_OK);
+    CHECK_EQ(n, 4);
+    CHECK_EQ(fs_close(&u), FS_OK);
+    fs_reserve_floor(0);
+}
+
+TEST(a_handle_keeps_the_credential_it_was_opened_with) {
+    setup();
+    fs_reserve_floor(FLOOR);
+    hook_set_capacity(CARD);
+    fs_file_t u, r, s;
+    size_t n;
+    // Both open while room is plenty.
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_ROOT, "/r", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&s, &FS_SYSTEM, "/s", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&u, "x", 1, &n), FS_OK);
+    uint64_t roots = 0;
+    CHECK_EQ(fill(&r, 4096, &roots), FS_NOSPC);                 // root takes all the rest
+    CHECK(roots > CARD / 2);
+    CHECK_EQ(fs_write(&u, "x", 1, &n), FS_NOSPC);               // the user's handle: refused
+    CHECK_EQ(n, 0);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/r"), FS_OK);
+    // Root's handle, with less than the reserve free, goes on.
+    uint64_t again = 0;
+    fs_file_t r2;
+    CHECK_EQ(fs_open(&r2, &FS_ROOT, "/r2", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&r2, "y", 1, &n), FS_OK);
+    CHECK_EQ(fill(&r2, 4096, &again), FS_NOSPC);
+    CHECK_EQ(fs_write(&s, "z", 1, &n), FS_NOSPC);               // the card is full for all
+    CHECK_EQ(fs_close(&r2), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/r2"), FS_OK);
+    // The system's handle writes in what is left below the reserve.
+    CHECK_EQ(fs_write(&s, "z", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&s), FS_OK);
+    CHECK_EQ(fs_close(&u), FS_OK);
+    fs_reserve_floor(0);
+}
+
+// The inodes: the share of the 64 of the table that 64 KB is of 1 MB, rounded up, is 4. An
+// ordinary credential's create (an open to create, a mkdir) leaves them; root's takes them.
+TEST(ordinary_creates_stop_at_the_inode_reserve) {
+    setup();
+    fs_reserve_floor(FLOOR);
+    hook_set_capacity(CARD);
+    char path[32];
+    int made = 0;
+    fs_file_t f;
+    for (;; made++) {
+        snprintf(path, sizeof path, "/u%d", made);
+        fs_err_t err = fs_open(&f, &FS_USER, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        if (err != FS_OK) {
+            CHECK_EQ(err, FS_NOSPC);
+            break;
+        }
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+    CHECK(made > 40 && made < 64);
+    CHECK(!exists(path));
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_NOSPC);
+    CHECK(!exists("/dir"));
+    // A file that is there opens, and writes, as ever.
+    CHECK_EQ(fs_open(&f, &FS_USER, "/u0", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    // Root and the system still make files, up to the last.
+    int roots = 0;
+    for (;; roots++) {
+        snprintf(path, sizeof path, "/r%d", roots);
+        if (fs_open(&f, roots % 2 ? &FS_ROOT : &FS_SYSTEM, path, FS_O_WRITE | FS_O_CREATE) !=
+            FS_OK)
+            break;
+        fs_close(&f);
+    }
+    CHECK(roots >= 3);
+    // Removing some files gives the ordinary credential room again.
+    for (int i = 0; i < 10; i++) {
+        snprintf(path, sizeof path, "/u%d", i);
+        CHECK_EQ(fs_remove(&FS_ROOT, path), FS_OK);
+    }
+    CHECK_EQ(fs_open(&f, &FS_USER, "/again", FS_O_WRITE | FS_O_CREATE | FS_O_EXCL), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_reserve_floor(0);
+}
+
+// A card under four times the floor keeps no reserve (the default floor, 16 MB, on a card of 1 MB).
+TEST(a_small_card_keeps_no_reserve) {
+    setup();
+    fs_file_t u;
+    uint64_t mine = 0;
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fill(&u, 4096, &mine), FS_NOSPC);
+    CHECK_EQ(mine, FS_MEM_CAPACITY);
+    CHECK_EQ(fs_close(&u), FS_OK);
+}
+#endif
+
 // Every entry of the open-file table held by readers of other files: a remove or a rename of a
 // log file takes no entry and goes on (the file had no reader to revoke). A log append needs an
 // entry of its own, and is refused.
@@ -1311,7 +1495,7 @@ TEST(log_change_with_every_slot_taken) {
     for (int i = 0; i < TABLE_FILES; i++) {
         snprintf(path, sizeof path, "/r%d", i);
         put(path, "x");
-        CHECK_EQ(fs_open(&r[i], &FS_USER, path, FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&r[i], &FS_ROOT, path, FS_O_READ), FS_OK);
     }
     fs_file_t w;
     CHECK_EQ(fs_open(&w, &FS_SYSTEM, LOG, FS_O_WRITE | FS_O_APPEND), FS_NFILE);
@@ -1400,13 +1584,13 @@ TEST(stale_handles_hold_nothing) {
     put("/f", "x");
     for (int round = 0; round < 2; round++) {
         for (int i = 0; i < READERS; i++)
-            CHECK_EQ(fs_open(&f[i], &FS_USER, "/f", FS_O_READ), FS_OK);
+            CHECK_EQ(fs_open(&f[i], &FS_ROOT, "/f", FS_O_READ), FS_OK);
         for (int i = 0; i < FS_HANDLES - READERS; i++)
-            CHECK_EQ(fs_opendir(&d[i], &FS_USER, "/"), FS_OK);
+            CHECK_EQ(fs_opendir(&d[i], &FS_ROOT, "/"), FS_OK);
         if (round == 0) {
             hook_card_change(true);
             fs_file_t w;
-            CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);   // no reader in the table
+            CHECK_EQ(fs_open(&w, &FS_ROOT, "/f", FS_O_WRITE), FS_OK);   // no reader in the table
             CHECK_EQ(fs_close(&w), FS_OK);
         }                                   // round 1: no record was left
     }
@@ -1907,6 +2091,13 @@ TEST_MAIN(
     RUN(table_emptying_opens_key_by_the_file);
     RUN(table_remove_rename_busy);
     RUN(table_full);
+    RUN(ordinary_opens_leave_root_room);
+#if HOOK_BYTE_SPACE
+    RUN(ordinary_writes_stop_at_the_reserve);
+    RUN(a_handle_keeps_the_credential_it_was_opened_with);
+    RUN(ordinary_creates_stop_at_the_inode_reserve);
+    RUN(a_small_card_keeps_no_reserve);
+#endif
     RUN(table_empty_skips_lookup);
     RUN(log_append_reads_on);
     RUN(log_rename_revokes);

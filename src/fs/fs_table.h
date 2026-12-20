@@ -47,6 +47,11 @@ typedef enum {
 
 // Open `key` to read or to write. FS_TABLE_OK fills *t; anything else leaves it not held.
 fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t);
+// The same, but a file with no entry yet takes one only while fewer than `within` entries are in
+// use (FS_TABLE_FULL otherwise): the layer keeps the last entries for root (permissions.md §11).
+// A file that has an entry shares it whatever `within` says.
+fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
+                                       unsigned within);
 
 // The handle closes: its entry counts one handle less (freed when nothing holds it), and *t is
 // no longer held. A ticket not held, or from before fs_table_reset(), changes nothing.

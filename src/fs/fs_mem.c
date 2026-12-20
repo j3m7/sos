@@ -852,6 +852,18 @@ static fs_err_t m_space(uint64_t *total, uint64_t *free_bytes) {
     return FS_OK;
 }
 
+// The inodes are the entries of the table (FS_MEM_ENTRIES), the root's aside.
+static fs_err_t m_room(fs_room_t *r) {
+    if (!mounted)
+        return FS_NOCARD;
+    uint32_t used = 0;
+    for (int i = 0; i < FS_MEM_ENTRIES; i++)
+        used += nodes[i].used;
+    *r = (fs_room_t){ .total = capacity, .free_bytes = capacity - used_bytes,
+                      .inodes = FS_MEM_ENTRIES, .free_inodes = FS_MEM_ENTRIES - used };
+    return FS_OK;
+}
+
 static fs_card_t m_card_id(void) {
     calls[FS_MEM_CARD_ID]++;
     return card;
@@ -959,7 +971,7 @@ const fs_backend_t fs_mem_backend = {
     .replace = m_replace,
     .set_times = m_set_times, .time_ok = m_time_ok, .set_mode = m_set_mode,
     .set_owner = m_set_owner,
-    .space = m_space, .card_id = m_card_id, .key_of = m_key_of,
+    .space = m_space, .room = m_room, .card_id = m_card_id, .key_of = m_key_of,
     .kind = FS_MEM_KIND, .format_work = FS_MEM_FORMAT_WORK,
     .no_card = { "card not ready", (int)FS_NOCARD }, .mount = m_mount,
     .unmount = m_unmount, .format = m_format, .volume = m_volume, .card_event = m_card_event,

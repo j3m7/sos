@@ -1585,6 +1585,20 @@ static fs_err_t e_space(uint64_t *total, uint64_t *free_bytes) {
     return FS_OK;
 }
 
+static fs_err_t e_room(fs_room_t *r) {
+    if (!mounted)
+        return FS_NOCARD;
+    struct ext4_mount_stats st;
+    call_start();
+    fs_err_t err = call_end(ext4_mount_point_stats(MP, &st), false);
+    if (err != FS_OK)
+        return err;
+    *r = (fs_room_t){ .total = st.blocks_count * st.block_size,
+                      .free_bytes = st.free_blocks_count * st.block_size,
+                      .inodes = st.inodes_count, .free_inodes = st.free_inodes_count };
+    return FS_OK;
+}
+
 static fs_card_t e_card_id(void) {
     return card_gen;
 }
@@ -1819,7 +1833,7 @@ const fs_backend_t fs_ext4_backend = {
     .time_ok = time_ok,
     .set_mode = e_set_mode,
     .set_owner = e_set_owner,
-    .space = e_space,
+    .space = e_space, .room = e_room,
     .card_id = e_card_id,
     .key_of = e_key_of,
 };

@@ -143,6 +143,16 @@ typedef uint32_t fs_card_t;
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
 // is FS_NFILE; of those at most FS_TABLE_ENTRIES (16) distinct files (fs_table.h).
 #define FS_HANDLES 32
+// Room kept for root and the system (docs/design/permissions.md §11), first figures. Of the 16
+// files and 32 handles the last 4 and 8 are theirs: an ordinary open past the rest is FS_NFILE.
+// Of the card, the larger of FS_RESERVE_FLOOR and 1% is theirs, and the same share of its inodes:
+// an ordinary credential's write or create that would cut into it is FS_NOSPC. A card under four
+// times the floor keeps none. The free space and inodes come from the backend (fs_room_t), cached.
+#define FS_ROOT_FILES 4
+#define FS_ROOT_HANDLES 8
+#define FS_RESERVE_FLOOR (16u * 1024 * 1024)
+// Tests: the floor in bytes (0: FS_RESERVE_FLOOR again).
+void fs_reserve_floor(uint64_t bytes);
 
 // The backend's storage in a handle: the ext4 backend's state, which fs_ext4.c asserts is
 // exactly this (lwext4's ext4_file and two fields of its own; a directory is a cursor, not
@@ -201,6 +211,7 @@ typedef struct {
     fs_part_t part;
     uint8_t flags;                      // FS_O_* at open
     bool log;                           // its path is in /sys/log
+    bool ordinary;                      // opened with neither root's nor the system's credential
     fs_key_t key;                       // the file in the open-file table
     fs_ticket_t ticket;
     fs_file_store_t store;

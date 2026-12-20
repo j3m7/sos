@@ -117,6 +117,19 @@ static int record_free(void) {
     return -1;
 }
 
+static unsigned records_used(void) {
+    unsigned n = 0;
+    for (int i = 0; i < FS_HANDLES; i++)
+        n += records[i].cookie != 0;
+    return n;
+}
+
+// Whether `who` may take another handle: the last FS_ROOT_HANDLES are root's and the system's
+// (permissions.md §11).
+static bool handle_room(const fs_cred_t *who) {
+    return fs_cred_is_root(who) || records_used() < FS_HANDLES - FS_ROOT_HANDLES;
+}
+
 static void record_fill(int i, fs_part_t *part, void *handle, const fs_cred_t *who, bool dir) {
     if (++cookies == 0)
         cookies = 1;
@@ -189,6 +202,91 @@ bool fs_card_not_adopted(void) {
 // every path. Asked after follow_card(), so it is the card mounted now that decides.
 static bool card_refuses(const fs_cred_t *who) {
     return !fs_cred_is_root(who) && not_adopted(owners_seen());
+}
+
+// --- room kept for root (permissions.md §11) -------------------------------------------------
+
+// The reserve: the larger of FS_RESERVE_FLOOR and 1% of the card, and the same share of its
+// inodes. An ordinary credential's write or create that would leave less is FS_NOSPC; root, the
+// system and the log go on. A card under four times the floor (a test's) keeps none: the reserve
+// would be most of it.
+static uint64_t reserve_floor = FS_RESERVE_FLOOR;
+
+// The room as last read from the backend, and what has been used since by calls this layer saw
+// (every credential's, so it follows root's writes too). It is read again when the estimate gets
+// within twice the reserve of the line, after FS_ROOM_DRIFT_BYTES written or FS_ROOM_DRIFT_INODES
+// made, and for a new card: so the cache can lag only on the safe side, never refusing a write
+// that fits.
+#define FS_ROOM_DRIFT_BYTES  (1u << 20)
+#define FS_ROOM_DRIFT_INODES 64u
+#define FS_MKDIR_BYTES       4096u           // what a directory takes, for the check
+static struct {
+    bool valid;
+    fs_card_t card;
+    fs_room_t r;
+    uint64_t drift_bytes;
+    uint32_t drift_inodes;
+} room;
+
+static uint64_t reserve_bytes(void) {
+    uint64_t total = room.r.total;
+    if (total < 4 * reserve_floor)
+        return 0;
+    return total / 100 > reserve_floor ? total / 100 : reserve_floor;
+}
+
+// The same share of the inodes, rounded up.
+static uint64_t reserve_inodes(uint64_t rb) {
+    uint64_t t = room.r.total >> 10;
+    return t ? ((uint64_t)room.r.inodes * (rb >> 10) + t - 1) / t : 0;
+}
+
+static void room_refresh(void) {
+    room.valid = backend && backend->room && backend->room(&room.r) == FS_OK;
+    room.card = card_seen;
+    room.drift_bytes = 0;
+    room.drift_inodes = 0;
+}
+
+static void room_used(uint64_t bytes, uint32_t inodes) {
+    if (room.valid && room.card == card_seen) {
+        room.drift_bytes += bytes;
+        room.drift_inodes += inodes;
+    }
+}
+
+// Whether `bytes` more, and `inodes` more, would leave less than the reserve. False where the
+// backend can't say or the card keeps none.
+static bool room_short(uint64_t bytes, uint32_t inodes) {
+    if (!backend || !backend->room)
+        return false;
+    if (!room.valid || room.card != card_seen) {
+        room_refresh();
+    } else {
+        uint64_t rb = reserve_bytes();
+        uint64_t free_b = room.r.free_bytes > room.drift_bytes ? room.r.free_bytes - room.drift_bytes : 0;
+        uint64_t free_i = room.r.free_inodes > room.drift_inodes ? room.r.free_inodes - room.drift_inodes : 0;
+        if (free_b < 2 * rb + bytes || free_i < 2 * reserve_inodes(rb) + inodes ||
+            room.drift_bytes >= FS_ROOM_DRIFT_BYTES || room.drift_inodes >= FS_ROOM_DRIFT_INODES)
+            room_refresh();
+    }
+    if (!room.valid)
+        return false;
+    uint64_t rb = reserve_bytes();
+    if (!rb)
+        return false;
+    uint64_t free_b = room.r.free_bytes > room.drift_bytes ? room.r.free_bytes - room.drift_bytes : 0;
+    uint64_t free_i = room.r.free_inodes > room.drift_inodes ? room.r.free_inodes - room.drift_inodes : 0;
+    return free_b < rb + bytes || (inodes && free_i < reserve_inodes(rb) + inodes);
+}
+
+void fs_reserve_floor(uint64_t bytes) {
+    reserve_floor = bytes ? bytes : FS_RESERVE_FLOOR;
+    room.valid = false;
+}
+
+static bool ordinary(const fs_cred_t *who) {
+    return !fs_cred_is_root(who);
 }
 
 // Root and the system make as uid 0, never as whatever uid their credential carries.
@@ -276,8 +374,10 @@ static fs_err_t file_close(fs_file_t *f, const int64_t *mtime) {
 //      refuse it.
 static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
     int rec = record_free();
-    if (rec < 0)
+    if (rec < 0 || !handle_room(who))
         return FS_NFILE;
+    // The table's last FS_ROOT_FILES entries, as the handles' last, are root's and the system's.
+    unsigned within = ordinary(who) ? FS_TABLE_ENTRIES - FS_ROOT_FILES : FS_TABLE_ENTRIES;
     // A writer for the table: anything that changes the file's contents. For the log readers'
     // rule, as logreaders.c had it: a writer that only appends lets them read on; any other
     // (a rewrite, an emptying) revokes them. A create-only-if-new looks nothing up (new_only,
@@ -293,21 +393,29 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     // anything changes, and one not there is open nowhere. Only a full table is refused first,
     // so that nothing is made that the table can't take.
     bool new_only = (flags & (FS_O_CREATE | FS_O_EXCL)) == (FS_O_CREATE | FS_O_EXCL);
-    if (new_only && fs_table_in_use() >= FS_TABLE_ENTRIES)
+    if (new_only && fs_table_in_use() >= within)
         return FS_NFILE;
     if (!new_only && fs_table_in_use() > 0) {
         fs_err_t err = backend->key_of(path, &key);
         if (err == FS_OK) {
             if (log && yields)
                 fs_table_yield(key, !append_only);
-            err = table_err(fs_table_open(key, write, &ticket));
+            err = table_err(fs_table_open_within(key, write, &ticket, within));
             if (err != FS_OK)
                 return err;
         } else if (!not_found(err)) {
             return err;
-        } else if ((flags & FS_O_CREATE) && fs_table_in_use() >= FS_TABLE_ENTRIES) {
+        } else if ((flags & FS_O_CREATE) && fs_table_in_use() >= within) {
             return FS_NFILE;
         }
+    }
+
+    // A create under an ordinary credential needs room: a file that is there is opened as ever,
+    // so the lookup is made only on a card that is short (permissions.md §11).
+    if ((flags & FS_O_CREATE) && ordinary(who) && room_short(1, 1)) {
+        fs_key_t there;
+        if (not_found(backend->key_of(path, &there)))
+            return FS_NOSPC;
     }
 
     fs_key_t opened;
@@ -320,14 +428,17 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     // Should a backend ever disagree, the table follows the open's.
     if (!ticket.held || opened.hi != key.hi || opened.lo != key.lo) {
         fs_table_close(&ticket);
-        err = table_err(fs_table_open(opened, write, &ticket));
+        err = table_err(fs_table_open_within(opened, write, &ticket, within));
         if (err != FS_OK) {
             backend->close(&f->store, NULL);
             return err;
         }
     }
     record_fill(rec, &f->part, f, who, false);
+    if (flags & FS_O_CREATE)
+        room_used(0, 1);                // a file made, or one opened that was there: counted
     f->flags = (uint8_t)flags;
+    f->ordinary = ordinary(who);
     f->log = log;
     f->key = opened;
     f->ticket = ticket;
@@ -391,8 +502,14 @@ fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put) {
     fs_err_t err = file_ready(f);
     if (err == FS_OK && !(f->flags & FS_O_WRITE))
         err = FS_ACCES;
-    if (err == FS_OK)
+    // An ordinary handle's write that would leave less than the reserve (§11); `fs_write()` has
+    // no credential, so the handle kept the bit from its open.
+    if (err == FS_OK && f->ordinary && n && room_short(n, 0))
+        err = FS_NOSPC;
+    if (err == FS_OK) {
         err = backend->write(&f->store, buf, n, put);
+        room_used(*put, 0);
+    }
     fs_leave();
     return err;
 }
@@ -513,7 +630,7 @@ fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
     fs_err_t err = FS_NOCARD;
     if (backend) {
         int rec = record_free();
-        err = rec < 0              ? FS_NFILE
+        err = rec < 0 || !handle_room(who) ? FS_NFILE
               : card_refuses(who)  ? FS_ACCES
               : !path_ok(path)     ? FS_INVAL
                                    : backend->opendir(&d->store, path);
@@ -603,8 +720,13 @@ fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) 
     fs_err_t err = change_ready(who, path);
     if (err == FS_OK && (flags & ~FS_O_PRIVATE))
         err = FS_INVAL;
-    if (err == FS_OK)
+    if (err == FS_OK && ordinary(who) && room_short(FS_MKDIR_BYTES, 1))
+        err = FS_NOSPC;
+    if (err == FS_OK) {
         err = backend->mkdir(who, path, flags);
+        if (err == FS_OK)
+            room_used(FS_MKDIR_BYTES, 1);
+    }
     fs_leave();
     return err;
 }

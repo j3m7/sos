@@ -69,6 +69,11 @@ static entry_t *entry_of(const fs_ticket_t *t) {
 }
 
 fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t) {
+    return fs_table_open_within(key, write, t, FS_TABLE_ENTRIES);
+}
+
+fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
+                                       unsigned within) {
     memset(t, 0, sizeof(*t));
     entry_t *e = find(key);
     if (e) {
@@ -77,6 +82,8 @@ fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t) {
         if (!write && readers(e) >= UINT16_MAX)
             return FS_TABLE_FULL;
     } else {
+        if (fs_table_in_use() >= within)
+            return FS_TABLE_FULL;
         for (unsigned i = 0; i < FS_TABLE_ENTRIES && !e; i++) {
             if (entry_free(&table.e[i]))
                 e = &table.e[i];
