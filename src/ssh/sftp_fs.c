@@ -179,6 +179,14 @@ static void give_mode(const char *path, unsigned mode) {
         fs_set_mode(sftp_fs_cred(), path, mode);
 }
 
+// What the layer refuses for want of a right (permissions.md §4): the caller's owner, group and
+// others bits, or a file to run that isn't marked. Reported to the client as "permission denied"
+// (WS_PERMISSIONS, which wolfSSH's handlers turn into SSH_FX_PERMISSION_DENIED), where any other
+// failure is "no such file" or a plain failure.
+bool sftp_fs_refused(fs_err_t err) {
+    return err == FS_ACCES || err == FS_NOEXEC;
+}
+
 int sftp_fs_open(const char *path, int flags) {
     return sftp_fs_open_mode(path, flags, FS_MODE_FILE);
 }
@@ -203,10 +211,11 @@ int sftp_fs_open_mode(const char *path, int flags, unsigned mode) {
         bool makes = (fl & FS_O_CREATE) && no_entry(path);
         if (makes)
             fl |= FS_O_PRIVATE;
-        if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {
+        fs_err_t err = f && p ? fs_open(f, who, path, fl) : FS_NOMEM;
+        if (err != FS_OK) {
             heap_release(HEAP_NET, f);
             heap_release(HEAP_NET, p);
-            return -1;
+            return sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
         }
         strcpy(p, path);
         if (makes)
@@ -312,6 +321,8 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
     return r;
 }
 
+#define KIND_REFUSED (-2)       // entry_kind(): the layer refused the look for want of a right
+
 // What FatFs's f_stat() said of `path`: -1 for no entry, else whether it is a directory. f_stat()
 // couldn't stat a directory named by itself (the root, a path ending in "." or ".."): the layer
 // answers those, unnamed, and they count as no entry here, as they did. Not inlined: the
@@ -319,7 +330,12 @@ int sftp_fs_pwrite(int fd, const unsigned char *buf, int len, const unsigned int
 static __attribute__((noinline)) int entry_kind(const char *path) {
     fs_stat_t st;
     const fs_cred_t *who = sftp_fs_cred();
-    if (!who || fs_stat(who, path, &st) != FS_OK || !st.name[0])
+    if (!who)
+        return -1;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err != FS_OK)
+        return sftp_fs_refused(err) ? KIND_REFUSED : -1;
+    if (!st.name[0])
         return -1;
     return st.kind == FS_KIND_DIR;
 }
@@ -340,10 +356,14 @@ static __attribute__((noinline)) bool no_entry(const char *path) {
 // layer's fs_remove() takes either (#521, audit F119).
 
 int sftp_fs_remove(const char *path) {
-    if (!served() || entry_kind(path) != 0)
+    if (!served())
         return -1;
-    if (fs_remove(sftp_fs_cred(), path) != FS_OK)
-        return -1;
+    int kind = entry_kind(path);
+    if (kind != 0)
+        return kind == KIND_REFUSED ? WS_PERMISSIONS : -1;
+    fs_err_t err = fs_remove(sftp_fs_cred(), path);
+    if (err != FS_OK)
+        return sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
     changed("removed", path, NULL);
     return 0;
 }
@@ -356,8 +376,9 @@ int sftp_fs_rename(const char *from, const char *to) {
     samepath_t same = samepath_move(sftp_fs_cred(), from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
-    if (fs_rename(sftp_fs_cred(), from, to, 0) != FS_OK)
-        return -1;
+    fs_err_t err = fs_rename(sftp_fs_cred(), from, to, 0);
+    if (err != FS_OK)
+        return sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
     renamed(from, to);
     return 0;
 }
@@ -371,7 +392,7 @@ int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
         return WS_PERMISSIONS;
     fs_err_t made = fs_mkdir_flags(sftp_fs_cred(), path, FS_O_PRIVATE);
     if (made != FS_OK)
-        return made == FS_ACCES ? WS_PERMISSIONS : -1;
+        return sftp_fs_refused(made) ? WS_PERMISSIONS : -1;
     mode &= 0777 & ~FS_UMASK;
     if (mode != FS_MODE_DIR_PRIVATE)
         fs_set_mode(sftp_fs_cred(), path, mode);
@@ -382,11 +403,12 @@ int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
 int sftp_fs_rmdir(const char *path) {
     if (!served())
         return WS_PERMISSIONS;
-    if (entry_kind(path) != 1)
-        return -1;
+    int kind = entry_kind(path);
+    if (kind != 1)
+        return kind == KIND_REFUSED ? WS_PERMISSIONS : -1;
     fs_err_t gone = fs_remove(sftp_fs_cred(), path);
     if (gone != FS_OK)
-        return gone == FS_ACCES ? WS_PERMISSIONS : -1;
+        return sftp_fs_refused(gone) ? WS_PERMISSIONS : -1;
     changed("removed directory", path, NULL);
     return 0;
 }
@@ -417,12 +439,23 @@ int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session) {
             continue;
         // The session's cred (users.md §7); a listing needs read and execute on the directory (§4).
         const fs_cred_t *who = sftp_fs_cred();
-        if (!who || fs_opendir(dir, who, path) != FS_OK)
+        if (!who)
             return -1;
+        fs_err_t err = fs_opendir(dir, who, path);
+        if (err != FS_OK)
+            return sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
         dir_session[i] = session;
         return 0;
     }
     return -1;                      // SFTP_MAX_DIRS open
+}
+
+int sftp_fs_stat(const char *path, fs_stat_t *st) {
+    const fs_cred_t *who = sftp_fs_cred();      // the session being served
+    if (!who)
+        return -1;
+    fs_err_t err = fs_stat(who, path, st);
+    return err == FS_OK ? 0 : sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
 }
 
 int sftp_fs_closedir(fs_dir_t *dir, const void *session) {

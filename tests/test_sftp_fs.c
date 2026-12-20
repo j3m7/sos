@@ -20,6 +20,8 @@
 #include "fs/fs_mem.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssh/error.h>              // WS_PERMISSIONS
 #include "test.h"
 
 // --- what files.c needs besides the layer ----------------------------------------------------
@@ -731,7 +733,54 @@ TEST(setstat_mode_and_owner_rights) {
     sftp_fs_set_change_hook(NULL);
 }
 
+// A refusal for want of a right is WS_PERMISSIONS, which the patched wolfsftp.c answers with
+// SSH_FX_PERMISSION_DENIED; a path that isn't there stays -1 ("no such file", or a plain failure).
+TEST(a_refusal_for_a_right_is_permission_denied) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/priv"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/priv", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/priv", 0700), FS_OK);
+    fs_mem_put("/priv/secret", "hi", 2);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/priv/secret", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/priv/secret", 0600), FS_OK);
+    fs_mem_put("/locked", "hi", 2);                      // alice's own neighbour's, unreadable
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/locked", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/locked", 0600), FS_OK);
+    sftp_fs_serving(1000, true);                        // alice
+    fs_dir_t d;
+    int session = 0;
+    fs_stat_t st;
+    CHECK_EQ(sftp_fs_open("/priv/secret", SFTP_FS_READ), WS_PERMISSIONS);   // get: through a closed dir
+    CHECK_EQ(sftp_fs_open("/locked", SFTP_FS_READ), WS_PERMISSIONS);        // get: the file's own bits
+    CHECK_EQ(sftp_fs_open("/locked", SFTP_FS_WRITE), WS_PERMISSIONS);       // put over it
+    CHECK_EQ(sftp_fs_open("/priv/new", SFTP_FS_WRITE | SFTP_FS_CREAT), WS_PERMISSIONS);  // put into it
+    CHECK_EQ(sftp_fs_opendir(&d, "/priv", &session), WS_PERMISSIONS);       // ls
+    CHECK_EQ(sftp_fs_dirs_open(), 0);
+    CHECK_EQ(sftp_fs_stat("/priv/secret", &st), WS_PERMISSIONS);            // stat through it
+    CHECK_EQ(sftp_fs_remove("/priv/secret"), WS_PERMISSIONS);
+    CHECK_EQ(sftp_fs_rename("/priv/secret", "/priv/other"), WS_PERMISSIONS);
+    CHECK_EQ(sftp_fs_stat("/locked", &st), 0);          // a name in a directory she may search
+    // Not refusals: nothing there, so -1 (the client is told so as before).
+    CHECK_EQ(sftp_fs_open("/nothing", SFTP_FS_READ), -1);
+    CHECK_EQ(sftp_fs_opendir(&d, "/nothing", &session), -1);
+    CHECK_EQ(sftp_fs_stat("/nothing", &st), -1);
+    sftp_fs_serving_end();
+    sftp_fs_serving(1001, true);                        // its owner reaches all of it
+    int fd = sftp_fs_open("/priv/secret", SFTP_FS_READ);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_opendir(&d, "/priv", &session), 0);
+    CHECK_EQ(sftp_fs_closedir(&d, &session), 0);
+    CHECK_EQ(sftp_fs_stat("/priv/secret", &st), 0);
+    sftp_fs_serving_end();
+    CHECK(sftp_fs_refused(FS_ACCES));
+    CHECK(sftp_fs_refused(FS_NOEXEC));
+    CHECK(!sftp_fs_refused(FS_NOENT));
+    CHECK(!sftp_fs_refused(FS_ROFS));
+}
+
 TEST_MAIN(
+    RUN(a_refusal_for_a_right_is_permission_denied);
     RUN(an_upload_is_synced_once_a_second_has_passed_and_not_before);
     RUN(a_handle_from_an_older_card_no_longer_holds);
     RUN(a_handle_from_an_older_card_fails_a_read_short_of_its_size);

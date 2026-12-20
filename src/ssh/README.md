@@ -232,6 +232,13 @@ reported failed removes and renames as successes.
   rights don't allow, `/sys`, `/var` itself or `/var/conf` included: a root session over SFTP has
   the root flag, as root's shell over SSH (`shell_user_is_root()`). SFTP's `setstat` for the
   mode and owner is the layer's `fs_set_mode()` and `fs_set_owner()`: the owner's, or root's.
+- **A refusal is "permission denied":** when the layer says `FS_ACCES` or `FS_NOEXEC`
+  (`sftp_fs_refused()`), `open`, `opendir`, `stat`, `remove`, `rename`, `mkdir` and `rmdir` return
+  `WS_PERMISSIONS`, which `wolfsftp.c` (patched by `patches/wolfsftp-permission-denied.patch` for
+  OPEN, OPENDIR, STAT, LSTAT, REMOVE and RENAME; the others did already) answers with
+  SSH_FX_PERMISSION_DENIED. Without it a directory the user may not read was "No such file" and a
+  file they may not open or stat was a plain "Failure". Any other failure is answered as before.
+  Host tests: `tests/test_sftp_fs.c`.
 - **The session being served:** wolfSSH's file calls carry no session, so pico-sshd calls
   `sftp_step_cb` with the session before each SFTP step and with NULL after it (`sshd.c` sets it),
   and `sftp_fs_serving()` names the session's user to `sftp_fs.c`, whose every call is then made as
