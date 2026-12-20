@@ -5,7 +5,8 @@ and then the nine points that followed from them (§2.1), on 2026-12-17, and on 
 this is a breaking change: cards are formatted again, nothing is converted (§2.2). Four
 independent reviews of the text against the code are folded in (§17). It follows
 [users.md](users.md), which gave the board named users and a root user and left ordinary users
-with everything an SSH session had before (its §10). It is the "Permissions" phase of [ext4.md](ext4.md) §8.
+with everything an SSH session had before (its §10). It is the "Permissions" phase of
+[ext4.md](ext4.md) §8.
 
 It needs ext4 to be the card's only file system, which it has been since ext4.md's phase 4
 (finished 2026-12-18): FatFs is gone, and every inode has an owner and a mode to use.
@@ -95,12 +96,19 @@ card with no id), and §17's answers that rested on them are history.
 |---|---|---|
 | 1 | Cards from before | Formatted again. Every board that runs an image from before this note has its card made anew with `sd format`, and its users copy their files back, as ext4.md §11 did for the move to ext4. The configuration in flash (users, keys) is untouched: only the card changes |
 | 2 | A card from before, under the new image | Mounted for root and the firmware only, as a card that isn't adopted (§6): every ordinary credential is refused, nothing runs from it, and root copies off over SFTP what is to be kept. `sd adopt` refuses it and says to copy off and `sd format` |
-| 3 | Releases | None until the whole of §15 has landed. Between the steps a dev board is formatted once, at step 5, and at step 6 its mail accounts are added again (§15) |
+| 3 | Releases | None until the whole of §15 has landed. Between the steps a dev board is formatted once, at step 3, and at step 6 its mail accounts are added again (§15) |
 
-- **Copy off under the new image.** Today's SFTP reports 0755 for every file, so a copy taken
-  with the old image comes back marked to run. Under the new image the card from before is
-  mounted for root, SFTP reports the real modes (every file 0644), and what is copied back
-  carries no execute flag.
+- **Copy off under the new image.** Today's SFTP reports 0755 for every file
+  (`sftp_wolf.c`), and an upload takes the client's mode (§10), so a copy taken with the old
+  image comes back marked to run. From step 3 the card from before is mounted for root and
+  SFTP reports the real modes: every file an old image made is 0644, and what is copied back
+  from that copy carries no execute flag. A copy taken earlier is marked again with `chmod`
+  before it goes back, or after.
+- **What root copies back is root's to look at first.** Two files on a card from before
+  get more than they had once they are back: the scheduled table (`/var/conf/cron.tab`),
+  whose lines carry no user and are read as root's (§8.1), so from step 8 they run as root
+  where they ran as "nobody"; and the boot script, which from step 7 runs only with read and
+  execute for others (`chmod 755`, §3). Root reads both before copying them back.
 - **Mail needs no copy.** Its messages sync again from the server; an account is added again
   with its password. Drafts and saved messages are the exception: they are copied off like
   any file, or lost.
@@ -272,9 +280,11 @@ Unix's, cut down to what the board has.
   card is made in this shape by `sd format`. On a card that isn't adopted (§6) it does
   nothing.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
-  makes them for every user who has none. A shell and an SFTP session start in the
-  user's home (`/` when there is no card, and for root, as today), and `cd` alone goes
-  there. `scp file alice@sos:` lands in alice's home.
+  makes them for every user who has none. Neither touches a card that isn't adopted (§6).
+  The mail directory is the third only from step 6 of §15: until then mail keeps one tree
+  for the board, where a directory named by a uid could be an account's. A shell and an
+  SFTP session start in the user's home (`/` when there is no card, and for root, as
+  today), and `cd` alone goes there. `scp file alice@sos:` lands in alice's home.
 - **A home whose owner is someone else is left alone**, and the log says so; the same for
   the mail and staging directories. That is the
   case of `user del alice` followed by `user add alice`: the new alice has a new uid (uids
@@ -298,8 +308,8 @@ Unix's, cut down to what the board has.
   guess another's stage names and make one first, so that stage fails, or, with modes, open a
   staged file that isn't theirs. So each user stages in a directory of their own, and the
   sweep of `/var/tmp/<uid>` runs with that user's credential and is refused whatever the user
-  would be; a directory whose number is no user now is emptied. The same directories end the
-  guessing of another stage's names.
+  would be (on a card that isn't adopted it doesn't run); a directory whose number is no
+  user now is emptied. The same directories end the guessing of another stage's names.
   `stage_dir_for()` takes the credential. The text of a message that `mail read`, `reply`
   and `compose` put in a file for the pager (`/var/tmp/mail-view-<k>.txt` today, one place
   for all users) goes to the user's staging directory too.
@@ -500,9 +510,11 @@ the table and stops the running task ([cron.md](cron.md)).
   a way to root, kept shut by its owner and mode alone, and by those of the directories
   above it. `cron add` says so when it sees one, and each run of a root entry whose script
   is writable by someone else logs it (below).
-- **No table from before is read** (§2.2): it is on a card that isn't adopted, from which
-  nothing runs (§6). After `sd adopt` root's entries are loaded off and the others removed
-  (§6), so root looks at each before it runs as root.
+- **A table from before is never read where it lies** (§2.2): it is on a card that isn't
+  adopted, from which nothing runs (§6). After `sd adopt` root's entries are loaded off and
+  the others removed (§6). A table root copies back onto a formatted card is read: its
+  lines carry no user and are root's, and run as root. Root reads it before copying it
+  back (§2.2).
 - **The runner asks nothing and takes nothing over.** A question stops a task today. A root
   runner must also never take over a root shell's idle question (`question.c` lets one root
   take another's).
@@ -595,6 +607,13 @@ every account; accounts and mail are in one set of directories for the board.
   and on a card from another configuration no seal opens at all (§6).
 - **Nothing is moved at the upgrade** (§2.2). A card from before is formatted, and each
   user adds their accounts again; the messages sync again from the server.
+- **A store in the old shape is refused, not read.** A card formatted between steps 3 and 6
+  of §15 can hold accounts in today's shape, which a dev board needs while the mail reader is
+  tested. In that shape `/var/conf/mail` holds files and `/var/mail` holds `_state`; in the
+  new one each holds only directories named by a uid. When mail finds the old shape it
+  does nothing and says so: root removes the contents of both and adds the accounts again.
+  That is a test, not a conversion, and it can't take an account named `1000` for a user's
+  directory.
 - **Only version 3 account files are read.** A version 2 file (no owner in its seal) is
   refused wherever it is. `mail owner` seals the password again for its new owner, without
   asking for it.
@@ -770,6 +789,9 @@ To be measured in step 3, before the test is switched on, and again after:
 - **Lint:** every use of a fixed credential (`FS_SYSTEM`, `FS_ROOT`, `FS_USER`) is on a list
   with its reason; a new one fails until it is added. So are the places that run a file
   from the card, the two of §4: each opens it "to run".
+- **Board, a card from before:** a card the old image used, under the new one: mounted for
+  root alone, SFTP's copy off showing the real modes, `sd adopt` refusing, then `sd format`
+  and the copy back, with the boot script marked.
 - **Board:** two users and root on a board with an ext4 card. Each user tries the other's
   home through every door: the shell's file commands, wildcards and Tab, the editor, `tar`,
   `fetch` into a file, SFTP and `scp`, a Lua script, a scheduled task of their own, and
@@ -796,24 +818,28 @@ Then:
 3. **Owners and modes stored and shown, nothing tested.** The create with its owner and
    mode (the lwext4 patch) and the mask; `ls -l`, `chmod`, `chown`; SFTP's and `tar`'s
    attributes; the two patterns of §5 that would drop a mode; the layout's modes at `sd format`
-   and their repair at mount; homes and the per-user staging with its sweep;
+   and their repair at mount; homes and the per-user staging with its sweep, without the
+   mail directories, which wait for step 6; the configuration's id and `/sys/owners`
+   written by `sd format`, and a card without it mounted for root alone (§6, §2.2), so that
+   the repair, the homes and the sweep never touch a card from before. Each dev board's card
+   is copied off, formatted and copied back here, once;
    where shells and SFTP start. The first measurements of §13. A board behaves as before
    except that files have their makers' names.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
-5. **The card's id and `sd adopt`** (§6), and the reserves (§11). From this step a card
-   without `/sys/owners` is root's alone: each dev board's card is copied off, formatted and
-   copied back, once (§2.2).
+5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and
+   the reserves (§11).
 6. **Mail per user** (§9): the resolver, the owner's credential for an account's files,
    root's naming of any account, `mail owner`, the listing as a job. `mail add`, `remove`
-   and `sent` stay root's for this step. Nothing is moved: on each dev board root removes
-   `/var/mail` and `/var/conf/mail`'s old contents and adds the accounts again. The session
+   and `sent` stay root's for this step. Nothing is moved: a store in the old shape is refused (§9),
+   and on each dev board root removes it and adds the accounts again. The session
    building the mail reader is told before it starts.
 7. **The test on** (§3, §4), the execute flag with it, and the path rule off (§7), in one
    change, so that at no commit do the rules that rested on the path rule rest on nothing.
    `mail add`, `remove` and `sent` open to users. The board tools and tests that write at
    the top of the card as an ordinary user move to its home, and those that run a script
-   mark it first. The second measurements, and the board run of §14 for files and mail.
+   mark it first; on each dev board root marks the boot script and the scripts root
+   schedules (§2.2). The second measurements, and the board run of §14 for files and mail.
 8. **A schedule per user**, and root's entries as root (§8.1). A dev board's lines from
    before carry no user and are root's; they ran as "nobody" until then, so root looks at
    them when the step lands.
@@ -831,7 +857,8 @@ Then:
   and the card has its id. The first order had them before: a user's own mail and a task's
   output would have been written where everyone reads, and a card moved from another board
   would have run its entries as whoever has the number here (review, §17).
-- **Root's entries become root's only in step 8**, after the card has its id: before that,
+- **Root's entries become root's only in step 8**, after the card has its id (step 3) and
+  `sd adopt` (step 5): before that,
   a table on a card from another board would run as root the moment the card is mounted
   (review, §17).
 
@@ -958,6 +985,7 @@ no file on the card stores an absolute path that the move would leave stale; a u
 can't be taken for a uid.
 
 Not reviewed: this last round's answers themselves (the order of §15 as it now stands,
-`mail owner`'s steps). Since §2.2 (2026-12-19) the answers above about the move of existing
-mail, staged sets from before, version 2 files and the table from before are history: no
+`mail owner`'s steps). Since §2.2 (2026-12-19) the answers above about the layout's version, the
+move of existing mail, staged sets from before, version 2 files and the table from before are
+history: no
 card from before is converted.
