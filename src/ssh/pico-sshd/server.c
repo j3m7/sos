@@ -291,8 +291,8 @@ ssh_server_t* ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t tx
 	st->rxbuf_size = rxbuf_size;
 	st->txbuf_size = txbuf_size;
 
-	/* Session buffers (about tcp_in_size per connection, and rxbuf_size + txbuf_size more for a
-	   shell login) are allocated when a connection is set up and logs in, and freed when it
+	/* Session buffers (tcp_in_size per connection, PICO_SSHD_TCP_WND for an SFTP session, and
+	   rxbuf_size + txbuf_size more for a shell login) are allocated when a connection is set up and logs in, and freed when it
 	   closes, so idle slots cost no heap. The
 	   zeroed ring buffers from heap_zalloc() are valid empty buffers until then. */
 	for (unsigned i = 0; i < max_sessions; i++) {
@@ -884,6 +884,12 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->tcp_wnd = PICO_SSHD_TCP_WND_INITIAL;
 #if PICO_SSHD_TCP_WND_INITIAL < TCP_WND
 	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND_INITIAL;
+	/* And the edge the window is announced up to. The SYN-ACK set it at TCP_WND, and lwIP
+	   keeps an edge rather than move it back (tcp_update_rcv_ann_wnd()): the first data to
+	   arrive (the client's banner comes at once) would otherwise have every ACK announce the
+	   SYN-ACK's window, and the client send past what is open, which lwIP drops, for that
+	   much of the connection's first bytes. */
+	pcb->rcv_ann_right_edge = pcb->rcv_nxt + PICO_SSHD_TCP_WND_INITIAL;
 #endif
 	/* And what it may queue for sending (PICO_SSHD_TCP_SND_BUF). Nothing has been written
 	   yet, so snd_buf is still TCP_SND_BUF: lwIP lowers it by each tcp_write() and raises it
@@ -1509,15 +1515,6 @@ static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 widt
 	return WS_SUCCESS;
 }
 
-/* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
-   which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
-/* The shell's input and output buffers, at login (thread context; they're used only there),
-   once the session is known to be a shell or SFTP (ss->sftp, set by channel_req_subsys_cb()
-   before wolfSSH_accept() returns). An SFTP session is served by wolfSSH's SFTP code on the
-   channel itself and never uses them: it gets none. A slot reclaimed from a closing session may
-   still have the last session's (they are freed only in thread context, and a reclaim runs in
-   interrupt context): a shell reuses them, an SFTP session frees them here. False if out of
-   memory. */
 /* SOS's patch to wolfSSH (src/ssh/patches/wolfssh-channel-grow.patch): no header to declare it. */
 int wolfSSH_ChannelGrowWindow(WOLFSSH_CHANNEL *channel, word32 windowSz);
 
@@ -1594,6 +1591,13 @@ static void ssh_session_grow_windows(ssh_session_t *ss)
 #endif
 }
 
+/* The shell's input and output buffers, at login (thread context; they're used only there),
+   once the session is known to be a shell or SFTP (ss->sftp, set by channel_req_subsys_cb()
+   before wolfSSH_accept() returns). An SFTP session is served by wolfSSH's SFTP code on the
+   channel itself and never uses them: it gets none. A slot reclaimed from a closing session may
+   still have the last session's (they are freed only in thread context, and a reclaim runs in
+   interrupt context): a shell reuses them, an SFTP session frees them here and grows its windows
+   (ssh_session_grow_windows()). False if out of memory. */
 static bool ssh_session_login_buffers(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1614,6 +1618,8 @@ static bool ssh_session_login_buffers(ssh_session_t *ss)
 	return true;
 }
 
+/* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
+   which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
 static bool ssh_session_setup(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;

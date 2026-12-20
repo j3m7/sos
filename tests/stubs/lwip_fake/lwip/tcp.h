@@ -71,6 +71,9 @@ struct tcp_pcb {
     // The receive window as lwIP keeps it: the fake mirrors its own count here, takes what the
     // accept callback sets, and checks it at tcp_close() (less than TCP_WND open: a reset).
     tcpwnd_size_t rcv_wnd, rcv_ann_wnd;
+    // The next sequence number expected and the edge the window is announced up to: server.c
+    // sets the edge at accept; the fake doesn't model announcements (both stay as set).
+    u32_t rcv_nxt, rcv_ann_right_edge;
     // The fake's own (fake_lwip.c).
     struct fake_conn *fake;
 };

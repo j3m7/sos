@@ -268,8 +268,9 @@ TEST(an_sftp_session_grows_both_windows) {
     CHECK_EQ(fake_conn_window_max(sh_conn(0)), (size_t)PICO_SSHD_TCP_WND);
     CHECK_EQ(ss->ssh_wnd, (uint32_t)PICO_SSHD_SSH_WND);
     CHECK_EQ(channel_buffer(ss), (uint32_t)PICO_SSHD_SSH_WND);
-    // The client was told: the difference, on top of what the INIT it sent was given back.
-    CHECK(window_adjusts() >= (uint32_t)(PICO_SSHD_SSH_WND - PICO_SSHD_SSH_WND_INITIAL));
+    // The client was told: the difference, exactly (the INIT it sent, a few bytes, is too little
+    // for an adjust of its own: wolfSSH gives credit back once half the buffer was used).
+    CHECK_EQ(window_adjusts(), (uint32_t)(PICO_SSHD_SSH_WND - PICO_SSHD_SSH_WND_INITIAL));
     sh_end();
 }
 

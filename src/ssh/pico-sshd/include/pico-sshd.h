@@ -214,7 +214,7 @@ struct ssh_server_t {
 	WOLFSSH_CTX *ssh_ctx;              /* SSH server context */
 	ssh_session_t *sessions;           /* session slots */
 	size_t rxbuf_size, txbuf_size;     /* per-session buffer sizes (rb_in, rb_out) */
-	size_t tcp_in_size;                /* rb_tcp_in size: at least PICO_SSHD_TCP_WND */
+	size_t tcp_in_size;                /* rb_tcp_in's size at setup: PICO_SSHD_TCP_WND_INITIAL */
 	unsigned max_sessions;             /* number of slots */
 
 	/* Statistics */

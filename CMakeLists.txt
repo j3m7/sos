@@ -679,6 +679,16 @@ set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
 set(SOS_SSH_TCP_WND_INITIAL_SEGS 2 CACHE STRING
     "A shell session's TCP receive window, in segments (TCP_MSS)")
 set(SOS_SSH_WND_INITIAL 4096 CACHE STRING "A shell session's SSH channel window, in bytes")
+# From one segment to the SFTP window (8, config/lwipopts.h); from the largest packet (4 KB) to
+# the SFTP window (16 KB, config/user_settings.h).
+if (NOT SOS_SSH_TCP_WND_INITIAL_SEGS MATCHES "^[1-8]$")
+    message(FATAL_ERROR "SOS_SSH_TCP_WND_INITIAL_SEGS must be 1 to 8, not "
+        "'${SOS_SSH_TCP_WND_INITIAL_SEGS}'")
+endif()
+if (NOT SOS_SSH_WND_INITIAL MATCHES "^[0-9]+$" OR SOS_SSH_WND_INITIAL LESS 4096 OR
+        SOS_SSH_WND_INITIAL GREATER 16384)
+    message(FATAL_ERROR "SOS_SSH_WND_INITIAL must be 4096 to 16384, not '${SOS_SSH_WND_INITIAL}'")
+endif()
 # Hardware watchdog: the main loop must come round within this time or the chip resets.
 # 0 disables it. RP2350 maximum is 16777 ms. The `ssh` command shows the longest SSH work step.
 set(SOS_WATCHDOG_MS 8000 CACHE STRING "Watchdog timeout in ms (0 = off)")
