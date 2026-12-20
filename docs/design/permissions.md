@@ -248,6 +248,13 @@ Unix's, cut down to what the board has.
   ("needs root") go with the rule (§7).
 - **Tab and the wildcards** list directories with the shell's credential, so they show
   nothing `ls` wouldn't.
+- **A known gap: `..` is read as text.** `path_resolve()` (and a client's `wolfSSH_RealPath()`)
+  take `..` away before the layer sees the path, so the directory a path leaves is not tested
+  for search: `cat /home/alice/secret/../x` walks `/home/alice/secret` only in the string. What
+  it can reveal is whether a path exists (`x` is named under the parent that was left, which
+  the caller may search anyway), not what the directory holds, since the final name is looked
+  up in the directory that remains. Not changed; resolving `..` by a walk would test it, at
+  the cost of a stat per `..`.
 
 ## 5. The card's layout
 
@@ -723,10 +730,14 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 - **Root.** Nothing here limits root, or the serial console. Root reads every home and every
   account's mail, and may use every account, a user's own included; nothing records a read:
   the record is of changes (users.md §8.4).
+- **`..` leaves a directory untested** (§4): a path can show that a directory exists that
+  the caller can't search, and nothing else.
 - **A wrong mode in root's trees.** With the path rule gone (decision 2), a file or
   directory under `/sys` or `/var/conf` that root leaves writable is writable.
 - **What root chooses to run, and to schedule.** Root may run any executable file, a
-  user's included (§7), and a script in root's schedule that someone else can change is a
+  user's included (§7); a root shell says so in one warning line before it runs (`sh`,
+  `lua`) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
+  root's or that group or others can write, and goes on (`files_warn_untrusted()`); and a script in root's schedule that someone else can change is a
   way to root (§8.1).
 - **A script in a shared directory** loads the modules someone else puts beside it (§5).
 - **A user's own mistakes.** `chmod 777` on a home, a script run from another user's
@@ -1004,6 +1015,11 @@ Then:
    not run:* the board's own code (`lua_host.c`, `lua_core1.c`, `cron_board.c`, `shell.c`'s reset
    message), built in `build-release` with no warning; the board tools; the second measurements
    and the board run of §14 are not made.
+   *After the review:* a root shell prints one warning line (`files_warn_untrusted()`,
+   `src/files/untrusted.c`) before `sh`, `lua` and `lua -b`, `man install --from` and
+   `timectl zone install --from` take a file that isn't root's or that group or others can
+   write, and goes on (§12); a mail command from a uid with no credential record is refused
+   (`mail_ref_resolve()`); `..` read as text leaves its directory untested (§4).
 8. **A schedule per user**, and root's entries as root (§8.1). A dev board's lines from
    before carry no user and are root's; they ran as "nobody" until then, so root looks at
    them when the step lands.

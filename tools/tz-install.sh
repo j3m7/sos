@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Install the time zone bundle (tz/zones.bundle) on a board's SD card from this machine:
-# tools/tz-install.sh root@<host>. It needs root, because /var/conf and /sys are where only root
-# writes (docs/design/users.md §7, §8.1): the board must trust your SSH key for root (`key add
+# tools/tz-install.sh root@<host>. It needs root, because /var/conf and /sys are root's by owner and
+# mode (docs/design/permissions.md §5), and the install is root's: the board must trust your SSH key for root (`key add
 # root <key>` on its console, or as root). It
 #
 #   1. puts the bundle in /var/conf/zones.bundle over SFTP, written beside it and renamed into
@@ -15,7 +15,7 @@
 #      install could not be run at all (the second login failed), the file is removed again);
 #   3. checks that the board said the bundle was installed, and exits non-zero if not.
 #
-# No other user can have changed a file in /var/conf, so there is no hash to check. With any other
+# /var/conf is root's alone (owner and mode), so there is no hash to check. With any other
 # login it says that root is needed and stops before it touches the board. The other way is
 # `timectl zone install` on the board, which downloads the bundle from GitHub. Then
 # `timectl zone <name>` sets the zone (or takes its new rule).
@@ -31,7 +31,7 @@ if ! sshcfg=$(ssh -G "$target" 2>&1); then
 fi
 login=$(awk '$1 == "user" { print $2; exit }' <<<"$sshcfg")
 if [[ $login != root ]]; then
-    echo "tz-install: the bundle goes to /sys/tz through /var/conf, which only root may write." >&2
+    echo "tz-install: the bundle goes to /sys/tz through /var/conf, which are root's: only root may install them." >&2
     echo "Log in as root: tools/tz-install.sh root@${target#*@}" >&2
     echo "(the board must trust your key for root: 'key add root <key>' on its console)" >&2
     exit 2
