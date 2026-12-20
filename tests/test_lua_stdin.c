@@ -64,7 +64,7 @@ static lua_file_mark_t fake_mark(void) {
     size_t size = gen_size ? gen_size : file ? strlen(file) : 0;
     bool redated = after && (replace_how == REPLACE_TIME || replace_how == REPLACE_APPEND);
     return (lua_file_mark_t){file_id, after && replace_how == REPLACE_GEN ? 4 : 3,
-                             (uint32_t)size, redated ? 6 : 5};
+                             (uint32_t)size, redated ? 6 : 5, 0, 0};    // owner, mode: none compared
 }
 
 static char gen_byte(size_t off) {
