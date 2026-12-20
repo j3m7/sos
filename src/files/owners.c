@@ -297,6 +297,10 @@ static fs_err_t next_entry(adopt_t *a, const char *dir, uint64_t *pos) {
         err = fs_readdir(&a->d, &a->ent);
     *pos = fs_dir_tell(&a->d);
     fs_closedir(&a->d);
+    // A name with a '/' is no entry of this directory: the layer skips it, and this never acts on
+    // one.
+    if (err == FS_OK && a->ent.name[0] && strchr(a->ent.name, '/'))
+        return FS_INVAL;
     return err;
 }
 

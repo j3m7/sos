@@ -1045,7 +1045,7 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
         }
         d->pos = ((uint64_t)major << 32 | minor) + 1;
         d->last_ino = ino;
-        if (!strcmp(st->name, ".") || !strcmp(st->name, "..") ||
+        if (!strcmp(st->name, ".") || !strcmp(st->name, "..") || !fs_name_listable(st->name) ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
         call_start();

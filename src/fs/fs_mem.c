@@ -1142,3 +1142,15 @@ fs_err_t fs_mem_set_size(const char *path, uint64_t size) {
     nodes[w.node].size_said = size;
     return FS_OK;
 }
+
+// Test hook (fs_mem.h): the name of the entry at `path` set as it is, to one no path can spell.
+fs_err_t fs_mem_force_name(const char *path, const char *name) {
+    walk_t w;
+    fs_err_t err = walk(path, &w);
+    if (err != FS_OK)
+        return err;
+    if (w.node == NONE || w.node == ROOT || strlen(name) >= sizeof(nodes[0].name))
+        return FS_NOENT;
+    strcpy(nodes[w.node].name, name);
+    return FS_OK;
+}

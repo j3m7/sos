@@ -1477,6 +1477,34 @@ TEST(small_writes_count_as_blocks) {
     fs_reserve_floor(0);
 }
 
+#if HOOK_BYTE_SPACE
+// A listing gives only names a path can spell: one with a '/' in it (a card can hold one) is
+// skipped, as "." and ".." are, and the listing goes on past it.
+TEST(a_listing_skips_names_with_a_slash) {
+    setup();
+    put("/d/a", "1");
+    put("/d/x", "2");
+    put("/d/y", "3");
+    put("/d/z", "4");
+    put("/d/b", "5");
+    CHECK_EQ(fs_mem_force_name("/d/x", "../../sys"), FS_OK);
+    CHECK_EQ(fs_mem_force_name("/d/y", "p/q"), FS_OK);
+    CHECK_EQ(fs_mem_force_name("/d/z", "/"), FS_OK);
+    fs_dir_t d;
+    fs_stat_t st;
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, "/d"), FS_OK);
+    char names[16] = "";
+    for (int i = 0; i < 10; i++) {
+        CHECK_EQ(fs_readdir(&d, &st), FS_OK);
+        if (!st.name[0])
+            break;
+        strcat(names, st.name);
+    }
+    CHECK(!strcmp(names, "ab"));
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+}
+#endif
+
 // The inodes: the share of the 64 of the table that 64 KB is of 1 MB, rounded up, is 4. An
 // ordinary credential's create (an open to create, a mkdir) leaves them; root's takes them.
 TEST(ordinary_creates_stop_at_the_inode_reserve) {
@@ -2147,6 +2175,7 @@ TEST_MAIN(
     RUN(ordinary_writes_stop_at_the_reserve);
     RUN(a_seek_past_the_end_takes_room_too);
     RUN(small_writes_count_as_blocks);
+    RUN(a_listing_skips_names_with_a_slash);
     RUN(a_handle_keeps_the_credential_it_was_opened_with);
     RUN(ordinary_creates_stop_at_the_inode_reserve);
     RUN(a_small_card_keeps_no_reserve);

@@ -662,8 +662,12 @@ fs_err_t fs_readdir(fs_dir_t *d, fs_stat_t *st) {
     memset(st, 0, sizeof *st);
     fs_enter();
     fs_err_t err = dir_ready(d);
-    if (err == FS_OK)
+    // An entry whose name no path spells is skipped, though the backend should have (the end of a
+    // listing is an empty name, so an empty one isn't an entry either).
+    for (bool more = err == FS_OK; more;) {
         err = backend->readdir(&d->store, st);
+        more = err == FS_OK && st->name[0] && !fs_name_listable(st->name);
+    }
     fs_leave();
     return err;
 }

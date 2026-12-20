@@ -87,6 +87,10 @@ void fs_mem_set_capacity(uint64_t bytes);
 fs_err_t fs_mem_put(const char *path, const void *data, size_t n);
 fs_err_t fs_mem_get(const char *path, void *buf, size_t cap, size_t *n);
 
+// The entry at `path` renamed to `name` as it is, whatever characters it has (a listing's test:
+// a card can hold names that no path spells, such as one with a '/').
+fs_err_t fs_mem_force_name(const char *path, const char *name);
+
 // The card changes: its id moves on (every handle goes stale), and its files stay with
 // `keep_files` (the same card mounted again) or are gone (another card).
 void fs_mem_card_change(bool keep_files);
