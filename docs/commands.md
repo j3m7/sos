@@ -160,13 +160,13 @@ pasted are left out.
 | `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
 | `ssh` | any | the SSH server: host key, sessions and refused connections ([page](../man/ssh.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
-| `dmesg [-f <facility>]`<br>`dmesg -w [-f <facility>]` | any | the system log kept in memory ([page](../man/dmesg.txt)) |
+| `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
 | `logout`<br>`exit`<br>`Ctrl-D (on an empty line)` | any | end this session, or lock the console ([page](../man/logout.txt)) |
 | `sync` | any | write what the card's file system still holds back ([page](../man/sync.txt)) |
-| `poweroff`<br>`poweroff --halt` *(console only)* | any (marked forms: console only) | get the board ready to lose power ([page](../man/poweroff.txt)) |
-| `reboot` | any | restart the device ([page](../man/reboot.txt)) |
+| `poweroff` *(root)*<br>`poweroff --halt` *(console only)* | any (marked forms: console only or root) | get the board ready to lose power ([page](../man/poweroff.txt)) |
+| `reboot` *(root)* | root | restart the device ([page](../man/reboot.txt)) |
 | `crash fault \| stack \| panic \| hang` *(root)*<br>`crash brownout \| canary                 (root, test builds)` | any (marked forms: root) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
 | `psram` *(root)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(root)*<br>`psram load stream \| chase \| off` *(root)* | root | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
 
@@ -272,4 +272,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua [-p] [-m <size>] <file> [<arg>...]`<br>`lua [-p] [-m <size>] -e <code>`<br>`lua [-p] [-m <size>]`<br>`lua [-p] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p] [-m <size>] <file> [<arg>...]`<br>`lua [-p] [-m <size>] -e <code>`<br>`lua [-p] [-m <size>]`<br>`lua [-p] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

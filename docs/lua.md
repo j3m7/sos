@@ -59,7 +59,7 @@ session. One script runs at a time.
 
 `lua -b <file>` runs a script with no shell: its output goes to
 the log, a line at a time (`dmesg`; INFO, so not on the console), and its end is logged
-(finished, stopped, or failed with the error). `lua ps` shows the running script, and `lua stop`
+(finished, stopped, or failed with the error). `lua ps` shows the running script (its path and arguments only to whoever started it, and to root), and `lua stop`
 stops it, wherever it runs. At most 10 lines a second of a script's log lines (a background
 script's output and `sos.log`, together) reach the log; the rest are counted ("... N lines
 dropped"), so a chatty script can't push everything else out of the log history. If the card has `/var/lua/autorun.lua`, it starts in the background a few seconds
@@ -161,13 +161,13 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
 | `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body) |
 | `sos.sensors()`, `sos.mem()`, `sos.version()` | tables about the board (see [Board health](#board-health)) |
 | `sos.reset_reason()`, `sos.glitch()`, `sos.wifi.status()`, `sos.health()` | the same |
-| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop |
+| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop. Only a script started by root's schedule (`cron`) or the boot (`/var/lua/autorun.lua`) may call it; any other gets an error |
 | `sos.hash(alg, data [, raw])`, `sos.hmac(alg, key, data [, raw])` | SHA digests and HMACs, in hex (see [Hashes and base64](#hashes-and-base64)) |
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
 | `sos.json.decode(s)`, `sos.json.encode(v)`, `sos.json.null` | JSON to Lua values and back (see [JSON](#json)) |
 | `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
-| `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)) |
+| `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script started by root's schedule or the boot, as `sos.reboot` |
 
 Failures return `nil` and a message. There's no `io`, `os` or `debug`: scripts reach the system
 only through `sos`. For files that means `sos.read` with an offset and `sos.lines` instead of

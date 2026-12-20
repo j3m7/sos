@@ -21,6 +21,7 @@
 #include "core/psheap.h"
 #endif
 #include "cron/cron.h"
+#include "lua/lua_rights.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
@@ -400,7 +401,21 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         shell_printf(s, "\n");
         return true;
     }
+    if (!strcmp(argv[0], "poweroff")) {        // as shell.c's run_poweroff() asks first
+        if (cron_restart_allowed(s, "poweroff"))
+            shell_printf(s, "powering off...\n");
+        return true;
+    }
+    if (!strcmp(argv[0], "luacheck")) {        // what lua_host.c asks of the shell that starts a script
+        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d\n",
+                     lua_started_by_schedule_or_boot(s), lua_may_control(s, 1000),
+                     lua_may_control(s, 1001), lua_may_control(s, SHELL_UID_NOBODY),
+                     lua_may_control(s, SHELL_UID_ROOT));
+        return true;
+    }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
+        if (!cron_restart_allowed(s, "reboot"))
+            return true;
         unsigned up_s;
         if (cron_reboot_refused(s, &up_s)) {
             shell_eprintf(s, "reboot: refused: up %u s\n", up_s);
@@ -443,7 +458,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
+    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -872,6 +887,60 @@ TEST(a_reboot_from_a_task_soon_after_boot_is_refused) {
     CHECK(run_now(1));
     CHECK(in_log("cron 1: rebooting..."));
     CHECK(!strstr(logged, "refused"));
+    cron_reset();
+}
+
+// permissions.md §10, step 1: `reboot` and `poweroff` are root's, on the console or over SSH, and
+// an ordinary user is refused; cron's runner (which has no user) may still use them until each
+// entry has an owner of its own (step 8).
+TEST(reboot_and_poweroff_are_roots_and_the_runner_may_still) {
+    fresh();
+    now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");
+    for (int k = 0; k < 2; k++) {
+        const char *cmd = k ? "poweroff" : "reboot", *done = k ? "powering off..." : "rebooting...";
+        shell_set_user(&ssh, SHELL_UID_ROOT, "root");
+        CHECK(says(&con, &con_chan, cmd, done));                // the console (root)
+        CHECK(says(&ssh, &ssh_chan, cmd, done));                // root over SSH
+        shell_set_user(&ssh, 1000, "alice");
+        const char *out = type(&ssh, &ssh_chan, cmd);           // an ordinary user
+        CHECK(strstr(out, cmd) && strstr(out, "needs root"));
+        CHECK(!strstr(out, done));
+        char add[48];
+        snprintf(add, sizeof(add), "cron add every 1h -- %s", cmd);
+        CHECK(says(&con, &con_chan, add, "added"));
+        log_clear();
+        CHECK(run_now(1));                                      // cron's runner: still allowed
+        char want[32];
+        snprintf(want, sizeof(want), "cron 1: %s", done);
+        CHECK(in_log(want));
+        CHECK(!strstr(logged, "needs root"));
+        CHECK(says(&con, &con_chan, "cron del 1", "deleted"));
+    }
+    cron_reset();
+}
+
+// Who may stop the running Lua script and see its path, and which scripts count as started by
+// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner.
+TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot) {
+    fresh();
+    CHECK(lua_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
+    CHECK(lua_may_control(&con, 1000));                         // root: any script
+    CHECK(lua_may_control(&con, SHELL_UID_NOBODY));
+    CHECK(says(&con, &con_chan, "luacheck",
+               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1"));
+    shell_set_user(&ssh, 1000, "alice");
+    CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
+               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0"));
+    shell_set_user(&ssh, 1001, "bob");
+    CHECK(says(&ssh, &ssh_chan, "luacheck",
+               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0"));
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
+    log_clear();
+    CHECK(run_now(1));                                          // a `lua` line of root's runner
+    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0"));
     cron_reset();
 }
 
@@ -1789,6 +1858,8 @@ TEST_MAIN(
     RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);
     RUN(a_reboot_from_a_task_soon_after_boot_is_refused);
+    RUN(reboot_and_poweroff_are_roots_and_the_runner_may_still);
+    RUN(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot);
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);

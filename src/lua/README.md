@@ -91,7 +91,10 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   characters as `.`; long lines continue on the next), and logs how they ended. Each pass drains
   only what core 1 had written when it started: core 1 refills the buffer as it's drained, so
   "until it's empty" would never end with a script printing in a loop. At most 10 lines a second
-  are logged; the rest are counted and reported. `lua ps` and `lua stop` work on whatever runs;
+  are logged; the rest are counted and reported. `lua ps` and `lua stop` work on whatever runs, and `lua stop` and the path and arguments `lua ps`
+  shows are for the script's starter and root (`lua_may_control()`, lua_rights.c: `start_job()`
+  records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
+  the boot is "nobody"'s);
   a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
 - **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. If the card won't
@@ -105,7 +108,11 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   it's in the same log as `reboot`) and restarts with `wdog_reboot()`, which `reboot` uses too.
   It refuses in the first `LUA_REBOOT_MIN_S` (10 minutes) after boot, logging the refusal: a
   normal restart doesn't count as a crash, so `/var/lua/autorun.lua` runs again, and without the wait a
-  script that reboots at once would loop.
+  script that reboots at once would loop. It, like `sos.dmesg` (`serve_info()`), is for a
+  script "started by root's schedule or the boot" only: `start_job()` sets `sched_started` from
+  `lua_started_by_schedule_or_boot()` (a start with no shell, cron's Lua task or autorun, or
+  from cron's runner), and any other script gets an error (permissions.md §8, §10; step 8
+  will ask the entry's owner instead).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
   (`lua_job.repl_line`, then `repl_cmd`), shows the output, and asks again (`>` or `>>`).
