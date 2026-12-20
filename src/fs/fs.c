@@ -640,6 +640,14 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
     return err;
 }
 
+fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
+    static fs_stat_t st;            // 288 bytes off the stack; core 0 alone calls the layer
+    unsigned mode = fs_stat(who, dest, &st) == FS_OK && st.kind == FS_KIND_FILE
+                        ? st.mode & 0777u
+                        : fresh & 0777u & ~FS_UMASK;
+    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);
+}
+
 // Root's alone (permissions.md §3), and never of a file someone has open: refused as busy, as
 // a remove of it is.
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {

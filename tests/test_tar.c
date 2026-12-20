@@ -1668,8 +1668,9 @@ TEST(xf_looks_names_up_few_times) {
     // own opening and the target's checks are a handful more. The layer's table is the referee
     // (the card has no lock of its own), so it looks one name up per file besides: the rename's
     // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
-    // the free name, which a plain rename can't take).
-    const unsigned most = 40 * 4 + 12;
+    // the free name, which a plain rename can't take). And the .part's mode, the archive's, set
+    // after its private create (fs_set_mode(): one look for the owner, one for the change).
+    const unsigned most = 40 * 5 + 12;
     unsigned looked = lookups();
     CHECK(looked <= most);
     if (looked > most)
@@ -2668,6 +2669,71 @@ TEST(the_jobs_are_in_the_pool_and_not_counted_against_sram) {
 }
 #endif
 
+// Modes and owners (docs/design/permissions.md §10): the archive records each entry's, and an
+// extraction gives everything to whoever extracts, with the archive's bits under the mask.
+static fs_stat_t mode_of(const char *path) {
+    fs_stat_t st = { 0 };
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    return st;
+}
+
+// The header block of the archive's entry `name` (a short ustar name), or NULL.
+static const uint8_t *header_of(const uint8_t *a, size_t len, const char *name) {
+    for (size_t at = 0; at + 512 <= len; at += 512)
+        if (!strcmp((const char *)a + at, name) && !memcmp(a + at + 257, "ustar", 5))
+            return a + at;
+    return NULL;
+}
+
+TEST(tar_keeps_modes_and_gives_files_to_the_extractor) {
+    setup();
+    CHECK(card_mk("/src", true, "", 0));
+    CHECK(card_mk("/src/m", true, "", 0));
+    CHECK(card_mk("/src/m/plain", false, "a", 1));
+    CHECK(card_mk("/src/m/script", false, "b", 1));
+    CHECK(card_mk("/src/m/secret", false, "c", 1));
+    CHECK(card_mk("/src/m/wide", false, "d", 1));
+    CHECK(card_mk("/src/m/priv", true, "", 0));
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/script", 0755), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/secret", 0600), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/wide", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/priv", 0700), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/src/m/secret", 1000, 1000), FS_OK);
+    run("tar cf /a.tar -C /src m");
+    size_t len = 0;
+    const uint8_t *a = card_data("/a.tar", &len);
+    CHECK(a != NULL);
+    const uint8_t *h = a ? header_of(a, len, "m/secret") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000600", 8) && !memcmp(h + 108, "0001750", 8) &&
+          !memcmp(h + 116, "0001750", 8));             // mode, uid 1000, gid 1000 (octal)
+    h = a ? header_of(a, len, "m/wide") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000777", 8));
+    h = a ? header_of(a, len, "m/priv/") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000700", 8));
+    // Extracted by bob (1001), over SSH.
+    CHECK(card_mk("/out", true, "", 0));
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1001, 1001), FS_OK);
+    sh.io = &io_ssh;
+    sh.uid = 1001;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("4 files, 2 directories, 0 skipped: ");
+    static const struct { const char *path; unsigned mode; } want[] = {
+        { "/out/m", 0755 }, { "/out/m/plain", 0644 }, { "/out/m/script", 0755 },
+        { "/out/m/secret", 0600 }, { "/out/m/wide", 0755 }, { "/out/m/priv", 0700 },
+    };
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        fs_stat_t st = mode_of(want[i].path);
+        CHECK_EQ(st.mode, want[i].mode);
+        CHECK_EQ(st.uid, 1001);
+        CHECK_EQ(st.gid, 1001);
+        if (st.mode != want[i].mode || st.uid != 1001)
+            fprintf(stderr, "  %s: %o %u\n", want[i].path, st.mode, st.uid);
+    }
+    sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
+    check_released();
+}
+
 TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
@@ -2711,6 +2777,7 @@ TEST_MAIN(
     RUN(xf_dates_a_file_synced_just_before_its_close);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
+    RUN(tar_keeps_modes_and_gives_files_to_the_extractor);
     RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_the_cards_range);
     RUN(cf_stops);

@@ -206,15 +206,18 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // --- entries -----------------------------------------------------------------------------------
 
 // What the walk and the paths given need of an entry, from the layer's fs_stat_t: the date (UTC
-// seconds; 0 is one, 1970-01-01) and the kind.
+// seconds; 0 is one, 1970-01-01), the kind, and the mode and owner the archive records
+// (docs/design/permissions.md §10).
 typedef struct {
     int64_t mtime;
     bool dir;
+    uint16_t mode, uid, gid;
 } entry_t;
 
-// The header for j->rel, dated `mtime`. False (j->stop set) on an error.
-static bool header(tarc_t *j, bool dir, uint64_t size, int64_t mtime) {
-    size_t len = tarw_header(j->buf, j->rel, dir, size, mtime);
+// The header for j->rel, with e's date, mode and owner. False (j->stop set) on an error.
+static bool header(tarc_t *j, const entry_t *e, uint64_t size) {
+    size_t len = tarw_header_owned(j->buf, j->rel, e->dir, size, e->mtime, e->mode, e->uid,
+                                   e->gid);
     return emit(j, j->buf, len, false);     // len > 0: j->rel was checked
 }
 
@@ -245,7 +248,7 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
     l->read = l->skip = 0;
     j->open++;
     if (j->rel[0]) {
-        if (!header(j, true, 0, e->mtime)) {
+        if (!header(j, e, 0)) {
             fs_closedir(&l->dir);
             l->open = false;
             j->open--;
@@ -280,7 +283,7 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         return true;
     }
     uint64_t size = fs_size(&j->in);
-    if (!header(j, false, size, e->mtime)) {
+    if (!header(j, e, size)) {
         fs_close(&j->in);
         return false;
     }
@@ -329,6 +332,9 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
     if (err == FS_OK) {
         e->mtime = st.mtime;
         e->dir = st.kind == FS_KIND_DIR;
+        e->mode = st.mode;
+        e->uid = st.uid;
+        e->gid = st.gid;
     }
     return err;
 }
@@ -351,7 +357,7 @@ static bool start_path(shell_t *sh, tarc_t *j) {
         skip(sh, j, arg, "path too long");
         return true;
     }
-    entry_t e = {.mtime = 0, .dir = true};  // the root has no directory entry to stat
+    entry_t e = {.mtime = 0, .dir = true, .mode = 0755};    // the root has no entry to stat
     if (strcmp(j->abs, "/")) {
         fs_err_t err = stat_entry(files_cred(sh), j->abs, &e);
         if (err != FS_OK) {
@@ -416,6 +422,9 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     memcpy(j->rel + l->rel_len + rel_sep, st.name, name_len + 1);
     e->mtime = st.mtime;
     e->dir = st.kind == FS_KIND_DIR;
+    e->mode = st.mode;
+    e->uid = st.uid;
+    e->gid = st.gid;
     return true;
 }
 
@@ -540,6 +549,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
         return job_end(sh, j);
     }
     const char *why;
+    fs_take_mode(files_cred(sh), j->part, j->arc, FS_MODE_FILE);
     files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
@@ -732,7 +742,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         err = FS_NOMEM;
     else if (!to_out)
         err = fs_open(&j->out, who, part,                   // never someone's .part (#556)
-                      FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+                      FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, "tar", path_basename(part));

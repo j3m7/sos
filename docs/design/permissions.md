@@ -842,7 +842,11 @@ Then:
    (`ext4_fopen_owned()`, `ext4_dir_mk_owned()`, ext4.md §5.2 item 10; `fs_made_owner()` and
    `FS_O_PRIVATE` in the layer, `fs_mkdir_flags()`), `fs_set_mode()` for the owner and root
    and `fs_set_owner()` for root, refused as busy on an open file, and `ls -l`, `chmod` and
-   `chown` (`src/files/modes.c`).
+   `chown` (`src/files/modes.c`). Part B: SFTP's attributes (the real mode, uid and gid),
+   SETSTAT through `fs_set_mode()` and `fs_set_owner()`, an upload's mode under the mask
+   (`src/ssh/sftp_fs.c`); `tar` records modes and owners and extracts the bits under the
+   mask; every `.part` and staged `.new` is made private and takes its mode before the
+   rename (`fs_take_mode()`); root's `chown` and `chmod` of another's file are recorded.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and

@@ -24,7 +24,11 @@ DESCRIPTION
     only on a directory. A file that is open stays usable.
 
     A new file is 0644 and a new directory 0755, whoever makes them;
-    nothing is made writable by group or others until chmod says so.
+    nothing is made writable by group or others until chmod says so. A
+    copy, an extracted file and an upload take their source's mode, less
+    group and others' write; a file saved over another (the editor, cp,
+    an install) keeps the mode of the one it replaces. Root's chmod of a
+    file that isn't root's is recorded in the log, a line per path.
 
     For now modes are stored and shown but not checked: anyone still
     reads and writes every file the path rules allow, and chmod ends with

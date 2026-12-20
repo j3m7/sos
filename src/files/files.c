@@ -1060,6 +1060,7 @@ typedef struct {
     fs_file_t src, dst;
     char dst_path[PATH_LEN];
     char part_path[PATH_LEN + 8];   // <to>.part: written, then installed over <to> (#556)
+    uint16_t src_mode;              // the source's mode: a new <to>'s, under the mask
     uint64_t done, size, t0;
     uint64_t synced_at;             // opened or last synced (files_sync_if_due())
     uint8_t buf[COPY_CHUNK];
@@ -1158,8 +1159,11 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         fs_close(&j->src);
         return false;
     }
-    // A new file only: a <to>.part already there is someone's, not ours to overwrite.
-    err = fs_open(&j->dst, who, j->part_path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    // A new file only: a <to>.part already there is someone's, not ours to overwrite. Private
+    // while it is written (permissions.md §5); its mode comes before the rename (cp_close()).
+    err = fs_open(&j->dst, who, j->part_path,
+                  FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    j->src_mode = ss.found ? ss.st.mode : FS_MODE_FILE;
     if (err != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, "cp", path_basename(j->part_path));
@@ -1204,6 +1208,9 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         shell_job_failed(sh);
     } else {
         const char *why;
+        // A new <to> gets the source's bits under the mask; a <to> that is there keeps its own
+        // (cp onto a script leaves it marked to run).
+        fs_take_mode(files_cred(sh), j->part_path, j->dst_path, j->src_mode);
         files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, j->dst_path,
                                                true, &why);
         if (r != FILES_INSTALLED) {

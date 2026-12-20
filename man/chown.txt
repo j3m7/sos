@@ -16,7 +16,8 @@ DESCRIPTION
     always whoever made it, or whom root gave it to. A file that is open
     (a running command, an SFTP transfer, the log) is refused ("in use by
     another command"), as a remove of it is. A name that is no user is
-    refused before anything is changed.
+    refused before anything is changed. Every change is recorded in the
+    log, a line per path.
 
     A job, a step at a time: Ctrl-C stops it between entries. A path that
     can't be changed is reported and the rest still are; the command then

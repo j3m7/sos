@@ -61,7 +61,9 @@ WRITING
     With no room for even one character of the name, the entry is skipped
     ('name too long').
     Directories are made as needed. Files and directories get the date
-    stored in the archive; modes and owners are ignored. A directory gets
+    and the mode stored in the archive, less group and others' write and
+    any set-uid or set-gid bit; the owner is whoever extracts, whatever
+    the archive says. A file is private until whole. A directory gets
     its date after the last entry, as Unix tar does; past 16 directories,
     the rest may keep the time they were extracted (the log says so once).
     An entry whose date can't be read gets the time of extraction, and tar
@@ -160,8 +162,8 @@ CREATING
     x' stores 'x/...'. A leading / is removed (said once); a path with
     '..' is refused, since 'tar xf' would refuse to extract it. The
     archive is ustar, with pax records for names over 100 characters, so
-    any tar on a computer reads it: files have mode 0644, directories
-    0755, owner 0, and the card's dates (UTC).
+    any tar on a computer reads it, with each entry's mode, its owner's
+    and group's uid (no names), and the card's dates (UTC).
 
     Skipped, said and counted, while the rest goes in: the archive itself
     and its .part, a file being written (open for writing in another shell

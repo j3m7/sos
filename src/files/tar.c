@@ -139,6 +139,7 @@ typedef struct {
     char work[PATH_LEN];            // start_entry(): j->dest resolved
     int64_t mtime;                  // the current entry's date
     bool dated;                     // and whether the header gave one (tar_entry_t.dated)
+    uint16_t mode;                  // and its mode, under the mask (made_mode())
     unsigned files, dirs, skipped;
     uint64_t start_us;              // when the job started, for the summary's time and rate
     uint64_t bytes;                 // xf: file data written; tf: the sizes listed
@@ -465,6 +466,13 @@ static bool parent_made(tarjob_t *j) {
     return made;
 }
 
+// What an entry is made with (permissions.md §3, §10): the archive's bits under the mask, never
+// set-uid or set-gid, sticky only on a directory. The owner is whoever extracts.
+static uint16_t made_mode(const tar_entry_t *e) {
+    unsigned keep = e->kind == TAR_DIR ? 01777u : 0777u;
+    return (uint16_t)(e->mode & keep & ~FS_UMASK);
+}
+
 // The archive told of a file or directory: decide, and for a file open its .part.
 static void start_entry(shell_t *sh, tarjob_t *j) {
     const tar_entry_t *e = &j->tar.entry;
@@ -525,7 +533,10 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     const fs_cred_t *who = files_cred(sh);
     j->replace = false;
     if (dir) {
-        fs_err_t err = fs_mkdir(who, j->dest);
+        // Private, then the archive's bits: never wider for a moment (permissions.md §3).
+        fs_err_t err = fs_mkdir_flags(who, j->dest, FS_O_PRIVATE);
+        if (err == FS_OK && made_mode(e) != FS_MODE_DIR_PRIVATE)
+            fs_set_mode(who, j->dest, made_mode(e));
         way_t way = err == FS_EXIST ? in_the_way(sh, j) : WAY_CLEAR;
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
             date_dir_from(sh, j, who, e);   // earlier entry): this entry's date, as GNU tar
@@ -544,8 +555,9 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     }
     if ((seen_has(j, j->dest) || !parent_made(j)) && in_the_way(sh, j) == WAY_SKIP)
         return;
-    // FS_O_EXCL: never someone's .part (#556).
-    fs_err_t err = fs_open(&j->out, who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
+    fs_err_t err = fs_open(&j->out, who, j->part,
+                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK) {
         if (err == FS_EXIST) {              // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, j, name[0] ? name : "(a name too long to show)", path_basename(j->part),
@@ -559,6 +571,7 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
     j->out_open = true;
     j->mtime = e->mtime;
     j->dated = e->dated;
+    j->mode = made_mode(e);
     j->synced_at = time_us_64();
 }
 
@@ -578,6 +591,8 @@ static void end_file(shell_t *sh, tarjob_t *j) {
     }
     const char *why = NULL;
     files_install_t r = FILES_INSTALLED;
+    if (j->mode != FS_MODE_FILE_PRIVATE)    // the archive's bits, whatever was there before
+        fs_set_mode(who, j->part, j->mode);
     if (!j->replace) {
         // Nothing was in the way when the entry started (or it wasn't asked, see start_entry()):
         // the rename alone, which refuses a name that exists.

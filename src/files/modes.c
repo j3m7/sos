@@ -163,6 +163,7 @@ typedef struct {
     char spec[SPEC_MAX];            // chmod's mode
     uint16_t uid, gid;              // chown's
     bool set_uid, set_gid;          // which of them
+    bool record;                    // the argument's walk made a change root's record keeps
     files_hold_t hold;
     const fs_cred_t *who;           // the shell's (files_cred()): every change is made as it
 } modes_job_t;
@@ -198,7 +199,28 @@ static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_
     if (err != FS_OK) {
         say(sh, j, path, why_not(j, path, err));
         j->failed = true;
+    } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0)) {
+        j->record = true;           // a change of owner, or root's of someone else's file
     }
+}
+
+// Root's changes are recorded (users.md §8.4): every chown, and a chmod by root that changed a
+// file that isn't root's; one line per argument, however many entries its walk changed.
+static void record(shell_t *sh, modes_job_t *j) {
+    if (!j->record)
+        return;
+    j->record = false;
+    char what[SPEC_MAX];
+    if (!j->chown)
+        snprintf(what, sizeof what, "%s", j->spec);
+    else if (j->set_uid && j->set_gid)
+        snprintf(what, sizeof what, "%u:%u", j->uid, j->gid);
+    else if (j->set_uid)
+        snprintf(what, sizeof what, "%u", j->uid);
+    else
+        snprintf(what, sizeof what, ":%u", j->gid);
+    shell_log_change(sh, "files: %s%s %s %.200s", cmd_of(j), j->recursive ? " -R" : "",
+                     what, j->path[j->cur]);
 }
 
 // The path an argument names, changed: its own stat (the walk gives the root none).
@@ -211,7 +233,8 @@ static void change_top(shell_t *sh, modes_job_t *j, const fs_stat_t *walked) {
 }
 
 // Start the next argument's walk; false when there is none.
-static bool next_arg(modes_job_t *j) {
+static bool next_arg(shell_t *sh, modes_job_t *j) {
+    record(sh, j);
     walk_stop(&j->walk);
     if (++j->cur >= j->nargs)
         return false;
@@ -225,6 +248,8 @@ static bool modes_end(shell_t *sh, modes_job_t *j, const char *stopped) {
         files_say(sh, true, cmd_of(j), ": stopped (", stopped, ")", NULL);
         j->failed = true;
     }
+    if (j->cur < j->nargs)
+        record(sh, j);                      // stopped in an argument: what it changed so far
     walk_stop(&j->walk);
     if (!j->chown)
         shell_printf(sh, "%s\n", MODES_NOT_CHECKED);
@@ -257,7 +282,7 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
                 change_top(sh, j, &st);
             else
                 change(sh, j, walk_path(&j->walk), &st);
-            if (top && e == WALK_ENTER && !j->recursive && !next_arg(j))
+            if (top && e == WALK_ENTER && !j->recursive && !next_arg(sh, j))
                 return modes_end(sh, j, NULL);
             break;
         case WALK_ERROR:
@@ -272,7 +297,7 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
         case WALK_MORE:
             break;
         case WALK_END:
-            if (!next_arg(j))
+            if (!next_arg(sh, j))
                 return modes_end(sh, j, NULL);
             break;
         }

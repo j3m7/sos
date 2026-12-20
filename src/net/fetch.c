@@ -235,6 +235,7 @@ static fs_err_t flush(fetch_job_t *j) {
 // has said where the download is.
 static const char *install(shell_t *sh, fetch_job_t *j) {
     const char *why;
+    fs_take_mode(j->who, j->part, j->path, FS_MODE_FILE);     // permissions.md §5
     files_install_t r = files_install_part(sh, "fetch", "download", j->part, j->path, j->force,
                                            &why);
     if (r == FILES_KEPT) {
@@ -356,7 +357,8 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
     if (!j->to_out) {
         // A new file only: a .part already there is someone's file, not ours to truncate or
         // remove (#556).
-        fs_err_t err = fs_open(&j->f, j->who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        fs_err_t err = fs_open(&j->f, j->who, j->part,       // private until installed
+                               FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
         if (err != FS_OK) {
             if (err == FS_EXIST)
                 files_part_exists(sh, "fetch", j->part);

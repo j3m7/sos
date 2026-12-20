@@ -51,10 +51,12 @@ const char *stage_dir_for(const char *target) {
 // What is at `path`: FS_OK and its kind, or why not. The fs_stat_t (288 bytes) is this frame's
 // alone, not its callers', which go on to deeper calls (a rename, an open) after it.
 static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
-                                                  uint8_t *kind) {
+                                                  uint8_t *kind, uint16_t *mode) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    if (mode)
+        *mode = err == FS_OK ? st.mode : 0;
     return err;
 }
 
@@ -79,7 +81,7 @@ static fs_err_t make_dirs(const fs_cred_t *who, const char *dir, char *where, si
         fs_err_t r = FS_OK;
         if (err == FS_EXIST || err == FS_ACCES) {
             uint8_t kind;
-            fs_err_t found = kind_at(who, p, &kind);
+            fs_err_t found = kind_at(who, p, &kind, NULL);
             if (found == FS_OK && kind != FS_KIND_DIR)
                 r = FS_EXIST;          // a file where the directory goes
             else if (err == FS_ACCES && found != FS_OK)
@@ -134,7 +136,9 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     for (int tries = 0; tries < 64; tries++) {
         snprintf(s->name, sizeof(s->name), "%08x", ++next_name);
         set_path(p, sizeof(p), s->tmp, s->name, ".new");
-        fs_err_t err = fs_open(&s->f, &s->who, p, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        // Private while it is written; its mode comes at the commit (permissions.md §5).
+        fs_err_t err = fs_open(&s->f, &s->who, p,
+                               FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
         if (err == FS_EXIST)
             continue;                   // taken (next_name above): the next one
         if (err == FS_OK) {
@@ -194,12 +198,17 @@ static fs_err_t commit(stage_t *s, bool may_replace) {
     s->closed = false;
     const fs_cred_t *who = &s->who;
     uint8_t at;
-    r = kind_at(who, s->target, &at);
+    uint16_t mode;
+    r = kind_at(who, s->target, &at, &mode);
     bool replace = r == FS_OK;
     if (replace && (at == FS_KIND_DIR || !may_replace))
         r = FS_EXIST;                  // a directory in the way, or a file not to be replaced
     else if (r == FS_NOENT)
         r = FS_OK;
+    // The mode of the file it replaces, or a new file's; failing, it stays private.
+    unsigned want = replace ? mode & 0777u : FS_MODE_FILE;
+    if (r == FS_OK && want != FS_MODE_FILE_PRIVATE)
+        fs_set_mode(who, pnew, want);
     if (r == FS_OK)
         r = fs_rename(who, pnew, s->target, replace ? FS_RENAME_REPLACE : 0);
     if (r != FS_OK)

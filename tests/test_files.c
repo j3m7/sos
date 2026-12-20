@@ -1021,9 +1021,20 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     card_add("/d/sub", true, NULL);
     card_add("/d/sub/x", false, "x");
     failed_calls = 0;
+    logged_all[0] = '\0';
     run("chmod 600 /d/f");
     CHECK_OUT(NOT_CHECKED);
     CHECK_EQ(stat_at("/d/f").mode, 0600);
+    CHECK(!strstr(logged_all, "chmod"));        // root's own file: no record
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/sub/x", 1000, 1000), FS_OK);
+    run("chmod -R o-r /d/sub");                 // a tree with alice's file in it: one line
+    CHECK(strstr(logged_all, "files: chmod -R o-r /d/sub, by root on the console\n"));
+    CHECK(!strstr(strstr(logged_all, "chmod -R") + 1, "chmod"));
+    CHECK_EQ(stat_at("/d/sub/x").mode, 0640);
+    run("chmod o+r /d/sub/x");
+    CHECK(strstr(logged_all, "files: chmod o+r /d/sub/x, by root on the console\n"));
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/sub/x", 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/d/sub", 0755), FS_OK);
     run("chmod go+r,u+x /d/f");
     CHECK_EQ(stat_at("/d/f").mode, 0744);
     run("chmod -w /d/f");                       // a mode that looks like an option
@@ -1073,9 +1084,11 @@ TEST(chown_is_roots_and_refuses_an_open_file) {
     card_add("/d/sub", true, NULL);
     card_add("/d/sub/x", false, "x");
     failed_calls = 0;
+    logged_all[0] = '\0';
     run("chown alice /d/f");
     CHECK_OUT("");
     CHECK_EQ(stat_at("/d/f").uid, 1000);
+    CHECK(strstr(logged_all, "files: chown 1000 /d/f, by root on the console\n"));
     CHECK_EQ(stat_at("/d/f").gid, 0);
     run("chown :bob /d/f");
     CHECK_EQ(stat_at("/d/f").uid, 1000);
@@ -1084,6 +1097,8 @@ TEST(chown_is_roots_and_refuses_an_open_file) {
     CHECK_EQ(stat_at("/d/f").uid, 1001);
     CHECK_EQ(stat_at("/d/f").gid, 1001);
     run("chown -R root:alice /d");
+    CHECK(strstr(logged_all, "files: chown -R 0:1000 /d, by root on the console\n"));
+    CHECK(!strstr(strstr(logged_all, "chown -R") + 1, "chown"));
     CHECK_EQ(stat_at("/d").uid, 0);
     CHECK_EQ(stat_at("/d/f").gid, 1000);
     CHECK_EQ(stat_at("/d/sub/x").gid, 1000);
@@ -1305,6 +1320,36 @@ TEST(cp_keeps_the_old_destination_and_never_clobbers_a_part) {
     CHECK(strstr(out, "cp: other.part: exists (move or remove it)") != NULL);
     CHECK(!strcmp(card_data("/other.part"), "mine"));
     CHECK(!card_has("/other"));
+}
+
+// A copy's mode (permissions.md §5): a new name takes the source's bits under the mask, owned by
+// the copier; a file it replaces keeps its own mode (a script stays one to run).
+TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
+    setup();
+    card_add("/wide", false, "w");
+    card_add("/run.lua", false, "old");
+    card_add("/text", false, "new");
+    card_add("/home", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/wide", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/run.lua", 0755), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/run.lua", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/text", 0600), FS_OK);
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    run("cp /wide /home/w");
+    CHECK_EQ(stat_at("/home/w").mode, 0755);    // 0777 under 022
+    CHECK_EQ(stat_at("/home/w").uid, 1000);
+    run("cp /text /run.lua");                   // over a script: still one
+    CHECK(!strcmp(card_data("/run.lua"), "new"));
+    CHECK_EQ(stat_at("/run.lua").mode, 0755);
+    CHECK_EQ(stat_at("/run.lua").uid, 1000);
+    sh.uid = SHELL_UID_ROOT;
+    sh.io = &io_console;
+    run("cp /text /home/t");                    // a private source makes a private copy
+    CHECK_EQ(stat_at("/home/t").mode, 0600);
+    CHECK_EQ(stat_at("/home/t").uid, 0);
+    CHECK(!card_has("/home/w.part") && !card_has("/run.lua.part"));
 }
 
 TEST(holds_from_an_older_card_no_longer_count) {
@@ -1718,6 +1763,7 @@ TEST_MAIN(
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);
     RUN(chown_is_roots_and_refuses_an_open_file);
+    RUN(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones);
     RUN(ls_lists_several_paths);
     RUN(missing_names_take_a_step_each);
     RUN(ls_shows_the_saved_zone);
