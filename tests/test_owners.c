@@ -74,7 +74,7 @@ static void formatted(const uint8_t *id) {
 static fs_owners_t mount(void) {
     fs_unmount();
     CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
-    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);     // not adopted until owners' part says
     return owners_mount(OURS, users, NUSERS, say, NULL);
 }
 
@@ -154,11 +154,12 @@ TEST(a_card_without_the_file_is_root_alone) {
     CHECK(is_dir("/var/inbox", 0777, 0));
     CHECK_EQ(owners_user_add(&users[0], say, NULL), FS_NOCARD);
     CHECK(!there("/home/alice"));
-    // The state is the card's: another mount forgets it until owners look again.
+    // The state is the card's: another mount starts as not adopted until owners look again.
     fs_unmount();
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);    // none mounted: nothing refused
     CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
-    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
-    CHECK(!fs_card_not_adopted());
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);
+    CHECK(fs_card_not_adopted());
 }
 
 TEST(a_card_of_another_configuration_is_root_alone) {

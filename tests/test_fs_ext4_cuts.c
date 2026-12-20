@@ -100,7 +100,10 @@ static void attach(void) {
 static bool mount_(void) {
     fs_why_t why = { 0 };
     const char *kind = "", *refusal = "";
-    return fs_mount(&why, &kind, &refusal) == FS_MOUNTED;
+    if (fs_mount(&why, &kind, &refusal) != FS_MOUNTED)
+        return false;
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
+    return true;
 }
 
 static uint8_t pat(int file, uint32_t off) {

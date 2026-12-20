@@ -86,6 +86,7 @@ static void mount_or_die(void) {
                 why.code, refusal);
         exit(1);
     }
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
 }
 
 // The cases down to the grouping ones are about one call's transaction: what a failure inside
@@ -1562,6 +1563,7 @@ TEST(volume_calls) {
     }
     const char *kind = "", *refusal = "x";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(!strcmp(kind, "ext4"));
     CHECK(!strcmp(refusal, ""));
     CHECK(fs_card_id() != 0 && fs_card_id() != before);
@@ -1792,6 +1794,7 @@ TEST(partition_table) {
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
     const char *kind = "", *refusal = "";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(!strcmp(kind, "ext4"));
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
     fs_unmount();

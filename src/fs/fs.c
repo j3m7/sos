@@ -749,6 +749,12 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
         let_go();
     }
     restart_card();
+    if (m == FS_MOUNTED) {
+        // Not adopted until owners_mount() has read /sys/owners and widened it (fs_set_card_owners()):
+        // a mount nothing has judged refuses the ordinary credentials, never lets them in.
+        owners = FS_OWNERS_NONE;
+        owners_card = card_seen;
+    }
     fs_leave();
     return m;
 }

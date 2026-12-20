@@ -1673,6 +1673,7 @@ TEST(volume_unmount_and_mount) {
 
     const char *kind = "x", *refusal = "x";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(!strcmp(kind, "ext4"));
     CHECK(!strcmp(refusal, ""));                // set, not left as it was
     CHECK(fs_card_id() != 0);
@@ -1685,6 +1686,7 @@ TEST(volume_unmount_and_mount) {
     // A mount of a mounted volume: the handles go stale again.
     CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_STALE);
 }
 
@@ -1698,6 +1700,7 @@ TEST(volume_remount_releases_locks) {
     fs_unmount();
     fs_why_t why;
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK_EQ(fs_close(&f), FS_STALE);
     fs_file_t g;
     CHECK_EQ(fs_open(&g, &FS_USER, "/a.txt", FS_O_WRITE), FS_OK);
@@ -1713,6 +1716,7 @@ TEST(volume_handle_after_mount) {
     fs_unmount();
     fs_why_t why;
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_USER, "/a.txt", FS_O_READ), FS_OK);
     char buf[8];
@@ -1737,6 +1741,7 @@ TEST(volume_mount_failed) {
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/", &st), FS_NOCARD);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);   // the next try works
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(fs_card_id() != 0);
 }
 
@@ -1760,6 +1765,7 @@ TEST(volume_mount_refused) {
     CHECK(why.words != NULL);                   // FS_NOCARD's too
     hook_refuse(NULL);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);
 }
 
@@ -1780,6 +1786,7 @@ TEST(volume_format) {
     CHECK_EQ(fs_format(work, need - 1, &why), FS_NOMEM);
     CHECK(why.words != NULL);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_OK);     // nothing changed
     fs_unmount();
@@ -1789,6 +1796,7 @@ TEST(volume_format) {
     fs_volume_t v;
     CHECK_EQ(fs_volume(&v, 0, &why), FS_NOCARD);
     CHECK_EQ(fs_mount(&why, NULL, NULL), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK_EQ(fs_stat(&FS_USER, "/a.txt", &st), FS_NOENT);
     size_t got;
     char buf[8];

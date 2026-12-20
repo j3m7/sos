@@ -283,7 +283,9 @@ bool fs_cred_is_root(const fs_cred_t *who);
 // Whose the mounted card is (docs/design/permissions.md §6), as the card's code found it at the
 // mount (fs_set_card_owners(), fs_vol.h): its /sys/owners names this configuration (OURS), the
 // card has no such file (NONE: made before owners, or on a computer), or it names another (OTHER).
-// UNSET for a card nothing has looked at, and with none mounted: the layer refuses nothing for it.
+// UNSET for a card nothing has mounted, and with none mounted: the layer refuses nothing for it.
+// A mount (fs_mount()) sets NONE, and only fs_set_card_owners() widens it: a mounted card that
+// nobody has judged is not adopted.
 // On a card that is NONE or OTHER, *not adopted*, every call with an ordinary credential (neither
 // root's nor the system's) is FS_ACCES before it looks at the path: fs_open(), fs_stat(),
 // fs_opendir() and every call that changes a name, so no path is reached by any user; a handle
