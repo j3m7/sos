@@ -743,6 +743,41 @@ TEST(the_view_file_goes_as_the_shell) {
     HAS("the text");
 }
 
+// The view file of a shell is in its user's /var/tmp/<uid>; one that another user made first
+// (another owner, or open to all) isn't written into.
+TEST(a_staging_directory_of_another_user_is_refused) {
+    card();
+    static const char m[] = "Subject: s\r\n\r\nthe text\r\n";
+    put_file(MSG, m, sizeof(m) - 1);
+    static shell_t other;
+    char out[MIME_VIEW_PATH_MAX];
+    CHECK(mime_view_path(&other, out));
+    CHECK(!strncmp(out, "/var/tmp/65534/", 15));
+    fs_mkdir(&FS_SYSTEM, "/var/tmp/65534");
+    for (int k = 0; k < 2; k++) {
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/tmp/65534", k ? FS_UID_NOBODY : 1000, 1000), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/65534", k ? 0777 : 0700), FS_OK);
+        memset(&done, 0, sizeof(done));
+        said[0] = '\0';
+        failed_calls = 0;
+        CHECK(mail_lock_take());
+        mime_view_render(&other, "mail read", MSG, out, 0, on_done, &done);
+        no_holds_left();
+        CHECK(!locked);
+        CHECK_EQ(done.st, MIME_VIEW_FAILED);
+        CHECK(strstr(said, "the view file can't be written") != NULL);
+        char *text = slurp(out, NULL);
+        CHECK(text == NULL);
+        free(text);
+    }
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/65534", 0700), FS_OK);   // theirs and private
+    memset(&done, 0, sizeof(done));
+    CHECK(mail_lock_take());
+    mime_view_render(&other, "mail read", MSG, out, 0, on_done, &done);
+    no_holds_left();
+    CHECK_EQ(done.st, MIME_VIEW_DONE);
+}
+
 TEST_MAIN(
     RUN(plain);
     RUN(alternative_shows_the_plain_text);
@@ -768,4 +803,5 @@ TEST_MAIN(
     RUN(view_slots_are_given_back_not_taken);
     RUN(an_attached_multipart_is_not_the_text);
     RUN(the_view_file_goes_as_the_shell);
+    RUN(a_staging_directory_of_another_user_is_refused);
 )

@@ -72,6 +72,18 @@ static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const ch
     return err;
 }
 
+// The fs_stat_t (288 bytes) is this frame's alone, not its callers'.
+__attribute__((noinline)) fs_err_t stage_user_dir_check(const fs_cred_t *who, const char *dir) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, dir, &st);
+    if (err != FS_OK)
+        return err;
+    uint16_t uid = fs_cred_is_root(who) ? 0 : who->uid;
+    if (st.kind != FS_KIND_DIR || st.uid != uid || (st.mode & 0777u) != 0700u)
+        return FS_ACCES;
+    return FS_OK;
+}
+
 // Make `dir` and its parents as `who`; one that exists is fine, a file in the way isn't
 // (FS_EXIST, its path in `where` if that isn't NULL: #555, F068). The layer refuses a protected
 // directory to a cred that may not change it (FS_ACCES) before it looks, so a refusal is taken as
@@ -147,6 +159,11 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     fs_err_t r = make_dirs(&s->who, s->tmp, own ? FS_O_PRIVATE : 0, NULL, 0);
     if (r != FS_OK)
         return r;
+    if (own) {                          // made by someone else first: not ours to write into
+        r = stage_user_dir_check(&s->who, s->tmp);
+        if (r != FS_OK)
+            return r;
+    }
     char p[48];
     for (int tries = 0; tries < 64; tries++) {
         snprintf(s->name, sizeof(s->name), "%08x", ++next_name);

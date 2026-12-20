@@ -65,6 +65,11 @@ static inline void stage_user_dir(const fs_cred_t *who, char *out, size_t cap) {
     snprintf(out, cap, "/var/tmp/%u", fs_cred_is_root(who) ? 0u : (unsigned)who->uid);
 }
 
+// Is `dir`, a staging directory of `who`'s (stage_user_dir()), really theirs: a directory, owned by
+// `who` (uid 0 for root and the system), mode 0700? Else FS_ACCES (or why the stat failed): a
+// /var/tmp/<uid> that someone else made first is not written into (permissions.md §5).
+fs_err_t stage_user_dir_check(const fs_cred_t *who, const char *dir);
+
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
 // with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. FS_OK,
 // or why not (FS_INVAL: the target isn't in a staged tree). While

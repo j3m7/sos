@@ -465,14 +465,23 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
 static bool open_out(view_t *v, bool *replaced) {
     // A message's text: private, in the user's own staging directory (permissions.md §5).
     const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE;
-    fs_err_t err = fs_open(&v->of, v->who, v->out, mode);
-    if (err == FS_NOPATH) {             // the staging directory missing: the mount makes it
-        char dir[MIME_VIEW_PATH_MAX];
-        stage_user_dir(v->who, dir, sizeof(dir));
-        fs_mkdir(v->who, CARD_VAR_TMP);
-        fs_mkdir_flags(v->who, dir, FS_O_PRIVATE);
-        err = fs_open(&v->of, v->who, v->out, mode);
+    char dir[MIME_VIEW_PATH_MAX];
+    stage_user_dir(v->who, dir, sizeof(dir));
+    size_t dn = strlen(dir);
+    // A view file in the staging directory: it must be the user's own and private, not one
+    // another user made first (a missing one: the mount makes it, and so does this).
+    bool staged = !strncmp(v->out, dir, dn) && v->out[dn] == '/';
+    fs_err_t err = FS_OK;
+    if (staged) {
+        err = stage_user_dir_check(v->who, dir);
+        if (err == FS_NOENT || err == FS_NOPATH) {
+            fs_mkdir(v->who, CARD_VAR_TMP);
+            fs_mkdir_flags(v->who, dir, FS_O_PRIVATE);
+            err = stage_user_dir_check(v->who, dir);
+        }
     }
+    if (err == FS_OK)
+        err = fs_open(&v->of, v->who, v->out, mode);
     if (err == FS_BUSY)                 // open elsewhere: another session reads the message
         return fail(v, "the message is being read in another session", replaced);
     if (err != FS_OK)
