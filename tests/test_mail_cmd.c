@@ -65,6 +65,26 @@ static unsigned files_in(const char *dir) {
     return n;
 }
 
+// The files staged under /var/tmp: at its top and in each user's staging directory (files/stage.h).
+static unsigned staged_files(void) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    char sub[16][32];
+    unsigned n = 0, subs = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, CARD_VAR_TMP) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        if (fi.kind != FS_KIND_DIR)
+            n++;
+        else if (subs < 16)
+            snprintf(sub[subs++], sizeof(sub[0]), "%s/%.16s", CARD_VAR_TMP, fi.name);
+    }
+    fs_closedir(&d);
+    for (unsigned i = 0; i < subs; i++)
+        n += files_in(sub[i]);
+    return n;
+}
+
 static void mkdirs(const char *path) {
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
@@ -772,7 +792,7 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK_EQ(uv, uv0);
         CHECK_EQ(n, n0);
         CHECK(exists_file(idx_new));                        // kept: the next sync merges it
-        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);               // the commit left nothing staged
+        CHECK_EQ(staged_files(), 0u);               // the commit left nothing staged
         // The list goes on and ends.
         W.sh.job.fn = job;
         W.sh.job.arg = arg;
@@ -790,7 +810,7 @@ TEST(a_sync_while_a_list_holds_the_index) {
         CHECK(index_header(idx, &uv, &n));
         CHECK_EQ(uv, W.imap.uidvalidity);
         CHECK_EQ(n, 45u);
-        CHECK_EQ(files_in(CARD_VAR_TMP), 0u);
+        CHECK_EQ(staged_files(), 0u);
         old_list();
         W.out_len = 0;
         W.out[0] = '\0';
