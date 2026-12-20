@@ -18,6 +18,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "cron/cron.h"
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
 #include "files/files.h"
