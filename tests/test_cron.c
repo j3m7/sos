@@ -171,26 +171,33 @@ static uint16_t probe_uid = 9999;       // whose credential the last probe was f
 // Who may be an entry's user (§8.1), their credentials and homes: root, alice 1000 and bob 1001.
 // no_cred_uid: a user the credential table has no record for. removed_uid: a user taken away.
 static const fs_cred_t root_cred = {.uid = 0, .gid = 0, .flags = FS_CRED_ROOT};
-static fs_cred_t creds[2] = {{.uid = 1000, .gid = 1000}, {.uid = 1001, .gid = 1001}};
+static fs_cred_t creds[4] = {{.uid = 1000, .gid = 1000}, {.uid = 1001, .gid = 1001},
+                             {.uid = 1002, .gid = 1002}, {.uid = 1003, .gid = 1003}};
+static const char *const user_names[4] = {"alice", "bob", "carol", "dave"};
 static int no_cred_uid = -1, removed_uid = -1;
 static const char *untrusted_path, *untrusted_why;
 static char untrusted_asked[64];
 bool cron_port_user(uint16_t uid, char *name, size_t size) {
-    const char *n = uid == 0 ? "root" : uid == 1000 ? "alice" : uid == 1001 ? "bob" : NULL;
+    const char *n = uid == 0 ? "root" : uid >= 1000 && uid < 1004 ? user_names[uid - 1000] : NULL;
     if (!n || (int)uid == removed_uid)
         return false;
     snprintf(name, size, "%s", n);
     return true;
 }
 int cron_port_uid(const char *name) {
-    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? 1000 : !strcmp(name, "bob") ? 1001 : -1;
+    if (!strcmp(name, "root"))
+        return 0;
+    for (int i = 0; i < 4; i++)
+        if (!strcmp(name, user_names[i]))
+            return 1000 + i;
+    return -1;
 }
 const fs_cred_t *cron_port_cred(uint16_t uid) {
     if (uid == 0)
         return &root_cred;
     if ((int)uid == no_cred_uid)
         return NULL;
-    return uid == 1000 ? &creds[0] : uid == 1001 ? &creds[1] : NULL;
+    return uid >= 1000 && uid < 1004 ? &creds[uid - 1000] : NULL;
 }
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
     snprintf(out, cap, "%s%s", uid ? "/home/" : "/", uid ? name : "");
@@ -496,6 +503,14 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
             shell_printf(s, "line %d\n", i);
         return true;
     }
+    if (!strcmp(argv[0], "whoru")) {            // who a task's line runs as, and from where
+        shell_printf(s, "uid=%u user=%s cwd=%s\n", (unsigned)s->uid, s->user, s->cwd);
+        return true;
+    }
+    if (!strcmp(argv[0], "logchg")) {           // a change to the board, as the record names it
+        shell_log_change(s, "board changed");
+        return true;
+    }
     if (!strcmp(argv[0], "pwdx")) {
         shell_printf(s, "cwd %s admin %d\n", s->cwd, s->io->console);
         return true;
@@ -511,7 +526,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"),
+    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -1003,7 +1018,7 @@ TEST(a_reboot_from_a_task_soon_after_boot_is_refused) {
 // permissions.md §10, step 1: `reboot` and `poweroff` are root's, on the console or over SSH, and
 // an ordinary user is refused; cron's runner (which has no user) may still use them until each
 // entry has an owner of its own (step 8).
-TEST(reboot_and_poweroff_are_roots_and_the_runner_may_still) {
+TEST(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner) {
     fresh();
     now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;
     shell_set_user(&ssh, SHELL_UID_ROOT, "root");
@@ -1020,7 +1035,7 @@ TEST(reboot_and_poweroff_are_roots_and_the_runner_may_still) {
         snprintf(add, sizeof(add), "cron add every 1h -- %s", cmd);
         CHECK(says(&con, &con_chan, add, "added"));
         log_clear();
-        CHECK(run_now(1));                                      // cron's runner: still allowed
+        CHECK(run_now(1));                                      // a root entry's runner is root
         char want[32];
         snprintf(want, sizeof(want), "cron 1: %s", done);
         CHECK(in_log(want));
@@ -1970,6 +1985,478 @@ TEST(a_task_short_of_the_reserve_is_refused) {
     cron_reset();
 }
 
+
+// --- a schedule per user (docs/design/permissions.md §8.1) -----------------------------------
+
+// The ssh shell as a user (0 root, 1000 alice, 1001 bob...).
+static void as_user(uint16_t uid) {
+    shell_set_user(&ssh, uid, uid ? user_names[uid - 1000] : "root");
+}
+
+static bool as_says(uint16_t uid, const char *line, const char *expect) {
+    as_user(uid);
+    return says(&ssh, &ssh_chan, line, expect);
+}
+
+// What a user's own `cron` shows: false when `want` isn't in it.
+static bool lists(uint16_t uid, const char *want) {
+    as_user(uid);
+    return strstr(type(&ssh, &ssh_chan, "cron"), want) != NULL;
+}
+
+// Each entry is its user's: added by them, listed to them, numbered by its place in the one table.
+TEST(entries_per_user) {
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h -- say a1", "entry 1 added"));
+    CHECK(as_says(1001, "cron add every 1h -- say b1", "entry 2 added"));
+    CHECK(as_says(1000, "cron add at 03:15 -- say a2", "entry 3 added"));
+    CHECK(as_says(0, "cron add every 2h -- say r1", "entry 4 added"));
+    CHECK(as_says(0, "cron add -u bob every 3h limit=5 -- say b2", "entry 5 added"));
+    // The file: root's without a user, the others with theirs.
+    CHECK(!strcmp(tab_file, "1 every 1h user=1000 on say a1\n2 every 1h user=1001 on say b1\n"
+                            "3 at 03:15 user=1000 on say a2\n4 every 2h on say r1\n"
+                            "5 every 3h limit=5 user=1001 on say b2\n"));
+    // Each sees theirs, under the numbers of the table; root sees all, and whose.
+    CHECK(lists(1000, "1 every 1h on say a1") && lists(1000, "3 at 03:15 on say a2"));
+    CHECK(!lists(1000, "say b1") && !lists(1000, "say r1") && !lists(1000, "say b2"));
+    CHECK(!lists(1000, "user="));
+    CHECK(lists(1001, "2 every 1h on say b1") && lists(1001, "5 every 3h limit=5 on say b2"));
+    CHECK(!lists(1001, "say a1") && !lists(1001, "say r1"));
+    CHECK(lists(0, "1 every 1h user=1000 on say a1") && lists(0, "4 every 2h on say r1") &&
+          lists(0, "5 every 3h limit=5 user=1001 on say b2"));
+    CHECK(lists(0, "of alice") && lists(0, "of bob"));
+    // Carol has none: the list says so, and says nothing of the others'.
+    as_user(1002);
+    const char *out = type(&ssh, &ssh_chan, "cron");
+    CHECK(strstr(out, "cron: no entries") && !strstr(out, "say "));
+    // The next runs of `status` are theirs too.
+    as_user(1000);
+    out = type(&ssh, &ssh_chan, "cron status");
+    CHECK(strstr(out, "'say a1'") && strstr(out, "'say a2'") && !strstr(out, "say b1") &&
+          !strstr(out, "say r1"));
+    // A user's own delete frees their place; a number is the table's, so the next goes there.
+    CHECK(as_says(1000, "cron del 1", "entry 1 deleted"));
+    CHECK(as_says(1001, "cron add every 5h -- say b3", "entry 1 added"));
+    CHECK(in_log("cron: entry 1 added: every 5h 'say b3', by bob"));
+    CHECK(as_says(0, "cron del 5", "entry 5 deleted"));
+    CHECK(in_log("cron: entry 5 of bob deleted: every 3h 'say b2', by root"));
+    cron_reset();
+}
+
+// A user can't see, change, run or remove another user's entry: its number answers as one that
+// isn't there, and what the answers say tells nothing of it.
+TEST(a_user_cant_reach_another_users_entries) {
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h -- say a1", "entry 1 added"));
+    CHECK(as_says(0, "cron add every 1h -- slow", "entry 2 added"));
+    CHECK(as_says(0, "cron add every 1h -- say r2", "entry 3 added"));
+    const char *what[] = {"cron del 1", "cron enable 1", "cron disable 1", "cron run 1"};
+    for (int i = 0; i < 4; i++)
+        CHECK(as_says(1001, what[i], "cron: no entry 1"));
+    CHECK(as_says(1000, "cron del 2", "cron: no entry 2"));              // root's
+    CHECK(as_says(1000, "cron run 3", "cron: no entry 3"));
+    CHECK(as_says(1000, "cron disable 2", "cron: no entry 2"));
+    CHECK(as_says(1000, "cron del 9", "cron: no entry 9"));              // none at all: the same
+    CHECK(strstr(tab_file, "1 every 1h user=1000 on say a1\n"));         // nothing changed
+    CHECK(strstr(tab_file, "2 every 1h on slow\n") && strstr(tab_file, "3 every 1h on say r2\n"));
+    // Root's task running: bob's stop and status don't find it, and a user is told only that one is.
+    CHECK(as_says(0, "cron run 2", "cron: entry 2 queued"));
+    cron_poll();
+    CHECK(cron_task_running());
+    CHECK(as_says(1001, "cron status", "running: nothing of yours"));
+    CHECK(as_says(1001, "cron stop", "cron: no task is running"));
+    CHECK(as_says(1000, "cron run 1", "cron: a task is running: one task at a time"));
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron status"), "entry 2"));     // alice: not root's
+    CHECK(as_says(0, "cron stop", "cron: entry 2 stopped"));
+    pass(1);
+    CHECK(!cron_task_running());
+    // Her own task is hers to stop; bob can't, and root can.
+    CHECK(as_says(0, "cron add -u alice every 1h -- slow", "entry 4 added"));
+    CHECK(as_says(1000, "cron run 4", "queued"));
+    cron_poll();
+    CHECK(cron_task_running());
+    CHECK(as_says(1001, "cron stop", "cron: no task is running"));
+    CHECK(cron_task_running());
+    CHECK(as_says(1000, "cron status", "running: entry 4 'slow'"));
+    CHECK(as_says(1000, "cron stop", "cron: entry 4 stopped"));
+    pass(1);
+    CHECK(!cron_task_running());
+    // Only root's `del` takes a line that didn't load, and a user's `add` never gets its number.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h user=1000 on say a\n1 every 2h on say dup\n2 weekly on say w\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    CHECK(as_says(1000, "cron del 1", "cron: entry 1 can't be deleted now: ask root"));
+    CHECK(!lists(1000, "say dup") && !lists(1000, "not loaded"));
+    CHECK(lists(0, "not loaded, kept in the file: 1 every 2h on say dup"));
+    CHECK(lists(0, "not loaded, kept in the file: 2 weekly on say w"));
+    CHECK(as_says(1000, "cron add every 1h -- say new", "entry 3 added"));   // not 2: kept there
+    CHECK(as_says(0, "cron del 1", "cron: entry 1 deleted, and 1 line numbered 1"));
+    CHECK(as_says(0, "cron del 1", "cron: no entry 1"));
+    cron_reset();
+}
+
+// Root's entry runs as root, a user's as that user, from their home; a line from before has no
+// user and is root's.
+TEST(a_task_runs_as_its_entrys_user) {
+    fresh();
+    CHECK(as_says(0, "cron add every 1h -- whoru", "entry 1 added"));
+    CHECK(as_says(1000, "cron add every 1h -- whoru", "entry 2 added"));
+    CHECK(as_says(0, "cron add -u bob every 1h -- whoru", "entry 3 added"));
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("cron 1: uid=0 user=root cwd=/\n"));
+    CHECK(in_log("cron: entry 1 'whoru' ended: ok"));                    // root's: no "of"
+    CHECK(as_says(1000, "cron run 2", "queued"));
+    cron_poll();
+    CHECK(in_log("cron 2: uid=1000 user=alice cwd=/home/alice\n"));
+    CHECK(in_log("cron: entry 2 of alice 'whoru' started"));
+    CHECK(in_log("cron: entry 2 of alice 'whoru' ended: ok"));
+    CHECK(as_says(0, "cron run 3", "queued"));                           // root asks, bob's runs
+    cron_poll();
+    CHECK(in_log("cron 3: uid=1001 user=bob cwd=/home/bob\n"));
+    // The tick runs them as they are, whoever asked.
+    log_clear();
+    pass(3600);
+    CHECK(in_log("cron 1: uid=0 user=root"));
+    CHECK(in_log("cron 2: uid=1000 user=alice"));
+    CHECK(in_log("cron 3: uid=1001 user=bob"));
+    // A table written before users: its lines carry none and are root's.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h on whoru\n2 every 1h user=1000 on whoru\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("cron 1: uid=0 user=root cwd=/\n"));
+    CHECK(lists(0, "1 every 1h on whoru"));
+    CHECK(!lists(1000, "1 every 1h"));                                   // not hers
+    CHECK(lists(1000, "2 every 1h on whoru"));
+    cron_reset();
+}
+
+// What the record says of a change a task makes.
+TEST(a_tasks_changes_are_recorded_as_its_entrys) {
+    fresh();
+    CHECK(as_says(0, "cron add every 1h -- logchg", "entry 1 added"));
+    CHECK(as_says(1000, "cron add every 1h -- logchg", "entry 2 added"));
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(in_log("board changed, by root (scheduled entry 1)\n"));
+    CHECK(as_says(1000, "cron run 2", "queued"));
+    cron_poll();
+    CHECK(in_log("board changed, by alice (scheduled entry 2)\n"));
+    cron_reset();
+}
+
+// Nothing in a user's entry has root's reach: its line is checked as the user, and its runner is
+// theirs at every point that tells root and a runner apart (lua, reboot).
+TEST(a_users_entry_has_no_roots_reach) {
+    fresh();
+    now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;
+    // At adding: what needs root is refused for the user, and not for root.
+    CHECK(as_says(1000, "cron add every 1h -- 'say a | admincmd'", "cron: admincmd: needs root"));
+    CHECK(as_says(1000, "cron add -u root every 1h -- say a", "add -u is root's"));
+    CHECK(as_says(0, "cron add -u root every 1h -- admincmd", "entry 1 added"));
+    CHECK(as_says(0, "cron add -u nosuch every 1h -- say a", "cron: no user nosuch"));
+    CHECK(as_says(0, "cron add -u bob every 1h -- admincmd", "cron: admincmd: needs root"));
+    // A line already in the table that needs root for its user is set aside, and root's is run.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h user=1000 on admincmd\n2 every 1h on admincmd\n"
+             "3 every 1h user=1000 on luacheck\n4 every 1h on luacheck\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
+    CHECK(!lists(1000, "admincmd"));
+    CHECK(lists(0, "not loaded, kept in the file: 1 every 1h user=1000 on admincmd"));
+    // A user's reboot is refused when it runs (the line is the shell's), root's is not.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h user=1000 on reboot\n2 every 1h on reboot\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    log_clear();
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(in_log("cron 1: reboot: needs root"));
+    CHECK(!strstr(logged, "rebooting"));
+    log_clear();
+    CHECK(as_says(0, "cron run 2", "queued"));
+    cron_poll();
+    CHECK(in_log("cron 2: rebooting..."));                               // root's: allowed
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h user=1000 on luacheck\n2 every 1h on luacheck\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    // The Lua rights of a line of the runner: a user's has theirs and neither of root's two.
+    log_clear();
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(in_log("cron 1: schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 "
+                 "as=1000"));
+    log_clear();
+    CHECK(run_now(2));
+    CHECK(in_log("cron 2: schedule=1"));
+    CHECK(in_log("as=65534"));
+    // A user's script that has a line that needs root: stopped there when it runs.
+    cron_reset();
+    ff_put("/home/alice/r.sh", "say first\nreboot\nsay never\n");
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h user=1000 on sh /home/alice/r.sh\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    log_clear();
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    pass(3);
+    CHECK(in_log("cron 1: reboot: needs root"));
+    CHECK(in_log("cron 1: sh: /home/alice/r.sh:2: reboot failed; stopped"));
+    CHECK(!strstr(logged, "rebooting"));
+    cron_reset();
+}
+
+// The user's credential is what a script is tested with, at adding and the run; one with no
+// record is refused, never run as "nobody"; a user who is none now is dropped.
+TEST(a_task_needs_its_users_credential_and_a_user) {
+    fresh();
+    ff_put("/home/alice/a.sh", "say a\n");
+    CHECK(as_says(1000, "cron add every 1h -- sh /home/alice/a.sh", "entry 1 added"));
+    CHECK_EQ(probe_uid, 1000);                                           // asked as alice
+    CHECK(as_says(0, "cron add every 1h -- sh /home/alice/a.sh", "entry 2 added"));
+    CHECK_EQ(probe_uid, 0);
+    CHECK(as_says(0, "cron add -u bob every 1h -- sh /home/alice/a.sh", "entry 3 added"));
+    CHECK_EQ(probe_uid, 1001);
+    run_refused_path = "/home/alice/a.sh";
+    run_refused_why = "permission denied";
+    CHECK(as_says(1001, "cron add every 1h -- sh /home/alice/a.sh",
+                  "cron: /home/alice/a.sh: permission denied"));
+    run_refused_why = NULL;
+    // A relative path starts in the user's home, at adding and at the run.
+    CHECK(as_says(1000, "cron add every 1h -- 'sh a.sh'", "entry 4 added"));
+    CHECK(as_says(1000, "cron run 4", "queued"));
+    log_clear();
+    cron_poll();
+    pass(4);
+    CHECK(in_log("cron 4: a"));
+    CHECK(in_log("cron: entry 4 of alice 'sh a.sh' ended: ok"));
+    // No credential record for alice: a new entry is refused, and the run of one that is there.
+    no_cred_uid = 1000;
+    CHECK(as_says(1000, "cron add every 1h -- say x", "no credential record for this user"));
+    log_clear();
+    CHECK(as_says(0, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(in_log("cron: entry 1 'sh /home/alice/a.sh' refused: no credential record for alice"));
+    CHECK(!cron_task_running());
+    no_cred_uid = -1;
+    // Alice is removed while the card is away: her entry is dropped at its start, and said.
+    removed_uid = 1000;
+    log_clear();
+    CHECK(as_says(0, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(in_log("cron: entry 1 'sh /home/alice/a.sh' dropped: user 1000 is no user now"));
+    CHECK(!strstr(tab_file, "1 every 1h user=1000"));                    // and saved without
+    CHECK(strstr(tab_file, "2 every 1h on sh /home/alice/a.sh\n"));
+    // And at the read: the dropped lines are logged and gone, root's and bob's stay.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h user=1000 on say a\n2 every 1h on say r\n3 every 1h user=1001 on say b\n");
+    tab_len = (int)strlen(tab_file);
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab:1: entry 1 dropped: user 1000 is no user now"));
+    CHECK(in_log("cron: 2 entries loaded"));
+    CHECK(lists(0, "say r") && lists(0, "say b") && !lists(0, "say a"));
+    cron_reset();
+}
+
+// 4 entries a user and 12 for the users together; a user's limit is the default at most.
+TEST(the_limits_of_a_users_entries) {
+    fresh();
+    for (int i = 1; i <= 4; i++) {
+        char line[48];
+        snprintf(line, sizeof(line), "cron add every 1h -- say a%d", i);
+        CHECK(as_says(1000, line, "added"));
+    }
+    CHECK(as_says(1000, "cron add every 1h -- say a5", "cron: you have 4 entries"));
+    CHECK(as_says(0, "cron add -u alice every 1h -- say a5", "cron: that user has 4 entries"));
+    CHECK(as_says(1000, "cron del 2", "deleted"));
+    CHECK(as_says(1000, "cron add every 1h -- say a5", "entry 2 added"));
+    for (int u = 1001; u <= 1002; u++)
+        for (int i = 0; i < 4; i++)
+            CHECK(as_says((uint16_t)u, "cron add every 1h -- say x", "added"));
+    // Twelve are the users'; a fourth user has no room, and root has the other four.
+    CHECK(as_says(1003, "cron add every 1h -- say d", "cron: the table is full (16 entries)"));
+    for (int i = 0; i < 4; i++)
+        CHECK(as_says(0, "cron add every 1h -- say r", "added"));
+    CHECK(as_says(0, "cron add every 1h -- say r", "cron: the table is full (16 entries)"));
+    cron_reset();
+    // The time limit: a user's may be 10 minutes, root's up to a day.
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h limit=11 -- slow", "a user's task may run 10 minutes"));
+    CHECK(as_says(1000, "cron add every 1h limit=10 -- slow", "entry 1 added"));
+    CHECK(as_says(0, "cron add -u bob every 1h limit=30 -- slow", "a user's task may run 10"));
+    CHECK(as_says(0, "cron add every 1h limit=30 -- slow", "entry 2 added"));
+    // A table that has one longer (made by hand, or before this rule): it runs for 10.
+    cron_reset();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h limit=30 user=1000 on slow\n2 every 1h limit=30 on slow\n");
+    tab_len = (int)strlen(tab_file);
+    reboot();
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    pass(1);
+    CHECK(as_says(1000, "cron status", "running: entry 1 'slow' for 1 s, 9 min 59 s left"));
+    pass(600);
+    CHECK(!cron_task_running());
+    CHECK(in_log("cron: entry 1 of alice 'slow' ended: stopped (the time limit (10 min))"));
+    CHECK(run_now(2));
+    pass(11 * 60);
+    CHECK(cron_task_running());                                          // root's has its 30
+    cron_reset();
+}
+
+// A user's `cron run` obeys `cron off`, which root's ignores; a user types no user=.
+TEST(cron_off_and_the_text_of_a_line) {
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h -- say a", "entry 1 added"));
+    CHECK(as_says(0, "cron off", "off"));
+    CHECK(as_says(1000, "cron run 1", "cron: cron is off (root turns it on)"));
+    CHECK(as_says(0, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(as_says(0, "cron on", "on"));
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(as_says(1000, "cron add every 1h user=0 -- say a", "cron: 'user=0': not part of a schedule"));
+    CHECK(as_says(1000, "cron add -u bob every 1h -- say a", "cron: add -u is root's"));
+    // A shell with no user has no schedule.
+    shell_set_user(&ssh, SHELL_UID_NOBODY, "");
+    CHECK(says(&ssh, &ssh_chan, "cron", "cron: scheduled tasks are a user's"));
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1h -- say a", "scheduled tasks are a user's"));
+    cron_reset();
+}
+
+// A root entry that runs a file that someone else can change says so: at adding, and in the log at
+// each run of a Lua task (it has no shell to say it on); a user's own file only at adding.
+TEST(a_root_entry_running_a_file_others_can_write_warns) {
+    fresh();
+    ff_put("/var/conf/w.sh", "say w\n");
+    untrusted_path = "/var/conf/w.sh";
+    untrusted_why = "isn't root's, or group or others can write it";
+    CHECK(as_says(0, "cron add every 1h -- sh /var/conf/w.sh",
+                  "cron: warning: /var/conf/w.sh isn't root's, or group or others can write it: "
+                  "whoever can change it gets root's rights at every run"));
+    CHECK_EQ(strcmp(untrusted_asked, "0 /var/conf/w.sh"), 0);
+    untrusted_path = "/var/conf/w.lua";
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "warning: /var/conf/w.lua"));
+    log_clear();
+    CHECK(run_now(2));
+    CHECK(in_log("cron: entry 2: warning: /var/conf/w.lua isn't root's, or group or others can "
+                 "write it: read it before you trust it"));
+    CHECK_EQ(lua_uid, 0);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    // A user's: the entry's user and root may change it, others may not.
+    untrusted_path = "/home/alice/w.lua";
+    CHECK(as_says(1000, "cron add every 1h -- lua /home/alice/w.lua",
+                  "whoever can change it gets alice's rights"));
+    CHECK_EQ(strcmp(untrusted_asked, "1000 /home/alice/w.lua"), 0);
+    log_clear();
+    CHECK(as_says(1000, "cron run 3", "queued"));
+    cron_poll();
+    CHECK(!strstr(logged, "warning"));                                   // the log's is for root's
+    cron_reset();
+}
+
+// A Lua task is its user's: their credential, name and starting place, not root's flag.
+TEST(a_lua_task_is_its_users) {
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h -- lua /home/alice/t.lua", "entry 1 added"));
+    CHECK(as_says(1000, "cron add every 1h -- lua t.lua", "entry 2 added"));
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/t.lua", "entry 3 added"));
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    CHECK_EQ(lua_uid, 1000);
+    CHECK(!strcmp(lua_user, "alice"));
+    CHECK(!strcmp(lua_path, "/home/alice/t.lua"));
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(as_says(1000, "cron run 2", "queued"));                        // relative: from her home
+    cron_poll();
+    CHECK(!strcmp(lua_path, "/home/alice/t.lua"));
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(as_says(0, "cron run 3", "queued"));
+    cron_poll();
+    CHECK_EQ(lua_uid, 0);
+    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    cron_reset();
+}
+
+// `sd adopt`: root's entries are switched off and every other entry is removed (the card's uids
+// are the old configuration's); entries of a user who is none here go the same way.
+TEST(sd_adopt_removes_the_entries_that_arent_roots) {
+    fresh();
+    snprintf(tab_file, sizeof(tab_file),
+             "1 every 1h on say r1\n2 every 1h user=1000 on say a\n3 every 1h user=1001 off say b\n"
+             "4 every 2h on say r2\n5 every 1h user=1000 on say a2\n6 every 1h user=1002 on say c\n");
+    tab_len = (int)strlen(tab_file);
+    not_adopted = true;
+    removed_uid = 1002;                                 // carol isn't a user of this configuration
+    cron_reset();
+    cron_poll();
+    unsigned nsw = 99, gone = 99;
+    CHECK(cron_switch_all_off(&nsw, &gone) == NULL);
+    CHECK_EQ(nsw, 2);                                   // root's two
+    CHECK_EQ(gone, 4);                                  // alice's two, bob's, carol's
+    CHECK(!strcmp(tab_file, "1 every 1h off say r1\n4 every 2h off say r2\n"));
+    CHECK(in_log("cron: sd adopt switched off 2 entries of root's and removed 4 of users'"));
+    CHECK(lists(0, "1 every 1h off say r1") && !lists(0, "say a") && !lists(0, "say b"));
+    // Nothing of users' on the card, nothing on: nothing written.
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    tab_write_fails = "must not be written";
+    CHECK(cron_switch_all_off(&nsw, &gone) == NULL);
+    CHECK_EQ(nsw, 0);
+    CHECK_EQ(gone, 0);
+    CHECK(!memcmp(kept, tab_file, sizeof(kept)));
+    tab_write_fails = NULL;
+    not_adopted = false;
+    cron_reset();
+}
+
+// `user del`: the user's entries go, the task running for them is stopped, and no one else's is
+// touched; `config reset` takes every user's.
+TEST(user_del_removes_the_entries_and_stops_the_task) {
+    fresh();
+    CHECK(as_says(1000, "cron add every 1h -- slow", "entry 1 added"));
+    CHECK(as_says(1001, "cron add every 1h -- say b", "entry 2 added"));
+    CHECK(as_says(1000, "cron add every 1h -- say a", "entry 3 added"));
+    CHECK(as_says(0, "cron add every 1h -- say r", "entry 4 added"));
+    CHECK(as_says(1000, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(cron_task_running());
+    bool stopped = false;
+    log_clear();
+    CHECK_EQ(cron_user_removed(1000, &stopped), 2);
+    CHECK(stopped);
+    CHECK(!cron_task_running());
+    CHECK(in_log("cron: entry 1 of alice 'slow' ended: stopped (its user was removed)"));
+    CHECK(!strcmp(tab_file, "2 every 1h user=1001 on say b\n4 every 1h on say r\n"));
+    CHECK_EQ(cron_user_removed(1000, &stopped), 0);                      // again: none
+    CHECK(!stopped);
+    CHECK_EQ(cron_user_removed(1001, &stopped), 1);                      // bob: none running
+    CHECK(!stopped);
+    CHECK(!strcmp(tab_file, "4 every 1h on say r\n"));
+    CHECK(as_says(1000, "cron add every 1h -- say a", "entry 1 added"));
+    CHECK(as_says(1001, "cron add every 1h -- say b", "entry 2 added"));
+    CHECK_EQ(cron_user_removed(CRON_ALL_USERS, &stopped), 2);            // config reset
+    CHECK(!strcmp(tab_file, "4 every 1h on say r\n"));
+    cron_reset();
+}
+
 #ifdef SOS_CRON_PSRAM
 // --- over a PSRAM pool (test_cron_psram; psram.md §7 phase 3, #1164) ---------------------------
 //
@@ -2037,7 +2524,7 @@ TEST_MAIN(
     RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);
     RUN(a_reboot_from_a_task_soon_after_boot_is_refused);
-    RUN(reboot_and_poweroff_are_roots_and_the_runner_may_still);
+    RUN(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner);
     RUN(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot);
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
@@ -2061,5 +2548,17 @@ TEST_MAIN(
     RUN(a_card_change_empties_the_queue);
     RUN(a_time_in_a_dst_gap_shows_the_change);
     RUN(a_task_short_of_the_reserve_is_refused);
+    RUN(entries_per_user);
+    RUN(a_user_cant_reach_another_users_entries);
+    RUN(a_task_runs_as_its_entrys_user);
+    RUN(a_tasks_changes_are_recorded_as_its_entrys);
+    RUN(a_users_entry_has_no_roots_reach);
+    RUN(a_task_needs_its_users_credential_and_a_user);
+    RUN(the_limits_of_a_users_entries);
+    RUN(cron_off_and_the_text_of_a_line);
+    RUN(a_root_entry_running_a_file_others_can_write_warns);
+    RUN(a_lua_task_is_its_users);
+    RUN(sd_adopt_removes_the_entries_that_arent_roots);
+    RUN(user_del_removes_the_entries_and_stops_the_task);
     POOL_CASES
 )
