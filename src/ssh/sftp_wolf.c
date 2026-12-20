@@ -9,8 +9,7 @@
 // file layer (src/fs), as the credential of the session being served (sftp_fs.h, users.md §7):
 // files and the changes by way of src/ssh/sftp_fs.c (positioned reads and writes, overwriting,
 // the write check: what wolfSSH's FatFs port, used until #1196, got wrong), directories and
-// attributes from here. Every change also passes the layer's write rule, fs_may_change(), in
-// sftp_fs.c.
+// attributes from here. Every call is tested by the layer against owners and modes.
 //
 // What a client sees is what the FatFs port showed (listing, attributes, sizes, times, status
 // codes), with two changes the user decided on 2026-12-12 and 2026-12-14 (ext4.md §8, SFTP), as
@@ -73,7 +72,7 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
 #define WPREAD(fs, fd, b, s, o)     sftp_fs_pread((fd), (b), (s), (o))
 #define WPWRITE(fs, fd, b, s, o)    sftp_fs_pwrite((fd), (b), (s), (o))
 #define WCLOSE(fs, fd)              sftp_fs_close((fd))
-// Changes go through the write rule (fs_may_change(), in sftp_fs.c) and report failures as
+// Changes go through the layer's test of owners and modes (in sftp_fs.c) and report failures as
 // wolfsftp.c expects (the FatFs port returned FatFs codes, > 0 on failure, where it tests for < 0).
 #define WREMOVE(fs, p)              sftp_fs_remove((p))
 #define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
@@ -99,8 +98,7 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 #define WFSEEK(fs, s, o, w)         ((void)(s), (void)(o), (void)(w), -1)
 
 // Attribute changes (SETSTAT, FSETSTAT, #676): sizes, modes, owners and modification times are
-// set, each through the write rule (fs_may_change()) and the layer's own rights (permissions.md
-// §3). See src/ssh/sftp_fs.h.
+// set, each through the layer's own rights (permissions.md §3, §4). See src/ssh/sftp_fs.h.
 #define WTRUNCATE(fs, f, sz)        sftp_fs_truncate((f), (sz))
 #define WFTRUNCATE(fs, fd, sz)      sftp_fs_ftruncate((fd), (sz))
 #define WSETTIME(fs, f, a, m)       sftp_fs_settime((f), (m))

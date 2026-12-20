@@ -6,8 +6,8 @@
 // writes go to the requested offset, "create" doesn't fail on an existing file, open files are
 // allocated as needed (and count as busy for `sd format`/`sd unmount`), and a file being written
 // is synced about once a second (files_sync_if_due()), so `ls` shows an upload's progress and a
-// reset loses at most the last second of it. Every change also passes the layer's write rule,
-// fs_may_change(), with that credential first: the layer's own check comes after it.
+// reset loses at most the last second of it. Every call is tested by the layer with that
+// credential, against owners and modes (permissions.md §4).
 
 #include "ssh/sftp_fs.h"
 
@@ -56,10 +56,13 @@ void sftp_fs_set_change_hook(sftp_fs_change_fn fn) {
     change_hook = fn;
 }
 
-// What a session changed in a protected path is reported, once the change was made: only root
-// may make such a change, so this is root's record (users.md §8.4).
+// What a root session changed in a protected path is reported, once the change was made, as the
+// shell records it (users.md §8.4, permissions.md §7): a list of what to record, no longer a rule;
+// whether a user may change the path is the layer's own test, and a user's change there, if
+// modes ever let it through, is no record of root's.
 static void changed(const char *what, const char *path, const char *to) {
-    if (change_hook && serving && serving_valid && path_is_protected(path))
+    if (change_hook && serving && serving_valid && shell_user_is_root(serving_uid) &&
+        path_is_protected(path))
         change_hook(what, path, to);
 }
 
@@ -87,11 +90,10 @@ const fs_cred_t *sftp_fs_cred(void) {
     return serving_valid ? files_cred_of(serving_uid) : NULL;
 }
 
-// May the session being served change `path`? The write rule with its credential. False too for
-// a session that may not be served at all (sftp_fs_cred() NULL).
-static bool may_change(const char *path) {
-    const fs_cred_t *who = sftp_fs_cred();
-    return who && fs_may_change(who, path);
+// Whether a session that may be served is being served (sftp_fs_cred() is not NULL). What it may
+// change is the file layer's test of owners and modes, with its credential (permissions.md §4).
+static bool served(void) {
+    return sftp_fs_cred() != NULL;
 }
 
 // sftp_fs.h's open flags are FatFs's FA_* values, as wolfSSH's FatFs port passed them; these are
@@ -184,10 +186,9 @@ int sftp_fs_open(const char *path, int flags) {
 int sftp_fs_open_mode(const char *path, int flags, unsigned mode) {
     if (!(flags & (SFTP_FS_READ | SFTP_FS_WRITE)))
         return -1;
-    // Checked on the flags the layer gets: any that may change the card needs the right.
     unsigned fl = layer_flags(flags);
     const fs_cred_t *who = sftp_fs_cred();
-    if (!who || ((fl & (FS_O_WRITE | FS_O_CREATE)) && !may_change(path)))
+    if (!who)
         return -1;
     if (files_open() + dirs_open(NULL) >= SFTP_MAX_OPEN)
         return -1;                  // too many open handles
@@ -339,7 +340,7 @@ static __attribute__((noinline)) bool no_entry(const char *path) {
 // layer's fs_remove() takes either (#521, audit F119).
 
 int sftp_fs_remove(const char *path) {
-    if (!may_change(path) || entry_kind(path) != 0)
+    if (!served() || entry_kind(path) != 0)
         return -1;
     if (fs_remove(sftp_fs_cred(), path) != FS_OK)
         return -1;
@@ -348,7 +349,7 @@ int sftp_fs_remove(const char *path) {
 }
 
 int sftp_fs_rename(const char *from, const char *to) {
-    if (!may_change(from) || !may_change(to))
+    if (!served())
         return -1;
     // A directory moved into itself would be lost (#492). Onto itself: the card's rename does
     // nothing, as rename(2).
@@ -366,10 +367,11 @@ int sftp_fs_mkdir(const char *path) {
 }
 
 int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
-    if (!may_change(path))
+    if (!served())
         return WS_PERMISSIONS;
-    if (fs_mkdir_flags(sftp_fs_cred(), path, FS_O_PRIVATE) != FS_OK)
-        return -1;
+    fs_err_t made = fs_mkdir_flags(sftp_fs_cred(), path, FS_O_PRIVATE);
+    if (made != FS_OK)
+        return made == FS_ACCES ? WS_PERMISSIONS : -1;
     mode &= 0777 & ~FS_UMASK;
     if (mode != FS_MODE_DIR_PRIVATE)
         fs_set_mode(sftp_fs_cred(), path, mode);
@@ -378,12 +380,13 @@ int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
 }
 
 int sftp_fs_rmdir(const char *path) {
-    if (!may_change(path))
+    if (!served())
         return WS_PERMISSIONS;
     if (entry_kind(path) != 1)
         return -1;
-    if (fs_remove(sftp_fs_cred(), path) != FS_OK)
-        return -1;
+    fs_err_t gone = fs_remove(sftp_fs_cred(), path);
+    if (gone != FS_OK)
+        return gone == FS_ACCES ? WS_PERMISSIONS : -1;
     changed("removed directory", path, NULL);
     return 0;
 }
@@ -412,7 +415,7 @@ int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session) {
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i])
             continue;
-        // The session's cred (users.md §7); a listing reads, which no rule limits yet.
+        // The session's cred (users.md §7); a listing needs read and execute on the directory (§4).
         const fs_cred_t *who = sftp_fs_cred();
         if (!who || fs_opendir(dir, who, path) != FS_OK)
             return -1;
@@ -440,7 +443,7 @@ int sftp_fs_dirs_open(void) {
 
 // The path may be changed and is an entry (entry_kind(): the root is refused too).
 static bool changeable(const char *path) {
-    return path && may_change(path) && entry_kind(path) >= 0;
+    return path && served() && entry_kind(path) >= 0;
 }
 
 int sftp_fs_setstat_check(const char *path) {

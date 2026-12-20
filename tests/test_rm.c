@@ -271,11 +271,11 @@ static fs_backend_t layer_backend;
 
 #define CARD_FAILED "the card failed a read or write (sd shows the counts)"
 
-static fs_err_t remove_or_stay(const char *path) {
+static fs_err_t remove_or_stay(const fs_cred_t *who, const char *path) {
     for (int i = 0; i < n_stays; i++)
         if (!strcmp(stays[i], path))
             return FS_IO;
-    return fs_mem_backend.remove(path);
+    return fs_mem_backend.remove(who, path);
 }
 
 static void stay(const char *path) {
@@ -457,17 +457,20 @@ TEST(rm_r_refusals_delete_nothing) {
     sh.io = &io_ssh;
     sh.uid = 1000;
     run("rm -r /sys");
-    CHECK_OUT("rm: /sys: not allowed to change this path (needs root)\n");
+    CHECK_OUT("rm: /sys/f: permission denied\nrm: /sys: 0 directories, 0 files deleted, 2 left\n");
     run("rm -r /var");
-    CHECK_OUT("rm: /var: not allowed to change this path (needs root)\n");
+    CHECK_OUT("rm: /var/mail/m: permission denied\nrm: /var: 0 directories, 0 files deleted, 3 left\n");
     CHECK_EQ(failed_calls, 1);
-    CHECK_EQ(log_lines, 0);
+    CHECK_EQ(log_lines, 1);                 // the tree's one line: nothing was deleted
     int files2, dirs2;
     count("/", &files2, &dirs2);
     CHECK_EQ(files2, files);                // nothing deleted
     CHECK_EQ(dirs2, dirs);
-    CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), 0);
-    run("rm -r /var/mail");                 // the rest of /var isn't protected
+    run("rm -r /var/mail");                 // root's too: refused for the user, whatever its name
+    CHECK_OUT("rm: /var/mail/m: permission denied\nrm: /var/mail: 0 directories, 0 files deleted, 2 left\n");
+    sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
+    run("rm -r /var/mail");
     CHECK_OUT("rm: /var/mail: 1 directory, 1 file deleted\n");
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
@@ -933,7 +936,7 @@ TEST(rm_refuses_path_by_path) {
     sh.uid = 1000;
     run("rm -r /u /var/conf /z");
     CHECK_HAS("rm: /u: another shell's working directory is in it (ssh)\n");
-    CHECK_HAS("rm: /var/conf: not allowed to change this path (needs root)\n");
+    CHECK_HAS("rm: /var/conf: permission denied\n");
     CHECK_EQ(failed_calls, 2);
     CHECK(exists("/u/f") && exists("/var/conf") && !exists("/z"));
     others[0] = NULL;

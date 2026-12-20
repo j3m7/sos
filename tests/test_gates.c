@@ -193,8 +193,7 @@ static const count_t expected[] = {
     {"lua/lua_host.c", 0, 0, 2, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody
     {"lua/lua_rights.c", 0, 0, 2, 0, 0},           // who may stop the script: its starter, root; the uid it runs as
     {"files/sdcard.c", 3, 0, 11, 0, 0},
-    {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
-    {"mail/mail_cmd.c", 0, 0, 4, 0, 0},
+    {"mail/mail_cmd.c", 0, 0, 1, 0, 0},
     {"mail/mail_owner.c", 0, 0, 1, 0, 0},          // a mail owner is moved by root, and by name
     {"man/man.c", 0, 0, 3, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},
@@ -204,7 +203,7 @@ static const count_t expected[] = {
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
     {"files/files.c", 0, 0, 3, 0, 0},
-    {"ssh/sftp_fs.c", 0, 0, 1, 0, 0},              // a client's chown is root's (permissions.md §10)
+    {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
     // Channels: not the user.
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
@@ -246,7 +245,7 @@ static const flags_t expected_flags[] = {
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
-    {"mail/mail_cmd.c", 4, 0, 0},                  // add, remove, sent and owner
+    {"mail/mail_cmd.c", 1, 0, 0},                  // owner (add, remove and sent are their account owner's: permissions.md §9)
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
@@ -642,8 +641,8 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"user", "user add", "root"}, {"user", "user del", "root"}, {"user", "user list", "any"},
         {"key", "key add", "root"}, {"key", "key del", "root"}, {"key", "key list", "any"},
         {"hostname", "hostname <name>", "root"},
-        {"mail", "mail add", "root"}, {"mail", "mail sent", "root"},
-        {"mail", "mail remove", "root"}, {"mail", "mail accounts", "any"},
+        {"mail", "mail add", "any"}, {"mail", "mail sent", "any"},
+        {"mail", "mail remove", "any"}, {"mail", "mail accounts", "any"},
         {"cron", "cron add", "root"}, {"cron", "cron del", "root"}, {"cron", "cron run", "root"},
         {"cron", "cron enable", "root"}, {"cron", "cron on", "root"},
         {"cron", "cron status", "any"}, {"cron", "cron stop", "any"},

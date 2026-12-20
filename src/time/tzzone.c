@@ -691,13 +691,8 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
         shell_job_failed(sh);
         return;
     }
-    // The bundle becomes the board's zones, and the file is removed after: it must be where only
-    // root writes (users.md §8.1), the resolved path as the file layer will read it.
-    if (!path_is_root_only(src)) {
-        shell_eprintf(sh, "timectl zone install --from: %.64s: " PATH_ROOT_ONLY_WHY "\n", arg);
-        shell_job_failed(sh);
-        return;
-    }
+    // The bundle becomes the board's zones, and the file is removed after, wherever it is: root
+    // looks at what root installs (permissions.md §7).
     if (!sdcard_mount(sh))
         return;
     // The person's file, read as the console's shell (files_cred(): FS_ROOT).

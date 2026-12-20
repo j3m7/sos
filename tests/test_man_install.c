@@ -206,7 +206,6 @@ bool files_card_changed(files_hold_t hold) {
         return true;
     return card_change_at && ++card_checks >= card_change_at;
 }
-bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh, (void)path; return true; }
 
 // A shell's cred, as files.c gives it: root's for a root shell, else a user's. With
 // creds_as_user, the root shell too is a user's (a test that man.c asks as the shell where
@@ -1230,7 +1229,7 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
     CHECK(!exists(CARD_SYS "/man.bundle"));
     answer("yes");
     CHECK(strstr(out, "man install: " CARD_MAN_DIR "/zz-old.txt: old page not removed: "
-                      "read-only\n") != NULL);           // FS_ACCES
+                      "permission denied\n") != NULL);    // FS_ACCES
     CHECK(strstr(out, "man install: removed") == NULL);
     CHECK(old_kept() && others_kept());
     man("ls");                                          // read as a user: shown
@@ -1248,72 +1247,49 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
     finish();
 }
 
-// users.md §8.1: --from takes an archive only from /sys or /var/conf, where only root writes,
-// the path as it resolves; anywhere else, the inbox included, is refused with the same words as
-// `timectl zone install --from`, and nothing is read, installed or removed.
-TEST(from_takes_a_file_only_from_sys_or_var_conf) {
-    const char *outside[] = {
-        "/var/inbox/man.tgz", "/man.tgz", "/tmp/man.tgz", "/var/man.tgz", "/var/confx/man.tgz",
-        "/var/conf.old/man.tgz", "/sysx/man.tgz", "/var/conf/../man.tgz",
-        "/var/conf/../inbox/man.tgz", "/sys/../man.tgz", "/var/conf/../../man.tgz", "../man.tgz",
-        "man.tgz", "/0:/var/conf/man.tgz", "/var/inbox/../../var/conf/../man.tgz", "/",
+// permissions.md §7: the path rule is gone. --from takes an archive from any path root can read
+// (the inbox, the top of the card, /tmp, a spelling that goes round by "..", a relative name from
+// the working directory); a file that isn't there is the layer's "no such file", not a refusal
+// for its place, and nothing is installed or removed then.
+TEST(from_takes_a_file_from_anywhere) {
+    static const char *const from[][2] = {          // {cwd, name}
+        {"/", "/var/inbox/man.tgz"}, {"/", "/man.tgz"}, {"/", "/tmp/man.tgz"},
+        {"/", "/var/man.tgz"}, {"/", "/var/conf/../man.tgz"}, {"/", "/var/conf/../inbox/man.tgz"},
+        {"/", "/sys/../man.tgz"}, {"/var/inbox", "../../man.tgz"}, {"/", "man.tgz"},
+        {"/tmp", "man.tgz"}, {"/", CARD_CONF "/man.tgz"}, {"/", "/sys/x/man.tgz"},
     };
-    for (unsigned i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+    for (unsigned i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
         start();
-        old_pages();
         files_make_dirs(&FS_SYSTEM, "/var/inbox", true);
+        files_make_dirs(&FS_SYSTEM, "/tmp", true);
+        files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
+        files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
         put_file("/var/inbox/man.tgz", pages);
         put_file("/man.tgz", pages);
+        put_file("/tmp/man.tgz", pages);
         put_file("/var/man.tgz", pages);
-        char line[160];
-        snprintf(line, sizeof(line), "install --from %s", outside[i]);
-        man(line);
-        if (!strstr(out, PATH_ROOT_ONLY_WHY) || !strstr(out, "man install --from: ")) {
-            printf("not refused: %s\n%s", outside[i], out);
-            CHECK(0);
-        }
-        CHECK(untouched() && !exists(CARD_MAN_ARCHIVE));
-        CHECK(exists("/var/inbox/man.tgz") && exists("/man.tgz"));
-        CHECK_EQ(failed_calls, 1);
-        CHECK_EQ(staged_left(), 0);
-        finish();
-    }
-    // The same archive from /var/conf and /sys, spelled any way that stays there: {cwd, name}.
-    static const char *const inside[][2] = {
-        {"/", CARD_CONF "/man.tgz"}, {"/", "/var//conf/./man.tgz"},
-        {"/", "/var/conf/x/../man.tgz"}, {"/", "/sys/x/man.tgz"}, {"/", "/sys/../sys/x/man.tgz"},
-        {CARD_CONF, "man.tgz"}, {CARD_CONF "/x", "../man.tgz"}, {"/tmp", "../var/conf/man.tgz"},
-        {CARD_SYS, "x/man.tgz"},
-    };
-    for (unsigned i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
-        start();
-        files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
-        files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
-        files_make_dirs(&FS_SYSTEM, "/tmp", true);
         put_file(CARD_CONF "/man.tgz", pages);
         put_file(CARD_SYS "/x/man.tgz", pages);
-        snprintf(sh.cwd, sizeof(sh.cwd), "%s", inside[i][0]);
+        snprintf(sh.cwd, sizeof(sh.cwd), "%s", from[i][0]);
         char line[160];
-        snprintf(line, sizeof(line), "install --from %s", inside[i][1]);
+        snprintf(line, sizeof(line), "install --from %s", from[i][1]);
         man(line);
-        if (strstr(out, PATH_ROOT_ONLY_WHY) || !strstr(out, "2 pages installed")) {
-            printf("refused or not installed: %s from %s\n%s", inside[i][1], inside[i][0], out);
+        if (!strstr(out, "2 pages installed")) {
+            printf("not installed: %s from %s\n%s", from[i][1], from[i][0], out);
             CHECK(0);
         }
         finish();
     }
-    // A relative name is taken from the working directory before the check.
+    // A file that isn't there: the layer's words, nothing touched.
     start();
+    old_pages();
     files_make_dirs(&FS_SYSTEM, "/tmp", true);
-    put_file("/tmp/man.tgz", pages);
-    strcpy(sh.cwd, "/tmp");
-    man("install --from man.tgz");
-    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
-    CHECK(exists("/tmp/man.tgz") && !exists(CARD_MAN_ARCHIVE));
-    // --clean with it: the question isn't asked for a refused file.
-    man("install --clean --from /tmp/man.tgz");
-    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
-    CHECK_EQ(asks, 0);
+    man("install --from /tmp/nothing.tgz");
+    CHECK(strstr(out, "man install: /tmp/nothing.tgz: no such file\n") != NULL);
+    CHECK(strstr(out, "pages installed") == NULL);
+    CHECK(untouched() && !exists(CARD_MAN_ARCHIVE));
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(staged_left(), 0);
     finish();
 }
 
@@ -1541,7 +1517,7 @@ TEST_MAIN(
     RUN(clean_by_a_user_installs_without_it);
     RUN(clean_by_root_over_ssh_asks_and_removes);
     RUN(from_is_roots_not_a_users);
-    RUN(from_takes_a_file_only_from_sys_or_var_conf);
+    RUN(from_takes_a_file_from_anywhere);
     RUN(a_partial_install_never_cleans);
     RUN(many_old_pages_over_two_questions);
     RUN(a_stop_or_card_change_before_the_pages_installs_nothing);

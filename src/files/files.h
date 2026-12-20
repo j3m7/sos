@@ -30,25 +30,14 @@ char **files_copy_names(int n, const char *const *names);
 
 // The card a job works on and the holds on open files: files/holds.h.
 
-// The check before every write, create, delete, rename (both names), mkdir and attribute change,
-// with the absolute path, by the shell file commands (`sh`: the session's shell; NULL is
-// "nobody"): is the shell's credential (files_cred()) allowed to change it? (Lua asks
-// fs_may_change() with its script's credential, lua_host.c.) /sys, /var itself
-// and /var/conf (path_is_protected()) only with root's credential. The same rule as the file
-// layer's own check, fs_may_change(), asked first so a refusal can say so. SFTP asks it
-// with its session's credential (sftp_fs.c).
-bool files_write_allowed(const shell_t *sh, const char *path);
-
-// files_write_allowed() for a command that goes on to change `path`: also records, when a root
-// shell changes a protected path (/sys, /var/conf), that it did (users.md §8.4), as SFTP's
-// changes there are recorded. The record states the intent: the change may still fail. Once per
-// command line: the first path, then "more" once if the line goes on to others. Only a shell
-// with root's credential gets one: a refusal, an ordinary user, cron's and Lua's writes (sh
-// NULL) log nothing; the firmware's own writers (FS_SYSTEM: the log files, config saves) do not
-// come here. A check that only asks (an editor opened read-only, rm's refusal) stays
-// files_write_allowed().
-bool files_change_allowed(shell_t *sh, const char *path);
-// The record alone, for a caller that asked files_write_allowed() earlier.
+// The record of a root shell's change to a protected path (/sys, /var itself and /var/conf,
+// path_is_protected()), for the commands that go on to change `path` (users.md §8.4): the log gets
+// a line, as SFTP's changes there are recorded (docs/design/permissions.md §7: a list of what to
+// record, no longer a rule; whether the change is allowed is the file layer's own test of owners
+// and modes). The record states the intent: the change may still be refused. Once per command
+// line: the first path, then "more" once if the line goes on to others. Only a shell with root's
+// credential gets one: an ordinary user's, cron's and Lua's writes (sh NULL) log nothing; the
+// firmware's own writers (FS_SYSTEM: the log files, config saves) do not come here.
 void files_note_change(shell_t *sh, const char *path);
 
 // Who a shell is to the file layer (src/fs/fs.h, docs/design/users.md §7): its user's credential,
@@ -103,8 +92,8 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 //   deletes `part`. Refusals: `dest` is a directory, or exists and `replace` is false.
 // - FILES_KEPT: `part` must not be deleted, and where things are has been printed (see .c).
 // Messages start with `cmd`; `what` names the new file in them ("download", "output"). The names
-// change through the file layer as `sh` (files_cred()); callers check files_write_allowed() for
-// both names first, as they did.
+// change through the file layer as `sh` (files_cred()); the layer's test of owner and
+// mode applies to both names.
 typedef enum {
     FILES_INSTALLED,
     FILES_NOT_INSTALLED,
@@ -118,8 +107,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
 // already is fine, even where `who` may not change it. Returns FS_OK, or why one couldn't be
 // made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it).
-// Callers that write for a person still check files_write_allowed() first, so their refusal
-// says what it said; the layer's check applies inside too, with `who`.
+// The layer's test of owner and mode applies inside, with `who`.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self);
 
 // A line of pieces (strings, then NULL), with a newline added: to the messages (err) or the

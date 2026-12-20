@@ -29,8 +29,9 @@ bool path_join(const char *dir, const char *name, char *out, size_t n);
 // the end are a name's bytes like any other.
 const char *path_name_check(const char *name);
 
-// The protected paths, which only root may change (files_write_allowed();
-// docs/design/fs-layout.md §3, core/cardpaths.h):
+// The protected paths (docs/design/fs-layout.md §3, core/cardpaths.h), whose changes by root are
+// recorded (files_note_change(); permissions.md §7: a list of what to record, no longer a rule,
+// since owners and modes keep the others out) and whose contents the editor keeps out of PSRAM:
 // - /sys and everything in it: system data (the logs, so a session that gets in can't erase its
 //   own traces; the manual pages; the time zone bundle). SOS's own commands write it from any
 //   shell, but only from fixed sources (fs-layout.md §3.1); file commands only by root.
@@ -51,19 +52,6 @@ const char *path_name_check(const char *name);
 // true (refuse) for paths too long to check, for any ':' and for any control character (names
 // the layer refuses, decision 25).
 bool path_is_protected(const char *path);
-
-// True only if `path` (absolute) is in /sys or /var/conf (or is one of them) as the card
-// resolves it, ".." taken both ways as above: the places only root writes
-// (files_write_allowed(): root is the console and a login as root), said positively. Unlike
-// path_is_protected(), whose doubt means "refuse the write", this one's doubt means no: a ':' or
-// a control character anywhere, /var itself, or a path too long to check is false. So is one
-// that doesn't start with '/'.
-bool path_is_root_only(const char *path);
-
-// The refusal's tail for a command that names a file it trusts (`man install --from`, `timectl
-// zone install --from`, users.md §8.1): "<command>: <name>: " PATH_ROOT_ONLY_WHY "\n".
-#define PATH_ROOT_ONLY_WHY                                                                     \
-    "the file must be in /sys or /var/conf, where only root writes: copy it there first"
 
 // Is `path` an entry in the log directory (/sys/log/<name>) as the card resolves it: the same
 // spellings path_is_protected() takes for /sys, and "log" compared the same way? For the file

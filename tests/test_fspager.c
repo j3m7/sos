@@ -103,7 +103,6 @@ files_hold_t files_hold(void) { holds++; return 1; }
 void files_release(files_hold_t hold) { (void)hold; holds--; }
 static const fs_cred_t *cred = &FS_USER;   // who the shell is: reset() sets FS_USER
 const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
-bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
 
 size_t heap_free(void) { return (size_t)512 * 1024; }
 

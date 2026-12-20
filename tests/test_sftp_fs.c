@@ -92,6 +92,8 @@ static void setup(void) {
     fs_init(&fs_mem_backend);
     now = 5 * SECOND;
     fs_mem_put("/old", "hello", 5);
+    // The session without a user is nobody (FS_USER): the file is its own.
+    fs_set_owner(&FS_SYSTEM, "/old", FS_UID_NOBODY, FS_UID_NOBODY);
 }
 
 #include "shell_pipe_stub.h"
@@ -425,6 +427,7 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(card_mtime("/old"), MTIME_2025);
     CHECK_EQ(sftp_fs_settime("/missing", T_2025), -1);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/dir"), FS_OK);          // a directory's, by its path
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/dir", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
     CHECK_EQ(sftp_fs_settime("/dir", T_2025 + 2), 0);
     CHECK_EQ(card_mtime("/dir"), T_2025 + 2);
     // A time the card can't hold: accepted, the date left (as tar does; scp -p would say
@@ -508,6 +511,7 @@ TEST(truncate_extends_a_cut_file_with_zeros_only) {
     static unsigned char big[100000];
     memset(big, 0xa5, sizeof(big));
     CHECK_EQ(fs_mem_put("/f.bin", big, sizeof(big)), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/f.bin", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
     CHECK_EQ(sftp_fs_truncate("/f.bin", 10), 0);
     CHECK_EQ(card_get("/f.bin"), 10);
     CHECK_EQ(sftp_fs_truncate("/f.bin", 70000), 0);
@@ -540,19 +544,20 @@ TEST(ftruncate_needs_a_handle_open_for_writing) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
-// Owner and permissions: accepted and ignored, but only for a path that exists and may change.
+// Owner and permissions: the path must exist; what a session may change of it is the layer's to
+// say (the owner's and root's), call by call.
 TEST(setstat_checks_the_path) {
     setup();
     fs_mem_put("/sys/x", "s", 1);
     CHECK_EQ(sftp_fs_setstat_check("/old"), 0);
     CHECK_EQ(sftp_fs_setstat_check("/missing"), -1);
-    CHECK_EQ(sftp_fs_setstat_check("/sys/x"), -1);
+    CHECK_EQ(sftp_fs_setstat_check("/sys/x"), 0);           // named: each change is tested alone
     CHECK_EQ(sftp_fs_settime("/sys/x", T_2025), -1);
     CHECK_EQ(card_mtime("/sys/x"), 0);
     CHECK_EQ(sftp_fs_truncate("/sys/x", 0), -1);
     int fd = sftp_fs_open("/sys/x", SFTP_FS_READ);               // reading is allowed
     CHECK(fd >= 0);
-    CHECK_EQ(sftp_fs_fsetstat_check(fd), -1);
+    CHECK_EQ(sftp_fs_fsetstat_check(fd), 0);
     CHECK_EQ(sftp_fs_fsettime(fd, T_2025), -1);
     CHECK_EQ(sftp_fs_fsettime(fd, 1), -1);                  // refused before the date's check
     CHECK_EQ(sftp_fs_ftruncate(fd, 0), -1);
@@ -687,6 +692,7 @@ TEST(setstat_mode_and_owner_rights) {
     setup();
     records = 0;
     sftp_fs_set_change_hook(on_change);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/old", 0, 0), FS_OK);        // root's file
     sftp_fs_serving(1000, true);
     int fd = sftp_fs_open_mode("/mine", SFTP_FS_WRITE | SFTP_FS_CREAT, 0644);
     CHECK(fd >= 0);

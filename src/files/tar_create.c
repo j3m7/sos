@@ -688,11 +688,13 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     }
     if (to_out) {
         // no archive on the card: nothing to check, replace or protect
-    } else if (!strcmp(arc, "/") || !files_change_allowed(sh, arc) ||
-               !files_change_allowed(sh, part)) {
-        shell_eprintf(sh, "tar: %s: not allowed to change this path (needs root)\n", archive);
+    } else if (!strcmp(arc, "/")) {
+        shell_eprintf(sh, "tar: %s: is a directory\n", archive);
         shell_job_failed(sh);
         return;
+    } else {
+        files_note_change(sh, arc);
+        files_note_change(sh, part);
     }
     if (!to_out && stat_entry(who, arc, &e) == FS_OK) {     // checked again at the end (install)
         if (e.dir) {

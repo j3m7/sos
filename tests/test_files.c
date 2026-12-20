@@ -710,15 +710,16 @@ TEST(mkdir_makes_each_directory) {
     failed_calls = 0;
     sh.io = &io_ssh_files;
     sh.uid = 1000;
-    run("mkdir j /sys/x k");                    // a protected path among them, from SSH
+    card_add("/sys", true, NULL);               // root's 0755
+    run("mkdir j /sys/x k");                    // a root's directory among them, from SSH
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
-    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path (needs root)\n") != NULL);
+    CHECK(strstr(out, "mkdir: /sys/x: permission denied\n") != NULL);
     CHECK(card_has("/j") && card_has("/k") && !card_has("/sys/x"));
     CHECK_EQ(failed_calls, 1);
     failed_calls = 0;
     sh.io = &io_ssh_files;                      // root over SSH: the same line makes /sys/x too
-    run("mkdir l /sys /sys/x m");
+    run("mkdir l /sys/x m");
     sh.io = &io_console;
     CHECK(card_has("/l") && card_has("/m") && card_dir("/sys/x"));
     CHECK_EQ(failed_calls, 0);
@@ -1008,7 +1009,6 @@ TEST(chmod_parses_octal_and_symbolic_modes) {
     CHECK(!strcmp(t, "-rwsr-sr-x"));
 }
 
-#define NOT_CHECKED MODES_NOT_CHECKED "\n"
 
 // ls -l: mode, owner and group before the size and date; a uid that is no user as its number.
 TEST(ls_long_shows_mode_owner_and_group) {
@@ -1024,19 +1024,19 @@ TEST(ls_long_shows_mode_owner_and_group) {
     CHECK_LS("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
              "-rw-r--r--  4242      nobody               3  2026-11-27 17:42 UTC     g\n"
              "drwxr-xr-x  root      root             <dir>  2026-11-27 17:42 UTC     sub/\n"
-             "2 files, 1 directories, 6 bytes\n" NOT_CHECKED);
+             "2 files, 1 directories, 6 bytes\n");
     run("ls -l /d/f");                          // a file alone: its line, dated too
-    CHECK_OUT("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
-              NOT_CHECKED);
+    CHECK_OUT("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n");
     run("ls /d/f");                             // without -l, as before
     CHECK_OUT("           3  f\n");
     run("ls -l -l -- /d/sub");
-    CHECK_OUT("0 files, 0 directories, 0 bytes\n" NOT_CHECKED);
+    CHECK_OUT("0 files, 0 directories, 0 bytes\n");
     failed_calls = 0;
     run("ls -x /d");
     CHECK_OUT("usage: ls [-l] [path...]\n");
     CHECK_EQ(failed_calls, 1);
-    // A file a user makes is theirs, 0644; a directory 0755.
+    // A file a user makes is theirs, 0644; a directory 0755 (in a directory that lets them).
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/d", 0777), FS_OK);
     sh.uid = 1000;
     sh.io = &io_ssh_files;
     run("mkdir /d/mine");
@@ -1057,7 +1057,7 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     failed_calls = 0;
     logged_all[0] = '\0';
     run("chmod 600 /d/f");
-    CHECK_OUT(NOT_CHECKED);
+    CHECK_OUT("");
     CHECK_EQ(stat_at("/d/f").mode, 0600);
     CHECK(!strstr(logged_all, "chmod"));        // root's own file: no record
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/sub/x", 1000, 1000), FS_OK);
@@ -1093,7 +1093,7 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     run("chmod 644");
     CHECK_OUT("usage: chmod [-R] <mode> <path>...\n");
     run("chmod 644 /d/none /d/f");              // one missing, the other still changed
-    CHECK_OUT("chmod: /d/none: no such file\n" NOT_CHECKED);
+    CHECK_OUT("chmod: /d/none: no such file\n");
     CHECK_EQ(stat_at("/d/f").mode, 0644);
     CHECK_EQ(failed_calls, 4);
     // A user: their own file, not root's.
@@ -1102,13 +1102,13 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     run("echo x > /d/sub/mine");
     failed_calls = 0;
     run("chmod 600 /d/sub/mine /d/f");
-    CHECK_OUT("chmod: /d/f: not the owner (or root)\n" NOT_CHECKED);
+    CHECK_OUT("chmod: /d/f: not the owner (or root)\n");
     CHECK_EQ(failed_calls, 1);
     CHECK_EQ(stat_at("/d/sub/mine").mode, 0600);
     CHECK_EQ(stat_at("/d/f").mode, 0644);
     card_add("/sys/m", false, "x");
     run("chmod 600 /sys/m");
-    CHECK_OUT("chmod: /sys/m: not allowed to change this path (needs root)\n" NOT_CHECKED);
+    CHECK_OUT("chmod: /sys/m: not the owner (or root)\n");
 }
 
 TEST(chown_is_roots_and_refuses_an_open_file) {
@@ -1369,6 +1369,7 @@ TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/home", 1000, 1000), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/run.lua", 1000, 1000), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/text", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/text", 1000, 1000), FS_OK);
     sh.uid = 1000;
     sh.io = &io_ssh_files;
     run("cp /wide /home/w");
@@ -1533,10 +1534,10 @@ TEST(install_says_when_the_old_file_cant_be_removed) {
     fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_ACCES);  // every remove
     CHECK_EQ(install(true, &why), FILES_INSTALLED);
     CHECK(!strcmp(card_data("/f"), "new") && !strcmp(card_data("/f.old"), "old"));
-    CHECK_OUT("cmd: /f.old: read-only (the old file; remove it by hand)\n");
+    CHECK_OUT("cmd: /f.old: permission denied (the old file; remove it by hand)\n");
 }
 
-// files_cred(): the layer's cred for a shell, by files_write_allowed()'s rule (#1196). Root may
+// files_cred(): the layer's cred for a shell, by whether the user is root (#1196). Root may
 // change a protected path on any channel (the console's, or over SSH: step 5); an ordinary user's
 // shell (SSH, or on the console's channel), a shell without its io and no shell at all (SFTP,
 // Lua) may not (tests/test_cred.c has the rest of it).
@@ -1545,47 +1546,42 @@ TEST(files_cred_follows_the_write_rule) {
     setup();                                // sh: the console's
     shell_t other = sh;
     CHECK(files_cred(&sh) == &FS_ROOT);
-    CHECK(files_write_allowed(&sh, "/sys/x"));
     other.io = &io_ssh_files;               // root over SSH: uid 0, root's credential
     CHECK(files_cred(&other) == &FS_ROOT);
-    CHECK(files_write_allowed(&other, "/sys/x"));
     other.uid = 1000;                       // an ordinary user over SSH
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
-    CHECK(!files_write_allowed(&other, "/sys/x"));
     other.io = &io_console;                 // and on the console's channel: the channel gives nothing
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
-    CHECK(!files_write_allowed(&other, "/sys/x"));
     other.uid = SHELL_UID_NOBODY;           // cron's runner and Lua's shell
     other.io = &io_ssh_files;
     CHECK(files_cred(&other) == &FS_USER);
     other.io = NULL;                        // never bound: nobody, whatever uid its memory holds
     other.uid = SHELL_UID_ROOT;
     CHECK(files_cred(&other) == &FS_USER);
-    CHECK(!files_write_allowed(&other, "/sys/x"));
     other.io = &io_none;
     other.uid = 1000;
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(files_cred(NULL) == &FS_USER);
-    CHECK(!files_write_allowed(NULL, "/sys/x"));
 }
 
-// files_make_dirs() as `who` (#1196): the layer's write check refuses what `who` may not make,
-// and nothing is made; a protected directory that is there already passes, so a user may make
-// a directory below /var (which only the console may change) as before the layer checked.
+// files_make_dirs() as `who` (#1196): the layer's access test refuses what `who` may not make,
+// and nothing is made; a directory that is there already passes, whoever's it is, so a user may
+// make a directory below /var/inbox (open to all) as before.
 TEST(make_dirs_makes_as_its_cred) {
     setup();
-    CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/ls.txt", false), FS_ACCES);
-    CHECK(!card_has("/sys"));
     CHECK_EQ(files_make_dirs(&FS_ROOT, "/sys/man/ls.txt", false), FS_OK);
     CHECK(card_dir("/sys"));
     CHECK(card_has("/sys/man") && !card_has("/sys/man/ls.txt"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man", true), FS_OK);     // both there already
+    CHECK_EQ(files_make_dirs(&FS_USER, "/sys/other/x", false), FS_ACCES);   // root's 0755 /sys
+    CHECK(!card_has("/sys/other"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/sys/man/new", true), FS_ACCES);
     CHECK(!card_has("/sys/man/new"));
     CHECK_EQ(files_make_dirs(&FS_SYSTEM, "/sys/man/new", true), FS_OK);
     CHECK(card_has("/sys/man/new"));
 
-    CHECK_EQ(files_make_dirs(&FS_ROOT, "/var", true), FS_OK);
+    CHECK_EQ(files_make_dirs(&FS_ROOT, "/var/inbox", true), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/var/inbox", 01777), FS_OK);
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/inbox/a", true), FS_OK);
     CHECK(card_dir("/var/inbox/a"));
     CHECK_EQ(files_make_dirs(&FS_USER, "/var/conf", true), FS_ACCES);
@@ -1650,8 +1646,9 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     messages = failed_calls = 0;
     sh.io = &io_ssh_files;
     sh.uid = 1000;
-    run("mkdir /sys/x");                  // a protected path, from SSH
-    CHECK(strstr(out, "mkdir: /sys/x: not allowed to change this path (needs root)\n") != NULL);
+    card_add("/sys", true, NULL);
+    run("mkdir /sys/x");                  // in a directory of root's, from SSH
+    CHECK(strstr(out, "mkdir: /sys/x: permission denied\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
@@ -1679,8 +1676,8 @@ TEST(file_command_errors_are_messages) {
 
 // The commands reach the card through the file layer as their shell (files_cred(), #1196): the
 // console's changes a protected path, which the layer refuses to anyone else (FS_USER), so each
-// of these would fail with another cred. files_write_allowed() still refuses an SSH shell first,
-// with its own message (shared_refusals_are_messages_and_fail_the_command).
+// of these would fail with another cred. The layer refuses an SSH shell with "permission denied"
+// (shared_refusals_are_messages_and_fail_the_command).
 TEST(the_commands_change_a_protected_path_as_the_console) {
     setup();                                // sh: the console's
     card_add("/sys", true, NULL);

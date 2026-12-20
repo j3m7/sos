@@ -14,7 +14,7 @@
 //
 // The archive comes from elsewhere, so every name passes §6.3's rules before anything is created:
 // tar_name_clean() (leading '/' removed and said once; "..", names the card refuses and lengths
-// refused), the joined path checked to stay under the target, files_write_allowed() on every
+// refused), the joined path checked to stay under the target, the file layer's test on every
 // create, never the archive itself. The paths this run created are kept as hashes. The same name
 // twice: the later one wins, as Unix tar; a name differing only in case is another file (a name
 // is its bytes on the card). An existing file not made by this run is not replaced without -f
@@ -52,8 +52,8 @@
 // entry's bits as the entry comes (narrow_existing()).
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
-// from the archive or the command line, so a protected path is the console's alone, as
-// files_write_allowed() says first. Results are worded by fs_strerror().
+// from the archive or the command line, so root's paths are root's alone, by the
+// file layer's test of owner and mode. Results are worded by fs_strerror().
 //
 // Memory: the job (two file handles, the parser with its name and pax buffers, two 4 KB buffers,
 // paths, the DIR_DATES directories' paths and dates: ~24 KB; in the PSRAM pool on a board with
@@ -431,10 +431,7 @@ static bool make_parents(shell_t *sh, tarjob_t *j, const char *name) {
             return false;
         }
         if (err != FS_OK) {
-            if (!files_change_allowed(sh, dir)) {
-                skip(sh, j, name, "not allowed to change this path (needs root)");
-                return false;
-            }
+            files_note_change(sh, dir);
             err = fs_mkdir(who, dir);
             if (err != FS_OK) {
                 skip(sh, j, name, fs_strerror(err));
@@ -547,10 +544,9 @@ static void start_entry(shell_t *sh, tarjob_t *j) {
         skip(sh, j, name, "is the archive itself");
         return;
     }
-    if (!files_change_allowed(sh, j->dest) || (!dir && !files_change_allowed(sh, j->part))) {
-        skip(sh, j, name, "not allowed to change this path (needs root)");
-        return;
-    }
+    files_note_change(sh, j->dest);
+    if (!dir)
+        files_note_change(sh, j->part);
     if (!make_parents(sh, j, name))
         return;
 

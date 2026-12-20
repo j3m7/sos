@@ -3,7 +3,7 @@
 //
 // Extra TLS trust anchors from the SD card (issue #2): /certs/roots.pem, used only while its
 // SHA-256 matches the hash approved on the console (`tls roots approve`, kept in the config).
-// /certs itself can only be changed on the console (files_write_allowed()). If the file is
+// /certs itself is root's (the file layer's test of owner and mode). If the file is
 // missing, changed or unreadable, TLS uses the built-in roots alone (src/tls/tls_roots.c).
 
 #ifndef SOS_CERTSTORE_H

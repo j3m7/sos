@@ -912,7 +912,7 @@ TEST(xf_safety_rules) {
     sh.io = &io_ssh;
     sh.uid = 1000;
     run("tar xf e.tar -C /sys");
-    CHECK_HAS("tar: certs/evil.pem: not allowed to change this path (needs root)\n");
+    CHECK_HAS("tar: certs/evil.pem: permission denied\n");
     CHECK(!card_has("/sys/certs"));
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
@@ -1843,8 +1843,9 @@ TEST(cf_stops) {
     bigjob_end(NULL);
     sh.io = &io_ssh;
     sh.uid = 1000;
+    card_add("/sys", true, "", 0);          // root's 0755
     run("tar cf /sys/x.tar t");
-    CHECK_HAS("tar: /sys/x.tar: not allowed to change this path (needs root)\n");
+    CHECK_HAS("tar: x.tar.part: permission denied\n");   // the part file, in root's /sys
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
     run("tar cf b.tar -C /nowhere t");

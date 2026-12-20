@@ -41,8 +41,8 @@
 // credential. One step at a time: the server serves one session at a time, from the main loop.
 void sftp_fs_serving(uint16_t uid, bool login_valid);
 void sftp_fs_serving_end(void);
-// A change to a protected path (path_is_protected(): /var/conf, /sys and the like; only root may
-// make one) by the session being served is reported to this function, for the record of changes
+// A change to a protected path (path_is_protected(): /var/conf, /sys and the like) by a root session
+// being served is reported to this function, for the record of changes
 // (users.md §8.4): what was done ("opened to write": the open is the last point at which the
 // file is known, what is written to it is not; "removed", "renamed", "renamed into", "made
 // directory", "removed directory"), the path, and for a rename the other end (else NULL). A rename
@@ -90,13 +90,13 @@ int sftp_fs_mkdir_mode(const char *path, unsigned mode);
 int sftp_fs_rmdir(const char *path);
 
 // SETSTAT and FSETSTAT (sftp_wolf.c, #676). Sizes, modes, owners and modification times are set;
-// access times are accepted and ignored (one time per entry). Every one passes the write rule
-// (fs_may_change()) for the path (a handle's: the one it was opened with), and the path must
+// access times are accepted and ignored (one time per entry). Every one is the layer's own test
+// of owners and modes for the path (a handle's: the one it was opened with), and the path must
 // exist as an entry: not the root, nor a path ending in "." or "..". Each returns 0, or -1 on
 // failure. A mode is the owner's and root's to set, exactly as sent (an explicit chmod widens
 // past the mask); an owner root's alone, but the owner and group the file has pass for anyone.
 // Root's changes of owner, and of a mode of a file not root's, are recorded (users.md §8.4).
-// The checks alone: the write rule and an entry there.
+// The checks alone: an entry there.
 int sftp_fs_setstat_check(const char *path);
 int sftp_fs_fsetstat_check(int fd);
 int sftp_fs_chmod(const char *path, unsigned mode);
