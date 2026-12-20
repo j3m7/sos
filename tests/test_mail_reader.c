@@ -56,9 +56,9 @@
 #include "test.h"
 
 #define ACCOUNT "work"
-#define MAILDIR "/var/mail/65534/work"
-#define STATE   "/var/mail/65534/_state/work/INBOX.state"
-#define IDX     "/var/mail/65534/_state/work/INBOX.idx"
+#define MAILDIR "/var/mail/1000/work"
+#define STATE   "/var/mail/1000/_state/work/INBOX.state"
+#define IDX     "/var/mail/1000/_state/work/INBOX.idx"
 #define UV      77u
 
 // --- the board's side ----------------------------------------------------------------------------
@@ -98,12 +98,13 @@ files_card_t files_card_last(void) {
 bool files_card_changed(files_card_t card) {
     return !mounted || card != card_id;
 }
+static const fs_cred_t owner_cred;
 const fs_cred_t *files_cred(const shell_t *sh) {
     (void)sh;
-    return &FS_USER;
+    return &owner_cred;
 }
-// The first view file, in FS_USER's staging directory (mime_view.c).
-#define VIEW0 "/var/tmp/65534/mail-view-0.txt"
+// The first view file, in the user's staging directory (mime_view.c).
+#define VIEW0 "/var/tmp/1000/mail-view-0.txt"
 bool files_write_allowed(const shell_t *sh, const char *path) {
     (void)sh; (void)path;
     return true;
@@ -149,8 +150,10 @@ static const char *accounts[4];
 static unsigned n_accounts;
 static unsigned n_broken;                   // files that don't parse, besides
 static bool account_append;                 // the account keeps a copy of what it sends in Sent
-// The shell here is nobody (shell_init), FS_USER: the accounts are its, /var/mail/65534/<name>.
-#define OWNER SHELL_UID_NOBODY
+// The shell here is an ordinary user, uid 1000 (nobody has no mail accounts): the accounts
+// are its, /var/mail/1000/<name>.
+#define OWNER 1000
+static const fs_cred_t owner_cred = {.uid = OWNER, .gid = OWNER, .flags = 0};
 bool mail_store_exists(const mail_ref_t *ref) {
     for (unsigned i = 0; ref->uid == OWNER && i < n_accounts; i++)
         if (!strcmp(ref->name, accounts[i]))
@@ -234,7 +237,7 @@ mail_walk_t mail_store_walk(mail_store_walk_t *w, mail_ref_t *ref, mail_account_
     return MAIL_WALK_END;
 }
 const fs_cred_t *files_cred_own(uint16_t uid) {
-    return uid == 0 ? &FS_ROOT : uid == OWNER ? &FS_USER : NULL;
+    return uid == 0 ? &FS_ROOT : uid == OWNER ? &owner_cred : NULL;
 }
 const char *files_user_name(uint16_t uid) {
     return uid == 0 ? "root" : NULL;
@@ -438,7 +441,7 @@ static void fresh(void) {
     fs_init(&fs_mem_backend);
     mkdirs("/var/tmp");
     mkdirs(MAILDIR "/cur");
-    mkdirs("/var/mail/65534/_state/work");
+    mkdirs("/var/mail/1000/_state/work");
     mounted = true;
     card_id = 1;
     while (lock_held())
@@ -471,6 +474,7 @@ static void fresh(void) {
     reader_net_open_fails = false;
     reader_net_write_max = 0;
     shell_init(&sh, &io_ssh, &fake);
+    sh.uid = OWNER;
     fake.out_len = 0;
     fake.out[0] = '\0';
 }
@@ -2411,8 +2415,8 @@ TEST(a_message_taken_by_another_shell_before_the_move_is_never_said_moved) {
 #define CTRLS    "\x13"
 #define CTRLQ    "\x11"
 #define CTRLEND  "\x1b[1;5F"
-#define DRAFTS   "/var/mail/65534/_drafts/work"
-#define OUTDIR   "/var/mail/65534/_out/work"
+#define DRAFTS   "/var/mail/1000/_drafts/work"
+#define OUTDIR   "/var/mail/1000/_out/work"
 
 // Names in a directory of the card (the drafts, the built messages), `n` of them at most.
 static unsigned dir_count(const char *path, char first[64]) {
