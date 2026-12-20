@@ -74,6 +74,7 @@ struct tcp_pcb {
     // The next sequence number expected and the edge the window is announced up to: server.c
     // sets the edge at accept; the fake doesn't model announcements (both stay as set).
     u32_t rcv_nxt, rcv_ann_right_edge;
+    u16_t flags;                // tcp_set_flags() (TF_ACK_NOW: the fake sends nothing for it)
     // The fake's own (fake_lwip.c).
     struct fake_conn *fake;
 };
@@ -94,6 +95,8 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len);
 err_t tcp_close(struct tcp_pcb *pcb);
 void tcp_abort(struct tcp_pcb *pcb);
 void tcp_nagle_disable(struct tcp_pcb *pcb);
+#define TF_ACK_NOW 0x02U
+#define tcp_set_flags(pcb, set_flags) ((pcb)->flags = (u16_t)((pcb)->flags | (set_flags)))
 #define TCP_PRIO_MIN    1
 #define TCP_PRIO_NORMAL 64
 #define TCP_PRIO_MAX    127

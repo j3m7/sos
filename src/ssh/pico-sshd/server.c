@@ -904,6 +904,28 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 /* --- wolfSSH side (thread context) ----------------------------------------------------- */
 
+/* After tcp_recved() for a session on the initial window (a shell's; SFTP grows it). lwIP sends a
+   window update at once only when the window has grown by TCP_WND_UPDATE_THRESHOLD since the last
+   segment out (2 segments in SOS, all of a 2-segment window); otherwise the update waits for the
+   next segment out or the delayed ACK, up to 250 ms, while a client out of window waits for it
+   (measured on a board: logins about 200 ms slower). So send it once a segment's worth is open,
+   by lwIP's own test with that threshold (tcp_update_rcv_ann_wnd()). Under the lwIP lock. */
+static void ssh_session_window_update(ssh_session_t *ss)
+{
+#if PICO_SSHD_TCP_WND_INITIAL < PICO_SSHD_TCP_WND
+	struct tcp_pcb *pcb = ss->client;
+
+	if (pcb && ss->tcp_wnd < PICO_SSHD_TCP_WND &&
+	    (int32_t)(pcb->rcv_nxt + pcb->rcv_wnd - pcb->rcv_ann_right_edge) >= (int32_t)TCP_MSS) {
+		tcp_set_flags(pcb, TF_ACK_NOW);
+		tcp_output(pcb);
+	}
+#else
+	(void)ss;
+#endif
+}
+
+
 static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 {
 	ssh_session_t *ss = ctx;
@@ -923,8 +945,10 @@ static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 	if (size > buf_len)
 		size = buf_len;
 	res = ssh_ringbuffer_read(&ss->rb_tcp_in, buf, size);
-	if (res == 0 && ss->client)
+	if (res == 0 && ss->client) {
 		tcp_recved(ss->client, (u16_t)size);	/* size <= rb_tcp_in size < 64K */
+		ssh_session_window_update(ss);
+	}
 	cyw43_arch_lwip_end();
 
 	return (res == 0 ? (int)size : 0);
