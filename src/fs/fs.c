@@ -248,9 +248,11 @@ static void room_refresh(void) {
     room.drift_inodes = 0;
 }
 
+// What calls used since the last read. Every write counts as the blocks it touches, at least one,
+// so many small or sparse writes can't hide from the cache what they take.
 static void room_used(uint64_t bytes, uint32_t inodes) {
     if (room.valid && room.card == card_seen) {
-        room.drift_bytes += bytes;
+        room.drift_bytes += (bytes + 4095) & ~(uint64_t)4095;
         room.drift_inodes += inodes;
     }
 }
@@ -519,8 +521,18 @@ fs_err_t fs_seek(fs_file_t *f, uint64_t pos) {
     fs_err_t err = file_ready(f);
     if (err == FS_OK && fs_table_revoked(&f->ticket))
         err = FS_REVOKED;
-    if (err == FS_OK)
+    // A seek past the end of a handle open to write fills the gap with zeros (ext4: real blocks),
+    // so it takes room as a write of the gap does (permissions.md §11).
+    uint64_t size = err == FS_OK ? backend->size(&f->store) : 0;
+    if (err == FS_OK && f->ordinary && (f->flags & FS_O_WRITE) && pos > size &&
+        room_short(pos - size, 0))
+        err = FS_NOSPC;
+    if (err == FS_OK) {
         err = backend->seek(&f->store, pos);
+        uint64_t now = backend->size(&f->store);
+        if (err == FS_OK && now > size)
+            room_used(now - size, 0);
+    }
     fs_leave();
     return err;
 }

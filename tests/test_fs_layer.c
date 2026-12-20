@@ -1426,6 +1426,57 @@ TEST(a_handle_keeps_the_credential_it_was_opened_with) {
     fs_reserve_floor(0);
 }
 
+// A seek past the end of a handle open to write takes the gap's room (ext4 writes the zeros): an
+// ordinary credential's can't cut into the reserve, root's can, and a refused seek moves nothing.
+TEST(a_seek_past_the_end_takes_room_too) {
+    setup();
+    fs_reserve_floor(FLOOR);
+    hook_set_capacity(CARD);
+    fs_file_t u, r;
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_ROOT, "/r", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    uint64_t total, free_b;
+    CHECK_EQ(fs_seek(&u, CARD), FS_NOSPC);                      // all of it, and more than fits
+    CHECK_EQ(fs_seek(&u, CARD - FLOOR / 2), FS_NOSPC);          // into the reserve
+    CHECK_EQ(fs_size(&u), 0);
+    CHECK_EQ(fs_seek(&u, CARD / 2), FS_OK);                     // within the room
+    CHECK_EQ(fs_size(&u), CARD / 2);
+    CHECK_EQ(fs_space(&total, &free_b), FS_OK);
+    CHECK_EQ(free_b, CARD / 2);
+    CHECK_EQ(fs_seek(&u, CARD - FLOOR + 4096), FS_NOSPC);       // a block over the line
+    CHECK_EQ(fs_seek(&u, CARD - FLOOR), FS_OK);                 // exactly to it
+    CHECK_EQ(fs_seek(&u, 10), FS_OK);                           // back, inside the file: no room
+    // Root's seek goes on to the card's end, and the user's handle then writes nothing.
+    CHECK_EQ(fs_seek(&r, FLOOR), FS_OK);                       // the reserve itself, past the line
+    size_t n;
+    CHECK_EQ(fs_write(&u, "x", 1, &n), FS_NOSPC);
+    CHECK_EQ(fs_close(&u), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    fs_reserve_floor(0);
+}
+
+// Small writes count as a block each in the cache: a user's many one-byte writes are neither
+// refused while room is plenty nor allowed past the line.
+TEST(small_writes_count_as_blocks) {
+    setup();
+    fs_reserve_floor(FLOOR);
+    hook_set_capacity(CARD);
+    fs_file_t u, r;
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_ROOT, "/r", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    size_t n;
+    CHECK_EQ(fs_write(&u, "x", 1, &n), FS_OK);                  // the cache is read here
+    for (int i = 0; i < 300; i++)
+        CHECK_EQ(fs_write(&u, "x", 1, &n), FS_OK);
+    uint64_t roots = 0;
+    CHECK_EQ(fill(&r, 4096, &roots), FS_NOSPC);                 // root takes the rest of the card
+    CHECK(roots > CARD - 8192);
+    CHECK_EQ(fs_write(&u, "x", 1, &n), FS_NOSPC);               // the user's: the cache has followed
+    CHECK_EQ(fs_close(&u), FS_OK);
+    CHECK_EQ(fs_close(&r), FS_OK);
+    fs_reserve_floor(0);
+}
+
 // The inodes: the share of the 64 of the table that 64 KB is of 1 MB, rounded up, is 4. An
 // ordinary credential's create (an open to create, a mkdir) leaves them; root's takes them.
 TEST(ordinary_creates_stop_at_the_inode_reserve) {
@@ -2094,6 +2145,8 @@ TEST_MAIN(
     RUN(ordinary_opens_leave_root_room);
 #if HOOK_BYTE_SPACE
     RUN(ordinary_writes_stop_at_the_reserve);
+    RUN(a_seek_past_the_end_takes_room_too);
+    RUN(small_writes_count_as_blocks);
     RUN(a_handle_keeps_the_credential_it_was_opened_with);
     RUN(ordinary_creates_stop_at_the_inode_reserve);
     RUN(a_small_card_keeps_no_reserve);
