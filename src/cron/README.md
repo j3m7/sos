@@ -27,6 +27,10 @@ its output in the log (#673). The design, with the decisions behind it, is
   runs as an inner line (`shell_sub_start()`/`shell_sub_step()`, as a script's line, #685): a
   question or a full-screen program stops it, and so does the time limit or `cron stop`, through
   the job's cancel with `stop_why` set, so the command prints why.
+  `cron_is_runner()` says whether a shell is the runner. It has no user (so no rights), but
+  `reboot` and `poweroff` are root's and the runner may still use them (`cron_restart_allowed()`),
+  until each entry has an owner of its own (permissions.md §15, step 8); Lua's `sos.reboot` and
+  `sos.dmesg` ask `lua_started_by_schedule_or_boot()`, which counts the runner too.
 - **Output.** The channel's `write` gathers lines and logs each at INFO on the daemon facility,
   `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0 while the second's
   quota is used up, so commands that pace themselves wait. Lines past the quota are counted.

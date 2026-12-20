@@ -7,7 +7,7 @@ SYNOPSIS
     lua [-p] [-m <size>]
     lua [-p] [-m <size>] -b <file> [<arg>...]
     lua ps
-    lua stop
+    lua stop    (the script's starter, root)
     <command> | lua <file>
     <command> | lua -e <code>
 
@@ -43,7 +43,10 @@ DESCRIPTION
     'lua -b <file>' runs a script in the background with no shell: its output
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
     rest counted as dropped), and its end is logged. 'lua ps' shows the
-    running script, 'lua stop' stops it wherever it runs. If the card has
+    running script, 'lua stop' stops it wherever it runs. Every user sees that
+    a script runs and who started it; its path and arguments are shown only
+    to whoever started it, and to root, and so is 'lua stop': another user's
+    script is refused. If the card has
     /var/lua/autorun.lua it starts in the background a few seconds after boot,
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.
@@ -110,7 +113,10 @@ DESCRIPTION
     sos.json, and sos.la (dense linear algebra in C: lu, solve, a matrix
     times vectors, vector loops and columns, on tables or in single
     precision on sos.la.floats(n) vectors); and sos.reboot([why]), refused
-    until the board has been up 10 minutes. There is no io, os or debug.
+    until the board has been up 10 minutes. sos.reboot and sos.dmesg work only
+    in a script that root's schedule (cron) or the boot (/var/lua/autorun.lua)
+    started: any other script, root's by hand too, gets an error. There is
+    no io, os or debug.
     Failures return nil and a message.
     On a board with no card, sos.features().FILES is false: every file
     function returns nil, "no card on this board", require raises that error,

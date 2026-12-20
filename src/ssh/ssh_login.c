@@ -48,3 +48,45 @@ bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, 
     return key && key_len > 0 && key_len <= SSH_LOGIN_KEY_MAX && config_user_name(cfg, uid) &&
            config_key_listed(cfg, key, key_len, uid);
 }
+
+ssh_admit_t ssh_login_admit(bool root, bool has_cred, unsigned ordinary_held, unsigned max_sessions) {
+    if (root)
+        return SSH_ADMIT_OK;
+    if (!has_cred)
+        return SSH_ADMIT_NO_CRED;
+    if (ordinary_held + 1 >= max_sessions)
+        return SSH_ADMIT_LAST_FOR_ROOT;
+    return SSH_ADMIT_OK;
+}
+
+ssh_admit_t ssh_login_admit_slots(const bool *ordinary, unsigned n, unsigned self, bool root,
+                                  bool has_cred) {
+    unsigned held = 0;
+    for (unsigned k = 0; k < n; k++)
+        if (k != self && ordinary[k])
+            held++;
+    return ssh_login_admit(root, has_cred, held, n);
+}
+
+const char *ssh_admit_why(ssh_admit_t r) {
+    switch (r) {
+    case SSH_ADMIT_OK:
+        return "allowed";
+    case SSH_ADMIT_LAST_FOR_ROOT:
+        return "the last session is kept for root";
+    case SSH_ADMIT_NO_CRED:
+        return "no credential record for the user (the table is full)";
+    }
+    return "refused";
+}
+
+const char *ssh_admit_tell(ssh_admit_t r) {
+    switch (r) {
+    case SSH_ADMIT_LAST_FOR_ROOT:
+        return "no session for you now: the last session is kept for root";
+    case SSH_ADMIT_NO_CRED:
+        return "cannot log you in: the board needs a restart (it has no room for another user's record)";
+    default:
+        return "login refused";
+    }
+}

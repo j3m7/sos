@@ -22,6 +22,14 @@ bool cron_task_running(void);
 // End the running task and free everything cron holds (tests).
 void cron_reset(void);
 
+// Is this shell cron's runner (the shell a task's lines run on, with no user)?
+bool cron_is_runner(const shell_t *sh);
+
+// May `sh` run `reboot` or `poweroff`: root, or cron's runner, so that a scheduled restart keeps
+// working until a schedule per user gives each entry its own owner (permissions.md §15, step 8).
+// Otherwise refuses, naming `what`, and fails the job; false.
+bool cron_restart_allowed(shell_t *sh, const char *what);
+
 // A `reboot` from cron's runner (a task's line, or a line of a script it runs) is refused in the
 // first CRON_REBOOT_MIN_S after boot, as sos.reboot() is (lua_bridge.h's LUA_REBOOT_MIN_S): an
 // entry that reboots, `at boot` above all, can't keep the board in a loop (#769). True to refuse,

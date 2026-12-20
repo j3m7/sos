@@ -50,6 +50,7 @@
 #include "lua/lua_mem.h"
 #include "lua/lua_net.h"
 #include "lua/lua_opts.h"
+#include "lua/lua_rights.h"
 #include "lua/lua_script.h"
 #include "net/http.h"
 #include "shell/words.h"
@@ -64,6 +65,14 @@ static shell_t *owner;                  // shell that started the script; NULL o
 static char *owner_code;                // `lua -e` source, freed when the script ends
 static char *owner_args;                // the words after a script's name (lua_job.args), likewise
 static bool background;                 // started with `lua -b` or at boot: output to the log
+// Who started the running script (permissions.md §8, §10), recorded at its start: `lua stop` and
+// the path and arguments `lua ps` shows are for them and root. The uid is kept, since `owner`
+// goes with its shell; the name is what `lua ps` says. A script of cron's or the boot's is
+// "nobody"'s. `sched_started` is "started by root's schedule or the boot": the only scripts
+// that may call sos.reboot and sos.dmesg.
+static uint16_t starter_uid;
+static char starter_name[SHELL_USER_MAX + 1];
+static bool sched_started;
 static bool stdin_piped;                // a pipe comes into the script (`<command> | lua f`):
                                         // sos.stdin reads it from lua_step(); else it's empty
 // sos.input (#1138): the script's question is with its shell (shell_ask_eof()) and no step of
@@ -511,6 +520,12 @@ static void serve_reboot(void) {
         req_error("the script's session has ended");
         return;
     }
+    if (!sched_started) {
+        req_error("not allowed: only a script started by root's schedule or the boot may reboot");
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused, not started by "
+                "root's schedule or the boot", job_tag);
+        return;
+    }
     if (up_s < LUA_REBOOT_MIN_S) {
         char msg[sizeof(lua_req.error)];
         snprintf(msg, sizeof(msg), "refused: up %u s, reboot needs %u", (unsigned)up_s,
@@ -603,6 +618,11 @@ static void serve_random(void) {
 
 // sos.sensors, sos.mem, ...: a read-only table (lua_health.c).
 static void serve_info(void) {
+    if (lua_req.offset == LH_DMESG && !sched_started) {     // the log is root's (permissions.md §10)
+        req_error("not allowed: only a script started by root's schedule or the boot may read "
+                  "the log");
+        return;
+    }
     size_t n = lua_req.offset < LH_TABLES
         ? lua_health_fill((lua_health_table_t)lua_req.offset, lua_req.arg, lua_req.data,
                           LUA_REQ_DATA) : 0;
@@ -1705,6 +1725,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
     background = bg;
+    starter_uid = sh ? sh->uid : SHELL_UID_NOBODY;
+    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : "");
+    sched_started = lua_started_by_schedule_or_boot(sh);
     bg_len = 0;
     script_quota = (log_quota_t){0};
     job_start_us = time_us_64();
@@ -1859,6 +1882,11 @@ void lua_host_forget(shell_t *sh) {
     }
 }
 
+// Whose the running script is, as `lua ps` and `lua stop` say it.
+static const char *starter_text(void) {
+    return starter_name[0] ? starter_name : shell_user_is_root(starter_uid) ? "root" : "nobody";
+}
+
 #define PS_ARGS_MAX 61                  // `lua ps` shows this much of a script's arguments: a
                                         // space and 60 characters
 
@@ -1880,7 +1908,13 @@ static void lua_ps(shell_t *sh) {
     if (n > PS_ARGS_MAX)
         strcpy(words + PS_ARGS_MAX, "...");
     char limit[24];
-    shell_printf(sh, "%s%s: %s, %s, for %u s, state in %s, limit %s\n", job_desc, words, where,
+    const char *whose = starter_text();
+    if (!lua_may_control(sh, starter_uid)) {    // another user's: that one runs, and whose
+        shell_printf(sh, "a script is running, started by %s, for %u s\n", whose, s);
+        return;
+    }
+    shell_printf(sh, "%s%s: started by %s, %s, %s, for %u s, state in %s, limit %s\n",
+                 job_desc, words, whose, where,
                  core1_stop_asked() ? "stopping"
                  : input_asked      ? "waiting for an answer"
                                     : "running",
@@ -1891,6 +1925,12 @@ static void lua_ps(shell_t *sh) {
 static void lua_stop(shell_t *sh) {
     if (job_state() == CORE1_IDLE) {
         shell_eprintf(sh, "no script running\n");
+        return;
+    }
+    if (!lua_may_control(sh, starter_uid)) {
+        shell_eprintf(sh, "lua stop: the script was started by %s: only they and root may stop "
+                          "it\n", starter_text());
+        shell_job_failed(sh);
         return;
     }
     shell_eprintf(sh, "stopping %s\n", job_desc);

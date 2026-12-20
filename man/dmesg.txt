@@ -2,12 +2,12 @@ NAME
     dmesg - the system log kept in memory
 
 SYNOPSIS
-    dmesg [-f <facility>]
-    dmesg -w [-f <facility>]
+    dmesg [-f <facility>]                 (root)
+    dmesg -w [-f <facility>]              (root)
 
 DESCRIPTION
-    Prints the last 4 KB of log messages, from any shell. With -f, only one
-    facility's:
+    Prints the last 4 KB of log messages; root's only (any other user is
+    refused). With -f, only one facility's:
 
         kern     boot, resets, faults, the glitch detector, the root secret
         auth     console and SSH logins, passwords, every configuration change
@@ -29,7 +29,7 @@ DESCRIPTION
     them and the 4 KB fill up, it says '[dmesg: some messages were
     overwritten before they were shown]' and goes on from the oldest kept.
     For a log file on the card, 'tail -f /sys/log/<facility>.log' does the
-    same.
+    same; the files stay readable by every user for now.
 
 SEE ALSO
     log, logger, uptime, tail
