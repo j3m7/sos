@@ -96,6 +96,12 @@ pr-ready: ready
   seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
   only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
 
+**Review comes first.** An independent review subagent reads the local commit before `just
+pr-ready` runs and before the branch is pushed, so a branch is pushed once. Fixes made after
+the review go back to the same reviewer for a re-check before the merge. The session that
+opened the PR merges it once that review has passed, the required checks are green, and
+`main` hasn't moved under it.
+
 A failed step prints the last line of its output and where the full log is. Exit status 0 when
 nothing failed. `--no-fetch` compares with the `origin/main` already fetched.
 
@@ -1399,8 +1405,8 @@ gcc, python, cmake and, for firmware jobs, arm-none-eabi-gcc), and the `tool ver
 under it has the rest: compare it with the last green run to see what moved.
 
 - **Who sees a failure:** GitHub emails a failed scheduled run to whoever last changed the
-  workflow's `schedule:`, and the Reviewer session watches `main`'s CI and checks the nightly
-  result at the start of the day. A red nightly on `main` comes before any new merge.
+  workflow's `schedule:`. Every session checks `main`'s CI, the nightly included, before it
+  merges: a red nightly on `main` comes before any new merge.
 - **What to do:** fix forward on `main`, in a small PR of its own that rewrites what the new
   version flags, keeping each check's meaning (#1073 is the example). Never pin the tool, never
   disable the check, and don't merge other PRs around a red `main`: they would fail the same

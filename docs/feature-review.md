@@ -20,8 +20,8 @@ last ones change or erase things and are marked.
 
 - [ ] Take dev-1's slot for about three hours:
   `tools/board/lock.sh take --who "<your name>" --expect 3h --wait`. It waits for the sessions
-  ahead of you; when it returns, the board is yours. **Stop** if it fails: the Reviewer
-  session sorts out contention.
+  ahead of you; when it returns, the board is yours. **Stop** if it fails:
+  `tools/board/lock.sh status` shows who holds the board.
 - [ ] The board runs current main: `version` on its console names a commit that contains
   dev-1's `min-image`. If not, flash main in your slot first, with
   `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
@@ -1005,8 +1005,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: fetch's error, then `nil` and `input failed`, tab-separated (the command
    before failed partway).
 19. `ls /var/lua/autorun.lua`
-   You should see: whether dev-1 has an autorun script. Don't add one without telling the
-   Reviewer: it runs at every boot.
+   You should see: whether dev-1 has an autorun script. Don't add one: it runs at every boot,
+   for every session that uses dev-1.
 20. `lua -e 'print(load("\27Lua", nil, "b")) print(load("\27Lua")) print(load("return 1")(), string.dump)'`
    You should see, tab-separated on three lines: `nil` and `only text chunks can be loaded (mode
    is 'b')`; `nil` and `attempt to load a binary chunk (mode is 't')`; `1` and `nil`. Scripts
@@ -1180,7 +1180,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    not signed, **stop**: dev-1 boots only dev-key-signed images, and `local.cmake` is missing.
 3. **[host]** Check nobody else holds the board's port:
    `fuser /dev/serial/by-id/*F94525FD61D9A1CC*` should print nothing besides your own picocom
-   (quit picocom first to be sure). If another session is mid-slot, ask the Reviewer.
+   (quit picocom first to be sure). If another session is mid-slot, wait for its release
+   (`tools/board/lock.sh status`).
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
@@ -1199,7 +1200,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ## 21. Disruptive steps (optional)
 
 These restart the board, erase data or change its identity. Do only the ones you mean to, one
-at a time, and tell the Reviewer before you start this section.
+at a time, and on dev-1 only while you hold its slot.
 
 - **Restart and reset reporting** (safe on dev-1):
   1. `reboot`. You should see: the console drops; picocom back, log in; `uptime` shows a
@@ -1220,8 +1221,9 @@ at a time, and tell the Reviewer before you start this section.
   and getting there (`config reset`, provisioning, or erasing the configuration over USB) makes
   the board a new owner: a new SSH host key, the console password and Wi-Fi gone, and the
   cards it encrypted locked for good (readable only with the key shown when each was
-  formatted). On dev-1 that means its card and its current setup; do it there only after
-  agreeing a way back with the Reviewer. On a spare board flashed with main:
+  formatted). On dev-1 that means its card and its current setup; do it there only with a
+  way back planned (its card copied off and its setup noted). On a spare board flashed with
+  main:
   1. **[console]** `config reset` (skip on a board that has never been set up).
      You should see: a warning that the encrypted cards will be locked, and a `yes` question.
   2. Press Enter on the console.
