@@ -313,9 +313,40 @@ TEST(lines) {
     cron_line_format(&e, buf, sizeof(buf));
     CHECK(!strcmp(buf, "1 at boot on echo 'a  b' | grep a"));
 
+    // A line's user (docs/design/permissions.md §8.1): user=<uid> beside limit=, no user= is
+    // root's, and root's lines are written without it, so a table from before reads the same.
+    CHECK(cron_line_parse("3 every 15m limit=20 user=1001 off sh /home/bob/x.sh", &e, why,
+                          sizeof(why)));
+    CHECK_EQ(e.uid, 1001);
+    CHECK_EQ(e.limit, 20);
+    CHECK(!e.on);
+    cron_line_format(&e, buf, sizeof(buf));
+    CHECK(!strcmp(buf, "3 every 15m limit=20 user=1001 off sh /home/bob/x.sh"));
+    CHECK(cron_line_parse("4 every 1h user=1000 on say a", &e, why, sizeof(why)));
+    CHECK_EQ(e.uid, 1000);
+    CHECK_EQ(e.limit, CRON_LIMIT_DEFAULT);
+    cron_line_format(&e, buf, sizeof(buf));
+    CHECK(!strcmp(buf, "4 every 1h user=1000 on say a"));
+    CHECK(cron_line_parse("5 every 1h on say a", &e, why, sizeof(why)));    // from before
+    CHECK_EQ(e.uid, 0);
+    CHECK(cron_line_parse("5 every 1h user=0 on say a", &e, why, sizeof(why)));
+    CHECK_EQ(e.uid, 0);
+    cron_line_format(&e, buf, sizeof(buf));
+    CHECK(!strcmp(buf, "5 every 1h on say a"));
+    // A command that starts with the word is the command's, after on or off.
+    CHECK(cron_line_parse("6 every 1h on user=1000 x", &e, why, sizeof(why)));
+    CHECK_EQ(e.uid, 0);
+    CHECK(!strcmp(e.what, "user=1000 x"));
+
     struct {
         const char *line, *why;
     } bad[] = {
+        {"3 every 1m user=x on ls", "user=x: a user's number"},
+        {"3 every 1m user= on ls", "user=: a user's number"},
+        {"3 every 1m user=65534 on ls", "user=65534: a user's number"},     // nobody's
+        {"3 every 1m user=70000 on ls", "user=70000: a user's number"},
+        {"3 every 1m user=-1 on ls", "user=-1: a user's number"},
+        {"3 every 1m user=1000 limit=5 on ls", "'limit=5': on or off expected"},
         {"", "'': an entry number 1-16 first"},
         {"0 every 1m on ls", "'0': an entry number 1-16 first"},
         {"17 every 1m on ls", "'17': an entry number 1-16 first"},

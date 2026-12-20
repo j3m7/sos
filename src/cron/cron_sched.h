@@ -75,11 +75,14 @@ typedef struct {
 
 bool cron_tick(cron_clock_t *c, int64_t utc, int64_t local, int64_t *from, int64_t *to);
 
-// One line of cron.tab: "3 every 15m limit=20 on sh /var/conf/x.sh".
+// One line of cron.tab: "3 every 15m limit=20 user=1001 on sh /var/conf/x.sh". A line without
+// user= is root's (docs/design/permissions.md §8.1), and root's are written without it.
+#define CRON_UID_MAX 65534          // a user's number is below nobody's
 typedef struct {
     unsigned num;                   // 1-CRON_MAX
     cron_sched_t sched;
     unsigned limit;                 // minutes, 1-CRON_LIMIT_MAX
+    uint16_t uid;                   // whose entry: 0 root's (or no user= on the line)
     bool on;
     const char *what;               // points into the parsed line, to its end
 } cron_line_t;
@@ -93,5 +96,9 @@ int cron_line_format(const cron_line_t *e, char *buf, size_t size);
 // "limit=<m>" at the start of s: sets *limit and returns the text after it (spaces skipped);
 // returns s unchanged when s doesn't start with "limit="; NULL with why set for a bad value.
 const char *cron_limit_parse(const char *s, unsigned *limit, char *why, size_t size);
+
+// "user=<uid>" at the start of s: sets *uid and returns the text after it (spaces skipped);
+// returns s unchanged when s doesn't start with "user="; NULL with why set for a bad number.
+const char *cron_user_parse(const char *s, uint16_t *uid, char *why, size_t size);
 
 #endif
