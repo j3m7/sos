@@ -6,6 +6,7 @@
 // requests, and the rows as the frame driver gets them rendered.
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,11 +82,32 @@ static void reset(void) {
     opens = draws = frames = closes = key_asks = 0;
 }
 
+// An allocator that leaves new memory dirty, as a heap that was used before does: word k of an n-word
+// block holds n - k, so the last words of a block are small and fall in order (1, 2, ...).
+static bool dirty;
+static void *dirty_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
+    (void)ud;
+    if (nsize == 0) {
+        free(ptr);
+        return NULL;
+    }
+    size_t old = ptr ? osize : 0;
+    uint8_t *p = realloc(ptr, nsize);
+    if (p && nsize > old) {
+        size_t n = nsize / 4;
+        for (size_t k = (old + 3) / 4; k < n; k++) {
+            uint32_t v = (uint32_t)(n - k);
+            memcpy(p + 4 * k, &v, 4);
+        }
+    }
+    return p;
+}
+
 // Run `code` with sos.screen as `screen`. The result is the global `out` as a string, or
 // "raised: <message>".
 static char result[1024];
 static const char *run(const char *code) {
-    lua_State *L = luaL_newstate();
+    lua_State *L = dirty ? lua_newstate(dirty_alloc, NULL, 0) : luaL_newstate();
     luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
     luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
@@ -321,6 +343,25 @@ TEST(keys_have_names) {
     CHECK_EQ(key_asks, 1);              // one answer carried them all
 }
 
+// A key answer fills the object's keys[] to the brim: it has LUA_SCREEN_KEYS_MAX slots, and kn is
+// capped at that, so the read loop (keys[ki++] while ki < kn) is driven right to the last slot.
+// Under the test binary's sanitiser a read one past the end would show here. l_key's clamp holds
+// kn and ki to the same range from the other side, should they ever arrive out of it (#1442).
+// The view's ring must reach the object's buffer for one answer to fill it; they are both 64.
+_Static_assert(LSV_KEYS >= LUA_SCREEN_KEYS_MAX, "the ring must be able to fill a key answer");
+TEST(a_full_key_buffer_stays_in_bounds) {
+    reset();
+    for (int i = 0; i < LUA_SCREEN_KEYS_MAX; i++)
+        lsv_key(&view, 'a');
+    // Each s:key(0) returns one; count them until nil. One answer carries the whole buffer.
+    char want[16];
+    snprintf(want, sizeof(want), "%d", LUA_SCREEN_KEYS_MAX);
+    CHECK(!strcmp(run("local s = screen.open() local n = 0 "
+                      "while s:key(0) do n = n + 1 end out = tostring(n)"),
+                  want));
+    CHECK_EQ(key_asks, 2);              // the full answer, then an empty one for the nil
+}
+
 TEST(a_key_waits_as_long_as_asked) {
     reset();
     CHECK(!strcmp(run("local s = screen.open() out = tostring(s:key(0.25))"), "nil"));
@@ -346,6 +387,18 @@ TEST(a_key_flushes_first) {
     reset();
     type("q");
     CHECK(!strcmp(run("local s = screen.open() s:row(1, 'menu') out = s:key()"), "q"));
+    CHECK_EQ(frames, 1);
+    CHECK(!strcmp(row(0, 80), "menu"));
+}
+
+// The keys left over from the last answer start at none, whatever the memory held (#1442: a
+// state that had freed memory gave a count and an index left in it, and a key read outside them).
+TEST(a_new_screen_has_no_keys_waiting_in_used_memory) {
+    reset();
+    dirty = true;
+    const char *out = run("local s = screen.open() s:row(1, 'menu') out = tostring(s:key(0))");
+    dirty = false;
+    CHECK(!strcmp(out, "nil"));
     CHECK_EQ(frames, 1);
     CHECK(!strcmp(row(0, 80), "menu"));
 }
@@ -434,9 +487,11 @@ TEST_MAIN(
     RUN(a_row_longer_than_a_request_is_cut);
     RUN(the_cursor);
     RUN(keys_have_names);
+    RUN(a_full_key_buffer_stays_in_bounds);
     RUN(a_key_waits_as_long_as_asked);
     RUN(unnamed_keys_do_not_stretch_a_timeout);
     RUN(a_key_flushes_first);
+    RUN(a_new_screen_has_no_keys_waiting_in_used_memory);
     RUN(a_failed_key_is_nil_and_why);
     RUN(the_size_follows_the_terminal);
     RUN(keys_the_script_does_not_get);

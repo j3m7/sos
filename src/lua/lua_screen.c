@@ -345,6 +345,13 @@ static int l_key(lua_State *L) {
         else
             ms = (uint32_t)ceil(t * 1000);
     }
+    // Belt and braces: whatever kn and ki hold, the loop below reads only keys[0 .. KEYS_MAX).
+    // l_open zeroes them and the answer (below) caps kn, so this never fires now; it keeps a
+    // future slip from reading a key outside the object, as #1442 did.
+    if (s->kn < 0 || s->kn > LUA_SCREEN_KEYS_MAX)
+        s->kn = 0;
+    if (s->ki < 0 || s->ki > s->kn)
+        s->ki = s->kn;
     const char *why = NULL;
     if (s->ki >= s->kn && s->dirty && send(s, true, &why) < 0)
         return fail(L, why);
@@ -419,7 +426,8 @@ static int l_open(lua_State *L) {
         close_owed = NULL;
     }
     scr_t *s = lua_newuserdatauv(L, sizeof(*s), 0);
-    memset(s, 0, offsetof(scr_t, buf));
+    memset(s, 0, offsetof(scr_t, buf));  // (buf and keys need no clearing: len and kn say what is in them)
+    s->kn = s->ki = 0;                  // after buf: not cleared above, and the memory may hold anything
     s->ops = ops;
     s->len = LUA_SCREEN_HEAD;
     luaL_setmetatable(L, SCREEN_META);
