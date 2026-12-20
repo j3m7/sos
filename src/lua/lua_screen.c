@@ -345,6 +345,13 @@ static int l_key(lua_State *L) {
         else
             ms = (uint32_t)ceil(t * 1000);
     }
+    // Belt and braces: whatever kn and ki hold, the loop below reads only keys[0 .. KEYS_MAX).
+    // l_open zeroes them and the answer (below) caps kn, so this never fires now; it keeps a
+    // future slip from reading a key outside the object, as #1442 did.
+    if (s->kn < 0 || s->kn > LUA_SCREEN_KEYS_MAX)
+        s->kn = 0;
+    if (s->ki < 0 || s->ki > s->kn)
+        s->ki = s->kn;
     const char *why = NULL;
     if (s->ki >= s->kn && s->dirty && send(s, true, &why) < 0)
         return fail(L, why);

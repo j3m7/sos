@@ -343,6 +343,25 @@ TEST(keys_have_names) {
     CHECK_EQ(key_asks, 1);              // one answer carried them all
 }
 
+// A key answer fills the object's keys[] to the brim: it has LUA_SCREEN_KEYS_MAX slots, and kn is
+// capped at that, so the read loop (keys[ki++] while ki < kn) is driven right to the last slot.
+// Under the test binary's sanitiser a read one past the end would show here. l_key's clamp holds
+// kn and ki to the same range from the other side, should they ever arrive out of it (#1442).
+// The view's ring must reach the object's buffer for one answer to fill it; they are both 64.
+_Static_assert(LSV_KEYS >= LUA_SCREEN_KEYS_MAX, "the ring must be able to fill a key answer");
+TEST(a_full_key_buffer_stays_in_bounds) {
+    reset();
+    for (int i = 0; i < LUA_SCREEN_KEYS_MAX; i++)
+        lsv_key(&view, 'a');
+    // Each s:key(0) returns one; count them until nil. One answer carries the whole buffer.
+    char want[16];
+    snprintf(want, sizeof(want), "%d", LUA_SCREEN_KEYS_MAX);
+    CHECK(!strcmp(run("local s = screen.open() local n = 0 "
+                      "while s:key(0) do n = n + 1 end out = tostring(n)"),
+                  want));
+    CHECK_EQ(key_asks, 2);              // the full answer, then an empty one for the nil
+}
+
 TEST(a_key_waits_as_long_as_asked) {
     reset();
     CHECK(!strcmp(run("local s = screen.open() out = tostring(s:key(0.25))"), "nil"));
@@ -468,6 +487,7 @@ TEST_MAIN(
     RUN(a_row_longer_than_a_request_is_cut);
     RUN(the_cursor);
     RUN(keys_have_names);
+    RUN(a_full_key_buffer_stays_in_bounds);
     RUN(a_key_waits_as_long_as_asked);
     RUN(unnamed_keys_do_not_stretch_a_timeout);
     RUN(a_key_flushes_first);
