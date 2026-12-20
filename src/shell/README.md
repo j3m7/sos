@@ -326,7 +326,9 @@ elsewhere (docs/design/build-features.md §4.1).
 
 The core's commands are implemented here: `help`, `config`, `hostname`, `setup`, `passwd`,
 `log`, `dmesg`, `logger`, `mem`, `uptime`, `temp`, `power`, `version`, `glitch`, `health`,
-`bootkey`, `rootsecret`, `reboot`, `logout`/`exit`. Others belong to a subsystem, which exports
+`bootkey`, `rootsecret`, `reboot`, `logout`/`exit`. `dmesg` is root's; `reboot` and `poweroff` are
+root's, and cron's runner may still use them (`cron_restart_allowed()`, until each scheduled
+entry has an owner: permissions.md §15, step 8). Others belong to a subsystem, which exports
 the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_cmd.c`),
 `ping_command()`, `timectl_command()` and `nts_command()` (`time/time_cmd.c`), `tls_command()`
 (`tls/tls_cmd.c`), `user_command()`, `key_command()` and `ssh_command()` (`ssh/ssh_cmd.c`), `sdcard_command()`

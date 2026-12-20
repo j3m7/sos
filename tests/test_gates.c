@@ -178,7 +178,7 @@ static const count_t expected[] = {
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
-    {"shell/shell.c", 7, 3, 4, 5, 1},
+    {"shell/shell.c", 7, 3, 6, 5, 1},
     {"shell/shell_core.c", 0, 0, 0, 0, 3},         // the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
@@ -188,7 +188,10 @@ static const count_t expected[] = {
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
     {"time/time_cmd.c", 8, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
-    {"cron/cron.c", 1, 0, 0, 0, 1},                // cron edits; its own channel is not the console
+    {"cron/cron.c", 1, 0, 1, 0, 1},                // cron edits; its own channel is not the console;
+                                                   // cron_restart_allowed(): root, or the runner
+    {"lua/lua_host.c", 0, 0, 1, 0, 0},             // `lua ps` names a root-started script "root"
+    {"lua/lua_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
     {"files/sdcard.c", 3, 0, 10, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 3, 0, 0},
@@ -236,7 +239,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 36, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 37, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
@@ -343,6 +346,7 @@ static const fn_gate_t fn_expected[] = {
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "wifi_command", 10, 0, 0, 0},
     {"shell/shell.c", "cmd_config", 0, 1, 0, 0},
+    {"shell/shell.c", "cmd_dmesg", 0, 0, 1, 0},
     {"shell/shell.c", "cmd_glitch", 1, 0, 0, 0},
     {"shell/shell.c", "cmd_health", 0, 0, 1, 0},
     {"shell/shell.c", "cmd_help", 0, 0, 1, 2},
@@ -356,6 +360,7 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "cmd_temp_cal", 1, 0, 0, 0},
     {"shell/shell.c", "run_crash", 1, 0, 0, 0},
     {"shell/shell.c", "run_load", 0, 0, 1, 0},
+    {"shell/shell.c", "restart_allowed", 0, 0, 1, 0},     // reboot, poweroff: root, or cron's runner
     {"shell/shell.c", "run_poweroff", 0, 0, 0, 1},
     {"shell/shell.c", "set_field", 1, 0, 0, 0},
     {"shell/shell.c", "tab_health_names", 0, 0, 1, 0},
@@ -648,6 +653,9 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"log", "log rotate at", "root"}, {"pin", "pin", "root"}, {"pin", "pin <n> watch", "root"},
         {"glitch", "glitch on", "root"}, {"glitch", "glitch off", "root"},
         {"temp", "temp cal", "change"},
+        // reboot, poweroff and the log (permissions.md §10)
+        {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},
+        {"dmesg", "dmesg [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-f <facility>]", "root"},
         // health run and full, the manual's installs
         {"health", "health run", "root"}, {"health", "health full", "root"},
         {"man", "man install [--clean] --from", "root"},

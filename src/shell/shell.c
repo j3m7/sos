@@ -346,8 +346,6 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "who               who is logged in, and who is in the chat\n");
     shell_printf(sh, "wall <message>    send a message to every other shell\n");
     shell_printf(sh, "chat              talk with the others in the chat room (Ctrl-D leaves)\n");
-    shell_printf(sh, "dmesg [-f <fac>]  system log, or one facility's (kern auth daemon user)\n");
-    shell_printf(sh, "dmesg -w [-f <fac>]  the last 10 lines, then new ones as they come\n");
     shell_printf(sh, "logger [-p <level>] <message>  add a line to the log\n");
     shell_printf(sh, "log               log levels\n");
     shell_printf(sh, "config            show the configuration\n");
@@ -372,7 +370,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
 #endif
-    shell_printf(sh, "<command> | more  read any command's output the same way (dmesg | more)\n");
+    shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
@@ -381,7 +379,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "tail -f [<n>] <file>  the last lines, then what is added (Ctrl-C stops)\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
 #endif
-    shell_printf(sh, "                  stages chain: dmesg | grep wifi | tail 5 | more\n");
+    shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
@@ -411,6 +409,8 @@ static void cmd_help(shell_t *sh) {
             shell_printf(sh, "setup             guided configuration\n");
             shell_printf(sh, "passwd            set or change the console password\n");
         }
+        shell_printf(sh, "dmesg [-f <fac>]  system log, or one facility's (kern auth daemon user)\n");
+        shell_printf(sh, "dmesg -w [-f <fac>]  the last 10 lines, then new ones as they come\n");
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
 #if SOS_HAVE_FILES
         shell_printf(sh, "log console|history|file <level>  set log levels (until reboot)\n");
@@ -469,8 +469,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "sync              write what the card still holds back\n");
 #endif
     shell_printf(sh, "poweroff          unmount the card: safe to cut power (--halt, console: "
-                     "and stop)\n");
-    shell_printf(sh, "reboot            restart the device\n");
+                     "and stop) (root)\n");
+    shell_printf(sh, "reboot            restart the device (root)\n");
 }
 
 // `load: core 0 12 % 9 % 7 %, core 1 0 % 0 % 3 % (1, 5, 15 min)`: uptime's second line.
@@ -1083,6 +1083,10 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void cmd_dmesg(shell_t *sh, char *args) {
+    if (!shell_is_root(sh)) {               // the log's lines are root's (permissions.md §10)
+        shell_refuse_root(sh, "dmesg");
+        return;
+    }
     int only = -1;
     bool follow = false, ok = true;
     for (char *w = args ? strtok(args, " ") : NULL; w && ok; w = strtok(NULL, " ")) {
@@ -2429,8 +2433,23 @@ static void run_crash(shell_t *sh, char *args) {
     shell_job_failed(sh);
 }
 
+// `reboot` and `poweroff` are root's (permissions.md §10). Until each scheduled entry has its own
+// owner (step 8) cron's runner may still use them, so that a scheduled restart keeps working.
+static bool restart_allowed(shell_t *sh, const char *what) {
+#if SOS_HAVE_FILES
+    return cron_restart_allowed(sh, what);
+#else
+    if (shell_is_root(sh))
+        return true;
+    shell_refuse_root(sh, what);
+    return false;
+#endif
+}
+
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
+    if (!restart_allowed(sh, "reboot"))
+        return;
 #if SOS_HAVE_FILES
     unsigned up_s;
     if (cron_reboot_refused(sh, &up_s)) {      // a scheduled task, soon after boot (#769)
@@ -2573,6 +2592,8 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void run_poweroff(shell_t *sh, char *args) {
+    if (!restart_allowed(sh, "poweroff"))
+        return;
     bool halt = args && !strcmp(args, "--halt");
     if (args && !halt) {
         shell_eprintf(sh, "usage: poweroff [--halt]\n");
@@ -3051,7 +3072,7 @@ static const shell_cmd_t commands[] = {
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
     {"chat", chat_cmd_chat, NULL, NULL, SHELL_SCREEN},          // its room is the screen's
-    {"dmesg", cmd_dmesg, NULL, dmesg_words, 0},
+    {"dmesg", cmd_dmesg, NULL, dmesg_words, SHELL_ROOT},
     {"logger", cmd_logger, NULL, logger_words, 0},
     {"log", cmd_log, NULL, log_words, 0},
     {"config", cmd_config, NULL, config_words, 0},

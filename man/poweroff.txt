@@ -2,7 +2,7 @@ NAME
     poweroff - get the board ready to lose power
 
 SYNOPSIS
-    poweroff
+    poweroff                              (root)
     poweroff --halt                       (console only)
 
 DESCRIPTION
@@ -32,17 +32,18 @@ DESCRIPTION
     After 'poweroff' the board still runs, without its card: file commands,
     SFTP, scripts and the log files fail or wait as after 'sd unmount', and
     the LED shows 3 short blinks. 'sd mount' (root) or 'reboot'
-    brings the card back. Any session may run it; a scheduled task may too.
+    brings the card back. Only root may run it (a user is refused); a
+    scheduled task may too, until each entry has an owner of its own.
 
     'poweroff --halt' does the same and then stops the board: the Wi-Fi
     link goes down (SSH sessions end without a goodbye), no command is
     taken any more, and the LED blinks fast and evenly, five times a
     second, until a reset or a power cycle. It also waits for a Lua script
     on core 1 to end, and is refused if one still runs after 10 s (a card
-    job is refused at once, as above). Serial console only, root over SSH
-    too (it says 'poweroff --halt: only on the serial console, ...'): it
-    takes the board away from everyone, and a login that halts the board
-    can't bring it back.
+    job is refused at once, as above). Serial console only (root over SSH
+    is refused too: it says 'poweroff --halt: only on the serial console,
+    ...'): it takes the board away from everyone, and a login that halts
+    the board can't bring it back.
 
 SEE ALSO
     sync, reboot, sd, led
