@@ -85,6 +85,12 @@
 #define TCP_WND_UPDATE_THRESHOLD    (2 * TCP_MSS)
 // The SSH server's sessions (src/ssh/pico-sshd): the small window and its TCP input buffer.
 #define PICO_SSHD_TCP_WND           SOS_TCP_WND_SMALL
+// A session's window until it is known to be SFTP (pico-sshd.h): a shell keeps this one, and its
+// rb_tcp_in (heap) is this size. CMakeLists.txt sets the segments (SOS_SSH_TCP_WND_INITIAL_SEGS).
+#ifndef SOS_SSH_TCP_WND_INITIAL_SEGS
+#define SOS_SSH_TCP_WND_INITIAL_SEGS 2
+#endif
+#define PICO_SSHD_TCP_WND_INITIAL   (SOS_SSH_TCP_WND_INITIAL_SEGS * TCP_MSS)
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 // What one SSH session may have queued for sending (pico-sshd.h). Each queued segment takes its
 // data from the heap (MEM_SIZE), plus 80 bytes: the heap's header (8), and the pbuf (16) with

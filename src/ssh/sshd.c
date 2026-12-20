@@ -925,6 +925,10 @@ void sshd_status(shell_t *sh) {
                      slot_shell[i] && sh == &slot_shell[i]->sh ? '*' : ' ', i + 1, who,
                      ssh_server_connection_state_name(ss->cstate), ss->sftp ? "sftp" : "shell",
                      secs / 60, secs % 60);
+        // Its receive windows (a shell keeps the initial ones, SFTP grows them) and its input.
+        shell_printf(sh, "       windows: tcp %lu, ssh %lu; in %lu bytes, %lu refused (input full)\n",
+                     (unsigned long)ss->tcp_wnd, (unsigned long)ss->ssh_wnd,
+                     (unsigned long)ss->rx_bytes, (unsigned long)ss->rx_refused);
     }
 
     // Detached shells: what they run only to the console and to the same user with the same key.

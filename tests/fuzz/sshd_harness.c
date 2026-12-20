@@ -172,6 +172,22 @@ static void pass(void) {
     }
     if (st->logins && reached < SH_LOGIN)
         reached = SH_LOGIN;
+    // A session's window: never more open than it has (the initial one, or an SFTP session's
+    // grown one), and rb_tcp_in holds all of it once it exists (pico-sshd.h). A credit given
+    // twice shows here: the fake lets a window grow up to TCP_WND.
+    for (unsigned i = 0; i < MAX_SESSIONS; i++) {
+        ssh_session_t *ss = ssh_server_session(st, i);
+        if (ss->client && ss->client->rcv_wnd > ss->tcp_wnd) {
+            fprintf(stderr, "session %u: window %u open, more than its %u\n", i,
+                    (unsigned)ss->client->rcv_wnd, (unsigned)ss->tcp_wnd);
+            abort();
+        }
+        if (ss->client && ss->rb_tcp_in.buf && ss->rb_tcp_in.size < ss->tcp_wnd) {
+            fprintf(stderr, "session %u: rb_tcp_in %zu smaller than its window %u\n", i,
+                    ss->rb_tcp_in.size, (unsigned)ss->tcp_wnd);
+            abort();
+        }
+    }
     app_pass();
 }
 

@@ -669,9 +669,16 @@ if (NOT SOS_CORE0_STACK_SIZE EQUAL 8192)
     message(FATAL_ERROR "SOS_CORE0_STACK_SIZE is ${SOS_CORE0_STACK_SIZE}: core 0's stack is the "
         "two scratch banks, 0x2000 bytes (config/ld/memory_ram.incl)")
 endif()
-# Concurrent SSH sessions. Each slot preallocates ~23K of buffers (TCP input sized to TCP_WND,
-# decrypted input, output); logins need ~25K transiently.
+# Concurrent SSH sessions. An idle shell session holds ~31 KB of heap (its buffers, wolfSSH's
+# session and channel, the shell), an idle SFTP one ~36 KB, up to ~73 KB while it transfers.
 set(SOS_SSH_MAX_SESSIONS 3 CACHE STRING "Maximum concurrent SSH sessions")
+# A session's receive windows until it is known to be SFTP, which then grows them (TCP to
+# PICO_SSHD_TCP_WND, config/lwipopts.h; SSH to DEFAULT_WINDOW_SZ, config/user_settings.h). A
+# shell keeps these for its life, and each costs that much heap: the TCP one in rb_tcp_in, the
+# SSH one in wolfSSH's channel buffer (src/ssh/pico-sshd/include/pico-sshd.h).
+set(SOS_SSH_TCP_WND_INITIAL_SEGS 2 CACHE STRING
+    "A shell session's TCP receive window, in segments (TCP_MSS)")
+set(SOS_SSH_WND_INITIAL 4096 CACHE STRING "A shell session's SSH channel window, in bytes")
 # Hardware watchdog: the main loop must come round within this time or the chip resets.
 # 0 disables it. RP2350 maximum is 16777 ms. The `ssh` command shows the longest SSH work step.
 set(SOS_WATCHDOG_MS 8000 CACHE STRING "Watchdog timeout in ms (0 = off)")
@@ -702,6 +709,8 @@ set_source_files_properties(src/time/timesync.c src/core/fault.c PROPERTIES
     COMPILE_DEFINITIONS SOS_BUILD_EPOCH=${SOS_BUILD_EPOCH}LL)
 target_compile_definitions(sos PRIVATE
     SOS_SSH_MAX_SESSIONS=${SOS_SSH_MAX_SESSIONS}
+    SOS_SSH_TCP_WND_INITIAL_SEGS=${SOS_SSH_TCP_WND_INITIAL_SEGS}
+    SOS_SSH_WND_INITIAL=${SOS_SSH_WND_INITIAL}
     SOS_WATCHDOG_MS=${SOS_WATCHDOG_MS}
     SOS_CONSOLE_IDLE_LOCK_MIN=${SOS_CONSOLE_IDLE_LOCK_MIN}
     SOS_NTS_SERVER="${SOS_NTS_SERVER}"

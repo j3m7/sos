@@ -8,7 +8,10 @@ DESCRIPTION
     The host key fingerprint, the sessions in use and connections refused
     because all were busy, connections refused from a penalized address or
     dropped before login, logins so far, and each session: user and address,
-    state, shell or SFTP, how long. Yours is marked '*'. The longest single
+    state, shell or SFTP, how long, and under it its receive windows (TCP
+    and SSH, in bytes: a shell keeps the small ones, an SFTP session grows
+    them for its transfers), the bytes received, and how often input arrived
+    with its buffer full. Yours is marked '*'. The longest single
     SSH work step is shown too, a guide to the watchdog's margin. Shells kept
     after their connection dropped are listed under the sessions, as 'd1',
     'd2', named by user with the key's label ('alice (laptop)'),

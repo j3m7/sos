@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""SSH: the key exchange, a login, a command's round trip, a keystroke's echo, output."""
+"""SSH: the key exchange, a login, a command's round trip, a keystroke's echo, a paste, output."""
 
 import importlib.util
 import os
 import re
+import select
 import subprocess
 import time
 
@@ -22,7 +23,50 @@ FIGURES = [
     ("ssh.echo.p50", "ms", "lower", "a typed character's echo, median"),
     ("ssh.echo.p90", "ms", "lower", "a typed character's echo, 90th percentile"),
     ("ssh.output", "KB/s", "higher", "`cat` of the text file to the terminal (card)"),
+    ("ssh.paste", "KB/s", "higher", "64 KB pasted at the prompt (lines cleared with Ctrl-U)"),
+    ("ssh.output.gen", "KB/s", "higher", "125 KB a Lua loop prints to the terminal (no card)"),
 ]
+
+PASTE_LINE = 200                    # bytes of each pasted line, under the shell's 256
+PASTE_LINES = 320                   # 64,000 bytes in all
+GEN_LINES = 1600                    # 80 bytes each with the newline: 128,000 bytes
+
+
+def paste(ch, timeout=120.0):
+    """Seconds to paste PASTE_LINES lines at the prompt, each cleared with Ctrl-U (nothing runs),
+    then `echo` a marker: what the session takes in, with the echo a terminal paste brings.
+
+    Written as the board takes it and read as it comes: the board stops reading while its echo
+    waits to go out (pico-sshd's flow control), so writing it all first would wait for ever."""
+    ch.drain(quiet=0.2, limit=2.0)
+    marker = "paste-done-%d" % int(time.monotonic() * 1000)
+    body = b"".join((b"p" * PASTE_LINE) + b"\x15" for _ in range(PASTE_LINES))
+    body += ("echo " + marker + "\r").encode()
+    # Its output starts a line; the echo of the line typed has "echo " before it.
+    want = ("\n" + marker + "\r\n").encode()
+    seen = bytearray()
+    t0 = time.monotonic()
+    while True:
+        if time.monotonic() - t0 > timeout:
+            ch.write("\x03")
+            raise benchlib.Failed(f"paste: no marker in {timeout:.0f} s",
+                                  f"{len(body)} bytes still to send")
+        w = [ch.fd] if body else []
+        r, w, _ = select.select([ch.fd], w, [], 0.5)
+        if w:
+            n = os.write(ch.fd, body[:4096])
+            body = body[n:]
+        if r:
+            data = os.read(ch.fd, 65536)
+            if not data:
+                raise benchlib.Failed("paste: connection closed")
+            seen += data
+            if want in seen[-8192:]:
+                dt = time.monotonic() - t0
+                ch.wait_for(benchlib.PROMPT_RE + r"$", 20)
+                return dt
+            if len(seen) > 1 << 20:
+                del seen[:-8192]
 
 
 def run(b):
@@ -74,6 +118,20 @@ def run(b):
         worst = max(worst, s[-1])
     b.add("ssh.echo.p50", p50, extra={"characters": len(s), "max": round(worst, 1)})
     b.add("ssh.echo.p90", p90)
+
+    nbytes = PASTE_LINES * (PASTE_LINE + 1)
+    b.add("ssh.paste", b.repeat(lambda: nbytes / 1024 / paste(b.ssh)))
+
+    gen = ("lua -e 'local s = string.rep(\"g\", 79) for i = 1, %d do print(s) end'"
+           % GEN_LINES)
+    probe = b.out("lua -e 'print(1+1)'")
+    if probe.strip().endswith("2"):
+        b.add("ssh.output.gen", b.rate(
+            gen, GEN_LINES * 80, timeout=120,
+            check=lambda o: None if o.count("g" * 79) >= GEN_LINES - 2
+            else f"{o.count('g' * 79)} lines, not {GEN_LINES}"))
+    else:
+        b.skip(["ssh.output.gen"], "no Lua in this build")
 
     if not b.data:
         b.skip(["ssh.output"], "no card")

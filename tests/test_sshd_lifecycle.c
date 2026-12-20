@@ -147,16 +147,16 @@ TEST(penalties_survive_rotation) {
 
 // --- #678: a session's receive window ------------------------------------------------------
 
-// TCP_WND is fetch's window; a session is held to PICO_SSHD_TCP_WND at accept, the size of its
-// TCP input buffer, and gives the rest back before tcp_close(), so a client that hangs up after
+// TCP_WND is fetch's window; a session is held to PICO_SSHD_TCP_WND_INITIAL at accept, the size
+// of its TCP input buffer (an SFTP session grows it later, test_sshd_rings.c), and gives the rest back before tcp_close(), so a client that hangs up after
 // everything was read gets a FIN, not a reset. A refused connection never reads: TCP_WND.
 TEST(session_window_held_and_given_back) {
-    CHECK(PICO_SSHD_TCP_WND < TCP_WND);             // the case this test is about
+    CHECK(PICO_SSHD_TCP_WND_INITIAL < TCP_WND);     // the case this test is about
     sh_begin(SH_FRESH);
     fake_conn_t *c = fake_connect(IP4(10, 0, 4, 1), 44000);
     sh_pass();
     CHECK(c != NULL && fake_conn_open(c));
-    CHECK_EQ(fake_conn_window_max(c), (size_t)PICO_SSHD_TCP_WND);
+    CHECK_EQ(fake_conn_window_max(c), (size_t)PICO_SSHD_TCP_WND_INITIAL);
     static const uint8_t hello[] = "SSH-2.0-OpenSSH_9.9\r\n";
     fake_data(c, hello, sizeof(hello) - 1, 1);
     for (int p = 0; p < 4; p++) {

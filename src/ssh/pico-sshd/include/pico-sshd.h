@@ -56,6 +56,36 @@
 #define PICO_SSHD_TCP_WND TCP_WND
 #endif
 
+/* A session's TCP receive window, and its rb_tcp_in, until it is known to be an SFTP session
+   (at most PICO_SSHD_TCP_WND): a shell keeps this one. An SFTP session grows both to
+   PICO_SSHD_TCP_WND once its subsystem request is seen (ssh_session_login_buffers()); a
+   window offered can grow, never shrink. */
+#ifndef PICO_SSHD_TCP_WND_INITIAL
+#define PICO_SSHD_TCP_WND_INITIAL PICO_SSHD_TCP_WND
+#endif
+#ifdef TCP_WND		/* lwIP's options (a host test's stub may have none) */
+#if PICO_SSHD_TCP_WND_INITIAL > PICO_SSHD_TCP_WND
+#error "PICO_SSHD_TCP_WND_INITIAL must not exceed PICO_SSHD_TCP_WND"
+#endif
+#endif
+
+/* The same for the SSH channel's window, which is also the size of wolfSSH's channel input
+   buffer: every channel opens with PICO_SSHD_SSH_WND_INITIAL, an SFTP one grows to
+   PICO_SSHD_SSH_WND (wolfSSH_ChannelGrowWindow(), src/ssh/patches/wolfssh-channel-grow.patch). */
+#ifndef PICO_SSHD_SSH_WND
+#ifdef DEFAULT_WINDOW_SZ
+#define PICO_SSHD_SSH_WND DEFAULT_WINDOW_SZ
+#else
+#define PICO_SSHD_SSH_WND (128 * 1024)    /* wolfSSH's default (wolfssh/internal.h) */
+#endif
+#endif
+#ifndef PICO_SSHD_SSH_WND_INITIAL
+#define PICO_SSHD_SSH_WND_INITIAL PICO_SSHD_SSH_WND
+#endif
+#if PICO_SSHD_SSH_WND_INITIAL > PICO_SSHD_SSH_WND
+#error "PICO_SSHD_SSH_WND_INITIAL must not exceed PICO_SSHD_SSH_WND"
+#endif
+
 /* What a session may have queued for sending and not yet acknowledged, in bytes (at most
    TCP_SND_BUF): tcp_write() copies that much into lwIP's heap (MEM_SIZE), which all
    connections share. Set when a connection is accepted (pcb->snd_buf): lwIP takes from it
@@ -156,6 +186,11 @@ typedef struct ssh_session_t {
 	uint16_t term_rows;                /* ... and its height */
 	volatile bool resized;             /* a window-change changed the size: sshd.c tells a
 	                                      running full-screen program (KEY_RESIZED) */
+	/* Receive windows and input, shown by SOS's `ssh` (to measure the windows' cost). */
+	uint32_t tcp_wnd;                  /* the TCP window this connection has (rb_tcp_in holds it) */
+	uint32_t ssh_wnd;                  /* the SSH channel window given; 0 before the channel */
+	volatile uint32_t rx_bytes;        /* (irq) bytes received from TCP */
+	volatile uint32_t rx_refused;      /* (irq) receives refused with rb_tcp_in full (ERR_MEM) */
 } ssh_session_t;
 
 /* Room for the "all sessions are in use" reply: version string plus disconnect packet. */

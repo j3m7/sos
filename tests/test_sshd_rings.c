@@ -5,7 +5,9 @@
 // wolfSSH over the fake lwIP (tests/fuzz/sshd_harness.h), the server starting logged in with the
 // client's messages in the clear: a shell login gets them; an SFTP session, served by wolfSSH's
 // SFTP code on the channel itself, gets none, and stays SFTP when the client then asks for a
-// shell (on its channel or a second one).
+// shell (on its channel or a second one). And the receive windows: a shell keeps the initial TCP
+// and SSH windows (rb_tcp_in and wolfSSH's channel buffer that size), an SFTP session grows both,
+// tells the client, and gives the whole TCP window back at close.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +18,8 @@
 #include "fuzz/sshd_harness.h"
 #include "pico-sshd.h"
 #include "test.h"
+
+#include <wolfssh/internal.h>               // the channel's buffer, to check its size
 
 static uint8_t msgs[4096];
 static size_t nmsgs;
@@ -104,6 +108,33 @@ static void send_all(void) {
 
 static ssh_session_t *session0(void) {
     return ssh_server_session(sh_server(), 0);
+}
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+// The bytes the server's CHANNEL_WINDOW_ADJUSTs gave the client in all (its packets are in the
+// clear here).
+static uint32_t window_adjusts(void) {
+    size_t len;
+    uint32_t total = 0;
+    const uint8_t *out = fake_conn_output(sh_conn(0), &len);
+    for (size_t off = 0; out && off + 6 <= len;) {
+        uint32_t plen = get32(out + off);
+        if (plen < 2 || off + 4 + plen > len)
+            break;
+        if (out[off + 5] == 93 && plen >= 1 + 1 + 8)    // type, channel, bytes to add
+            total += get32(out + off + 10);
+        off += 4 + plen;
+    }
+    return total;
+}
+
+// The size of wolfSSH's input buffer for the session's channel: its window's.
+static uint32_t channel_buffer(ssh_session_t *ss) {
+    WOLFSSH_CHANNEL *ch = wolfSSH_ChannelNext(ss->ssh, NULL);
+    return ch ? ch->inputBuffer.bufferSz : 0;
 }
 
 TEST(a_shell_login_gets_the_shell_buffers) {
@@ -200,7 +231,73 @@ TEST(a_second_channel_on_an_sftp_connection_ends_it) {
     sh_end();
 }
 
+// --- the receive windows ---------------------------------------------------------------------
+
+TEST(a_shell_keeps_the_initial_windows) {
+    CHECK(PICO_SSHD_TCP_WND_INITIAL < PICO_SSHD_TCP_WND);   // the cases these tests are about
+    CHECK(PICO_SSHD_SSH_WND_INITIAL < PICO_SSHD_SSH_WND);
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, false);
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_LOGIN);
+    ssh_session_t *ss = session0();
+    CHECK_EQ(ss->tcp_wnd, (uint32_t)PICO_SSHD_TCP_WND_INITIAL);
+    CHECK_EQ(ss->rb_tcp_in.size, (size_t)PICO_SSHD_TCP_WND_INITIAL);
+    CHECK_EQ(fake_conn_window_max(sh_conn(0)), (size_t)PICO_SSHD_TCP_WND_INITIAL);
+    CHECK_EQ(ss->ssh_wnd, (uint32_t)PICO_SSHD_SSH_WND_INITIAL);
+    CHECK_EQ(channel_buffer(ss), (uint32_t)PICO_SSHD_SSH_WND_INITIAL);
+    CHECK_EQ(window_adjusts(), 0u);
+    CHECK(ss->rx_bytes > 0);
+    CHECK_EQ(ss->rx_refused, 0u);
+    sh_end();
+}
+
+TEST(an_sftp_session_grows_both_windows) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    ssh_session_t *ss = session0();
+    CHECK_EQ(ss->tcp_wnd, (uint32_t)PICO_SSHD_TCP_WND);
+    CHECK_EQ(ss->rb_tcp_in.size, (size_t)PICO_SSHD_TCP_WND);
+    CHECK_EQ(fake_conn_window_max(sh_conn(0)), (size_t)PICO_SSHD_TCP_WND);
+    CHECK_EQ(ss->ssh_wnd, (uint32_t)PICO_SSHD_SSH_WND);
+    CHECK_EQ(channel_buffer(ss), (uint32_t)PICO_SSHD_SSH_WND);
+    // The client was told: the difference, on top of what the INIT it sent was given back.
+    CHECK(window_adjusts() >= (uint32_t)(PICO_SSHD_SSH_WND - PICO_SSHD_SSH_WND_INITIAL));
+    sh_end();
+}
+
+// The grown window is given back whole before tcp_close(): a client that hangs up after its
+// transfer gets a FIN, not a reset (as a shell does, test_sshd_lifecycle.c).
+TEST(an_sftp_session_closes_cleanly_after_growing) {
+    nmsgs = 0;
+    channel_open(0);
+    channel_request(0, true);
+    sftp_init();
+    sh_begin(SH_LOGGED_IN);
+    send_all();
+    CHECK_EQ(sh_reached(), SH_SFTP);
+    fake_conn_t *c = sh_conn(0);
+    fake_fin(c);
+    for (int p = 0; p < 6; p++) {
+        fake_all_ack();
+        sh_pass();
+    }
+    CHECK(!fake_conn_open(c));
+    CHECK(!fake_conn_closed_with_rst(c));
+    sh_end();
+}
+
 TEST_MAIN(
+    RUN(a_shell_keeps_the_initial_windows);
+    RUN(an_sftp_session_grows_both_windows);
+    RUN(an_sftp_session_closes_cleanly_after_growing);
     RUN(a_shell_login_gets_the_shell_buffers);
     RUN(an_sftp_session_gets_none);
     RUN(an_sftp_sessions_traffic_isnt_typing);
