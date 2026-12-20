@@ -403,7 +403,109 @@ TEST(the_verified_login_is_decided_by_name_and_key) {
     CHECK_EQ(user, SHELL_UID_NOBODY);
 }
 
+// One session of `uid` as pico-sshd makes it: the verified login (auth_verified_cb, the session
+// still in CS_ACCEPT, its own record empty), the key and user recorded, the handshake done
+// (CS_CONNECT). The step hook then runs in the same pass, before sshd_poll() (server.c), as it
+// does when the client's first request is already there.
+static bool sftp_session_opens(unsigned slot, uint16_t uid, uint32_t id, bool *first_pass_valid) {
+    ssh_session_t *ss = &sessions[slot];
+    uint16_t user = SHELL_UID_NOBODY;
+    if (!server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"alice", 5, key_a,
+                                  sizeof(key_a), &user))
+        return false;
+    CHECK_EQ(user, uid);
+    ss->cstate = CS_ACCEPT;
+    ss->auth_user = user;
+    memcpy(ss->auth_key, key_a, sizeof(key_a));
+    ss->auth_key_len = sizeof(key_a);
+    ss->sftp = true;
+    ss->cstate = CS_CONNECT;
+    ss->session_id = id;
+    server->sftp_step_cb(server->auth_cb_ctx, ss);
+    *first_pass_valid = stub_sftp_valid;
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+    sshd_poll();
+    return true;
+}
+
+// The session ends the way a client's does: the server disconnects (CS_CLOSING), the client
+// closes, the slot is free.
+static void sftp_session_closes(unsigned slot) {
+    ssh_session_t *ss = &sessions[slot];
+    ss->cstate = CS_CLOSING;
+    sshd_poll();
+    ss->cstate = CS_NONE;
+    ss->auth_key_len = 0;
+    ss->auth_user = SHELL_UID_NOBODY;
+    sshd_poll();
+}
+
+// #1458: one user's quick sequential SFTP sessions, each closed before the next opens, are all
+// admitted and all served from their first pass on, whichever slot they get.
+TEST(sequential_sftp_sessions_of_one_user_are_all_admitted_and_served) {
+    reset();
+    uint16_t alice = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;
+    for (unsigned n = 0; n < 12; n++) {
+        unsigned slot = n % SOS_SSH_MAX_SESSIONS;
+        bool first_pass_valid = false;
+        stub_disconnects = 0;
+        CHECK(sftp_session_opens(slot, alice, 100 + n, &first_pass_valid));
+        CHECK(first_pass_valid);                // not refused in the pass the handshake ended in
+        CHECK_EQ(stub_disconnects, 0);
+        CHECK(stub_sftp_uid == alice);
+        sftp_session_closes(slot);
+    }
+    CHECK(strstr(stub_log, "refused") == NULL);
+}
+
+// The limit stays: a user's third session at once is refused, the seat kept for root; the
+// refusal frees nothing and a closed session gives its seat back.
+TEST(a_users_limit_and_roots_seat_stay) {
+    reset();
+    uint16_t alice = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;
+    bool v;
+    CHECK(sftp_session_opens(0, alice, 200, &v));
+    CHECK(sftp_session_opens(1, alice, 201, &v));
+    uint16_t user = SHELL_UID_NOBODY;
+    CHECK(!server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"alice", 5, key_a,
+                                    sizeof(key_a), &user));
+    CHECK(strstr(stub_log, "the last session is kept for root") != NULL);
+    sftp_session_closes(1);
+    CHECK(sftp_session_opens(1, alice, 202, &v));
+    // root takes the third seat
+    user = SHELL_UID_NOBODY;
+    CHECK(server->auth_verified_cb(server->auth_cb_ctx, (const byte *)"root", 4, key_a,
+                                   sizeof(key_a), &user));
+    CHECK_EQ(user, 0);
+}
+
+// A session the limit would refuse (a third of one user's, past what verified_cb() let through)
+// is not served in its first pass either, and sshd_poll() ends it.
+TEST(the_first_pass_serves_nothing_past_the_limit) {
+    reset();
+    uint16_t alice = 0;
+    CHECK(config_user_add(&cfg, "alice", &alice) == NULL);
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;
+    bool v;
+    CHECK(sftp_session_opens(0, alice, 300, &v));
+    CHECK(sftp_session_opens(1, alice, 301, &v));
+    login_as(2, key_a, sizeof(key_a), alice, 302);
+    sessions[2].sftp = true;
+    server->sftp_step_cb(server->auth_cb_ctx, &sessions[2]);
+    CHECK(stub_sftp_serving && !stub_sftp_valid);
+    server->sftp_step_cb(server->auth_cb_ctx, NULL);
+    sshd_poll();
+    CHECK(stub_disconnected[2]);
+}
+
 int main(void) {
+    RUN(the_first_pass_serves_nothing_past_the_limit);
+    RUN(sequential_sftp_sessions_of_one_user_are_all_admitted_and_served);
+    RUN(a_users_limit_and_roots_seat_stay);
     RUN(an_sftp_step_names_its_user_and_whether_the_login_is_valid);
     RUN(key_del_ends_its_shell);
     RUN(key_del_ends_its_sftp);
