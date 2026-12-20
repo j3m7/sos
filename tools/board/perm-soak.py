@@ -113,7 +113,7 @@ def sftp_strict_refused(stderr, n):
     lines = stderr.splitlines()
     denied = sum(1 for x in lines if DENIED_RE.search(x))
     hidden = [x for x in lines if NOTFOUND_RE.search(x) and not DENIED_RE.search(x)]
-    if denied >= n and not hidden:
+    if denied == n and not hidden:          # one line per refused command: no more, no less
         return True, ""
     return False, (f"{max(n - denied, len(hidden))} of {n} sftp commands were not refused with "
                    f"\"Permission denied\"; sftp said: {stderr.strip()[:400]!r}")
