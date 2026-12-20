@@ -72,8 +72,8 @@
 // Receive windows (#678). One connection takes at most window / round-trip time: with 8 segments
 // about 119 KB/s at 96 ms, which is what held fetch back. TCP_WND, lwIP's ceiling, is fetch's
 // window. Every other connection (SSH sessions, http, mail, NTS-KE, Lua) is held to
-// SOS_TCP_WND_SMALL by net/tcpwnd.h right after it is set up, so its receive buffer (each SSH
-// session preallocates one) stays 8 segments. Only fetch's TLS receive buffer grows, while a
+// SOS_TCP_WND_SMALL by net/tcpwnd.h right after it is set up (the SSH server holds its sessions
+// smaller still, below), so its receive buffer stays 8 segments. Only fetch's TLS receive buffer grows, while a
 // fetch runs.
 #ifndef SOS_TCP_WND_FETCH_SEGS
 #define SOS_TCP_WND_FETCH_SEGS      16
@@ -85,6 +85,12 @@
 #define TCP_WND_UPDATE_THRESHOLD    (2 * TCP_MSS)
 // The SSH server's sessions (src/ssh/pico-sshd): the small window and its TCP input buffer.
 #define PICO_SSHD_TCP_WND           SOS_TCP_WND_SMALL
+// A session's window until it is known to be SFTP (pico-sshd.h): a shell keeps this one, and its
+// rb_tcp_in (heap) is this size. CMakeLists.txt sets the segments (SOS_SSH_TCP_WND_INITIAL_SEGS).
+#ifndef SOS_SSH_TCP_WND_INITIAL_SEGS
+#define SOS_SSH_TCP_WND_INITIAL_SEGS 2
+#endif
+#define PICO_SSHD_TCP_WND_INITIAL   (SOS_SSH_TCP_WND_INITIAL_SEGS * TCP_MSS)
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 // What one SSH session may have queued for sending (pico-sshd.h). Each queued segment takes its
 // data from the heap (MEM_SIZE), plus 80 bytes: the heap's header (8), and the pbuf (16) with

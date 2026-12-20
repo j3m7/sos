@@ -367,7 +367,7 @@ sftp> get notes.txt
   ~0.1 s.
 - An upload is synced to the card about once a second while it runs, so `ls` shows how far it
   has got and a reset loses at most the last second of it (see above).
-- Each session uses up to ~100 KB of heap while transferring. A transfer's open files count as in
+- Each session uses about 73 KB of heap while transferring (35 KB idle). A transfer's open files count as in
   use, like a running `cp` (see above); a client that disconnects mid-transfer releases them.
 - SFTP keeps at most 8 files and directories open at once, over all sessions; of those, at most
   4 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). One more is refused with a

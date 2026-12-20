@@ -36,6 +36,7 @@ typedef int8_t err_t;
 #define TCP_WND          (16 * TCP_MSS)        // SOS_TCP_WND_FETCH_SEGS
 #define SOS_TCP_WND_SMALL (8 * TCP_MSS)
 #define PICO_SSHD_TCP_WND SOS_TCP_WND_SMALL
+#define PICO_SSHD_TCP_WND_INITIAL (2 * TCP_MSS) // SOS_SSH_TCP_WND_INITIAL_SEGS's default
 typedef u16_t tcpwnd_size_t;
 #define TCP_SND_BUF      (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
@@ -70,6 +71,10 @@ struct tcp_pcb {
     // The receive window as lwIP keeps it: the fake mirrors its own count here, takes what the
     // accept callback sets, and checks it at tcp_close() (less than TCP_WND open: a reset).
     tcpwnd_size_t rcv_wnd, rcv_ann_wnd;
+    // The next sequence number expected and the edge the window is announced up to: server.c
+    // sets the edge at accept; the fake doesn't model announcements (both stay as set).
+    u32_t rcv_nxt, rcv_ann_right_edge;
+    u16_t flags;                // tcp_set_flags() (TF_ACK_NOW: the fake sends nothing for it)
     // The fake's own (fake_lwip.c).
     struct fake_conn *fake;
 };
@@ -90,6 +95,8 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len);
 err_t tcp_close(struct tcp_pcb *pcb);
 void tcp_abort(struct tcp_pcb *pcb);
 void tcp_nagle_disable(struct tcp_pcb *pcb);
+#define TF_ACK_NOW 0x02U
+#define tcp_set_flags(pcb, set_flags) ((pcb)->flags = (u16_t)((pcb)->flags | (set_flags)))
 #define TCP_PRIO_MIN    1
 #define TCP_PRIO_NORMAL 64
 #define TCP_PRIO_MAX    127
