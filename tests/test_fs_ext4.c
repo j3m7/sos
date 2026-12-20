@@ -2264,6 +2264,8 @@ TEST(a_mode_or_owner_change_joins_the_group) {
     CHECK_EQ(st.mode, 0640);
     CHECK_EQ(st.uid, 1001);
     CHECK_EQ(st.gid, 1002);
+    fs_file_t refused;
+    CHECK_EQ(fs_open(&refused, &FS_USER, "/a", FS_O_READ), FS_ACCES);
     reader = &FS_SYSTEM;                // the file is 1001's now, and 0640: nobody may not read it
     CHECK(holds("/a", 9000));
     reader = &FS_USER;

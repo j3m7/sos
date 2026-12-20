@@ -187,7 +187,7 @@ static int live(int node, uint32_t serial);
 // An entry's identity, as the ext4 backend gives an inode's: a number that the next file made
 // may take once this one is gone, and a generation that is new each time.
 static fs_id_t id_of(int i) {
-    if (i < 0)
+    if (i < 0 || i >= FS_MEM_ENTRIES)
         return (fs_id_t){ ROOT_INO, 0 };
     return (fs_id_t){ FIRST_INO + (uint32_t)i, nodes[i].serial };
 }
@@ -231,7 +231,7 @@ typedef struct {
 } walk_t;
 
 static bool is_dir(int i) {
-    return i == ROOT || (i >= 0 && nodes[i].dir);
+    return i == ROOT || (i >= 0 && i < FS_MEM_ENTRIES && nodes[i].dir);
 }
 
 static node_t *node_at(int i) {
@@ -353,6 +353,8 @@ static int node_new(int parent, const char *name, bool dir, const fs_owner_t *ow
 }
 
 static void node_free(int i) {
+    if (i < 0 || i >= FS_MEM_ENTRIES)
+        return;
     used_bytes -= nodes[i].size;
     free(nodes[i].data);
     nodes[i] = (node_t){ 0 };
@@ -784,7 +786,7 @@ static fs_err_t m_remove(const fs_cred_t *who, const char *path) {
 
 // Whether directory `inner` is `outer` or under it.
 static bool under(int inner, int outer) {
-    for (int i = inner; i != ROOT; i = nodes[i].parent)
+    for (int i = inner; i >= 0 && i < FS_MEM_ENTRIES; i = nodes[i].parent)
         if (i == outer)
             return true;
     return false;

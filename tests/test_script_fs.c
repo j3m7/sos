@@ -398,6 +398,7 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     };
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         card();
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);     // as the layout leaves the top
         put_as(rows[i].owner, rows[i].mode, "/s.sh", "echo\n");
         shell_of(SHELL_UID_ROOT);
         CHECK(resolved("/s.sh") != NULL);
@@ -411,7 +412,27 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
         CHECK_EQ(said[0], '\0');
         card_end();
     }
+    // Root's own file, nobody else may write it, in a directory a user owns: that user may
+    // rename another file over it before it is read.
     card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    put_as(0, 0644, "/home/alice/s.sh", "echo\n");
+    shell_of(SHELL_UID_ROOT);
+    CHECK(resolved("/home/alice/s.sh") != NULL);
+    CHECK(strstr(said, "is in a directory that isn't root's alone") != NULL);
+    card_end();
+    card();                                              // ... and none in a sticky one
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/inbox", 01777), FS_OK);
+    put_as(0, 0644, "/inbox/s.sh", "echo\n");
+    shell_of(SHELL_UID_ROOT);
+    CHECK(resolved("/inbox/s.sh") != NULL);
+    CHECK_EQ(said[0], '\0');
+    card_end();
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
     shell_of(SHELL_UID_ROOT);
     CHECK(resolved("/missing.sh") != NULL);              // not there: the read says so, not this
     CHECK_EQ(said[0], '\0');

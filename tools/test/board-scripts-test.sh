@@ -414,7 +414,7 @@ PY
 # (the name is read from `ssh -G`: no connection is made).
 for tool in man-install tz-install; do
     out=$("$root/tools/$tool.sh" nobody@board.invalid 2>&1); rc=$?
-    [[ $rc -eq 2 && $out == *"only root may write"* && $out == *"$tool.sh root@board.invalid"* ]] ||
+    [[ $rc -eq 2 && $out == *"only root may install"* && $out == *"$tool.sh root@board.invalid"* ]] ||
         fail "$tool.sh with another login: rc $rc: $out"
 done
 
