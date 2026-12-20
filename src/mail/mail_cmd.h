@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mail/mailpath.h"
 #include "shell/shell.h"
 
 extern const shell_cmd_t mail_commands[];
@@ -24,6 +25,18 @@ extern const shell_cmd_t mail_commands[];
 bool mail_lock_take(void);
 void mail_lock_release(void);
 void mail_help(shell_t *sh);
+
+// Whose account the shell names with `spec` (mail/mailpath.h): the shell's user is the caller, and
+// only root may name another user's. Into *ref, with the owner's credential (the one every file
+// call of the account runs with). False after saying why (and shell_job_failed()). A shell with
+// no user, cron's runner, names root's accounts until a schedule is per user (permissions.md §15,
+// step 8): its entries are root's, as only the console writes the table.
+bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref);
+// The same without a word: NULL, or why not (for the jobs the reader runs, which keep what is said).
+const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref);
+
+// The uid mail takes the shell's accounts to be: its user's (cron's runner is nobody's: none).
+uint16_t mail_caller_uid(const shell_t *sh);
 
 // What the mail reader (docs/design/mail-reader.md) runs, one implementation for it and for the
 // commands of the same name. The jobs below print what the command prints and are run under

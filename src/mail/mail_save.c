@@ -6,8 +6,8 @@
 //   2. COPY: that part's byte range again, through its transfer decoding, into a staged file;
 //      then the stage committed over the chosen name.
 //
-// Through the file layer (src/fs) as the shell that runs the command (files_cred()), for the
-// message read, the directories made and the stage alike: all mail data in /var/mail.
+// Through the file layer (src/fs) as the account's owner (mail_ref_t), for the message read, the
+// directories made and the stage alike: all mail data in the owner's /var/mail/<uid>.
 
 #include "mail/mail_save.h"
 
@@ -23,6 +23,7 @@
 #include "fs/fs.h"
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
+#include "mail/mailpath.h"
 #include "mail/mime.h"
 
 #define PATH_MAX_ 320
@@ -32,7 +33,7 @@ enum { S_FIND, S_COPY };
 
 typedef struct {
     shell_t *sh;
-    const fs_cred_t *who;               // the shell's (files_cred()), for every call
+    const fs_cred_t *who;               // the account's owner's, for every call
     char dir[PATH_MAX_];
     char target[PATH_MAX_];
     char want[MIME_PART_NUM_MAX];
@@ -172,9 +173,8 @@ static bool start_copy(save_t *s) {
                  s->want);
         return fail(s, why);
     }
-    (void)fs_mkdir(s->who, CARD_MAIL_SAVED);    // exists already, or the next mkdir says why
-    fs_err_t err = fs_mkdir(s->who, s->dir);
-    if (err != FS_OK && err != FS_EXIST)
+    fs_err_t err = mail_make_dirs(s->who, s->dir);  // /var/mail/<uid>/_saved/<account>
+    if (err != FS_OK)
         return fail(s, "can't make the directory for saved parts");
     if (!choose_target(s))
         return fail(s, "no free name for it (more than 99 with that name; -f replaces)");
@@ -252,8 +252,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
     return false;
 }
 
-bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool force,
-                     const char *dir) {
+bool mail_save_start(shell_t *sh, const fs_cred_t *who, const char *msg_path, const char *part,
+                     bool force, const char *dir) {
     // Embeds file handles and their buffers: FS_HEAP_FILES (#1166)
     save_t *s = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(save_t) + mime_parse_size());
     if (!s) {
@@ -263,7 +263,7 @@ bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool f
         return false;
     }
     s->sh = sh;
-    s->who = files_cred(sh);
+    s->who = who;
     s->force = force;
     if (snprintf(s->dir, sizeof(s->dir), "%s", dir) >= (int)sizeof(s->dir) ||
         snprintf(s->want, sizeof(s->want), "%s", part) >= (int)sizeof(s->want))
@@ -314,7 +314,13 @@ void mail_save_cmd(shell_t *sh, const char *account, const char *number, const c
         shell_job_failed(sh);
         return;
     }
+    mail_ref_t ref;
     char dir[PATH_MAX_];
-    snprintf(dir, sizeof(dir), "%s/%s", CARD_MAIL_SAVED, account);  // a checked account name
-    mail_save_start(sh, path, part, force, dir);
+    if (!mail_ref_for(sh, "mail save", account, &ref) ||        // checked once more, as the owner's
+        !mail_path(MAIL_P_SAVED, &ref, NULL, dir, sizeof(dir))) {
+        mail_lock_release();
+        shell_job_failed(sh);
+        return;
+    }
+    mail_save_start(sh, ref.who, path, part, force, dir);
 }

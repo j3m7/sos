@@ -27,7 +27,7 @@
 #
 # The slot must be yours (tools/board/lock.sh take --who NAME --expect T), and the board on an
 # image with `mail`. It changes the card (the account file while it runs; with --sync, the
-# account's mail in /var/mail/<account>, which `rm` can't remove and is left for the next run)
+# account's mail in /var/mail/0/<account>, which `rm` can't remove and is left for the next run)
 # and nothing else: no settings, no flashing. Exits 0 when every step passes (or skipped), 1 when
 # one fails, 2 when it couldn't run, 3 when none failed but the board refused a step up front for
 # want of memory ("not enough free memory ..."): a clean refusal under load, reported as
@@ -54,10 +54,12 @@ import boardio  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ACCOUNT = "t1"                                  # the account name used on the board
-ACCTS = "/var/conf/mail"                        # core/cardpaths.h CARD_MAIL_ACCOUNTS
-DRAFTS = "/var/mail/_drafts/" + ACCOUNT         # CARD_MAIL_DRAFTS (email-send.md §2)
-OUTS = "/var/mail/_out/" + ACCOUNT              # CARD_MAIL_OUT
-MAILROOT = "/var/mail"                          # CARD_MAIL
+# The account is root's (the console adds it, as uid 0): per user since permissions.md §9, so its
+# file is /var/conf/mail/0/<name> and the rest of it in /var/mail/0/ (mail/mailpath.h).
+ACCTS = "/var/conf/mail/0"                      # core/cardpaths.h CARD_MAIL_ACCOUNTS/<uid>
+MAILROOT = "/var/mail/0"                        # CARD_MAIL/<uid>
+DRAFTS = MAILROOT + "/_drafts/" + ACCOUNT       # email-send.md §2
+OUTS = MAILROOT + "/_out/" + ACCOUNT
 PROMPT = boardio.PROMPT_RE + r"$"
 # The board refusing a mail command up front for want of memory: the sync's admission (mail_cmd.c,
 # "not enough free memory for a sync (146 KB needed, 142 KB free)"), mail send's ("... for a
@@ -529,7 +531,7 @@ def mem_numbers(text):
     return out
 
 
-STATE_DIR = MAILROOT + "/_state/" + ACCOUNT    # CARD_MAIL_STATE/<account>
+STATE_DIR = MAILROOT + "/_state/" + ACCOUNT    # <uid>/_state/<account>
 IDX_LINE = re.compile(r"^ *(\d+)  (.+?)  (\S+\.idx(?:\.new)?)\s*$", re.M)
 
 
@@ -1302,9 +1304,19 @@ def ssh_steps(run, a):
     try:
         ch.login()
         out = cmd(ch, run, "mail accounts")
-        run.check("ssh: mail accounts lists it", re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
-        out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
-        run.check("ssh: mail check works", "and out again" in out)
+        if a.user == "root":
+            run.check("ssh: mail accounts lists it", re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
+            out = cmd(ch, run, f"mail check {ACCOUNT}", timeout=90)
+            run.check("ssh: mail check works", "and out again" in out)
+        else:
+            # The account is root's: another user has none of that name (permissions.md §9).
+            run.check("ssh: mail accounts doesn't list root's",
+                      re.search(rf"^{ACCOUNT}\b", out, re.M) is None)
+            out = cmd(ch, run, f"mail check {ACCOUNT}")
+            run.check("ssh: mail check finds no such account", "no such account" in out)
+            out = cmd(ch, run, f"mail check root/{ACCOUNT}")
+            run.check("ssh: another user's account can't be named",
+                      "named by its name alone" in out)
         if a.user == "root":
             # Root over SSH has root's rights (users.md §8.1): mail add, sent and remove are its
             # own to run, and `mail add` would ask for a password, so none of them is tried
@@ -1325,8 +1337,9 @@ def ssh_steps(run, a):
             out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
             run.check("ssh: writing there is refused", "not allowed" in out)
         out = cmd(ch, run, "mail accounts")
-        run.check("ssh: ...and the account is as it was",
-                  re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
+        if a.user == "root":
+            run.check("ssh: ...and the account is as it was",
+                      re.search(rf"^{ACCOUNT} ", out, re.M) is not None)
         run.check("ssh: nothing shows the password", not run.leaks(out))
     finally:
         ch.close()

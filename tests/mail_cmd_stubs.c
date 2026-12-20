@@ -436,8 +436,12 @@ static void set_user(shell_t *sh, uint16_t uid, const char *name) {    // shell_
 
 static void as_the_user(void) {
     W.sh.io = W.console ? &console_io : &ssh_io;
-    if (W.console || W.ssh_root)
+    if (W.cron_runner)
+        set_user(&W.sh, SHELL_UID_NOBODY, "");
+    else if (W.console || W.ssh_root)
         set_user(&W.sh, SHELL_UID_ROOT, "root");
+    else if (W.user == 1001)
+        set_user(&W.sh, 1001, "bob");
     else
         set_user(&W.sh, 1000, "alice");
 }
@@ -577,6 +581,9 @@ void stub_reset(void) {
     W.secret_asked = false;
     W.console = false;
     W.ssh_root = false;
+    W.cron_runner = false;
+    W.user = 0;
+    as_the_user();                  // for the tests that call the mail entries with &W.sh themselves
     W.other_ssh = false;
     W.imap_opens = W.smtp_opens = 0;
     W.imap_fail_connect = W.smtp_fail_connect = false;
@@ -668,9 +675,35 @@ void files_release(files_hold_t hold) {
         stub_bad_releases++;
 }
 
-// files.c's rule: the console's cred for the console, else a user's.
+// files.c's rule: a user's own record (root's is FS_ROOT, nobody's FS_USER), as the tests' users are
+// alice (1000) and bob (1001).
+static const fs_cred_t alice_cred = {.uid = 1000, .gid = 1000};
+static const fs_cred_t bob_cred = {.uid = 1001, .gid = 1001};
+
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    return uid == 0 ? &FS_ROOT : uid == 1000 ? &alice_cred : uid == 1001 ? &bob_cred : NULL;
+}
+
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    const fs_cred_t *c = files_cred_own(uid);
+    return c ? c : &FS_USER;
+}
+
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
+    return sh && sh->io ? files_cred_of(sh->uid) : &FS_USER;
+}
+
+const char *files_user_name(uint16_t uid) {
+    return uid == 0 ? "root" : uid == 1000 ? "alice" : uid == 1001 ? "bob" : NULL;
+}
+
+int files_user_uid(const char *name) {
+    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? 1000 : !strcmp(name, "bob") ? 1001 : -1;
+}
+
+#include "cron/cron.h"
+bool cron_is_runner(const shell_t *sh) {
+    return W.cron_runner && sh == &W.sh;
 }
 
 // As files.c's, made as FS_SYSTEM: the caller's write check doesn't apply here.
@@ -809,21 +842,28 @@ const char *mailkey_unavailable(void) {
     return NULL;
 }
 
+// The seal binds the owner (permissions.md §9: the associated data's owner=): two bytes after the
+// marker, which a different owner's open refuses.
 const char *mailkey_seal(mail_account_t *a, const char *pw, size_t n) {
-    if (n + sizeof(SEAL_MARK) > sizeof(a->sealed))
+    if (n + sizeof(SEAL_MARK) + 2 > sizeof(a->sealed))
         return "too long";
-    memcpy(a->sealed, SEAL_MARK, sizeof(SEAL_MARK) - 1);
-    memcpy(a->sealed + sizeof(SEAL_MARK) - 1, pw, n);
-    a->sealed_len = sizeof(SEAL_MARK) - 1 + n;
+    size_t m = sizeof(SEAL_MARK) - 1;
+    memcpy(a->sealed, SEAL_MARK, m);
+    a->sealed[m] = (uint8_t)(a->owner >> 8);
+    a->sealed[m + 1] = (uint8_t)a->owner;
+    memcpy(a->sealed + m + 2, pw, n);
+    a->sealed_len = m + 2 + n;
     return NULL;
 }
 
 const char *mailkey_open(const mail_account_t *a, char *out, size_t cap) {
     size_t m = sizeof(SEAL_MARK) - 1;
-    if (a->sealed_len < m || memcmp(a->sealed, SEAL_MARK, m) || a->sealed_len - m >= cap)
+    if (a->sealed_len < m + 2 || memcmp(a->sealed, SEAL_MARK, m) ||
+        a->sealed[m] != (uint8_t)(a->owner >> 8) || a->sealed[m + 1] != (uint8_t)a->owner ||
+        a->sealed_len - m - 2 >= cap)
         return "can't open the password";
-    memcpy(out, a->sealed + m, a->sealed_len - m);
-    out[a->sealed_len - m] = '\0';
+    memcpy(out, a->sealed + m + 2, a->sealed_len - m - 2u);
+    out[a->sealed_len - m - 2u] = '\0';
     return NULL;
 }
 

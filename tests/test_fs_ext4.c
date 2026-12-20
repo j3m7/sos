@@ -1922,7 +1922,7 @@ static void counter_random(void *buf, size_t n) {
 TEST(a_new_format_forgets_the_old_journal) {
     static const char *const dirs[] = {
         "/sys", "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var", "/var/conf",
-        "/var/conf/tls", "/var/conf/mail", "/var/conf/tmp", "/var/mail", "/var/mail/_state",
+        "/var/conf/tls", "/var/conf/mail", "/var/conf/tmp", "/var/mail",
     };
     const unsigned all = sizeof dirs / sizeof dirs[0], before = 6;
     setup();

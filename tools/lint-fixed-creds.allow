@@ -49,12 +49,25 @@ src/files/owners.c:adopt_homes | every entry of /home, given to root: the firmwa
 src/files/owners.c:empty_tree | everything inside one /var/tmp/<uid>, removed as the system: files, links (not followed) and directories
 src/files/sdcard.c:format_after | the layout `sd format` makes (stage_make_layout())
 
-# Mail's account files, under MAIL_ACCTS_DIR, named by a checked account name (a-z, 0-9, '-').
-# Root's alone until step 6 gives each account's files the owner's credential (§9).
-src/mail/mail_cmd.c:tab_accounts | MAIL_ACCTS_DIR, for Tab (step 6: the owner's)
-src/mail/store.c:mail_store_load | MAIL_ACCTS_DIR/<checked name> (step 6: the owner's)
-src/mail/store.c:there | MAIL_ACCTS_DIR/<checked name> (step 6: the owner's)
-src/mail/store.c:mail_store_each | MAIL_ACCTS_DIR (step 6: the owner's)
+# Mail's account files, /var/conf/mail/<uid>/<name>: the uid is the directory's, from the resolver
+# (mail/mailpath.h), the name checked (a-z, 0-9, '-'): nothing a user types chooses a path. Read as
+# the system (the directories are root's, 0700), and given to their owner after root writes them
+# (permissions.md §9). Everything else of an account runs with its owner's credential.
+src/mail/mail_cmd.c:tab_accounts | /var/conf/mail/<caller's uid>, for Tab: the caller's own accounts' names
+src/mail/store.c:mail_store_load | /var/conf/mail/<uid>/<checked name>, read as the system
+src/mail/store.c:there | /var/conf/mail/<uid>/<checked name>, read as the system
+src/mail/store.c:give_to_owner | the account file just written by root, given to its owner (§9)
+src/mail/store.c:mail_store_marked | /var/conf/mail/<uid>/<checked name>.from, read as the system
+src/mail/store.c:next_entry | /var/conf/mail, /var/conf/mail/<uid> and /var/mail/_state, listed as the system: the walk and the old shape's check
+src/mail/mailpath.c:mail_make_dirs | /var/mail/<uid>, just made private by root for a user: given to them (§9)
+src/mail/mailpath.c:mail_owner_cred | root's credential for uid 0, the record for another's: every file call of an account is its owner's (§9)
+src/mail/mail_cmd.c:mail_ref_resolve | an owner with no record (a user gone, or no room): root's for root, else the caller's own
+
+# Adopt and the mount's part for the mail directories (step 6, §6): /var/mail/<uid> and the old
+# shape's /var/mail/_state, the firmware's own paths, after the caller was checked to be root.
+src/files/owners.c:drop_old_state | /var/mail/_state, the old shape's, removed when empty
+src/files/owners.c:home_kept | a user's home, looked at as the system by `sd adopt` (root's): the card is not adopted yet
+src/files/owners.c:adopt_mail | every entry of /var/mail, given to root: the firmware's own path, after owners_adopt() checked the caller is root
 
 # The manual's install: MAN_DIR and its kept archive, from the firmware's own commit (checked by
 # its SHA-256); a --from file is read as its shell (files_cred()).

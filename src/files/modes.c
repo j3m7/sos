@@ -150,9 +150,13 @@ const char *files_user_name(uint16_t uid) {
     return config_user_name(settings(), uid);
 }
 
+int files_user_uid(const char *name) {
+    return config_user_find(settings(), name);
+}
+
 // A user's uid by name, or -1.
 static int user_uid(const char *name) {
-    return config_user_find(settings(), name);
+    return files_user_uid(name);
 }
 
 // --- the jobs -----------------------------------------------------------------------------------

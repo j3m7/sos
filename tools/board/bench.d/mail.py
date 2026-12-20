@@ -25,7 +25,7 @@ ORDER = 110
 NEEDS_CARD = True
 SLOW = True                         # left out of a --quick run
 ACCOUNT = "bench"
-STORE = "/var/mail/" + ACCOUNT
+STORE = "/var/mail/0/" + ACCOUNT        # the console adds the account: root's (uid 0)
 FIGURES = [
     ("mail.check", "ms", "lower", "`mail check`: an IMAP login and logout"),
     ("mail.sync.first", "msg/s", "higher", "the first `mail sync` of the INBOX"),

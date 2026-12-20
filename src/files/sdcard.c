@@ -1135,8 +1135,10 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
                          rep.entries_off == 1 ? "y" : "ies", rep.staging_emptied,
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");
+        shell_log_change(sh, "sd: adopt: %u mail director%s kept, %u given to root", rep.mail_kept,
+                         rep.mail_kept == 1 ? "y" : "ies", rep.mail_taken);
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
-                         "(or remove it),\n");
+                         "(or remove it; 'mail owner' hands out an account),\n");
         shell_printf(sh, "look at the entries 'cron' lists before 'cron enable', and hand out or "
                          "remove what 'sd adopt' named at the top of the card\n");
         return;

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A mail account file, /var/conf/mail/<name> (CARD_MAIL_ACCOUNTS, core/cardpaths.h;
-// docs/design/email-sync.md §2): its format, parsed strictly, and the bytes its sealed password is bound to. Pure C, host-tested and fuzzed. The
-// sealing itself is mail/mailkey.h's.
+// A mail account file, /var/conf/mail/<uid>/<name> (CARD_MAIL_ACCOUNTS, core/cardpaths.h;
+// docs/design/email-sync.md §2, permissions.md §9): its format, parsed strictly, and the bytes its
+// sealed password is bound to. Pure C, host-tested and fuzzed. The sealing itself is
+// mail/mailkey.h's.
 //
 // The file, one "key=value" line each, in this order, each ending in '\n', nothing else:
 //
-//   v=2                    the format's version (this file has its own; #351's doesn't cover it)
+//   v=3                    the format's version (this file has its own; #351's doesn't cover it)
 //   host=imap.gmail.com    the IMAP server: lower-case letters, digits, '-' and '.', 1-63
 //   port=993               1-65535, no leading zero
 //   smtp=smtp.gmail.com    the SMTP submission server (email-send.md §6), as host=
@@ -21,12 +22,13 @@
 //
 // Every value has one spelling (no case folding, no spaces, no leading zeros), so a file that
 // parses formats back to exactly its own bytes, and the associated data the password is sealed
-// with (mail_account_aad(): v, name, host, port, smtp, smtp_port, user, from, as stored) is what
+// with (mail_account_aad(): v, owner, name, host, port, smtp, smtp_port, user, from, as stored) is what
 // the file says: change any of them and the password no longer opens. The servers are bound so
 // the file can't send the password elsewhere, `from` so it can't send mail under another
-// identity. `sent` and `cap` aren't bound: changing them sends nothing anywhere. Version 1 files
-// (before sending, without the SMTP lines) don't parse: no backward compatibility is owed yet,
-// and the account is added again.
+// identity, the owner's uid so that a file moved into another user's directory opens nothing (the
+// uid is the directory's, never a line of the file). `sent` and `cap` aren't bound: changing them
+// sends nothing anywhere. Versions 1 and 2 (before sending; before accounts were per user) don't
+// parse: no backward compatibility is owed yet, and the account is added again.
 
 #ifndef SOS_MAIL_ACCOUNT_H
 #define SOS_MAIL_ACCOUNT_H
@@ -46,9 +48,11 @@
 #define MAIL_CAP_MAX        2000
 #define MAIL_SEALED_MAX     (MAIL_PASSWORD_MAX + SEALER_OVERHEAD)
 #define MAIL_ACCOUNT_FILE_MAX 1024          // a file larger than this isn't an account
-#define MAIL_AAD_MAX        (96 + MAIL_NAME_MAX + 2 * MAIL_HOST_MAX + MAIL_USER_MAX + MAIL_FROM_MAX)
+#define MAIL_AAD_MAX        (112 + MAIL_NAME_MAX + 2 * MAIL_HOST_MAX + MAIL_USER_MAX + MAIL_FROM_MAX)
 
 typedef struct {
+    uint16_t owner;                         // the user it is the account of: its directory's name,
+                                            // not stored inside the file
     char name[MAIL_NAME_MAX + 1];           // the file's name, not stored inside it
     char host[MAIL_HOST_MAX + 1];
     uint16_t port;
@@ -78,15 +82,16 @@ const char *mail_account_check(const mail_account_t *a);
 // this still loads and syncs; only its sends are refused, as they always were.
 bool mail_account_from_ok(const char *from);
 
-// Parse the file `name` (n bytes of text). NULL and *a filled, or what's wrong (a is then
+// Parse the file `name` of user `owner` (n bytes of text). NULL and *a filled, or what's wrong (a is then
 // unspecified).
-const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a);
+const char *mail_account_parse(uint16_t owner, const char *name, const char *text, size_t n,
+                               mail_account_t *a);
 
 // Write the file for `a` (with its secret) into out. Its length, or 0 if `a` fails the checks,
 // has no secret, or it doesn't fit.
 size_t mail_account_format(const mail_account_t *a, char *out, size_t cap);
 
-// The associated data `a`'s password is sealed with: "v=2\nname=...\nhost=...\nport=...\n
+// The associated data `a`'s password is sealed with: "v=3\nowner=...\nname=...\nhost=...\nport=...\n
 // smtp=...\nsmtp_port=...\nuser=...\nfrom=...\n", the stored lines. Its length, or 0 if `a`
 // fails the checks or it doesn't fit.
 size_t mail_account_aad(const mail_account_t *a, char *out, size_t cap);

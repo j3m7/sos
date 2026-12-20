@@ -394,6 +394,12 @@ add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/accoun
     ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_account COMMAND test_mail_account)
+# src/mail/mailpath.c: the resolver and the paths of a user's accounts (permissions.md §9).
+add_executable(test_mail_path test_mail_path.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${FS_MEM_SRC})
+target_include_directories(test_mail_path PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_path PRIVATE FS_MEM_ENTRIES=64)
+add_test(NAME mail_path COMMAND test_mail_path)
 # src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
 add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
@@ -1738,7 +1744,7 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     mail_reader_net.c mail_fake_server.c ${SOS_ROOT}/src/mail/mail_cmd.c
     ${SOS_ROOT}/src/mail/mail_send.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/session.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/mail_save.c
-    ${SOS_ROOT}/src/mail/account.c
+    ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/mail/mail_owner.c
     ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
     ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c)
@@ -1772,7 +1778,7 @@ add_test(NAME mail_outbox COMMAND test_mail_outbox)
 # and the fake servers (#516).
 set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
     ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_save
+foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
         mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
         index)
@@ -1840,7 +1846,7 @@ target_compile_definitions(test_mime_view PRIVATE
 add_test(NAME mime_view COMMAND test_mime_view)
 # src/mail/mail_save.c: `mail save` over the layer's card in memory (over ext4 as its twin), with
 # the real staging helper.
-add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c
+add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c ${SOS_ROOT}/src/mail/mailpath.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c

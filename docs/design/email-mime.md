@@ -6,7 +6,7 @@ is decoded from its transfer encoding (quoted-printable, base64) and its charset
 written to a view file the pager shows. Header fields shown (`From`, `To`, `Cc`, `Subject`, and
 the sender and subject in `mail list`) have their RFC 2047 encoded-words decoded. The other
 parts are listed with their IMAP part numbers, names (RFC 2231 and 2047 decoded), types and
-sizes. `mail save` writes one part, decoded, to a file under `/var/mail/_saved/<account>/`
+sizes. `mail save` writes one part, decoded, to a file under `/var/mail/<uid>/_saved/<account>/`
 through the staging scheme (files/stage.h). Nothing is rendered, opened or run.
 
 Status (2026-11-30): **implemented** (#374 closed), #374 item 3 (phase 3 of docs/design/email.md §7), all
@@ -158,7 +158,7 @@ The render gives it up before the pager opens: the pager reads the view file, no
    ------------------------------------------------------------
    2     report.pdf          application/pdf        83 KB
    3     photo.jpg           image/jpeg            1.2 MB
-   ('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)
+   ('mail save <account> <n> <part>' writes one to /var/mail/<uid>/_saved/<account>/)
    ```
 3. The pager shows the view file (D1, D2). It opens in the render job's last step, the one that
    closes the file, so the card can't change between the write and the open (#446). A card
@@ -175,7 +175,7 @@ The render gives it up before the pager opens: the pager reads the view file, no
 
 **`mail save <account> <n> <part> [-f] [folder]`** (new; any shell, like `mail read`):
 - Decodes part `<part>` of message `<n>` (its transfer encoding only: the bytes, not a charset
-  conversion) into `/var/mail/_saved/<account>/<name>` (D7), through `stage_open()` /
+  conversion) into `/var/mail/<uid>/_saved/<account>/<name>` (D7), through `stage_open()` /
   `stage_commit()` (staged in `/var/tmp`, which shares `/var/mail`'s protection).
 - **A hostile filename is the classic attack here, so no path or name from the message is ever
   used as given.** The part's filename (Content-Disposition `filename`, RFC 2231-decoded, else
@@ -192,7 +192,7 @@ The render gives it up before the pager opens: the pager reads the view file, no
   - cut to 100 bytes on a UTF-8 boundary, keeping the extension;
   - the result checked with `path_name_check()` (files/path.h) again, for every candidate name
     `mail save` tries. It is one component joined to a constant directory and an account name
-    (`[a-z0-9-]`), so the destination sits directly in `/var/mail/_saved/<account>/` by
+    (`[a-z0-9-]`), so the destination sits directly in `/var/mail/<uid>/_saved/<account>/` by
     construction (at most 137 bytes, under the stage's 256).
   - A part that holds other parts is refused (save those one by one), and so is one past the
     walker's limits (`opaque`); a part in an unknown transfer encoding is saved as sent, and
@@ -309,7 +309,7 @@ Each is a PR to Reviewer, and to Email Support for the hooks.
   - **(rec)** `text <URL>`, cut to 200 bytes: otherwise a mail's links are lost.
   - Text only.
 - **D7, where `mail save` writes:**
-  - **(rec) `/var/mail/_saved/<account>/<name>`:** owner data, outside the Maildir tree (PC
+  - **(rec) `/var/mail/<uid>/_saved/<account>/<name>`:** owner data, outside the Maildir tree (PC
     readers won't take it for a folder), staged; `_saved` can't be an account name (`[a-z0-9-]`).
     An explicit destination path can come later.
   - A path argument now, any directory: then outside `/var/mail` the user-file rules apply
