@@ -22,6 +22,7 @@
 #include "mail/smtp.h"
 #include "smtp_fake_server.h"
 
+#include "fs_own.h"
 #include "test.h"
 
 #define DRAFTS "/var/mail/_drafts/t1"
@@ -34,8 +35,16 @@
 static outbox_build_t *b;
 static outbox_env_t env;
 
+// The layout's /var, /var/tmp and /var/conf are root's; the mail directories and files are
+// nobody's (FS_USER's own).
+static void own_mail(const char *path) {
+    if (!strncmp(path, "/var/mail", 9))
+        own_paths(FS_UID_NOBODY, path, NULL);
+}
+
 static void mkdir_(const char *path) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    own_mail(path);
 }
 
 static void fresh_card(void) {
@@ -51,6 +60,7 @@ static void fresh_card(void) {
 
 static void write_file(const char *path, const char *text, size_t n) {
     CHECK_EQ(fs_mem_put(path, text, n), FS_OK);
+    own_mail(path);
 }
 
 static size_t read_file(const char *path, char *out, size_t cap) {
@@ -491,7 +501,7 @@ TEST(maybe_sent_marks_the_draft) {
 }
 
 // Every file call goes as the cred it is given (the shell's that started the send): a build into
-// the protected /var/conf, its mark and its settle are refused to an SSH shell (FS_USER) and
+// root's /var/conf, its mark and its settle are refused to an SSH shell (FS_USER) and
 // change nothing; the console's (FS_ROOT) go through, the stage in /var/conf/tmp.
 #define CONF_DRAFT "/var/conf/d/hello"
 #define CONF_OUT   "/var/conf/out"
@@ -509,7 +519,7 @@ TEST(the_send_goes_as_its_cred) {
         r = outbox_build_step(b);
     CHECK_EQ(r, OUTBOX_FAILED);
     CHECK(!strcmp(outbox_build_error(b),
-                  "the message can't be written: read-only"));
+                  "the message can't be written: permission denied"));
     outbox_build_end(b);
     no_holds_left();
     CHECK(!exists(CONF_OUT));

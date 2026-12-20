@@ -134,12 +134,6 @@ bool mail_path_folder(const mail_ref_t *ref, const char *mapped, char *maildir, 
     return n > 0 && (size_t)n < state_cap;
 }
 
-// Whether something is at `path`; the fs_stat_t on its own frame.
-static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *path) {
-    fs_stat_t st;
-    return fs_stat(who, path, &st) == FS_OK;
-}
-
 fs_err_t mail_make_dirs(const fs_cred_t *who, const char *path) {
     char buf[128];
     size_t n = strlen(path);
@@ -156,14 +150,18 @@ fs_err_t mail_make_dirs(const fs_cred_t *who, const char *path) {
         if (!strncmp(buf, CARD_MAIL "/", sizeof(CARD_MAIL)) && !strchr(buf + sizeof(CARD_MAIL), '/') &&
             mail_uid_name(buf + sizeof(CARD_MAIL), &uid)) {
             // A user's own /var/mail/<uid>: private, and theirs even when root makes it for them.
-            err = fs_mkdir_flags(who, buf, FS_O_PRIVATE);
-            if (err == FS_OK && who->uid != uid)
-                err = fs_set_owner(&FS_SYSTEM, buf, uid, uid);
+            // /var/mail is root's, so the firmware makes it, for the user (the mount does the same
+            // for every user, §5) or for root; no one else's.
+            if (fs_cred_is_root(who) || who->uid == uid) {
+                err = fs_mkdir_flags(&FS_SYSTEM, buf, FS_O_PRIVATE);
+                if (err == FS_OK && uid != 0)
+                    err = fs_set_owner(&FS_SYSTEM, buf, uid, uid);
+            } else {
+                err = FS_ACCES;
+            }
         } else {
             err = fs_mkdir(who, buf);
         }
-        if (err == FS_ACCES && there(who, buf))
-            err = FS_EXIST;                 // a name the layer protects, refused before it looks
         buf[i] = c;
         if (err != FS_OK && err != FS_EXIST)
             return err;

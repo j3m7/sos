@@ -70,6 +70,11 @@ static inline void stage_user_dir(const fs_cred_t *who, char *out, size_t cap) {
 // /var/tmp/<uid> that someone else made first is not written into (permissions.md §5).
 fs_err_t stage_user_dir_check(const fs_cred_t *who, const char *dir);
 
+// `who`'s staging directory made if it is missing: /var/tmp is root's, so the firmware makes it,
+// private and given to `who` (a path it named itself); one that is there is left alone (check it
+// with stage_user_dir_check()). For the callers that put a file of their own there.
+fs_err_t stage_user_dir_make(const fs_cred_t *who);
+
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
 // with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. FS_OK,
 // or why not (FS_INVAL: the target isn't in a staged tree). While

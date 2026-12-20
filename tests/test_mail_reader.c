@@ -105,14 +105,7 @@ const fs_cred_t *files_cred(const shell_t *sh) {
 }
 // The first view file, in the user's staging directory (mime_view.c).
 #define VIEW0 "/var/tmp/1000/mail-view-0.txt"
-bool files_write_allowed(const shell_t *sh, const char *path) {
-    (void)sh; (void)path;
-    return true;
-}
-bool files_change_allowed(shell_t *sh, const char *path) {
-    (void)sh; (void)path;
-    return true;
-}
+void files_note_change(shell_t *sh, const char *path) { (void)sh; (void)path; }
 void files_cat(shell_t *sh, const char *who, const char *arg) {
     (void)sh; (void)who; (void)arg;
 }
@@ -199,17 +192,16 @@ const char *mail_store_load(const mail_ref_t *ref, mail_account_t *a) {
     a->sent_append = account_append;
     return mailkey_seal(a, "secret pw", 9);
 }
-const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
-    (void)who; (void)a;
+const char *mail_store_add(const mail_account_t *a) {
+    (void)a;
     return "not in this test";
 }
-const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, bool append,
-                                bool *changed) {
-    (void)who; (void)ref; (void)append; (void)changed;
+const char *mail_store_set_sent(const mail_ref_t *ref, bool append, bool *changed) {
+    (void)ref; (void)append; (void)changed;
     return "not in this test";
 }
-const char *mail_store_remove(const fs_cred_t *who, const mail_ref_t *ref) {
-    (void)who; (void)ref;
+const char *mail_store_remove(const mail_ref_t *ref) {
+    (void)ref;
     return "not in this test";
 }
 const char *mail_store_mark(const fs_cred_t *who, const mail_ref_t *to, uint16_t from_uid) {
@@ -409,6 +401,27 @@ static unsigned nidx;
 static bool state_trash;
 static uint32_t state_uv = UV;              // the UIDVALIDITY the state file says
 
+// The user's own (uid 1000): everything under /var/mail/1000 and /var/tmp/1000, as the firmware
+// leaves them; /var, /var/mail and /var/tmp stay root's.
+static void own_mine(const char *path) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s", path);
+    for (char *e = p + strlen(p); e > p; e--) {
+        if (*e == '/' || *e == '\0') {
+            *e = '\0';
+            if (strlen(p) >= strlen("/var/mail/1000") &&
+                (!strncmp(p, "/var/mail/1000", 14) || !strncmp(p, "/var/tmp/1000", 13)))
+                (void)fs_set_owner(&FS_SYSTEM, p, OWNER, OWNER);
+        }
+    }
+}
+
+static fs_err_t put_mine(const char *path, const void *data, size_t n) {
+    fs_err_t e = fs_mem_put(path, data, n);
+    own_mine(path);
+    return e;
+}
+
 static void mkdirs(const char *path) {
     char p[256];
     snprintf(p, sizeof(p), "%s", path);
@@ -420,6 +433,7 @@ static void mkdirs(const char *path) {
         }
     }
     (void)fs_mkdir(&FS_SYSTEM, p);
+    own_mine(path);
 }
 
 #ifdef SOS_MAIL_PSRAM
@@ -513,7 +527,7 @@ static void put_message(uint32_t uid, unsigned flags) {
              "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
              "Body of message %u\r\nsecond line of %u\r\n",
              (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid, (unsigned)uid);
-    CHECK_EQ(fs_mem_put(msg_path(uid, flags, path, sizeof(path)), text, strlen(text)), FS_OK);
+    CHECK_EQ(put_mine(msg_path(uid, flags, path, sizeof(path)), text, strlen(text)), FS_OK);
 }
 
 static void write_state(void) {
@@ -524,7 +538,7 @@ static void write_state(void) {
     st.trash = state_trash;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
-    CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
+    CHECK_EQ(put_mine(STATE, buf, n), FS_OK);
 }
 
 static void write_index(void) {
@@ -532,7 +546,7 @@ static void write_index(void) {
     mail_index_header_write(buf, UV, nidx);
     for (unsigned i = 0; i < nidx; i++)
         mail_index_rec_write(&irecs[i], buf + MAIL_INDEX_HEADER + (size_t)i * MAIL_INDEX_RECORD);
-    CHECK_EQ(fs_mem_put(IDX, buf, MAIL_INDEX_HEADER + (size_t)nidx * MAIL_INDEX_RECORD), FS_OK);
+    CHECK_EQ(put_mine(IDX, buf, MAIL_INDEX_HEADER + (size_t)nidx * MAIL_INDEX_RECORD), FS_OK);
 }
 
 // `n` messages, UIDs 1 to n, none read, each with its file and its index record.
@@ -825,7 +839,7 @@ TEST(ctrl_c_stops_a_render_under_way) {
     static char all[sizeof(big) + sizeof(head)];
     memcpy(all, head, sizeof(head) - 1);
     memcpy(all + sizeof(head) - 1, big, sizeof(big));
-    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    CHECK_EQ(put_mine(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
     run_mail("mail");
     poll("\r");
     poll(NULL);
@@ -862,7 +876,7 @@ TEST(the_session_ending_ends_a_render_and_an_open_message) {
     static char all[sizeof(big) + sizeof(head)];
     memcpy(all, head, sizeof(head) - 1);
     memcpy(all + sizeof(head) - 1, big, sizeof(big));
-    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    CHECK_EQ(put_mine(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
     run_mail("mail");
     poll("\r");                                         // the render under way
     poll(NULL);
@@ -1067,7 +1081,7 @@ TEST(a_folder_reset_since_the_list_was_made_refuses_the_change_in_words) {
     st.uidvalidity = UV + 1;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
-    CHECK_EQ(fs_mem_put(STATE, buf, n), FS_OK);
+    CHECK_EQ(put_mine(STATE, buf, n), FS_OK);
     keys("F");
     CHECK(shows(t_rows - 1, "the folder was reset since; the list is refreshed"));
     CHECK(shell_raw_mode(&sh));
@@ -1140,7 +1154,7 @@ TEST(a_folder_without_messages_says_why_and_still_opens) {
     keys("q");
     nothing_left();
     fresh();                                            // a state that doesn't parse
-    CHECK_EQ(fs_mem_put(STATE, "garbage", 7), FS_OK);
+    CHECK_EQ(put_mine(STATE, "garbage", 7), FS_OK);
     run_mail("mail");
     CHECK(row_with("the folder's state isn't valid; sync it again") >= 0);
     keys("q");
@@ -2011,7 +2025,7 @@ TEST(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock) {
     static char all[sizeof(big) + sizeof(head)];
     memcpy(all, head, sizeof(head) - 1);
     memcpy(all + sizeof(head) - 1, big, sizeof(big));
-    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    CHECK_EQ(put_mine(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
     run_mail("mail");
     poll("\r");
     poll(NULL);
@@ -2026,7 +2040,7 @@ TEST(a_card_replaced_or_pulled_while_a_render_runs_lets_go_of_the_lock) {
     nothing_left();
     fresh();                                            // pulled: the render's reads end
     folder(2);
-    CHECK_EQ(fs_mem_put(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
+    CHECK_EQ(put_mine(msg_path(2, 0, path, sizeof(path)), all, sizeof(all) - 1), FS_OK);
     run_mail("mail");
     poll("\r");
     poll(NULL);
@@ -2497,7 +2511,7 @@ static void put_message_cc(uint32_t uid, const char *to, const char *cc) {
              "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
              "Body of message %u\r\n",
              (unsigned)uid, to, cc, (unsigned)uid, (unsigned)uid, (unsigned)uid);
-    CHECK_EQ(fs_mem_put(msg_path(uid, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
+    CHECK_EQ(put_mine(msg_path(uid, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
 }
 
 TEST(g_answers_everyone_and_r_only_the_sender) {
@@ -3032,7 +3046,7 @@ static void fitted(const char *from, const char *subject, int cols, const char *
              "Date: Mon, 01 Dec 2025 00:00:00 +0000\r\nMessage-ID: <m3@example.com>\r\n"
              "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nBody\r\n",
              from, subject);
-    CHECK_EQ(fs_mem_put(msg_path(3, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
+    CHECK_EQ(put_mine(msg_path(3, 0, path, sizeof(path)), text, strlen(text)), FS_OK);
     run_mail("mail");
     resize(24, cols);
     keys("r");

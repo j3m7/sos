@@ -475,9 +475,9 @@ static bool open_out(view_t *v, bool *replaced) {
     if (staged) {
         err = stage_user_dir_check(v->who, dir);
         if (err == FS_NOENT || err == FS_NOPATH) {
-            fs_mkdir(v->who, CARD_VAR_TMP);
-            fs_mkdir_flags(v->who, dir, FS_O_PRIVATE);
-            err = stage_user_dir_check(v->who, dir);
+            err = stage_user_dir_make(v->who);       // /var/tmp is root's: the firmware makes it
+            if (err == FS_OK)
+                err = stage_user_dir_check(v->who, dir);
         }
     }
     if (err == FS_OK)

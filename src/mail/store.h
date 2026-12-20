@@ -3,8 +3,8 @@
 //
 // The account files on the card: /var/conf/mail/<uid>/<name> (mail/account.h has the format,
 // mail/mailpath.h the paths and whose an account is). Board glue over the file layer; the callers
-// are the console's `mail add`, `mail remove`, `mail sent` and `mail owner` (root's: files/path.h
-// protects the directory from everyone else) and any shell's reads.
+// are `mail add`, `mail remove` and `mail sent` (an account's owner's, and root's) and `mail owner`
+// (root's); the directories are root's and private, so the firmware writes the files itself.
 
 #ifndef SOS_MAIL_STORE_H
 #define SOS_MAIL_STORE_H
@@ -27,25 +27,24 @@ extern const char mail_store_oom[];
 bool mail_store_exists(const mail_ref_t *ref);
 
 // The calls that change the accounts directory (add, set_sent, remove) do it as `who`, the shell
-// that asked (files_cred(): FS_ROOT, as only root's commands call them); the reads (load, exists,
-// the walk) go as FS_SYSTEM, SOS reading its own settings for any shell's mail. A file is
-// written for its owner: it is made private (0600) and given to the account's owner, in a
-// directory that is root's (/var/conf/mail/<uid>, 0700).
+// that asked; both go as FS_SYSTEM, SOS keeping its own settings for any shell's mail: which account
+// a command may name is decided before (mail_ref_resolve()). A file is written for its owner: it
+// is made private (0600) and given to the account's owner, in a directory that is root's
+// (/var/conf/mail/<uid>, 0700).
 
-// Write a new account (with its sealed password) for a->owner as `who`: the directories are made
+// Write a new account (with its sealed password) for a->owner: the directories are made
 // if missing, the file is written under a temporary name and renamed into place, so a cut write
 // never leaves a half account. Refuses an account that exists. NULL, or what's wrong.
-const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a);
+const char *mail_store_add(const mail_account_t *a);
 
 // Change the account's sent= setting (append: the board APPENDs to Sent after a send; false:
 // the server files its own copy). The file is rewritten through files/stage.h, so a power cut
-// leaves the old file or the new one, as `who`. *changed: false if it already had that setting
+// leaves the old file or the new one. *changed: false if it already had that setting
 // (nothing written). NULL, or what's wrong.
-const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, bool append,
-                                bool *changed);
+const char *mail_store_set_sent(const mail_ref_t *ref, bool append, bool *changed);
 
-// Remove the account file (not the mail under /var/mail/<uid>/) as `who`. NULL, or what's wrong.
-const char *mail_store_remove(const fs_cred_t *who, const mail_ref_t *ref);
+// Remove the account file (not the mail under /var/mail/<uid>/). NULL, or what's wrong.
+const char *mail_store_remove(const mail_ref_t *ref);
 
 // The mark of an account arriving (`mail owner`, permissions.md §9): <name>.from in the new
 // owner's directory, holding the uid it comes from. Written before the new owner's account file,

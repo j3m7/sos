@@ -85,10 +85,8 @@ __attribute__((noinline)) fs_err_t stage_user_dir_check(const fs_cred_t *who, co
 }
 
 // Make `dir` and its parents as `who`; one that exists is fine, a file in the way isn't
-// (FS_EXIST, its path in `where` if that isn't NULL: #555, F068). The layer refuses a protected
-// directory to a cred that may not change it (FS_ACCES) before it looks, so a refusal is taken as
-// "there already" when the directory is, as FatFs's FR_EXIST was before the layer checked
-// (files_make_dirs() does the same).
+// (FS_EXIST, its path in `where` if that isn't NULL: #555, F068). A directory that is there is
+// FS_EXIST from the backend before any test of rights; FS_ACCES is a refusal of the layer's own.
 // `dir` is a staging directory or one of the layout's, so STAGE_WHERE_MAX holds it: the frame
 // stays small under kind_at()'s.
 // `last`: the flags the last directory is made with (FS_O_PRIVATE for a user's staging directory).
@@ -146,6 +144,27 @@ static fs_err_t close_new(stage_t *s) {
     return r;
 }
 
+// A user's staging directory /var/tmp/<uid>, made if it is missing (the mount and `user add`
+// make it with the home, §5): /var/tmp is root's, so the firmware makes it, a path it named itself
+// from the uid, private and given to the user. One that is there is left alone: whose it is is
+// stage_user_dir_check()'s to say.
+static fs_err_t make_own_dir(const fs_cred_t *who, const char *dir) {
+    uint8_t kind;
+    fs_err_t r = kind_at(&FS_SYSTEM, dir, &kind, NULL);
+    if (r != FS_NOENT && r != FS_NOPATH)
+        return r;
+    r = make_dirs(&FS_SYSTEM, dir, FS_O_PRIVATE, NULL, 0);
+    if (r == FS_OK && !fs_cred_is_root(who))
+        r = fs_set_owner(&FS_SYSTEM, dir, who->uid, who->gid);
+    return r;
+}
+
+fs_err_t stage_user_dir_make(const fs_cred_t *who) {
+    char dir[24];
+    stage_user_dir(who, dir, sizeof(dir));
+    return make_own_dir(who, dir);
+}
+
 fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     memset(s, 0, sizeof(*s));
     s->who = *who;
@@ -156,7 +175,7 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     // A user's own staging directory is theirs and private (permissions.md §5); the mount makes
     // it with the home, and a stage makes it if it is missing.
     bool own = !strncmp(s->tmp, CARD_VAR_TMP "/", sizeof(CARD_VAR_TMP));
-    fs_err_t r = make_dirs(&s->who, s->tmp, own ? FS_O_PRIVATE : 0, NULL, 0);
+    fs_err_t r = own ? make_own_dir(&s->who, s->tmp) : make_dirs(&s->who, s->tmp, 0, NULL, 0);
     if (r != FS_OK)
         return r;
     if (own) {                          // made by someone else first: not ours to write into
