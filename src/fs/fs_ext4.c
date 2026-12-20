@@ -687,6 +687,7 @@ typedef struct {
 } own_t;
 
 static int inode_own(uint32_t ino, own_t *o) {
+    *o = (own_t){0};                    // never read as it was if the inode can't be
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return ENODEV;
@@ -716,7 +717,7 @@ static fs_err_t dir_access(const fs_cred_t *who, uint32_t dir, unsigned want, ow
 static fs_err_t entry_taken(const fs_cred_t *who, const at_t *at) {
     if (!who)
         return FS_OK;
-    own_t d, e;
+    own_t d = {0}, e = {0};
     fs_err_t err = dir_access(who, at->parent, FS_ACC_W | FS_ACC_X, &d);
     if (err != FS_OK || !(d.mode & FS_MODE_STICKY))
         return err;
@@ -736,7 +737,7 @@ static fs_err_t file_access(const fs_cred_t *who, const at_t *at, unsigned flags
                     ((flags & FS_O_EXEC) ? FS_ACC_X : 0);
     if (!who)
         return FS_OK;
-    own_t o;
+    own_t o = {0};
     call_start();
     fs_err_t err = call_end(inode_own(at->ino, &o), false);
     if (err != FS_OK || fs_access_ok(who, o.uid, o.gid, o.mode, false, want))
@@ -834,7 +835,7 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
     } else if (at.dir_only) {
         return FS_ISDIR;                        // a file can't be made with a '/' after it
     } else {
-        own_t d;
+        own_t d = {0};
         err = dir_access(who, at.parent, FS_ACC_W | FS_ACC_X, &d);
         if (err != FS_OK)
             return err;
@@ -1095,7 +1096,7 @@ static fs_err_t e_opendir(fs_dir_store_t *s, const fs_cred_t *who, const char *p
     if (at.type != EXT4_DE_DIR)
         return FS_NOTDIR;
     if (who) {                           // a listing gives sizes and dates: read and execute
-        own_t o;
+        own_t o = {0};
         call_start();
         err = call_end(inode_own(at.ino, &o), false);
         if (err == FS_OK && !fs_access_ok(who, o.uid, o.gid, o.mode, true, FS_ACC_R | FS_ACC_X))
@@ -1209,7 +1210,7 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
     if (at.ino)
         return FS_EXIST;
     if (!at.origin) {
-        own_t d;
+        own_t d = {0};
         err = dir_access(who, at.parent, FS_ACC_W | FS_ACC_X, &d);
         if (err != FS_OK)
             return err;
@@ -1503,11 +1504,11 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
     if (err == FS_OK && b.ino)
         err = entry_taken(who, &b);
     if (err == FS_OK && !b.ino) {
-        own_t d;
+        own_t d = {0};
         err = dir_access(who, b.parent, FS_ACC_W | FS_ACC_X, &d);
     }
     if (err == FS_OK && who && a.type == EXT4_DE_DIR && a.parent != b.parent) {
-        own_t o;
+        own_t o = {0};
         call_start();
         err = call_end(inode_own(a.ino, &o), false);
         if (err == FS_OK && !fs_access_ok(who, o.uid, o.gid, o.mode, true, FS_ACC_W))

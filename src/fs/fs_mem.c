@@ -127,6 +127,7 @@ _Static_assert(_Alignof(mem_dir_t) <= _Alignof(fs_dir_store_t), "and is aligned"
 
 static node_t nodes[FS_MEM_ENTRIES];
 static node_t root_node;                // the root's date, mode and owner
+static node_t no_node;                  // what node_at(NONE) gives: unused, all zeros
 static bool rm_dir_made;                // the card has its removal directory (rename_())
 static unsigned root_opens;
 static uint64_t capacity = FS_MEM_CAPACITY, used_bytes;
@@ -234,7 +235,9 @@ static bool is_dir(int i) {
 }
 
 static node_t *node_at(int i) {
-    return i == ROOT ? &root_node : &nodes[i];
+    if (i == ROOT)
+        return &root_node;
+    return i >= 0 && i < FS_MEM_ENTRIES ? &nodes[i] : &no_node;     // NONE: no node
 }
 
 // The length of a directory's path as the ext4 backend writes it ("/a/b"; the root's is 1).
@@ -771,7 +774,7 @@ static fs_err_t m_remove(const fs_cred_t *who, const char *path) {
     err = entry_taken(who, w.dir, w.node);
     if (err != FS_OK)
         return err;
-    node_t *nd = &nodes[w.node];
+    node_t *nd = node_at(w.node);
     if (nd->dir && has_entries(w.node))
         return FS_NOTEMPTY;
     node_free(w.node);
@@ -797,7 +800,7 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
         return FS_INVAL;
     if (wf.node == NONE)
         return FS_NOENT;
-    node_t *nd = &nodes[wf.node];
+    node_t *nd = node_at(wf.node);
     err = walk(who, to, &wt);
     if (err != FS_OK)
         return err;
@@ -820,7 +823,7 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
     if (wt.node != NONE) {
         // Only a file replaces a file: onto a directory FS_ISDIR, a directory onto a file
         // FS_NOTDIR; a directory onto a directory stays FS_EXIST.
-        if (nodes[wt.node].dir)
+        if (node_at(wt.node)->dir)
             return nd->dir ? FS_EXIST : FS_ISDIR;
         if (nd->dir)
             return FS_NOTDIR;

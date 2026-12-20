@@ -653,7 +653,7 @@ TEST(protected_paths_and_usage) {
     sh.io = &io_ssh;
     sh.uid = 1000;
     run("gunzip /sys/r.gz");
-    CHECK_HAS("gunzip: /sys/r: not allowed to change this path (needs root)\n");
+    CHECK_HAS("gunzip: r.part: permission denied\n");   // the layer: /sys is root's
     run("zcat /sys/r.gz");                // reading is allowed
     CHECK_HAS("6000\n");
     sh.io = &io_console;
@@ -837,9 +837,9 @@ TEST(gzip_memory_protection_and_usage) {
     sh.io = &io_ssh;
     sh.uid = 1000;
     run("gzip /sys/r");
-    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path (needs root)\n");
+    CHECK_HAS("gzip: r.gz.part: permission denied\n");   // the layer: /sys is root's
     run("gzip -k /sys/r");
-    CHECK_HAS("gzip: /sys/r.gz: not allowed to change this path (needs root)\n");
+    CHECK_HAS("gzip: r.gz.part: permission denied\n");   // the layer: /sys is root's
     sh.io = &io_console;
     sh.uid = SHELL_UID_ROOT;
     run("gzip");

@@ -124,7 +124,8 @@ __attribute__((format(printf, 2, 3))) static void damage(size_t cut, const char 
 static bool content_ok(const char *path, int f, size_t size) {
     static uint8_t buf[8192];
     fs_file_t r;
-    if (fs_open(&r, &FS_USER, path, FS_O_READ) != FS_OK) return false;
+    // The system looks: the files are MAKER's, half of them private (0600), and nobody may not read.
+    if (fs_open(&r, &FS_SYSTEM, path, FS_O_READ) != FS_OK) return false;
     size_t off = 0, got = 1;
     bool ok = true;
     while (got && ok) {

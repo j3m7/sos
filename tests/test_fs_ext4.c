@@ -2026,13 +2026,15 @@ static void power_cut(void) {
 }
 
 // `n` bytes of `big` from `off` at `path`, or false.
+static const fs_cred_t *reader = &FS_USER;      // who looks: a test that gives a file away says so
+
 static bool holds_from(const char *path, size_t off, size_t n) {
     static uint8_t got[sizeof big];
     fs_file_t f;
     fs_stat_t st;
-    if (fs_stat(&FS_USER, path, &st) != FS_OK || st.size != n)
+    if (fs_stat(reader, path, &st) != FS_OK || st.size != n)
         return false;
-    if (fs_open(&f, &FS_USER, path, FS_O_READ) != FS_OK)
+    if (fs_open(&f, reader, path, FS_O_READ) != FS_OK)
         return false;
     size_t rc = 0;
     fs_err_t err = fs_read(&f, got, sizeof got, &rc);
@@ -2262,7 +2264,9 @@ TEST(a_mode_or_owner_change_joins_the_group) {
     CHECK_EQ(st.mode, 0640);
     CHECK_EQ(st.uid, 1001);
     CHECK_EQ(st.gid, 1002);
+    reader = &FS_SYSTEM;                // the file is 1001's now, and 0640: nobody may not read it
     CHECK(holds("/a", 9000));
+    reader = &FS_USER;
     // Cut with the group: the file and its mode are both gone, or both there.
     CHECK_EQ(write_file("/b", big, 10), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_USER, "/b", 0644), FS_OK);
