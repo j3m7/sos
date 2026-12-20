@@ -27,6 +27,18 @@ extern const ext4_format_params_t ext4_format_default;
 // 1 KB blocks with a 1 MB journal (1,024 blocks), measured beside the default (ext4.md §9).
 extern const ext4_format_params_t ext4_format_small;
 
+// `sd format inodes <KB>`'s range: one inode per this many KB of the volume. 4 KB is ext4's
+// most with 4 KB blocks (an inode bitmap of one block: 32,768 inodes in a group of 128 MB); past
+// 16 MB the floor of min_inodes decides on any card SOS takes. The shape check accepts any count
+// in between (ext4_shape.c), so a card formatted with another ratio mounts as the default does.
+#define EXT4_INODE_RATIO_MIN_KB 4u
+#define EXT4_INODE_RATIO_MAX_KB 16384u
+
+// The inodes ext4_format() asks ext4_mkfs() for on a volume of `volume_bytes`: one per
+// bytes_per_inode, at least min_inodes, at most 2^32 - 1. ext4_mkfs() rounds it up to fill each
+// group's inode table blocks.
+uint64_t ext4_format_inodes(const ext4_format_params_t *p, uint64_t volume_bytes);
+
 // What the shape check accepts for a volume of `volume_bytes` that `p` made.
 ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volume_bytes);
 

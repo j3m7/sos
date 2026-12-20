@@ -646,6 +646,12 @@ figures (decision §12, 12):
 | Features | ext4: extents, `dir_index`, `filetype`, `sparse_super`, `large_file` | the same, with the journal | What `ext4_mkfs()` can make |
 | UUID and hash seed | caller's UUID; fixed seed | both random | Patch 5 |
 
+- **The inode ratio is the one parameter `sd format` takes** (`sd format [plain] [inodes <KB>]`,
+  added 2026-12-20): one inode per 4 KB to 16 MB of the partition, 256 KB when not given. At
+  4 KB a group holds 32,768 inodes, the most one block of inode bitmap holds. The shape check
+  (§5.5) checks the inode count's layout, not its size, so a card of any ratio mounts. On a
+  128 GB card: about 488,000 inodes and 119 MB of tables at the default, 1.95 million and
+  476 MB at 64 KB.
 - **Per board** (decision §12, 7): a card stays with its board, so the Pico 2 W may format
   differently from the Plus 2 W. Phase 1 measured 1 KB blocks with a 1 MB journal beside
   4 KB as the Pico 2 W's fallback; 4 KB fitted its SRAM budget, so both boards format the

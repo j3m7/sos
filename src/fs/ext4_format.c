@@ -35,6 +35,16 @@ ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volum
     };
 }
 
+uint64_t ext4_format_inodes(const ext4_format_params_t *p, uint64_t volume_bytes)
+{
+    uint64_t inodes = volume_bytes / p->bytes_per_inode;
+    if (inodes < p->min_inodes)
+        inodes = p->min_inodes;
+    if (inodes > UINT32_MAX)
+        inodes = UINT32_MAX;
+    return inodes;
+}
+
 int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const uint8_t uuid[16],
                 const uint32_t hash_seed[4])
 {
@@ -43,12 +53,7 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
     struct ext4_fs *fs = ext4_user_calloc(1, sizeof *fs);
     if (!fs)
         return ENOMEM;
-    uint64_t bytes = bd->part_size;
-    uint64_t inodes = bytes / p->bytes_per_inode;
-    if (inodes < p->min_inodes)
-        inodes = p->min_inodes;
-    if (inodes > UINT32_MAX)
-        inodes = UINT32_MAX;
+    uint64_t inodes = ext4_format_inodes(p, bd->part_size);
     struct ext4_mkfs_info info = {
         .block_size = p->block_size,
         .journal_blocks = p->journal_blocks,

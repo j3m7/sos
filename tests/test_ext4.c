@@ -102,6 +102,47 @@ TEST(the_small_format_is_clean_and_of_its_shape)
     format_and_check(&ext4_format_small, 64 * MB);
 }
 
+static uint32_t sb32(const ramdisk_t *rd, unsigned off)
+{
+    const uint8_t *p = rd->image + 1024 + off;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+// `sd format inodes <KB>` (ext4.md §5.6): the ends of its range and one between give the
+// inodes asked for, rounded up to whole inode-table blocks in each group; the volume is clean,
+// takes files, and passes the shape check of this board's default parameters, as a mount
+// checks it (ext4_card.c attaches with the ratio but the check reads only blocks and journal).
+TEST(another_inode_ratio_formats_clean_and_mounts_as_the_default)
+{
+    static const uint32_t kb[] = {EXT4_INODE_RATIO_MIN_KB, 64, EXT4_INODE_RATIO_MAX_KB};
+    const uint64_t bytes = 256 * MB;    // two groups of 128 MB at 4 KB blocks
+    for (unsigned i = 0; i < sizeof kb / sizeof kb[0]; i++) {
+        ext4_format_params_t p = ext4_format_default;
+        p.bytes_per_inode = kb[i] << 10;
+        ramdisk_t rd;
+        CHECK(ramdisk_open(&rd, bytes));
+        CHECK_EQ(ext4_format(&rd.bd, &p, uuid, NULL), EOK);
+        uint64_t want = ext4_format_inodes(&p, bytes);
+        uint32_t per_group = (uint32_t)((want / 2 + 15) / 16 * 16);
+        CHECK_EQ(sb32(&rd, 0x28), per_group);           // s_inodes_per_group
+        CHECK_EQ(sb32(&rd, 0x00), 2 * per_group);       // s_inodes_count
+        CHECK_EQ(shape(&rd, &ext4_format_default, NULL, 0), EXT4_SHAPE_OK);
+        mount_rw(&rd);
+        CHECK_EQ(ext4_dir_mk(MP "var"), EOK);
+        put(MP "var/one", "one\n", 4);
+        umount_rw();
+        check_clean(&rd);
+        ramdisk_close(&rd);
+    }
+    // 4 KB a group's most: 32,768 inodes, an inode bitmap of one block.
+    ext4_format_params_t p = ext4_format_default;
+    p.bytes_per_inode = EXT4_INODE_RATIO_MIN_KB << 10;
+    CHECK_EQ(ext4_format_inodes(&p, bytes) / 2, 8u * ext4_format_default.block_size);
+    // Past 16 MB the floor decides: a 128 GB card at the largest ratio.
+    p.bytes_per_inode = EXT4_INODE_RATIO_MAX_KB << 10;
+    CHECK_EQ(ext4_format_inodes(&p, 128ull << 30), (uint64_t)ext4_format_default.min_inodes);
+}
+
 // A workload through the journal, then a remount: what was written reads back, and e2fsck
 // finds nothing.
 static void files_survive(const ext4_format_params_t *p)
@@ -869,6 +910,7 @@ TEST_MAIN(
     }
     RUN(the_default_format_is_clean_and_of_its_shape);
     RUN(the_small_format_is_clean_and_of_its_shape);
+    RUN(another_inode_ratio_formats_clean_and_mounts_as_the_default);
     RUN(files_survive_a_remount_at_4k);
     RUN(files_survive_a_remount_at_1k);
     RUN(the_shape_check_refuses_what_sos_does_not_make);

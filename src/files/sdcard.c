@@ -1594,6 +1594,7 @@ static void cmd_speed(shell_t *sh, const char *mhz) {
 
 
 static bool format_plain;                   // no encryption
+static uint32_t format_inode_kb;            // `inodes <KB>`: one inode per this; 0 the default
 static uint8_t format_cid[CARDID_LEN];      // the card the question showed (#559)
 
 // Start an encrypted card: a new random data key and card id in a header at sector 0 and its
@@ -1725,12 +1726,18 @@ static void show_new_key(shell_t *sh) {
 // journal: lwext4 allocates its blocks and writes only its superblock (on dev-3's 8 GB card,
 // 8.6 MB written against 8.4 MB estimated this way). Only the progress line's total: a block
 // written past it raises it (format_wrote()).
+// The format's parameters: this board's, with the ratio `sd format inodes <KB>` gave.
+static ext4_format_params_t format_params(void) {
+    ext4_format_params_t p = ext4_format_default;
+    if (format_inode_kb)
+        p.bytes_per_inode = format_inode_kb << 10;
+    return p;
+}
+
 static uint64_t format_estimate(uint64_t sectors) {
-    const ext4_format_params_t *p = &ext4_format_default;
+    const ext4_format_params_t params = format_params(), *p = &params;
     uint64_t bytes = sectors * 512u;
-    uint64_t inodes = bytes / p->bytes_per_inode;
-    if (inodes < p->min_inodes)
-        inodes = p->min_inodes;
+    uint64_t inodes = ext4_format_inodes(p, bytes);
     uint64_t group = 8ull * p->block_size * p->block_size;
     uint64_t groups = (bytes + group - 1) / group;
     uint64_t est = inodes * 256u + groups * 2u * p->block_size;
@@ -1756,7 +1763,7 @@ static void format_run(card_job_t *job) {
     fs_why_t why = { 0 };
     // The partition table, written here; then ext4 inside the partition (docs/design/ext4.md
     // §5.6).
-    fs_err_t err = ext4_card_format_prepare(&why) ? fs_ext4_backend.format(NULL, 0, &why) : FS_IO;
+    fs_err_t err = ext4_card_format_prepare(format_inode_kb, &why) ? fs_ext4_backend.format(NULL, 0, &why) : FS_IO;
     format_job = NULL;
     uint32_t ms = (uint32_t)((time_us_64() - t0) / 1000);
     sd_log(SOS_LOG_DAEMON | SOS_LOG_INFO,
@@ -1939,7 +1946,32 @@ static void on_format_confirm(shell_t *sh, char *answer, void *arg) {
         forget_card();
 }
 
-static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
+// `sd format`'s words after "format": [plain] [inodes <KB>], in that order. False for anything
+// else; on true, format_plain and format_inode_kb are set.
+static bool format_words(const char *const w[], unsigned n) {
+    unsigned i = 0;
+    bool plain = i < n && !strcmp(w[i], "plain");
+    if (plain)
+        i++;
+    unsigned long kb = 0;
+    if (i < n && !strcmp(w[i], "inodes")) {
+        if (++i >= n)
+            return false;
+        char *end;
+        kb = strtoul(w[i], &end, 10);
+        if (!*w[i] || *end || strlen(w[i]) > 5 || kb < EXT4_INODE_RATIO_MIN_KB ||
+            kb > EXT4_INODE_RATIO_MAX_KB)
+            return false;
+        i++;
+    }
+    if (i != n)
+        return false;
+    format_plain = plain;
+    format_inode_kb = (uint32_t)kb;
+    return true;
+}
+
+static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd format");           // `&&` doesn't go on (#542)
         return;
@@ -1957,9 +1989,11 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
     static const shell_answer_fn asking[] = {on_format_confirm};
     if (shell_question_taken(sh, "sd format", SHELL_QUESTIONS(asking)))
         return;
-    format_plain = mode && !strcmp(mode, "plain");
-    if ((mode && !format_plain) || extra) {
-        shell_printf(sh, "usage: sd format [plain]\n");
+    if (!format_words(w, n)) {
+        shell_printf(sh, "usage: sd format [plain] [inodes <KB>]  (one inode per %u to %u KB "
+                         "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
+                     EXT4_INODE_RATIO_MAX_KB,
+                     (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         return;
     }
     if (!format_plain && !cardkey_possible()) {
@@ -2027,6 +2061,17 @@ static void cmd_format(shell_t *sh, const char *mode, const char *extra) {
         shell_printf(sh, "Files from before stay on the card unencrypted\n");
         shell_printf(sh, "until new data overwrites them: for a card that held private files\n");
         shell_printf(sh, "unencrypted, use a new card instead.\n");
+    }
+    {
+        // The partition's size is the card's less the encryption header and the 4 MB before
+        // the partition: near enough for the count ext4_mkfs() rounds up by group.
+        uint64_t raw = get_num_sectors_cached(&card);
+        uint64_t part = raw - (format_plain ? 0 : SDCRYPT_OFFSET) - EXT4_PART_START;
+        ext4_format_params_t p = format_params();
+        shell_printf(sh, "Room for about %llu files and directories: one inode per %lu KB%s.\n",
+                     (unsigned long long)ext4_format_inodes(&p, part * 512u),
+                     (unsigned long)(p.bytes_per_inode >> 10),
+                     format_inode_kb ? "" : " (the default)");
     }
     shell_printf(sh, "It runs on core 1; Ctrl-C gives the prompt back but doesn't stop it.\n");
     say_card(sh, CARD_SAY_ASK, false);          // which card, even one that can't be opened (#663)
@@ -2817,8 +2862,14 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_test(sh, arg, arg2);
     else if (!strcmp(sub, "speed"))
         cmd_speed(sh, arg);
-    else if (!strcmp(sub, "format"))
-        cmd_format(sh, arg, arg2);
+    else if (!strcmp(sub, "format")) {
+        // [plain] [inodes <KB>]: three words, and a fourth to refuse.
+        const char *w[4] = { arg, arg2 };
+        unsigned n = !arg ? 0 : !arg2 ? 1 : 2;
+        while (n >= 2 && n < 4 && (w[n] = strtok(NULL, " ")) != NULL)
+            n++;
+        cmd_format(sh, w, n);
+    }
     else if (!strcmp(sub, "adopt"))
         cmd_adopt(sh, arg);
     else if (!strcmp(sub, "check"))

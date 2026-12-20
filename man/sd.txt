@@ -13,7 +13,7 @@ SYNOPSIS
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
     sd test [<KB> [keep]]                 (root)
-    sd format [plain]                     (root)
+    sd format [plain] [inodes <KB>]       (root)
     sd adopt                              (root)
     sd detect [<gpio> | off]              (change: root)
     sd group
@@ -133,6 +133,18 @@ DESCRIPTION
     /var/inbox 1777, the rest 0755 ('ls -l /'); a home for each user,
     /home/<name>, the user's at 0700; and /sys/owners, which names this
     configuration.
+
+    'inodes <KB>' sets how many files and directories the card can hold:
+    one inode per <KB> of card, 4 to 16384, 256 by default (with at least
+    16,384 inodes). Each file and directory takes one inode, so a 128 GB
+    card holds about 488,000 at the default, 976,000 at 'inodes 128' and
+    1.95 million at 'inodes 64'. More inodes take more of the card (256
+    bytes each: 119 MB at the default on 128 GB, 476 MB at 'inodes 64')
+    and make the format longer, since it writes every inode table. Pick a
+    ratio near the average size of the files the card will hold: a file
+    takes at least 4 KB anyway. The question before the format says how
+    many files the card will hold. The ratio is fixed until the card is
+    formatted again; a card of any ratio mounts.
 
     OWNERS. A card is this configuration's (adopted) when its /sys/owners
     holds the configuration's id, which comes from the owner secret, so
