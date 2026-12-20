@@ -145,7 +145,8 @@ DESCRIPTION
     takes at least 4 KB anyway. The question before the format says how
     many files the card will hold and how large its inode tables are. The
     ratio is fixed until the card is formatted again; a card of any ratio
-    mounts.
+    mounts. Root keeps the same share of the inodes as of the space (see
+    ROOM KEPT FOR ROOT): 1% on a card of 1.6 GB or more.
 
     OWNERS. A card is this configuration's (adopted) when its /sys/owners
     holds the configuration's id, which comes from the owner secret, so
