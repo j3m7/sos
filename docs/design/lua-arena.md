@@ -1,6 +1,6 @@
 # A script's own memory on the Plus 2 W: an arena, the MPU on core 1, a fault that ends the script
 
-Status (2026-12-19): draft, reviewed once by an independent agent whose findings are folded in.
+Status (2026-12-19): draft, reviewed by an independent agent, whose findings are folded in.
 Nothing is built. The user's decisions so far are in §4; what is still open is in §10. Input to
 #415 (the Lua security model); prompted by #1442.
 
@@ -142,8 +142,10 @@ it is why the default comes down (§5.2).
   it"), now for the whole arena and not for 24 KB. The admission check (`lua_mem_start_check()`)
   asks the pool and the heap for their largest free block, not only their free bytes.
 - **`-m`'s upper end** stays 8 MB in the parser, but an arena that size can never be had (the
-  pool is a little under 8 MB and shared), and an SRAM arena over about 140 KB neither. A size
-  that doesn't fit is refused at the start with the largest that would. `man lua`'s
+  pool is a little under 8 MB and shared), and an SRAM arena is at most the heap's largest free
+  block above the reserve, less about 10 KB for the script's block: some 80 to 95 KB under the
+  load of §5.2's figures. A size that doesn't fit is refused at the start with the largest that
+  would. `man lua`'s
   `lua -p -m 8M` example goes.
 
 ### 5.2 Where a script runs, and the options
@@ -168,7 +170,7 @@ it is why the default comes down (§5.2).
   stack and the 9.3 KB block needs 169 KB and would be refused where a script starts today; a
   64 KB one needs 105 KB and fits. The arena and the block are one piece of about 73 KB; under
   load dev-3's largest free block was 88 to 107 KB (docs/system.md), so it fits there too, with
-  less to spare.
+  less to spare. (§5.3 A's reserve adds a few KB to each of these figures.)
 
 `lua_opts.c` takes `-s`; `man lua`, docs/lua.md and psram.md §6 follow.
 
@@ -192,7 +194,9 @@ The review traced this toolchain's library (newlib 4.6.0) and found what it take
   come from a few KB set aside in the script's SRAM block. What it needs is bounded, because
   numerals are (`LUA_NUMERAL_MAX`) and a format's precision is (99); the bound is measured.
 - **`__errno()`.** One range-error path in `_strtod_l` stores through `__errno()`, which
-  answers with the global state's. It is wrapped too, to answer with core 1's on core 1.
+  answers with the global state's. It is wrapped too, to answer with core 1's when called on
+  core 1 while a Lua task runs there (not by core number alone: the card jobs run there too,
+  without this state). Core 0's calls keep the global one.
 - **`__assert_func()`.** The SDK's prints through stdio and stops at a breakpoint. SOS defines
   its own, which goes the way of a panic (§5.6).
 
@@ -218,17 +222,20 @@ its own PR, with the heap tests if the wraps go in.
 - **The tick's alarm and handler** are claimed and installed once by core 0, at boot. Enabling
   the interrupt stays per core, on core 1, which writes only the interrupt controller.
 - **Sleeping** on core 1 stops using the SDK's alarm pool: `sos.sleep` and the timers wait on
-  core 1's own alarm (the tick's), with `__wfe()`.
+  core 1's own alarm (the tick's), with `__wfe()`. The tick comes every 50 ms and today's sleeps
+  are 5 ms steps, so the alarm is set to whichever is first, the next tick or the sleep's end,
+  and the sleeper reads the clock again after each wake (core 0's wakes reach it too).
 - **The build sets `PICO_PRINTF_ALWAYS_INCLUDED`**, so the SDK's `snprintf` writes no static.
 - **No spin lock and no mutex in the code of a kind that keeps to its box** (§5.5). After the
   three changes above none is left in Lua's path (to be confirmed by the test build). The
   protection enforces it: the lock bytes are in region 0, so an attempt to take one faults
   before the lock is held.
 - **Core 0 stops trusting that section.** A script's bug can write anything there, protection or
-  not, and core 0 acts on what it finds in it: pointers it follows or frees, lengths, strings it
-  expects to be terminated, the output ring's indexes, the job's settings, and the task's state
-  itself. Core 0 keeps its own copies of what it set (the block's pointers, the job's settings,
-  the state it last saw) outside the section, checks that a pointer core 1 hands over lies
+  not, and core 0 acts on what it finds in it: pointers it follows or frees, lengths, counts and
+  selectors (the request's type, an offset used as an index), strings it expects to be
+  terminated, the output ring's indexes, the job's settings, and the task's state itself. Core 0
+  keeps its own copies of what it set (the block's pointers, the job's settings, the state it
+  last saw) outside the section, checks that a pointer core 1 hands over lies
   inside core 1's stack or arena, and bounds every length, string and index before use. This is
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
@@ -278,7 +285,10 @@ resetting stays the right answer.
   its own handler stack: today both share `fault_stack`, and core 0 may fault while core 1 sits
   in its loop.
 - **A panic, a failed assertion or a failed stack canary** on core 1, in the same kind and from
-  thread mode, takes the same way out. Today all three reset.
+  thread mode, takes the same way out. Today all three reset. They are ordinary calls, made with
+  the protection still on, so they can't write the record's statics themselves: each puts what
+  it is and where into §5.4's section and then traps on purpose (an undefined instruction), and
+  the handler reads it from there.
 - **Core 0** sees it on its next pass (`core1_poll()`), and in this order:
   1. stops serving the request mailbox, so a half-written request is never served;
   2. resets core 1 (`multicore_reset_core1()`, as parking does) and gives the stack back;
@@ -297,8 +307,10 @@ resetting stays the right answer.
 - **Flash writes.** A core stuck in the handler can't answer the pause a flash write asks of it.
   `core/flashop.c` collects a faulted core 1 before it asks. If core 1 faults while core 0 is
   already waiting, the wait runs out after 1 s (`LOCKOUT_TIMEOUT_MS`); flashop then finds the
-  fault, collects it and asks once more. Whether the SDK's pause can be asked again cleanly
-  after it ran out is to be confirmed (§11).
+  fault, collects it and asks once more. The SDK allows that: a pause that ran out is cancelled
+  and its mutex released, the reset marks core 1 not running, and a pause asked of a core that
+  isn't running passes at once (`multicore.c`, SDK 2.3.1). Core 1 can't fault after it has
+  acknowledged a pause: it waits in RAM code with its interrupts off.
 - **Still a reset:** a fault in an interrupt handler on core 1 (the tick, the flash pause), a
   fault that can't be told from one (a bus fault reported late carries no address and may
   arrive after an interrupt began), any fault on core 0, a fault in a kind without a box, and
@@ -379,8 +391,9 @@ people with step 4.
   - each of §5.5's provoked faults ends the script with the right address and leaves SSH
     sessions up; so do a panic, an assertion and a canary on core 1;
   - a fault from the tick's handler still resets;
-  - `sos.sleep` and the timers; error messages and `s:key()`'s names; `tonumber` of numerals
-    that underflow and overflow; a float formatted with the arena full;
+  - `sos.sleep` and the timers, and how long a 5 ms sleep takes; error messages and `s:key()`'s
+    names; `tonumber` of numerals that underflow and overflow; a float formatted with the arena
+    full;
   - a fault with a screen open, with an HTTP request in flight, with `sos.input` waiting, at the
     prompt, in a background script and in a cron task;
   - a config save right after a fault, and one racing it; a fault on core 0 while core 1 sits
@@ -415,8 +428,8 @@ people with step 4.
   it tied the `__errno()` call to a range-error path by inference, and nothing was run.
 - **§3.2's and §3.5's lists** (see there). Not looked at: the floating point coprocessor's saved
   state, and the stack trace hooks of a `SOS_STACK_TRACE` build, on core 1.
-- **Asking the flash pause again after it ran out** (§5.6), and what the reset does with a word
-  left in the cores' mailbox.
+- **What the reset does with a request word left in core 1's mailbox** (§5.6's flash race). The
+  review reads the boot code as draining it; nothing was run.
 - **Speed** of a script in an arena, in either memory.
 
 ## 12. Alternatives considered
