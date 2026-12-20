@@ -195,6 +195,7 @@ static const count_t expected[] = {
     {"files/sdcard.c", 3, 0, 11, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 4, 0, 0},
+    {"mail/mail_owner.c", 0, 0, 1, 0, 0},          // a mail owner is moved by root, and by name
     {"man/man.c", 0, 0, 3, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
@@ -245,7 +246,7 @@ static const flags_t expected_flags[] = {
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
-    {"mail/mail_cmd.c", 3, 0, 0},
+    {"mail/mail_cmd.c", 4, 0, 0},                  // add, remove, sent and owner
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.

@@ -35,6 +35,7 @@ static char pw[MAIL_PASSWORD_MAX + 1];
 
 static void fresh(void) {
     memset(&acct, 0, sizeof(acct));
+    acct.owner = 1000;
     strcpy(acct.name, "work");
     strcpy(acct.host, "imap.gmail.com");
     acct.port = 993;
@@ -74,7 +75,7 @@ TEST(a_sealed_password_opens) {
     size_t n = mail_account_format(&acct, file, sizeof(file));
     CHECK(n > 0);
     mail_account_t back;
-    CHECK(mail_account_parse("work", file, n, &back) == NULL);
+    CHECK(mail_account_parse(1000, "work", file, n, &back) == NULL);
     CHECK(mailseal_open(key, &back, pw, sizeof(pw)) == NULL);
     CHECK(!strcmp(pw, p));
 }
@@ -98,6 +99,9 @@ TEST(a_changed_account_does_not_open) {
     CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
     acct = saved;
     strcpy(acct.name, "home");                          // renamed file
+    CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
+    acct = saved;
+    acct.owner = (uint16_t)(saved.owner + 1);           // moved into another user's directory
     CHECK(mailseal_open(key, &acct, pw, sizeof(pw)) != NULL);
     acct = saved;
     acct.sealed[20] ^= 1;

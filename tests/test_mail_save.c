@@ -21,6 +21,7 @@
 #include "mail/mail_cmd.h"
 #include "mail/mail_read.h"
 #include "mail/mail_save.h"
+#include "mail/mailpath.h"
 #include "mail/mime.h"
 #include "test.h"
 
@@ -76,6 +77,29 @@ bool files_card_changed(files_card_t card) {
 const fs_cred_t *files_cred(const shell_t *sh) {
     return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
 }
+// mail_cmd.c's resolver (the account `a` is uid 1000's, whoever asks), and files.c's user table
+// that mailpath.c asks about.
+bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref) {
+    (void)cmd;
+    CHECK(mail_ref_make(1000, spec, ref) == NULL);
+    ref->who = files_cred(sh);
+    return true;
+}
+bool mail_name_ok(const char *name) {                   // account.c's rule, for these names
+    return name[0] != '\0' && strlen(name) <= 16;
+}
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    (void)uid;
+    return &FS_USER;
+}
+const char *files_user_name(uint16_t uid) {
+    (void)uid;
+    return NULL;
+}
+int files_user_uid(const char *name) {
+    (void)name;
+    return -1;
+}
 // The files holds (tests/stub_sdcard_gen.c) count on sdcard_generation(): with holds_see_swap
 // they see the change too, as on the board; without, only the save's own releases (#849).
 extern int stub_holders, stub_bad_releases;
@@ -109,7 +133,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 }
 
 // mail_read.c's lookup: the message file the test put there (or a refusal).
-static const char *msg_for_lookup = "/var/mail/a/cur/1.7.sos;2,";
+static const char *msg_for_lookup = "/var/mail/1000/a/cur/1.7.sos;2,";
 static bool lookup_header_only;
 bool mail_msg_path(shell_t *sh, const char *cmd, const char *account, const char *number,
                    const char *folder, char *out, size_t cap, bool *header_only) {
@@ -147,8 +171,9 @@ static void card(void) {
         layer_backend.card_id = one_mount;
         fs_init(&layer_backend);            // stage.c's calls go through the layer to this card
         CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
-        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/a"), FS_OK);
-        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/a/cur"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000/a"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000/a/cur"), FS_OK);
     }
 }
 
@@ -220,7 +245,7 @@ static bool save(const char *msg, const char *part, bool force) {
     return failed_calls == 0;
 }
 
-#define SAVED "/var/mail/_saved/a/"
+#define SAVED "/var/mail/1000/_saved/a/"
 
 static const char mixed[] =
     "Subject: m\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
@@ -259,7 +284,7 @@ TEST(base64_attachment) {
     char *b = slurp(SAVED "report.pdf", &n);
     static const unsigned char want[] = {'%', 'P', 'D', 'F', '-', '1', '.', '4', '\n', 0, 1, 2, 0xff};
     CHECK(b && n == sizeof(want) && !memcmp(b, want, n));
-    CHECK(strstr(said, "part 2, 13 bytes, written to /var/mail/_saved/a/report.pdf") != NULL);
+    CHECK(strstr(said, "part 2, 13 bytes, written to /var/mail/1000/_saved/a/report.pdf") != NULL);
     free(b);
     CHECK(steps >= 3);
 }
@@ -292,7 +317,7 @@ TEST(no_name_and_rfc822) {
 }
 
 TEST(existing_names_are_numbered_and_f_replaces) {
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
     CHECK(save(mixed, "2", false));
     CHECK(save(mixed, "2", false));
     CHECK(save(mixed, "2", false));
@@ -303,7 +328,7 @@ TEST(existing_names_are_numbered_and_f_replaces) {
     CHECK(save(mixed, "2", true));
     CHECK_EQ(fs_stat(&FS_SYSTEM, SAVED "report.pdf", &fi), FS_OK);
     CHECK_EQ(fi.size, 13u);
-    CHECK_EQ(count_dir("/var/mail/_saved/a"), 3u);
+    CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 3u);
     // Every number taken: refused, nothing written.
     for (unsigned k = 4; k <= 99; k++) {
         char p[64];
@@ -312,7 +337,7 @@ TEST(existing_names_are_numbered_and_f_replaces) {
     }
     CHECK(!save(mixed, "2", false));
     CHECK(strstr(said, "no free name") != NULL);
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
 }
 
 TEST(refusals) {
@@ -362,11 +387,11 @@ static char *big_message(size_t n, size_t *len) {
 TEST(ctrl_c_leaves_nothing) {
     size_t n = 200 * 1024, len;
     char *m = big_message(n, &len);
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
     CHECK(save(m, "1", false));             // a whole run: how many steps
     CHECK_EQ(most_holders, 2);              // the message read and the stage written (#849)
     int total = steps;
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
     // The find pass reads MAIL_SAVE_STEP_BYTES a step; the step after the last read opens the
     // stage; the last step commits it.
     int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
@@ -378,12 +403,12 @@ TEST(ctrl_c_leaves_nothing) {
         cancel_at = 0;
         fs_stat_t fi;
         CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) != FS_OK);
-        CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+        CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 0u);
     }
     CHECK(save(m, "1", false));
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) == FS_OK && fi.size == n);
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
     free(m);
 }
 
@@ -392,7 +417,7 @@ TEST(ctrl_c_leaves_nothing) {
 TEST(a_name_taken_during_the_save_is_kept) {
     size_t len;
     char *m = big_message(200 * 1024, &len);
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
     int open_at = (int)((len + MAIL_SAVE_STEP_BYTES - 1) / MAIL_SAVE_STEP_BYTES) + 1;
     make_path = SAVED "big.bin";
     make_at = open_at + 2;
@@ -401,13 +426,13 @@ TEST(a_name_taken_during_the_save_is_kept) {
     char *b = slurp(SAVED "big.bin", NULL);
     CHECK(b && !strcmp(b, "theirs"));
     free(b);
-    CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
+    CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 1u);
     CHECK(save(m, "1", true));              // -f replaces it
     make_at = 0;
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, SAVED "big.bin", &fi) == FS_OK && fi.size == 200 * 1024);
-    CHECK_EQ(count_dir("/var/mail/_saved/a"), 1u);
-    clear_dir("/var/mail/_saved/a");
+    CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 1u);
+    clear_dir("/var/mail/1000/_saved/a");
     free(m);
 }
 
@@ -425,7 +450,7 @@ TEST(card_full) {
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK(!save(m, "1", false));
     CHECK(strstr(said, "can't write on the card") != NULL);
-    CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+    CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 0u);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/filler"), FS_OK);
     free(m);
 }
@@ -451,7 +476,7 @@ TEST(opaque_and_unknown_encoding) {
     char *b = slurp(SAVED "u.bin", NULL);
     CHECK(b && !strcmp(b, "begin 644 u"));
     free(b);
-    clear_dir("/var/mail/_saved/a");
+    clear_dir("/var/mail/1000/_saved/a");
 }
 
 // The save's calls go as its shell (files_cred()): into a directory only the console may change
@@ -467,7 +492,7 @@ TEST(a_save_goes_as_its_shell) {
         said[0] = '\0';
         failed_calls = 0;
         CHECK(mail_lock_take());
-        mail_save_start(as[k], msg_for_lookup, "2", false, "/var/conf/saved");
+        mail_save_start(as[k], files_cred(as[k]), msg_for_lookup, "2", false, "/var/conf/saved");
         CHECK(!locked);
         CHECK_EQ(stub_holders, 0);
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
@@ -499,7 +524,7 @@ TEST(card_changed) {
         CHECK(!save(m, "1", false));
         change_card_at = 0;
         CHECK(strstr(said, "the card changed") != NULL);
-        CHECK_EQ(count_dir("/var/mail/_saved/a"), 0u);
+        CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 0u);
     }
     holds_see_swap = false;
     free(m);

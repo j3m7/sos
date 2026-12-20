@@ -617,12 +617,15 @@ TEST(layout_made_on_a_new_card) {
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {
         "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
-        "/var/conf/tmp", "/var/mail/_state", "/var/lua/lib", "/var/inbox", "/var/tmp",
+        "/var/conf/tmp", "/var/mail", "/var/lua/lib", "/var/inbox", "/var/tmp",
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         fs_stat_t fi;
         CHECK(fs_stat(&FS_SYSTEM, dirs[i], &fi) == FS_OK && fi.kind == FS_KIND_DIR);
     }
+    // Mail's state is per user now (permissions.md §9): the layout makes no /var/mail/_state.
+    fs_stat_t gone;
+    CHECK(fs_stat(&FS_SYSTEM, "/var/mail/_state", &gone) != FS_OK);
     CHECK_EQ(stage_sweep(&FS_SYSTEM, NULL, NULL), 0);   // empty staging directories: nothing
 }
 

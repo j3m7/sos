@@ -46,8 +46,35 @@
 #include "time/tzshow.h"
 
 #define ACCOUNT "t1"
-#define DRAFTS  CARD_MAIL_DRAFTS "/" ACCOUNT
-#define OUTDIR  CARD_MAIL_OUT "/" ACCOUNT
+// The tests' account t1 is alice's (uid 1000, the shell's user unless W.ssh_root or W.console):
+// permissions.md §9's layout, /var/conf/mail/<uid>/<name> and /var/mail/<uid>/....
+#define OWNER_UID 1000
+#define MAIL_TOP  CARD_MAIL "/1000"
+#define MAILDIR   MAIL_TOP "/" ACCOUNT
+#define STATEDIR  MAIL_TOP "/" CARD_MAIL_STATE_NAME "/" ACCOUNT
+#define DRAFTS    MAIL_TOP "/" CARD_MAIL_DRAFTS_NAME "/" ACCOUNT
+#define OUTDIR    MAIL_TOP "/" CARD_MAIL_OUT_NAME "/" ACCOUNT
+#define ACCTDIR   CARD_MAIL_ACCOUNTS "/1000"
+#define ACCTFILE  ACCTDIR "/" ACCOUNT
+#define ALICES    "alice/" ACCOUNT      // how root names it
+
+// uid's account `name`, as the store names it.
+static mail_ref_t ref_of(uint16_t uid, const char *name) {
+    mail_ref_t r;
+    CHECK(mail_ref_make(uid, name, &r) == NULL);
+    return r;
+}
+
+static const char *load_t1(mail_account_t *a) {
+    mail_ref_t r = ref_of(OWNER_UID, ACCOUNT);
+    return mail_store_load(&r, a);
+}
+
+// Whether `uid` has an account `name` (store.h), by its file.
+static bool has(uint16_t uid, const char *name) {
+    mail_ref_t r;
+    return mail_ref_make(uid, name, &r) == NULL && mail_store_exists(&r);
+}
 
 static void write_file(const char *path, const char *text) {
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
@@ -102,11 +129,12 @@ static void mkdirs(const char *path) {
 // unless `append`.
 static void world(bool append) {
     stub_reset();
-    mkdirs(CARD_MAIL_ACCOUNTS);
+    mkdirs(ACCTDIR);
     mkdirs(CARD_CONF_TMP);
     mkdirs(DRAFTS);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
+    a.owner = OWNER_UID;
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
     snprintf(a.host, sizeof(a.host), "imap.example.com");
     a.port = STUB_IMAP_PORT;
@@ -318,7 +346,7 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK(stub_said("INBOX: 3 new"));
     CHECK(stub_said("Sent: 3 new"));
     CHECK_EQ(W.failed, 0u);
-    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
     if (!stub_said("Sent: 3 new"))
         show_output();
 
@@ -421,21 +449,21 @@ TEST(list_reads_a_long_header_whole) {
     fs_dir_t d;
     static fs_stat_t fi;
     unsigned k = 0;
-    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, CARD_MAIL "/" ACCOUNT "/cur"), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_SYSTEM, MAILDIR "/cur"), FS_OK);
     while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         char path[320];
-        snprintf(path, sizeof(path), "%s/%s", CARD_MAIL "/" ACCOUNT "/cur", fi.name);
+        snprintf(path, sizeof(path), "%s/%s", MAILDIR "/cur", fi.name);
         gmail_shaped(path, ++k);
     }
     fs_closedir(&d);
     CHECK_EQ(k, 3u);
     // The index (#961) still has what sync downloaded: without it the list reads the files; then
     // the next sync's backfill makes it again from the files, and the list shows the same.
-    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.idx"), FS_OK);
     for (int pass = 0; pass < 2; pass++) {
         if (pass)
             CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
-        CHECK_EQ(exists_file(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx"), pass == 1);
+        CHECK_EQ(exists_file(STATEDIR "/INBOX.idx"), pass == 1);
         W.out_len = 0;
         W.out[0] = '\0';
         CHECK(MAIL("mail", "list", ACCOUNT));
@@ -549,7 +577,7 @@ static void old_list(void) {
     size_t got = 0;
     size_t n = 0;
     old_out[0] = '\0';
-    CHECK_EQ(fs_mem_get(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
+    CHECK_EQ(fs_mem_get(STATEDIR "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
     if (got > sizeof(raw))
         got = sizeof(raw);
     CHECK(mail_fstate_parse(raw, got, &st) == NULL);
@@ -562,7 +590,7 @@ static void old_list(void) {
         num++;
         char name[MAIL_FILE_NAME_MAX + 1], path[320];
         mail_maildir_name(r->uid, st.uidvalidity, r->name_flags, name, sizeof(name));
-        snprintf(path, sizeof(path), CARD_MAIL "/" ACCOUNT "/cur/%s", name);
+        snprintf(path, sizeof(path), MAILDIR "/cur/%s", name);
         size_t len = old_read_head(path, buf);
         char date[16 + TZRULE_ABBR_MAX] = "-", from[64] = "", subject[96] = "", field[200];
         if (mail_header_field(buf, len, "Date", field, sizeof(field))) {
@@ -696,7 +724,7 @@ TEST(list_prints_what_it_printed_before) {
     static mail_rec_t recs[MAIL_STATE_MAX];
     mail_fstate_t st = {.cap = MAIL_STATE_MAX, .r = recs};
     size_t got = 0;
-    CHECK_EQ(fs_mem_get(CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
+    CHECK_EQ(fs_mem_get(STATEDIR "/INBOX.state", raw, sizeof(raw), &got), FS_OK);
     if (got > sizeof(raw))
         got = sizeof(raw);
     CHECK(mail_fstate_parse(raw, got, &st) == NULL);
@@ -705,10 +733,10 @@ TEST(list_prints_what_it_printed_before) {
     for (uint32_t i = 0; i < st.n; i++) {
         char name[MAIL_FILE_NAME_MAX + 1], path[320];
         mail_maildir_name(st.r[i].uid, st.uidvalidity, st.r[i].name_flags, name, sizeof(name));
-        snprintf(path, sizeof(path), CARD_MAIL "/" ACCOUNT "/cur/%s", name);
+        snprintf(path, sizeof(path), MAILDIR "/cur/%s", name);
         put_bytes(path, msg, list_message(i, msg, sizeof(msg), &seed));
     }
-    const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
+    const char *idx = STATEDIR "/INBOX.idx";
     for (int zone = 0; zone < 2; zone++) {
         CHECK_EQ(fs_remove(&FS_SYSTEM, idx), FS_OK);              // sync's is of the files before (or zone 0)
         tzshow_source(zone ? madrid : NULL);
@@ -757,8 +785,8 @@ static bool index_header(const char *path, uint32_t *uv, uint32_t *n) {
 // finishes; and the next sync, with .idx free, makes it right. Run with new mail, and with a new
 // UIDVALIDITY (whose stale .idx no list uses).
 TEST(a_sync_while_a_list_holds_the_index) {
-    const char *idx = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx";
-    const char *idx_new = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.idx.new";
+    const char *idx = STATEDIR "/INBOX.idx";
+    const char *idx_new = STATEDIR "/INBOX.idx.new";
     for (int new_uv = 0; new_uv < 2; new_uv++) {
         world(false);
         for (uint32_t u = 1; u <= 40; u++)
@@ -886,8 +914,8 @@ TEST(sync_cancelled_then_again) {
     CHECK_EQ(stub_holders, 0);              // Ctrl-C gives the holds back (#849)
     W.reads_per_step = 0;
     CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
-    if (files_in(CARD_MAIL "/" ACCOUNT "/cur") != 3)
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    if (files_in(MAILDIR "/cur") != 3)
         show_output();
     stub_done();
 }
@@ -944,7 +972,7 @@ TEST(sync_stops_at_its_time_limit) {
     W.ms_per_step = 0;
     W.reads_per_step = 0;
     CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
     CHECK_EQ(stub_holders, 0);
     stub_done();
 }
@@ -1209,8 +1237,8 @@ TEST(add_on_the_console) {
     CHECK_EQ(W.answered, 8u);
     CHECK_EQ(W.imap_opens, 1u);
     CHECK_EQ(W.smtp_opens, 1u);
-    CHECK(mail_store_exists("new1"));
-    if (!mail_store_exists("new1"))
+    CHECK(has(0, "new1"));
+    if (!has(0, "new1"))
         show_output();
     CHECK(MAIL("mail", "accounts"));
     CHECK(stub_said("new1"));
@@ -1243,7 +1271,7 @@ TEST(a_second_add_is_refused_while_the_first_is_asking) {
     stub_answers(8, add_answers);
     W.answered = 0;
     CHECK(stub_continue(100000));
-    CHECK(mail_store_exists("new1") && !mail_store_exists("new2"));
+    CHECK(has(0, "new1") && !has(0, "new2"));
     // Answered: nothing is held, the second may start.
     stub_begin(true, 3, (const char *[]){"mail", "add", "new2"});
     CHECK(W.other.ask.fn != NULL);
@@ -1277,9 +1305,9 @@ TEST(a_second_remove_is_refused_while_the_first_is_asking) {
     world(false);
     W.console = true;
     W.other_ssh = true;
-    stub_begin(false, 3, (const char *[]){"mail", "remove", ACCOUNT});
+    stub_begin(false, 3, (const char *[]){"mail", "remove", ALICES});
     CHECK(W.sh.ask.fn != NULL);
-    stub_begin(true, 3, (const char *[]){"mail", "remove", ACCOUNT});
+    stub_begin(true, 3, (const char *[]){"mail", "remove", ALICES});
     CHECK(stub_said("mail remove: busy: console has a question open: try again when it is "
                     "answered"));
     CHECK(W.other.ask.fn == NULL);
@@ -1289,7 +1317,7 @@ TEST(a_second_remove_is_refused_while_the_first_is_asking) {
     const char *yes[] = {"y"};
     stub_answers(1, yes);
     CHECK(stub_continue(100000));
-    CHECK(!mail_store_exists(ACCOUNT));
+    CHECK(!has(OWNER_UID, ACCOUNT));
     stub_done();
 }
 
@@ -1314,7 +1342,7 @@ static bool exists_file(const char *path) {
     return fs_stat(&FS_SYSTEM, path, &fi) == FS_OK;
 }
 
-#define NEW1_STATE CARD_MAIL_STATE "/new1"
+#define NEW1_STATE CARD_MAIL "/0/" CARD_MAIL_STATE_NAME "/new1"       // root's new1
 
 TEST(add_drops_another_mailboxs_state) {
     stub_reset();
@@ -1372,7 +1400,7 @@ TEST(add_keeps_the_same_mailboxs_state) {
 TEST(sync_reads_the_targets_file) {
     world(false);
     three_messages();
-    mkdirs(CARD_MAIL_STATE "/" ACCOUNT "/folders");         // a directory where the file goes
+    mkdirs(STATEDIR "/folders");         // a directory where the file goes
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     CHECK(stub_said("INBOX: 3 new"));
     CHECK(!stub_said("move targets file isn't valid"));
@@ -1381,11 +1409,11 @@ TEST(sync_reads_the_targets_file) {
 
     world(false);
     three_messages();
-    mkdirs(CARD_MAIL_STATE "/" ACCOUNT);
+    mkdirs(STATEDIR);
     static char big[MAIL_TARGETS_FILE_MAX + 2];
     memset(big, 'a', sizeof(big) - 1);
     big[sizeof(big) - 2] = '\n';
-    write_file(CARD_MAIL_STATE "/" ACCOUNT "/folders", big);
+    write_file(STATEDIR "/folders", big);
     CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
     CHECK(stub_said("mail sync: " ACCOUNT "'s move targets file isn't valid: no move is sent "
                     "this time"));
@@ -1404,8 +1432,8 @@ static void take_name(const char *value, const char *note, void *arg) {
 
 TEST(tab_offers_the_accounts_on_the_card) {
     world(false);
-    write_file(CARD_MAIL_ACCOUNTS "/Not-An-Account", "x");
-    mkdirs(CARD_MAIL_ACCOUNTS "/sub");
+    write_file(ACCTDIR "/Not-An-Account", "x");
+    mkdirs(ACCTDIR "/sub");
     const shell_word_t *check = NULL;
     for (const shell_word_t *w = mail_commands[0].words; w->name; w++)
         if (!strcmp(w->name, "check"))
@@ -1443,7 +1471,7 @@ TEST(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone) {
     CHECK(MAIL("mail", "accounts"));                    // the shell is root's now
     CHECK(stub_said(ACCOUNT));
     ((const shell_values_t *)check->words)->list(&W.sh, take_name, names);
-    CHECK(!strcmp(names, ACCOUNT " "));
+    CHECK(!strcmp(names, ""));                          // Tab offers the caller's own: root has none
     fs_set_card_owners(FS_OWNERS_UNSET);
     stub_done();
 }
@@ -1451,7 +1479,7 @@ TEST(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone) {
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
-    CHECK(mail_store_remove(&FS_ROOT, ACCOUNT) == NULL);
+    CHECK(mail_store_remove(&FS_ROOT, (mail_ref_t[]){ref_of(OWNER_UID, ACCOUNT)}) == NULL);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
@@ -1462,6 +1490,7 @@ static void change_the_account(void) {
     snprintf(a.user, sizeof(a.user), "me@example.com");
     snprintf(a.from, sizeof(a.from), "other@example.com");
     a.cap = 500;
+    a.owner = OWNER_UID;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
     CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
 }
@@ -1472,21 +1501,23 @@ static void change_the_account(void) {
 TEST(store_writes_go_as_their_cred) {
     world(false);
     mail_account_t a;
-    CHECK(mail_store_load(ACCOUNT, &a) == NULL);
+    mail_ref_t t1 = ref_of(OWNER_UID, ACCOUNT), t2 = ref_of(OWNER_UID, "t2");
+    CHECK(mail_store_load(&t1, &a) == NULL && a.owner == OWNER_UID);
     snprintf(a.name, sizeof(a.name), "t2");
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // sealed for t2: the name is bound
     CHECK(mail_store_add(&FS_USER, &a) != NULL);
-    CHECK(!mail_store_exists("t2"));
+    CHECK(!has(OWNER_UID, "t2"));
     CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
-    CHECK(mail_store_exists("t2"));
+    CHECK(has(OWNER_UID, "t2"));
     bool changed = true;
-    CHECK(mail_store_set_sent(&FS_USER, "t2", true, &changed) != NULL && !changed);
-    CHECK(mail_store_load("t2", &a) == NULL && !a.sent_append);
-    CHECK(mail_store_set_sent(&FS_ROOT, "t2", true, &changed) == NULL && changed);
-    CHECK(mail_store_load("t2", &a) == NULL && a.sent_append);
-    CHECK(mail_store_remove(&FS_USER, "t2") != NULL);
-    CHECK(mail_store_exists("t2"));
-    CHECK(mail_store_remove(&FS_ROOT, "t2") == NULL);
-    CHECK(!mail_store_exists("t2"));
+    CHECK(mail_store_set_sent(&FS_USER, &t2, true, &changed) != NULL && !changed);
+    CHECK(mail_store_load(&t2, &a) == NULL && !a.sent_append);
+    CHECK(mail_store_set_sent(&FS_ROOT, &t2, true, &changed) == NULL && changed);
+    CHECK(mail_store_load(&t2, &a) == NULL && a.sent_append);
+    CHECK(mail_store_remove(&FS_USER, &t2) != NULL);
+    CHECK(has(OWNER_UID, "t2"));
+    CHECK(mail_store_remove(&FS_ROOT, &t2) == NULL);
+    CHECK(!has(OWNER_UID, "t2"));
     memset(&a, 0, sizeof(a));
 }
 
@@ -1513,7 +1544,7 @@ TEST(add_refused_to_an_ordinary_user) {
     CHECK_EQ(W.asked, 0u);
     CHECK(stub_said("mail add: needs root: log in as root (ssh root@<host>) or use the serial "
                     "console"));
-    CHECK(!mail_store_exists("new1"));
+    CHECK(!has(0, "new1"));
     stub_done();
 }
 
@@ -1526,7 +1557,7 @@ TEST(add_by_root_over_ssh) {
     CHECK(W.asked > 0u);
     CHECK(W.secret_asked);                              // the password is asked secret (no echo)
     CHECK(!stub_said("needs root"));
-    CHECK(mail_store_exists("new1"));
+    CHECK(has(0, "new1"));
     stub_done();
 }
 
@@ -1539,13 +1570,13 @@ TEST(remove_and_sent_refused_to_an_ordinary_user) {
     CHECK(MAIL("mail", "remove", ACCOUNT));
     CHECK(stub_said("mail remove: needs root"));
     CHECK(W.sh.ask.fn == NULL && W.asked == 0u);
-    CHECK(mail_store_exists(ACCOUNT));
+    CHECK(has(OWNER_UID, ACCOUNT));
     stub_done();
     world(false);
     CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
     CHECK(stub_said("mail sent: needs root"));
     mail_account_t a;
-    CHECK(mail_store_load(ACCOUNT, &a) == NULL && !a.sent_append);
+    CHECK(load_t1(&a) == NULL && !a.sent_append);
     memset(&a, 0, sizeof(a));
     stub_done();
 }
@@ -1553,18 +1584,426 @@ TEST(remove_and_sent_refused_to_an_ordinary_user) {
 TEST(remove_and_sent_by_root_over_ssh) {
     world(false);
     W.ssh_root = true;
-    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(MAIL("mail", "sent", ALICES, "append"));
     CHECK(!stub_said("needs root"));
     mail_account_t a;
-    CHECK(mail_store_load(ACCOUNT, &a) == NULL && a.sent_append);
+    CHECK(load_t1(&a) == NULL && a.sent_append);
     memset(&a, 0, sizeof(a));
     stub_done();
     world(false);
     W.ssh_root = true;
     stub_answers(1, (const char *[]){"y"});
-    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(MAIL("mail", "remove", ALICES));
     CHECK(!stub_said("needs root"));
-    CHECK(!mail_store_exists(ACCOUNT));
+    CHECK(!has(OWNER_UID, ACCOUNT));
+    stub_done();
+}
+
+// --- accounts per user (permissions.md §9) ---------------------------------------------------------
+
+// The owner and mode of `path`, as the card has them (-1 if it isn't there).
+static int owner_of(const char *path, unsigned *mode) {
+    fs_stat_t st;
+    if (fs_stat(&FS_SYSTEM, path, &st) != FS_OK)
+        return -1;
+    if (mode)
+        *mode = st.mode;
+    return st.uid;
+}
+
+// Every entry of `dir` is owned by `uid`: how many there are (-1 if one is not).
+static int all_owned_by(const char *dir, unsigned uid) {
+    fs_dir_t d;
+    static fs_stat_t fi;
+    int n = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return -1;
+    while (fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
+        if (fi.uid != uid) {
+            printf("  %s/%s is uid %u, not %u\n", dir, fi.name, (unsigned)fi.uid, uid);
+            n = -1;
+            break;
+        }
+        n++;
+    }
+    fs_closedir(&d);
+    return n;
+}
+
+TEST(an_account_is_made_in_its_owners_directory_with_its_owners_files) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.ssh_root = true;                              // root adds an account on alice's behalf
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "alice/new1"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(has(1000, "new1") && !has(0, "new1"));
+    unsigned mode = 0;
+    CHECK_EQ(owner_of("/var/conf/mail/1000", &mode), 0);        // the directory is root's, closed
+    CHECK_EQ(mode, 0700u);
+    CHECK_EQ(owner_of("/var/conf/mail/1000/new1", &mode), 1000);   // the file is alice's, private
+    CHECK_EQ(mode, 0600u);
+    // The password opens for her, and is bound to her: the file moved into another user's
+    // directory opens nothing.
+    mail_account_t a;
+    mail_ref_t r = ref_of(1000, "new1");
+    char pw[MAIL_PASSWORD_MAX + 1];
+    CHECK(mail_store_load(&r, &a) == NULL && a.owner == 1000);
+    CHECK(mailkey_open(&a, pw, sizeof(pw)) == NULL && !strcmp(pw, "secret pw"));
+    a.owner = 1001;
+    CHECK(mailkey_open(&a, pw, sizeof(pw)) != NULL);
+    memset(pw, 0, sizeof(pw));
+    memset(&a, 0, sizeof(a));
+    stub_done();
+    // Root's own: under uid 0.
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(has(0, "new1") && !has(1000, "new1"));
+    CHECK_EQ(owner_of("/var/conf/mail/0/new1", &mode), 0);
+    CHECK_EQ(mode, 0600u);
+    stub_done();
+}
+
+TEST(what_a_sync_writes_is_the_owners_whoever_ran_it) {
+    world(false);
+    three_messages();
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "sync", "alice/" ACCOUNT));              // root, for alice
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    CHECK_EQ(all_owned_by(MAILDIR "/cur", 1000), 3);
+    CHECK(all_owned_by(STATEDIR, 1000) > 0);
+    CHECK_EQ(owner_of(MAIL_TOP, NULL), 0);                      // the directories above are the layer's
+    stub_done();
+    // And alice's own sync, then her listing, the same.
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(all_owned_by(MAILDIR "/cur", 1000), 3);
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Third of three"));
+    stub_done();
+}
+
+TEST(a_user_has_only_their_own_accounts) {
+    world(false);
+    three_messages();
+    // alice cannot name bob's, nor her own with the form only root types.
+    CHECK(MAIL("mail", "sync", "bob/" ACCOUNT));
+    CHECK(stub_said("named by its name alone"));
+    CHECK_EQ(W.failed, 1u);
+    CHECK(MAIL("mail", "sync", ALICES));
+    CHECK(stub_said("named by its name alone"));
+    stub_done();
+    // bob has none called t1: alice's isn't his.
+    world(false);
+    three_messages();
+    W.user = 1001;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("no such account"));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    CHECK(!has(1001, ACCOUNT));
+    stub_done();
+    // Both may have a `t1` of their own: bob's sync touches only /var/mail/1001.
+    world(false);
+    three_messages();
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL);
+    a.owner = 1001;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    memset(&a, 0, sizeof(a));
+    W.user = 1001;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK_EQ(files_in("/var/mail/1001/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(all_owned_by("/var/mail/1001/" ACCOUNT "/cur", 1001), 3);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    stub_done();
+}
+
+TEST(root_names_any_account_and_sees_them_all) {
+    world(false);
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL);
+    a.owner = 1001;                                             // bob's t1, and root's own t2
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    a.owner = 0;
+    snprintf(a.name, sizeof(a.name), "t2");
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    memset(&a, 0, sizeof(a));
+    // alice lists hers alone.
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said(ACCOUNT));
+    CHECK(!stub_said("bob/") && !stub_said("t2") && !stub_said("alice/"));
+    stub_done();
+    // Root lists everyone's, each as it is typed again.
+    world(false);
+    CHECK(load_t1(&a) == NULL);
+    a.owner = 1001;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    a.owner = 0;
+    snprintf(a.name, sizeof(a.name), "t2");
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    memset(&a, 0, sizeof(a));
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("alice/" ACCOUNT));
+    CHECK(stub_said("bob/" ACCOUNT));
+    CHECK(stub_said("t2"));
+    CHECK(!stub_said("root/t2"));
+    // Root names alice's `mail check` by the name it shows.
+    CHECK(MAIL("mail", "check", "alice/" ACCOUNT));
+    CHECK_EQ(W.imap_opens, 1u);
+    CHECK_EQ(W.failed, 0u);
+    // A user who isn't, a name that isn't one, and one by uid for a user who is gone.
+    CHECK(MAIL("mail", "check", "carol/" ACCOUNT));
+    CHECK(stub_said("no such user"));
+    CHECK(MAIL("mail", "check", "alice/../x"));
+    CHECK(stub_said("an account name is"));
+    CHECK(MAIL("mail", "check", "1000/" ACCOUNT));
+    CHECK_EQ(W.imap_opens, 2u);
+    stub_done();
+}
+
+// The cron runner is nobody, who has no accounts: until step 8 it acts for root, as its sync
+// of root's accounts did before accounts were per user.
+TEST(cron_syncs_roots_accounts) {
+    world(false);
+    three_messages();
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL);
+    a.owner = 0;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    memset(&a, 0, sizeof(a));
+    W.cron_runner = true;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK_EQ(files_in("/var/mail/0/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    stub_done();
+}
+
+// A card in the shape from before mail was per user, in either form: every `mail` command is
+// refused, saying root removes it and adds the accounts again.
+TEST(a_store_in_the_old_shape_is_refused_in_both_forms) {
+    world(false);
+    write_file(CARD_MAIL_ACCOUNTS "/work", "v=2\nhost=imap.example.com\n");   // an account's file at the top
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("from before mail was per user"));
+    CHECK(stub_said("adds the accounts again"));
+    CHECK_EQ(W.failed, 1u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("from before mail was per user"));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    W.ssh_root = true;                                  // root's too: nothing is moved or read
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("from before mail was per user"));
+    CHECK(has(OWNER_UID, ACCOUNT));                     // and nothing is touched
+    stub_done();
+    // The other: mail's state in the one directory of old.
+    world(false);
+    mkdirs(CARD_MAIL_OLD_STATE "/work");
+    write_file(CARD_MAIL_OLD_STATE "/work/INBOX.state", "x");
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("from before mail was per user"));
+    CHECK(stub_said("/var/mail/_state"));
+    stub_done();
+    // An empty /var/mail/_state is not old shape (the mount removes it).
+    world(false);
+    mkdirs(CARD_MAIL_OLD_STATE);
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(!stub_said("from before mail was per user"));
+    CHECK(stub_said(ACCOUNT));
+    stub_done();
+}
+
+// --- mail owner --------------------------------------------------------------------------------
+
+static void synced_for_alice(void) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    write_file(DRAFTS "/hello", draft);
+    mkdirs(OUTDIR);
+    write_file(OUTDIR "/one", "x");
+    mkdirs(MAIL_TOP "/" CARD_MAIL_SAVED_NAME "/" ACCOUNT);
+    write_file(MAIL_TOP "/" CARD_MAIL_SAVED_NAME "/" ACCOUNT "/f.txt", "saved");
+    W.out_len = 0;                                      // the card stays in: the next command is root's
+    W.out[0] = '\0';
+    W.failed = 0;
+}
+
+TEST(mail_owner_gives_an_account_and_its_mail_to_another_user) {
+    synced_for_alice();
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(stub_said("account 'alice/" ACCOUNT "' is now 'bob/" ACCOUNT "'"));
+    CHECK(!mail_lock_take() == false);                  // the session is free again
+    mail_lock_release();
+    // The account is bob's, and alice has none.
+    CHECK(has(1001, ACCOUNT) && !has(1000, ACCOUNT));
+    unsigned mode = 0;
+    CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT, &mode), 1001);
+    CHECK_EQ(mode, 0600u);
+    CHECK_EQ(owner_of("/var/conf/mail/1001", &mode), 0);
+    CHECK_EQ(mode, 0700u);
+    CHECK_EQ(owner_of("/var/conf/mail/1000/" ACCOUNT, NULL), -1);
+    CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), -1);   // the mark is gone
+    // The five trees are in bob's directory, every inode his, and gone from alice's.
+    static const char *const trees[] = {"", "_state/", "_drafts/", "_out/", "_saved/"};
+    for (size_t i = 0; i < 5; i++) {
+        char old[96], now[96];
+        snprintf(old, sizeof(old), "/var/mail/1000/%s%s", trees[i], ACCOUNT);
+        snprintf(now, sizeof(now), "/var/mail/1001/%s%s", trees[i], ACCOUNT);
+        CHECK_EQ(owner_of(old, NULL), -1);
+        CHECK_EQ(owner_of(now, NULL), 1001);
+    }
+    CHECK_EQ(all_owned_by("/var/mail/1001/" ACCOUNT "/cur", 1001), 3);
+    CHECK(all_owned_by("/var/mail/1001/_state/" ACCOUNT, 1001) > 0);
+    CHECK_EQ(all_owned_by("/var/mail/1001/_drafts/" ACCOUNT, 1001), 1);
+    CHECK_EQ(all_owned_by("/var/mail/1001/_out/" ACCOUNT, 1001), 1);
+    CHECK_EQ(all_owned_by("/var/mail/1001/_saved/" ACCOUNT, 1001), 1);
+    CHECK_EQ(owner_of("/var/mail/1001", NULL), 1001);           // the parents are bob's
+    CHECK_EQ(owner_of("/var/mail/1001/_state", NULL), 1001);
+    // The password was sealed for bob without being asked: his sync opens it, and finds nothing new.
+    W.ssh_root = false;
+    W.user = 1001;
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(stub_said("INBOX: 0 new"));
+    CHECK_EQ(W.imap_opens, 2u);                         // alice's first sync, and this
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Third of three"));
+    stub_done();
+}
+
+TEST(mail_owner_is_roots_and_refuses_what_it_cannot_do) {
+    synced_for_alice();
+    CHECK(MAIL("mail", "owner", ACCOUNT, "bob"));               // alice
+    CHECK(stub_said("mail owner: needs root"));
+    CHECK(has(1000, ACCOUNT));
+    stub_done();
+    synced_for_alice();
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "carol"));
+    CHECK(stub_said("no such user"));
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "alice"));
+    CHECK(stub_said("that user's already"));
+    CHECK(MAIL("mail", "owner", "alice/nothing", "bob"));
+    CHECK(stub_said("no such account"));
+    CHECK(MAIL("mail", "owner", "alice/../x", "bob"));
+    CHECK(has(1000, ACCOUNT));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    // The destination has one of that name: refused, nothing moved or changed.
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL);
+    a.owner = 1001;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    memset(&a, 0, sizeof(a));
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("that user has an account of that name"));
+    CHECK(has(1000, ACCOUNT) && has(1001, ACCOUNT));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    CHECK_EQ(owner_of("/var/mail/1001", NULL), -1);
+    CHECK(mail_lock_take());                            // and the session was let go
+    mail_lock_release();
+    stub_done();
+    // The destination keeps mail under that name (mail remove leaves it): refused.
+    synced_for_alice();
+    W.ssh_root = true;
+    mkdirs("/var/mail/1001/" ACCOUNT "/cur");
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("keeps mail under that name already"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    stub_done();
+    // The one mail session busy in another shell: refused.
+    synced_for_alice();
+    W.ssh_root = true;
+    CHECK(mail_lock_take());
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("busy"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    mail_lock_release();
+    stub_done();
+}
+
+// Stopped part way (Ctrl-C at every pass in turn), and run again: the mark and the half-moved
+// files make it go on, and it ends the same as a run that wasn't stopped.
+TEST(mail_owner_stopped_goes_on_when_run_again) {
+    unsigned stopped_runs = 0;
+    for (unsigned stop = 1; stop <= 40; stop++) {
+        synced_for_alice();
+        W.ssh_root = true;
+        bool ended = stub_mail_cancel(stop, 4, (const char *[]){"mail", "owner", "alice/" ACCOUNT, "bob"});
+        (void)ended;
+        bool stopped = stub_said("stopped: run it again");
+        if (stopped) {
+            // Half done: the new file and its mark are there, and the old file still is.
+            CHECK(has(1001, ACCOUNT) && has(1000, ACCOUNT));
+            CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), 0);
+            CHECK(mail_lock_take());
+            mail_lock_release();
+            W.out_len = 0;
+            W.out[0] = '\0';
+            CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+            CHECK(stub_said("is now 'bob/" ACCOUNT "'"));
+            CHECK_EQ(W.failed, 1u);                         // the stopped run's, no more
+        }
+        CHECK(has(1001, ACCOUNT) && !has(1000, ACCOUNT));
+        CHECK_EQ(all_owned_by("/var/mail/1001/" ACCOUNT "/cur", 1001), 3);
+        CHECK_EQ(owner_of("/var/mail/1000/" ACCOUNT, NULL), -1);
+        CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), -1);
+        stub_done();
+        if (!stopped)
+            break;
+        stopped_runs++;
+    }
+    CHECK(stopped_runs >= 1);
+}
+
+// A power cut late in the move: one tree is renamed already, the rest are alice's still, the
+// mark and the new file are there. Run again, the move ends with every tree bob's.
+TEST(mail_owner_after_a_cut_between_the_renames) {
+    synced_for_alice();
+    W.ssh_root = true;
+    CHECK(stub_mail_cancel(1, 4, (const char *[]){"mail", "owner", "alice/" ACCOUNT, "bob"}) || true);
+    CHECK(stub_said("stopped: run it again"));
+    CHECK(has(1001, ACCOUNT) && has(1000, ACCOUNT));
+    // What a cut after the first tree's rename leaves: the Maildir moved (and given), the top
+    // directory made for bob, the other four trees alice's.
+    CHECK_EQ(mail_make_dirs(&FS_SYSTEM, "/var/mail/1001"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, MAILDIR, "/var/mail/1001/" ACCOUNT, 0), FS_OK);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("is now 'bob/" ACCOUNT "'"));
+    CHECK(has(1001, ACCOUNT) && !has(1000, ACCOUNT));
+    CHECK_EQ(all_owned_by("/var/mail/1001/" ACCOUNT "/cur", 1001), 3);
+    CHECK(all_owned_by("/var/mail/1001/_state/" ACCOUNT, 1001) > 0);
+    CHECK_EQ(all_owned_by("/var/mail/1001/_drafts/" ACCOUNT, 1001), 1);
+    CHECK_EQ(owner_of("/var/mail/1000/_drafts/" ACCOUNT, NULL), -1);
+    CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), -1);
     stub_done();
 }
 
@@ -1579,10 +2018,10 @@ TEST(add_cancelled_at_the_password) {
     stub_answers(8, answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK_EQ(W.imap_opens, 0u);
-    CHECK(!mail_store_exists("new1"));
+    CHECK(!has(0, "new1"));
     stub_answers(8, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
-    CHECK(mail_store_exists("new1"));
+    CHECK(has(0, "new1"));
     stub_done();
 }
 
@@ -1594,7 +2033,7 @@ TEST(add_login_refused) {
     W.imap.lie = FAKE_REFUSE;
     stub_answers(8, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
-    CHECK(!mail_store_exists("new1"));
+    CHECK(!has(0, "new1"));
     CHECK_EQ(W.smtp_opens, 0u);
     stub_done();
 }
@@ -1770,7 +2209,7 @@ TEST(sync_admitted_runs_through) {
     stub_done();
 }
 
-#define KEPT_DIR CARD_MAIL_STATE "/" ACCOUNT "/answered"
+#define KEPT_DIR STATEDIR "/answered"
 
 // The smallest budget (1 KB steps) at which a reply's send is admitted.
 static size_t send_edge(void) {
@@ -1839,7 +2278,7 @@ TEST(reply_mark_kept_when_short) {
 // A final reason (here the folder never synced on this card): the mark goes, said, nothing kept.
 TEST(reply_mark_dropped_when_final) {
     replied();
-    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.state"), FS_OK);
     CHECK(MAIL("mail", "send", ACCOUNT, "re"));
     CHECK(stub_said("isn't marked so: the folder hasn't been synced"));
     CHECK_EQ(files_in(KEPT_DIR), 0u);
@@ -1898,7 +2337,7 @@ TEST(compose_logs_an_orphan_mark) {
 TEST(kept_mark_on_a_full_folder_at_the_edge) {
     size_t edge = sync_edge();
     synced();
-    const char *sp = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state";
+    const char *sp = STATEDIR "/INBOX.state";
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     static mail_rec_t recs[MAIL_STATE_MAX];
     size_t got = 0;
@@ -1938,7 +2377,7 @@ TEST(kept_marks_stuck_dont_block_the_rest) {
     }
     kept_mark("0000004d-11-811c9dc5.re", "", 11, W.imap.uidvalidity);
     fs_file_t held;
-    CHECK_EQ(fs_open(&held, &FS_SYSTEM, CARD_MAIL_STATE "/" ACCOUNT "/.Held.state",
+    CHECK_EQ(fs_open(&held, &FS_SYSTEM, STATEDIR "/.Held.state",
                      FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
     W.out_len = 0;
     W.out[0] = '\0';
@@ -2321,7 +2760,7 @@ TEST(entry_sync_runs_under_the_capture) {
     host_intact();
     lock_is_free();
     CHECK(!mail_sync_progress(progress, sizeof(progress)));     // cleared with the job
-    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
     if (!strstr(W.cap_text, "INBOX: 3 new"))
         printf("%s", W.cap_text);
     stub_done();
@@ -2356,7 +2795,7 @@ TEST(entry_sync_progress_and_ctrl_c) {
     // What was downloaded is kept: the next sync finishes the folder.
     CHECK_EQ(stub_capture(100000, in_sync, &e, 4096), SHELL_CAPTURE_DONE);
     CHECK(!W.cap_failed);
-    CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 3u);
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
     stub_done();
 }
 
@@ -2432,8 +2871,8 @@ TEST(move_resolves_its_number_before_the_network) {
     stub_begin(false, 5, argv);             // started, nothing stepped: no login yet
     // Message 1 is UID 13. Delete it from another shell's side (the job holds the lock, the
     // change itself doesn't take it): message 1 is now UID 12.
-    mail_change_t c = {.who = &FS_SYSTEM, .maildir = CARD_MAIL "/" ACCOUNT,
-                       .state_file = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state"};
+    mail_change_t c = {.who = &FS_SYSTEM, .maildir = MAILDIR,
+                       .state_file = STATEDIR "/INBOX.state"};
     CHECK(mail_change_delete(&c, 13) == NULL);
     CHECK(stub_continue(100000));
     // It went for UID 13, which is gone: refused. It did not move 12, which "1" now names.
@@ -2518,8 +2957,8 @@ TEST(entry_read_by_uid_renders_under_the_capture) {
     CHECK_EQ(r.calls, 0u);
     lock_is_free();
     // A deleted one has no file: the same.
-    mail_change_t c = {.who = &FS_SYSTEM, .maildir = CARD_MAIL "/" ACCOUNT,
-                       .state_file = CARD_MAIL_STATE "/" ACCOUNT "/INBOX.state"};
+    mail_change_t c = {.who = &FS_SYSTEM, .maildir = MAILDIR,
+                       .state_file = STATEDIR "/INBOX.state"};
     CHECK(mail_change_delete(&c, 12) == NULL);
     r = (read_t){.uid = 12};
     CHECK_EQ(stub_capture(100000, in_read, &r, 4096), SHELL_CAPTURE_DONE);
@@ -2677,7 +3116,7 @@ TEST(entry_compose_prints_nothing) {
     CHECK(!strcmp(path, DRAFTS "/draft-2"));
     // Refusals are reasons, and still nothing is printed.
     const char *why = mail_compose_make(&W.sh, "no/such", NULL, path);
-    CHECK(why && !strcmp(why, "not an account name"));
+    CHECK(why && strstr(why, "named by its name alone"));    // only root names `user/name`
     why = mail_compose_make(&W.sh, ACCOUNT, "Bad Name", path);
     CHECK(why && strstr(why, "a draft's name is 1-32"));
     why = mail_compose_make(&W.sh, "ghost", NULL, path);
@@ -2842,7 +3281,7 @@ TEST(entry_send_answer_refusals_drop_the_question) {
     lock_is_free();
     // The account changed while the question was open.
     r = build_for_reader();
-    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_MAIL_ACCOUNTS "/" ACCOUNT), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, ACCTFILE), FS_OK);
     a.seq = r.seq;
     CHECK_EQ(stub_capture(100000, in_answer, &a, 4096), SHELL_CAPTURE_DONE);
     CHECK(W.cap_failed);
@@ -2887,7 +3326,7 @@ TEST(sync_ctrl_c_before_the_sync_started) {
         host_intact();
         lock_is_free();
         CHECK_EQ(stub_holders, 0);
-        CHECK_EQ(files_in(CARD_MAIL "/" ACCOUNT "/cur"), 0u);
+        CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
         // The same as the command: Ctrl-C at its n-th pass ends it, nothing left held.
         world(false);
         three_messages();
@@ -3189,6 +3628,16 @@ TEST_MAIN(
     FREED(RUN(add_by_root_over_ssh));
     FREED(RUN(remove_and_sent_refused_to_an_ordinary_user));
     FREED(RUN(remove_and_sent_by_root_over_ssh));
+    FREED(RUN(an_account_is_made_in_its_owners_directory_with_its_owners_files));
+    FREED(RUN(what_a_sync_writes_is_the_owners_whoever_ran_it));
+    FREED(RUN(a_user_has_only_their_own_accounts));
+    FREED(RUN(root_names_any_account_and_sees_them_all));
+    FREED(RUN(cron_syncs_roots_accounts));
+    FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
+    FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
+    FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));
+    FREED(RUN(mail_owner_stopped_goes_on_when_run_again));
+    FREED(RUN(mail_owner_after_a_cut_between_the_renames));
     FREED(RUN(root_over_ssh_holds_the_question_and_the_console_is_refused));
     FREED(RUN(add_cancelled_at_the_password));
     FREED(RUN(add_login_refused));

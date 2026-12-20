@@ -44,6 +44,7 @@
 #include "mail/mailbox.h"
 #include "mail/maildir.h"
 #include "mail/state.h"
+#include "cron/cron.h"
 #include "mail/store.h"
 #include "shell/complete.h"
 #include "shell/keys.h"
@@ -55,9 +56,9 @@
 #include "test.h"
 
 #define ACCOUNT "work"
-#define MAILDIR "/var/mail/work"
-#define STATE   "/var/mail/_state/work/INBOX.state"
-#define IDX     "/var/mail/_state/work/INBOX.idx"
+#define MAILDIR "/var/mail/65534/work"
+#define STATE   "/var/mail/65534/_state/work/INBOX.state"
+#define IDX     "/var/mail/65534/_state/work/INBOX.idx"
 #define UV      77u
 
 // --- the board's side ----------------------------------------------------------------------------
@@ -148,23 +149,30 @@ static const char *accounts[4];
 static unsigned n_accounts;
 static unsigned n_broken;                   // files that don't parse, besides
 static bool account_append;                 // the account keeps a copy of what it sends in Sent
-bool mail_store_exists(const char *name) {
-    for (unsigned i = 0; i < n_accounts; i++)
-        if (!strcmp(name, accounts[i]))
+// The shell here is nobody (shell_init), FS_USER: the accounts are its, /var/mail/65534/<name>.
+#define OWNER SHELL_UID_NOBODY
+bool mail_store_exists(const mail_ref_t *ref) {
+    for (unsigned i = 0; ref->uid == OWNER && i < n_accounts; i++)
+        if (!strcmp(ref->name, accounts[i]))
             return true;
     return false;
 }
-const char *mail_store_each(mail_store_fn fn, void *arg) {
-    if (!n_accounts && !n_broken)
-        return "";
-    for (unsigned i = 0; i < n_accounts; i++) {
+const char *mail_store_each(int only, unsigned max, mail_store_fn fn, void *arg) {
+    (void)only;
+    unsigned seen = 0;
+    for (unsigned i = 0; i < n_accounts && seen < max; i++, seen++) {
         mail_account_t a;
+        mail_ref_t ref;
         memset(&a, 0, sizeof(a));
         snprintf(a.from, sizeof(a.from), "%s@example.com", accounts[i]);
-        fn(accounts[i], &a, NULL, arg);
+        CHECK(mail_ref_make(OWNER, accounts[i], &ref) == NULL);
+        fn(&ref, &a, NULL, arg);
     }
-    for (unsigned i = 0; i < n_broken; i++)
-        fn("broken", NULL, "not a valid account file", arg);
+    for (unsigned i = 0; i < n_broken && seen < max; i++, seen++) {
+        mail_ref_t ref;
+        CHECK(mail_ref_make(OWNER, "broken", &ref) == NULL);
+        fn(&ref, NULL, "not a valid account file", arg);
+    }
     return NULL;
 }
 
@@ -172,11 +180,12 @@ const char *mail_store_each(mail_store_fn fn, void *arg) {
 // IMAP server behind TLS (mail_reader_net.c). Adding, changing and removing are `mail add`'s and
 // the other commands': nothing here runs them.
 const char mail_store_oom[] = "out of memory";
-const char *mail_store_load(const char *name, mail_account_t *a) {
-    if (!mail_store_exists(name))
+const char *mail_store_load(const mail_ref_t *ref, mail_account_t *a) {
+    if (!mail_store_exists(ref))
         return "no such account";
     memset(a, 0, sizeof(*a));
-    snprintf(a->name, sizeof(a->name), "%s", name);
+    a->owner = ref->uid;
+    snprintf(a->name, sizeof(a->name), "%s", ref->name);
     snprintf(a->host, sizeof(a->host), "imap.example.com");
     a->port = READER_IMAP_PORT;
     snprintf(a->smtp, sizeof(a->smtp), "smtp.example.com");
@@ -191,14 +200,51 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
     (void)who; (void)a;
     return "not in this test";
 }
-const char *mail_store_set_sent(const fs_cred_t *who, const char *name, bool append,
+const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, bool append,
                                 bool *changed) {
-    (void)who; (void)name; (void)append; (void)changed;
+    (void)who; (void)ref; (void)append; (void)changed;
     return "not in this test";
 }
-const char *mail_store_remove(const fs_cred_t *who, const char *name) {
-    (void)who; (void)name;
+const char *mail_store_remove(const fs_cred_t *who, const mail_ref_t *ref) {
+    (void)who; (void)ref;
     return "not in this test";
+}
+const char *mail_store_mark(const fs_cred_t *who, const mail_ref_t *to, uint16_t from_uid) {
+    (void)who; (void)to; (void)from_uid;
+    return "not in this test";
+}
+bool mail_store_marked(const mail_ref_t *to, uint16_t *from_uid) {
+    (void)to; (void)from_uid;
+    return false;
+}
+const char *mail_store_unmark(const fs_cred_t *who, const mail_ref_t *to) {
+    (void)who; (void)to;
+    return "not in this test";
+}
+const char *mail_store_old_shape(void) {
+    return NULL;
+}
+void mail_store_walk_begin(mail_store_walk_t *w, int only) {
+    (void)w; (void)only;
+}
+mail_walk_t mail_store_walk(mail_store_walk_t *w, mail_ref_t *ref, mail_account_t *a,
+                            const char **err) {
+    (void)w; (void)ref; (void)a;
+    *err = NULL;
+    return MAIL_WALK_END;
+}
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    return uid == 0 ? &FS_ROOT : uid == OWNER ? &FS_USER : NULL;
+}
+const char *files_user_name(uint16_t uid) {
+    return uid == 0 ? "root" : NULL;
+}
+int files_user_uid(const char *name) {
+    return !strcmp(name, "root") ? 0 : -1;
+}
+bool cron_is_runner(const shell_t *sh) {
+    (void)sh;
+    return false;
 }
 uint64_t time_us_64(void);
 uint64_t time_us_64(void) {
@@ -392,7 +438,7 @@ static void fresh(void) {
     fs_init(&fs_mem_backend);
     mkdirs("/var/tmp");
     mkdirs(MAILDIR "/cur");
-    mkdirs("/var/mail/_state/work");
+    mkdirs("/var/mail/65534/_state/work");
     mounted = true;
     card_id = 1;
     while (lock_held())
@@ -2365,8 +2411,8 @@ TEST(a_message_taken_by_another_shell_before_the_move_is_never_said_moved) {
 #define CTRLS    "\x13"
 #define CTRLQ    "\x11"
 #define CTRLEND  "\x1b[1;5F"
-#define DRAFTS   "/var/mail/_drafts/work"
-#define OUTDIR   "/var/mail/_out/work"
+#define DRAFTS   "/var/mail/65534/_drafts/work"
+#define OUTDIR   "/var/mail/65534/_out/work"
 
 // Names in a directory of the card (the drafts, the built messages), `n` of them at most.
 static unsigned dir_count(const char *path, char first[64]) {
