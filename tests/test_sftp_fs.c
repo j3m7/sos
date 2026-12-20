@@ -759,6 +759,12 @@ TEST(a_refusal_for_a_right_is_permission_denied) {
     CHECK_EQ(sftp_fs_stat("/priv/secret", &st), WS_PERMISSIONS);            // stat through it
     CHECK_EQ(sftp_fs_remove("/priv/secret"), WS_PERMISSIONS);
     CHECK_EQ(sftp_fs_rename("/priv/secret", "/priv/other"), WS_PERMISSIONS);
+    // A name that isn't there under a directory she may not search: the search is tested before
+    // the name is looked up (permissions.md §4), so she is refused, not told it is missing.
+    CHECK_EQ(sftp_fs_open("/priv/missing", SFTP_FS_READ), WS_PERMISSIONS);
+    CHECK_EQ(sftp_fs_stat("/priv/missing", &st), WS_PERMISSIONS);
+    CHECK_EQ(sftp_fs_opendir(&d, "/priv/missing", &session), WS_PERMISSIONS);
+    CHECK_EQ(sftp_fs_remove("/priv/missing"), WS_PERMISSIONS);
     CHECK_EQ(sftp_fs_stat("/locked", &st), 0);          // a name in a directory she may search
     // Not refusals: nothing there, so -1 (the client is told so as before).
     CHECK_EQ(sftp_fs_open("/nothing", SFTP_FS_READ), -1);
