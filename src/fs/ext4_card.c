@@ -124,6 +124,12 @@ void ext4_card_group_apply(const sos_config_t *c) {
     fs_ext4_group_set(&g);
 }
 
+// The parameters the attached device formats with. ext4_card_format_prepare() sets them for
+// each format: ext4_format_default, with the inode ratio `sd format` was given. They stay so
+// until the next format, which is the only reader of the ratio: the mount's shape check reads
+// only the block size and journal, so a card of any ratio mounts.
+static ext4_format_params_t params;
+
 bool ext4_card_attach(fs_why_t *why) {
     uint64_t volume = sdcard_volume_sectors();
     if (!volume) {
@@ -138,11 +144,13 @@ bool ext4_card_attach(fs_why_t *why) {
     iface.ph_bcnt = part.start + part.count;
     bdev.part_offset = part.start * SECTOR;
     bdev.part_size = part.count * SECTOR;
+    if (!params.block_size)                 // the first attach: no format has set a ratio
+        params = ext4_format_default;
     ext4_cache_blocks = memlimit_get(MEMLIMIT_EXT4_CACHE);
     ext4_mem_set_budget(memlimit_get(MEMLIMIT_EXT4_BUDGET));
     fs_ext4_device_t d = {
         .bd = &bdev,
-        .params = &ext4_format_default,
+        .params = &params,
         .bytes = part.count * SECTOR,
         .read = shape_read,
         .read_ctx = NULL,
@@ -155,7 +163,10 @@ bool ext4_card_attach(fs_why_t *why) {
     return true;
 }
 
-bool ext4_card_format_prepare(fs_why_t *why) {
+bool ext4_card_format_prepare(uint32_t inode_kb, fs_why_t *why) {
+    params = ext4_format_default;
+    if (inode_kb)
+        params.bytes_per_inode = inode_kb << 10;
     uint64_t volume = sdcard_volume_sectors(), start, count;
     if (!volume) {
         *why = (fs_why_t){ fs_ext4_backend.no_card.words, fs_ext4_backend.no_card.code };
