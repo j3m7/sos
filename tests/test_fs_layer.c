@@ -171,7 +171,7 @@ TEST(open_flags_invalid) {
         0, FS_O_CREATE, FS_O_APPEND,
         FS_O_WRITE | FS_O_EXCL, FS_O_WRITE | FS_O_TRUNC,
         FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC,
-        FS_O_READ | 0x40,
+        FS_O_READ | 0x80,
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         fs_file_t f;
@@ -800,15 +800,164 @@ TEST(rename_replace) {
 TEST(mode_and_owner) {
     setup();
     put("/f", "x");
-    CHECK_EQ(fs_set_mode(&FS_USER, "/f", 0600), FS_OK);
-    CHECK_EQ(fs_set_owner(&FS_USER, "/f", 5, 6), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/f", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/f", 5, 6), FS_OK);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/f", &st), FS_OK);
     CHECK_EQ(st.mode, 0600);
     CHECK_EQ(st.uid, 5);
     CHECK_EQ(st.gid, 6);
-    CHECK_EQ(fs_set_mode(&FS_USER, "/g", 0600), FS_NOENT);
-    CHECK_EQ(fs_set_owner(&FS_USER, "/g", 5, 6), FS_NOENT);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/g", 0600), FS_NOENT);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/g", 5, 6), FS_NOENT);
+}
+
+// --- owners and modes (docs/design/permissions.md §3) ----------------------------------------
+
+static const fs_cred_t ALICE = { .uid = 1001, .gid = 1001 };
+static const fs_cred_t BOB = { .uid = 1002, .gid = 1002 };
+// Root with a user's uid: root is the flag, and makes as uid 0 all the same.
+static const fs_cred_t ROOT_1000 = { .uid = 1000, .gid = 1000, .flags = FS_CRED_ROOT };
+
+static fs_stat_t stat_of(const char *path) {
+    fs_stat_t st = { 0 };
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    return st;
+}
+
+static fs_err_t make_file(const fs_cred_t *who, const char *path, unsigned extra) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, path, FS_O_WRITE | FS_O_CREATE | extra);
+    if (err == FS_OK)
+        err = fs_close(&f);
+    return err;
+}
+
+// A create writes its maker's owner and the default mode, on both backends: the layer's
+// fs_made_owner() through the backend into the inode.
+TEST(create_owner_and_mode) {
+    setup();
+    struct { const fs_cred_t *who; uint16_t uid; } makers[] = {
+        { &ALICE, 1001 }, { &FS_USER, FS_UID_NOBODY }, { &FS_ROOT, 0 }, { &ROOT_1000, 0 },
+        { &FS_SYSTEM, 0 },
+    };
+    for (size_t i = 0; i < sizeof makers / sizeof makers[0]; i++) {
+        char f[32], d[32];
+        snprintf(f, sizeof f, "/f%zu", i);
+        snprintf(d, sizeof d, "/d%zu", i);
+        CHECK_EQ(make_file(makers[i].who, f, 0), FS_OK);
+        CHECK_EQ(fs_mkdir(makers[i].who, d), FS_OK);
+        fs_stat_t st = stat_of(f);
+        CHECK_EQ(st.uid, makers[i].uid);
+        CHECK_EQ(st.gid, makers[i].uid);
+        CHECK_EQ(st.mode, 0644);
+        st = stat_of(d);
+        CHECK_EQ(st.uid, makers[i].uid);
+        CHECK_EQ(st.gid, makers[i].uid);
+        CHECK_EQ(st.mode, 0755);
+        CHECK_EQ(st.kind, FS_KIND_DIR);
+    }
+    // In a directory of someone else's, the maker's still.
+    CHECK_EQ(make_file(&ALICE, "/d2/a", 0), FS_OK);
+    CHECK_EQ(stat_of("/d2/a").uid, 1001);
+    // Opening a file that is there changes neither, whoever opens it.
+    CHECK_EQ(make_file(&BOB, "/f0", FS_O_TRUNC | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(stat_of("/f0").uid, 1001);
+    CHECK_EQ(stat_of("/f0").mode, 0644);
+}
+
+TEST(create_private) {
+    setup();
+    CHECK_EQ(make_file(&ALICE, "/p", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(stat_of("/p").mode, 0600);
+    CHECK_EQ(stat_of("/p").uid, 1001);
+    CHECK_EQ(fs_mkdir_flags(&ALICE, "/pd", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(stat_of("/pd").mode, 0700);
+    CHECK_EQ(stat_of("/pd").uid, 1001);
+    CHECK_EQ(fs_mkdir_flags(&FS_ROOT, "/rd", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(stat_of("/rd").mode, 0700);
+    CHECK_EQ(stat_of("/rd").uid, 0);
+    CHECK_EQ(fs_mkdir_flags(&ALICE, "/x", FS_O_WRITE), FS_INVAL);
+    CHECK(!exists("/x"));
+    fs_file_t f;                        // the flag with the other open flags
+    CHECK_EQ(fs_open(&f, &ALICE, "/q", FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL |
+                                       FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(stat_of("/q").mode, 0600);
+}
+
+// The fixed mask: nothing any create makes is writable by group or others.
+TEST(create_mask) {
+    const fs_cred_t *who[] = { &ALICE, &FS_USER, &FS_ROOT, &FS_SYSTEM };
+    for (size_t i = 0; i < sizeof who / sizeof who[0]; i++)
+        for (int dir = 0; dir < 2; dir++)
+            for (int priv = 0; priv < 2; priv++) {
+                fs_owner_t o = fs_made_owner(who[i], dir, priv ? FS_O_PRIVATE : 0);
+                CHECK_EQ(o.mode & FS_UMASK, 0);
+                CHECK_EQ(o.mode & (FS_MODE_SETID | FS_MODE_STICKY), 0);
+                CHECK_EQ(o.mode, priv ? (dir ? 0700 : 0600) : (dir ? 0755 : 0644));
+            }
+}
+
+// chmod is the owner's and root's; set-uid and set-gid never stay, the sticky bit only on a
+// directory.
+TEST(set_mode_rights) {
+    setup();
+    CHECK_EQ(make_file(&ALICE, "/a", 0), FS_OK);
+    CHECK_EQ(fs_mkdir(&ALICE, "/ad"), FS_OK);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0600);
+    CHECK_EQ(fs_set_mode(&BOB, "/a", 0666), FS_ACCES);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/a", 0666), FS_ACCES);
+    CHECK_EQ(stat_of("/a").mode, 0600);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/a", 0640), FS_OK);
+    CHECK_EQ(fs_set_mode(&ROOT_1000, "/a", 0660), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a", 0664), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0664);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 06755), FS_OK);         // set-id dropped
+    CHECK_EQ(stat_of("/a").mode, 0755);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 01644), FS_OK);         // no sticky file
+    CHECK_EQ(stat_of("/a").mode, 0644);
+    CHECK_EQ(fs_set_mode(&ALICE, "/ad", 01777), FS_OK);        // a sticky directory
+    CHECK_EQ(stat_of("/ad").mode, 01777);
+    CHECK_EQ(fs_set_mode(&ALICE, "/ad/.", 0755), FS_OK);       // named by itself
+    CHECK_EQ(stat_of("/ad").mode, 0755);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 010000), FS_INVAL);
+    CHECK_EQ(fs_set_mode(&ALICE, "/none", 0644), FS_NOENT);
+    // A file root made is root's: a user doesn't change its mode.
+    put("/r", "x");
+    CHECK_EQ(fs_set_mode(&ALICE, "/r", 0666), FS_ACCES);
+    CHECK_EQ(stat_of("/r").mode, 0644);
+    // An open file's mode may change (the test is at the open).
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &ALICE, "/a", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_set_mode(&ALICE, "/a", 0600), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// chown is root's, and refused as busy for a file open anywhere.
+TEST(set_owner_rights) {
+    setup();
+    CHECK_EQ(make_file(&ALICE, "/a", 0), FS_OK);
+    CHECK_EQ(fs_set_owner(&ALICE, "/a", 1002, 1002), FS_ACCES);  // not even the owner
+    CHECK_EQ(fs_set_owner(&FS_USER, "/a", 1002, 1002), FS_ACCES);
+    CHECK_EQ(stat_of("/a").uid, 1001);
+    CHECK_EQ(fs_set_owner(&ROOT_1000, "/a", 1002, 1001), FS_OK);
+    CHECK_EQ(stat_of("/a").uid, 1002);
+    CHECK_EQ(stat_of("/a").gid, 1001);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &BOB, "/a", FS_O_READ), FS_OK);       // open to read is busy too
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/a", 0, 0), FS_BUSY);
+    CHECK_EQ(stat_of("/a").uid, 1002);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/a", 0, 0), FS_OK);
+    CHECK_EQ(stat_of("/a").uid, 0);
+    // Another file open doesn't make this one busy.
+    CHECK_EQ(make_file(&ALICE, "/b", 0), FS_OK);
+    CHECK_EQ(fs_open(&f, &ALICE, "/b", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/a", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/b", 0, 0), FS_BUSY);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/none", 0, 0), FS_NOENT);
 }
 
 // --- the write check ------------------------------------------------------------------------
@@ -871,10 +1020,14 @@ TEST(write_check_each_call) {
                 }
             }
         }
+        // The write check passes; a mode is the owner's to change, and an owner root's.
         for (size_t p = 0; p < sizeof open_paths / sizeof open_paths[0]; p++) {
             setup();
             put(open_paths[p], "keep");
-            CHECK_EQ(change(call, &FS_USER, open_paths[p]), FS_OK);
+            if (call == 5)
+                CHECK_EQ(fs_set_owner(&FS_SYSTEM, open_paths[p], FS_UID_NOBODY, FS_UID_NOBODY),
+                         FS_OK);
+            CHECK_EQ(change(call, &FS_USER, open_paths[p]), call == 6 ? FS_ACCES : FS_OK);
         }
     }
 }
@@ -1734,6 +1887,11 @@ TEST_MAIN(
     RUN(rename_names);
     RUN(rename_replace);
     RUN(mode_and_owner);
+    RUN(create_owner_and_mode);
+    RUN(create_private);
+    RUN(create_mask);
+    RUN(set_mode_rights);
+    RUN(set_owner_rights);
     RUN(write_check_each_call);
     RUN(write_check_open_flags);
     RUN(table_conflicts);

@@ -2524,6 +2524,8 @@ target_include_directories(test_fs_diff PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SO
 target_compile_definitions(test_fs_diff PRIVATE FS_MEM_ENTRIES=1024)
 target_link_libraries(test_fs_diff PRIVATE sos_ext4_host)
 add_test(NAME fs_diff COMMAND test_fs_diff)
+# The users alone: no root to pass every rights test (docs/design/permissions.md §3).
+add_test(NAME fs_diff_users COMMAND test_fs_diff --as 1 --seeds 50)
 # The fuzz targets' model of how ext4 reads a path (tests/fuzz/ext4_model.h), held against
 # the ext4 backend itself: the judge of the SFTP and path targets, judged.
 add_executable(test_ext4_model test_ext4_model.c ${FS_EXT4_TEST_SOURCES})

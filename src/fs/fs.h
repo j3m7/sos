@@ -61,11 +61,12 @@ typedef struct {
     int code;
 } fs_why_t;
 
-// Who asks (§4.1; docs/design/users.md §7 for whose credential is whose). The layer uses it for
-// today's rule only: a protected path (path_is_protected()) is changed only with FS_CRED_ROOT or
-// FS_CRED_SYSTEM, the flags, never the uid; nothing reads `uid` and `gid` yet, and the backends
-// don't record them on a file they make. `owner` says whose handles an open makes (§4.6 rule
-// 4): core 0's for everything in phase 2.
+// Who asks (§4.1; docs/design/users.md §7 for whose credential is whose). A protected path
+// (path_is_protected()) is changed only with FS_CRED_ROOT or FS_CRED_SYSTEM, the flags, never
+// the uid. A file or directory a call makes is the credential's: its uid and gid, or 0 and 0
+// with either flag (docs/design/permissions.md §3). No access test reads them yet (until
+// permissions.md §15 step 7), but fs_set_mode() and fs_set_owner() do. `owner` says whose
+// handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
 typedef struct {
     uint16_t uid, gid;
     uint8_t flags;                      // FS_CRED_*
@@ -96,6 +97,19 @@ bool fs_may_change(const fs_cred_t *who, const char *path);
 #define FS_O_EXCL   0x08u
 #define FS_O_TRUNC  0x10u
 #define FS_O_APPEND 0x20u
+// What a create makes is private: 0600, and 0700 for fs_mkdir_flags(); without it 0644 and 0755.
+// Always under FS_UMASK (permissions.md §3). Nothing on a file that is there already.
+#define FS_O_PRIVATE 0x40u
+
+// The modes a create gives, and the mask every mode a call makes goes under (permissions.md §3);
+// there is no call to change the mask. fs_set_mode() widens past it.
+#define FS_MODE_FILE    0644u
+#define FS_MODE_DIR     0755u
+#define FS_MODE_FILE_PRIVATE 0600u
+#define FS_MODE_DIR_PRIVATE  0700u
+#define FS_UMASK        0022u
+#define FS_MODE_SETID   06000u          // set-uid, set-gid: never set by SOS
+#define FS_MODE_STICKY  01000u          // on a directory only
 
 typedef enum {
     FS_KIND_FILE,
@@ -241,6 +255,8 @@ fs_err_t fs_dir_seek(fs_dir_t *d, uint64_t pos);        // 0: the start
 fs_err_t fs_closedir(fs_dir_t *d);
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path);
+// fs_mkdir() with flags: FS_O_PRIVATE or 0; any other FS_INVAL.
+fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags);
 fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an empty directory
 // An existing `to` is FS_EXIST, unless `flags` has FS_RENAME_REPLACE: then a file at `to` is
 // replaced by `from` in one step, a cut leaving one or the other (docs/design/ext4.md §5.2, 3).
@@ -249,8 +265,15 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path);     // a file or an 
 #define FS_RENAME_REPLACE 0x01u
 fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
 fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
+// The permission bits of `path` (permissions.md §3): for its owner (the credential's uid is the
+// file's) and for root and the system, else FS_ACCES. A mode past 07777 is FS_INVAL; the set-uid
+// and set-gid bits are dropped, and the sticky bit on anything but a directory.
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
+// A new owner and group for `path`: root's and the system's alone, else FS_ACCES. A file open
+// anywhere is FS_BUSY, as for a remove: its writer would write on into a file not theirs.
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
+// Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
+bool fs_cred_is_root(const fs_cred_t *who);
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
 // The SRAM the file system may still take for its own use (ext4's cache and transactions, up to

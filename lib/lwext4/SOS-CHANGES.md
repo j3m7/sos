@@ -367,6 +367,22 @@ lwext4 made files 0666 and directories 0777, as if no umask applied. SOS makes t
 of 022 gives on Linux, the modes the FatFs backend reports, so a card read on a computer gives
 nobody else write access. Symbolic links stay 0777 (SOS makes none).
 
+### `src/ext4_fs.c`, `src/ext4.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`, `include/ext4.h`: a create takes its owner and mode
+
+docs/design/ext4.md §5.2, 10; docs/design/permissions.md §3. Offer upstream as an addition.
+
+Every inode lwext4 made had uid and gid 0 and the fixed mode above; a caller that wanted
+another owner set it with `ext4_owner_set()` and `ext4_mode_set()`, each in a transaction of its
+own, so for a moment, and after a power cut for good, the file had root's owner and the default
+mode. `ext4_fs_alloc_inode()` gains `owner` (`struct ext4_inode_owner`: uid, gid and the bits
+of 07777), written into the new inode with its other fields; NULL keeps the defaults above
+(`ext4_mkfs()` passes NULL). `ext4_fopen_owned()` and `ext4_dir_mk_owned()` are
+`ext4_fopen2()` and `ext4_dir_mk()` with an owner, which reaches the allocation through
+`ext4_generic_open_owned()` (upstream's `ext4_generic_open2()`, which stays as the same with
+none): the inode, its owner and mode, and the entry naming it are one transaction. A directory
+the open makes on the way takes the same owner, with execute added where the bits give read.
+Symbolic links keep 0777.
+
 ### `src/ext4.c`: a name of 255 bytes
 
 Found by the file layer's tests over the backend (#1267); offer upstream.

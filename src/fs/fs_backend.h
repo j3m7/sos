@@ -28,7 +28,10 @@ typedef struct fs_backend {
     // for its path, and the same for every spelling of it. FS_O_APPEND is the backend's to
     // place. close() gives the file `*mtime` as its modification time when mtime is not NULL;
     // else a file written through the handle gets the clock's time.
-    fs_err_t (*open)(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key);
+    // A create gives the file fs_made_owner()'s owner and mode for `who` and the flags, in the
+    // step that makes it, so that no file is ever another's or wider for a moment.
+    fs_err_t (*open)(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
+                     fs_key_t *key);
     fs_err_t (*read)(fs_file_store_t *f, void *buf, size_t n, size_t *got);
     fs_err_t (*write)(fs_file_store_t *f, const void *buf, size_t n, size_t *put);
     fs_err_t (*seek)(fs_file_store_t *f, uint64_t pos);
@@ -51,7 +54,8 @@ typedef struct fs_backend {
     uint64_t (*dir_tell)(const fs_dir_store_t *d);
     fs_err_t (*dir_seek)(fs_dir_store_t *d, uint64_t pos);
     fs_err_t (*closedir)(fs_dir_store_t *d);
-    fs_err_t (*mkdir)(const char *path);
+    // flags: FS_O_PRIVATE or 0. The owner and mode as for open().
+    fs_err_t (*mkdir)(const fs_cred_t *who, const char *path, unsigned flags);
     fs_err_t (*remove)(const char *path);
     fs_err_t (*rename)(const char *from, const char *to);
     // fs_rename() with FS_RENAME_REPLACE: an existing file at `to` replaced in one step. NULL in
@@ -90,5 +94,14 @@ typedef struct fs_backend {
     // NULL in a backend that takes none of its own.
     size_t (*heap_growth)(size_t pool_taken);
 } fs_backend_t;
+
+// What a create by `who` makes (permissions.md §3), for every backend alike.
+typedef struct {
+    uint16_t uid, gid, mode;            // mode: the permission bits, under FS_UMASK
+} fs_owner_t;
+
+// The owner and mode of a file (dir false) or directory a create by `who` makes, with the open's
+// flags (FS_O_PRIVATE): the credential's uid and gid, or 0 and 0 for root and the system.
+fs_owner_t fs_made_owner(const fs_cred_t *who, bool dir, unsigned flags);
 
 #endif

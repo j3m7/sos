@@ -154,7 +154,20 @@ static void part_drop(fs_part_t *part) {
 // credential): a protected path (/sys, /var itself, /var/conf) is changed only with root's flag
 // or by the firmware from fixed sources. The flag, never the uid.
 bool fs_may_change(const fs_cred_t *who, const char *path) {
-    return !path_is_protected(path) || (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM));
+    return !path_is_protected(path) || fs_cred_is_root(who);
+}
+
+bool fs_cred_is_root(const fs_cred_t *who) {
+    return (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM)) != 0;
+}
+
+// Root and the system make as uid 0, never as whatever uid their credential carries.
+fs_owner_t fs_made_owner(const fs_cred_t *who, bool dir, unsigned flags) {
+    bool root = fs_cred_is_root(who);
+    unsigned mode = (flags & FS_O_PRIVATE) ? (dir ? FS_MODE_DIR_PRIVATE : FS_MODE_FILE_PRIVATE)
+                                           : (dir ? FS_MODE_DIR : FS_MODE_FILE);
+    return (fs_owner_t){ .uid = root ? 0 : who->uid, .gid = root ? 0 : who->gid,
+                         .mode = (uint16_t)(mode & ~FS_UMASK) };
 }
 
 static fs_err_t table_err(fs_table_result_t r) {
@@ -202,7 +215,8 @@ static bool path_ok(const char *path) {
 }
 
 static bool flags_valid(unsigned flags) {
-    if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND))
+    if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND |
+                  FS_O_PRIVATE))
         return false;
     if (!(flags & (FS_O_READ | FS_O_WRITE)))
         return false;
@@ -267,7 +281,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     }
 
     fs_key_t opened;
-    fs_err_t err = backend->open(&f->store, path, flags, &opened);
+    fs_err_t err = backend->open(&f->store, who, path, flags, &opened);
     if (err != FS_OK) {
         fs_table_close(&ticket);
         return err;
@@ -544,10 +558,16 @@ static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
 }
 
 fs_err_t fs_mkdir(const fs_cred_t *who, const char *path) {
+    return fs_mkdir_flags(who, path, 0);
+}
+
+fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && (flags & ~FS_O_PRIVATE))
+        err = FS_INVAL;
     if (err == FS_OK)
-        err = backend->mkdir(path);
+        err = backend->mkdir(who, path, flags);
     fs_leave();
     return err;
 }
@@ -597,18 +617,38 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     return err;
 }
 
+// The one test before step 7 (permissions.md §3, §15): a mode is its owner's to change, and
+// root's. The file's owner and kind from the backend; a static, as every call here runs whole
+// on core 0, and 288 bytes there are better not on the stack.
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
+    static fs_stat_t st;
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && mode > 07777)
+        err = FS_INVAL;
     if (err == FS_OK)
+        err = backend->stat(path, &st);
+    if (err == FS_OK && !fs_cred_is_root(who) && st.uid != who->uid)
+        err = FS_ACCES;
+    if (err == FS_OK) {
+        mode &= ~FS_MODE_SETID;
+        if (st.kind != FS_KIND_DIR)
+            mode &= ~FS_MODE_STICKY;
         err = backend->set_mode(path, mode);
+    }
     fs_leave();
     return err;
 }
 
+// Root's alone (permissions.md §3), and never of a file someone has open: refused as busy, as
+// a remove of it is.
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
+    if (err == FS_OK && !fs_cred_is_root(who))
+        err = FS_ACCES;
+    if (err == FS_OK)
+        err = clear_to_change(path, false);
     if (err == FS_OK)
         err = backend->set_owner(path, uid, gid);
     fs_leave();

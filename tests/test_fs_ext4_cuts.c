@@ -21,7 +21,10 @@
 //   - a file under its final name is whole, and was renamed by then;
 //   - a .part file holds a prefix of its content;
 //   - never both names;
-//   - what a sync covered is there (a renamed file, the directory) or gone (a deleted one).
+//   - what a sync covered is there (a renamed file, the directory) or gone (a deleted one);
+//   - a file or the directory there has its maker's owner and the mode its create gave
+//     (docs/design/permissions.md §3: written in the transaction that makes the inode), never
+//     root's or a wider one.
 // With --appends: five files appended in turn in pieces of different sizes, one of them synced
 // now and then. Checked at each cut: every file holds a prefix of its content, no shorter than
 // it was at the last sync (or close, in the modes whose closes commit).
@@ -167,6 +170,14 @@ static void renames_synced(int upto) {
         if (rename_synced[g] == NEVER) rename_synced[g] = writes;
 }
 
+// Who makes the staged workload's files: a user, so that an owner of 0 at a cut is a create's
+// owner written late. Every other file of its private (0600).
+static const fs_cred_t MAKER = { .uid = 1234, .gid = 1234 };
+
+static unsigned staged_mode(int f) {
+    return f % 2 ? 0600 : 0644;
+}
+
 static bool staged_workload(void) {
     static uint8_t buf[70000];
     for (int f = 0; f < NF; f++)
@@ -179,7 +190,8 @@ static bool staged_workload(void) {
         for (size_t i = 0; i < full[f]; i++) buf[i] = pat(f, (uint32_t)i);
         fs_file_t h;
         size_t put;
-        STEP(1, fs_open(&h, &FS_USER, part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK);
+        STEP(1, fs_open(&h, &MAKER, part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL |
+                                         (f % 2 ? FS_O_PRIVATE : 0)) == FS_OK);
         for (size_t o = 0; o < full[f];) {      // in pieces, as tar's extraction writes
             size_t n = full[f] - o > 3000 ? 3000 : full[f] - o;
             STEP(2, fs_write(&h, buf + o, n, &put) == FS_OK && put == n);
@@ -187,13 +199,13 @@ static bool staged_workload(void) {
         }
         STEP(3, fs_close_at(&h, STAMP) == FS_OK);
         rename_called[f] = writes;
-        STEP(4, fs_rename(&FS_USER, part, bin, 0) == FS_OK);
+        STEP(4, fs_rename(&MAKER, part, bin, 0) == FS_OK);
         if (f % 5 == 4) {                       // a sync now and then
             STEP(5, synced());
             renames_synced(f);
         }
         if (f == 9) {
-            STEP(6, fs_mkdir(&FS_USER, "/dir") == FS_OK);
+            STEP(6, fs_mkdir(&MAKER, "/dir") == FS_OK);
             STEP(7, synced());
             mk_synced = writes;
             renames_synced(f);
@@ -258,9 +270,17 @@ static void staged_check(size_t k) {
                 damage(k, "%s still there after its rename was synced", part);
         }
         if (!hp && !hb) seen_none++;
+        const fs_stat_t *st = hb ? &sb : hp ? &sp : NULL;
+        if (st && (st->uid != MAKER.uid || st->gid != MAKER.gid || st->mode != staged_mode(f)))
+            damage(k, "%s is %u:%u %o, not its maker's %u:%u %o", hb ? bin : part,
+                   (unsigned)st->uid, (unsigned)st->gid, (unsigned)st->mode,
+                   (unsigned)MAKER.uid, (unsigned)MAKER.gid, staged_mode(f));
     }
     fs_stat_t sd;
     bool hd = fs_stat(&FS_USER, "/dir", &sd) == FS_OK;
+    if (hd && (sd.uid != MAKER.uid || sd.gid != MAKER.gid || sd.mode != 0755))
+        damage(k, "/dir is %u:%u %o, not its maker's", (unsigned)sd.uid, (unsigned)sd.gid,
+               (unsigned)sd.mode);
     if (!hd && k >= mk_synced && k <= rmd_called) damage(k, "/dir missing though synced");
     if (hd && k >= rmd_synced) damage(k, "/dir still there after its rmdir was synced");
 }
