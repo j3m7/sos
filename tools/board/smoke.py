@@ -280,7 +280,8 @@ def file_steps(run, ssh, host, user):
                 f.write(data)
             batch = os.path.join(tmp, "batch")
             with open(batch, "w") as f:
-                f.write(f"put {up} /smoke/u.bin\nget /smoke/u.bin {down}\n")
+                remote = ssh.to_board("/smoke/u.bin")       # in the user's home, for a user
+                f.write(f"put {up} {remote}\nget {remote} {down}\n")
             target = f"{user}@{host}" if user else host
             p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", batch, target],
                                capture_output=True, text=True, timeout=120)
@@ -294,7 +295,7 @@ def file_steps(run, ssh, host, user):
 
     def cleanup():
         clear()
-        out = ssh.run("ls /")
+        out = ssh.run(f"ls {ssh.at_top()}")
         if re.search(r" smoke/?$", out, re.M):
             return False, "/smoke is still there"
         return True, ""
@@ -446,7 +447,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
     finally:
         def cleanup():
             clear()
-            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run("ls /"), re.M):
+            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run(f"ls {ssh.at_top()}"), re.M):
                 return False, f"{mod.DIR} is still there"
             return True, ""
         run.step(f"{name}: cleanup", cleanup)

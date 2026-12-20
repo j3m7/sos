@@ -39,9 +39,9 @@ NAME = "bench-7"
 class Shell:
     """The commands the benchmarks send, on files under `root`."""
 
-    def __init__(self, root, root_shell=False):
+    def __init__(self, root):
         self.root = root
-        self.root_shell = root_shell        # a root login: `sh` runs only /sys and /var/conf
+        self.marked = set()                 # the files `chmod +x` marked: `sh` runs only those
 
     def p(self, path):
         return os.path.join(self.root, path.lstrip("/"))
@@ -93,6 +93,9 @@ class Shell:
         if cmd == "grep":
             with open(self.p(args[1]), "rb") as f:
                 return b"".join(l for l in f if args[0].encode() in l), ""
+        if cmd == "chmod" and args[0] == "+x":
+            self.marked.add(args[1])
+            return b"", ""
         if cmd == "cp":
             shutil.copyfile(self.p(args[0]), self.p(args[1]))
             n = os.path.getsize(self.p(args[1]))
@@ -110,9 +113,8 @@ class Shell:
             return b"", (f"{os.path.basename(path)}.gz: {made} bytes from {len(data)} "
                          f"({made * 100 // len(data)}%) in 900 ms (1100 KB/s)\n")
         if cmd == "sh":
-            if self.root_shell and not args[0].startswith(("/sys/", "/var/conf/")):
-                return b"", (f"sh: {args[0]}: a root shell runs scripts only from /sys or "
-                             "/var/conf, where only root writes: copy it there first\n")
+            if args[0] not in self.marked:
+                return b"", f"sh: {args[0]}: not marked to run: chmod +x\n"
             with open(self.p(args[0])) as f:
                 for line in f:
                     if line.strip():
@@ -280,25 +282,21 @@ def main():
         check(sorted(os.listdir(os.path.join(card, "bench"))) == sorted(benchlib.DATA_FILES),
               f"left in /bench: {sorted(os.listdir(os.path.join(card, 'bench')))}")
 
-        # A root login's `sh` refuses a script outside /sys and /var/conf (users.md §8.3): the
-        # bench copies it to /var/conf for the run and removes it after; an ordinary login's
-        # `sh` runs it where it is, with no copy made.
-        for as_root in (False, True):
-            os.makedirs(os.path.join(card, "var", "conf"), exist_ok=True)
-            sh2 = Shell(card, root_shell=as_root)
-            with open(sh2.p("/bench/probe.sh"), "w") as f:
-                f.write("echo probed\n")
-            b2 = benchlib.Bench(a, board, HOST, benchlib.catalog(mods.values()),
-                                connect=lambda s=sh2: FakeSsh(s))
-            b2.open()
+        # `sh` runs a file marked to run (permissions.md §3, §4), whoever logged in, wherever it
+        # is: the bench marks each script once before its first run, and a second run asks no
+        # second mark.
+        sh2 = Shell(card)
+        with open(sh2.p("/bench/probe.sh"), "w") as f:
+            f.write("echo probed\n")
+        b2 = benchlib.Bench(a, board, HOST, benchlib.catalog(mods.values()),
+                            connect=lambda s=sh2: FakeSsh(s))
+        b2.open()
+        for _ in range(2):
             secs, out = b2.script("/bench/probe.sh", 20)
-            check("sh: " not in out, f"script as {'root' if as_root else 'a user'}: {out!r}")
-            check(getattr(b2, "script_in_conf", False) == as_root,
-                  f"script copied to /var/conf: {getattr(b2, 'script_in_conf', False)}")
-            check(not os.path.exists(os.path.join(card, "var", "conf", "bench-probe.sh")),
-                  "the staged script was left in /var/conf")
-            os.unlink(sh2.p("/bench/probe.sh"))
-            b2.close()
+            check("sh: " not in out, f"script not run: {out!r}")
+        check(sh2.marked == {"/bench/probe.sh"}, f"marked: {sh2.marked}")
+        os.unlink(sh2.p("/bench/probe.sh"))
+        b2.close()
 
         # Both prompts end a command: "sos> " (an ordinary login) and "sos# " (root's, and the
         # console's), users.md decision 12.

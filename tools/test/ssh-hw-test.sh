@@ -134,10 +134,10 @@ echo "1b. the user's rights"
 out=$(session -- "mkdir /var/conf/ssh-hw-test-$$" "rm /var/conf/ssh-hw-test-$$" "config reset" logout)
 if [[ $user == root ]]; then
     check "root's prompt is sos#" 'grep -q "sos# " <<<"$out" && ! grep -q "sos> " <<<"$out"' "$(head -3 <<<"$out")"
-    check "root may write /var/conf" '! grep -q "not allowed to change this path" <<<"$out"' "$out"
+    check "root may write /var/conf" '! grep -q "permission denied" <<<"$out"' "$out"
 else
     check "the prompt is sos>" 'grep -q "sos> " <<<"$out" && ! grep -q "sos# " <<<"$out"' "$(head -3 <<<"$out")"
-    check "/var/conf is refused" 'grep -q "not allowed to change this path" <<<"$out"' "$out"
+    check "/var/conf is refused" 'grep -q "permission denied" <<<"$out"' "$out"
 fi
 check "config reset is console only, for root too" 'grep -q "only on the serial console" <<<"$out"' "$out"
 

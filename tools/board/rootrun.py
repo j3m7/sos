@@ -10,7 +10,7 @@ has ended, which is when the board shows its prompt, not after a guess at how lo
 what it printed must match the regular expression <expect>. An empty <expect> means the line must
 print nothing at all: the commands it is for (`rm`) say nothing when they work, and a refusal
 or an error is told in whatever words the firmware has for it ("needs root", "only on the serial
-console", "not allowed to change this path", "no such file"), which no list of them would
+console", "permission denied", "no such file"), which no list of them would
 keep up with. Every line is run, even after one that failed, so a
 cleanup line at the end still cleans up; the exit status says whether they all did what they were
 expected to.

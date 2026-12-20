@@ -19,10 +19,11 @@ FILES = []
 
 
 def refused(cmd):
-    """An SSH session may not change this path: the file commands say so."""
+    """An ordinary user may not change this path: the file layer says "permission denied" (the
+    path is root's: owner and mode, docs/design/permissions.md §3)."""
     def check(ssh):
         out = ssh.run(cmd)
-        ok = "not allowed to change this path" in out
+        ok = "permission denied" in out
         return ok, "" if ok else f"{cmd!r} wasn't refused: {out[:200]!r}"
     return check
 
@@ -58,7 +59,7 @@ def root_writes_conf(ssh):
     """Root over SSH may change /var/conf (the file layer's cred is root's): a directory made
     and removed."""
     out = ssh.run("mkdir /var/conf/smoke-fs") + ssh.run("rm /var/conf/smoke-fs")
-    ok = "not allowed" not in out and "failed" not in out
+    ok = "permission denied" not in out and "failed" not in out
     return ok, "" if ok else f"root's change in /var/conf: {out[:200]!r}"
 
 
@@ -124,9 +125,9 @@ STEPS = [
     # An ordinary login is told root is needed; root is told the serial console is.
     ("man --from needs root", only_for("man", {
         "user": ("man install --from /var/inbox/none", [r"needs root"]),
-        "root": ("man install --from /var/inbox/none", [r"where only root writes"])})),
+        "root": ("man install --from /var/inbox/none", [r"no such file"])})),   # any path: §7
     ("tz --from needs root", only_for("tz", {
         "user": ("timectl zone install --from /var/inbox/none", [r"needs root"]),
-        "root": ("timectl zone install --from /var/inbox/none", [r"where only root writes"])})),
+        "root": ("timectl zone install --from /var/inbox/none", [r"no such file"])})),
     ("config reset is console only, for root too", ("config reset", [r"only on the serial console"])),
 ]

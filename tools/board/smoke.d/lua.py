@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# smoke.py module: Lua, docs/feature-review.md section 15. Over SSH, in /smoke-lua. What it
+# smoke.py module: Lua, docs/feature-review.md section 15. Over SSH, in /smoke-lua (in the login's
+# home for an ordinary user: boardio.py maps it). Each script is marked to run first. What it
 # doesn't do: the interactive prompt's Tab completion, sos.http against the 90 KB front page,
 # and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone,
 # and then for a module beside the script, with package.path as it comes (#1141);
@@ -15,6 +16,13 @@ SECTION = "15"
 DIR = "/smoke-lua"
 FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua",
          "ask.lua"]
+
+
+def mark(ssh, name):
+    """A script is run only when it is marked to run (docs/design/permissions.md §3), root's too:
+    `lua <file>` of an unmarked one says "not marked to run: chmod +x". A module `require`d is
+    only read, so it needs no mark."""
+    ssh.run(f"chmod +x /smoke-lua/{name}")
 
 
 def run_expect(cmd, patterns):
@@ -31,6 +39,7 @@ def module():
                 "> /smoke-lua/greet.lua")
         ssh.run("echo 'package.path = \"/smoke-lua/?.lua;\" .. package.path "
                 "print(require(\"greet\").hello(\"pico\"))' > /smoke-lua/g.lua")
+        mark(ssh, "g.lua")
         return run_expect("lua /smoke-lua/g.lua", [r"^hello, pico$"])(ssh)
     return check
 
@@ -39,6 +48,7 @@ def arguments():
     def check(ssh):
         ssh.run("echo 'print(arg[0], #arg, ...) if arg[1] == \"wait\" then sos.sleep(60000) end' "
                 "> /smoke-lua/a.lua")
+        mark(ssh, "a.lua")
         ok, why = run_expect("lua /smoke-lua/a.lua one 'two words' 3",
                              [r"^/smoke-lua/a\.lua\t3\tone\ttwo words\t3$"])(ssh)
         if not ok:
@@ -68,6 +78,7 @@ def module_beside():
     def check(ssh):
         ssh.run("echo 'return { where = \"beside\" }' > /smoke-lua/side.lua")
         ssh.run("echo 'print(require(\"side\").where, arg[0])' > /smoke-lua/main.lua")
+        mark(ssh, "main.lua")
         # Started from another directory (the session's), with nothing set by the script.
         return run_expect("lua /smoke-lua/main.lua", [r"^beside\t/smoke-lua/main\.lua$"])(ssh)
     return check
@@ -76,6 +87,7 @@ def module_beside():
 def ask():
     def check(ssh):
         ssh.run("echo 'local n = sos.input(\"name? \") print(\"hello\", n)' > /smoke-lua/ask.lua")
+        mark(ssh, "ask.lua")
         # The answer is typed while the script waits at its question (#1138).
         out = ssh.run("lua /smoke-lua/ask.lua", timeout=30, keys="pico\r", keys_after=2.0)
         if not re.search(r"name\? ", out) or not re.search(r"^hello\tpico$", out, re.M):
@@ -107,6 +119,7 @@ def stdin_lines():
     def check(ssh):
         ssh.run("echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' "
                 "> /smoke-lua/n.lua")
+        mark(ssh, "n.lua")
         n = ssh.run("help | lua /smoke-lua/n.lua").strip()
         wc = ssh.run("help | wc").split()
         if not wc or n != wc[0]:
@@ -120,6 +133,7 @@ def background():
         if re.search(r"\S+\.lua", ssh.run("lua ps")):
             return True, "skipped: a script already runs in the background"
         ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") end)' > /smoke-lua/tick.lua")
+        mark(ssh, "tick.lua")
         ssh.run("lua -b /smoke-lua/tick.lua")
         ps = ssh.run("lua ps")
         if "/smoke-lua/tick.lua" not in ps:
