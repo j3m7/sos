@@ -60,6 +60,11 @@ const fs_cred_t *files_cred(const shell_t *sh);
 // fixed table of credentials has no room for gets FS_USER, never another user's.
 const fs_cred_t *files_cred_of(uint16_t uid);
 
+// The record of uid's own, made if there is room for it: NULL when the table is full and has none
+// for this uid (files_cred_of() gives FS_USER then). What an SSH login asks, so that a user
+// without a record of their own is refused and never works as "nobody".
+const fs_cred_t *files_cred_own(uint16_t uid);
+
 // The name of the user with `uid` for `ls -l` ("root" for 0), or NULL if none has it: the users
 // table's (modes.c). files.c's own, weak, says NULL, for a build without modes.c (the host tests
 // that don't link it): then every owner shows as its number.

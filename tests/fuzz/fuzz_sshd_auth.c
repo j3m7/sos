@@ -231,6 +231,15 @@ void sftp_fs_serving(uint16_t uid, bool login_valid) {
     stub_sftp_valid = login_valid;
 }
 void sftp_fs_serving_end(void) { stub_sftp_serving = false; }
+
+// files_cred_own() (files/files.h): root's for root, otherwise a record of the user's own; the
+// table never fills here (test_cred.c tests a full one).
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    static fs_cred_t c;
+    c = (fs_cred_t){ .uid = uid, .gid = uid,
+                     .flags = shell_user_is_root(uid) ? FS_CRED_ROOT : 0 };
+    return &c;
+}
 void sftp_fs_set_change_hook(sftp_fs_change_fn fn) { (void)fn; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 void mime_view_forget(const shell_t *sh) { (void)sh; }
