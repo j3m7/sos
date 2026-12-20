@@ -120,13 +120,21 @@ New in 5.5:
 ## What a script can use
 
 The base, string, table, math, utf8 and
-coroutine libraries, `require` (see [Modules](#modules)), and `sos`:
+coroutine libraries, `require` (see [Modules](#modules)), and `sos`.
+
+A script works on the card's files as the user who started it: `lua <file>`, `lua -b`, `lua -e`,
+the `lua` prompt and a `lua` line in a shell script are their shell's user's. A script root
+starts, on the console or over SSH, is "nobody" (uid 65534), and so are `/var/lua/autorun.lua`
+and cron's scripts: a script never has root's rights. The user is kept for as long as the script
+runs, after its shell has gone too (`lua -b`); when `user del` removes that user, the script is
+stopped. What a script writes is its user's (`ls -l`).
+
 
 | Function | |
 |---|---|
 | `sos.read(path [, offset [, n]])` | the file's contents as a string; with `offset` (from 0; below 4 GiB), up to `n` bytes from there (0 to 32768, 32768 by default: a range takes twice `n` of the script's 128 KB at most while it's read): `""` at or past the end, and all from one version of the file (#698) |
 | `sos.lines(path)` | an iterator over a file's lines, by `sos.stdin.lines()`'s rules, read 4 KB at a time, so a file of any size goes through in constant memory. It raises an error for a missing file, a line over 16384 bytes, and a file replaced, cut or rewritten in place at the same or a smaller size while the loop runs; a file appended to meanwhile is read on (so one rewritten in place to a longer size goes unnoticed: see "Reading files" below) |
-| `sos.write(path, s)`, `sos.append(path, s)` | write / append (through `files_write_allowed()`) |
+| `sos.write(path, s)`, `sos.append(path, s)` | write / append, as the script's user (not under `/sys` or `/var/conf`) |
 | `sos.list([path])` | every entry in one table: `{ {name=, size=, dir=}, ... }`, or `nil` and why. The whole table must fit in the script's 128 KB: about 500 entries with 30-character names, fewer with longer ones (it then fails with "not enough memory"). Use `sos.dir` for a directory that may be larger |
 | `sos.dir([path])` | an iterator over a directory's entries, each `{name=, size=, dir=}`: `for e in sos.dir("/var/mail/inbox/cur") do ... end`. It holds one 4 KB page of entries at a time, so a directory of any size goes through in the memory of a small one (#990). The loop may remove the entries it is given, or any others: every remaining entry still comes once, none skipped or repeated. An entry made meanwhile may or may not come (one another session makes during the loop, from the shell or over SFTP, may well not), and one removed after its page was read still comes. It raises an error for a missing directory, a card change, and a directory replaced while the loop runs. A `break` or an error ends the loop and lets core 0 close the directory at once (the iterator is the `for`'s to-be-closed value); an iterator called by hand, outside a `for`, leaves it closed after about two seconds instead |
 | `sos.remove(path)`, `sos.mkdir(path)` | delete a file or empty directory, create a directory |

@@ -51,6 +51,11 @@ DESCRIPTION
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.
 
+    A script works on the card's files as the user who started it, in the
+    background too, and what it writes is that user's. One root starts, on
+    the console or over SSH, works as "nobody" (uid 65534), as the boot
+    script and cron's scripts do: a script never has root's rights.
+
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there
     are any; nil at the end) or sos.stdin.lines() (each line without its

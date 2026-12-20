@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fs/fs.h"
+
 // LR_HASH's steps (lua_req.offset).
 enum { LUA_HASH_BEGIN, LUA_HASH_UPDATE, LUA_HASH_FINAL, LUA_HASH_FILE };
 
@@ -28,14 +30,15 @@ enum { LUA_HASH_SHA1, LUA_HASH_SHA256, LUA_HASH_SHA384, LUA_HASH_SHA512, LUA_HAS
 const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size_t len,
                           uint8_t *out, size_t *out_len);
 
-// LUA_HASH_FILE: more of the file at `path` (absolute, normalized) into the running hash, read
+// LUA_HASH_FILE: more of the file at `path` (absolute, normalized), opened as `who` (the running
+// script's credential, docs/design/permissions.md §8), into the running hash, read
 // in pieces of `cap` bytes through buf until `budget_us` has passed or the file ends. The first
 // call opens the file and holds it (files_hold()) until it ends, the hash is dropped, or a new
 // one begins; later calls carry on where the last one stopped and ignore `path`. *got is the
 // bytes hashed by this call, 0 once the file has ended (it's then closed; take the digest with
 // LUA_HASH_FINAL). Returns NULL, or what went wrong (the hash and the file are then dropped).
-const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t budget_us,
-                          uint64_t *got);
+const char *lua_hash_file(const fs_cred_t *who, const char *path, uint8_t *buf, size_t cap,
+                          uint64_t budget_us, uint64_t *got);
 
 // Free an unfinished hash, and close its file (the script stopped, or ended, in the middle of
 // one).

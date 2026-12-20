@@ -866,8 +866,51 @@ Then:
    files are in the user's staging directory; `cron.tab` is written private.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
+   *Built:* `lua_script_uid()` (`lua_rights.c`) maps the starting shell to a uid, root's, cron's
+   runner's and no shell's to "nobody"; `start_job()` (`lua_host.c`) keeps
+   `files_cred_own()` of it as `script_cred` for the job, refusing the start without a record,
+   and every file call core 0 serves for the script is made with it (`lua_held_t.who`,
+   `lua_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
+   `rm_cwd_within()` take the caller's credential. The fixed credentials outside `src/fs`, 62
+   uses, were checked one by one: those that served a script or a typed path took the
+   script's or the caller's, the rest name the firmware's own paths (the log, the layout,
+   homes and staging, `cron.tab`, the roots file, the manual and the zones, and mail's
+   account files until step 6) and are listed with their reasons in
+   `tools/lint-fixed-creds.allow`, which `tools/lint-fixed-creds.py` (`just lint`) holds the
+   tree to. `user del` stops a script of the user's (`lua_host_stop_user()`) and turns their
+   record into "nobody"'s (`files_cred_removed()`, `files.c`; the uid gets none again until the
+   restart); their sessions end at sshd's next pass, and their jobs, a mail command among them,
+   with the shells. The lint's second half of §14, the places that run a file from the card,
+   comes with the execute flag in step 7.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and
    the reserves (§11).
+   *Built:* `owners_adopt()` (`src/files/owners.c`, host tested in `tests/test_owners.c` and its
+   ext4 twin) does it in §6's order and `cmd_adopt()` (`sdcard.c`, root's) calls it with the
+   caller's credential, which it asks again: the homes (a directory of `/home` is kept only if
+   a user has its name and its owner's uid; any other is given to root by `stage_put_right()`
+   at 0700, and not walked), the per-user mail directories (none yet: a TODO for step 6 in the
+   code), every scheduled entry switched off in the file (`cron_switch_all_off()`, `cron.c`, which refuses
+   a table with lines that don't load, since those can't be switched off in their text),
+   every `/var/tmp/<uid>` emptied whole as the system (`empty_tree()`, which removes links and
+   directories too and fails before the id if it can't), an entry of `/home` that isn't a directory
+   given to root, the top-level entries that aren't root's
+   named, then the id written to `/sys/owners` last and `owners_mount()` run on the card, which
+   reads it back and repairs, makes the homes and sweeps as a mount does. A step that fails
+   stops before the id is written, so `sd adopt` can be run again. A card without the file is
+   refused with the words of §2.2, and the not-adopted words for another configuration's card
+   now say `root runs 'sd adopt'`. Root's change is recorded as `chown`'s is
+   (`shell_log_change()`). The reserves are in the file layer: the backend's `room()` (ext4's
+   superblock counts, in memory, or `fs_mem`'s) gives the card's size and free space and its
+   inodes, cached in `fs.c` and read again when the estimate gets within twice the reserve of
+   the line, after 1 MB written or 64 files made, and at a card change; an ordinary
+   credential's `fs_write()` (by a bit the handle keeps from its open), `fs_seek()` past the end
+   (the gap is zeros on the card), create and `mkdir`
+   that would leave less than the larger of 16 MB and 1% of the card, or the same share of the
+   inodes, is `FS_NOSPC`, and a card under 64 MB (four times the floor) keeps no reserve. The
+   open-file table gives an ordinary open 12 of its 16 files and 24 of the 32 handles
+   (`FS_ROOT_FILES`, `FS_ROOT_HANDLES`): past that is `FS_NFILE`. The lint
+   (`tools/lint-fixed-creds.py`) also holds `FS_CRED_ROOT` and a `files_cred_own()` or
+   `files_cred_of()` called with a number or a root-uid macro to the same list.
 6. **Mail per user** (§9): the resolver, the owner's credential for an account's files,
    root's naming of any account, `mail owner`, the listing as a job. `mail add`, `remove`
    and `sent` stay root's for this step. Nothing is moved: a store in the old shape is

@@ -26,8 +26,9 @@ typedef enum {
     SAMEPATH_TOO_LONG,      // a path, as stored, is longer than the buffers
 } samepath_t;
 
-// What renaming src to dst would be.
-samepath_t samepath_move(const char *src, const char *dst);
+// What renaming src to dst would be, looked up as `who`: the caller's credential, the one the
+// rename is made with (docs/design/permissions.md §8), never a fixed one.
+samepath_t samepath_move(const fs_cred_t *who, const char *src, const char *dst);
 
 // What the lookup of a path found (#1011): a caller that would look the same path up again takes
 // this instead.
@@ -40,8 +41,8 @@ typedef struct {
 // beyond the ones samepath_move() makes. Both are filled whatever the answer; nothing is found
 // on SAMEPATH_TOO_LONG. They are the caller's copies: samepath.c's own scratch (the paths) is
 // used only inside one call, and no pointer into it is ever returned.
-samepath_t samepath_move_stat(const char *src, const char *dst, samepath_stat_t *ss,
-                              samepath_stat_t *ds);
+samepath_t samepath_move_stat(const fs_cred_t *who, const char *src, const char *dst,
+                              samepath_stat_t *ss, samepath_stat_t *ds);
 
 // `path` as the card names it: separators single, none at the end (a name is its bytes, so
 // nothing else changes; no lookup). Two spellings of one path give the same string. False if it

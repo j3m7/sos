@@ -1,0 +1,63 @@
+SOS's own change, not from upstream: wolfSSH_ChannelGrowWindow(), which grows an open channel's
+receive window and its input buffer, carried as a patch to src/internal.c by
+cmake/wolfssh_patch.cmake (after wolfssh-kex-key-init.patch, whose lines it follows).
+
+Why: wolfSSH gives every channel the context's window (wolfSSH_CTX_SetWindowPacketSize) and an
+input buffer of that size, fixed for the channel's life. SOS opens channels with a 4 KB window,
+which a shell needs, and grows an SFTP session's to 16 KB once its subsystem request shows it
+is one (src/ssh/pico-sshd/server.c, ssh_session_login_buffers()): 12 KB less per shell session.
+The window offered to a peer may grow at any time (an adjust), never shrink, so a channel can't
+start large and come down.
+
+The function is declared in src/ssh/pico-sshd/server.c, its only caller: a header can't be
+patched here. A candidate for upstream as it is.
+
+--- src/internal.c
++++ src/internal.c
+@@ -9091,6 +9091,46 @@
+ }
+ 
+ 
++/* SOS: grow an open channel's receive window to windowSz bytes. Its input
++ * buffer is reallocated to that size and the peer is credited the difference
++ * (through ChannelCreditWindow(), so credit that can't go out now is parked as
++ * for any other adjust). For a server that opens every channel with a small
++ * window and learns only from a later request (an SFTP subsystem) that the
++ * channel carries bulk data: the window a peer was offered can grow, never
++ * shrink. A windowSz no larger than the buffer changes nothing. Call between
++ * wolfSSH calls, not from a callback. */
++WOLFSSH_API int wolfSSH_ChannelGrowWindow(WOLFSSH_CHANNEL* channel,
++                                          word32 windowSz)
++{
++    WOLFSSH_BUFFER* in;
++    byte* buf;
++    word32 add;
++
++    if (channel == NULL || channel->ssh == NULL)
++        return WS_BAD_ARGUMENT;
++    in = &channel->inputBuffer;
++    if (windowSz <= in->bufferSz)
++        return WS_SUCCESS;
++    if (windowSz > WINDOW_SZ_UPPER_BOUND)
++        return WS_BAD_ARGUMENT;
++
++    buf = (byte*)WMALLOC(windowSz, in->heap, DYNTYPE_BUFFER);
++    if (buf == NULL)
++        return WS_MEMORY_E;
++    /* The buffer is linear: data is at [idx, length). */
++    if (in->length > 0)
++        WMEMCPY(buf, in->buffer, in->length);
++    WS_FORCEZERO(in->buffer, in->bufferSz);
++    WFREE(in->buffer, in->heap, DYNTYPE_BUFFER);
++    in->buffer = buf;
++    add = windowSz - in->bufferSz;
++    in->bufferSz = windowSz;
++    channel->windowSz += add;
++
++    return ChannelCreditWindow(channel->ssh, channel, add);
++}
++
++
+ /* Flush receive-window credit parked on the channels. Called when keying
+  * completes. */
+ static int SendPendingChannelWindowAdjust(WOLFSSH* ssh)

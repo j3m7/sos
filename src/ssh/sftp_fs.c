@@ -352,7 +352,7 @@ int sftp_fs_rename(const char *from, const char *to) {
         return -1;
     // A directory moved into itself would be lost (#492). Onto itself: the card's rename does
     // nothing, as rename(2).
-    samepath_t same = samepath_move(from, to);
+    samepath_t same = samepath_move(sftp_fs_cred(), from, to);
     if (same == SAMEPATH_INSIDE || same == SAMEPATH_TOO_LONG)
         return -1;
     if (fs_rename(sftp_fs_cred(), from, to, 0) != FS_OK)

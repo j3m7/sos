@@ -411,10 +411,11 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "luacheck")) {        // what lua_host.c asks of the shell that starts a script
-        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d\n",
+        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
+                        "as=%u\n",
                      lua_started_by_schedule_or_boot(s), lua_may_control(s, 1000),
                      lua_may_control(s, 1001), lua_may_control(s, SHELL_UID_NOBODY),
-                     lua_may_control(s, SHELL_UID_ROOT));
+                     lua_may_control(s, SHELL_UID_ROOT), (unsigned)lua_script_uid(s));
         return true;
     }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
@@ -781,6 +782,41 @@ TEST(a_due_entry_runs_with_its_output_in_the_log) {
     cron_reset();
 }
 
+// `sd adopt` switches every entry off, root's too, in the file; an entry already off stays off, and
+// a table that can't be written is left as it was.
+TEST(sd_adopt_switches_every_entry_off) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say hello", "added"));
+    CHECK(says(&con, &con_chan, "cron add at boot -- say two", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say three", "added"));
+    CHECK(says(&con, &con_chan, "cron disable 3", "disabled"));
+    not_adopted = true;
+    unsigned n_off = 99;
+    tab_write_fails = "the card is read-only";
+    CHECK(!strcmp(cron_switch_all_off(&n_off), "the card is read-only"));
+    CHECK_EQ(n_off, 0);
+    CHECK(strstr(tab_file, "1 every 15m on say hello\n"));          // as it was
+    CHECK(says(&con, &con_chan, "cron", "1 every 15m on say hello"));
+    tab_write_fails = NULL;
+    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK_EQ(n_off, 2);
+    CHECK(!strcmp(tab_file, "1 every 15m off say hello\n"
+                            "2 at boot off say two\n"
+                            "3 every 1h off say three\n"));
+    CHECK(says(&con, &con_chan, "cron", "1 every 15m off say hello"));
+    CHECK(in_log("cron: sd adopt switched off 2 entries"));
+    // Nothing on: nothing written.
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    tab_write_fails = "must not be written";
+    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK_EQ(n_off, 0);
+    CHECK(!memcmp(kept, tab_file, sizeof(kept)));
+    tab_write_fails = NULL;
+    not_adopted = false;
+    cron_reset();
+}
+
 // Nothing runs from a card that isn't adopted (permissions.md §6): a due entry, `cron run`, `at
 // boot`; said once for the card. Adopted again, the next tick runs it.
 TEST(nothing_runs_from_a_card_that_isnt_adopted) {
@@ -948,26 +984,37 @@ TEST(reboot_and_poweroff_are_roots_and_the_runner_may_still) {
 }
 
 // Who may stop the running Lua script and see its path, and which scripts count as started by
-// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner.
+// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner. And whose
+// credential the script gets (`as`, lua_script_uid(), permissions.md §8): its starter's, with root
+// and the runner "nobody", a `lua` line in a script `sh` runs its shell's.
 TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot) {
     fresh();
     CHECK(lua_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
+    CHECK_EQ(lua_script_uid(NULL), SHELL_UID_NOBODY);           // and they are "nobody"
+    shell_t unbound = {0};                                      // a shell on no channel: no one's
+    shell_set_user(&unbound, 1000, "alice");
+    CHECK_EQ(lua_script_uid(&unbound), SHELL_UID_NOBODY);
     CHECK(lua_may_control(&con, 1000));                         // root: any script
     CHECK(lua_may_control(&con, SHELL_UID_NOBODY));
     CHECK(says(&con, &con_chan, "luacheck",
-               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1"));
+               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534"));
     shell_set_user(&ssh, 1000, "alice");
     CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
-               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0"));
+               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000"));
+    ff_put("/s.sh", "luacheck\n");                             // a `lua` line in her `sh` script
+    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 "
+                                            "stop(root)=0 as=1000"));
     shell_set_user(&ssh, 1001, "bob");
     CHECK(says(&ssh, &ssh_chan, "luacheck",
-               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0"));
-    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));
+               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001"));
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no, and
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));     // "nobody" over SSH too
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "as=65534"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
     log_clear();
     CHECK(run_now(1));                                          // a `lua` line of root's runner
-    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0"));
+    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0 "
+                 "as=65534"));
     cron_reset();
 }
 
@@ -1337,6 +1384,27 @@ TEST(a_line_with_leading_spaces_keeps_its_marker) {
     CHECK(in_log("cron: entry 1 was running at the crash (watchdog timeout): disabled"));
     CHECK(strstr(tab_file, "1 every 1m off slow\n"));
     crash = NULL;
+    cron_reset();
+}
+
+// Lines that don't load can't be switched off in their text: `sd adopt` is refused while the
+// table has any, and nothing is written.
+TEST(sd_adopt_is_refused_while_lines_dont_load) {
+    fresh();
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a\n2 weekly on say b\n");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    cron_poll();
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    not_adopted = true;
+    unsigned n = 99;
+    const char *why = cron_switch_all_off(&n);
+    CHECK(why && strstr(why, "has lines that don't load"));
+    CHECK_EQ(n, 0);
+    CHECK(!memcmp(kept, tab_file, sizeof(kept)));
+    CHECK(says(&con, &con_chan, "cron", "1 every 1m on say a"));
+    not_adopted = false;
     cron_reset();
 }
 
@@ -1882,6 +1950,8 @@ TEST_MAIN(
     RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(nothing_runs_from_a_card_that_isnt_adopted);
+    RUN(sd_adopt_switches_every_entry_off);
+    RUN(sd_adopt_is_refused_while_lines_dont_load);
     RUN(one_task_at_a_time);
     RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);

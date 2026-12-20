@@ -52,4 +52,9 @@ const char *lua_host_cwd(const shell_t **sh);
 // shell_end() has already cancelled a script running as its job.
 void lua_host_forget(shell_t *sh);
 
+// `user del` (docs/design/permissions.md §8): stop the running script if `uid` started it, as
+// `lua stop` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
+// and "nobody"'s scripts are never stopped this way.
+bool lua_host_stop_user(uint16_t uid);
+
 #endif

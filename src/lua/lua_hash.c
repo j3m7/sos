@@ -105,7 +105,7 @@ const char *lua_hash_step(unsigned step, unsigned arg, const uint8_t *data, size
 
 #if SOS_HAVE_FILES
 static fs_file_t *file;                 // sos.hashfile's file, while it's being read (heap),
-                                        // through the file layer as FS_USER, as a script reads
+                                        // through the file layer as the script reads
 static files_hold_t file_hold;
 
 static void close_file(void) {
@@ -118,12 +118,12 @@ static void close_file(void) {
 }
 
 // Open `path` for LUA_HASH_FILE. NULL, or why not.
-static const char *open_file(const char *path) {
+static const char *open_file(const fs_cred_t *who, const char *path) {
     // Small (80 B): stays in SRAM, not worth the pool (psram.md §5)
     file = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*file));
     if (!file)
         return "not enough memory";
-    fs_err_t err = fs_open(file, &FS_USER, path, FS_O_READ);
+    fs_err_t err = fs_open(file, who, path, FS_O_READ);
     if (err != FS_OK) {
         heap_release(HEAP_LUA, file);
         file = NULL;
@@ -133,12 +133,12 @@ static const char *open_file(const char *path) {
     return NULL;
 }
 
-const char *lua_hash_file(const char *path, uint8_t *buf, size_t cap, uint64_t budget_us,
-                          uint64_t *got) {
+const char *lua_hash_file(const fs_cred_t *who, const char *path, uint8_t *buf, size_t cap,
+                          uint64_t budget_us, uint64_t *got) {
     *got = 0;
     if (!ctx || ctx->hmac)
         return "no hash running";
-    const char *err = file ? NULL : open_file(path);
+    const char *err = file ? NULL : open_file(who, path);
     uint64_t t0 = time_us_64();
     while (!err) {
         size_t n = 0;

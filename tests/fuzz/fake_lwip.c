@@ -323,8 +323,12 @@ void tcp_recved(struct tcp_pcb *pcb, u16_t len) {
     need_lock();
     struct fake_conn *c = conn_of(pcb);
     c->wnd += len;
-    if (c->wnd > c->wnd_max)
+    // An SFTP session grows its window past what accept held it to (pico-sshd's
+    // ssh_session_grow_windows()); lwIP never opens one past TCP_WND.
+    if (c->wnd > TCP_WND)
         die("tcp_recved() reopened more than was delivered");
+    if (c->wnd > c->wnd_max)
+        c->wnd_max = c->wnd;
     pcb->rcv_wnd = (tcpwnd_size_t)c->wnd;
 }
 

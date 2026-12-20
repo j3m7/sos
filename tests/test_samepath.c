@@ -7,6 +7,7 @@
 // (src/files/files.c) and SFTP rename (src/ssh/sftp_fs.c), run here for real, refuse a directory
 // moved into itself, a file onto itself and a path past the buffers before the card sees them.
 // sos.rename (src/lua/lua_host.c, core 0) asks the same samepath_move(); it has no host build.
+// Every lookup is the caller's credential's (permissions.md §8).
 //
 // Both cards keep ext4's rules: a name is its bytes, so another case or a trailing dot names
 // another entry, not this one (docs/design/ext4.md §18); samepath.c compares paths, and the
@@ -24,6 +25,7 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
 #include "test.h"
@@ -164,25 +166,25 @@ static bool tree_intact(void) {
 
 TEST(paths_compared_as_stored) {
     card();
-    CHECK_EQ(samepath_move("/a", "/a/b"), SAMEPATH_INSIDE);
-    CHECK_EQ(samepath_move("/a", "/a/x/y"), SAMEPATH_INSIDE);
-    CHECK_EQ(samepath_move("/a", "/a/x"), SAMEPATH_INSIDE);         // an existing subdirectory
-    CHECK_EQ(samepath_move("/", "/x"), SAMEPATH_INSIDE);
-    CHECK_EQ(samepath_move("/d", "/d"), SAMEPATH_SAME);
-    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt"), SAMEPATH_SAME);
-    CHECK_EQ(samepath_move("/a", "/other/a"), SAMEPATH_APART);
-    CHECK_EQ(samepath_move("/a", "/ab"), SAMEPATH_APART);           // a prefix, not a parent
-    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/n.txt/x"), SAMEPATH_APART);   // below a file
-    CHECK_EQ(samepath_move("/nosuch", "/nosuch/x"), SAMEPATH_APART);    // the rename says why
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/a/b"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/a/x/y"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/a/x"), SAMEPATH_INSIDE);         // an existing subdirectory
+    CHECK_EQ(samepath_move(&FS_USER, "/", "/x"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&FS_USER, "/d", "/d"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/docs/n.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/other/a"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/ab"), SAMEPATH_APART);           // a prefix, not a parent
+    CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/docs/n.txt/x"), SAMEPATH_APART);   // below a file
+    CHECK_EQ(samepath_move(&FS_USER, "/nosuch", "/nosuch/x"), SAMEPATH_APART);    // the rename says why
     // Another case or a trailing dot is another name: nothing of /a, nor /a itself.
-    CHECK_EQ(samepath_move("/a", "/A/b"), SAMEPATH_APART);
-    CHECK_EQ(samepath_move("/a", "/a./b"), SAMEPATH_APART);
-    CHECK_EQ(samepath_move("/a", "/A"), SAMEPATH_APART);
-    CHECK_EQ(samepath_move("/docs/n.txt", "/docs/N.TXT"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/A/b"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/a./b"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/A"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/docs/N.TXT"), SAMEPATH_APART);
     char longp[300] = "/a/";
     memset(longp + 3, 'z', sizeof(longp) - 4);
     longp[sizeof(longp) - 1] = '\0';
-    CHECK_EQ(samepath_move("/a", longp), SAMEPATH_TOO_LONG);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", longp), SAMEPATH_TOO_LONG);
     char st[256];
     CHECK(samepath_stored("/docs/n.txt", st, sizeof(st)) && !strcmp(st, "/docs/n.txt"));
     CHECK(samepath_stored("/docs/new/x", st, sizeof(st)) && !strcmp(st, "/docs/new/x"));
@@ -265,18 +267,18 @@ TEST(stat_is_what_lookup_says) {
     for (size_t i = 0; i < n; i++)
         for (size_t j = 0; j < n; j++) {
             samepath_stat_t ss, ds;
-            samepath_t r = samepath_move_stat(paths[i], paths[j], &ss, &ds);
-            CHECK_EQ(r, samepath_move(paths[i], paths[j]));
+            samepath_t r = samepath_move_stat(&FS_USER, paths[i], paths[j], &ss, &ds);
+            CHECK_EQ(r, samepath_move(&FS_USER, paths[i], paths[j]));
             stat_as_lookup(paths[i], &ss);
             stat_as_lookup(paths[j], &ds);
-            CHECK_EQ(samepath_move_stat(paths[i], paths[j], NULL, &ds), r);
-            CHECK_EQ(samepath_move_stat(paths[i], paths[j], &ss, NULL), r);
+            CHECK_EQ(samepath_move_stat(&FS_USER, paths[i], paths[j], NULL, &ds), r);
+            CHECK_EQ(samepath_move_stat(&FS_USER, paths[i], paths[j], &ss, NULL), r);
         }
     char longp[300] = "/a/";
     memset(longp + 3, 'z', sizeof(longp) - 4);
     longp[sizeof(longp) - 1] = '\0';
     samepath_stat_t ss, ds;
-    CHECK_EQ(samepath_move_stat("/a", longp, &ss, &ds), SAMEPATH_TOO_LONG);
+    CHECK_EQ(samepath_move_stat(&FS_USER, "/a", longp, &ss, &ds), SAMEPATH_TOO_LONG);
     CHECK(!ss.found && !ds.found);
     CHECK(tree_intact());
 }
@@ -292,8 +294,8 @@ static unsigned stats_of(void (*fn)(void)) {
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) + fs_mem_calls(FS_MEM_OPENDIR) - o0, 0);
     return fs_mem_calls(FS_MEM_STAT) - s0;
 }
-static void hit_miss(void) { CHECK_EQ(samepath_move("/big/f0039", "/big/new"), SAMEPATH_APART); }
-static void hit_hit(void) { CHECK_EQ(samepath_move("/big/f0039", "/big/f0000"), SAMEPATH_APART); }
+static void hit_miss(void) { CHECK_EQ(samepath_move(&FS_USER, "/big/f0039", "/big/new"), SAMEPATH_APART); }
+static void hit_hit(void) { CHECK_EQ(samepath_move(&FS_USER, "/big/f0039", "/big/f0000"), SAMEPATH_APART); }
 static void mv_hit_miss(void) { CHECK(!strcmp(run("mv", "/big", "f0039", "new"), "")); }
 
 TEST(each_path_is_looked_up_once) {
@@ -317,9 +319,9 @@ TEST(each_path_is_looked_up_once) {
 TEST(one_inode_under_two_names_is_the_same) {
     card();
     CHECK_EQ(ext4_flink("/docs/n.txt", "/other/m.txt"), EOK);
-    CHECK_EQ(samepath_move("/docs/n.txt", "/other/m.txt"), SAMEPATH_SAME);
-    CHECK_EQ(samepath_move("/other/m.txt", "/docs/n.txt"), SAMEPATH_SAME);
-    CHECK_EQ(samepath_move("/docs/n.txt", "/other/x.txt"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/other/m.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, "/other/m.txt", "/docs/n.txt"), SAMEPATH_SAME);
+    CHECK_EQ(samepath_move(&FS_USER, "/docs/n.txt", "/other/x.txt"), SAMEPATH_APART);
     CHECK(!strcmp(run("mv", "/", "docs/n.txt", "other/m.txt"),
                   "mv: docs/n.txt: source and destination are the same\n"));
     CHECK(!strcmp(run("cp", "/", "docs/n.txt", "other/m.txt"),
@@ -330,12 +332,27 @@ TEST(one_inode_under_two_names_is_the_same) {
 }
 #endif
 
+// The lookups are the caller's (docs/design/permissions.md §8): on a card that isn't adopted the
+// layer refuses every ordinary credential's fs_stat(), so root finds /a and the move into itself,
+// and a user, or "nobody", finds no source and leaves the refusal to the rename.
+TEST(looked_up_as_the_caller) {
+    card();
+    static const fs_cred_t alice = { .uid = 1000, .gid = 1000, .owner = FS_OWNER_CORE0 };
+    CHECK_EQ(samepath_move(&alice, "/a", "/a/b"), SAMEPATH_INSIDE);    // an adopted card's rules
+    fs_set_card_owners(FS_OWNERS_NONE);
+    CHECK_EQ(samepath_move(&FS_ROOT, "/a", "/a/b"), SAMEPATH_INSIDE);
+    CHECK_EQ(samepath_move(&alice, "/a", "/a/b"), SAMEPATH_APART);
+    CHECK_EQ(samepath_move(&FS_USER, "/a", "/a/b"), SAMEPATH_APART);
+    fs_set_card_owners(FS_OWNERS_UNSET);
+}
+
 TEST_MAIN(
     RUN(paths_compared_as_stored);
     RUN(mv_and_cp);
     RUN(sftp_rename_refuses_into_itself);
     RUN(stat_is_what_lookup_says);
     RUN(each_path_is_looked_up_once);
+    RUN(looked_up_as_the_caller);
 #ifdef SOS_EXT4_TWIN_TEST
     RUN(one_inode_under_two_names_is_the_same);
 #endif

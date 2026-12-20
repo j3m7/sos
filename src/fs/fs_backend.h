@@ -18,10 +18,18 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "fs/fs.h"
 #include "fs/fs_types.h"
 #include "fs/fs_vol.h"
+
+// The card's room, for the reserves the layer keeps for root (permissions.md §11): its size and
+// free space in bytes, and its inodes, all and free.
+typedef struct {
+    uint64_t total, free_bytes;
+    uint32_t inodes, free_inodes;
+} fs_room_t;
 
 typedef struct fs_backend {
     // Files. open() gives the file's key for the open-file table: the same key key_of() gives
@@ -68,6 +76,10 @@ typedef struct fs_backend {
     fs_err_t (*set_mode)(const char *path, unsigned mode);
     fs_err_t (*set_owner)(const char *path, uint16_t uid, uint16_t gid);
     fs_err_t (*space)(uint64_t *total, uint64_t *free_bytes);
+    // The room as above, read from what the backend already holds (ext4's superblock in memory):
+    // cheap, but the layer caches it all the same. NULL in a backend with no inodes to count:
+    // then the layer keeps no reserve.
+    fs_err_t (*room)(fs_room_t *r);
 
     // The card mounted now: a new value at every mount, the same card's too.
     fs_card_t (*card_id)(void);
@@ -94,6 +106,13 @@ typedef struct fs_backend {
     // NULL in a backend that takes none of its own.
     size_t (*heap_growth)(size_t pool_taken);
 } fs_backend_t;
+
+// Whether a name read from a card is one a listing may give: not empty (that ends a listing) and
+// without a '/' (no path spells it). A backend skips any other entry, as it skips "." and "..";
+// the layer checks again.
+static inline bool fs_name_listable(const char *name) {
+    return name[0] && !strchr(name, '/');
+}
 
 // What a create by `who` makes (permissions.md §3), for every backend alike.
 typedef struct {

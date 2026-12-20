@@ -124,10 +124,9 @@ TEST(flush_before_a_reset_tries_when_paused) {
     finish();
 }
 
-// Every handle of the layer taken (FS_HANDLES records: SFTP's handles, scripts' held files, as
-// they once took FatFs's lock entries): the writer's open is refused (FS_NFILE), a pause, and
-// writing again once one is closed.
-TEST(a_refused_open_pauses_the_files) {
+// What the users can't take: the handles' last 8 (permissions.md §11) stay for root and the
+// system, the log's among them.
+TEST(users_holding_every_handle_they_can_leave_the_log_its_own) {
     start();
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "before");
     settle();
@@ -135,6 +134,28 @@ TEST(a_refused_open_pauses_the_files) {
     static fs_file_t held[FS_HANDLES + 1];
     int n = 0;
     while (n <= FS_HANDLES && fs_open(&held[n], &FS_USER, "/other", FS_O_READ) == FS_OK)
+        n++;
+    CHECK_EQ(n, FS_HANDLES - FS_ROOT_HANDLES);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "while users hold theirs");
+    settle();
+    CHECK(file_has(auth_log, "while users hold theirs"));      // the log wrote on
+    for (int i = 0; i < n; i++)
+        fs_close(&held[i]);
+    finish();
+}
+
+// Every handle of the layer taken (FS_HANDLES records: SFTP's handles, scripts' held files, as
+// they once took FatFs's lock entries): the writer's open is refused (FS_NFILE), a pause, and
+// writing again once one is closed. Root's handles fill it: ordinary ones stop 8 short of it
+// (permissions.md §11, the test before).
+TEST(a_refused_open_pauses_the_files) {
+    start();
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "before");
+    settle();
+    CHECK_EQ(fs_mem_put("/other", "x", 1), FS_OK);
+    static fs_file_t held[FS_HANDLES + 1];
+    int n = 0;
+    while (n <= FS_HANDLES && fs_open(&held[n], &FS_ROOT, "/other", FS_O_READ) == FS_OK)
         n++;
     CHECK_EQ(n, FS_HANDLES);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "while refused");
@@ -309,6 +330,7 @@ TEST(the_rotation_time_is_kept_on_the_card) {
 
 TEST_MAIN(
     RUN(flush_before_a_reset_tries_when_paused);
+    RUN(users_holding_every_handle_they_can_leave_the_log_its_own);
     RUN(a_refused_open_pauses_the_files);
     RUN(a_full_card_pauses_the_files);
     RUN(a_file_at_the_size_cap_goes_to_dot_one);

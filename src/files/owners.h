@@ -15,6 +15,11 @@
 //     sweep: the system's staging directories as the system, and each /var/tmp/<uid> as its
 //     user, or as the system when the number is no user now.
 //
+//   - `sd adopt` (owners_adopt()) takes a card whose file names another configuration: the former
+//     users' doors shut (their homes given to root, the scheduled entries switched off, the
+//     staging directories emptied), then this configuration's id written, and the card mounted
+//     as adopted. A card without the file is not adopted this way: root copies it off and formats.
+//
 // Pure C over the file layer, host tested (tests/test_owners.c). The users come from the caller
 // (sdcard.c: the configuration's, with files_cred_own()'s records).
 
@@ -57,6 +62,51 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
 // (nothing otherwise: the next mount makes them). FS_OK, FS_NOCARD with no card or one not
 // adopted, or the failure.
 fs_err_t owners_user_add(const owners_user_t *u, stage_say_fn say, void *arg);
+
+// What `sd adopt` did (owners_adopt()), for the caller's record of root's change.
+typedef struct {
+    unsigned homes_kept;                // a user of this configuration has the name and the uid
+    unsigned homes_taken;               // given to root, 0700
+    unsigned home_files_taken;          // entries of /home that aren't directories, given to root
+    unsigned entries_off;               // scheduled entries switched off
+    unsigned staging_emptied;           // /var/tmp/<uid> directories looked at
+    unsigned files_removed;             // the entries (files, links, directories) taken out of them
+    unsigned loose;                     // top-level entries of the card that aren't root's
+} owners_adopt_report_t;
+
+typedef enum {
+    OWNERS_ADOPT_DONE,                  // the card is adopted: this configuration's id is in
+    OWNERS_ADOPT_NO_FILE,               // no /sys/owners: refused, copy off and `sd format`
+    OWNERS_ADOPT_ALREADY,               // the card is this configuration's already
+    OWNERS_ADOPT_FAILED,                // a step failed (said): the id isn't written
+    OWNERS_ADOPT_NOT_ROOT,              // refused: root's alone
+} owners_adopt_result_t;
+
+// Switches off every scheduled entry on the card (cron.c's cron_switch_all_off()): NULL with the
+// number switched off in *count, or why it couldn't (then the card is not adopted).
+typedef const char *(*owners_cron_off_fn)(unsigned *count);
+
+// `sd adopt` (docs/design/permissions.md §6), for root alone (`who` passes as root, else
+// OWNERS_ADOPT_NOT_ROOT and nothing is touched), on the mounted card whose /sys/owners names
+// another configuration. `users`: this configuration's, as for owners_mount(); `cron_off` may be
+// NULL (nothing scheduled). In order:
+//   - every home (a directory of /home) is kept only if a user has both its name and its owner's
+//     uid; any other is given to root, at 0700, and not walked: what is inside keeps its old
+//     numbers and only root reaches it;
+//   - (per-user mail directories: none yet, step 6 of §15)
+//   - (an entry of /home that isn't a directory is given to root too, and counted apart)
+//   - every scheduled entry is switched off, and every staging directory /var/tmp/<uid> emptied
+//     whole: files, links (not followed) and directories, as deep as the path buffer goes;
+//   - the top-level entries of the card that aren't root's are named;
+//   - this configuration's id is written to /sys/owners, last, and the card is mounted as adopted
+//     (owners_mount(): the repair, the users' homes and the sweep).
+// `say` gets a line for each thing kept or taken, and the refusals. A step that fails ends it
+// before the id is written: the card stays not adopted, and `sd adopt` can be run again. `rep`
+// may be NULL. Repeating an adopt that stopped half way takes nothing twice.
+owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
+                                   const owners_user_t *users, unsigned n,
+                                   owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
+                                   owners_adopt_report_t *rep);
 
 // /home/<name> into `out` (`cap` bytes).
 void owners_home(const char *name, char *out, size_t cap);

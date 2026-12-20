@@ -176,6 +176,14 @@ extern "C"
    no better. */
 #define DEFAULT_WINDOW_SZ 16384
 #define DEFAULT_MAX_PACKET_SZ 4096
+/* That window is an SFTP session's. Every channel opens with this one, which a shell keeps (what
+   it is sent, typing and pastes, needs no more), and an SFTP channel grows to DEFAULT_WINDOW_SZ
+   once its subsystem request is seen (src/ssh/pico-sshd/server.c): wolfSSH's channel buffer is
+   the window's size, so a shell session holds 12 KB less. CMakeLists.txt sets it. */
+#ifndef SOS_SSH_WND_INITIAL
+#define SOS_SSH_WND_INITIAL 4096
+#endif
+#define PICO_SSHD_SSH_WND_INITIAL SOS_SSH_WND_INITIAL
 
 #if 0
 extern time_t ssh_server_my_time(time_t *);

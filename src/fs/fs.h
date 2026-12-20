@@ -79,7 +79,7 @@ typedef struct {
 #define FS_UID_NOBODY   65534           // the unprivileged credential's uid and gid (users.md §7)
 
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
-extern const fs_cred_t FS_USER;         // SSH shells, SFTP, Lua scripts
+extern const fs_cred_t FS_USER;         // "nobody": no shell, cron's runner, root's Lua
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
 
 // May `who` change `path`: false for a protected path unless `who` has FS_CRED_ROOT or
@@ -143,6 +143,16 @@ typedef uint32_t fs_card_t;
 // Handles and directory handles at once, files and directories together (§4.6 rule 4). More
 // is FS_NFILE; of those at most FS_TABLE_ENTRIES (16) distinct files (fs_table.h).
 #define FS_HANDLES 32
+// Room kept for root and the system (docs/design/permissions.md §11), first figures. Of the 16
+// files and 32 handles the last 4 and 8 are theirs: an ordinary open past the rest is FS_NFILE.
+// Of the card, the larger of FS_RESERVE_FLOOR and 1% is theirs, and the same share of its inodes:
+// an ordinary credential's write or create that would cut into it is FS_NOSPC. A card under four
+// times the floor keeps none. The free space and inodes come from the backend (fs_room_t), cached.
+#define FS_ROOT_FILES 4
+#define FS_ROOT_HANDLES 8
+#define FS_RESERVE_FLOOR (16u * 1024 * 1024)
+// Tests: the floor in bytes (0: FS_RESERVE_FLOOR again).
+void fs_reserve_floor(uint64_t bytes);
 
 // The backend's storage in a handle: the ext4 backend's state, which fs_ext4.c asserts is
 // exactly this (lwext4's ext4_file and two fields of its own; a directory is a cursor, not
@@ -201,6 +211,7 @@ typedef struct {
     fs_part_t part;
     uint8_t flags;                      // FS_O_* at open
     bool log;                           // its path is in /sys/log
+    bool ordinary;                      // opened with neither root's nor the system's credential
     fs_key_t key;                       // the file in the open-file table
     fs_ticket_t ticket;
     fs_file_store_t store;
@@ -300,11 +311,10 @@ fs_owners_t fs_card_owners(void);
 // True on a card that isn't adopted (FS_OWNERS_NONE or _OTHER): nothing runs from it (no boot
 // script, no scheduled entry) and nothing repairs it.
 bool fs_card_not_adopted(void);
-// The words of a refusal on a card that isn't adopted. Until `sd adopt` (§15 step 5) the remedy
-// for both is the same.
+// The words of a refusal on a card that isn't adopted: another configuration's card is `sd adopt`'s
+// (§6); one without the file is copied off and formatted (§2.2).
 #define FS_OWNERS_NONE_WHY  "the card was made before owners: root copies off and runs 'sd format'"
-#define FS_OWNERS_OTHER_WHY "the card's owners aren't this configuration's: root copies off and " \
-                            "runs 'sd format'"
+#define FS_OWNERS_OTHER_WHY "the card's owners aren't this configuration's: root runs 'sd adopt'"
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
 // The SRAM the file system may still take for its own use (ext4's cache and transactions, up to

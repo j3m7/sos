@@ -73,6 +73,14 @@ static bool background;                 // started with `lua -b` or at boot: out
 static uint16_t starter_uid;
 static char starter_name[SHELL_USER_MAX + 1];
 static bool sched_started;
+#if SOS_HAVE_FILES
+// Who the running script is to the file layer (permissions.md §8): its starter's record, with
+// root's turned into "nobody" (lua_script_uid()), taken from files_cred_own() at the start and
+// kept with the job, since a `lua -b` script outlives its shell. A fixed record (files.c): `user
+// del` turns a removed user's into "nobody"'s. Every file call a script's request makes (core 1
+// asks, core 0 serves here, docs/design/ext4.md §4.6 rule 9) is as this one.
+static const fs_cred_t *script_cred = &FS_USER;
+#endif
 static bool stdin_piped;                // a pipe comes into the script (`<command> | lua f`):
                                         // sos.stdin reads it from lua_step(); else it's empty
 // sos.input (#1138): the script's question is with its shell (shell_ask_eof()) and no step of
@@ -163,11 +171,10 @@ static bool req_path(char *out) {
 }
 
 static bool req_may_write(const char *path) {
-    // Scripts get SFTP's rights even when started on the console: the file may have come over
-    // SFTP, and the console's extra rights (/sys, /var/conf) are for what the person there
-    // types, not for code they run. So every file layer call a script's request makes is as
-    // FS_USER (docs/design/ext4.md §4.6 rule 9), which the layer checks again.
-    if (!script_alive() || !files_write_allowed(NULL, path))
+    // A script never has root's rights, even when root started it: the console's extra rights
+    // (/sys, /var/conf) are for what the person there types, not for code they run. So every file
+    // layer call a script's request makes is as script_cred, which the layer checks again.
+    if (!script_alive() || !fs_may_change(script_cred, path))
         return req_error("not allowed to change this path");
     return true;
 }
@@ -237,7 +244,7 @@ static void serve_write(void) {
     unsigned mode = FS_O_WRITE | FS_O_CREATE |
                     (lua_req.offset == LR_WRITE_FIRST ? FS_O_TRUNC
                      : lua_req.offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
-    fs_err_t err = fs_open(&f, &FS_USER, path, mode);
+    fs_err_t err = fs_open(&f, script_cred, path, mode);
     if (err == FS_EXIST) {
         req_error("exists (move or remove it)");
         return;
@@ -309,22 +316,23 @@ static void serve_dir_close(void) {
         lua_held_release(&held);
 }
 
-// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as FS_USER.
+// sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as the script.
 static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
     char path[LUA_PATH_MAX];
     if (!req_path(path) || !req_may_write(path))
         return;
-    fs_err_t err = op(&FS_USER, path);
+    fs_err_t err = op(script_cred, path);
     if (err != FS_OK)
         req_error(fs_strerror(err));
 }
 
-// What is at `path`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
+// What is at `path`, looked up as `who`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
 // (288 bytes) is in this frame only, not in serve_rename()'s or serve_stat()'s under their own
 // work, nor in autorun_check()'s under the job's start.
-static __attribute__((noinline)) fs_err_t stat_at(const char *path, lua_stat_t *st) {
+static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
+                                                  lua_stat_t *st) {
     fs_stat_t fst;
-    fs_err_t err = fs_stat(&FS_USER, path, &fst);
+    fs_err_t err = fs_stat(who, path, &fst);
     if (err == FS_OK)
         *st = (lua_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
                             .dated = true };
@@ -346,7 +354,7 @@ static void serve_rename(void) {
         return;
     // One entry (the same path, or one inode under two names): with replace, the unlink would
     // delete it. A directory into itself (#492).
-    samepath_t same = samepath_move(from, to);
+    samepath_t same = samepath_move(script_cred, from, to);
     const char *refused = samepath_refusal(same);
     if (refused) {
         req_error(refused);
@@ -362,22 +370,22 @@ static void serve_rename(void) {
     // The finished .part takes the mode of the file it replaces, or a new file's, before that file
     // goes (fs_take_mode()); failing, it stays private. As the script, as every call here.
     if (lua_req.offset & LR_RENAME_FINISH)
-        fs_take_mode(&FS_USER, from, to, FS_MODE_FILE);
+        fs_take_mode(script_cred, from, to, FS_MODE_FILE);
     lua_stat_t ts;
     bool removed = false;
-    if ((lua_req.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(to, &ts) == FS_OK) {
+    if ((lua_req.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK) {
         if (ts.dir) {
             req_error("a directory is in the way");
             return;
         }
-        fs_err_t err = fs_remove(&FS_USER, to);
+        fs_err_t err = fs_remove(script_cred, to);
         if (err != FS_OK) {
             req_error(fs_strerror(err));
             return;
         }
         removed = true;
     }
-    fs_err_t err = fs_rename(&FS_USER, from, to, 0);
+    fs_err_t err = fs_rename(script_cred, from, to, 0);
     if (err != FS_OK) {
         req_error(fs_strerror(err));
         if (removed)
@@ -396,7 +404,7 @@ static void serve_same(void) {
         req_error("path too long");
         return;
     }
-    samepath_t same = samepath_move(from, to);
+    samepath_t same = samepath_move(script_cred, from, to);
     if (same == SAMEPATH_TOO_LONG) {
         req_error("path too long");
         return;
@@ -414,7 +422,7 @@ static void serve_stat(void) {
         st.dir = true;
     } else {
         // A directory's size and time as the card has them; a time of 0 is a date, 1970-01-01.
-        fs_err_t err = stat_at(path, &st);
+        fs_err_t err = stat_at(script_cred, path, &st);
         if (err != FS_OK) {
             req_error(fs_strerror(err));
             if (not_found(err))
@@ -437,7 +445,7 @@ static void serve_hash_file(void) {
         lua_hash_drop();
         return;
     }
-    const char *err = lua_hash_file(path, lua_req.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
+    const char *err = lua_hash_file(script_cred, path, lua_req.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
     if (err)
         req_error(err);
     else
@@ -466,6 +474,11 @@ static bool held_before(void) {
 }
 
 static void held_drop(void) { lua_held_release(&held); }
+// No script: the next one's credential is set at its start (start_job()).
+static void cred_drop(void) {
+    script_cred = &FS_USER;
+    held.who = NULL;
+}
 static void held_idle(void) { lua_held_idle(&held, time_us_64()); }
 
 // A request about the card's files: answered, and true; false if it isn't one.
@@ -502,6 +515,7 @@ static void serve_hash_file(void) {
 
 static bool held_before(void) { return false; }
 static void held_drop(void) {}
+static void cred_drop(void) {}
 static void held_idle(void) {}
 
 static bool serve_file(bool kept_for_remove) {
@@ -936,6 +950,7 @@ static void free_buffers(void) {
 
 static void finish(void) {
     held_drop();
+    cred_drop();
     script_log_dropped();
     http_drop();
     http_started = false;
@@ -1686,6 +1701,13 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         return no_room;
     if (core1_kind())                   // another kind's task: say whose
         return core1_start(&lua_kind, NULL);
+#if SOS_HAVE_FILES
+    // Its starter's credential, kept with the job (script_cred). None for this uid (the table is
+    // full, permissions.md §8): refused, never run as someone else, "nobody" included.
+    const fs_cred_t *cred = files_cred_own(lua_script_uid(sh));
+    if (!cred)
+        return "no credential record for this user: the board needs a restart";
+#endif
     if (!alloc_buffers())
         return LUA_START_REFUSED;
     memset(&lua_job, 0, sizeof(lua_job));
@@ -1734,6 +1756,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     starter_uid = sh ? sh->uid : SHELL_UID_NOBODY;
     snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : "");
     sched_started = lua_started_by_schedule_or_boot(sh);
+#if SOS_HAVE_FILES
+    script_cred = cred;
+    held.who = cred;
+#endif
     bg_len = 0;
     script_quota = (log_quota_t){0};
     job_start_us = time_us_64();
@@ -1749,6 +1775,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         lua_job.args = NULL;
         owner = NULL;
         background = false;
+        cred_drop();
         free_buffers();
         return why;
     }
@@ -1806,7 +1833,7 @@ static void autorun_check(void) {
         return;
     }
     lua_stat_t st;
-    fs_err_t found = stat_at(AUTORUN_PATH, &st);
+    fs_err_t found = stat_at(&FS_USER, AUTORUN_PATH, &st);
     if (found != FS_OK) {
         if (found != FS_NOENT && found != FS_NOPATH && found != FS_NOTDIR)  // none: quiet
             log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,
@@ -1819,7 +1846,7 @@ static void autorun_check(void) {
                 "lua: %s not started: the last reset was a %s", AUTORUN_PATH, why);
         return;
     }
-    // The default limit, in SRAM (#1137: autorun takes no options).
+    // The default limit, in SRAM (#1137: autorun takes no options). As "nobody": the boot's.
     const char *err = start_job(NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL, false, 0);
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
@@ -1950,6 +1977,16 @@ static void lua_stop(shell_t *sh) {
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line
     job_stop();
+}
+
+bool lua_host_stop_user(uint16_t uid) {
+    if (job_state() == CORE1_IDLE || starter_uid != uid || shell_user_is_root(uid) ||
+        uid == SHELL_UID_NOBODY)
+        return false;
+    if (repl)
+        lua_job.repl_quit = true;               // the prompt: leave it, not just the line
+    job_stop();
+    return true;
 }
 
 #if SOS_HAVE_FILES

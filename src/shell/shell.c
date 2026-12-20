@@ -2950,6 +2950,7 @@ static const shell_word_t sd_words[] = {
     W("speed"),
     {"test", NULL, SHELL_ROOT},
     {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ROOT},
+    {"adopt", NULL, SHELL_ROOT},
     {"mount", NULL, SHELL_ROOT},
     {"unmount", NULL, SHELL_ROOT},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},

@@ -7,6 +7,7 @@
 #ifndef SOS_RM_H
 #define SOS_RM_H
 
+#include "fs/fs.h"
 #include "shell/shell.h"
 
 // The command, for shell_execute() and Tab (a table as shell.h describes).
@@ -18,8 +19,8 @@ extern const shell_cmd_t rm_commands[];
 // (rm_cwd.c, not rm.c: files.c's mv asks too.)
 const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who);
 
-// Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
-// compare counts as inside.
-bool rm_cwd_within(const char *top, const char *path);
+// Is `path` `top` itself or below it, as the card names them (samepath.h), looked up as `who`
+// (the asking shell's credential)? A path too long to compare counts as inside.
+bool rm_cwd_within(const fs_cred_t *who, const char *top, const char *path);
 
 #endif

@@ -190,9 +190,9 @@ static const count_t expected[] = {
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 1, 0, 1},                // cron edits; its own channel is not the console;
                                                    // cron_restart_allowed(): root, or the runner
-    {"lua/lua_host.c", 0, 0, 1, 0, 0},             // `lua ps` names a root-started script "root"
-    {"lua/lua_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
-    {"files/sdcard.c", 3, 0, 10, 0, 0},
+    {"lua/lua_host.c", 0, 0, 2, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody
+    {"lua/lua_rights.c", 0, 0, 2, 0, 0},           // who may stop the script: its starter, root; the uid it runs as
+    {"files/sdcard.c", 3, 0, 11, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 4, 0, 0},
     {"man/man.c", 0, 0, 3, 0, 0},
@@ -240,7 +240,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 37, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 38, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 7, 0, 0},                      // its words, and what a job's line may run
@@ -333,6 +333,7 @@ static const char *const fn_files[] = {
 
 static const fn_gate_t fn_expected[] = {
     {"core/psramtest_board.c", "psram_command", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_adopt", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_check", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_detect", 2, 0, 0, 0},
     {"files/sdcard.c", "cmd_fault", 0, 0, 1, 0},

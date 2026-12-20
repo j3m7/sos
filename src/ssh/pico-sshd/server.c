@@ -284,13 +284,15 @@ ssh_server_t* ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t tx
 
 	/* rb_tcp_in must hold a full TCP window: lwIP may deliver everything the window allows in
 	   one pbuf chain (e.g. after reassembling out-of-order segments), and a chain that can
-	   never fit would stall the connection. */
-	st->tcp_in_size = rxbuf_size > PICO_SSHD_TCP_WND ? rxbuf_size : PICO_SSHD_TCP_WND;
+	   never fit would stall the connection. A connection starts with PICO_SSHD_TCP_WND_INITIAL
+	   (rb_tcp_in this size); an SFTP session's grows to PICO_SSHD_TCP_WND, rb_tcp_in first
+	   (ssh_session_grow_windows()). */
+	st->tcp_in_size = PICO_SSHD_TCP_WND_INITIAL;
 	st->rxbuf_size = rxbuf_size;
 	st->txbuf_size = txbuf_size;
 
-	/* Session buffers (about tcp_in_size per connection, and rxbuf_size + txbuf_size more for a
-	   shell login) are allocated when a connection is set up and logs in, and freed when it
+	/* Session buffers (tcp_in_size per connection, PICO_SSHD_TCP_WND for an SFTP session, and
+	   rxbuf_size + txbuf_size more for a shell login) are allocated when a connection is set up and logs in, and freed when it
 	   closes, so idle slots cost no heap. The
 	   zeroed ring buffers from heap_zalloc() are valid empty buffers until then. */
 	for (unsigned i = 0; i < max_sessions; i++) {
@@ -388,8 +390,10 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	/* The buffers are allocated by ssh_session_setup() in thread context (this callback runs in
 	   interrupt context, where the heap must not be used). Hold input that arrives before then;
 	   the window isn't reopened until wolfSSH consumes data, so it can't exceed the session's
-	   window (PICO_SSHD_TCP_WND), which is the size of rb_tcp_in. */
+	   window (ss->tcp_wnd, PICO_SSHD_TCP_WND_INITIAL until an SFTP session grows it), which
+	   rb_tcp_in holds. */
 	if (!ss->rb_tcp_in.buf) {
+		ss->rx_bytes += p->tot_len;
 		if (ss->rx_held)
 			pbuf_cat(ss->rx_held, p);
 		else
@@ -404,9 +408,11 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	   lwIP keep the pbuf chain and redeliver it later. */
 	len = p->tot_len;
 	if (len > ssh_ringbuffer_free(&ss->rb_tcp_in)) {
+		ss->rx_refused++;
 		ss->work_pending = true;
 		return ERR_MEM;
 	}
+	ss->rx_bytes += len;
 	for (buf = p; buf; buf = buf->next)
 		ssh_ringbuffer_add(&ss->rb_tcp_in, buf->payload, buf->len, false);
 	pbuf_free(p);
@@ -456,7 +462,7 @@ static void ssh_server_err(void *arg, err_t err)
 }
 
 
-static err_t close_client_connection(struct tcp_pcb *pcb)
+static err_t close_client_connection(struct tcp_pcb *pcb, uint32_t wnd)
 {
 	err_t err = ERR_OK;
 
@@ -466,12 +472,12 @@ static err_t close_client_connection(struct tcp_pcb *pcb)
 	tcp_err(pcb, NULL);
 	tcp_poll(pcb, NULL, 0);
 
-	/* Give back the window taken at accept: lwIP resets a connection closed with less than
-	   TCP_WND open, as it would one whose data the application never took. Data not taken
-	   still leaves it short, and that still resets. */
-#if PICO_SSHD_TCP_WND < TCP_WND
-	pcb->rcv_wnd += TCP_WND - PICO_SSHD_TCP_WND;
-#endif
+	/* Give back the window taken at accept (wnd: what the connection has now, the initial one
+	   or an SFTP session's grown one): lwIP resets a connection closed with less than TCP_WND
+	   open, as it would one whose data the application never took. Data not taken still
+	   leaves it short, and that still resets. */
+	if (wnd < TCP_WND)
+		pcb->rcv_wnd += (tcpwnd_size_t)(TCP_WND - wnd);	/* at most TCP_WND */
 	if ((err = tcp_close(pcb)) != ERR_OK) {
 		tcp_abort(pcb);
 		err = ERR_ABRT;
@@ -582,7 +588,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->output_stalled = false;
 	ss->send_blocked = false;
 	if (ss->client) {
-		err = close_client_connection(ss->client);
+		err = close_client_connection(ss->client, ss->tcp_wnd);
 		ss->client = NULL;
 	}
 	if (ss->ssh) {
@@ -629,7 +635,7 @@ static ssh_session_t *find_free_session(ssh_server_t *st)
 		ssh_session_t *ss = &st->sessions[i];
 		if (ss->cstate == CS_CLOSING && ss->exit_sent) {
 			if (ss->client) {
-				close_client_connection(ss->client);
+				close_client_connection(ss->client, ss->tcp_wnd);
 				ss->client = NULL;
 			}
 			ss->cstate = CS_NONE;
@@ -848,6 +854,9 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	ss->auth_user = SSH_AUTH_USER_NONE;
 	ss->session_id = 0;
 	ss->handshake_us = 0;
+	ss->ssh_wnd = 0;
+	ss->rx_bytes = 0;
+	ss->rx_refused = 0;
 	ss->accept_start_us = time_us_64();
 	ss->busy_at_accept = st->rejected_busy;
 	ss->peer_closed = false;
@@ -864,7 +873,7 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	   for the previous one to be ACKed, and clients delay ACKs (~40 ms): output written in
 	   small pieces (a shell job printing a file) then crawled at ~1 KB per round trip. */
 	tcp_nagle_disable(pcb);
-	/* The session's window (PICO_SSHD_TCP_WND): nothing has been received yet (lwIP calls
+	/* The session's window (PICO_SSHD_TCP_WND_INITIAL): nothing has been received yet (lwIP calls
 	   accept before it takes any data the handshake's last ACK carries), so rb_tcp_in, which
 	   is that size, holds whatever the window lets in. The SYN-ACK already went out offering
 	   TCP_WND, and the edge only comes down with our next segment, so a client may send more
@@ -872,8 +881,15 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	   is ~2 KB and then waits for ours. Once rb_tcp_in exists, data that doesn't fit gets
 	   ERR_MEM and lwIP redelivers it; before that, held input larger than rb_tcp_in fails
 	   ssh_session_setup() and only that session is closed. */
-#if PICO_SSHD_TCP_WND < TCP_WND
-	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND;
+	ss->tcp_wnd = PICO_SSHD_TCP_WND_INITIAL;
+#if PICO_SSHD_TCP_WND_INITIAL < TCP_WND
+	pcb->rcv_wnd = pcb->rcv_ann_wnd = PICO_SSHD_TCP_WND_INITIAL;
+	/* And the edge the window is announced up to. The SYN-ACK set it at TCP_WND, and lwIP
+	   keeps an edge rather than move it back (tcp_update_rcv_ann_wnd()): the first data to
+	   arrive (the client's banner comes at once) would otherwise have every ACK announce the
+	   SYN-ACK's window, and the client send past what is open, which lwIP drops, for that
+	   much of the connection's first bytes. */
+	pcb->rcv_ann_right_edge = pcb->rcv_nxt + PICO_SSHD_TCP_WND_INITIAL;
 #endif
 	/* And what it may queue for sending (PICO_SSHD_TCP_SND_BUF). Nothing has been written
 	   yet, so snd_buf is still TCP_SND_BUF: lwIP lowers it by each tcp_write() and raises it
@@ -887,6 +903,28 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 
 /* --- wolfSSH side (thread context) ----------------------------------------------------- */
+
+/* After tcp_recved() for a session on the initial window (a shell's; SFTP grows it). lwIP sends a
+   window update at once only when the window has grown by TCP_WND_UPDATE_THRESHOLD since the last
+   segment out (2 segments in SOS, all of a 2-segment window); otherwise the update waits for the
+   next segment out or the delayed ACK, up to 250 ms, while a client out of window waits for it
+   (measured on a board: logins about 200 ms slower). So send it once a segment's worth is open,
+   by lwIP's own test with that threshold (tcp_update_rcv_ann_wnd()). Under the lwIP lock. */
+static void ssh_session_window_update(ssh_session_t *ss)
+{
+#if PICO_SSHD_TCP_WND_INITIAL < PICO_SSHD_TCP_WND
+	struct tcp_pcb *pcb = ss->client;
+
+	if (pcb && ss->tcp_wnd < PICO_SSHD_TCP_WND &&
+	    (int32_t)(pcb->rcv_nxt + pcb->rcv_wnd - pcb->rcv_ann_right_edge) >= (int32_t)TCP_MSS) {
+		tcp_set_flags(pcb, TF_ACK_NOW);
+		tcp_output(pcb);
+	}
+#else
+	(void)ss;
+#endif
+}
+
 
 static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 {
@@ -907,8 +945,10 @@ static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 	if (size > buf_len)
 		size = buf_len;
 	res = ssh_ringbuffer_read(&ss->rb_tcp_in, buf, size);
-	if (res == 0 && ss->client)
+	if (res == 0 && ss->client) {
 		tcp_recved(ss->client, (u16_t)size);	/* size <= rb_tcp_in size < 64K */
+		ssh_session_window_update(ss);
+	}
 	cyw43_arch_lwip_end();
 
 	return (res == 0 ? (int)size : 0);
@@ -1499,22 +1539,98 @@ static int term_resize_cb(WOLFSSH *ssh, word32 columns, word32 rows, word32 widt
 	return WS_SUCCESS;
 }
 
-/* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
-   which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
+/* SOS's patch to wolfSSH (src/ssh/patches/wolfssh-channel-grow.patch): no header to declare it. */
+int wolfSSH_ChannelGrowWindow(WOLFSSH_CHANNEL *channel, word32 windowSz);
+
+/* Give rb_tcp_in `size` bytes, keeping the input it holds (thread context): the new buffer is
+   swapped in under the lwIP lock, so the receive callback sees the old one or the new one, each
+   whole. False, with rb_tcp_in as it was, if there is no memory or the input held doesn't fit. */
+static bool ssh_session_resize_tcp_in(ssh_session_t *ss, size_t size)
+{
+	ssh_ringbuffer_t rb = {0}, old;
+	size_t used;
+
+	if (ssh_ringbuffer_init(&rb, NULL, size)) {
+		ssh_ringbuffer_destroy(&rb);
+		return false;
+	}
+	cyw43_arch_lwip_begin();
+	if ((used = ssh_ringbuffer_used(&ss->rb_tcp_in)) > size) {
+		cyw43_arch_lwip_end();
+		ssh_ringbuffer_destroy(&rb);
+		return false;
+	}
+	if (used) {	/* read out linearly: the new ring then holds it from 0 */
+		ssh_ringbuffer_read(&ss->rb_tcp_in, rb.buf, used);
+		rb.tail = used % size;
+		rb.free = size - used;
+	}
+	old = ss->rb_tcp_in;
+	ss->rb_tcp_in = rb;
+	cyw43_arch_lwip_end();
+	ssh_ringbuffer_destroy(&old);
+	return true;
+}
+
+/* An SFTP session's windows, once its subsystem request is seen: TCP's grows to
+   PICO_SSHD_TCP_WND (rb_tcp_in first, then the window, so rb_tcp_in always holds what the window
+   lets in) and the channel's to PICO_SSHD_SSH_WND. A shell keeps the initial ones: what it is
+   sent, typing and pastes, never needs more, and each costs that much heap for the session's
+   life. Without the memory to grow, a window stays as it was: the transfer is slower, nothing
+   fails. */
+static void ssh_session_grow_windows(ssh_session_t *ss)
+{
+	ssh_server_t *st = ss->server;
+
+	(void)st;
+#if PICO_SSHD_TCP_WND_INITIAL < PICO_SSHD_TCP_WND
+	if (ss->tcp_wnd < PICO_SSHD_TCP_WND) {
+		if (ss->rb_tcp_in.size >= PICO_SSHD_TCP_WND ||
+		    ssh_session_resize_tcp_in(ss, PICO_SSHD_TCP_WND)) {
+			cyw43_arch_lwip_begin();
+			if (ss->client)	/* opens the window by the difference (at most TCP_WND) */
+				tcp_recved(ss->client, (u16_t)(PICO_SSHD_TCP_WND - ss->tcp_wnd));
+			ss->tcp_wnd = PICO_SSHD_TCP_WND;
+			cyw43_arch_lwip_end();
+		} else {
+			LOG_MSG(LOG_WARNING, "SSH session %u: no memory to grow its TCP window",
+				ss->index + 1);
+		}
+	}
+#endif
+#if PICO_SSHD_SSH_WND_INITIAL < PICO_SSHD_SSH_WND
+	{
+		WOLFSSH_CHANNEL *ch = wolfSSH_ChannelNext(ss->ssh, NULL);
+		int res = ch ? wolfSSH_ChannelGrowWindow(ch, PICO_SSHD_SSH_WND) : WS_BAD_ARGUMENT;
+
+		/* WS_WANT_WRITE: the window adjust waits in wolfSSH's output, which the session's
+		   next send takes out (an SFTP reply); the client has the initial window meanwhile. */
+		if (res == WS_SUCCESS || res == WS_WANT_WRITE)
+			ss->ssh_wnd = PICO_SSHD_SSH_WND;
+		else
+			LOG_MSG(LOG_WARNING, "SSH session %u: channel window not grown (%d)",
+				ss->index + 1, res);
+		ss->work_pending = true;
+	}
+#endif
+}
+
 /* The shell's input and output buffers, at login (thread context; they're used only there),
    once the session is known to be a shell or SFTP (ss->sftp, set by channel_req_subsys_cb()
    before wolfSSH_accept() returns). An SFTP session is served by wolfSSH's SFTP code on the
    channel itself and never uses them: it gets none. A slot reclaimed from a closing session may
    still have the last session's (they are freed only in thread context, and a reclaim runs in
-   interrupt context): a shell reuses them, an SFTP session frees them here. False if out of
-   memory. */
+   interrupt context): a shell reuses them, an SFTP session frees them here and grows its windows
+   (ssh_session_grow_windows()). False if out of memory. */
 static bool ssh_session_login_buffers(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
 
+	ss->ssh_wnd = PICO_SSHD_SSH_WND_INITIAL;
 	if (ss->sftp) {
 		ssh_ringbuffer_destroy(&ss->rb_in);
 		ssh_ringbuffer_destroy(&ss->rb_out);
+		ssh_session_grow_windows(ss);
 		return true;
 	}
 	if (!ss->rb_in.buf && ssh_ringbuffer_init(&ss->rb_in, NULL, st->rxbuf_size))
@@ -1526,6 +1642,8 @@ static bool ssh_session_login_buffers(ssh_session_t *ss)
 	return true;
 }
 
+/* Create the wolfSSH session for a newly accepted connection (deferred from ssh_server_accept,
+   which runs in interrupt context). Also frees the session left behind by a reclaimed slot. */
 static bool ssh_session_setup(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1560,11 +1678,16 @@ static bool ssh_session_setup(ssh_session_t *ss)
 			ss->rx_held = NULL;
 		}
 		cyw43_arch_lwip_end();
-		if (!fits) {	/* only a client that sends more than PICO_SSHD_TCP_WND before our
+		if (!fits) {	/* only a client that sends more than PICO_SSHD_TCP_WND_INITIAL before our
 				   first segment after the SYN-ACK (see ssh_server_accept) */
 			LOG_MSG(LOG_ERR, "ssh_session_setup: early input larger than the input buffer");
 			return false;
 		}
+	} else if (ss->rb_tcp_in.size > st->tcp_in_size) {
+		/* Reclaimed from an SFTP session, whose rb_tcp_in grew: back to the initial size (the
+		   window is the initial one again, ssh_server_accept()). Kept as it is if that fails:
+		   larger than the window is harmless. */
+		ssh_session_resize_tcp_in(ss, st->tcp_in_size);
 	}
 	ssh_ringbuffer_flush(&ss->rb_in);
 	ssh_ringbuffer_flush(&ss->rb_out);
@@ -1900,6 +2023,12 @@ static bool ssh_server_open(ssh_server_t *st) {
 	wolfSSH_CTX_SetChannelReqShellCb(ctx, channel_req_shell_cb);
 	wolfSSH_CTX_SetChannelReqSubsysCb(ctx, channel_req_subsys_cb);
 	wolfSSH_CTX_SetChannelReqExecCb(ctx, channel_req_exec_cb);
+	/* Every channel opens with the shells' window; an SFTP one grows (ssh_session_grow_windows()).
+	   0 keeps wolfSSH's largest packet (DEFAULT_MAX_PACKET_SZ). */
+	if (wolfSSH_CTX_SetWindowPacketSize(ctx, PICO_SSHD_SSH_WND_INITIAL, 0) != WS_SUCCESS) {
+		LOG_MSG(LOG_ERR, "ssh_server_open: failed to set the channel window");
+		goto panic;
+	}
 
 	for (int i = 0; i < MAX_SERVER_PKEYS && st->pkeys[i].key; i++) {
 		const ssh_server_pkey_t *pk = &st->pkeys[i];

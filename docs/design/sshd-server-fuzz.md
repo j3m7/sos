@@ -75,10 +75,12 @@ not of TCP: there are no segments, no retransmission and no real windows on the 
     the server didn't free it, and redelivers it on the next tick.
   - Each delivery splits the data into a chain of 1 to 4 pbufs, chosen by the script.
 - **Receive window:** `TCP_WND` bytes are open at the start; a window the accept callback set
-  lower in `pcb->rcv_wnd` (a session's `PICO_SSHD_TCP_WND`, #678) is the most it opens to from
-  then on. Delivered bytes close it and `tcp_recved()` reopens it, and the fake keeps
-  `pcb->rcv_wnd` equal to it. The fake delivers no more than is open; the rest waits. It aborts
-  if `tcp_recved()` reopens more than was delivered. `tcp_close()` with `pcb->rcv_wnd` short of
+  lower in `pcb->rcv_wnd` (a session's `PICO_SSHD_TCP_WND_INITIAL`, #678) is where it starts.
+  Delivered bytes close it and `tcp_recved()` reopens it, and the fake keeps `pcb->rcv_wnd` equal
+  to it. The fake delivers no more than is open; the rest waits. An SFTP session grows its window
+  with `tcp_recved()` beyond what accept set (pico-sshd's `ssh_session_grow_windows()`), so the
+  fake aborts only past `TCP_WND`; the harness checks each pass that no session's window is more
+  open than the session has (`ss->tcp_wnd`), which is where a credit given twice shows. `tcp_close()` with `pcb->rcv_wnd` short of
   `TCP_WND` is recorded as a reset, as lwIP sends one (`fake_conn_closed_with_rst()`).
 - **Send side:** `tcp_write` copies into a per-pcb send queue bounded like lwIP's: `TCP_SND_BUF`
   bytes and `TCP_SND_QUEUELEN` segments. `tcp_sndbuf` and `tcp_sndqueuelen` report what's left.
