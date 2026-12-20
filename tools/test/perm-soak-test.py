@@ -38,16 +38,28 @@ check(ps.classify_shell("copied 1 bytes in 2 ms\ncp: x: permission denied") == "
 check(ps.classify_shell("hello from the file\n") == "other", "a read that worked isn't a refusal")
 check(ps.classify_shell("cp: the card is full") == "full" and ps.classify_shell("no space") == "full", "full")
 check(ps.classify_shell("mv: no such file") == "other", "no such file isn't a refusal")
+# sftp: the strict batch, then the commands that start with a stat, one path each
 sf = 'remote open("/home/c/x"): Permission denied\nCouldn\'t delete file: Permission denied\n'
-check(ps.sftp_batch_refused(sf, 2)[0], "sftp, both refused")
-ok, why = ps.sftp_batch_refused(sf, 3)
-check(not ok and "1 of 3" in why, f"sftp, one went through: {why}")
-nf = 'File "/home/c/x" not found.\nremote readdir("/home/c/"): Permission denied\n'
-check(ps.sftp_batch_refused(nf, 2, 1)[0], "a get answered not found counts when it is a stat-first one")
-check(not ps.sftp_batch_refused(nf, 2, 0)[0], "not found alone is no refusal")
-check(not ps.sftp_batch_refused("remote readdir: Permission denied\n", 2, 1)[0], "a silent command is not refused")
-check(ps.stat_first_count(ps.separation_sftp_lines("claude", "jmartinez", "/l", "/g")) == 4, "stat-first commands")
-check(not ps.sftp_batch_refused("", 1)[0], "sftp, silence is not a refusal")
+check(ps.sftp_strict_refused(sf, 2)[0], "sftp, both refused")
+ok, why = ps.sftp_strict_refused(sf, 3)
+check(not ok and "of 3" in why, f"sftp, one went through: {why}")
+check(not ps.sftp_strict_refused(sf + 'File "/home/c/y" not found.\n', 2)[0],
+      "a strict command answered 'not found' is not refused")
+check(not ps.sftp_strict_refused("", 1)[0], "sftp, silence is not a refusal")
+strict, stat = ps.separation_sftp_lines("claude", "jmartinez", "/l", "/g")
+check(all(x.startswith("-") for x in strict) and all(x.startswith("-") for x, _ in stat), "sftp lines go on past a failure")
+check(not any(x.startswith("-get ") for x in strict) and "-ls /home/jmartinez/soak" not in strict, "stat-first commands are in a batch of their own")
+paths = [p for _, p in stat]
+check(len(paths) == len(set(paths)) == 4, "one path for each stat-first command")
+nf = ('File "/home/jmartinez/cron-soak.txt" not found.\nFile "/home/jmartinez/cron.log" not found.\n'
+      'Can\'t ls: "/home/jmartinez/soak" not found\nremote open("/sys/log/daemon.log"): Permission denied\n')
+check(ps.sftp_stat_refused(nf, paths)[0], "stat-first: not found or denied, each for its path")
+ok, why = ps.sftp_stat_refused(nf.replace('File "/home/jmartinez/cron.log" not found.\n', ""), paths)
+check(not ok and "cron.log" in why, f"stat-first: a command with no error line went through: {why}")
+check(not ps.sftp_stat_refused(nf.replace("not found", "ok"), paths)[0], "stat-first: another word isn't a refusal")
+check(not ps.sftp_stat_refused("File \"/home/other/x\" not found.\n" * 4, paths)[0],
+      "stat-first: lines for other paths don't count (matched per path, not counted)")
+
 check(ps.NOEXEC_RE.search("sh: x.sh: not marked to run: chmod +x"), "exec refusal words")
 
 # --- the model and the plans -------------------------------------------------------------------
@@ -172,6 +184,176 @@ check(ps.KEYS["claude"][:2] == ["-o", "IdentitiesOnly=yes"] and ps.KEYS["claude"
 lines = ps.separation_shell_lines("claude", "jmartinez", ["f1.txt"])
 check(all("/home/claude/" not in x or x.startswith("cp ") for x in lines if "/home/jmartinez" in x and "cp " not in x)
       and any("/var/inbox/soak-jmartinez" in x for x in lines) and any("/sys/" in x for x in lines), "separation lines")
-check(all(x.startswith("-") for x in ps.separation_sftp_lines("claude", "jmartinez", "/l", "/g")), "sftp lines go on past a failure")
+
+# --- Ctrl-C: sessions of their own, a child's error is a stop -----------------------------------------
+import boardio
+import subprocess
+
+# the children are started in a session of their own
+seen = {}
+
+
+class FakeProc:
+    class _O:
+        def fileno(self): return 0
+    stdout, stdin = _O(), _O()
+    def wait(self, timeout=None): return 0
+    def kill(self): pass
+
+
+orig_popen = boardio.subprocess.Popen
+boardio.subprocess.Popen = lambda *a, **k: (seen.update(k), FakeProc())[1]
+boardio.Ssh("h", "u", new_session=True)
+check(seen.get("start_new_session") is True, "ssh is started in a session of its own")
+seen.clear()
+boardio.Ssh("h", "u")
+check(seen.get("start_new_session") is False, "the other scripts' ssh is as it was")
+boardio.subprocess.Popen = orig_popen
+
+
+class Rc:
+    def __init__(self, rc): self.returncode, self.stderr = rc, ""
+
+
+calls = []
+orig_run = ps.subprocess.run
+ps.subprocess.run = lambda *a, **k: (calls.append(k), Rc(rc_now[0]))[1]
+rc_now = [1]
+with tempfile.TemporaryDirectory() as tmp:
+    stopping = [False]
+    b = ps.Board("h", lambda x: None, tmp, stopping=lambda: stopping[0])
+    check(b.sftp("claude", ["put a b"])[0] == 1 and calls[-1].get("start_new_session") is True,
+          "sftp runs in a session of its own")
+    stopping[0] = True
+    try:
+        b.sftp("claude", ["put a b"])
+        check(False, "sftp failing while stopping raises Stopped")
+    except ps.Stopped:
+        pass
+    rc_now[0] = 0
+    check(b.sftp("claude", ["put a b"])[0] == 0, "sftp that works while stopping is no stop")
+ps.subprocess.run = orig_run
+
+# a failed login closes its ssh
+closed = []
+
+
+class FakeSsh:
+    def __init__(self, *a, **k): pass
+    def login(self): raise boardio.Error("refused")
+    def close(self): closed.append(1)
+
+
+orig_ssh = ps.boardio.Ssh
+ps.boardio.Ssh = FakeSsh
+with tempfile.TemporaryDirectory() as tmp:
+    try:
+        ps.Board("h", lambda x: None, tmp).shell("claude")
+    except boardio.Error:
+        pass
+ps.boardio.Ssh = orig_ssh
+check(closed == [1], "a failed login's ssh is closed")
+
+# what ends a run: a stop, or a failure
+check(ps.failure_of(boardio.Error("connection closed"), True) is None, "a closed connection while stopping is a stop")
+check(ps.failure_of(subprocess.TimeoutExpired("sftp", 1), True) is None, "a timeout while stopping is a stop")
+f = ps.failure_of(boardio.Error("connection closed"), False)
+check(f is not None and f.check == "board", "a closed connection otherwise is a failure")
+f = ps.SoakFailure("separation (shell)", "x")
+check(ps.failure_of(f, True) is f, "a failed check is a failure even while stopping")
+
+
+# --- the Soak object: checkpoints, fill, setup, quiesce ----------------------------------------------
+class FakeSh:
+    def __init__(self, user, log): self.user, self.log = user, log; self.ssh = type("S", (), {"last_prompt": "sos> "})()
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def run(self, line, timeout=30):
+        self.log.append((self.user, line))
+        if line.startswith("cron add"): return "cron: entry 1 added: next run x\n"
+        if line == "cron": return "1 every 1m on echo cron-soak-tick | tee -a /home/x/cron-soak.txt\n"
+        return ""
+    expect_clean = run
+
+
+def make_soak(tmp, *argv):
+    args = ps.parse_args(["--who", "w", "--seed", "1", *argv])
+    soak = ps.Soak(args, "bench", "h", tmp)
+    cmds = []
+    soak.board.shell = lambda user: FakeSh(user, cmds)
+    return soak, cmds
+
+
+holder = []
+orig_holder = ps.boardio.slot_holder_check
+ps.boardio.slot_holder_check = lambda who, board, lock=None, timeout=None: (holder.append((who, board, timeout)), holder_why[0])[1]
+holder_why = [None]
+with tempfile.TemporaryDirectory() as tmp:
+    soak, cmds = make_soak(tmp, "--fill")
+    soak.checkpoint()
+    check(holder and holder[-1] == ("w", "bench", 20), f"the slot is asked with a limit on the wait: {holder}")
+    soak.stop = True
+    try:
+        soak.checkpoint()
+        check(False, "checkpoint while stopping raises Stopped")
+    except ps.Stopped:
+        pass
+    soak.stop = False
+    holder_why[0] = "bench is held by 'x', not 'w'"
+    try:
+        soak.checkpoint()
+        check(False, "checkpoint without the slot fails")
+    except ps.SoakFailure as e:
+        check(e.check == "slot", "the failure is the slot's")
+    # nothing is touched on a board whose slot is gone: cleanup, quiesce and the fill's removal
+    n = len(cmds)
+    soak.cleanup(); soak.quiesce(); soak.fill_remove("claude", "/home/claude/fill")
+    check(len(cmds) == n, f"no command without the slot: {cmds[n:]}")
+    holder_why[0] = None
+
+    # a fill that fails still removes its directory
+    removed = []
+    soak.fill_remove = lambda user, d: removed.append(d)
+    def boom(*a):
+        raise ps.SoakFailure("fill", "x")
+    soak.fill_steps = boom
+    soak.board.shell = lambda user: FakeSh(user, cmds)
+    ps.sd_free_mb_orig = ps.sd_free_mb
+    class RootSh(FakeSh):
+        def run(self, line, timeout=30):
+            return "volume: ext4, 100 MB, 60 MB free, block 4096 bytes\n" if line == "sd info" else ""
+    soak.board.shell = lambda user: RootSh(user, cmds)
+    try:
+        soak.fill_round(1, "claude", __import__('collections').Counter())
+    except ps.SoakFailure:
+        pass
+    check(removed == ["/home/claude/fill"], f"the fill directory is removed after a failure: {removed}")
+
+    # setup: a leftover fill goes, cron.log stays
+    soak, cmds = make_soak(tmp + "/b", "--fill") if os.makedirs(tmp + "/b") is None else None
+    soak.setup()
+    lines = [l for _, l in cmds]
+    check("rm -r /home/claude/fill" in lines and "rm -r /home/jmartinez/fill" in lines and "rm /fill-root.txt" in lines,
+          f"setup removes what a fill left: {lines}")
+    check(not any("cron.log" in l for l in lines), "setup leaves cron.log alone")
+
+    # quiesce: cron entries off, no deletes
+    del cmds[:]
+    soak.quiesce()
+    check([l for _, l in cmds if l.startswith("cron ")].count("cron disable 1") == 2
+          and not any(l.startswith("rm") for _, l in cmds), f"quiesce disables and removes nothing: {cmds}")
+ps.boardio.slot_holder_check = orig_holder
+
+# the log rolls
+with tempfile.TemporaryDirectory() as tmp:
+    lg = ps.Log(os.path.join(tmp, "soak.log"), limit=300)
+    for i in range(20):
+        lg(f"line {i} " + "x" * 30)
+    check(os.path.exists(os.path.join(tmp, "soak.log.1")) and os.path.getsize(os.path.join(tmp, "soak.log")) <= 300,
+          "soak.log rolls past its limit")
+
+# no prompt seen: not root
+check(ps.Soak.is_root(type("S", (), {"ssh": object()})()) is False, "no last_prompt: not root")
+check(ps.Soak.is_root(type("S", (), {"ssh": type("P", (), {"last_prompt": "sos# "})()})()) is True, "sos# is root")
 
 sys.exit(failed)

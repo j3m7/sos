@@ -17,11 +17,15 @@
 #      it must keep growing, be the user's, the other user can't read their cron.log, and neither
 #      user's `cron` lists the other's entry (root's lists both);
 #   5. with --fill, now and then: one user fills the card up to the reserve ("the card is full"),
-#      root can still write, the user is refused, and the big files are removed;
+#      root can still write (it makes /fill-root.txt at the top of the card, reads it back and
+#      removes it), the user is refused, and the big files are removed. The fill directory
+#      (/home/<user>/fill) is removed whatever happens, and again at the next start;
 #   6. every --health-every rounds, as root: `health`, `mem`, `sd info` (the card's error counters
 #      must not grow), dmesg (no new warning or error) and `uptime` (it must not drop: a reboot).
 #
-# It stops at the first failure and leaves the board as it is. Each round is a line on the screen,
+# It stops at the first failure and leaves the board as it is, but for the soak's own cron
+# entries, which it switches off ('cron disable'; the files stay). Ctrl-C ends it after the
+# step it is in, with the cleanup of a normal end; a second Ctrl-C ends it at once. Each round is a line on the screen,
 # a row of <out>/rounds.csv and lines in <out>/soak.log; <out>/state.json lets a run go on where
 # it stopped (the same --out). The run must hold the board's slot (lock.sh take --who NAME ...,
 # then --who NAME here), which is checked again at every round. It is long: 12 hours by default.
@@ -55,6 +59,10 @@ CRON_MARK = "cron-soak-tick"
 CSV_COLUMNS = ["round", "utc", "seconds", "ops_shell", "ops_sftp", "sep_tries", "sep_refused",
                "exec_checks", "verified", "health", "fill", "cron_jmartinez", "cron_claude",
                "uptime_s", "sd_failed", "sd_retried", "sd_timeouts", "heap_in_use", "result"]
+
+
+class Stopped(Exception):
+    """Ctrl-C was pressed: the run ends without a failure, and cleans up."""
 
 
 class SoakFailure(Exception):
@@ -99,19 +107,34 @@ def sftp_denied(stderr):
 NOTFOUND_RE = re.compile(r"not found|no such file", re.I)
 
 
-def sftp_batch_refused(stderr, n, stat_first=0):
-    """(True, "") when each of the n commands of a batch was refused; else (False, why).
-    `stat_first` of the commands (get, ls of a path inside a private directory) start with the
-    client's stat, which the board answers "not found" rather than "Permission denied" (what the
-    board does, found on its first dry run); up to that many "not found" lines count for them. Such
-    a command that went through prints no error line, so it is still counted missing."""
+def sftp_strict_refused(stderr, n):
+    """(True, "") when each of the n commands of a batch was refused: n "Permission denied" lines
+    and no line that says anything else about a missing file. Nothing but those words counts."""
     lines = stderr.splitlines()
     denied = sum(1 for x in lines if DENIED_RE.search(x))
-    hidden = sum(1 for x in lines if NOTFOUND_RE.search(x) and not DENIED_RE.search(x))
-    if denied + min(hidden, stat_first) >= n and denied >= n - stat_first:
+    hidden = [x for x in lines if NOTFOUND_RE.search(x) and not DENIED_RE.search(x)]
+    if denied >= n and not hidden:
         return True, ""
-    return False, (f"{n - denied - min(hidden, stat_first)} of {n} sftp commands were not refused; "
-                   f"sftp said: {stderr.strip()[:400]!r}")
+    return False, (f"{max(n - denied, len(hidden))} of {n} sftp commands were not refused with "
+                   f"\"Permission denied\"; sftp said: {stderr.strip()[:400]!r}")
+
+
+def sftp_stat_refused(stderr, paths):
+    """(True, "") when each of the paths, each the one path of one command that starts with the
+    client's stat (a `get`; an `ls` of a path below a private directory), drew an error line that
+    names it and says "Permission denied" or "not found": the board answers a stat inside a
+    directory its user may not enter "not found" (found on the first dry run), and nothing is
+    read. A path with no line of its own went through, and one whose line says anything else
+    isn't a refusal. The paths must differ, and the commands run in a batch of their own."""
+    lines = stderr.splitlines()
+    for path in paths:
+        mine = [x for x in lines if path in x]
+        if not mine:
+            return False, f"no error for {path}: it went through; sftp said {stderr.strip()[:300]!r}"
+        for x in mine:
+            if not (DENIED_RE.search(x) or NOTFOUND_RE.search(x)):
+                return False, f"{path}: {x.strip()[:200]!r} isn't a refusal"
+    return True, ""
 
 
 # --- the model of a user's tree ---------------------------------------------------------------
@@ -451,13 +474,23 @@ class CsvLog:
 
 
 class Log:
-    def __init__(self, path, echo=False):
+    """soak.log, rolled to soak.log.1 (replacing the one before) past `limit` bytes."""
+
+    def __init__(self, path, echo=False, limit=50 << 20):
+        self.path, self.limit = path, limit
         self.f = open(path, "a")
+        self.size = os.path.getsize(path)
         self.echo = echo
 
     def __call__(self, text):
         line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {text}"
+        if self.size + len(line) + 1 > self.limit:
+            self.f.close()
+            os.replace(self.path, self.path + ".1")
+            self.f = open(self.path, "a")
+            self.size = 0
         self.f.write(line + "\n")
+        self.size += len(line.encode()) + 1
         self.f.flush()
         if self.echo:
             print("  " + line, flush=True)
@@ -468,16 +501,22 @@ class Log:
 class Board:
     """Shell sessions (`ssh -T`, one login for each use) and SFTP batches, as a name."""
 
-    def __init__(self, host, log, tmp):
+    def __init__(self, host, log, tmp, stopping=lambda: False):
         self.host, self.log, self.tmp = host, log, tmp
+        self.stopping = stopping            # whether Ctrl-C was pressed
         self.counts = collections.Counter()
 
     def extra(self, user):
         return [os.path.expanduser(x) for x in KEYS[user]]
 
     def shell(self, user):
-        s = boardio.Ssh(self.host, user, self.extra(user))
-        s.login()
+        # A session of its own, so that Ctrl-C reaches this script and not the connection.
+        s = boardio.Ssh(self.host, user, self.extra(user), new_session=True)
+        try:
+            s.login()
+        except BaseException:
+            s.close()                       # a refused or timed out login leaves no ssh behind
+            raise
         self.counts["logins"] += 1
         return Shell(s, user, self.log)
 
@@ -489,8 +528,11 @@ class Board:
             f.write("\n".join(lines) + "\n")
         self.log(f"sftp {user}: " + " | ".join(lines))
         p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", *self.extra(user), "-b", batch,
-                            f"{user}@{self.host}"], capture_output=True, text=True, timeout=timeout)
+                            f"{user}@{self.host}"], capture_output=True, text=True, timeout=timeout,
+                           start_new_session=True)
         self.counts["sftp"] += 1
+        if p.returncode != 0 and self.stopping():
+            raise Stopped()
         if p.stderr.strip():
             self.log(f"sftp {user} stderr: {p.stderr.strip()[:600]}")
         return p.returncode, p.stderr
@@ -538,24 +580,23 @@ def separation_shell_lines(user, other, other_files=()):
 
 
 def separation_sftp_lines(user, other, local, got):
-    """sftp batch lines (with `-`) `user` tries that must all be refused."""
+    """(strict, stat): the sftp batches `user` tries against `other`, the lines with `-` before
+    each, so that sftp goes on past a refusal. `strict` must all say "Permission denied";
+    `stat` is (line, remote path) pairs for the commands that start with a stat (see
+    sftp_stat_refused()), each with a path of its own, to run as a batch of their own."""
     o = f"/home/{other}"
-    cmds = [f"get {o}/cron-soak.txt {got}", f"get {o}/cron.log {got}", f"ls {o}", f"ls {o}/soak",
-            f"put {local} {o}/intrude.txt", f"rm {o}/cron-soak.txt",
-            f"rename {o}/cron-soak.txt {o}/moved.txt", f"mkdir {o}/intrude",
-            f"put {local} /sys/intrude.txt", f"mkdir /sys/intrude",
-            f"put {local} /var/conf/intrude.txt", f"mkdir /var/conf/intrude",
-            f"put {local} /intrude.txt", f"mkdir /intrude", "ls /sys/log",
-            f"get /sys/log/daemon.log {got}", "rm /sys/log/daemon.log",
-            f"put {local} /var/inbox/soak-{other}", f"rm /var/inbox/soak-{other}",
-            f"rename /var/inbox/soak-{other} /var/inbox/soak-moved"]
-    return ["-" + c for c in cmds]
-
-
-def stat_first_count(lines):
-    """How many of the separation batch's commands the client starts with a stat: a get, and an ls
-    of a path that is not the top of a directory ('ls /home/x/soak', '/sys/log' is read as one)."""
-    return sum(1 for x in lines if x.startswith("-get ") or re.match(r"-ls /home/[^/]+/.+", x))
+    strict = [f"put {local} {o}/intrude.txt", f"rm {o}/cron-soak.txt", f"ls {o}",
+              f"rename {o}/cron-soak.txt {o}/moved.txt", f"mkdir {o}/intrude",
+              f"put {local} /sys/intrude.txt", f"mkdir /sys/intrude",
+              f"put {local} /var/conf/intrude.txt", f"mkdir /var/conf/intrude",
+              f"put {local} /intrude.txt", f"mkdir /intrude", "ls /sys/log", "rm /sys/log/daemon.log",
+              f"put {local} /var/inbox/soak-{other}", f"rm /var/inbox/soak-{other}",
+              f"rename /var/inbox/soak-{other} /var/inbox/soak-moved"]
+    stat = [(f"get {o}/cron-soak.txt {got}", f"{o}/cron-soak.txt"),
+            (f"get {o}/cron.log {got}", f"{o}/cron.log"),
+            (f"ls {o}/soak", f"{o}/soak"),
+            (f"get /sys/log/daemon.log {got}", "/sys/log/daemon.log")]
+    return ["-" + c for c in strict], [("-" + c, p) for c, p in stat]
 
 
 # --- the run ------------------------------------------------------------------------------------
@@ -566,13 +607,14 @@ class Soak:
         self.tmp = tempfile.mkdtemp(prefix="perm-soak-")
         self.log = Log(os.path.join(out, "soak.log"), echo=args.verbose)
         self.csv = CsvLog(os.path.join(out, "rounds.csv"))
-        self.board = Board(host, self.log, self.tmp)
+        self.stop = False
+        self.mid_round = False          # a round has begun and not ended: the models are not whole
+        self.board = Board(host, self.log, self.tmp, stopping=lambda: self.stop)
         self.models = {u: Model() for u in ORDINARY}
         self.state_path = os.path.join(out, "state.json")
         self.state = {"seed": args.seed, "next_round": 1, "elapsed": 0.0, "failed": None,
                       "sd_base": None, "log_ts": 0.0, "health_base": None, "last_uptime": None}
         self.cron = {}                  # user -> {"n": entry, "count": lines, "t": when it grew}
-        self.stop = False
         self.totals = collections.Counter()
 
     # state
@@ -589,19 +631,62 @@ class Soak:
             json.dump(self.state, f, indent=1)
         os.replace(tmp, self.state_path)
 
+    # the slot, and Ctrl-C
+    def slot_ok(self):
+        """Whether the run still holds the board's slot (lock.sh asked, with a limit on the wait)."""
+        why = boardio.slot_holder_check(self.args.who, self.board_name, timeout=20)
+        if why:
+            self.log(f"slot: {why}")
+        self.slot_why = why
+        return why is None
+
+    slot_why = None
+
+    def checkpoint(self):
+        """Before each phase of a round: Ctrl-C ends the run here, and the slot must be held."""
+        if self.stop:
+            raise Stopped()
+        if not self.slot_ok():
+            raise SoakFailure("slot", self.slot_why)
+
+    # baselines
+    def baseline(self):
+        """What the board looks like before the soak touches it: uptime, `health` rows, the card's
+        error counters and the newest warning in dmesg. Taken at every start (a run that goes on
+        takes them again: a reboot between two runs isn't this run's), before setup()."""
+        st = self.state
+        self.checkpoint()
+        with self.board.shell("root") as sh:
+            up = parse_uptime(sh.run("uptime"))
+            if not self.is_root(sh):
+                raise SoakFailure("baseline", "the root login's prompt isn't sos#")
+            rows = parse_health(sh.run("health", 60))
+            sd = parse_sd_errors(sh.run("sd info", 60))
+            if up is None or not rows or sd is None:
+                raise SoakFailure("baseline", f"uptime {up}, {len(rows)} health rows, sd errors {sd}")
+            _, newest = new_log_problems(sh.run("dmesg", 60), 0.0)
+        st["last_uptime"], st["health_base"] = up, rows
+        st["sd_base"], st["log_ts"] = list(sd), newest
+        self.save_state()
+        self.log(f"baseline: up {up} s, sd errors {sd}, newest warning at {newest}")
+
     # setup
     def setup(self):
         """Fresh trees, the inbox files, and one cron entry each. Idempotent: a run that goes on
         starts from nothing (a model isn't kept: a round that stopped may have left half of it)."""
+        if self.args.fill:
+            self.checkpoint()
+            with self.board.shell("root") as root:
+                root.run("rm /fill-root.txt")           # a fill that stopped halfway
         for u in ORDINARY:
+            self.checkpoint()
             with self.board.shell(u) as sh:
                 sh.run(f"rm -r {home_path(u)}", 120)
+                sh.run(f"rm -r /home/{u}/fill", 600)    # a fill that stopped halfway
                 sh.expect_clean(f"mkdir {home_path(u)}")
                 sh.run(f"rm /var/inbox/soak-{u}")
                 sh.expect_clean(f'echo "soak-{u}" > /var/inbox/soak-{u}')
-                sh.run(f"rm /home/{u}/cron-soak.txt")
-                sh.run(f"rm /home/{u}/cron.log")
-                sh.run(f"rm /home/{u}/cron.log.1")
+                sh.run(f"rm /home/{u}/cron-soak.txt")   # cron.log is the user's, and stays
                 for n in self.cron_entries(sh):
                     sh.run(f"cron del {n}")
                 out = sh.run(f"cron add every 1m -- 'echo {CRON_MARK} | tee -a /home/{u}/cron-soak.txt'")
@@ -625,12 +710,16 @@ class Soak:
         health = rnd == 1 or rnd % a.health_every == 0
         order = list(ORDINARY)
         random.Random(f"{a.seed}:{rnd}").shuffle(order)
+        self.mid_round = True
         for u in order:
             self.user_round(rnd, u, stats, verify)
         if health:
+            self.checkpoint()
             self.health_round(rnd, stats)
         if a.fill and rnd % a.fill_every == 0:
+            self.checkpoint()
             self.fill_round(rnd, order[0], stats)
+        self.mid_round = False
         return stats
 
     def user_round(self, rnd, user, stats, verify):
@@ -638,6 +727,7 @@ class Soak:
         model = self.models[user]
         rng = round_rng(self.args.seed, rnd, user)
         ops = plan_ops(rng, model, self.args.ops)
+        self.checkpoint()
         with self.board.shell(user) as sh:
             pending = []                    # consecutive sftp ops
             for op in ops:
@@ -646,14 +736,20 @@ class Soak:
                     continue
                 self.flush_sftp(user, pending, stats)
                 pending = []
+                self.checkpoint()
                 sh.expect_clean(shell_line(user, op), 120)
                 stats["ops_shell"] += 1
             self.flush_sftp(user, pending, stats)
+            self.checkpoint()
             self.separation_shell(sh, user, other, stats)
+            self.checkpoint()
             self.exec_check(sh, user, rng, stats)
+            self.checkpoint()
             self.cron_check(sh, user, other, stats)
             if verify:
+                self.checkpoint()
                 self.verify(sh, user, stats)
+        self.checkpoint()
         self.separation_sftp(user, other, stats)
 
     def flush_sftp(self, user, ops, stats):
@@ -683,16 +779,24 @@ class Soak:
 
     def separation_sftp(self, user, other, stats):
         local = os.path.join(self.tmp, "sep-up")
+        got = os.path.join(self.tmp, "sep-down")
         with open(local, "wb") as f:
             f.write(b"intrusion\n")
-        lines = separation_sftp_lines(user, other, local, os.path.join(self.tmp, "sep-down"))
-        rc, err = self.board.sftp(user, lines)
-        stats["sep_tries"] += len(lines)
-        ok, why = sftp_batch_refused(err, len(lines), stat_first_count(lines))
+        strict, stat = separation_sftp_lines(user, other, local, got)
+        _, err = self.board.sftp(user, strict)
+        stats["sep_tries"] += len(strict)
+        ok, why = sftp_strict_refused(err, len(strict))
         if not ok:
             raise SoakFailure("separation (sftp)", f"{user} against {other}: {why}")
-        stats["sep_refused"] += len(lines)
-        if os.path.exists(os.path.join(self.tmp, "sep-down")):
+        stats["sep_refused"] += len(strict)
+        self.checkpoint()
+        _, err = self.board.sftp(user, [line for line, _ in stat])
+        stats["sep_tries"] += len(stat)
+        ok, why = sftp_stat_refused(err, [path for _, path in stat])
+        if not ok:
+            raise SoakFailure("separation (sftp)", f"{user} against {other}: {why}")
+        stats["sep_refused"] += len(stat)
+        if os.path.exists(got):
             raise SoakFailure("separation (sftp)", f"{user}: a get put a file on the host")
 
     def exec_check(self, sh, user, rng, stats):
@@ -767,15 +871,13 @@ class Soak:
                 raise SoakFailure("health", "the root login's prompt isn't sos#")
             if up is None:
                 raise SoakFailure("health", "uptime: no 'up ...' line")
-            if st["last_uptime"] is not None and up + 5 < st["last_uptime"]:
+            if up + 5 < st["last_uptime"]:
                 raise SoakFailure("health", f"the board rebooted: uptime {st['last_uptime']} s -> {up} s")
             st["last_uptime"] = up
             stats["uptime_s"] = up
             rows = parse_health(sh.run("health", 60))
             if not rows:
                 raise SoakFailure("health", "no rows in `health`")
-            if st["health_base"] is None:
-                st["health_base"] = rows
             bad = health_problems(st["health_base"], rows)
             if bad:
                 raise SoakFailure("health", "; ".join(bad))
@@ -787,15 +889,11 @@ class Soak:
             sd = parse_sd_errors(sh.run("sd info", 60))
             if sd is None:
                 raise SoakFailure("health", "sd info: no 'errors:' line")
-            if st["sd_base"] is None:
-                st["sd_base"] = sd
             grew = sd_grew(st["sd_base"], sd)
             if grew:
                 raise SoakFailure("health", "the card's error counters grew: " + ", ".join(grew))
             stats["sd_failed"], stats["sd_retried"], stats["sd_timeouts"] = sd
             bad, newest = new_log_problems(sh.run("dmesg", 60), st["log_ts"], self.args.allow_warn)
-            if st["log_ts"] == 0.0 and rnd == 1:
-                bad = []                    # what was there before the soak isn't ours
             if bad:
                 raise SoakFailure("health", "new in dmesg: " + " | ".join(bad[:4]))
             st["log_ts"] = newest
@@ -807,10 +905,12 @@ class Soak:
 
     @staticmethod
     def is_root(sh):
-        return getattr(sh.ssh, "last_prompt", "sos# ") == "sos# "
+        return getattr(sh.ssh, "last_prompt", None) == "sos# "
 
     def fill_round(self, rnd, user, stats):
-        """The card filled up to the reserve by an ordinary user; root still writes."""
+        """The card filled up to the reserve by an ordinary user; root still writes (root makes
+        /fill-root.txt at the top of the card, reads it and removes it). The fill directory goes
+        whatever happens, a failure included: a full card stops everything else."""
         a = self.args
         with self.board.shell("root") as root:
             free = sd_free_mb(root.run("sd info", 60))
@@ -824,13 +924,22 @@ class Soak:
             f.write(random.Random(f"{a.seed}:{rnd}:big").randbytes(big_mb << 20))
         with open(local + ".small", "wb") as f:
             f.write(b"small\n")
+        try:
+            self.fill_steps(user, d, local, free, big_mb)
+        finally:
+            self.fill_remove(user, d)
+        stats["fill"] += 1
+
+    def fill_steps(self, user, d, local, free, big_mb):
         with self.board.shell(user) as sh:
             sh.run(f"rm -r {d}", 300)
             sh.expect_clean(f"mkdir {d}")
+            self.checkpoint()
             rc, err = self.board.sftp(user, [f"put {local} {d}/big"], timeout=1800)
             if rc != 0:
                 raise SoakFailure("fill", f"{user}: upload of the big file: {err.strip()[:300]!r}")
             for k in range(free // big_mb + 20):
+                self.checkpoint()
                 out = sh.run(f"cp {d}/big {d}/b{k}", 600)
                 kind = classify_shell(out)
                 if kind == "full":
@@ -839,12 +948,14 @@ class Soak:
                     raise SoakFailure("fill", f"{user}: cp {k}: {out.strip()[:300]!r}")
             else:
                 raise SoakFailure("fill", f"{user}: the card never said it was full after {k} copies")
+            self.checkpoint()
             out = sh.run(f'echo "x" > {d}/small')
             if classify_shell(out) not in ("full", "refused"):
                 raise SoakFailure("fill", f"{user}: a small write on a full card: {out.strip()[:300]!r}")
             rc, err = self.board.sftp(user, [f"put {local}.small {d}/small2"])
             if rc == 0 and not err.strip():
                 raise SoakFailure("fill", f"{user}: an sftp put went through on a full card")
+            self.checkpoint()
             with self.board.shell("root") as root:
                 root.expect_clean('echo "room" > /fill-root.txt')
                 if "room" not in root.run("cat /fill-root.txt"):
@@ -855,18 +966,58 @@ class Soak:
                 raise SoakFailure("fill", f"{user}: rm -r of the big files: {out.strip()[:300]!r}")
             sh.expect_clean(f'echo "x" > /home/{user}/fill-after.txt')
             sh.expect_clean(f"rm /home/{user}/fill-after.txt")
-        stats["fill"] += 1
+
+    def fill_remove(self, user, d):
+        """Takes the big files away after a fill, as the user, and root's file if it stayed. Only
+        while the slot is ours; what goes wrong here is logged, not raised over the failure."""
+        if not self.slot_ok():
+            self.log(f"fill: slot lost; {d} left on the board")
+            return
+        try:
+            with self.board.shell(user) as sh:
+                sh.run(f"rm -r {d}", 600)
+            with self.board.shell("root") as root:
+                root.run("rm /fill-root.txt")
+        except (boardio.Error, OSError, subprocess.TimeoutExpired) as e:
+            self.log(f"fill: removing {d}: {e}")
+
+    def final_verify(self):
+        """The model against the board once more, at the end of a run that ended between rounds."""
+        stats = collections.Counter()
+        for u in ORDINARY:
+            self.checkpoint()
+            with self.board.shell(u) as sh:
+                self.verify(sh, u, stats)
+        self.totals["verified"] += stats["verified"]
+
+    def quiesce(self):
+        """After a failure: the soak's cron entries off ('cron disable'), so that the board isn't
+        left running them for hours. Their files stay as they are."""
+        if not self.slot_ok():
+            return
+        for u in ORDINARY:
+            try:
+                with self.board.shell(u) as sh:
+                    for n in self.cron_entries(sh):
+                        sh.run(f"cron disable {n}")
+            except (boardio.Error, OSError) as e:
+                self.log(f"quiesce {u}: {e}")
 
     # cleanup
     def cleanup(self):
+        """The end of a run that stopped as asked: the soak's trees, cron entries, inbox files and
+        cron-soak.txt go. The user's cron.log stays: it is theirs. Not without the slot."""
+        if not self.slot_ok():
+            self.log("cleanup skipped: the slot isn't ours")
+            return
         for u in ORDINARY:
             try:
                 with self.board.shell(u) as sh:
                     for n in self.cron_entries(sh):
                         sh.run(f"cron del {n}")
                     sh.run(f"rm -r {home_path(u)}", 300)
-                    for f in (f"/var/inbox/soak-{u}", f"/home/{u}/cron-soak.txt", f"/home/{u}/cron.log",
-                              f"/home/{u}/cron.log.1"):
+                    sh.run(f"rm -r /home/{u}/fill", 600)
+                    for f in (f"/var/inbox/soak-{u}", f"/home/{u}/cron-soak.txt"):
                         sh.run(f"rm {f}")
                     left = self.cron_entries(sh)
                     if left:
@@ -885,6 +1036,17 @@ def check_sums_part(model, user, out, line):
     sub = Model()
     sub.files = {p[len(home_path(user)) + 1:]: model.files[p[len(home_path(user)) + 1:]] for p in names}
     return check_sums(sub, user, out)
+
+
+def failure_of(exc, stopping):
+    """What an exception that ended the run comes to: a SoakFailure, or None for a stop. Ctrl-C
+    ends children too, so an error that isn't a failed check (a closed connection, a timeout) while
+    `stopping` is a stop; a failed check is a failure either way."""
+    if isinstance(exc, SoakFailure):
+        return exc
+    if stopping:
+        return None
+    return SoakFailure("board", f"{type(exc).__name__}: {exc}")
 
 
 def default_out(board):
@@ -925,7 +1087,7 @@ def main(argv=None):
     if why:
         print(f"perm-soak: {why}", file=sys.stderr)
         return 2
-    why = boardio.slot_holder_check(args.who, board["name"])
+    why = boardio.slot_holder_check(args.who, board["name"], timeout=20)
     if why:
         print(f"perm-soak: {why}", file=sys.stderr)
         return 2
@@ -950,30 +1112,33 @@ def main(argv=None):
     if where and smoke.wait_for_sshd(*where) is None:
         print(f"perm-soak: sshd on {host} isn't reachable", file=sys.stderr)
         return 2
-    signal.signal(signal.SIGINT, lambda *_: setattr(soak, "stop", True))
+    def on_sigint(*_):
+        if soak.stop:
+            raise KeyboardInterrupt
+        soak.stop = True
+        print("perm-soak: Ctrl-C: ending after this step (again: at once)", file=sys.stderr, flush=True)
+    signal.signal(signal.SIGINT, on_sigint)
     t0 = time.monotonic()
     base = soak.state["elapsed"]
     rounds_done = 0
     failure = None
     try:
+        soak.baseline()
         soak.setup()
         while not soak.stop:
             rnd = soak.state["next_round"]
             elapsed = base + time.monotonic() - t0
             if elapsed >= args.hours * 3600 or (args.rounds and rnd > args.rounds):
                 break
-            why = boardio.slot_holder_check(args.who, board["name"])
-            if why:
-                raise SoakFailure("slot", why)
             r0 = time.monotonic()
             stats = soak.round(rnd)
             secs = time.monotonic() - r0
-            row = {"round": rnd, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                   "seconds": f"{secs:.1f}", "result": "ok", **stats}
-            soak.csv.row(row)
+            # The state first: a stop between the two leaves a row short, not a round twice.
             soak.state["next_round"] = rnd + 1
             soak.state["elapsed"] = base + time.monotonic() - t0
             soak.save_state()
+            soak.csv.row({"round": rnd, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                          "seconds": f"{secs:.1f}", "result": "ok", **stats})
             rounds_done += 1
             soak.totals.update({k: v for k, v in stats.items() if k in
                                 ("ops_shell", "ops_sftp", "sep_tries", "sep_refused", "exec_checks", "verified", "health", "fill")})
@@ -982,8 +1147,15 @@ def main(argv=None):
                   f"cron {stats.get('cron_jmartinez', 0)}/{stats.get('cron_claude', 0)} lines"
                   f"{', verified' if stats['verified'] else ''}{', health' if stats['health'] else ''}"
                   f"{', fill' if stats['fill'] else ''}", flush=True)
+        if not soak.mid_round and rounds_done:
+            soak.final_verify()
+    except Stopped:
+        pass
+    except KeyboardInterrupt:
+        failure = SoakFailure("interrupted", "a second Ctrl-C: no cleanup")
     except (SoakFailure, boardio.Error, subprocess.TimeoutExpired, OSError) as e:
-        failure = e if isinstance(e, SoakFailure) else SoakFailure("board", f"{type(e).__name__}: {e}")
+        failure = failure_of(e, soak.stop)
+    if failure:
         rnd = soak.state["next_round"]
         soak.csv.row({"round": rnd, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                       "result": f"FAIL {failure.check}"})
@@ -991,7 +1163,10 @@ def main(argv=None):
         soak.state["failed"] = {"round": rnd, "check": failure.check, "detail": failure.detail}
         soak.state["elapsed"] = base + time.monotonic() - t0
         soak.save_state()
-    if failure is None:
+        soak.quiesce()
+    else:
+        if soak.stop:
+            print("perm-soak: stopped; cleaning up", flush=True)
         soak.cleanup()
     soak.close()
     t = soak.totals
