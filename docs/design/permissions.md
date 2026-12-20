@@ -888,8 +888,9 @@ Then:
    ext4 twin) does it in §6's order and `cmd_adopt()` (`sdcard.c`, root's) calls it with the
    caller's credential, which it asks again: the homes (a directory of `/home` is kept only if
    a user has its name and its owner's uid; any other is given to root by `stage_put_right()`
-   at 0700, and not walked), the per-user mail directories (none yet: a TODO for step 6 in the
-   code), every scheduled entry switched off in the file (`cron_switch_all_off()`, `cron.c`, which refuses
+   at 0700, and not walked), the per-user mail directories (step 6 filled in
+   `adopt_mail()`: each `/var/mail/<uid>` is kept only where its home was, else given to root
+   at 0700), every scheduled entry switched off in the file (`cron_switch_all_off()`, `cron.c`, which refuses
    a table with lines that don't load, since those can't be switched off in their text),
    every `/var/tmp/<uid>` emptied whole as the system (`empty_tree()`, which removes links and
    directories too and fails before the id if it can't), an entry of `/home` that isn't a directory
@@ -916,6 +917,36 @@ Then:
    and `sent` stay root's for this step. Nothing is moved: a store in the old shape is
    refused (§9), and on each dev board root removes it and adds the accounts again. The
    session building the mail reader is told before it starts.
+   *Built:* `src/mail/mailpath.c` is the one place that builds an account's paths and the
+   resolver (`mail_ref_parse()`: `work` is the caller's own, `<user>/<name>` and `<uid>/<name>`
+   are root's to type, and the words never say whether another user has one); the
+   `mail_ref_t` it makes carries the owner's credential (`files_cred_own()`, root's for uid
+   0), and `mail_cmd.c`, `mail_read.c`, `mail_send.c`, `mail_save.c`, `answered.c`, the
+   reader, `change.c` and the sync all take their paths and their `who` from it. The
+   caller's uid is the shell's, cron's runner included: it is nobody (§8.1), who has no
+   accounts, so a scheduled mail command finds none and can't name another's; scheduled mail
+   waits for step 8's schedule per user. The account file is version 3 (the owner
+   in the seal's associated data, not in the file); versions 1 and 2 are refused. The store
+   writes the account file as the root shell that runs `mail add`, `sent` or `remove` and then
+   gives it to its owner with the system's credential (`give_to_owner()`), 0600 in a root 0700
+   directory, and reads as the system, as the note says. `mail accounts` is a job (a walker,
+   one account a pass; the cap is gone, the reader's own list keeps 16), and shows root
+   everyone's as `<user>/<name>`. `mail owner <user>/<name> <user>` (`mail_owner.c`, root's)
+   follows §9's order: the new file sealed again and marked (`<name>.from` holds the old uid),
+   one inode given at a time with the count every 500 files, the five trees renamed, then
+   the old file and the mark removed; run again it goes on from the mark. A store in the old
+   shape (a file at the top of `/var/conf/mail`, or anything in `/var/mail/_state`) is refused
+   by every `mail` command (`mail_store_old_shape()`), and so is one that can't be read (it
+   fails closed); the listing skips the `.from` marks and `.new` leftovers; `/var/mail/<uid>`
+   is made private and the user's whoever makes it, and `mail owner` refuses a new owner's
+   that is a link, a file or another user's, and puts theirs right to 0700; `sd format` no longer makes
+   `/var/mail/_state` and the mount removes an empty one; the mount makes each user's (and
+   root's) `/var/mail/<uid>` 0700 and theirs, as it does homes. Host tests: `test_mail_path.c`
+   (the resolver), `test_mail_cmd.c` (the owner's files and modes, a user's own accounts, root
+   naming any, cron, the old shape in both forms, `mail owner` whole, stopped and cut),
+   `test_owners.c` and its ext4 twin (the mount's and adopt's mail directories). The dev
+   boards' test tools (`tools/board/mail-test.py`, `bench.d/mail.py`) use root's uid-0 paths
+   and were edited, not run.
 7. **The test on** (§3, §4), the execute flag with it, and the path rule off (§7), in one
    change, so that at no commit do the rules that rested on the path rule rest on nothing.
    `mail add`, `remove` and `sent` open to users. The board tools and tests that write at
@@ -959,7 +990,7 @@ Each is changed in the step that builds it, not before.
   user's credential record becomes "nobody"'s where the note says it stays "with no
   rights"; "nothing checks owners or modes yet" ends.
 - **users.md §8.1**: "mail accounts" and "scheduled tasks" leave the list of what is
-  root's.
+  root's. (Mail's `add`, `remove` and `sent` stay root's until step 7, so this waits for it.)
 - **users.md §13**, open items: the session kept for root is here (§11). The idle limit for
   root's SSH sessions, a detached root shell's rights and a pin left driven are about root,
   not about users apart, and stay there.
@@ -968,12 +999,14 @@ Each is changed in the step that builds it, not before.
 - **cron.md**: §2 and §8 (who a task is), §3.2 (a script's path must be root-only), §4
   (only the console writes the table and its scripts), §6.1 (the skip rule, the runner's
   directory), §6.2 (the refusals), §9 (the commands, `cron stop` for any session).
-- **mail-reader.md** §2: "at most 16 accounts", and where accounts are listed from.
+- **mail-reader.md** §2: "at most 16 accounts", and where accounts are listed from. (Done in
+  step 6.)
 - **fs-layout.md**: "everything else on the card is the user's own" becomes "is root's to
   hand out"; `/home` and the directories per user are new; `/var/lua` and `/var/man` are
   root's to change; staging "with the same protection as its target" (§3) becomes one
   staging directory per user; §3.1's `--from` paragraph.
-- **email-sync.md and mail's other notes**: where accounts and mail are (§9).
+- **email-sync.md and mail's other notes**: where accounts and mail are (§9). (Done in step 6:
+  email-sync.md, email-send.md, email-mime.md, fs-layout.md, `docs/files.md` and `src/mail/README.md`.)
 - **Words in the code and the manual that state the old rules**: `PATH_ROOT_ONLY_WHY` and
   the hints built on it, `man sh`, `man cron`, `man mail`, `tools/man-install.sh` and
   `tools/tz-install.sh`, and the READMEs of `files`, `fs`, `ssh`, `edit`, `lua`, `tls`,

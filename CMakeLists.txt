@@ -532,6 +532,7 @@ set(SOS_SOURCES_MAIL
     src/mail/header.c
     src/mail/index.c
     src/mail/mail_cmd.c
+    src/mail/mail_owner.c
     src/mail/mail_read.c
     src/mail/mail_save.c
     src/mail/mail_send.c
@@ -539,6 +540,7 @@ set(SOS_SOURCES_MAIL
     src/mail/message.c
     src/mail/mailbox.c
     src/mail/mailkey.c
+    src/mail/mailpath.c
     src/mail/mailseal.c
     src/mail/mutf7.c
     src/mail/outbox.c

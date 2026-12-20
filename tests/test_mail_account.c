@@ -15,14 +15,14 @@
 #define SECRET "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" \
                "202122232425262728292a2b2c2d2e2f"
 static const char good[] =
-    "v=2\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
+    "v=3\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
     "user=me@example.com\nfrom=me@example.com\nsent=server\ncap=500\nsecret=" SECRET "\n";
 
 static mail_account_t acct;
 static char out[MAIL_ACCOUNT_FILE_MAX + 1];
 
 static const char *parse(const char *text) {
-    return mail_account_parse("work", text, strlen(text), &acct);
+    return mail_account_parse(1000, "work", text, strlen(text), &acct);
 }
 
 // The file with one line replaced (by `with`, "" to drop it).
@@ -55,7 +55,7 @@ TEST(the_bytes_bound_are_the_stored_lines) {
     CHECK(parse(good) == NULL);
     size_t n = mail_account_aad(&acct, out, sizeof(out));
     static const char want[] =
-        "v=2\nname=work\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
+        "v=3\nowner=1000\nname=work\nhost=imap.gmail.com\nport=993\nsmtp=smtp.gmail.com\nsmtp_port=465\n"
         "user=me@example.com\nfrom=me@example.com\n";
     CHECK_EQ(n, strlen(want));
     CHECK(!memcmp(out, want, n));
@@ -90,6 +90,35 @@ TEST(the_bytes_bound_are_the_stored_lines) {
     CHECK(mail_account_aad(&acct, aad, sizeof(aad)) > 0);
 }
 
+// Version 3 (permissions.md §9): the owner is the directory's, never a line of the file, and the
+// associated data binds it, so the same text under another owner's directory opens nothing.
+TEST(the_owner_is_bound_and_not_stored) {
+    CHECK(parse(good) == NULL);
+    CHECK_EQ(acct.owner, 1000);
+    char mine[MAIL_AAD_MAX], theirs[MAIL_AAD_MAX];
+    size_t n = mail_account_aad(&acct, mine, sizeof(mine));
+    CHECK(strstr(mine, "owner=1000\n") != NULL);
+    CHECK(mail_account_parse(1001, "work", good, strlen(good), &acct) == NULL);
+    CHECK_EQ(acct.owner, 1001);
+    size_t m = mail_account_aad(&acct, theirs, sizeof(theirs));
+    CHECK(n == m && memcmp(mine, theirs, n) != 0);
+    // The file formats the same under either owner: it holds no owner.
+    CHECK_EQ(mail_account_format(&acct, out, sizeof(out)), strlen(good));
+    CHECK(strstr(out, "owner") == NULL);
+    // Versions 1 and 2 are refused, with words to add the account again.
+    const char *v2 = strstr(good, "host=");
+    static char old[2048];
+    snprintf(old, sizeof(old), "v=2\n%s", v2);
+    const char *why = parse(old);
+    CHECK(why && strstr(why, "per user"));
+    snprintf(old, sizeof(old), "v=1\n%s", v2);
+    why = parse(old);
+    CHECK(why && strstr(why, "per user"));
+    // The longest owner fits MAIL_AAD_MAX with the longest of the rest (the test above, owner 65535).
+    CHECK(mail_account_parse(65535, "work", good, strlen(good), &acct) == NULL);
+    CHECK(mail_account_aad(&acct, mine, sizeof(mine)) > 0);
+}
+
 TEST(each_value_has_one_spelling) {
     CHECK(variant("host=", "host=IMAP.gmail.com\n") != NULL);       // upper case
     CHECK(variant("host=", "host=imap.gmail.com \n") != NULL);      // a trailing space
@@ -121,7 +150,7 @@ TEST(each_value_has_one_spelling) {
 }
 
 TEST(the_layout_is_fixed) {
-    CHECK(variant("v=", "v=3\n") != NULL);
+    CHECK(variant("v=", "v=4\n") != NULL);
     // A version 1 file (before sending) is refused with what to do.
     const char *v1 = parse("v=1\nhost=imap.gmail.com\nport=993\nuser=me@example.com\n"
                            "from=me@example.com\ncap=500\nsecret=" SECRET "\n");
@@ -143,7 +172,7 @@ TEST(the_layout_is_fixed) {
     char nul[sizeof(good)];
     memcpy(nul, good, sizeof(good));
     nul[30] = '\0';                                                  // a NUL inside a line
-    CHECK(mail_account_parse("work", nul, sizeof(good) - 1, &acct) != NULL);
+    CHECK(mail_account_parse(1000, "work", nul, sizeof(good) - 1, &acct) != NULL);
 }
 
 TEST(the_secret_is_a_sealed_password) {
@@ -182,7 +211,7 @@ TEST(names) {
     CHECK(!mail_name_ok("Work"));
     CHECK(!mail_name_ok("a/b"));
     CHECK(!mail_name_ok(".."));
-    CHECK(mail_account_parse("../x", good, strlen(good), &acct) != NULL);
+    CHECK(mail_account_parse(1000, "../x", good, strlen(good), &acct) != NULL);
 }
 
 TEST(format_needs_valid_fields_and_a_secret) {
@@ -200,6 +229,7 @@ TEST(format_needs_valid_fields_and_a_secret) {
 int main(void) {
     RUN(a_good_file_parses_and_formats_back);
     RUN(the_bytes_bound_are_the_stored_lines);
+    RUN(the_owner_is_bound_and_not_stored);
     RUN(each_value_has_one_spelling);
     RUN(the_layout_is_fixed);
     RUN(the_secret_is_a_sealed_password);

@@ -133,6 +133,19 @@ static void repair_layout(stage_say_fn fn, void *arg) {
     }
 }
 
+// The old shape's /var/mail/_state (an account's sync state at the top of the mail tree, from
+// before mail was per user, permissions.md §9) when it is empty: removed, so that a card with no
+// accounts is never refused. One that isn't empty is left, and mail says why it does nothing.
+static void drop_old_state(stage_say_fn fn, void *arg) {
+    fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
+    if (!st)
+        return;
+    if (fs_stat(&FS_SYSTEM, CARD_MAIL_OLD_STATE, st) == FS_OK && st->kind == FS_KIND_DIR &&
+        fs_remove(&FS_SYSTEM, CARD_MAIL_OLD_STATE) == FS_OK)
+        say(fn, arg, "owners: %s was empty: removed", CARD_MAIL_OLD_STATE);
+    heap_release(HEAP_FILES, st);
+}
+
 // One of a user's directories (`what`: "home", "staging directory"), the user's at 0700: made if
 // missing, put right if it is the user's; another's is left alone. Said for each change.
 static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *who,
@@ -173,16 +186,19 @@ static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *
     return err;
 }
 
-// A user's home and staging directory; root's staging directory with uid 0 and no home.
+// A user's home, mail directory (/var/mail/<uid>, permissions.md §9) and staging directory; root's
+// two with uid 0 and no home. The first failure.
 static fs_err_t user_dirs(work_t *w, uint16_t uid, const char *name, stage_say_fn fn, void *arg) {
     fs_err_t home = FS_OK;
     if (uid) {
         owners_home(name, w->path, sizeof(w->path));
         home = user_dir(w, w->path, uid, name, "home", fn, arg);
     }
+    snprintf(w->path, sizeof(w->path), "%s/%u", CARD_MAIL, (unsigned)uid);
+    fs_err_t mail = user_dir(w, w->path, uid, uid ? name : "root", "mail directory", fn, arg);
     snprintf(w->path, sizeof(w->path), "%s/%u", CARD_VAR_TMP, (unsigned)uid);
     fs_err_t staging = user_dir(w, w->path, uid, uid ? name : "root", "staging directory", fn, arg);
-    return home != FS_OK ? home : staging;
+    return home != FS_OK ? home : mail != FS_OK ? mail : staging;
 }
 
 // --- the sweep ------------------------------------------------------------------------------
@@ -251,6 +267,7 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
         return o;
     }
     repair_layout(fn, arg);
+    drop_old_state(fn, arg);
     user_dirs(w, 0, "root", fn, arg);
     for (unsigned i = 0; i < n; i++)
         user_dirs(w, users[i].uid, users[i].name, fn, arg);
@@ -363,6 +380,83 @@ static fs_err_t adopt_homes(adopt_t *a, const owners_user_t *users, unsigned n, 
         rep->homes_taken++;
         say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): root's chown -R hands it out, "
                      "rm -r removes it", a->path, (unsigned)was);
+    }
+}
+
+// A directory's name as a uid: digits, no leading zero, at most 65535. False for any other name.
+static bool uid_name(const char *name, uint32_t *uid) {
+    long v = number(name);
+    if (v < 0 || v > 65535)
+        return false;
+    *uid = (uint32_t)v;
+    return true;
+}
+
+// Whether the home of a user of this configuration with `uid` is a directory of that uid's now:
+// adopt_homes() kept it. Then, and only then, the uid is the same person as before.
+static bool home_kept(adopt_t *a, const owners_user_t *users, unsigned n, uint32_t uid) {
+    for (unsigned i = 0; i < n; i++) {
+        if (users[i].uid != uid)
+            continue;
+        char home[8 + 256];
+        owners_home(users[i].name, home, sizeof(home));
+        return fs_stat(&FS_SYSTEM, home, &a->ent) == FS_OK && a->ent.kind == FS_KIND_DIR &&
+               a->ent.uid == uid;
+    }
+    return false;
+}
+
+// Every /var/mail/<uid> goes the way of that uid's home (permissions.md §6): kept if the home was,
+// else given to root, 0700 (not walked). What isn't a uid's directory (the old shape's, or a file)
+// is given to root if it isn't already, for nothing is reached by it. Stops on a failure.
+static fs_err_t adopt_mail(adopt_t *a, const owners_user_t *users, unsigned n, stage_say_fn fn,
+                           void *arg, owners_adopt_report_t *rep) {
+    uint64_t pos = 0;
+    for (unsigned count = 0;; count++) {
+        fs_err_t err = next_entry(a, CARD_MAIL, &pos);
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be read: %s", CARD_MAIL, fs_strerror(err));
+            return err;
+        }
+        if (!a->ent.name[0])
+            return FS_OK;
+        if (count >= ADOPT_ENTRIES_MAX) {
+            say(fn, arg, "adopt: %s has more than %u entries: the id is not written, so the card "
+                         "stays not adopted; root removes or hands out some, and runs 'sd adopt' "
+                         "again", CARD_MAIL, ADOPT_ENTRIES_MAX);
+            return FS_NOMEM;
+        }
+        snprintf(a->path, sizeof(a->path), "%s/%s", CARD_MAIL, a->ent.name);
+        uint32_t uid;
+        uint16_t was = a->ent.uid;
+        if (a->ent.kind != FS_KIND_DIR || !uid_name(a->ent.name, &uid)) {
+            if (was != 0) {
+                err = fs_set_owner(&FS_SYSTEM, a->path, 0, 0);
+                if (err != FS_OK) {
+                    say(fn, arg, "adopt: %s can't be given to root: %s", a->path, fs_strerror(err));
+                    return err;
+                }
+                say(fn, arg, "adopt: %s is no user's mail directory: given to root (was uid %u's)",
+                    a->path, (unsigned)was);
+            }
+            continue;
+        }
+        if (uid != 0 && was == uid && home_kept(a, users, n, uid)) {
+            rep->mail_kept++;
+            say(fn, arg, "adopt: %s kept: uid %u's", a->path, (unsigned)uid);
+            continue;
+        }
+        if (uid == 0 && was == 0)
+            continue;                   // root's own
+        // Taken. `a->ent` was reused by home_kept(): the owner was read before it.
+        err = stage_put_right(&FS_SYSTEM, a->path, FS_MODE_DIR_PRIVATE, 0, NULL);
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be given to root: %s", a->path, fs_strerror(err));
+            return err;
+        }
+        rep->mail_taken++;
+        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): root's 'mail owner' hands out "
+                     "its accounts' mail, rm -r removes it", a->path, (unsigned)was);
     }
 }
 
@@ -499,8 +593,8 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
     }
     owners_adopt_result_t result = OWNERS_ADOPT_FAILED;
     fs_err_t err = adopt_homes(a, users, n, fn, arg, rep);
-    // TODO(permissions.md §15 step 6): a user's mail directory goes the way of that uid's home,
-    // kept or given to root. There are none until step 6 adds them.
+    if (err == FS_OK)
+        err = adopt_mail(a, users, n, fn, arg, rep);
     if (err == FS_OK && cron_off) {
         // All of them: root's too, since root's now run as root. Those that aren't root's would
         // be removed, but every entry is root's until step 8 (§8.1).
@@ -533,6 +627,8 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
                      "afterwards: a remount ('sd unmount', 'sd mount') finishes the job");
         return result;
     }
+    say(fn, arg, "adopt: mail directories: %u kept, %u given to root", rep->mail_kept,
+        rep->mail_taken);
     say(fn, arg, "adopt: done: %u home%s kept, %u given to root (and %u other entr%s of %s), %u "
                  "scheduled entr%s off, %u staging director%s emptied, %u top-level entr%s not "
                  "root's",

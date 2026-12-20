@@ -139,8 +139,10 @@ static int hex_value(char c) {
     return -1;                                  // upper case isn't the file's spelling
 }
 
-const char *mail_account_parse(const char *name, const char *text, size_t n, mail_account_t *a) {
+const char *mail_account_parse(uint16_t owner, const char *name, const char *text, size_t n,
+                               mail_account_t *a) {
     memset(a, 0, sizeof(*a));
+    a->owner = owner;
     if (!mail_name_ok(name))
         return "the account name isn't 1-16 of a-z, 0-9 and '-'";
     memcpy(a->name, name, strlen(name) + 1);
@@ -149,9 +151,10 @@ const char *mail_account_parse(const char *name, const char *text, size_t n, mai
     cursor_t c = {text, text + n};
     char v[8] = "", num[8], sent[8];
     unsigned port, smtp_port, cap;
-    if (!line(&c, "v", v, sizeof(v)) || strcmp(v, "2") != 0)
-        return strcmp(v, "1") == 0 ? "made before sending existed: remove the account and add it again"
-                                   : "not a version 2 account file";
+    if (!line(&c, "v", v, sizeof(v)) || strcmp(v, "3") != 0)
+        return strcmp(v, "1") == 0 || strcmp(v, "2") == 0
+                   ? "made before accounts were per user: remove the account and add it again"
+                   : "not a version 3 account file";
     if (!line(&c, "host", a->host, sizeof(a->host)) ||
         !line(&c, "port", num, sizeof(num)) || !number(num, 65535, &port) ||
         !line(&c, "smtp", a->smtp, sizeof(a->smtp)) ||
@@ -210,15 +213,19 @@ static void put_line(out_t *o, const char *key, const char *value) {
     put(o, "\n");
 }
 
-// The bound lines: v, name (only in the associated data), host, port, smtp, smtp_port, user,
+// The bound lines: v, owner and name (only in the associated data), host, port, smtp, smtp_port, user,
 // from.
 static void bound(out_t *o, const mail_account_t *a, bool with_name) {
     char port[8], smtp_port[8];
     snprintf(port, sizeof(port), "%u", (unsigned)a->port);
     snprintf(smtp_port, sizeof(smtp_port), "%u", (unsigned)a->smtp_port);
-    put_line(o, "v", "2");
-    if (with_name)
+    put_line(o, "v", "3");
+    if (with_name) {
+        char owner[8];
+        snprintf(owner, sizeof(owner), "%u", (unsigned)a->owner);
+        put_line(o, "owner", owner);
         put_line(o, "name", a->name);
+    }
     put_line(o, "host", a->host);
     put_line(o, "port", port);
     put_line(o, "smtp", a->smtp);

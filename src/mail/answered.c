@@ -28,24 +28,24 @@ bool mail_answered_final(const char *why) {
     return why == PATH_LONG || why == INVALID || mail_change_final(why);
 }
 
-// <MAIL_STATE_DIR>/<account>/answered, then, with m, the kept mark's file in it.
-static bool kept_dir(const char *account, char *out, size_t cap) {
-    int n = snprintf(out, cap, "%s/%s/answered", MAIL_STATE_DIR, account);
-    return n > 0 && (size_t)n < cap;
+// The account's state directory + "/answered", then, with m, the kept mark's file in it.
+static bool kept_dir(const mail_ref_t *ref, char *out, size_t cap) {
+    return mail_path(MAIL_P_STATE, ref, "answered", out, cap);
 }
 
 // Two folders whose names share an FNV-1a hash with the same UIDVALIDITY and UID would share a
 // name: the second mark is then taken as kept already and is lost (a 1 in 2^32 chance a pair).
-static bool kept_file(const char *account, const mail_reply_mark_t *m, char *out, size_t cap) {
+static bool kept_file(const mail_ref_t *ref, const mail_reply_mark_t *m, char *out, size_t cap) {
     uint32_t h = 2166136261u;                       // FNV-1a of the folder: a number in the name
     for (const char *p = m->folder; *p; p++)
         h = (h ^ (uint8_t)*p) * 16777619u;
-    int n = snprintf(out, cap, "%s/%s/answered/%08lx-%lu-%08lx.re", MAIL_STATE_DIR, account,
-                     (unsigned long)m->uidvalidity, (unsigned long)m->uid, (unsigned long)h);
-    return n > 0 && (size_t)n < cap;
+    char sub[48];
+    snprintf(sub, sizeof(sub), "answered/%08lx-%lu-%08lx.re", (unsigned long)m->uidvalidity,
+             (unsigned long)m->uid, (unsigned long)h);
+    return mail_path(MAIL_P_STATE, ref, sub, out, cap);
 }
 
-const char *mail_answered_apply(const fs_cred_t *who, const char *account,
+const char *mail_answered_apply(const fs_cred_t *who, const mail_ref_t *ref,
                                 const mail_reply_mark_t *m) {
     struct {
         char maildir[MAIL_SYNC_PATH_MAX], state[MAIL_SYNC_PATH_MAX];
@@ -53,11 +53,8 @@ const char *mail_answered_apply(const fs_cred_t *who, const char *account,
     if (!w)
         return OOM;
     const char *why;
-    int a = snprintf(w->maildir, sizeof(w->maildir), "%s/%s%s%s", MAIL_DIR, account,
-                     m->folder[0] ? "/" : "", m->folder);
-    int b = snprintf(w->state, sizeof(w->state), "%s/%s/%s.state", MAIL_STATE_DIR, account,
-                     m->folder[0] ? m->folder : "INBOX");
-    if (a <= 0 || (size_t)a >= sizeof(w->maildir) || b <= 0 || (size_t)b >= sizeof(w->state)) {
+    if (!mail_path_folder(ref, m->folder, w->maildir, sizeof(w->maildir), w->state,
+                          sizeof(w->state))) {
         why = PATH_LONG;
     } else {
         mail_change_t c = {.who = who, .maildir = w->maildir, .state_file = w->state,
@@ -97,11 +94,11 @@ static unsigned kept_list(const fs_cred_t *who, fs_dir_t *d, fs_stat_t *st, cons
 // RAM only: from the first mark again after a reset, and past the last one back to the first.
 static unsigned flush_skip;
 
-const char *mail_answered_keep(const fs_cred_t *who, const char *account, const char *mark,
+const char *mail_answered_keep(const fs_cred_t *who, const mail_ref_t *ref, const char *mark,
                                const mail_reply_mark_t *m, mail_answered_work_t *w) {
     const char *why = NULL;
-    if (!kept_dir(account, w->dir, sizeof(w->dir)) ||
-        !kept_file(account, m, w->to, sizeof(w->to))) {
+    if (!kept_dir(ref, w->dir, sizeof(w->dir)) ||
+        !kept_file(ref, m, w->to, sizeof(w->to))) {
         why = PATH_LONG;
     } else {
         fs_err_t err = fs_mkdir(who, w->dir);
@@ -125,7 +122,7 @@ const char *mail_answered_keep(const fs_cred_t *who, const char *account, const 
     return why;
 }
 
-const char *mail_answered_flush(const fs_cred_t *who, const char *account,
+const char *mail_answered_flush(const fs_cred_t *who, const mail_ref_t *ref,
                                 mail_answered_result_t *r) {
     memset(r, 0, sizeof(*r));
     // Small (3.7 KB), so SRAM: it embeds file handles (fs.h FS_HEAP_FILES).
@@ -140,7 +137,7 @@ const char *mail_answered_flush(const fs_cred_t *who, const char *account,
     } *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return OOM;
-    if (!kept_dir(account, w->dir, sizeof(w->dir))) {
+    if (!kept_dir(ref, w->dir, sizeof(w->dir))) {
         heap_release(HEAP_MAIL, w);
         return PATH_LONG;
     }
@@ -169,7 +166,7 @@ const char *mail_answered_flush(const fs_cred_t *who, const char *account,
             continue;                               // the card: left for the next sync
         }
         bool valid = got <= MAIL_REPLY_MARK_MAX && mail_reply_mark_parse(w->text, got, &w->m);
-        const char *why = valid ? mail_answered_apply(who, account, &w->m) : INVALID;
+        const char *why = valid ? mail_answered_apply(who, ref, &w->m) : INVALID;
         if (why && !mail_answered_final(why)) {
             skipped++;
             continue;                               // memory or the card again: kept
@@ -180,7 +177,7 @@ const char *mail_answered_flush(const fs_cred_t *who, const char *account,
         } else {
             r->dropped++;
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
-                    "mail: %s: a kept \\Answered mark (%s) was dropped: %s", account,
+                    "mail: %s: a kept \\Answered mark (%s) was dropped: %s", ref->name,
                     w->names[i], why);
         }
     }
@@ -190,10 +187,10 @@ const char *mail_answered_flush(const fs_cred_t *who, const char *account,
     return NULL;
 }
 
-unsigned mail_answered_drop_all(const fs_cred_t *who, const char *account, fs_dir_t *d,
+unsigned mail_answered_drop_all(const fs_cred_t *who, const mail_ref_t *ref, fs_dir_t *d,
                                 fs_stat_t *st, char *path, size_t cap) {
     char dir[MAIL_SYNC_PATH_MAX];
-    if (!kept_dir(account, dir, sizeof(dir)) || fs_opendir(d, who, dir) != FS_OK)
+    if (!kept_dir(ref, dir, sizeof(dir)) || fs_opendir(d, who, dir) != FS_OK)
         return 0;
     unsigned n = 0;
     while (fs_readdir(d, st) == FS_OK && st->name[0]) {

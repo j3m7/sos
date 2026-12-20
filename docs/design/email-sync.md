@@ -76,7 +76,7 @@ one the record doesn't have: a tampered account file can't redirect the password
   change any of them in the file, or swap two accounts' secrets, and the password no longer
   opens, so it can never be sent to a host it wasn't set for. `from` and `cap` are deliberately
   not bound: changing them can't send the password anywhere.
-- **Path:** `/var/conf/mail/`, under `/var/conf`, which `path_is_protected()` covers with
+- **Path:** `/var/conf/mail/<uid>/` (per user since permissions.md §9), under `/var/conf`, which `path_is_protected()` covers with
   everything in it (docs/design/fs-layout.md §3): readable from SSH and SFTP, changed only on
   the console. The mail itself is in `/var/mail`, which stays writable (syncing from SSH writes
   there). The protected names (`var`, `conf`) are valid 8.3 names on purpose: FatFs gives a long
@@ -132,11 +132,16 @@ whole sum, as before.
 ## 4. Maildir++ on the card
 
 ```
-/var/conf/mail/<name>                       settings and sealed password (console-only, §2)
-/var/mail/<name>/{tmp,new,cur}/             INBOX
-/var/mail/<name>/.<folder>/{tmp,new,cur}/   other folders (Maildir++)
-/var/mail/_state/<name>/<folder>.state      the sync state of each folder (§5)
+/var/conf/mail/<uid>/<name>                 settings and sealed password (root changes, §2)
+/var/mail/<uid>/<name>/{tmp,new,cur}/       INBOX
+/var/mail/<uid>/<name>/.<folder>/{tmp,new,cur}/   other folders (Maildir++)
+/var/mail/<uid>/_state/<name>/<folder>.state      the sync state of each folder (§5)
 ```
+
+Since permissions.md §9 (step 6) mail is per user: `<uid>` is the account's owner (0 is root),
+`/var/mail/<uid>` is that user's own 0700 directory, and every file of an account is made and
+changed with its owner's credential (`src/mail/mailpath.c` is the one place that builds the
+paths). The account file is version 3, its sealed password bound to the owner too.
 
 The sync state is kept outside the Maildir tree, so a server folder named `sos` can't clash with
 it and PC Maildir readers don't list it as a folder. `_state` can't be an account name

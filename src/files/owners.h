@@ -15,6 +15,10 @@
 //     sweep: the system's staging directories as the system, and each /var/tmp/<uid> as its
 //     user, or as the system when the number is no user now.
 //
+//   - A user's mail directory, /var/mail/<uid> (0700, the user's; root's is /var/mail/0), is made
+//     the same way, and an empty /var/mail/_state (the shape from before mail was per user) is
+//     removed at the mount (permissions.md §9).
+//
 //   - `sd adopt` (owners_adopt()) takes a card whose file names another configuration: the former
 //     users' doors shut (their homes given to root, the scheduled entries switched off, the
 //     staging directories emptied), then this configuration's id written, and the card mounted
@@ -68,6 +72,8 @@ typedef struct {
     unsigned homes_kept;                // a user of this configuration has the name and the uid
     unsigned homes_taken;               // given to root, 0700
     unsigned home_files_taken;          // entries of /home that aren't directories, given to root
+    unsigned mail_kept;                 // /var/mail/<uid> of a user whose home was kept
+    unsigned mail_taken;                // the others, given to root, 0700 (and what else is root's to see)
     unsigned entries_off;               // scheduled entries switched off
     unsigned staging_emptied;           // /var/tmp/<uid> directories looked at
     unsigned files_removed;             // the entries (files, links, directories) taken out of them
@@ -93,7 +99,11 @@ typedef const char *(*owners_cron_off_fn)(unsigned *count);
 //   - every home (a directory of /home) is kept only if a user has both its name and its owner's
 //     uid; any other is given to root, at 0700, and not walked: what is inside keeps its old
 //     numbers and only root reaches it;
-//   - (per-user mail directories: none yet, step 6 of §15)
+//   - every per-user mail directory (/var/mail/<uid>) goes the way of that uid's home: kept if a
+//     user of this configuration has the uid and the home of that user was kept (the directory is
+//     the uid's), else given to root, at 0700; anything else in /var/mail that isn't root's is
+//     given to root; /var/conf/mail/<uid> are root's already and stay (the passwords' seals don't
+//     open under another configuration in any case);
 //   - (an entry of /home that isn't a directory is given to root too, and counted apart)
 //   - every scheduled entry is switched off, and every staging directory /var/tmp/<uid> emptied
 //     whole: files, links (not followed) and directories, as deep as the path buffer goes;

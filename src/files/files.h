@@ -82,6 +82,10 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap);
 // that don't link it): then every owner shows as its number.
 const char *files_user_name(uint16_t uid);
 
+// The uid of the user called `name` ("root" is 0), or -1 if there is none: the same table, the
+// other way. The same weak default (-1) in files.c.
+int files_user_uid(const char *name);
+
 // Until a sync, what a writer wrote is only promised to reach the card within the backend's limits
 // (fs.h, fs_sync()), so a reset can lose it (#218; under FatFs `ls` also saw a new file at size 0
 // and date zero until then). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar,

@@ -213,6 +213,36 @@ TEST(the_repair_at_mount) {
     CHECK(!said[0]);
 }
 
+// Mail per user (permissions.md §9): a mount makes every user's /var/mail/<uid>, root's too,
+// 0700 and theirs, and removes an empty /var/mail/_state (the old shape's); one with something
+// in it stays, for `mail` to refuse.
+TEST(mail_directories_at_mount) {
+    formatted(OURS);
+    CHECK(!there("/var/mail/_state"));                  // the layout makes none
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/_state"), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/mail/1000", 0700, 1000));
+    CHECK(is_dir("/var/mail/1001", 0700, 1001));
+    CHECK(is_dir("/var/mail/0", 0700, 0));
+    CHECK(!there("/var/mail/_state"));
+    CHECK(strstr(said, "owners: /var/mail/_state was empty: removed\n") != NULL);
+    CHECK(strstr(said, "owners: alice's mail directory /var/mail/1000 made\n") != NULL);
+    // Put right when the user's, and another's left alone.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/mail/1000", 0755), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1007, 1007), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/mail/1000", 0700, 1000));
+    CHECK(is_dir("/var/mail/1001", 0700, 1007));
+    CHECK(strstr(said, "owners: alice's mail directory /var/mail/1000 put right") != NULL);
+    CHECK(strstr(said, "owners: bob's mail directory /var/mail/1001 is uid 1007's: left alone") != NULL);
+    // Not empty: stays.
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/_state"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/_state/work"), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(there("/var/mail/_state/work"));
+}
+
 // Homes and staging directories: made at mount for every user who has none, and at `user add`;
 // put right when the user's; another's left alone, said.
 TEST(homes_at_mount_and_user_add) {
@@ -378,6 +408,52 @@ TEST(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one) {
     CHECK(is_dir("/var/tmp/1001", 0700, 1001));
 }
 
+// The mail directories of a card of another configuration go the way of the homes (§6): kept if
+// the uid is a user here whose home was kept, else given to root, 0700, not walked. What is no
+// uid's directory is given to root. The accounts' files in /var/conf/mail are root's already.
+TEST(adopt_goes_the_way_of_the_homes_for_the_mail_directories) {
+    former_card();
+    old_dir("/var/mail/1000", 1000, 0700);               // alice kept her number and her home
+    old_dir("/var/mail/1001", 1001, 0700);               // dave's number, bob's now: no
+    old_dir("/var/mail/1002", 1002, 0700);               // erin: no user here
+    old_dir("/var/mail/1005", 1005, 0700);               // bob's old number: not his home's
+    old_dir("/var/mail/0", 0, 0700);                     // root's
+    old_dir("/var/mail/_state", 1000, 0755);             // the old shape's, alice's: not a uid's
+    old_file("/var/mail/_state/x", 1000);                // (an empty one is removed at mount)
+    old_dir("/var/mail/work", 1001, 0755);               // an old Maildir
+    old_file("/var/mail/stray", 1000);
+    old_dir("/var/mail/1000/work", 1000, 0700);
+    old_file("/var/mail/1000/work/note", 1000);
+    old_file("/var/mail/1001/theirs", 1001);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf/mail/1000"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/conf/mail/1000", 0700), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.mail_kept, 1);
+    CHECK_EQ(rep.mail_taken, 3);
+    CHECK(is_dir("/var/mail/1000", 0700, 1000));
+    CHECK(is_dir("/var/mail/1001", 0700, 0));
+    CHECK(is_dir("/var/mail/1002", 0700, 0));
+    CHECK(is_dir("/var/mail/1005", 0700, 0));
+    CHECK(is_dir("/var/mail/0", 0700, 0));
+    CHECK_EQ(at("/var/mail/_state").uid, 0);
+    CHECK_EQ(at("/var/mail/work").uid, 0);
+    CHECK_EQ(at("/var/mail/stray").uid, 0);
+    // Not walked: what is inside keeps its old numbers.
+    CHECK_EQ(at("/var/mail/1000/work").uid, 1000);
+    CHECK_EQ(at("/var/mail/1001/theirs").uid, 1001);
+    CHECK_EQ(at("/var/conf/mail/1000").uid, 0);
+    CHECK(strstr(said, "adopt: /var/mail/1000 kept: uid 1000's\n") != NULL);
+    CHECK(strstr(said, "adopt: /var/mail/1001 given to root, 0700 (was uid 1001's)") != NULL);
+    CHECK(strstr(said, "adopt: /var/mail/1002 given to root, 0700 (was uid 1002's)") != NULL);
+    CHECK(strstr(said, "adopt: /var/mail/stray is no user's mail directory: given to root") != NULL);
+    // The mount's part then ran: bob's own /var/mail/1001 is root's (left alone, said).
+    CHECK(strstr(said, "owners: bob's mail directory /var/mail/1001 is uid 0's: left alone") != NULL);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OURS);
+}
+
 TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
     former_card();
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
@@ -535,9 +611,11 @@ TEST_MAIN(
     RUN(a_card_of_another_configuration_is_root_alone);
     RUN(our_card_is_everyones);
     RUN(the_repair_at_mount);
+    RUN(mail_directories_at_mount);
     RUN(homes_at_mount_and_user_add);
     RUN(staging_per_user_and_its_sweep);
     RUN(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one);
+    RUN(adopt_goes_the_way_of_the_homes_for_the_mail_directories);
     RUN(adopt_switches_off_the_schedule_and_empties_the_staging_directories);
     RUN(adopt_empties_a_staging_directory_whole);
     RUN(adopt_gives_the_files_in_home_to_root);

@@ -282,8 +282,9 @@ clears them cut after every write, leave every target as it was.
   - the logger creates `/sys/log`;
   - the installs create `/sys/man` and `/sys/tz`;
   - `tls roots add` creates `/var/conf/tls`;
-  - `mail add` (console) creates `/var/conf/mail`, `/var/mail/<name>/` and
-    `/var/mail/_state/<name>/`;
+  - `mail add` (console) creates `/var/conf/mail/<uid>/` and, at the first sync, the account's
+    directories in `/var/mail/<uid>/` (permissions.md §9, step 6: per user; before it
+    `/var/conf/mail`, `/var/mail/<name>/` and `/var/mail/_state/<name>/`);
   - the sweep creates a missing staging directory when it is first needed.
 - **A `mail sync` from SSH that finds no `/var/mail/<name>/`** says to run `mail add` on the
   console. `/var` itself is console-only, so SSH can't create the tree (Email Support).
@@ -313,7 +314,7 @@ The PR that lands the move says so.
     writable `lib/`.
   - Left unchanged on purpose, pending a Lua security design (#413, the user's decision). Lua
     security concerns are collected in #415, and Lua protection isn't changed piecemeal.
-- **`/var/mail/**` and `/var/mail/_state/**` are writable from SSH**, so `mail sync` can run
+- **`/var/mail/**` is writable from SSH** (a user's own `/var/mail/<uid>`, permissions.md §9), so `mail sync` can run
   there. Deleting mail or state only causes downloads again. Changes made on the board (delete,
   move, flags) are recorded in the state and pushed to the server at the next sync (phase 2d),
   so someone who can write `_state` can queue server-side changes, deletions included. That

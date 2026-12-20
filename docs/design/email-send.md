@@ -37,10 +37,10 @@ layout). They follow `_state`: a leading `_` can't collide with an account name 
 
 | Path | What |
 |---|---|
-| `/var/mail/_drafts/<account>/<draft>` | Drafts: plain UTF-8 text that people edit (§3) |
-| `/var/mail/_out/<account>/<message-id>.eml` | The message exactly as it goes out, built by `send` before connecting (§4). Removed once it is in Sent, or kept when the copy fails (§5) |
+| `/var/mail/<uid>/_drafts/<account>/<draft>` | Drafts: plain UTF-8 text that people edit (§3) |
+| `/var/mail/<uid>/_out/<account>/<message-id>.eml` | The message exactly as it goes out, built by `send` before connecting (§4). Removed once it is in Sent, or kept when the copy fails (§5) |
 
-Drafts are as private as the rest of `/var/mail`: on an encrypted card they are encrypted.
+(`<uid>` is the account's owner: permissions.md §9, from step 6.) Drafts are as private as the rest of `/var/mail`: on an encrypted card they are encrypted.
 SFTP, `edit` and Lua scripts can change them like any other file under `/var/mail`. `send`
 therefore treats a draft as input to check, not as trusted text (§3, §7).
 
@@ -87,7 +87,7 @@ parser reaches that point. A huge draft file is never read to its end.
 
 ## 4. The message `send` builds
 
-Before connecting, `send` writes the outgoing message to `/var/mail/_out/<account>/` through
+Before connecting, `send` writes the outgoing message to `/var/mail/<uid>/_out/<account>/` through
 `files/stage.h`. SMTP sends that file, and IMAP `APPEND` copies it. The person's confirmation,
 the server and the Sent copy therefore all see the same bytes, and the size shown is the real
 size.
@@ -199,7 +199,7 @@ Some providers already put mail sent through their SMTP server into Sent (Gmail 
   `.eml` as the literal.
   - On `OK`, the `.eml` is removed.
   - On failure the message is still sent. The report says so, and the `.eml` stays in
-    `/var/mail/_out/<account>/` as the copy.
+    `/var/mail/<uid>/_out/<account>/` as the copy.
 
 The two connections never overlap, so a send holds one TLS slot (`TLS_MAX_USER_CONNS` 2) and
 heap for one handshake at a time.

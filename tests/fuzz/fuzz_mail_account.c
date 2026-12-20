@@ -8,6 +8,7 @@
 //   - what parses passes mail_account_check(), and its associated data starts "v=2\nname=<name>"
 //     and never holds a byte the file doesn't (no normalisation).
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,6 +21,8 @@ static char out[MAIL_ACCOUNT_FILE_MAX + 1], aad[MAIL_AAD_MAX + 1];
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char name[MAIL_NAME_MAX + 2];
+    uint16_t owner = (uint16_t)(fuzz_byte(&data, &size) << 8);
+    owner = (uint16_t)(owner | fuzz_byte(&data, &size));
     size_t nl = fuzz_byte(&data, &size) % (MAIL_NAME_MAX + 2);
     if (nl > size)
         nl = size;
@@ -28,7 +31,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     data += nl;
     size -= nl;
     nl = strlen(name);                          // the name as a C string (a NUL ends it)
-    if (mail_account_parse(name, (const char *)data, size, &acct) != NULL)
+    if (mail_account_parse(owner, name, (const char *)data, size, &acct) != NULL)
         return 0;
     if (mail_account_check(&acct) != NULL || strcmp(acct.name, name) != 0)
         abort();
@@ -36,7 +39,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (n != size || memcmp(out, data, size) != 0)
         abort();                                // one spelling
     size_t a = mail_account_aad(&acct, aad, sizeof(aad));
-    if (a == 0 || strncmp(aad, "v=2\nname=", 9) != 0 || strncmp(aad + 9, name, nl) != 0)
+    char head[48];
+    int hn = snprintf(head, sizeof(head), "v=3\nowner=%u\nname=", (unsigned)owner);
+    if (a == 0 || strncmp(aad, head, (size_t)hn) != 0 || strncmp(aad + hn, name, nl) != 0 ||
+        acct.owner != owner)
         abort();
     // Every bound line other than name is in the file as it is.
     const char *host = strstr(aad, "\nhost=");
