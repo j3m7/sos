@@ -1437,7 +1437,8 @@ static fs_err_t rm_first(uint32_t *ino) {
         if (r == ENOENT)
             return call_end(EOK, false);
         err = call_end(r, true);
-        if (err != FS_OK || type == EXT4_DE_DIR || !strcmp(name, ".") || !strcmp(name, ".."))
+        if (err != FS_OK || type == EXT4_DE_DIR || !strcmp(name, ".") || !strcmp(name, "..") ||
+            !fs_name_listable(name))             // a name with '/' is no file of /.rm's
             continue;
         uint64_t mapped = 0, size = 0;
         uint32_t links = 0;
