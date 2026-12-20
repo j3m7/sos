@@ -2662,8 +2662,8 @@ TEST(a_users_notices_show_in_their_own_list) {
     marker = marker_for(2, "slow");
     crash = "watchdog timeout";
     cron_poll();
-    CHECK(lists(1001, "switched off: it was running when the board crashed ('cron run 2' tries "
-                      "it, 'cron enable 2' puts it back)"));
+    CHECK(lists(1001, "switched off: it was running when the board crashed ('cron enable 2' puts "
+                      "it back)"));
     CHECK(strstr(type(&ssh, &ssh_chan, "cron status"), "entry 2: switched off: it was running"));
     CHECK(!lists(1000, "crashed"));
     CHECK(as_says(1001, "cron enable 2", "enabled"));

@@ -51,8 +51,7 @@ typedef enum {
 
 static const char *const note_texts[] = {
     "",
-    "switched off: it was running when the board crashed ('cron run <n>' tries it, 'cron enable "
-    "<n>' puts it back)",
+    "switched off: it was running when the board crashed ('cron enable <n>' puts it back)",
     "skipped: it came due again while it was still running",
     "skipped: it came due again while it was still waiting for its turn",
     "skipped: cron was off ('cron on' is root's)",
