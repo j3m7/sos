@@ -129,7 +129,8 @@ typedef struct {
     shell_t *sh;
     fslist_t *view;
     mailbox_t *mb;
-    char account[MAIL_NAME_MAX + 1];
+    char account[MAIL_SPEC_MAX];    // as typed: what the mail commands the reader runs are told
+    mail_ref_t ref;                 // whose it is, and the owner's credential for every file call
     char shown[TITLE_MAX + 1];      // the folder as the user typed it (INBOX), cut for the title
     char folder[IMAP_TOKEN_MAX + 1];    // ... whole, for the sync and the move ("": INBOX)
     char title[TITLE_MAX + 1];      // "<account> <folder>"
@@ -324,7 +325,7 @@ static void show_status(reader_t *r, list_t *l) {
 // --- changes: d u N F ----------------------------------------------------------------------------
 
 static mail_change_t change_of(const reader_t *r) {
-    mail_change_t c = {.who = files_cred(r->sh),
+    mail_change_t c = {.who = r->ref.who,
                        .maildir = mailbox_maildir(r->mb),
                        .state_file = mailbox_state_file(r->mb),
                        .uidvalidity = mailbox_uidvalidity(r->mb)};
@@ -465,9 +466,9 @@ static void retarget(reader_t *r) {
     if (!r->folder[0] || mailbox_status(r->mb) != MAILBOX_NOT_SYNCED)
         return;
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
-    if (mail_folder_resolve(files_cred(r->sh), r->account, r->folder, mapped, sizeof(mapped),
-                            state, sizeof(state)) &&
-        mail_folder_maildir(r->account, mapped, maildir, sizeof(maildir)))
+    if (mail_folder_resolve(r->ref.who, &r->ref, r->folder, mapped, sizeof(mapped), state,
+                            sizeof(state)) &&
+        mail_folder_maildir(&r->ref, mapped, maildir, sizeof(maildir)))
         mailbox_retarget(r->mb, maildir, state);
 }
 
@@ -898,7 +899,7 @@ static void joined_lines(const char *text, size_t len, const char *lead, const c
 // Words for a draft left on the card.
 static void say_kept(reader_t *r, const char *lead) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.40sdraft %.32s kept, not sent (mail drafts %s)", lead,
+    snprintf(msg, sizeof(msg), "%.36sdraft %.32s kept, not sent (mail drafts %.20s)", lead,
              draft_name(r), r->account);
     list_message(fslist_list(r->view), msg);
 }
@@ -907,7 +908,7 @@ static void say_kept(reader_t *r, const char *lead) {
 // send the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.60s; kept: mail send %s %.32s", why, r->account,
+    snprintf(msg, sizeof(msg), "%.60s; kept: mail send %.20s %.24s", why, r->account,
              draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
@@ -1263,7 +1264,7 @@ static void writing_done(fshost_t *h, reader_t *r, job_t was, const char *text, 
 // maybe-sent mark is one that may have gone, neither is one that didn't.
 static void stopped_words(const reader_t *r, char *out, size_t cap) {
     fs_stat_t st;
-    const fs_cred_t *who = files_cred(r->sh);
+    const fs_cred_t *who = r->ref.who;
     if (card_of(r) != CARD_SAME)
         snprintf(out, cap, "the card is out: check Sent and mail drafts %s", r->account);
     else if (fs_stat(who, r->draft, &st) == FS_NOENT)
@@ -1475,27 +1476,32 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     snprintf(what, sizeof(what), inbox ? "open INBOX" : "open the folder");
     if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, what, why, cap))
         return NULL;
-    const fs_cred_t *who = files_cred(sh);
+    mail_ref_t ref;
+    const char *bad = mail_ref_resolve(sh, account, &ref);
+    if (bad) {
+        snprintf(why, cap, "%s: %s", account, bad);
+        return NULL;
+    }
+    const fs_cred_t *who = ref.who;
     char mapped[MAIL_FOLDER_MAX + 1], state[MAIL_SYNC_PATH_MAX], maildir[MAIL_SYNC_PATH_MAX];
     if (!inbox && strlen(folder) > IMAP_TOKEN_MAX) {
         snprintf(why, cap, "the folder's name is too long");
         return NULL;
     }
-    bool synced = mail_folder_resolve(who, account, folder, mapped, sizeof(mapped), state,
+    bool synced = mail_folder_resolve(who, &ref, folder, mapped, sizeof(mapped), state,
                                       sizeof(state));
     if (!synced && !inbox) {
         // Never synced: the list is empty, and `$` makes the folder, at the path the sync gives it
         // once it knows the server's delimiter (reload_after()). Until then this name's own path,
         // which has no state, never one that is another folder's.
-        int n = -1;
-        if (!mail_folder_map(folder, strlen(folder), '/', mapped, sizeof(mapped)) && mapped[0])
-            n = snprintf(state, sizeof(state), "%s/%s/%s.state", MAIL_STATE_DIR, account, mapped);
-        if (n < 0 || (size_t)n >= sizeof(state)) {
+        bool ok = !mail_folder_map(folder, strlen(folder), '/', mapped, sizeof(mapped)) &&
+                  mapped[0] && mail_path_folder(&ref, mapped, NULL, 0, state, sizeof(state));
+        if (!ok) {
             snprintf(why, cap, "%s: that folder's name can't be kept on the card", account);
             return NULL;
         }
     }
-    if (!mail_folder_maildir(account, mapped, maildir, sizeof(maildir))) {
+    if (!mail_folder_maildir(&ref, mapped, maildir, sizeof(maildir))) {
         snprintf(why, cap, "the folder's name is too long");
         return NULL;
     }
@@ -1507,10 +1513,11 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
     r->sh = sh;
     r->card = files_card_last();
     snprintf(r->account, sizeof(r->account), "%s", account);
+    r->ref = ref;
     cut_copy(r->shown, sizeof(r->shown), folder ? folder : "INBOX");
     if (!inbox)
         snprintf(r->folder, sizeof(r->folder), "%s", folder);
-    char both[MAIL_NAME_MAX + 1 + 2 * TITLE_MAX];
+    char both[MAIL_SPEC_MAX + 1 + 2 * TITLE_MAX];
     snprintf(both, sizeof(both), "%s %s", account, r->shown);
     cut_copy(r->title, sizeof(r->title), both);
     mailbox_result_t m = mailbox_open(&r->mb, who, maildir, state, reader_keep());
@@ -1538,21 +1545,24 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
 
 // --- the account list ----------------------------------------------------------------------------
 
+// The list holds this many accounts: a user's own, at most (the list is a screen, not `mail accounts`).
+#define READER_ACCOUNTS_MAX 16
+
 typedef struct {
     unsigned n;                         // accounts that can be used
     unsigned total;                     // ... and every file in the accounts directory
     files_card_t card;                  // files_card_last() when the list was made
     const char *parting;                // why the list is closing: the card changed
-    char name[MAIL_ACCOUNTS_MAX][MAIL_NAME_MAX + 1];
-    char from[MAIL_ACCOUNTS_MAX][48];
+    char name[READER_ACCOUNTS_MAX][MAIL_NAME_MAX + 1];
+    char from[READER_ACCOUNTS_MAX][48];
 } accounts_t;
 
-static void collect(const char *name, const mail_account_t *a, const char *err, void *arg) {
+static void collect(const mail_ref_t *ref, const mail_account_t *a, const char *err, void *arg) {
     accounts_t *s = arg;
     s->total++;
-    if (err || s->n >= MAIL_ACCOUNTS_MAX)
+    if (err || s->n >= READER_ACCOUNTS_MAX)
         return;
-    snprintf(s->name[s->n], sizeof(s->name[0]), "%s", name);
+    snprintf(s->name[s->n], sizeof(s->name[0]), "%s", ref->name);
     cut_copy(s->from[s->n], sizeof(s->from[0]), a->from);
     s->n++;
 }
@@ -1690,7 +1700,8 @@ void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
         return;
     }
     if (account) {
-        if (!mail_name_ok(account) || !mail_store_exists(account))
+        mail_ref_t ref;
+        if (mail_ref_resolve(sh, account, &ref) || !mail_store_exists(&ref))
             failed_with(sh, account, "no such account (mail accounts lists them)");
         else
             run_folder(sh, account, folder);
@@ -1701,8 +1712,8 @@ void mail_reader_run(shell_t *sh, const char *account, const char *folder) {
         failed_with(sh, NULL, "out of memory");
         return;
     }
-    const char *err = mail_store_each(collect, s);
-    if (err && *err) {
+    const char *err = mail_store_each((int)mail_caller_uid(sh), READER_ACCOUNTS_MAX + 1, collect, s);
+    if (err) {
         failed_with(sh, NULL, err);
     } else if (!s->n) {
         failed_with(sh, NULL, s->total ? "no mail account that works (mail accounts says why)"

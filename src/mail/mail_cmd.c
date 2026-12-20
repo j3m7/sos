@@ -19,6 +19,7 @@
 #ifdef SOS_TEST_COMMANDS
 #include "core/stackmon.h"
 #endif
+#include "cron/cron.h"
 #include "files/sdcard.h"
 #include "files/files.h"
 #include "files/stage.h"
@@ -27,11 +28,13 @@
 #include "mail/answered.h"
 #include "mail/change.h"
 #include "mail/folder.h"
+#include "mail/mail_owner.h"
 #include "mail/mail_read.h"
 #include "mail/mail_save.h"
 #include "mail/mail_send.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
+#include "mail/mailpath.h"
 #include "mail/reader.h"
 #include "mail/session.h"
 #include "mail/smtp.h"
@@ -55,6 +58,26 @@ static void fail(shell_t *sh, const char *cmd, const char *what, const char *why
     else
         shell_eprintf(sh, "%s: %s\n", cmd, why);
     shell_job_failed(sh);
+}
+
+uint16_t mail_caller_uid(const shell_t *sh) {
+    return cron_is_runner(sh) ? 0 : sh->uid;
+}
+
+const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {
+    uint16_t caller = mail_caller_uid(sh);
+    const char *err = mail_ref_parse(caller, spec, ref);
+    if (!err && !ref->who)
+        ref->who = caller == 0 ? &FS_ROOT : files_cred(sh);     // no record for the owner (the
+                                                                // table is full, or a user gone)
+    return err;
+}
+
+bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref) {
+    const char *err = mail_ref_resolve(sh, spec, ref);
+    if (err)
+        fail(sh, cmd, spec, err);
+    return err == NULL;
 }
 
 // Someone else's text (a server's), filtered for the terminal.
@@ -109,6 +132,8 @@ typedef bool (*work_fn)(shell_t *sh, login_job_t *j);
 
 struct login_job {
     mail_account_t a;
+    mail_ref_t ref;                     // whose it is: a.owner and a.name, with the owner's credential
+    char spec[MAIL_SPEC_MAX];           // as the shell typed it (what a job it starts is told)
     bool adding;                        // save the account once the login works
     work_fn work;
     void *work_state;                   // the work's own, freed with the job (HEAP_MAIL)
@@ -125,6 +150,13 @@ struct login_job {
     smtp_t *m;                          // HEAP_MAIL, while the SMTP phase runs
     bool smtp_started;
 };
+
+// The account the shell typed into j->ref (and j->spec), loaded into j->a. NULL, or why not.
+static const char *job_load(shell_t *sh, login_job_t *j, const char *spec) {
+    snprintf(j->spec, sizeof(j->spec), "%s", spec);
+    const char *err = mail_ref_resolve(sh, spec, &j->ref);
+    return err ? err : mail_store_load(&j->ref, &j->a);
+}
 
 // Where a sync's network time goes (#456): time inside tls_read() (lwIP's copy and wolfSSL's
 // decrypt), what it returned, and how often the job was stepped. One mail job runs at a time.
@@ -261,13 +293,15 @@ static uint32_t state_pending(const fs_cred_t *who, const char *path, fs_file_t 
     return pending;
 }
 
-// Every call as the shell that runs `mail add` (files_cred(): the console's, as only a root
-// shell may add an account): the account's sync state is mail data under /var/mail.
-static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
-    const fs_cred_t *who = files_cred(sh);
+// Every call as the account's owner (ref->who): the account's sync state is mail data in the
+// owner's /var/mail/<uid>.
+static void claim_state(shell_t *sh, const mail_ref_t *ref, const mail_account_t *a,
+                        claim_work_t *w) {
+    const fs_cred_t *who = ref->who;
     char want[MAIL_HOST_MAX + MAIL_USER_MAX + 4];
     int wn = snprintf(want, sizeof(want), "%s\n%s\n", a->host, a->user);
-    snprintf(w->dir, sizeof(w->dir), "%s/%s", MAIL_STATE_DIR, a->name);
+    if (!mail_path(MAIL_P_STATE, ref, NULL, w->dir, sizeof(w->dir)))
+        return;
     snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     size_t got = 0;
     bool stamped = fs_open(&w->f, who, w->path, FS_O_READ) == FS_OK;
@@ -295,14 +329,13 @@ static void claim_state(shell_t *sh, const mail_account_t *a, claim_work_t *w) {
                 states += state;
         }
         fs_closedir(&w->d);
-        mail_answered_drop_all(who, a->name, &w->d, &w->st, w->path, sizeof(w->path));  // #915
+        mail_answered_drop_all(who, ref, &w->d, &w->st, w->path, sizeof(w->path));  // #915
         shell_printf(sh, "mail add: '%s' was another mailbox before: its sync state here (%u "
                          "folder(s), %u local change(s) not sent) was removed\n",
                      a->name, (unsigned)states, (unsigned)pending);
         snprintf(w->path, sizeof(w->path), "%s/owner", w->dir);
     }
-    (void)fs_mkdir(who, MAIL_STATE_DIR);
-    (void)fs_mkdir(who, w->dir);
+    (void)mail_make_dirs(who, w->dir);
     if (fs_open(&w->f, who, w->path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK) {
         size_t wr = 0;
         fs_write(&w->f, want, (size_t)wn, &wr);
@@ -331,7 +364,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     }
     shell_printf(sh, "mail: account '%s' added: logged in to %s and %s as %s (%u ms)\n",
                  j->a.name, j->a.host, j->a.smtp, j->a.user, (unsigned)ms);
-    claim_state(sh, &j->a, cw);
+    claim_state(sh, &j->ref, &j->a, cw);
     heap_release(HEAP_MAIL, cw);
     shell_log_change(sh, "mail: account %s added (%s, user %s)", j->a.name,
                      j->a.host, j->a.user);
@@ -543,6 +576,8 @@ static login_job_t *new_job(shell_t *sh, const char *cmd) {
 // password isn't kept here: its answer is sealed into a job at once.
 
 static mail_account_t form;
+static mail_ref_t form_ref;             // whose it is (form.owner, form.name), as mail_add() resolved it
+static char form_spec[MAIL_SPEC_MAX];   // as typed
 static char from_prompt[MAIL_USER_MAX + 32];
 
 static char *trim(char *s) {
@@ -559,6 +594,7 @@ static bool cancelled(shell_t *sh, char *answer) {
         return false;
     shell_printf(sh, "mail add: cancelled\n");
     memset(&form, 0, sizeof(form));
+    memset(&form_ref, 0, sizeof(form_ref));
     return true;
 }
 
@@ -571,6 +607,8 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
     const char *err = NULL;
     if (j) {
         j->a = form;
+        j->ref = form_ref;
+        snprintf(j->spec, sizeof(j->spec), "%s", form_spec);
         err = mailkey_seal(&j->a, answer, n);           // checks it, and seals it for the file
         if (!err) {
             memcpy(j->pw, answer, n);
@@ -579,6 +617,7 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
     }
     keyprov_wipe(answer, n);
     memset(&form, 0, sizeof(form));
+    memset(&form_ref, 0, sizeof(form_ref));
     if (!j)
         return;
     if (err) {
@@ -773,16 +812,18 @@ static void mail_add(shell_t *sh, const char *name) {
         shell_refuse_root(sh, "mail add");
         return;
     }
-    if (!mail_name_ok(name)) {
-        fail(sh, "mail add", name, "an account name is 1-16 of a-z, 0-9 and '-'");
+    mail_ref_t ref;
+    const char *why = mail_ref_resolve(sh, name, &ref);
+    if (why) {
+        fail(sh, "mail add", name, why);
         return;
     }
-    const char *why = mailkey_unavailable();
+    why = mailkey_unavailable();
     if (why) {
         fail(sh, "mail add", NULL, why);
         return;
     }
-    if (mail_store_exists(name)) {
+    if (mail_store_exists(&ref)) {
         fail(sh, "mail add", name, "the account exists (mail remove it first)");
         return;
     }
@@ -797,7 +838,10 @@ static void mail_add(shell_t *sh, const char *name) {
     if (shell_question_taken(sh, "mail add", SHELL_QUESTIONS(steps)))
         return;
     memset(&form, 0, sizeof(form));
-    strcpy(form.name, name);
+    form_ref = ref;
+    snprintf(form_spec, sizeof(form_spec), "%s", name);
+    form.owner = ref.uid;
+    strcpy(form.name, ref.name);
     form.cap = MAIL_CAP_DEFAULT;
     shell_ask(sh, "IMAP server: ", false, got_host, NULL);
 }
@@ -1018,7 +1062,7 @@ static void mail_folders(shell_t *sh, const char *name) {
     login_job_t *j = new_job(sh, "mail folders");
     if (!j)
         return;
-    const char *err = mail_store_load(name, &j->a);
+    const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     char why[96];
@@ -1052,7 +1096,7 @@ typedef struct {
 } sync_target_t;
 
 typedef struct {
-    const fs_cred_t *who;               // the command's shell's (files_cred()): every folder's sync
+    const fs_cred_t *who;               // the account's owner's (j->ref): every folder's sync
     folders_t *fs;                      // LIST's answer until the targets are chosen (HEAP_MAIL)
     struct pick_work *pick;             // the Trash and targets' choice, freed with fs (HEAP_MAIL):
                                         // taken with the rest at the admission, not after login
@@ -1140,16 +1184,14 @@ static __attribute__((noinline)) void say_folder(shell_t *sh, const char *name, 
 }
 
 // A target's paths. NULL, or why they can't be used (the name too long for the card).
-static const char *target_paths(const char *account, const char *mapped, sync_target_t *t) {
+static const char *target_paths(const mail_ref_t *ref, const char *mapped, sync_target_t *t) {
     const char *base = mapped[0] ? mapped : "INBOX";
     if (strlen(base) + sizeof(".state") - 1 > 255)
         return "the name is too long for the card";
-    int a = snprintf(t->maildir, sizeof(t->maildir), "%s/%s%s%s", MAIL_DIR, account,
-                     mapped[0] ? "/" : "", mapped);
-    int b = snprintf(t->state, sizeof(t->state), "%s/%s/%s.state", MAIL_STATE_DIR, account, base);
     // The longest file under the Maildir: <maildir>/cur/<name>.
-    if (a <= 0 || (size_t)a + 5 + MAIL_FILE_NAME_MAX >= sizeof(t->maildir) || b <= 0 ||
-        (size_t)b >= sizeof(t->state) || (size_t)b >= STAGE_PATH_MAX)
+    if (!mail_path_folder(ref, mapped, t->maildir, sizeof(t->maildir), t->state, sizeof(t->state)) ||
+        strlen(t->maildir) + 5 + MAIL_FILE_NAME_MAX >= sizeof(t->maildir) ||
+        strlen(t->state) >= STAGE_PATH_MAX)
         return "the name is too long for the card";
     return NULL;
 }
@@ -1181,11 +1223,12 @@ static bool wire_name_ok(const char *name, size_t n) {
 
 // The account's move-target file into names[] (text keeps them), read as `who` (the sync's).
 // -1 if it breaks a rule, 0 if there is none.
-static __attribute__((noinline)) int read_targets(const fs_cred_t *who, const char *account,
+static __attribute__((noinline)) int read_targets(const fs_cred_t *who, const mail_ref_t *ref,
                                                   char *text,
                                                   const char *names[MAIL_TARGETS_MAX]) {
     char path[MAIL_SYNC_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
+    if (!mail_path(MAIL_P_STATE, ref, "folders", path, sizeof(path)))
+        return -1;
     fs_file_t f;
     fs_err_t err = fs_open(&f, who, path, FS_O_READ);
     if (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_ISDIR)
@@ -1227,7 +1270,7 @@ static void sync_trash_and_targets(shell_t *sh, login_job_t *j, sync_work_t *w) 
     folders_t *fs = w->fs;
     pick_work_t *pw = w->pick;
     const char **names = w->targets;        // the file's names, then those LIST has (or NULL)
-    int n = read_targets(w->who, j->a.name, w->targets_text, names);
+    int n = read_targets(w->who, &j->ref, w->targets_text, names);
     w->targets_bad = n < 0;
     w->ntargets = n > 0 ? (unsigned)n : 0;
     if (w->targets_bad)
@@ -1270,7 +1313,7 @@ static void sync_choose(shell_t *sh, login_job_t *j, sync_work_t *w) {
         const char *why = !holds_mail(f) ? "it holds only folders" : f->why;
         sync_target_t *t = &w->target[w->nt];
         if (!why)
-            why = target_paths(j->a.name, mapped_name(fs, f), t);
+            why = target_paths(&j->ref, mapped_name(fs, f), t);
         if (why) {
             char what[160];
             snprintf(what, sizeof(what), "not synced: %s", why);
@@ -1508,12 +1551,12 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
 // Sent replies whose original wasn't marked \Answered then (memory or the card, mail/answered.h):
 // queued now into their folders' pending changes, which the push sends. Right after the admission,
 // before the sync's own blocks and the connection take the room it counted (#915).
-static void sync_kept_answers(shell_t *sh, const char *account) {
+static void sync_kept_answers(shell_t *sh, const mail_ref_t *ref) {
     mail_answered_result_t r;
-    if (mail_answered_flush(files_cred(sh), account, &r) != NULL ||
+    if (mail_answered_flush(ref->who, ref, &r) != NULL ||
         r.applied + r.dropped + r.left == 0)
         return;
-    shell_printf(sh, "mail sync: %s: replies sent earlier: %u marked \\Answered", account,
+    shell_printf(sh, "mail sync: %s: replies sent earlier: %u marked \\Answered", ref->name,
                  r.applied);
     if (r.dropped)
         shell_printf(sh, ", %u no longer can be (see dmesg)", r.dropped);
@@ -1554,7 +1597,7 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
 #ifdef SOS_TEST_COMMANDS
     stack_watch = stackmon_take_arm() ? STACK_ARMED : STACK_OFF;    // `mem stack sync`, once
 #endif
-    const char *err = mail_store_load(name, &j->a);
+    const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
@@ -1592,7 +1635,7 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     // Replies' kept \Answered marks first, while the sync's blocks aren't taken yet: loading a big
     // folder's state needs that room (#915).
     if (!err)
-        sync_kept_answers(sh, j->a.name);
+        sync_kept_answers(sh, &j->ref);
     sync_work_t *w = NULL;
     folders_t *fs = NULL;
     pick_work_t *pick = NULL;
@@ -1630,7 +1673,7 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     }
     if (folder)
         strcpy(w->only, folder);
-    w->who = files_cred(sh);                // the sync's file calls, all of them (sync.h)
+    w->who = j->ref.who;                    // the sync's file calls, all of them (sync.h): the account's owner's
     w->gen = files_card_last();             // the card the account came from
     w->deadline_ms = now_ms() + sync_limit_ms();    // from the job's start, login included
     j->pw_len = strlen(j->pw);
@@ -1654,11 +1697,14 @@ typedef struct {
 
 // The target's index in the account's targets file (mail/change.h), appended if new. -1 after
 // saying why.
-static int target_index(shell_t *sh, const char *account, const char *name) {
+static int target_index(shell_t *sh, const mail_ref_t *ref, const char *name) {
     char path[MAIL_SYNC_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s/folders", MAIL_STATE_DIR, account);
+    if (!mail_path(MAIL_P_STATE, ref, "folders", path, sizeof(path))) {
+        shell_eprintf(sh, "mail move: the path is too long\n");
+        return -1;
+    }
     int index = -1;
-    const char *why = mail_targets_add(files_cred(sh), path, name, &index, NULL, NULL);
+    const char *why = mail_targets_add(ref->who, path, name, &index, NULL, NULL);
     if (why)
         shell_eprintf(sh, "mail move: %s\n", why);
     return why ? -1 : index;
@@ -1716,8 +1762,8 @@ static bool move_work(shell_t *sh, login_job_t *j) {
         fail(sh, "mail move", m->target, "that's the folder the message is in");
         return true;
     }
-    int index = target_index(sh, j->a.name, name);
-    if (index >= 0 && mail_move_local(sh, j->a.name, m->has_folder ? m->folder : NULL, m->uid,
+    int index = target_index(sh, &j->ref, name);
+    if (index >= 0 && mail_move_local(sh, j->spec, m->has_folder ? m->folder : NULL, m->uid,
                                       m->uidvalidity, (unsigned)index))
         shell_printf(sh, "mail: message%s%s moved here; to the server's folder at the next sync\n",
                      m->number[0] ? " " : "", m->number);
@@ -1739,7 +1785,7 @@ static void move_start(shell_t *sh, const char *name, const char *folder, uint32
     if (!j)
         return;
     move_work_t *m = NULL;
-    const char *err = mail_store_load(name, &j->a);
+    const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     char why[96];
@@ -1792,7 +1838,7 @@ static void mail_check(shell_t *sh, const char *name) {
     login_job_t *j = new_job(sh, "mail check");
     if (!j)
         return;
-    const char *err = mail_store_load(name, &j->a);
+    const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     if (err) {
@@ -1805,48 +1851,76 @@ static void mail_check(shell_t *sh, const char *name) {
     start_login(sh, j);
 }
 
+// `mail accounts` is a job: one directory entry or one account's file a pass of the main loop, as
+// `ls` is, so the board isn't held however many accounts there are. A user lists their own; root,
+// everyone's, each named as it is typed (alice/work).
 typedef struct {
-    shell_t *sh;
+    mail_store_walk_t w;
+    mail_ref_t ref;
+    mail_account_t a;                   // with its sealed secret: wiped at the end
     unsigned n;
-} list_ctx_t;
+    uint16_t caller;
+} accounts_job_t;
 
-static void list_one(const char *name, const mail_account_t *a, const char *err, void *arg) {
-    list_ctx_t *c = arg;
-    c->n++;
-    if (!a) {
-        shell_printf(c->sh, "%-16s  (unreadable: %s)\n", name, err);
-        return;
+#define ACCOUNT_LINE_MAX 320
+
+static bool accounts_step(shell_t *sh, void *arg, bool cancel) {
+    accounts_job_t *j = arg;
+    if (!cancel && !shell_job_room(sh, ACCOUNT_LINE_MAX))
+        return true;
+    const char *err = NULL;
+    mail_walk_t r = cancel ? MAIL_WALK_END : mail_store_walk(&j->w, &j->ref, &j->a, &err);
+    if (r == MAIL_WALK_MORE) {
+        shell_job_ready(sh);
+        return true;
     }
-    char pw[MAIL_PASSWORD_MAX + 1];
-    const char *closed = mailkey_open(a, pw, sizeof(pw));  // does it open? never shown
-    keyprov_wipe(pw, sizeof(pw));
-    shell_printf(c->sh, "%-16s  %s:%u  smtp %s:%u  user %s  from %s  keep %u  sent %s%s\n",
-                 a->name, a->host, (unsigned)a->port, a->smtp, (unsigned)a->smtp_port, a->user,
-                 a->from, a->cap, a->sent_append ? "append" : "server",
-                 closed ? "  (password won't open: add the account again)" : "");
+    if (r == MAIL_WALK_END) {
+        if (!cancel && err)
+            fail(sh, "mail accounts", NULL, err);
+        else if (!cancel && j->n == 0)
+            shell_printf(sh, "no accounts (mail add <name>%s)\n",
+                         j->caller == 0 ? " as root" : "");
+        keyprov_wipe(j, sizeof(*j));
+        heap_release(HEAP_MAIL, j);
+        return false;
+    }
+    j->n++;
+    char label[MAIL_SPEC_MAX];
+    mail_ref_label(&j->ref, j->caller, label, sizeof(label));
+    if (err) {
+        shell_printf(sh, "%-16s  (unreadable: %s)\n", label, err);
+    } else {
+        char pw[MAIL_PASSWORD_MAX + 1];
+        const char *closed = mailkey_open(&j->a, pw, sizeof(pw));  // does it open? never shown
+        keyprov_wipe(pw, sizeof(pw));
+        shell_printf(sh, "%-16s  %s:%u  smtp %s:%u  user %s  from %s  keep %u  sent %s%s\n", label,
+                     j->a.host, (unsigned)j->a.port, j->a.smtp, (unsigned)j->a.smtp_port,
+                     j->a.user, j->a.from, j->a.cap, j->a.sent_append ? "append" : "server",
+                     closed ? "  (password won't open: add the account again)" : "");
+    }
+    shell_job_ready(sh);
+    return true;
 }
 
 static void mail_accounts(shell_t *sh) {
-    list_ctx_t c = {sh, 0};
-    const char *err = mail_store_each(list_one, &c);
-    if (err && err[0]) {
-        fail(sh, "mail accounts", NULL, err);
+    accounts_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));   // a secret
+    if (!j) {
+        fail(sh, "mail accounts", NULL, "out of memory");
         return;
     }
-    if (c.n == 0)
-        shell_printf(sh, "no accounts (mail add <name> as root)\n");
-    else if (c.n == MAIL_ACCOUNTS_MAX)
-        shell_printf(sh, "(the first %d files; there may be more in %s)\n", MAIL_ACCOUNTS_MAX,
-                     MAIL_ACCTS_DIR);
+    j->caller = mail_caller_uid(sh);
+    mail_store_walk_begin(&j->w, j->caller == 0 ? MAIL_STORE_ALL : (int)j->caller);
+    shell_run_job(sh, accounts_step, j);
 }
 
-static char remove_name[MAIL_NAME_MAX + 1];     // the account a `mail remove` question is about
+static mail_ref_t remove_ref;           // the account a `mail remove` question is about
+static char remove_name[MAIL_SPEC_MAX]; // ... as typed
 
 static void confirm_remove(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     const char *name = remove_name;
     if (answer && (!strcmp(trim(answer), "y") || !strcmp(trim(answer), "yes"))) {
-        const char *err = mail_store_remove(files_cred(sh), name);
+        const char *err = mail_store_remove(files_cred(sh), &remove_ref);
         if (err)
             fail(sh, "mail remove", name, err);
         else {
@@ -1863,8 +1937,10 @@ static void mail_remove(shell_t *sh, const char *name) {
         shell_refuse_root(sh, "mail remove");
         return;
     }
-    if (!mail_store_exists(name)) {
-        fail(sh, "mail remove", name, "no such account");
+    mail_ref_t ref;
+    const char *why = mail_ref_resolve(sh, name, &ref);
+    if (why || !mail_store_exists(&ref)) {
+        fail(sh, "mail remove", name, why ? why : "no such account");
         return;
     }
     // One account name and one prompt kept for the question: a second asker would change what
@@ -1872,8 +1948,9 @@ static void mail_remove(shell_t *sh, const char *name) {
     static const shell_answer_fn asking[] = {confirm_remove};
     if (shell_question_taken(sh, "mail remove", SHELL_QUESTIONS(asking)))
         return;
-    static char prompt[80];
-    strcpy(remove_name, name);              // mail_store_exists() checked the name
+    static char prompt[128];
+    remove_ref = ref;
+    snprintf(remove_name, sizeof(remove_name), "%s", name);
     snprintf(prompt, sizeof(prompt), "Remove account '%s' (its mail on the card stays)? [y/N] ",
              name);
     shell_ask(sh, prompt, false, confirm_remove, NULL);
@@ -1892,7 +1969,10 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
         return;
     }
     bool changed = false;
-    const char *err = mail_store_set_sent(files_cred(sh), name, append, &changed);
+    mail_ref_t ref;
+    const char *err = mail_ref_resolve(sh, name, &ref);
+    if (!err)
+        err = mail_store_set_sent(files_cred(sh), &ref, append, &changed);
     if (err) {
         fail(sh, "mail sent", name, err);
         return;
@@ -1938,7 +2018,8 @@ static void usage(shell_t *sh) {
     shell_eprintf(sh, "       mail remove <name> |\n");
     shell_eprintf(sh, "       mail compose <name> [<draft>] | mail drafts <name> |\n");
     shell_eprintf(sh, "       mail reply [-a] <name> <n> [<folder>] |\n");
-    shell_eprintf(sh, "       mail send <name> <draft> | mail sent <name> server|append\n");
+    shell_eprintf(sh, "       mail send <name> <draft> | mail sent <name> server|append |\n");
+    shell_eprintf(sh, "       mail owner <user>/<name> <user>\n");
     shell_job_failed(sh);
 }
 
@@ -1953,6 +2034,12 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "";
     if (card_not_for(sh)) {
         shell_eprintf(sh, "mail: %s\n", fs_strerror(FS_ACCES));
+        shell_job_failed(sh);
+        return;
+    }
+    const char *old = mail_store_old_shape();
+    if (old) {
+        shell_eprintf(sh, "mail: %s\n", old);
         shell_job_failed(sh);
         return;
     }
@@ -1998,17 +2085,21 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
         mail_reply_cmd(sh, argv[2], argv[3], argc == 5 ? argv[4] : NULL, false);
     else if (!strcmp(sub, "sent") && argc == 4)
         mail_sent_cmd(sh, argv[2], argv[3]);
+    else if (!strcmp(sub, "owner") && argc == 4)
+        mail_owner_cmd(sh, argv[2], argv[3]);
     else
         usage(sh);
 }
 
-// Tab: the account names on the card.
+// Tab: the caller's own account names on the card.
 static void tab_accounts(shell_t *sh, shell_value_fn fn, void *arg) {
     if (!sdcard_mounted() || card_not_for(sh))
         return;
     fs_dir_t d;
     fs_stat_t st;
-    if (fs_opendir(&d, &FS_SYSTEM, MAIL_ACCTS_DIR) != FS_OK)   // the store's own (store.c)
+    char dir[24];
+    if (!mail_dir_conf(mail_caller_uid(sh), dir, sizeof(dir)) ||
+        fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)       // the store's own (store.c)
         return;
     while (fs_readdir(&d, &st) == FS_OK && st.name[0])
         if (st.kind != FS_KIND_DIR && mail_name_ok(st.name))
@@ -2037,6 +2128,7 @@ static const shell_word_t mail_words[] = {
     {"reply", SHELL_VALUES_OF(account_names), 0},
     {"sent", SHELL_VALUES_OF(account_names), SHELL_ROOT},
     {"remove", SHELL_VALUES_OF(account_names), SHELL_ROOT},
+    {"owner", SHELL_VALUES_OF(account_names), SHELL_ROOT},
     {NULL, NULL, 0},
 };
 
@@ -2051,10 +2143,11 @@ void mail_help(shell_t *sh) {
     shell_printf(sh, "mail folders <name>  an account's folders, with message counts\n");
     shell_printf(sh, "mail sync <name> [<folder>]  copy new mail to the card (INBOX and Sent)\n");
     shell_printf(sh, "mail list <name> [<folder>]  the mail on the card; mail read <name> <n>\n");
-    shell_printf(sh, "mail save <name> <n> <part> [-f]  a part of a message to /var/mail/_saved\n");
+    shell_printf(sh, "mail save <name> <n> <part> [-f]  a part of a message to /var/mail/<uid>/_saved\n");
     shell_printf(sh, "mail flag|delete|move <name> <n> ...  change mail here; sent at the next sync\n");
     shell_printf(sh, "mail compose <name> [<draft>]  write a message; mail drafts <name>\n");
     shell_printf(sh, "mail reply [-a] <name> <n>  a draft answering message n, quoted\n");
     shell_printf(sh, "mail send <name> <draft>  show what goes out, ask, send over SMTP\n");
     shell_printf(sh, "mail sent <name> server|append  who files the copy in Sent\n");
+    shell_printf(sh, "mail owner <user>/<name> <user>  give an account (root)\n");
 }

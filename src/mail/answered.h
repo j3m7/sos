@@ -7,7 +7,7 @@
 // `mail sync` applies it before logging in, into the folder's pending changes that the sync then
 // pushes. A final reason (the folder reset, the message gone) drops it.
 //
-// Kept marks: <MAIL_STATE_DIR>/<account>/answered/<uidvalidity>-<uid>-<folder hash>.re, each the
+// Kept marks: /var/mail/<uid>/_state/<account>/answered/<uidvalidity>-<uid>-<folder hash>.re, each the
 // mark's own text (mail/reply.h). The name is made of numbers only (the folder's name is hashed,
 // never written into it), one file per message.
 //
@@ -22,6 +22,7 @@
 #include <stddef.h>
 
 #include "fs/fs.h"
+#include "mail/mailpath.h"
 #include "mail/reply.h"
 #include "mail/sync.h"
 
@@ -30,7 +31,7 @@
 
 // \Answered on m's message, queued in its folder's pending changes (mail_change_flag(), with the
 // mark's UIDVALIDITY). NULL when done (or already so), else why not.
-const char *mail_answered_apply(const fs_cred_t *who, const char *account,
+const char *mail_answered_apply(const fs_cred_t *who, const mail_ref_t *ref,
                                 const mail_reply_mark_t *m);
 // Whether why (from mail_answered_apply()) is final: the mark can never apply.
 bool mail_answered_final(const char *why);
@@ -46,7 +47,7 @@ typedef struct {
 // Keeps the mark file at `mark` (already checked against its draft; m is its content) for the
 // next sync: moved into the account's directory. NULL when kept; else why it is lost, and the
 // file at `mark` is removed.
-const char *mail_answered_keep(const fs_cred_t *who, const char *account, const char *mark,
+const char *mail_answered_keep(const fs_cred_t *who, const mail_ref_t *ref, const char *mark,
                                const mail_reply_mark_t *m, mail_answered_work_t *w);
 
 typedef struct {
@@ -59,13 +60,13 @@ typedef struct {
 // Each flush starts past the marks the last one left in place for a reason that may pass, so a few
 // such marks can't hold back the rest.
 // NULL, or why none could be looked at (r then says nothing was done).
-const char *mail_answered_flush(const fs_cred_t *who, const char *account,
+const char *mail_answered_flush(const fs_cred_t *who, const mail_ref_t *ref,
                                 mail_answered_result_t *r);
 
 // The account's mailbox changed (mail add found another one's sync state): its kept marks are
 // for the old one and go. The caller's work space: a directory handle, an fs_stat_t and a path
 // buffer.
-unsigned mail_answered_drop_all(const fs_cred_t *who, const char *account, fs_dir_t *d,
+unsigned mail_answered_drop_all(const fs_cred_t *who, const mail_ref_t *ref, fs_dir_t *d,
                                 fs_stat_t *st, char *path, size_t cap);
 
 #endif

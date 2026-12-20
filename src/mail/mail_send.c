@@ -14,10 +14,11 @@
 // The mail lock is held while the card or the connection is in use, not while the question
 // waits: a question that is never answered holds nothing but its own block, freed by the next.
 //
-// Every file call goes through the file layer (src/fs) as the shell that started the work
-// (files_cred()), taken once when it starts and kept with it: in the question (pending_t) and
-// the send that follows for mail send, in the job for mail reply. Drafts, their marks and the
-// outbox are mail data in /var/mail (stage.h's /var/tmp for the staged writes).
+// Every file call goes through the file layer (src/fs) as the account's owner (mail_ref_t's
+// credential: the user's own for their account, whoever typed the command), taken once when the
+// work starts and kept with it: in the question (pending_t) and the send that follows for mail
+// send, in the job for mail reply. Drafts, their marks and the outbox are mail data in the
+// owner's /var/mail/<uid> (stage.h's /var/tmp/<uid> for the staged writes).
 
 #include "mail/mail_send.h"
 
@@ -118,14 +119,12 @@ bool mail_draft_name_ok(const char *name) {
     return true;
 }
 
-static bool draft_dir(const char *account, char *out, size_t cap) {
-    int n = snprintf(out, cap, "%s/%s", CARD_MAIL_DRAFTS, account);
-    return n > 0 && (size_t)n < cap;
+static bool draft_dir(const mail_ref_t *ref, char *out, size_t cap) {
+    return mail_path(MAIL_P_DRAFTS, ref, NULL, out, cap);
 }
 
-static bool draft_file(const char *account, const char *draft, char *out, size_t cap) {
-    int n = snprintf(out, cap, "%s/%s/%s", CARD_MAIL_DRAFTS, account, draft);
-    return n > 0 && (size_t)n < cap;
+static bool draft_file(const mail_ref_t *ref, const char *draft, char *out, size_t cap) {
+    return mail_path(MAIL_P_DRAFTS, ref, draft, out, cap);
 }
 
 // Whether `path` is there. The stat on its own frame (noinline), off its callers'.
@@ -183,13 +182,15 @@ static __attribute__((noinline)) bool made_new(const fs_cred_t *who, const char 
     return true;
 }
 
-// The account `name`, checked: NULL and *a, or why not (said already).
-static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_account_t *a) {
-    if (!sdcard_mount(sh))
+// The account the shell names with `spec`, checked: NULL and *a (and its owner's reference in
+// *ref), or why not (said already).
+static bool load_account(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *ref,
+                         mail_account_t *a) {
+    if (!mail_ref_for(sh, cmd, spec, ref) || !sdcard_mount(sh))
         return false;
-    const char *err = mail_store_load(name, a);
+    const char *err = mail_store_load(ref, a);
     if (err) {
-        fail(sh, cmd, name, err);
+        fail(sh, cmd, spec, err);
         return false;
     }
     return true;
@@ -197,14 +198,14 @@ static bool load_account(shell_t *sh, const char *cmd, const char *name, mail_ac
 
 // The account is there and readable: loaded into a block for the call only, wiped. False after
 // saying why.
-static bool account_there(shell_t *sh, const char *cmd, const char *name) {
+static bool account_there(shell_t *sh, const char *cmd, const char *name, mail_ref_t *ref) {
     // secret (psram.md §3.3)
     mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a) {
         fail(sh, cmd, name, "out of memory");
         return false;
     }
-    bool ok = load_account(sh, cmd, name, a);
+    bool ok = load_account(sh, cmd, name, ref, a);
     keyprov_wipe(a, sizeof(*a));            // it only had to exist: no sealed blob left about
     heap_release(HEAP_MAIL, a);
     return ok;
@@ -227,7 +228,7 @@ static bool mark_of(const char *draft_path, char *out, size_t cap) {
 // written over several steps (mail reply) can't meet another shell's `mail compose` picking the
 // same name. An empty draft-<k> already there is such a placeholder that a reset left (#526,
 // F031), and is taken again: mail reply holds the mail lock, so no other reply is filling it.
-static const char *pick_draft_name(const fs_cred_t *who, const char *account,
+static const char *pick_draft_name(const fs_cred_t *who, const mail_ref_t *account,
                                    char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
     fs_stat_t *st = heap_alloc_or_reclaim(HEAP_MAIL, sizeof(*st));  // off the stack
     if (!st) {
@@ -259,10 +260,11 @@ static const char *pick_draft_name(const fs_cred_t *who, const char *account,
 
 // As pick_draft_name(), the failure said as `cmd`'s.
 static bool new_draft_name(shell_t *sh, const fs_cred_t *who, const char *cmd,
-                           const char *account, char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
+                           const mail_ref_t *account, const char *spec,
+                           char name[MAIL_DRAFT_NAME_MAX + 1], bool reserve) {
     const char *why = pick_draft_name(who, account, name, reserve);
     if (why)
-        fail(sh, cmd, account, why);
+        fail(sh, cmd, spec, why);
     return why == NULL;
 }
 
@@ -278,11 +280,11 @@ typedef struct {
 // The draft file `draft` (a new draft-<k> when NULL) of the account, made from the template if
 // it isn't there, its path into `path`. NULL, or why not, with `what` the thing it is about (the
 // account or the draft's name: "mail compose: <what>: <why>").
-static const char *compose_draft(const fs_cred_t *who, const char *account, const char *draft,
-                                 compose_work_t *w, char path[OUTBOX_PATH_MAX],
+static const char *compose_draft(const fs_cred_t *who, const mail_ref_t *account, const char *spec,
+                                 const char *draft, compose_work_t *w, char path[OUTBOX_PATH_MAX],
                                  const char **what, char name[MAIL_DRAFT_NAME_MAX + 1]) {
     char dir[OUTBOX_PATH_MAX];
-    *what = account;
+    *what = spec;
     if (!draft_dir(account, dir, sizeof(dir)))
         return "the path is too long";
     if (draft) {
@@ -321,12 +323,8 @@ static const char *compose_draft(const fs_cred_t *who, const char *account, cons
     return NULL;
 }
 
-// What the names given say against them (the account and the draft's name): NULL, or why, and
-// `what` the one it is about.
-static const char *compose_names(const char *account, const char *draft, const char **what) {
-    *what = account;
-    if (!mail_name_ok(account))
-        return "not an account name";
+// What the draft's name says against it: NULL, or why, and `what` the one it is about.
+static const char *compose_names(const char *draft, const char **what) {
     if (draft && !mail_draft_name_ok(draft)) {
         *what = draft;
         return "a draft's name is 1-32 of a-z, 0-9, '-' and '_'";
@@ -335,12 +333,12 @@ static const char *compose_names(const char *account, const char *draft, const c
 }
 
 // The account is there and readable: NULL, or why not. As account_there(), without a word.
-static const char *account_why(const char *name) {
+static const char *account_why(const mail_ref_t *ref) {
     // secret (psram.md §3.3)
     mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a)
         return "out of memory";
-    const char *err = mail_store_load(name, a);
+    const char *err = mail_store_load(ref, a);
     keyprov_wipe(a, sizeof(*a));
     heap_release(HEAP_MAIL, a);
     return err;
@@ -348,15 +346,15 @@ static const char *account_why(const char *name) {
 
 // compose_draft() with its work space: the draft made, its path into `path`. NULL, or why not;
 // *what as there, which may point into `name`, the caller's room for the draft's name.
-static const char *compose_make(const fs_cred_t *who, const char *account, const char *draft,
-                                char path[OUTBOX_PATH_MAX], const char **what,
+static const char *compose_make(const fs_cred_t *who, const mail_ref_t *account, const char *spec,
+                                const char *draft, char path[OUTBOX_PATH_MAX], const char **what,
                                 char name[MAIL_DRAFT_NAME_MAX + 1]) {
-    *what = account;
+    *what = spec;
     // Off the stack; small (680 B), so SRAM: it embeds a file handle (fs.h FS_HEAP_FILES).
     compose_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*w));
     if (!w)
         return "out of memory";
-    const char *why = compose_draft(who, account, draft, w, path, what, name);
+    const char *why = compose_draft(who, account, spec, draft, w, path, what, name);
     heap_release(HEAP_MAIL, w);
     return why;
 }
@@ -365,23 +363,27 @@ const char *mail_compose_make(shell_t *sh, const char *account, const char *draf
                               char path[OUTBOX_PATH_MAX]) {
     const char *what;
     char name[MAIL_DRAFT_NAME_MAX + 1];
-    const char *why = compose_names(account, draft, &what);
+    const char *why = compose_names(draft, &what);
     if (why)
+        return why;
+    mail_ref_t ref;
+    if ((why = mail_ref_resolve(sh, account, &ref)) != NULL)
         return why;
     if (!sdcard_mount(NULL))
         return "the card isn't mounted (sd mount)";
-    why = account_why(account);
-    return why ? why : compose_make(files_cred(sh), account, draft, path, &what, name);
+    why = account_why(&ref);
+    return why ? why : compose_make(ref.who, &ref, account, draft, path, &what, name);
 }
 
 void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
     char path[OUTBOX_PATH_MAX], name_buf[MAIL_DRAFT_NAME_MAX + 1];
     const char *what;
-    const char *why = compose_names(account, draft, &what);
-    if (!why && !account_there(sh, "mail compose", account))
+    const char *why = compose_names(draft, &what);
+    mail_ref_t ref;
+    if (!why && !account_there(sh, "mail compose", account, &ref))
         return;                                 // said
     if (!why)
-        why = compose_make(files_cred(sh), account, draft, path, &what, name_buf);
+        why = compose_make(ref.who, &ref, account, draft, path, &what, name_buf);
     if (why) {
         fail(sh, "mail compose", what, why);
         return;
@@ -404,7 +406,7 @@ typedef struct {
 // One draft's line: name, size, first recipient, subject (or why it can't be sent). On its own
 // frame (noinline), with the draft's handle: off mail_drafts_cmd()'s.
 static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
-                                                 const fs_cred_t *who, const char *account,
+                                                 const fs_cred_t *who, const mail_ref_t *account,
                                                  const fs_stat_t *fi) {
     if (!draft_file(account, fi->name, w->path, sizeof(w->path)))
         return;
@@ -446,16 +448,13 @@ static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
 }
 
 void mail_drafts_cmd(shell_t *sh, const char *account) {
-    if (!mail_name_ok(account)) {
-        fail(sh, "mail drafts", account, "not an account name");
+    mail_ref_t ref;
+    if (!account_there(sh, "mail drafts", account, &ref))
         return;
-    }
-    if (!account_there(sh, "mail drafts", account))
-        return;
-    const fs_cred_t *who = files_cred(sh);
+    const fs_cred_t *who = ref.who;
     char dir[OUTBOX_PATH_MAX];
     fs_dir_t d;
-    if (!draft_dir(account, dir, sizeof(dir)) || fs_opendir(&d, who, dir) != FS_OK) {
+    if (!draft_dir(&ref, dir, sizeof(dir)) || fs_opendir(&d, who, dir) != FS_OK) {
         shell_printf(sh, "no drafts (mail compose %s)\n", account);
         return;
     }
@@ -472,7 +471,7 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
     while (n < DRAFTS_LISTED && fs_readdir(&d, &fi) == FS_OK && fi.name[0]) {
         if (fi.kind == FS_KIND_DIR || !mail_draft_name_ok(fi.name))
             continue;                       // a ".maybe" mark, or someone else's file
-        draft_line(sh, w, who, account, &fi);
+        draft_line(sh, w, who, &ref, &fi);
         n++;
     }
     fs_closedir(&d);
@@ -487,11 +486,12 @@ void mail_drafts_cmd(shell_t *sh, const char *account) {
 // What the question is bound to: the account, the draft, and the build's envelope and hash.
 typedef struct {
     mail_account_t a;
+    mail_ref_t ref;                     // whose it is, and the owner's credential (below)
     char draft_path[OUTBOX_PATH_MAX];
     outbox_env_t env;
     uint32_t seq;                       // which question this is (the answer must name it)
     const shell_t *sh;                  // the shell it was asked in
-    const fs_cred_t *who;               // its files_cred(), from the build: every file call of
+    const fs_cred_t *who;               // the account's owner's, from the build: every file call of
                                         //   the build, the question and the send that follows
     fs_card_t gen;                      // fs_card_id() at the build: the card it's on
 } pending_t;
@@ -670,10 +670,6 @@ static bool build_step(shell_t *sh, void *arg, bool cancel) {
 
 void mail_send_make(shell_t *sh, const char *account, const char *draft, mail_send_ready_fn ready,
                     void *arg) {
-    if (!mail_name_ok(account)) {
-        fail(sh, "mail send", account, "not an account name");
-        return;
-    }
     if (!mail_draft_name_ok(draft)) {
         fail(sh, "mail send", draft, "not a draft's name");
         return;
@@ -704,18 +700,17 @@ void mail_send_make(shell_t *sh, const char *account, const char *draft, mail_se
             mail_lock_release();
         return;
     }
-    if (!big_take(sh, j) || !load_account(sh, "mail send", account, &j->p->a)) {
+    if (!big_take(sh, j) || !load_account(sh, "mail send", account, &j->p->ref, &j->p->a)) {
         job_free(j);
         return;
     }
     j->ready = ready ? ready : ask_ready;
     j->ready_arg = arg;
     j->p->gen = fs_card_id();
-    j->p->who = files_cred(sh);
+    j->p->who = j->p->ref.who;
     char out_dir[OUTBOX_PATH_MAX];
-    if (!draft_file(account, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
-        snprintf(out_dir, sizeof(out_dir), "%s/%s", CARD_MAIL_OUT, account) >=
-            (int)sizeof(out_dir)) {
+    if (!draft_file(&j->p->ref, draft, j->p->draft_path, sizeof(j->p->draft_path)) ||
+        !mail_path(MAIL_P_OUT, &j->p->ref, NULL, out_dir, sizeof(out_dir))) {
         fail(sh, "mail send", draft, "the path is too long");
         job_free(j);
         return;
@@ -782,9 +777,9 @@ static void answered(shell_t *sh, send_job_t *j) {
     } else if (strcmp(m->message_id, p->env.in_reply_to) != 0) {
         why = "the draft's In-Reply-To isn't the message it was made for";
     } else {
-        why = mail_answered_apply(p->who, p->a.name, m);
+        why = mail_answered_apply(p->who, &p->ref, m);
         if (why && !mail_answered_final(why)) {
-            const char *lost = mail_answered_keep(p->who, p->a.name, mark, m, &j->ans_keep);
+            const char *lost = mail_answered_keep(p->who, &p->ref, mark, m, &j->ans_keep);
             if (!lost) {
                 shell_eprintf(sh, "mail send: the message answered isn't marked so yet: %s (the "
                                   "next mail sync marks it)\n", why);
@@ -1133,7 +1128,7 @@ static const char *account_changed(const pending_t *p) {
     mail_account_t *now = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*now));
     if (!now)
         return oom_why;
-    const char *err = mail_store_load(p->a.name, now);
+    const char *err = mail_store_load(&p->ref, now);
     bool changed = err != NULL ||
                    strcmp(now->host, p->a.host) || now->port != p->a.port ||
                    strcmp(now->smtp, p->a.smtp) || now->smtp_port != p->a.smtp_port ||
@@ -1162,7 +1157,7 @@ static void answer_yes(shell_t *sh) {
         drop_pending();
         return;
     }
-    if (!mail_store_exists(pending->a.name)) {
+    if (!mail_store_exists(&pending->ref)) {
         fail(sh, "mail send", pending->a.name, "not sent: the account was removed meanwhile");
         drop_pending();
         return;
@@ -1273,9 +1268,10 @@ void mail_send_drop(uint32_t seq) {
 #define REPLY_STEP_BYTES 4096              // of the view file quoted per step (as 3b, 3c)
 
 typedef struct {
-    const fs_cred_t *who;                   // the command's shell's (files_cred()), for every
-                                            //   file call of the reply
-    char account[MAIL_NAME_MAX + 1];
+    const fs_cred_t *who;                   // the account's owner's, for every file call of the
+                                            //   reply
+    mail_ref_t ref;                         // the account
+    char account[MAIL_SPEC_MAX];            // as the shell typed it, for what is said
     char head[MAIL_REPLY_HEAD_MAX];
     size_t head_len;
     mail_reply_info_t info;
@@ -1515,18 +1511,18 @@ static void reply_rendered(shell_t *sh, mime_view_status_t status, const char *o
         reply_free(j);
         return;
     }
-    if (!draft_dir(j->account, dir, sizeof(dir)) || make_dirs(j->who, dir) != FS_OK) {
+    if (!draft_dir(&j->ref, dir, sizeof(dir)) || make_dirs(j->who, dir) != FS_OK) {
         fail(sh, "mail reply", NULL, "the drafts directory can't be made");
         reply_free(j);
         return;
     }
-    if (!new_draft_name(sh, j->who, "mail reply", j->account, j->name, true)) {
+    if (!new_draft_name(sh, j->who, "mail reply", &j->ref, j->account, j->name, true)) {
         reply_free(j);
         return;
     }
     j->reserved = true;
     j->gen = fs_card_id();
-    if (!draft_file(j->account, j->name, j->path, sizeof(j->path)) ||
+    if (!draft_file(&j->ref, j->name, j->path, sizeof(j->path)) ||
         !mark_of(j->path, j->markp, sizeof(j->markp))) {
         fail(sh, "mail reply", NULL, "the path is too long");
         reply_free(j);
@@ -1579,10 +1575,6 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         fail(sh, "mail reply", NULL, "opens the editor: not in a line with |, ; or &&");
         return;
     }
-    if (!mail_name_ok(account)) {
-        fail(sh, "mail reply", account, "not an account name");
-        return;
-    }
     char room[128];
     const char *why = admit ? mail_admission(reply_need(), "reply", room, sizeof(room)) : NULL;
     if (why) {
@@ -1595,7 +1587,8 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         fail(sh, "mail reply", account, "out of memory");
         return;
     }
-    if (!load_account(sh, "mail reply", account, a)) {
+    mail_ref_t ref;
+    if (!load_account(sh, "mail reply", account, &ref, a)) {
         account_give(a);
         return;
     }
@@ -1607,7 +1600,8 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         fail(sh, "mail reply", NULL, "out of memory");
         return;
     }
-    j->who = files_cred(sh);
+    j->ref = ref;
+    j->who = ref.who;
     j->done = done;
     j->done_arg = done_arg;
     snprintf(j->account, sizeof(j->account), "%s", account);
@@ -1629,7 +1623,9 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         heap_release(HEAP_MAIL, j);
         return;
     }
-    if (!mail_reply_mark_of_path(MAIL_DIR, account, path, &j->mark))
+    char mail_dir[24];
+    if (!mail_dir_data(j->ref.uid, mail_dir, sizeof(mail_dir)) ||
+        !mail_reply_mark_of_path(mail_dir, j->ref.name, path, &j->mark))
         j->mark.uid = 0;                    // no mark: the reply is written all the same
     char out[MIME_VIEW_PATH_MAX];
     if (!mime_view_path(sh, out)) {

@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "fs/fs.h"
 #include "shell/shell.h"
 
 #define MAIL_SAVE_STEP_BYTES 4096
@@ -23,10 +24,11 @@ void mail_save_cmd(shell_t *sh, const char *account, const char *number, const c
                    bool force, const char *folder);
 
 // The job alone, for a message file already found (the caller holds the mail lock and hands it
-// over: it is released when the job ends, on every path). `dir` is the directory to write into
-// (made if missing). False if it couldn't start (said why, lock released).
-bool mail_save_start(shell_t *sh, const char *msg_path, const char *part, bool force,
-                     const char *dir);
+// over: it is released when the job ends, on every path). `who`: the account's owner's credential,
+// for every call. `dir` is the directory to write into (made if missing). False if it couldn't
+// start (said why, lock released).
+bool mail_save_start(shell_t *sh, const fs_cred_t *who, const char *msg_path, const char *part,
+                     bool force, const char *dir);
 
 // `name` with "-<k>" before its extension ("report.pdf", 2 -> "report-2.pdf"; "notes" ->
 // "notes-2"; a leading-dot-free extension of up to 10 bytes counts), the stem cut on a UTF-8

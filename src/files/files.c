@@ -467,6 +467,11 @@ __attribute__((weak)) const char *files_user_name(uint16_t uid) {
     return NULL;
 }
 
+__attribute__((weak)) int files_user_uid(const char *name) {
+    (void)name;
+    return -1;
+}
+
 // `ls -l`'s columns before the size: "drwxr-xr-x  alice     alice     ". A uid that is no user's
 // shows as its number.
 static void ls_long_head(const fs_stat_t *st, char *buf, size_t n) {

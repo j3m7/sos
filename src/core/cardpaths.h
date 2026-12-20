@@ -7,8 +7,8 @@
 //   /sys        system data, which SOS manages: the logs, the manual pages, the time zone bundle.
 //               Everyone can read it; only root writes it (files/path.h).
 //   /var        the owner's settings and data. /var/conf (settings: trusted roots, mail
-//               accounts) is root's; /var/mail, /var/lua and /var/inbox are writable from
-//               any shell. `--from` installs take their file from /sys or /var/conf only.
+//               accounts) is root's; /var/mail/<uid> is each user's own; /var/lua and /var/inbox are
+//               writable from any shell. `--from` installs take their file from /sys or /var/conf only.
 //
 // Everything else on the card is root's to hand out: each user has a home, /home/<name>
 // (docs/design/permissions.md §5). A protected component is matched by its bytes,
@@ -36,13 +36,18 @@
 #define CARD_CONF           CARD_VAR "/conf"        // settings: root only
 #define CARD_TLS_DIR        CARD_CONF "/tls"
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
-#define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // one file per account (src/mail/)
+#define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (src/mail/)
 #define CARD_CONF_TMP       CARD_CONF "/tmp"        // staging for /var/conf
-#define CARD_MAIL           CARD_VAR "/mail"        // the account Maildirs: <this>/<name>/
-#define CARD_MAIL_STATE     CARD_MAIL "/_state"     // sync state: <this>/<name>/<folder>.state
-#define CARD_MAIL_DRAFTS    CARD_MAIL "/_drafts"    // drafts: <this>/<name>/<draft> (email-send §2)
-#define CARD_MAIL_OUT       CARD_MAIL "/_out"       // sent messages' record: <this>/<name>/<id>.eml
-#define CARD_MAIL_SAVED     CARD_MAIL "/_saved"     // `mail save`: <this>/<name>/<file> (email-mime §7)
+#define CARD_MAIL           CARD_VAR "/mail"        // a user's mail: <this>/<uid>/ (src/mail/mailpath.h)
+// What is inside one user's /var/mail/<uid>, one level down from the account's name (the
+// Maildir is <name>/ itself): <name>/, _state/<name>/, _drafts/<name>/, _out/<name>/, _saved/<name>/.
+#define CARD_MAIL_STATE_NAME  "_state"              // sync state: <name>/<folder>.state
+#define CARD_MAIL_DRAFTS_NAME "_drafts"             // drafts: <name>/<draft> (email-send §2)
+#define CARD_MAIL_OUT_NAME    "_out"                // sent messages' record: <name>/<id>.eml
+#define CARD_MAIL_SAVED_NAME  "_saved"              // `mail save`: <name>/<file> (email-mime §7)
+// The old shape's /var/mail/_state: an account's state at the top of the mail tree, from before
+// mail was per user. A card with one is refused, an empty one removed at mount (permissions.md §9).
+#define CARD_MAIL_OLD_STATE   CARD_MAIL "/" CARD_MAIL_STATE_NAME
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
