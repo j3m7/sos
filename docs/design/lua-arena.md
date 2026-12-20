@@ -1,8 +1,8 @@
 # A script's own memory on the Plus 2 W: an arena, the MPU on core 1, a fault that ends the script
 
 Status (2026-12-19): draft, reviewed by an independent agent, whose findings are folded in.
-Nothing is built. The user's decisions so far are in §4; what is still open is in §10. Input to
-#415 (the Lua security model); prompted by #1442.
+Nothing is built. The user's decisions are in §4 and §10; no question is open. Input to #415
+(the Lua security model); prompted by #1442.
 
 Nothing here was run on a board. The figures come from main at 52481a9a and a Plus 2 W release
 image built from it; what rests on the chip's documentation and not on a measurement is listed in
@@ -101,7 +101,7 @@ Both are writes to core 0's statics.
 2. **On the Plus 2 W a script runs in PSRAM by default**, and SRAM is what a script asks for.
    This reverses the choice of 2026-12-07 (psram.md §10.2, answer 8), made when PSRAM scripts
    measured 1.6 to 2.3 times slower; the user accepts that cost for the default.
-3. **The SRAM default is lowered** from 128 KB. The figure is open (§10).
+3. **The SRAM default is lowered** from 128 KB, to 64 KB (§10, answer 1).
 
 ## 5. The design
 
@@ -153,7 +153,7 @@ it is why the default comes down (§5.2).
 | | Pico 2 W | Plus 2 W |
 |---|---|---|
 | `lua <file>` | shared heap, 128 KB limit (unchanged) | PSRAM arena, 2 MB |
-| `lua -s <file>` | accepted, same as without | SRAM arena, 64 KB proposed (§10) |
+| `lua -s <file>` | accepted, same as without | SRAM arena, 64 KB |
 | `lua -p <file>` | refused, as today | PSRAM arena; refused if the PSRAM doesn't answer, as today |
 | `-m <size>` | the limit, as today | the arena's size, 16 KB to 8 MB |
 
@@ -162,7 +162,9 @@ it is why the default comes down (§5.2).
 - **Cron follows the default**, so on the Plus 2 W a cron task moves to PSRAM unless its line
   says `-s`. A script that faults ends as a failed task with the fault's message, like any error.
 - **Autorun** is started in SRAM explicitly today and takes no options (`lua_host.c`, #1137).
-  Whether it moves with the default is the user's (§10).
+  On the Plus 2 W it moves to PSRAM with the default (§10, answer 2): an autorun script is
+  usually there for as long as the board is up, and in SRAM it would hold its whole 64 KB arena
+  out of the heap all that time. It still takes no options.
 - **A Plus 2 W whose PSRAM doesn't answer** has no pool: a script without `-p` runs in an SRAM
   arena, as with `-s`.
 - **Why 64 KB:** the heap is 376 KB, and dev-3 measured 168 KB held with three idle SSH sessions
@@ -317,10 +319,21 @@ resetting stays the right answer.
   step 4's failure.
 - **A stack overflow on core 1** (MSPLIM) is contained the same way. Its frame isn't valid, so
   the message has no address.
-- **The `core1` health check** sees a task that ended. The fault is in the log (at error level)
-  and nowhere else (§10).
+- **The log and `health`.** The fault is logged at error level with its whole record. The
+  `core1` health check then warns until the next boot (§10, answer 4), and `sos.health` carries
+  it. A contained fault is never the script's own mistake: it is a bug in the C code under it,
+  and the log's history scrolls.
+  - **The text** is short, because a check's text holds 63 characters (`HEALTH_TEXT_MAX`):
+    `geom.lua faulted at 0x1006a3c4; 2 since boot`, with a long name cut to fit. The address
+    written and the rest are in the log line.
+  - **The count and the last fault** are kept in core 0's own memory, not in §5.4's section, and
+    outside the check's state, which `bgcheck_judge_core1()` clears whenever core 1 is idle.
+  - **Which verdict shows:** a task that ignores a stop (FAIL) comes first, then the fault's
+    warning, then what the check says today. So the warning stays while later scripts run and
+    while none does, and since a verdict is logged when it changes, it is logged once.
 - **Autorun:** a contained fault is not a reset, so the "skip autorun after a crash" rule
-  doesn't see it (§10).
+  doesn't see it, and the script starts again at the next boot (§10, answer 3). It starts once
+  per boot, and the faults that still reset keep today's rule.
 
 ### 5.7 A hard stop
 
@@ -374,7 +387,7 @@ Each is one PR; each stands alone.
 2. **Float conversions** (§5.3, its own PR), and **the section, the tick, sleeping and what core
    0 trusts** (§5.4).
 3. **The MPU and the contained fault, in test builds** (§5.5, §5.6), until dev-3 runs quiet.
-4. **Both in release builds.**
+4. **Both in release builds**, together (§10, answer 5).
 5. **The hard stop** (§5.7), if wanted.
 
 Steps 1 and 2 change no behaviour on a fault. The protection arrives with step 3 and reaches
@@ -400,23 +413,25 @@ people with step 4.
     in its handler;
   - 100 faults in a row, then `health heap-walk`, the pool's check, the spin lock bytes and the
     alarm: nothing leaked, and a script starts;
-  - `psram-march` with a script holding its arena;
+  - `psram-march` with a script holding its arena; `health` and `sos.health` after one fault and
+    after two; autorun in PSRAM, and an autorun script that faults at two boots running;
   - the Lua tests, smoke and the apps run with no fault.
 - **dev-3, release:** smoke; the speed figures of step 1.
 - **Pico 2 W control:** smoke, and the image's sizes against main.
 
-## 10. Open questions for the user
+## 10. Answers (the user, 2026-12-19)
 
-1. **The SRAM arena's default.** 64 KB is proposed from the heap's figures; nobody has measured
-   what the SRAM scripts in use (vlm, foil) peak at. Measure in step 1, then pick.
-2. **Autorun on the Plus 2 W.** Today it is started in SRAM and takes no options. Move it to
-   PSRAM with the default, keep it in SRAM at the new lower limit, or give it a way to choose?
-3. **An autorun script that faults** is contained and so runs again at the next boot. Leave it
-   (the board stays up either way), or count contained faults towards skipping it?
-4. **A contained fault and `health`.** The log line only, or should the `core1` check warn until
-   the next boot that a script faulted?
-5. **Release builds:** the MPU and the contained fault together in one step (as §8 has it), or
-   the MPU first?
+Asked after the review, one at a time.
+
+1. **The SRAM arena's default: 64 KB.** It starts in every state there are figures for (§5.2).
+   What the scripts in use peak at was not measured first; step 1 measures it for the record.
+2. **Autorun on the Plus 2 W: PSRAM, with the default.** It takes no options, as before (§5.2).
+3. **An autorun script that faults: left as it is.** It is contained and runs again at the next
+   boot; contained faults are not counted towards skipping it (§5.6).
+4. **A contained fault and `health`: the `core1` check warns until the next boot** (§5.6).
+5. **Release builds get the MPU and the contained fault together** (§8, step 4), not the MPU
+   first: alone, the MPU would turn any write this note missed into a reset of the board. The
+   user's words: "Both together, I'm the only user".
 
 ## 11. Not verified
 
