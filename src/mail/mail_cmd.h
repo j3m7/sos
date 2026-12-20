@@ -35,7 +35,7 @@ bool mail_ref_for(shell_t *sh, const char *cmd, const char *spec, mail_ref_t *re
 // The same without a word: NULL, or why not (for the jobs the reader runs, which keep what is said).
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref);
 
-// The uid mail takes the shell's accounts to be: its user's, or root's for cron's runner.
+// The uid mail takes the shell's accounts to be: its user's (cron's runner is nobody's: none).
 uint16_t mail_caller_uid(const shell_t *sh);
 
 // What the mail reader (docs/design/mail-reader.md) runs, one implementation for it and for the

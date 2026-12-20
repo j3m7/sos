@@ -19,7 +19,6 @@
 #ifdef SOS_TEST_COMMANDS
 #include "core/stackmon.h"
 #endif
-#include "cron/cron.h"
 #include "files/sdcard.h"
 #include "files/files.h"
 #include "files/stage.h"
@@ -60,8 +59,11 @@ static void fail(shell_t *sh, const char *cmd, const char *what, const char *why
     shell_job_failed(sh);
 }
 
+// Whose accounts a command's are: the shell's user's. Cron's runner is nobody (permissions.md
+// §8.1), who has none, so a scheduled mail command finds no account until step 8 gives each user
+// a schedule of their own.
 uint16_t mail_caller_uid(const shell_t *sh) {
-    return cron_is_runner(sh) ? 0 : sh->uid;
+    return sh->uid;
 }
 
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {

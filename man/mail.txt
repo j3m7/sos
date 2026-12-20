@@ -373,8 +373,11 @@ ROOT ONLY
     owner's and the old file and the mark are removed. After a stop or a
     power cut, run it again: it finds the mark and goes on. It is refused
     when the new owner already has an account of that name, or mail kept
-    under that name (a removed account's mail stays: remove it first). A
+    under that name (a removed account's mail stays: remove it first), or
+    when /var/mail/<uid> of the new owner isn't a directory of theirs. A
     reader that has the account open finds its paths gone at its next act.
+    Run it while the user is logged out: a command of theirs that runs
+    meanwhile may write to the old place.
 
     One question at a time, each kind by itself: while another shell has a
     'mail add' question open, a second 'mail add' says 'busy: <who> has a

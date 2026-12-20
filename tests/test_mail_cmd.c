@@ -1774,22 +1774,39 @@ TEST(root_names_any_account_and_sees_them_all) {
     stub_done();
 }
 
-// The cron runner is nobody, who has no accounts: until step 8 it acts for root, as its sync
-// of root's accounts did before accounts were per user.
-TEST(cron_syncs_roots_accounts) {
+// The cron runner is nobody (permissions.md §8.1), who has no accounts: a scheduled mail command
+// finds none of root's or anyone's, can't name them, and can't give them away. Scheduled mail
+// waits for step 8's schedule per user.
+TEST(cron_finds_no_accounts) {
     world(false);
     three_messages();
     mail_account_t a;
     CHECK(load_t1(&a) == NULL);
     a.owner = 0;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);                // root has a t1 too
     memset(&a, 0, sizeof(a));
     W.cron_runner = true;
     CHECK(MAIL("mail", "sync", ACCOUNT));
-    CHECK(stub_said("INBOX: 3 new"));
-    CHECK_EQ(files_in("/var/mail/0/" ACCOUNT "/cur"), 3u);
+    CHECK(stub_said("no such account"));
+    CHECK_EQ(files_in("/var/mail/0/" ACCOUNT "/cur"), 0u);
     CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "sync", "alice/" ACCOUNT));
+    CHECK(stub_said("named by its name alone"));
+    CHECK(MAIL("mail", "sync", "root/" ACCOUNT));
+    CHECK(stub_said("named by its name alone"));
+    CHECK(MAIL("mail", "sync", "0/" ACCOUNT));
+    CHECK(stub_said("named by its name alone"));
+    CHECK_EQ(W.imap_opens, 0u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(!stub_said(ACCOUNT));                                 // none of them is listed
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("mail owner: needs root"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
     stub_done();
 }
 
@@ -1877,7 +1894,8 @@ TEST(mail_owner_gives_an_account_and_its_mail_to_another_user) {
     CHECK_EQ(all_owned_by("/var/mail/1001/_drafts/" ACCOUNT, 1001), 1);
     CHECK_EQ(all_owned_by("/var/mail/1001/_out/" ACCOUNT, 1001), 1);
     CHECK_EQ(all_owned_by("/var/mail/1001/_saved/" ACCOUNT, 1001), 1);
-    CHECK_EQ(owner_of("/var/mail/1001", NULL), 1001);           // the parents are bob's
+    CHECK_EQ(owner_of("/var/mail/1001", &mode), 1001);          // the parents are bob's, private
+    CHECK_EQ(mode & 07777u, 0700u);
     CHECK_EQ(owner_of("/var/mail/1001/_state", NULL), 1001);
     // The password was sealed for bob without being asked: his sync opens it, and finds nothing new.
     W.ssh_root = false;
@@ -1931,6 +1949,7 @@ TEST(mail_owner_is_roots_and_refuses_what_it_cannot_do) {
     synced_for_alice();
     W.ssh_root = true;
     mkdirs("/var/mail/1001/" ACCOUNT "/cur");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1001, 1001), FS_OK);
     CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
     CHECK(stub_said("keeps mail under that name already"));
     CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
@@ -1944,6 +1963,86 @@ TEST(mail_owner_is_roots_and_refuses_what_it_cannot_do) {
     CHECK(stub_said("busy"));
     CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
     mail_lock_release();
+    stub_done();
+}
+
+// A /var/conf/mail that can't be read (a file where the directory goes) is refused, not taken
+// for an empty one; one that is not there at all is an empty one.
+TEST(an_unreadable_store_is_refused_not_taken_for_empty) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    write_file(CARD_MAIL_ACCOUNTS, "x");
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("can't be checked"));
+    CHECK_EQ(W.failed, 1u);
+    stub_done();
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    write_file(CARD_MAIL_OLD_STATE, "x");                       // /var/mail/_state a file
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("can't be checked") || stub_said("from before mail was per user"));
+    CHECK_EQ(W.failed, 1u);
+    stub_done();
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    CHECK(MAIL("mail", "accounts"));                            // nothing at all: fine
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
+// The walk lists accounts, not the marks of a move in progress or what a write left.
+TEST(the_listing_skips_marks_and_leftovers) {
+    world(false);
+    write_file(ACCTDIR "/" ACCOUNT ".from", "1001\n");
+    write_file(ACCTDIR "/" ACCOUNT ".new", "x");
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("alice/" ACCOUNT));
+    CHECK(!stub_said("not an account name"));
+    CHECK(!stub_said(".from") && !stub_said(".new"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
+// The new owner's /var/mail/<uid> must be theirs and a directory: anything else is refused before
+// anything is written; theirs at another mode is put right to 0700.
+TEST(mail_owner_checks_the_new_owners_directory) {
+    unsigned mode = 0;
+    synced_for_alice();                                         // a directory root's: refused
+    W.ssh_root = true;
+    mkdirs("/var/mail/1001");
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("isn't a directory of theirs"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), -1);   // nothing written
+    CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
+    stub_done();
+    synced_for_alice();                                         // a file
+    W.ssh_root = true;
+    write_file("/var/mail/1001", "x");
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("isn't a directory of theirs"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    stub_done();
+    synced_for_alice();                                         // another user's
+    W.ssh_root = true;
+    mkdirs("/var/mail/1001");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1000, 1000), FS_OK);
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("isn't a directory of theirs"));
+    CHECK(has(1000, ACCOUNT) && !has(1001, ACCOUNT));
+    stub_done();
+    synced_for_alice();                                         // bob's, open: put right
+    W.ssh_root = true;
+    mkdirs("/var/mail/1001");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/mail/1001", 0755), FS_OK);
+    CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
+    CHECK(stub_said("is now 'bob/" ACCOUNT "'"));
+    CHECK_EQ(owner_of("/var/mail/1001", &mode), 1001);
+    CHECK_EQ(mode & 07777u, 0700u);
+    CHECK_EQ(owner_of("/var/mail/1001/_state", &mode), 1001);
+    CHECK_EQ(mode & 07777u, 0700u);                             // the parents made are private too
     stub_done();
 }
 
@@ -1963,6 +2062,10 @@ TEST(mail_owner_stopped_goes_on_when_run_again) {
             CHECK_EQ(owner_of("/var/conf/mail/1001/" ACCOUNT ".from", NULL), 0);
             CHECK(mail_lock_take());
             mail_lock_release();
+            W.out_len = 0;
+            W.out[0] = '\0';
+            CHECK(MAIL("mail", "accounts"));                    // the mark is no account
+            CHECK(!stub_said("not an account name"));
             W.out_len = 0;
             W.out[0] = '\0';
             CHECK(MAIL("mail", "owner", "alice/" ACCOUNT, "bob"));
@@ -3632,10 +3735,13 @@ TEST_MAIN(
     FREED(RUN(what_a_sync_writes_is_the_owners_whoever_ran_it));
     FREED(RUN(a_user_has_only_their_own_accounts));
     FREED(RUN(root_names_any_account_and_sees_them_all));
-    FREED(RUN(cron_syncs_roots_accounts));
+    FREED(RUN(cron_finds_no_accounts));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));
     FREED(RUN(mail_owner_gives_an_account_and_its_mail_to_another_user));
     FREED(RUN(mail_owner_is_roots_and_refuses_what_it_cannot_do));
+    FREED(RUN(an_unreadable_store_is_refused_not_taken_for_empty));
+    FREED(RUN(the_listing_skips_marks_and_leftovers));
+    FREED(RUN(mail_owner_checks_the_new_owners_directory));
     FREED(RUN(mail_owner_stopped_goes_on_when_run_again));
     FREED(RUN(mail_owner_after_a_cut_between_the_renames));
     FREED(RUN(root_over_ssh_holds_the_question_and_the_console_is_refused));

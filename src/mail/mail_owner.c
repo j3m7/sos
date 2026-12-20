@@ -73,19 +73,44 @@ static void finish(shell_t *sh, owner_job_t *j, const char *how, bool ok) {
 // The five directories moved into the new owner's /var/mail/<uid>: made if there is none, the
 // owner's at 0700. A tree that isn't there (an account that never sent a message) is skipped; one
 // that is there already under the new owner (a run that went on) too.
-static const char *move_trees(owner_job_t *j) {
-    char src[MAIL_SYNC_PATH_MAX], dst[MAIL_SYNC_PATH_MAX], top[32];
+// The new owner's /var/mail/<uid>: not there (made private and theirs), or a directory, not a
+// link, that is theirs (put right to 0700). Anything else is refused: a link or a file, or
+// another user's directory, would take their mail somewhere else.
+static const char *own_top(owner_job_t *j, bool make) {
+    char top[32];
     if (!mail_dir_data(j->to.uid, top, sizeof(top)))
         return "the path doesn't fit";
-    fs_stat_t st;
-    fs_err_t err = fs_stat(j->who, top, &st);
+    fs_stat_t *st = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*st));
+    if (!st)
+        return mail_store_oom;
+    const char *why = NULL;
+    fs_err_t err = fs_stat(j->who, top, st);
     if (err == FS_NOENT || err == FS_NOPATH) {
-        err = fs_mkdir_flags(j->who, top, FS_O_PRIVATE);
-        if (err == FS_OK)
+        if (make) {
+            err = fs_mkdir_flags(j->who, top, FS_O_PRIVATE);
+            if (err == FS_OK)
+                err = stage_put_right(j->who, top, FS_MODE_DIR_PRIVATE, j->to.uid, NULL);
+        } else {
+            err = FS_OK;
+        }
+    } else if (err == FS_OK) {
+        if (st->kind != FS_KIND_DIR || st->uid != j->to.uid)
+            why = "that user's mail directory isn't a directory of theirs (root looks at "
+                  "/var/mail first)";
+        else if (make)
             err = stage_put_right(j->who, top, FS_MODE_DIR_PRIVATE, j->to.uid, NULL);
     }
-    if (err != FS_OK)
-        return fs_strerror(err);
+    heap_release(HEAP_MAIL, st);
+    return why ? why : err == FS_OK ? NULL : fs_strerror(err);
+}
+
+static const char *move_trees(owner_job_t *j) {
+    char src[MAIL_SYNC_PATH_MAX], dst[MAIL_SYNC_PATH_MAX];
+    fs_stat_t st;
+    const char *top_why = own_top(j, true);
+    if (top_why)
+        return top_why;
+    fs_err_t err;
     for (unsigned t = 0; t < TREES; t++) {
         if (!mail_path(trees[t], &j->from, NULL, src, sizeof(src)) ||
             !mail_path(trees[t], &j->to, NULL, dst, sizeof(dst)))
@@ -95,7 +120,7 @@ static const char *move_trees(owner_job_t *j) {
         if (t > 0) {                    // the directory above the new place (_state/ and the others)
             char *slash = strrchr(dst, '/');
             *slash = '\0';
-            err = fs_mkdir(j->who, dst);
+            err = fs_mkdir_flags(j->who, dst, FS_O_PRIVATE);
             if (err == FS_OK)
                 err = fs_set_owner(j->who, dst, j->to.uid, j->to.uid);
             if (err != FS_OK && err != FS_EXIST)
@@ -232,6 +257,9 @@ static bool owner_step(shell_t *sh, void *arg, bool cancel) {
 // old owner's seal, sealed with the new, never asked for) and its mark. NULL, or why not.
 static const char *prepare(shell_t *sh, owner_job_t *j) {
     uint16_t was = 0;
+    const char *top = own_top(j, false);
+    if (top)
+        return top;
     bool resuming = mail_store_marked(&j->to, &was);
     if (resuming && was != j->from.uid)
         return "another move to that user is half done (its mark names someone else): root "

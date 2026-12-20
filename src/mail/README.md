@@ -44,8 +44,8 @@ owner's, 0600), everything else of it is in the user's own `/var/mail/<uid>/` (0
 puts `/var/mail` and a name together (`cardpaths.h` has only the parts).
 
 The resolver (`mail_ref_parse()`, `mail_cmd.c`'s `mail_ref_resolve()`): `work` is the caller's own
-account (the caller's uid is the shell's, except cron's runner, which acts as root until step 8:
-the accounts it syncs are root's); `<user>/<name>` or `<uid>/<name>` is another user's and only
+account (the caller's uid is the shell's: cron's runner is nobody, who has no accounts, so scheduled
+mail waits for step 8's schedule per user); `<user>/<name>` or `<uid>/<name>` is another user's and only
 root may type it; a user is never told whether another user has an account. The uid in a path
 always comes from the resolver, the name from `mail_name_ok()`, so nothing typed chooses a
 directory. The reference (`mail_ref_t`) carries the owner's credential (`files_cred_own()`; root's

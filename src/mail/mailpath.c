@@ -149,7 +149,17 @@ fs_err_t mail_make_dirs(const fs_cred_t *who, const char *path) {
             continue;
         char c = buf[i];
         buf[i] = '\0';
-        fs_err_t err = fs_mkdir(who, buf);
+        fs_err_t err;
+        uint16_t uid;
+        if (!strncmp(buf, CARD_MAIL "/", sizeof(CARD_MAIL)) && !strchr(buf + sizeof(CARD_MAIL), '/') &&
+            mail_uid_name(buf + sizeof(CARD_MAIL), &uid)) {
+            // A user's own /var/mail/<uid>: private, and theirs even when root makes it for them.
+            err = fs_mkdir_flags(who, buf, FS_O_PRIVATE);
+            if (err == FS_OK && who->uid != uid)
+                err = fs_set_owner(&FS_SYSTEM, buf, uid, uid);
+        } else {
+            err = fs_mkdir(who, buf);
+        }
         if (err == FS_ACCES && there(who, buf))
             err = FS_EXIST;                 // a name the layer protects, refused before it looks
         buf[i] = c;

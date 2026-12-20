@@ -923,8 +923,9 @@ Then:
    `mail_ref_t` it makes carries the owner's credential (`files_cred_own()`, root's for uid
    0), and `mail_cmd.c`, `mail_read.c`, `mail_send.c`, `mail_save.c`, `answered.c`, the
    reader, `change.c` and the sync all take their paths and their `who` from it. The
-   caller's uid is the shell's, except cron's runner, which acts as root until step 8 so that
-   a scheduled sync of root's accounts keeps working. The account file is version 3 (the owner
+   caller's uid is the shell's, cron's runner included: it is nobody (§8.1), who has no
+   accounts, so a scheduled mail command finds none and can't name another's; scheduled mail
+   waits for step 8's schedule per user. The account file is version 3 (the owner
    in the seal's associated data, not in the file); versions 1 and 2 are refused. The store
    writes the account file as the root shell that runs `mail add`, `sent` or `remove` and then
    gives it to its owner with the system's credential (`give_to_owner()`), 0600 in a root 0700
@@ -935,7 +936,10 @@ Then:
    one inode given at a time with the count every 500 files, the five trees renamed, then
    the old file and the mark removed; run again it goes on from the mark. A store in the old
    shape (a file at the top of `/var/conf/mail`, or anything in `/var/mail/_state`) is refused
-   by every `mail` command (`mail_store_old_shape()`); `sd format` no longer makes
+   by every `mail` command (`mail_store_old_shape()`), and so is one that can't be read (it
+   fails closed); the listing skips the `.from` marks and `.new` leftovers; `/var/mail/<uid>`
+   is made private and the user's whoever makes it, and `mail owner` refuses a new owner's
+   that is a link, a file or another user's, and puts theirs right to 0700; `sd format` no longer makes
    `/var/mail/_state` and the mount removes an empty one; the mount makes each user's (and
    root's) `/var/mail/<uid>` 0700 and theirs, as it does homes. Host tests: `test_mail_path.c`
    (the resolver), `test_mail_cmd.c` (the owner's files and modes, a user's own accounts, root

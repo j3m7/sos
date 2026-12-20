@@ -165,6 +165,30 @@ TEST(directories_are_made_down_a_path_as_the_cred_given) {
     CHECK_EQ(mail_make_dirs(&FS_SYSTEM, "/var/mail/1000/_state/work"), FS_OK);   // again
 }
 
+// A user's own /var/mail/<uid> is private and theirs, whoever makes it; the levels below it are
+// the layer's default.
+TEST(a_users_mail_directory_is_private_and_theirs) {
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(mail_make_dirs(&FS_ROOT, "/var/mail/1002/_state/work"), FS_OK);   // root, for a user gone
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/mail/1002", &st), FS_OK);
+    CHECK(st.uid == 1002 && st.gid == 1002 && (st.mode & 07777u) == 0700);
+    CHECK_EQ(mail_make_dirs(&alice_cred, "/var/mail/1000/work"), FS_OK);        // the owner's own
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/mail/1000", &st), FS_OK);
+    CHECK(st.uid == 1000 && (st.mode & 07777u) == 0700);
+    CHECK_EQ(mail_make_dirs(&FS_ROOT, "/var/mail/0/work"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/mail/0", &st), FS_OK);
+    CHECK(st.uid == 0 && (st.mode & 07777u) == 0700);
+    // One that is there already is left as it is.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/mail/1000", 0755), FS_OK);
+    CHECK_EQ(mail_make_dirs(&alice_cred, "/var/mail/1000/other"), FS_OK);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/mail/1000", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777u, 0755u);
+}
+
 int main(void) {
     RUN(a_user_names_its_own_account_by_its_name);
     RUN(a_user_cannot_name_another_users_account);
@@ -174,6 +198,7 @@ int main(void) {
     RUN(a_label_can_be_typed_again);
     RUN(uids_are_directory_names_only_in_one_spelling);
     RUN(directories_are_made_down_a_path_as_the_cred_given);
+    RUN(a_users_mail_directory_is_private_and_theirs);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures ? 1 : 0;
 }

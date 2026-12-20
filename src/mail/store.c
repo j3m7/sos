@@ -276,7 +276,7 @@ const char *mail_store_unmark(const fs_cred_t *who, const mail_ref_t *to) {
 // --- the shape of the store ----------------------------------------------------------------------
 
 static bool missing(fs_err_t err) {
-    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+    return err == FS_NOENT || err == FS_NOPATH;      // a file where a directory goes is not
 }
 
 // The entry after *pos in `dir` into w->ent (name "" at the end), the place after it into *pos.
@@ -305,8 +305,11 @@ const char *mail_store_old_shape(void) {
     const char *old = NULL;
     uint64_t pos = 0;
     uint16_t uid;
+    // Closed: a directory that can't be read is refused, not taken for a good one.
+    static char unread[96];
+    fs_err_t rc;
     // An account's file at the top of /var/conf/mail, or a directory that is no uid's.
-    while (next_entry(w, CARD_MAIL_ACCOUNTS, &pos) == FS_OK && w->ent.name[0]) {
+    while ((rc = next_entry(w, CARD_MAIL_ACCOUNTS, &pos)) == FS_OK && w->ent.name[0]) {
         if (w->ent.kind != FS_KIND_DIR || !mail_uid_name(w->ent.name, &uid)) {
             old = "the card's mail is in the shape from before mail was per user (an account's file "
                   "at the top of /var/conf/mail): root removes /var/conf/mail/* and /var/mail/_state "
@@ -314,9 +317,18 @@ const char *mail_store_old_shape(void) {
             break;
         }
     }
+    if (!old && rc != FS_OK) {
+        snprintf(unread, sizeof(unread), "the card's mail can't be checked: /var/conf/mail: %s",
+                 fs_strerror(rc));
+        old = unread;
+    }
     pos = 0;
     // An account's state in /var/mail/_state: anything inside it.
-    if (!old && next_entry(w, CARD_MAIL_OLD_STATE, &pos) == FS_OK && w->ent.name[0])
+    if (!old && (rc = next_entry(w, CARD_MAIL_OLD_STATE, &pos)) != FS_OK) {
+        snprintf(unread, sizeof(unread), "the card's mail can't be checked: /var/mail/_state: %s",
+                 fs_strerror(rc));
+        old = unread;
+    } else if (!old && w->ent.name[0])
         old = "the card's mail is in the shape from before mail was per user (/var/mail/_state "
               "isn't empty): root removes /var/conf/mail/* and /var/mail/_state (and the old "
               "Maildirs in /var/mail), then adds the accounts again";
@@ -333,6 +345,12 @@ void mail_store_walk_begin(mail_store_walk_t *w, int only) {
         w->inside = true;
         w->uid = (uint16_t)only;
     }
+}
+
+// A `<name>.from` mark of a move in progress, or a `<name>.new` a write left: no account's.
+static bool is_leftover(const char *name) {
+    size_t n = strlen(name);
+    return (n > 5 && !strcmp(name + n - 5, ".from")) || (n > 4 && !strcmp(name + n - 4, ".new"));
 }
 
 mail_walk_t mail_store_walk(mail_store_walk_t *w, mail_ref_t *ref, mail_account_t *a,
@@ -373,7 +391,7 @@ mail_walk_t mail_store_walk(mail_store_walk_t *w, mail_ref_t *ref, mail_account_
         w->inside = false;
         return MAIL_WALK_MORE;
     }
-    if (w->ent.kind == FS_KIND_DIR)
+    if (w->ent.kind == FS_KIND_DIR || is_leftover(w->ent.name))
         return MAIL_WALK_MORE;
     memset(ref, 0, sizeof(*ref));
     ref->uid = w->uid;

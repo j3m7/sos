@@ -59,6 +59,7 @@ src/mail/store.c:there | /var/conf/mail/<uid>/<checked name>, read as the system
 src/mail/store.c:give_to_owner | the account file just written by root, given to its owner (§9)
 src/mail/store.c:mail_store_marked | /var/conf/mail/<uid>/<checked name>.from, read as the system
 src/mail/store.c:next_entry | /var/conf/mail, /var/conf/mail/<uid> and /var/mail/_state, listed as the system: the walk and the old shape's check
+src/mail/mailpath.c:mail_make_dirs | /var/mail/<uid>, just made private by root for a user: given to them (§9)
 src/mail/mailpath.c:mail_owner_cred | root's credential for uid 0, the record for another's: every file call of an account is its owner's (§9)
 src/mail/mail_cmd.c:mail_ref_resolve | an owner with no record (a user gone, or no room): root's for root, else the caller's own
 
