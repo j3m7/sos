@@ -156,18 +156,21 @@ DESCRIPTION
     this one, in this order: a home (a directory of /home) is kept only if a
     user of this configuration has both its name and its owner's number;
     every other home directory is given to root, and stays 0700 (what is
-    inside keeps its old numbers; only root reaches it); every scheduled
-    entry is switched off, root's too ('cron' lists them: look at each before
-    'cron enable'); every staging directory is emptied; and it lists what it
-    kept and what it took, and names the top-level entries of the card that
-    aren't root's. Last it writes this configuration's id to /sys/owners and
-    mounts the card as adopted, so the repair and the users' homes run as at
+    inside keeps its old numbers; only root reaches it), and so is any
+    other entry of /home that isn't a directory; every scheduled entry is
+    switched off, root's too ('cron' lists them: look at each before 'cron
+    enable'; lines of the table that don't load are in the way: it refuses
+    until root has fixed or removed them); every staging directory is emptied
+    whole, files and directories in it; and it lists what it kept and what
+    it took, and names the top-level entries of the card that aren't root's.
+    Last it writes this configuration's id to /sys/owners and mounts the
+    card as adopted, so the repair and the users' homes run as at
     any mount. Root then hands out what was taken ('chown -R', 'rm -r'). A
-    step that fails leaves the card as it was, not adopted, and 'sd adopt'
-    can be run again. It refuses a card without the file (made before
-    owners, or on a computer): on it 'root's' says nothing about who wrote a
-    file, so copy off what is to be kept and run 'sd format'. 'sd adopt' is
-    recorded in the log of changes.
+    step that fails leaves the card not adopted (what was done stays done),
+    and 'sd adopt' can be run again. It refuses a card without the file
+    (made before owners, or on a computer): on it 'root's' says nothing
+    about who wrote a file, so copy off what is to be kept and run 'sd
+    format'. 'sd adopt' is recorded in the log of changes.
 
     ROOM KEPT FOR ROOT. When less than the larger of 16 MB and 1% of the card
     is free, or less than the same share of its files (inodes), an ordinary

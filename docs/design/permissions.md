@@ -889,8 +889,11 @@ Then:
    caller's credential, which it asks again: the homes (a directory of `/home` is kept only if
    a user has its name and its owner's uid; any other is given to root by `stage_put_right()`
    at 0700, and not walked), the per-user mail directories (none yet: a TODO for step 6 in the
-   code), every scheduled entry switched off in the file (`cron_switch_all_off()`, `cron.c`),
-   every `/var/tmp/<uid>` emptied as the system, the top-level entries that aren't root's
+   code), every scheduled entry switched off in the file (`cron_switch_all_off()`, `cron.c`, which refuses
+   a table with lines that don't load, since those can't be switched off in their text),
+   every `/var/tmp/<uid>` emptied whole as the system (`empty_tree()`, which removes links and
+   directories too and fails before the id if it can't), an entry of `/home` that isn't a directory
+   given to root, the top-level entries that aren't root's
    named, then the id written to `/sys/owners` last and `owners_mount()` run on the card, which
    reads it back and repairs, makes the homes and sweeps as a mount does. A step that fails
    stops before the id is written, so `sd adopt` can be run again. A card without the file is
@@ -900,7 +903,8 @@ Then:
    superblock counts, in memory, or `fs_mem`'s) gives the card's size and free space and its
    inodes, cached in `fs.c` and read again when the estimate gets within twice the reserve of
    the line, after 1 MB written or 64 files made, and at a card change; an ordinary
-   credential's `fs_write()` (by a bit the handle keeps from its open), create and `mkdir`
+   credential's `fs_write()` (by a bit the handle keeps from its open), `fs_seek()` past the end
+   (the gap is zeros on the card), create and `mkdir`
    that would leave less than the larger of 16 MB and 1% of the card, or the same share of the
    inodes, is `FS_NOSPC`, and a card under 64 MB (four times the floor) keeps no reserve. The
    open-file table gives an ordinary open 12 of its 16 files and 24 of the 32 handles
