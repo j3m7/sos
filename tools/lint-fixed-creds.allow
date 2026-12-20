@@ -1,0 +1,69 @@
+# The fixed credentials (FS_SYSTEM, FS_ROOT, FS_USER) tools/lint-fixed-creds.py lets src/ use
+# outside src/fs, each with why (docs/design/permissions.md §8): one per line,
+#   <file>:<function> | <reason>      or      <file>:"<text on the line>" | <reason>
+# The system's credential is only for paths the firmware names itself. A path a user typed, or
+# one that came from a file a user can write, is opened as that user. A new entry needs its
+# reason checked in review.
+
+# Whose credential is whose: the mapping itself (files.c), and its defaults for no one.
+src/files/files.c:files_cred_own | root's flagged record and "nobody"'s are the layer's own (users.md §7)
+src/files/files.c:files_cred_of | a uid with no record is "nobody", never another user's or root's
+src/files/files.c:files_cred | no shell, or one on no channel, is "nobody"
+src/ssh/sftp_fs.c:sftp_fs_cred | no session served (a host tool): "nobody"
+src/lua/lua_host.c:"static const fs_cred_t *script_cred = &FS_USER;" | no script running: "nobody" until start_job() sets the starter's
+src/lua/lua_host.c:cred_drop | the script ended: back to "nobody" until the next start
+src/lua/lua_held.c:held_who | a handle no script set (the host tests): "nobody"
+src/lua/lua_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path, looked up as the boot script runs: "nobody" (§8)
+
+# The log files: LOGFILE_DIR and its fixed names, written by the firmware.
+src/core/logfile_fat.c:make_dirs | the log's directory, LOGFILE_DIR
+src/core/logfile_fat.c:logfile_fat_append | the log's own files (logfile.c names them)
+src/core/logfile_fat.c:stat_result | the log's own files
+src/core/logfile_fat.c:logfile_fat_rotate_file | the log's own files and their .old
+src/core/logfile_fat.c:logfile_fat_load_rotated | ROTATED_PATH, the log's own record
+src/core/logfile_fat.c:logfile_fat_save_rotated | ROTATED_PATH, the log's own record
+
+# The test build's PSRAM test file.
+src/core/psramtest_board.c:end_run | M2_FILE, the test's own fixed file
+src/core/psramtest_board.c:m2_step | M2_FILE, the test's own fixed file
+
+# The schedule's table: /var/conf/cron.tab, .part and .old (cron.c names them), root's.
+src/cron/cron_file.c:"#define CRON_CRED (&FS_ROOT)" | cron.tab and its .part and .old, fixed paths only root changes; scripts run on the runner's shell
+
+# The card's check at mount and the TLS roots: fixed paths of the layout.
+src/files/card_check.c:path_kind | LOGFILE_DIR and CARD_TLS_DIR, the layout's fixed directories
+src/files/card_check.c:card_start | CERTSTORE_FILE, the firmware's own roots file
+src/files/card_check.c:card_check_step | CERTSTORE_FILE, the firmware's own roots file
+src/tls/certstore.c:"#define READER (&FS_SYSTEM)" | CERTSTORE_FILE, the trust anchors' fixed file
+
+# The card's layout, owners and homes (step 3): the firmware's own paths and each user's home
+# and staging directory, named from the configuration, never typed.
+src/files/owners.c:owners_write | CARD_OWNERS, /sys/owners
+src/files/owners.c:owners_read | CARD_OWNERS, /sys/owners
+src/files/owners.c:repair_layout | the layout's fixed directories (stage_layout())
+src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
+src/files/owners.c:sweep | /var/tmp's directories, each swept as its user, root's and no user's as the system
+src/files/sdcard.c:format_after | the layout `sd format` makes (stage_make_layout())
+
+# Mail's account files, under MAIL_ACCTS_DIR, named by a checked account name (a-z, 0-9, '-').
+# Root's alone until step 6 gives each account's files the owner's credential (§9).
+src/mail/mail_cmd.c:tab_accounts | MAIL_ACCTS_DIR, for Tab (step 6: the owner's)
+src/mail/store.c:mail_store_load | MAIL_ACCTS_DIR/<checked name> (step 6: the owner's)
+src/mail/store.c:there | MAIL_ACCTS_DIR/<checked name> (step 6: the owner's)
+src/mail/store.c:mail_store_each | MAIL_ACCTS_DIR (step 6: the owner's)
+
+# The manual's install: MAN_DIR and its kept archive, from the firmware's own commit (checked by
+# its SHA-256); a --from file is read as its shell (files_cred()).
+src/man/man.c:start_page | MAN_DIR/<topic>.txt, a page of the checked archive
+src/man/man.c:keep_open | MAN_KEPT, the install's kept archive
+src/man/man.c:scan_start | MAN_DIR, the install's own directory
+src/man/man.c:install_end | MAN_OLD_KEPT, the install's own
+src/man/man.c:download_done | the install's own staged download (keep_open())
+
+# The zones: TZZONE_BUNDLE, the firmware's fixed path; a --from file is read as its shell.
+src/time/tzzone.c:look_up | TZZONE_BUNDLE (its callers' only path)
+src/time/tzzone.c:list | TZZONE_BUNDLE
+src/time/tzzone.c:place_step | TZZONE_DIR
+src/time/tzzone.c:install_from | TZZONE_BUNDLE, the copy staged from the person's file
+src/time/tzzone.c:install_done | TZZONE_BUNDLE
+src/time/tzzone.c:tzzone_tab | TZZONE_BUNDLE, for Tab
