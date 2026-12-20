@@ -12,10 +12,10 @@
 //   next READDIR carries on, then EOF.
 // - What a listing, a STAT and an FSTAT say about each entry, byte for byte as the FatFs port
 //   said it (wolfsftp.c's, before #1196 moved it onto the file layer): the long name, the size's
-//   low 32 bits, the permissions, the times. Two cases changed by the user's decision of
-//   2026-12-12 (docs/design/ext4.md §8, SFTP): a file without FAT's archive bit lists as
-//   -rwxr-xr-x as every other file does, and a date of 0 with a time that isn't 0 lists as a date
-//   of 0 with a time of 0 does.
+//   low 32 bits, the permissions, the times. Changed since: a date of 0 with a time that isn't 0
+//   lists as a date of 0 with a time of 0 does (the user's decision of 2026-12-12, ext4.md §8,
+//   SFTP), and each entry gives its own mode, uid and gid (docs/design/permissions.md §10): the
+//   card's files here are root's, 0644.
 // - A failed allocation while a READDIR is answered, any one of them, never answers EOF for a
 //   directory that has entries, and keeps nothing: ASan and LeakSanitizer see what is left.
 
@@ -431,26 +431,26 @@ TEST(entries_say_what_the_fatfs_port_said) {
 #define ZERO_DATE_LS "Jan  1 00:00"
     char sub_line[256], sub_attrs[96], listing[1024];
     snprintf(sub_attrs, sizeof(sub_attrs),
-             "flags=13 size=%llu perm=040755 atime=1795867200 mtime=1795867200",
+             "flags=15 size=%llu uid=0 gid=0 perm=040755 atime=1795867200 mtime=1795867200",
              (unsigned long long)sub.size);
     snprintf(sub_line, sizeof(sub_line),
              "sub|drwxr-xr-x   ?          0          0 %8llu Nov 28 12:00 sub|%s\n",
              (unsigned long long)sub.size, sub_attrs);
     snprintf(listing, sizeof(listing), "%s%s",
-        "zero.txt|-rwxr-xr-x   ?          0          0        3 " ZERO_DATE_LS " zero.txt|"
-        "flags=13 size=3 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n"
+        "zero.txt|-rw-r--r--   ?          0          0        3 " ZERO_DATE_LS " zero.txt|"
+        "flags=15 size=3 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n"
         // the port: -r--r--r--, perm=0100444
-        "ro.txt|-rwxr-xr-x   ?          0          0        4 Nov 28 12:00 ro.txt|"
-        "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200\n"
+        "ro.txt|-rw-r--r--   ?          0          0        4 Nov 28 12:00 ro.txt|"
+        "flags=15 size=4 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200\n"
         // the port: ----------, perm=0100000
-        "noarc.txt|-rwxr-xr-x   ?          0          0        5 Nov 28 12:00 noarc.txt|"
-        "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200\n"
-        "arc.txt|-rwxr-xr-x   ?          0          0        6 Nov 28 12:00 arc.txt|"
-        "flags=13 size=6 perm=0100755 atime=1795867200 mtime=1795867200\n",
+        "noarc.txt|-rw-r--r--   ?          0          0        5 Nov 28 12:00 noarc.txt|"
+        "flags=15 size=5 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200\n"
+        "arc.txt|-rw-r--r--   ?          0          0        6 Nov 28 12:00 arc.txt|"
+        "flags=15 size=6 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200\n",
         sub_line);
     static const char notime[] =
-        "notime.txt|-rwxr-xr-x   ?          0          0        2 " ZERO_DATE_LS " notime.txt|"
-        "flags=13 size=2 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n";
+        "notime.txt|-rw-r--r--   ?          0          0        2 " ZERO_DATE_LS " notime.txt|"
+        "flags=15 size=2 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE "\n";
     // Both replies' entries as one set: in hash order, which name the second reply holds
     // depends on the order.
     static char both[4096], want[4096], got_sorted[4096], want_sorted[4096];
@@ -472,7 +472,7 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK_STR_EQ(text, notime);
 #endif
     attrs_reply(4, text, sizeof(text));     // the port: perm=0100000
-    CHECK_STR_EQ(text, "flags=13 size=5 perm=0100755 atime=1795867200 mtime=1795867200");
+    CHECK_STR_EQ(text, "flags=15 size=5 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200");
     attrs_reply(5, text, sizeof(text));     // "/": a directory, no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
     attrs_reply(6, text, sizeof(text));
@@ -482,11 +482,11 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK_EQ(status_of(7), FX_FAILURE);
     CHECK(reply(102, 8) != NULL);           // OPEN: a HANDLE
     attrs_reply(9, text, sizeof(text));     // FSTAT; the port: perm=0100444
-    CHECK_STR_EQ(text, "flags=13 size=4 perm=0100755 atime=1795867200 mtime=1795867200");
+    CHECK_STR_EQ(text, "flags=15 size=4 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200");
     attrs_reply(10, text, sizeof(text));    // a date of 0: 1970-01-01
-    CHECK_STR_EQ(text, "flags=13 size=3 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE);
+    CHECK_STR_EQ(text, "flags=15 size=3 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(11, text, sizeof(text));    // the port: atime=mtime=312811200
-    CHECK_STR_EQ(text, "flags=13 size=2 perm=0100755 atime=" ZERO_DATE " mtime=" ZERO_DATE);
+    CHECK_STR_EQ(text, "flags=15 size=2 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
     sh_end();

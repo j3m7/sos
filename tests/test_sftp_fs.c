@@ -636,6 +636,95 @@ TEST(the_root_is_no_entry_to_change) {
     CHECK_EQ(fs_closedir(&d), FS_OK);
 }
 
+// --- modes and owners (docs/design/permissions.md §3, §10) ---------------------------------------
+
+static fs_stat_t stat_of(const char *path) {
+    fs_stat_t st = { 0 };
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    return st;
+}
+
+static char record[256];
+static unsigned records;
+
+static void on_change(const char *what, const char *path, const char *to) {
+    records++;
+    snprintf(record, sizeof record, "%s %s%s%s", what, path, to ? " " : "", to ? to : "");
+}
+
+// An upload takes the client's mode under the mask; a file that is there keeps its own.
+TEST(an_upload_takes_the_clients_mode_under_the_mask) {
+    setup();
+    sftp_fs_serving(1000, true);
+    static const struct { const char *path; unsigned sent, want; } ups[] = {
+        { "/a", 0777, 0755 }, { "/b", 0644, 0644 }, { "/c", 0600, 0600 }, { "/d", 0666, 0644 },
+        { "/e", 0700, 0700 },
+    };
+    for (size_t i = 0; i < sizeof ups / sizeof *ups; i++) {
+        int fd = sftp_fs_open_mode(ups[i].path, SFTP_FS_WRITE | SFTP_FS_CREAT, ups[i].sent);
+        CHECK(fd >= 0);
+        CHECK_EQ(sftp_fs_close(fd), 0);
+        fs_stat_t st = stat_of(ups[i].path);
+        CHECK_EQ(st.mode, ups[i].want);
+        CHECK_EQ(st.uid, 1000);
+        CHECK_EQ(st.gid, 1000);
+    }
+    int fd = sftp_fs_open_mode("/a", SFTP_FS_WRITE | SFTP_FS_CREAT | SFTP_FS_TRUNC, 0600);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(stat_of("/a").mode, 0755);                 // there already: its own mode
+    CHECK_EQ(sftp_fs_mkdir_mode("/dir", 0777), 0);
+    CHECK_EQ(stat_of("/dir").mode, 0755);
+    CHECK_EQ(stat_of("/dir").uid, 1000);
+    CHECK_EQ(sftp_fs_mkdir_mode("/pdir", 0700), 0);
+    CHECK_EQ(stat_of("/pdir").mode, 0700);
+    sftp_fs_serving_end();
+}
+
+// SETSTAT's mode: the owner's and root's; its owner: root's, the same owner passes for anyone.
+// Root's changes are recorded where they aren't to root's own files.
+TEST(setstat_mode_and_owner_rights) {
+    setup();
+    records = 0;
+    sftp_fs_set_change_hook(on_change);
+    sftp_fs_serving(1000, true);
+    int fd = sftp_fs_open_mode("/mine", SFTP_FS_WRITE | SFTP_FS_CREAT, 0644);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_chmod("/mine", 0600), 0);          // the owner
+    CHECK_EQ(stat_of("/mine").mode, 0600);
+    CHECK_EQ(sftp_fs_fchmod(fd, 0640), 0);
+    CHECK_EQ(stat_of("/mine").mode, 0640);
+    CHECK_EQ(sftp_fs_chmod("/old", 0666), -1);          // root's file
+    CHECK_EQ(stat_of("/old").mode, 0644);
+    CHECK_EQ(sftp_fs_chown("/mine", 1000, 1000), 0);    // no change
+    CHECK_EQ(sftp_fs_chown("/mine", 1001, 1001), -1);   // a user gives nothing away
+    CHECK_EQ(sftp_fs_fchown(fd, 0, 0), -1);
+    CHECK_EQ(stat_of("/mine").uid, 1000);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    sftp_fs_serving_end();
+    sftp_fs_serving(1001, true);                        // another user
+    CHECK_EQ(sftp_fs_chmod("/mine", 0666), -1);
+    CHECK_EQ(stat_of("/mine").mode, 0640);
+    sftp_fs_serving_end();
+    CHECK_EQ(records, 0u);
+    sftp_fs_serving(0, true);                           // root
+    CHECK_EQ(sftp_fs_chmod("/old", 0600), 0);
+    CHECK_EQ(records, 0u);                              // root's own file: no record
+    CHECK_EQ(sftp_fs_chmod("/mine", 0644), 0);
+    CHECK_EQ(records, 1u);
+    CHECK(!strcmp(record, "set the mode of /mine 644"));
+    CHECK_EQ(sftp_fs_chown("/mine", 1001, 1001), 0);
+    CHECK_EQ(stat_of("/mine").uid, 1001);
+    CHECK_EQ(records, 2u);
+    CHECK(!strcmp(record, "set the owner of /mine 1001:1001"));
+    fd = sftp_fs_open("/mine", SFTP_FS_READ);           // open: busy
+    CHECK_EQ(sftp_fs_chown("/mine", 0, 0), -1);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    CHECK_EQ(sftp_fs_chown("/mine", 70000, 0), -1);     // no such uid on the card
+    sftp_fs_serving_end();
+    sftp_fs_set_change_hook(NULL);
+}
+
 TEST_MAIN(
     RUN(an_upload_is_synced_once_a_second_has_passed_and_not_before);
     RUN(a_handle_from_an_older_card_no_longer_holds);
@@ -664,4 +753,6 @@ TEST_MAIN(
     RUN(ftruncate_needs_a_handle_open_for_writing);
     RUN(setstat_checks_the_path);
     RUN(the_root_is_no_entry_to_change);
+    RUN(an_upload_takes_the_clients_mode_under_the_mask);
+    RUN(setstat_mode_and_owner_rights);
 )

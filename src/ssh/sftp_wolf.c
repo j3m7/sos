@@ -69,7 +69,7 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
 #define WOLFSSH_O_TRUNC             SFTP_FS_TRUNC
 #define WOLFSSH_O_APPEND            SFTP_FS_APPEND
 #define WOLFSSH_O_EXCL              SFTP_FS_EXCL    // the FatFs port's was 0: lost (#521, F118)
-#define WOPEN(fs, f, m, p)          sftp_fs_open((f), (m))
+#define WOPEN(fs, f, m, p)          sftp_fs_open_mode((f), (m), (p))  // p: the client's mode
 #define WPREAD(fs, fd, b, s, o)     sftp_fs_pread((fd), (b), (s), (o))
 #define WPWRITE(fs, fd, b, s, o)    sftp_fs_pwrite((fd), (b), (s), (o))
 #define WCLOSE(fs, fd)              sftp_fs_close((fd))
@@ -77,7 +77,7 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
 // wolfsftp.c expects (the FatFs port returned FatFs codes, > 0 on failure, where it tests for < 0).
 #define WREMOVE(fs, p)              sftp_fs_remove((p))
 #define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
-#define WMKDIR(fs, p, m)            sftp_fs_mkdir((p))      // no mode on the card yet
+#define WMKDIR(fs, p, m)            sftp_fs_mkdir_mode((p), (m))
 #define WRMDIR(fs, p)               sftp_fs_rmdir((p))
 // The start directory when the server has set none. Never asked: pico-sshd's server.c sets "/"
 // for every session (wolfSSH_SFTP_SetDefaultPath()), and the layer has no current directory.
@@ -98,29 +98,26 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 #define WFWRITE(fs, b, s, a, f)     ((void)(b), (void)(s), (void)(a), (void)(f), 0)
 #define WFSEEK(fs, s, o, w)         ((void)(s), (void)(o), (void)(w), -1)
 
-// Attribute changes (SETSTAT, FSETSTAT, #676): sizes and modification times are set; owner and
-// permission changes are accepted and ignored (as on FAT, which had neither), once the path has
-// passed the write rule (fs_may_change()). See src/ssh/sftp_fs.h.
+// Attribute changes (SETSTAT, FSETSTAT, #676): sizes, modes, owners and modification times are
+// set, each through the write rule (fs_may_change()) and the layer's own rights (permissions.md
+// §3). See src/ssh/sftp_fs.h.
 #define WTRUNCATE(fs, f, sz)        sftp_fs_truncate((f), (sz))
 #define WFTRUNCATE(fs, fd, sz)      sftp_fs_ftruncate((fd), (sz))
 #define WSETTIME(fs, f, a, m)       sftp_fs_settime((f), (m))
 #define WFSETTIME(fs, fd, a, m)     sftp_fs_fsettime((fd), (m))
-#define WCHOWN(fs, f, u, g)         sftp_fs_setstat_check((f))
-#define WFCHOWN(fs, fd, u, g)       sftp_fs_fsetstat_check((fd))
-// Permissions: these stand in for wolfsftp.c's SFTP_SetMode() and SFTP_SetModeHandle() (which
-// would call a chmod). The FatFs port's ff_chmod() turned a mode of exactly 0444 into FAT's
-// read-only flag, which SOS's commands don't show or honour; it was never used.
+#define WCHOWN(fs, f, u, g)         sftp_fs_chown((f), (u), (g))
+#define WFCHOWN(fs, fd, u, g)       sftp_fs_fchown((fd), (u), (g))
+// Permissions: these stand in for wolfsftp.c's SFTP_SetMode() and SFTP_SetModeHandle(), which
+// call a chmod. wolfsftp.c gives the mode's bits of 0777 (WOLFSSH_SFTP_SAFE_MODE).
 #define WOLFSSH_SFTP_SETMODE
 #define WOLFSSH_SFTP_SETMODEHANDLE
 static int SFTP_SetMode(void *fs, char *name, word32 mode) {
     (void)fs;
-    (void)mode;
-    return sftp_fs_setstat_check(name) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
+    return sftp_fs_chmod(name, mode) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
 }
 static int SFTP_SetModeHandle(void *fs, WFD handle, word32 mode) {
     (void)fs;
-    (void)mode;
-    return sftp_fs_fsetstat_check(handle) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
+    return sftp_fs_fchmod(handle, mode) == 0 ? WS_SUCCESS : WS_BAD_FILE_E;
 }
 
 // --- directories: the file layer ---------------------------------------------------------------
@@ -205,20 +202,23 @@ static struct dirent *sftp_readdir(sftp_dir_t *d) {
 // An entry's attributes as the FatFs port gave them: the size's low 32 bits only (its high word
 // was always 0), permissions and the modification time, which is the access time too.
 //
-// Changed on the user's decisions of 2026-12-12 and 2026-12-14 (ext4.md §8, SFTP), as the layer
-// has no FAT attributes and every entry has a date:
-//   - every file is 0100755 (-rwxr-xr-x). The port made a file 0100000, then added 0755 with the
-//     archive bit and 0444 with the read-only or system bit: what every file SOS or a computer
-//     writes has, the archive bit, gives 0100755; a file without it listed as ---------- or
-//     -r--r--r--. Directories are 040755, as before whatever their bits.
+// Changed on the user's decisions of 2026-12-12 and 2026-12-14 (ext4.md §8, SFTP), and for
+// permissions.md §10:
+//   - each entry's own mode, owner and group (uid and gid, as the inode has them), with its kind:
+//     040000 for a directory, 0120000 a link, 0100000 anything else. Until then every file was
+//     0100755 and every directory 040755.
 //   - a time of 0 is a date, 1970-01-01, sent as it is. The port sent 312768000 (1979-11-30, what
 //     its mktime() made of FAT's date 0, which exFAT gave a file being created or emptied).
 static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     WMEMSET(atr, 0, sizeof(WS_SFTP_FILEATRB));
-    atr->flags = WOLFSSH_FILEATRB_SIZE | WOLFSSH_FILEATRB_PERM | WOLFSSH_FILEATRB_TIME;
+    atr->flags = WOLFSSH_FILEATRB_SIZE | WOLFSSH_FILEATRB_PERM | WOLFSSH_FILEATRB_TIME |
+                 WOLFSSH_FILEATRB_UIDGID;
     atr->sz[0] = (word32)st->size;
     atr->sz[1] = 0;
-    atr->per = st->kind == FS_KIND_DIR ? 040755 : 0100755;
+    word32 kind = st->kind == FS_KIND_DIR ? 040000 : st->kind == FS_KIND_LINK ? 0120000 : 0100000;
+    atr->per = kind | (st->mode & 07777);
+    atr->uid = st->uid;
+    atr->gid = st->gid;
     atr->mtime = (word32)st->mtime;
     atr->atime = atr->mtime;
 }

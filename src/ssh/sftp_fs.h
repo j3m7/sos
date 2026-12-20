@@ -59,6 +59,10 @@ const fs_cred_t *sftp_fs_cred(void);
 // `flags` are the SFTP_FS_* above. Returns a descriptor, or -1. Each open file is a heap block
 // (the layer's fs_file_t), at most SFTP_MAX_OPEN with the directory handles (sftp_fs.c).
 int sftp_fs_open(const char *path, int flags);
+// The same, where a file the open makes takes `mode` (the client's, 0644 when it sent none) under
+// the mask: made private (0600), then widened to it (permissions.md §3). A file that is there
+// keeps its mode. sftp_fs_open() is this with 0644.
+int sftp_fs_open_mode(const char *path, int flags, unsigned mode);
 // Read/write at `offset` (the SFTP request's: two words, low first, as wolfSSH's word32[2]);
 // bytes done, or -1.
 int sftp_fs_pread(int fd, unsigned char *buf, int len, const unsigned int *offset);
@@ -81,16 +85,24 @@ int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tes
 int sftp_fs_remove(const char *path);
 int sftp_fs_rename(const char *from, const char *to);
 int sftp_fs_mkdir(const char *path);
+// mkdir with the client's mode (0755 when it sent none), under the mask, as sftp_fs_open_mode().
+int sftp_fs_mkdir_mode(const char *path, unsigned mode);
 int sftp_fs_rmdir(const char *path);
 
-// SETSTAT and FSETSTAT (sftp_wolf.c, #676). Sizes and modification times are set; owner and
-// permission changes, and access times, are accepted and ignored, as when the card was FAT (one
-// time per entry, no owner or Unix permissions). Every one passes the write rule (fs_may_change())
-// for the path (a handle's: the one it was opened with), and the path must exist as an entry: not
-// the root, nor a path ending in "." or "..", which FatFs couldn't stat. Each returns 0, or -1 on
-// failure.
-int sftp_fs_setstat_check(const char *path);    // for an owner or permission change
+// SETSTAT and FSETSTAT (sftp_wolf.c, #676). Sizes, modes, owners and modification times are set;
+// access times are accepted and ignored (one time per entry). Every one passes the write rule
+// (fs_may_change()) for the path (a handle's: the one it was opened with), and the path must
+// exist as an entry: not the root, nor a path ending in "." or "..". Each returns 0, or -1 on
+// failure. A mode is the owner's and root's to set, exactly as sent (an explicit chmod widens
+// past the mask); an owner root's alone, but the owner and group the file has pass for anyone.
+// Root's changes of owner, and of a mode of a file not root's, are recorded (users.md §8.4).
+// The checks alone: the write rule and an entry there.
+int sftp_fs_setstat_check(const char *path);
 int sftp_fs_fsetstat_check(int fd);
+int sftp_fs_chmod(const char *path, unsigned mode);
+int sftp_fs_fchmod(int fd, unsigned mode);
+int sftp_fs_chown(const char *path, uint32_t uid, uint32_t gid);
+int sftp_fs_fchown(int fd, uint32_t uid, uint32_t gid);
 // To `size` bytes: shorter cuts the file; longer adds zeros, up to SFTP_FS_GAP_MAX.
 int sftp_fs_truncate(const char *path, uint64_t size);
 int sftp_fs_ftruncate(int fd, uint64_t size);

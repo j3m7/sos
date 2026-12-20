@@ -11,6 +11,7 @@
 
 #include "ssh/sftp_fs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +22,7 @@
 #include "files/path.h"
 #include "files/samepath.h"
 #include "fs/fs.h"
+#include "shell/shell.h"
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssh/error.h>              // WS_PERMISSIONS
@@ -70,6 +72,13 @@ static void renamed(const char *from, const char *to) {
         changed("renamed into", to, from);
     else
         changed("renamed", from, to);
+}
+
+// A change only root makes outside the protected paths too (users.md §8.4, permissions.md §10):
+// a change of owner, a mode set on a file that isn't root's. `to` says what it became.
+static void recorded(const char *what, const char *path, const char *to) {
+    if (change_hook && serving && serving_valid && shell_user_is_root(serving_uid))
+        change_hook(what, path, to);
 }
 
 const fs_cred_t *sftp_fs_cred(void) {
@@ -157,7 +166,21 @@ static unsigned layer_flags(int flags) {
     return fl;
 }
 
+static int entry_kind(const char *path);
+
+// A file the open makes: private first, then the client's mode under the mask (permissions.md
+// §3: made private and widened, never made wide and narrowed). Only the bits of 0777.
+static void give_mode(const char *path, unsigned mode) {
+    mode &= 0777 & ~FS_UMASK;
+    if (mode != FS_MODE_FILE_PRIVATE)
+        fs_set_mode(sftp_fs_cred(), path, mode);
+}
+
 int sftp_fs_open(const char *path, int flags) {
+    return sftp_fs_open_mode(path, flags, FS_MODE_FILE);
+}
+
+int sftp_fs_open_mode(const char *path, int flags, unsigned mode) {
     if (!(flags & (SFTP_FS_READ | SFTP_FS_WRITE)))
         return -1;
     // Checked on the flags the layer gets: any that may change the card needs the right.
@@ -173,12 +196,18 @@ int sftp_fs_open(const char *path, int flags) {
         // Small (80 B): stays in SRAM, not worth the pool (psram.md §5); HEAP_NET is never bulk
         fs_file_t *f = heap_alloc_in(HEAP_NET, HEAP_FAST, sizeof(fs_file_t));
         char *p = heap_alloc(HEAP_NET, strlen(path) + 1);
+        // Whether the open makes the file: then it takes the client's mode.
+        bool makes = (fl & FS_O_CREATE) && entry_kind(path) < 0;
+        if (makes)
+            fl |= FS_O_PRIVATE;
         if (!f || !p || fs_open(f, who, path, fl) != FS_OK) {
             heap_release(HEAP_NET, f);
             heap_release(HEAP_NET, p);
             return -1;
         }
         strcpy(p, path);
+        if (makes)
+            give_mode(path, mode);
         open_files[fd] = f;
         paths[fd] = p;
         appending[fd] = (fl & FS_O_APPEND) != 0;
@@ -322,10 +351,17 @@ int sftp_fs_rename(const char *from, const char *to) {
 }
 
 int sftp_fs_mkdir(const char *path) {
+    return sftp_fs_mkdir_mode(path, FS_MODE_DIR);
+}
+
+int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
     if (!may_change(path))
         return WS_PERMISSIONS;
-    if (fs_mkdir(sftp_fs_cred(), path) != FS_OK)
+    if (fs_mkdir_flags(sftp_fs_cred(), path, FS_O_PRIVATE) != FS_OK)
         return -1;
+    mode &= 0777 & ~FS_UMASK;
+    if (mode != FS_MODE_DIR_PRIVATE)
+        fs_set_mode(sftp_fs_cred(), path, mode);
     changed("made directory", path, NULL);
     return 0;
 }
@@ -402,6 +438,48 @@ int sftp_fs_setstat_check(const char *path) {
 
 int sftp_fs_fsetstat_check(int fd) {
     return get(fd) && changeable(paths[fd]) ? 0 : -1;
+}
+
+// A client's chmod: the owner's and root's (fs_set_mode() says FS_ACCES to anyone else).
+int sftp_fs_chmod(const char *path, unsigned mode) {
+    static fs_stat_t st;            // 288 bytes; SFTP runs on core 0, one request at a time
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!changeable(path) || fs_stat(who, path, &st) != FS_OK)
+        return -1;
+    if (fs_set_mode(who, path, mode & 07777) != FS_OK)
+        return -1;
+    if (st.uid != 0) {
+        char m[8];
+        snprintf(m, sizeof m, "%o", mode & 07777);
+        recorded("set the mode of", path, m);
+    }
+    return 0;
+}
+
+int sftp_fs_fchmod(int fd, unsigned mode) {
+    return get(fd) ? sftp_fs_chmod(paths[fd], mode) : -1;
+}
+
+// A client's chown: root's alone. The owner and group the file has already are no change, and
+// pass for anyone (a client that sends them back with every SETSTAT).
+int sftp_fs_chown(const char *path, uint32_t uid, uint32_t gid) {
+    static fs_stat_t st;
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!changeable(path) || fs_stat(who, path, &st) != FS_OK)
+        return -1;
+    if (uid == st.uid && gid == st.gid)
+        return 0;
+    if (uid > UINT16_MAX || gid > UINT16_MAX || !fs_cred_is_root(who) ||
+        fs_set_owner(who, path, (uint16_t)uid, (uint16_t)gid) != FS_OK)
+        return -1;
+    char to[24];
+    snprintf(to, sizeof to, "%u:%u", (unsigned)uid, (unsigned)gid);
+    recorded("set the owner of", path, to);
+    return 0;
+}
+
+int sftp_fs_fchown(int fd, uint32_t uid, uint32_t gid) {
+    return get(fd) ? sftp_fs_chown(paths[fd], uid, gid) : -1;
 }
 
 static int truncate_at(int fd, uint64_t size) {
