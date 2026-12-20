@@ -94,7 +94,12 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   are logged; the rest are counted and reported. `lua ps` and `lua stop` work on whatever runs, and `lua stop` and the path and arguments `lua ps`
   shows are for the script's starter and root (`lua_may_control()`, lua_rights.c: `start_job()`
   records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
-  the boot is "nobody"'s);
+  the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `script_cred`
+  (permissions.md §8): `files_cred_own(lua_script_uid(sh))`, the starter's record with root's,
+  cron's runner's and no shell's turned into "nobody", and the start refused when the table has
+  no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
+  goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
+  (`lua_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
   a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
 - **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. Never from a card
@@ -153,15 +158,16 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `coroutine.close()`: core 0 then drops the request when the next one starts, when a prompt line
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its 128 KB.
-- **File rights:** script file changes pass `files_write_allowed()` with no shell, so a script
-  has an ordinary user's rights even when started by root or on the console. Root's extra rights
-  (`/sys`, `/var/conf`) are for what root types, not for code it runs. Once the script's shell is gone,
+- **File rights:** script file changes pass `fs_may_change()` with the script's credential
+  (`script_cred`), so a script has its starter's rights, an ordinary user's, and "nobody"'s when
+  root or the console started it. Root's extra rights (`/sys`, `/var/conf`) are for what root
+  types, not for code it runs. Once the script's shell is gone,
   its requests change nothing.
 
 ## Files
 
 `sos.rename` and `sos.stat` are requests of their own (`LR_RENAME`, `LR_STAT`); a rename checks
-both paths with `files_write_allowed()`, and refuses one entry (the same path, or one file under
+both paths with `fs_may_change()` as the script, and refuses one entry (the same path, or one file under
 two names) or a directory moved into itself (`samepath_move()`, #492). `sos.copy` first asks core
 0 whether `from` and `to` are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4
 KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME` with
@@ -173,7 +179,9 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 `sdcard_info()`.
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
-2) as `FS_USER`, whoever started the script; nothing on core 1 calls it. Results are worded by
+2) as the script, `script_cred` (above): `lua_held.c` takes it in `lua_held_t.who`,
+`lua_hash_file()` and `samepath_move()` as an argument, and writes ask `fs_may_change()` with
+it; nothing on core 1 calls the layer. Results are worded by
 `fs_strerror()`.
 
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host

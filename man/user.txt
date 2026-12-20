@@ -34,7 +34,9 @@ DESCRIPTION
     shown with the uid's number where the name was; the command says so.
     Root decides what becomes of them ('chown -R', 'rm -r'): a user added
     again by the same name has a new uid, and the mount leaves the old home
-    alone.
+    alone. Nothing runs on as the user: a Lua script they started, 'lua -b'
+    included, is stopped, their shells' jobs end with the sessions, and
+    whatever still holds their identity goes on as "nobody".
 
     Users are kept in the saved configuration. The login name picks the user:
     'ssh alice@<device-ip>' logs in as alice if alice is a user and the key
