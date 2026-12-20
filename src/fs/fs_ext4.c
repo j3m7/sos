@@ -1556,8 +1556,16 @@ static fs_err_t e_set_mode(const char *path, unsigned mode) {
         return FS_NOENT;
     if (ro)
         return FS_ROFS;
+    // Joins the group, as stamp() does (#1457): a transaction of its own cost about 140 ms, and
+    // SFTP's upload (private, then widened) paid it on every file. It changes one inode and
+    // allocates nothing, so GROUP_PLAIN. A power cut loses the change with the group: with the
+    // create it was grouped with, the file goes too, private as it began; a mode set on an
+    // older file is lost alone, and the file keeps its old mode (a chmod that narrows one is
+    // the same risk as any group's, bounded by its age; sync, fsync or close ends it sooner).
     call_start();
-    return call_end(ext4_mode_set(path_a, mode & 07777), true);
+    group_join(GROUP_PLAIN);
+    int r = ext4_mode_set(path_a, mode & 07777);
+    return call_end(group_joined(r, 0), true);
 }
 
 static fs_err_t e_set_owner(const char *path, uint16_t uid, uint16_t gid) {
@@ -1569,8 +1577,10 @@ static fs_err_t e_set_owner(const char *path, uint16_t uid, uint16_t gid) {
         return FS_NOENT;
     if (ro)
         return FS_ROFS;
-    call_start();
-    return call_end(ext4_owner_set(path_a, uid, gid), true);
+    call_start();                               // joins like e_set_mode() (#1457)
+    group_join(GROUP_PLAIN);
+    int r = ext4_owner_set(path_a, uid, gid);
+    return call_end(group_joined(r, 0), true);
 }
 
 static fs_err_t e_space(uint64_t *total, uint64_t *free_bytes) {
