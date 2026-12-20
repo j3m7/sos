@@ -110,8 +110,8 @@ SOS keeps its own data in two trees; everything else on the card is yours
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
-| `/var/conf/mail/<name>` | mail accounts |
-| `/var/mail/<account>/` | mail (Maildir++); sync state in `/var/mail/_state/<account>/` |
+| `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
+| `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
 | `/var/inbox/` | files uploaded by any user: nothing installs from here, because any user can write it (`man install --from` and `timectl zone install --from` take their file from `/var/conf` or `/sys`, where only root writes: `tools/man-install.sh root@<host>` and `tools/tz-install.sh root@<host>` upload there) |
 

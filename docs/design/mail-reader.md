@@ -32,8 +32,9 @@ of the existing jobs.
 ## 2. Entry and account (decision 1)
 
 `mail` with no arguments prints usage and fails today (`run_mail`, mail_cmd.c:1874; `usage`
-:1857). There is no default account: accounts are files, listed by `mail_store_each()` (store.c:194,
-at most 16). **Decision:** no arguments (and `mail open <account> [<folder>]`, new, with Tab
+:1857). There is no default account: accounts are files, listed by `mail_store_each()` (store.c). Since
+permissions.md §9 (step 6) the reader lists the caller's own accounts only (root's, for root), and keeps its own cap of 16 (`READER_ACCOUNTS_MAX`); `mail accounts` is a job with
+no cap. **Decision:** no arguments (and `mail open <account> [<folder>]`, new, with Tab
 completion beside the other verbs, mail_cmd.c:1935) open the reader. With no account: "no mail
 account (mail add <name>)". With one valid account: its INBOX. With several: a list view of the
 accounts first (an `fslist`, one row per name, Enter opens the account's INBOX on top). The stack

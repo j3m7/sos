@@ -6,6 +6,7 @@ SYNOPSIS
     mail open <name> [<folder>]
     mail accounts
     mail add <name>                       (root)
+    mail owner <user>/<name> <user>       (root)
     mail check <name>
     mail folders <name>
     mail sync <name> [<folder>]
@@ -21,6 +22,9 @@ SYNOPSIS
     mail send <name> <draft>
     mail sent <name> server|append        (root)
     mail remove <name>                    (root)
+
+    Every <name> is the caller's own account; root names another user's as
+    <user>/<name>, or <uid>/<name> for a user who is gone.
 
 DESCRIPTION
     Mail on the board is being built in phases. So far: accounts (adding
@@ -49,14 +53,16 @@ DESCRIPTION
     server keep the copy of sent mail in Sent (sent server); for other
     providers SOS adds the copy itself (sent append; see SENDING).
 
-    'mail accounts' lists the accounts: name, IMAP server and port, SMTP
-    server and port, user, From address, how many messages each folder
-    will keep (500) and who keeps sent mail's copy. It never shows a
-    password. An account added before SMTP existed shows as unreadable:
-    remove it and add it again. '(password won't open)' after an account
-    means the board can no longer open it: the configuration was erased,
-    the card was moved from another board, or the file was changed. Add
-    it again.
+    'mail accounts' lists the caller's accounts (root's lists everyone's,
+    as <user>/<name>, which can be typed again): name, IMAP server and
+    port, SMTP server and port, user, From address, how many messages each
+    folder will keep (500) and who keeps sent mail's copy. It never shows
+    a password. It does a few accounts at a time, so a long list doesn't
+    hold the board. An account made before accounts were per user shows as
+    unreadable: remove it and add it again. '(password won't open)' after
+    an account means the board can no longer open it: the configuration
+    was erased, the card was moved from another board, or the file was
+    changed. Add it again.
 
     'mail check <name>' logs in to the IMAP server and then the SMTP
     server with the stored password and out again, sending nothing, and
@@ -104,8 +110,8 @@ DESCRIPTION
     damaged): a sync indexes about a minute's worth per folder, some 1,300
     messages on a typical card, so a folder that keeps 500 is indexed by
     its first sync, and one that keeps 2,000 by its second. To rebuild an
-    index, remove its file (/var/mail/_state/<name>/<folder>.idx) and
-    sync. A message whose file was removed by hand keeps its line until
+    index, remove its file (/var/mail/<uid>/_state/<name>/<folder>.idx)
+    and sync. A message whose file was removed by hand keeps its line until
     the next sync downloads it again; one with neither shows '(not on the
     card)'. 'mail read <name> <n>
     [<folder>]' shows message n of that list in the pager: its Date, From,
@@ -126,7 +132,7 @@ DESCRIPTION
 
     'mail save <name> <n> <part> [<folder>]' writes one part of message n
     (an attachment, by the part number 'mail read' lists) to
-    /var/mail/_saved/<name>/, decoded from the way it was sent: the file
+    /var/mail/<uid>/_saved/<name>/, decoded from the way it was sent: the file
     holds the attachment's own bytes. The file is named after the
     attachment, made safe: no directories, none of the characters Windows
     and FAT file names refuse, no hidden names; a part without a usable name
@@ -224,7 +230,7 @@ THE READER
     and a save that failed (nothing saved yet) asks nothing. Leaving the
     editor without saving sends nothing and keeps the draft. The question
     holds no lock: when it is given up (l, e, Ctrl-C, q, the session
-    ending) the built message in /var/mail/_out/<name>/ is removed; with
+    ending) the built message in /var/mail/<uid>/_out/<name>/ is removed; with
     the card out or another one in it can't be, and stays there. While a
     built message waits for its question no key acts. A refusal ('busy: a
     mail command is running in another shell', 'not enough free memory to
@@ -253,7 +259,7 @@ THE READER
 
 SENDING
     'mail compose <name> [<draft>]' makes a draft in
-    /var/mail/_drafts/<name>/ (draft-1, draft-2, ... unless named: 1-32 of
+    /var/mail/<uid>/_drafts/<name>/ (draft-1, draft-2, ... unless named: 1-32 of
     a-z, 0-9, '-' and '_') and opens it in the editor. Quitting the editor
     sends nothing. A draft is a few header lines, an empty line and the
     text:
@@ -295,7 +301,7 @@ SENDING
     others), the subject, the size, the server, and the text's first
     lines. It sends only after you type 'yes', in every shell. What goes
     out is exactly what was shown: the message is kept in
-    /var/mail/_out/<name>/ while it's sent, and if those bytes change
+    /var/mail/<uid>/_out/<name>/ while it's sent, and if those bytes change
     before the end, it isn't sent. It then says one of three things:
       sent             the draft is removed;
       not sent         the server refused (it says which address or why),
@@ -311,37 +317,64 @@ SENDING
     append) SOS then logs in to the IMAP server and adds the same bytes,
     checked again, to the folder marked as Sent, marked read; if that
     fails the message is still sent, and its copy stays in
-    /var/mail/_out/<name>/. 'mail add' picks sent server for Gmail and
+    /var/mail/<uid>/_out/<name>/. 'mail add' picks sent server for Gmail and
     sent append for others; 'mail sent <name> server|append' changes it
     (if both happen, you get two copies in Sent; if neither, none). A send
     needs the clock set: the message's date and the server's certificate
     both depend on it.
 
 WHERE ACCOUNTS ARE KEPT
-    Each account is a file, /var/conf/mail/<name>, on the SD card. Only
-    root may change /var/conf (and /var itself): other users' shells and
-    SFTP can read it but not write it, so a session that gets in as an
-    ordinary user can't point an account at another server. The mail is
-    kept in /var/mail/<name>/ as a
-    Maildir (INBOX there, other folders as /var/mail/<name>/.<folder>/),
-    one file per message in cur/, and what sync knows about each folder in
-    /var/mail/_state/<name>/. Any shell may change those: deleting them
-    only means the next sync downloads again.
+    Mail is per user. An account is a user's and a name: two users may
+    both have one called 'work', and a user has only their own (another
+    user's doesn't exist for them). Each account is a file,
+    /var/conf/mail/<uid>/<name>, on the SD card: the directory is root's
+    and closed, the file is its owner's. Only root may change /var/conf
+    (and /var itself): other users' shells and SFTP can't write it, so a
+    session that gets in as an ordinary user can't point an account at
+    another server. The mail is kept in the user's own closed directory,
+    /var/mail/<uid>/: the account's Maildir <name>/ (INBOX there, other
+    folders as <name>/.<folder>/), one file per message in cur/, and
+    what sync knows about each folder in _state/<name>/; drafts in
+    _drafts/<name>/, built messages in _out/<name>/ and saved parts in
+    _saved/<name>/. Everything of an account is made, read and changed
+    with its owner's rights, whoever typed the command: root syncing
+    alice/work leaves alice's files hers. Deleting the state only means
+    the next sync downloads again. Root's own accounts are under uid 0.
+
+    A card whose mail is in the shape from before mail was per user (an
+    account's file at the top of /var/conf/mail, or something in
+    /var/mail/_state) is refused by every mail command, saying so: root
+    removes /var/conf/mail/* and /var/mail/_state (and the old Maildirs in
+    /var/mail), then adds the accounts again. Nothing is moved.
 
     The password in the file is sealed (AES-256-GCM) with a key that comes
     from this board's root secret and its configuration's owner secret, and
-    it is bound to the account's name, both servers and ports, user name
-    and From address. So the card alone gives nobody the password, a file
+    it is bound to the account's owner, name, both servers and ports, user
+    name and From address. So the card alone gives nobody the password, a file
     edited to name another server or another From address won't open, and
     'config reset' (which erases the owner secret) makes every stored
     password unopenable. 'mail add' refuses until the board has been set
     up and its configuration saved.
 
 ROOT ONLY
-    'mail add', 'mail sent' and 'mail remove': they change the accounts,
-    and 'mail add' asks for the account's password (no echo; over SSH it
-    travels inside the encrypted session). Each is recorded in the auth log
-    with who made it.
+    'mail add', 'mail sent', 'mail remove' and 'mail owner': they change the
+    accounts, and 'mail add' asks for the account's password (no echo; over
+    SSH it travels inside the encrypted session). Each is recorded in the
+    auth log with who made it. Root adds an account for a user as
+    'mail add <user>/<name>'.
+
+    'mail owner <user>/<name> <user>' gives an account, with its mail,
+    drafts and saved files, to another user. It takes the board's one mail
+    session and is refused while another mail command runs. The new owner's
+    account file is written first, with its password sealed again for them
+    (never asked for) and marked as arriving; then every file is given to
+    the new owner, one at a time, with the count shown every 500 files (a
+    job: Ctrl-C stops it); then the directories are moved into the new
+    owner's and the old file and the mark are removed. After a stop or a
+    power cut, run it again: it finds the mark and goes on. It is refused
+    when the new owner already has an account of that name, or mail kept
+    under that name (a removed account's mail stays: remove it first). A
+    reader that has the account open finds its paths gone at its next act.
 
     One question at a time, each kind by itself: while another shell has a
     'mail add' question open, a second 'mail add' says 'busy: <who> has a

@@ -36,24 +36,49 @@ only) deletes the file. One mail session runs at a time on the board (a TLS conn
 
 `store.c`, `change.c`, `answered.c`, `mail_read.c`, `mime_view.c`, `mail_save.c`, `outbox.c`,
 `mail_send.c`, `sync.c` and `mail_cmd.c` go through the file layer (`src/fs`, docs/design/ext4.md
-§8, #1197). The account files are root's, in the protected `/var/conf`. Writes come only from root
-commands (`mail add`, `mail remove`, `mail sent`) and go as the shell (`files_cred()`, a `who`
-argument to `mail_store_add()`, `_set_sent()` and `_remove()`); reads are SOS's own, of its
-settings for any shell's mail, and go as `FS_SYSTEM` (as tls reads its roots). `change.c` and
-`answered.c` work under `/var/mail` as the cred of the shell that started the mail work
-(`files_cred()`): `mail_change_t.who`, and a `who` argument to `mail_targets_add()` and the
-`mail_answered_*()` calls. Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`,
-`mail read` and the other commands' message lookup), `mime_view.c` (the render and its view file,
-private, in the user's staging directory `/var/tmp/<uid>`) and `mail_save.c` go through the layer as the shell that runs the command
-(`files_cred()`), taken once when the job starts. `mail_send.c` (`mail compose`, `mail drafts`,
-`mail send`, `mail reply`) does the same: `mail send` keeps its shell's cred with the question
-(`pending_t.who`) for the build, the send that follows and the settle, and passes it to every
-`outbox_*()` call that touches the card (a `who` argument). `sync.c` goes as `mail sync`'s shell
-(cron's runner shell for a cron job), whose cred `mail_cmd.c` takes once when the command starts
-and gives every folder's sync (`mail_sync_opts_t.who`), and with which it reads the account's move
-targets file. `mail_cmd.c`'s own calls: `mail add`'s claim of the sync state (the owner stamp, the
-old mailbox's states removed) goes as the shell (a root shell's: `FS_ROOT`); Tab's account names
-list the accounts directory as `FS_SYSTEM`, as `store.c` reads it.
+§8, #1197). Mail is per user (docs/design/permissions.md §9, step 6): an account is a user's and a
+name, and `mailpath.c` is the one place that builds its paths and turns what a caller typed into
+(uid, name). The account's file is `/var/conf/mail/<uid>/<name>` (directory root's, 0700; file its
+owner's, 0600), everything else of it is in the user's own `/var/mail/<uid>/` (0700): the Maildir
+`<name>/`, `_state/<name>/`, `_drafts/<name>/`, `_out/<name>/` and `_saved/<name>/`. Nothing else
+puts `/var/mail` and a name together (`cardpaths.h` has only the parts).
+
+The resolver (`mail_ref_parse()`, `mail_cmd.c`'s `mail_ref_resolve()`): `work` is the caller's own
+account (the caller's uid is the shell's, except cron's runner, which acts as root until step 8:
+the accounts it syncs are root's); `<user>/<name>` or `<uid>/<name>` is another user's and only
+root may type it; a user is never told whether another user has an account. The uid in a path
+always comes from the resolver, the name from `mail_name_ok()`, so nothing typed chooses a
+directory. The reference (`mail_ref_t`) carries the owner's credential (`files_cred_own()`; root's
+for uid 0; the caller's when the owner has no record), and **every file call for an account runs
+with it**, whoever typed the command: `mail_change_t.who`, the `who` of `mail_store_*()`, of
+`mail_save_start()`, of `outbox_*()`, `mail_sync_opts_t.who`, and the `mail_ref_t` that
+`answered.c` and `mail_read.c` take. `mail_cmd.c`'s own calls (`mail add`'s claim of the sync
+state, the stamps) go as the owner too. The account files are the exception, as §9 has it: read
+as `FS_SYSTEM` (the directories are root's), written by the root shell that runs `mail add`,
+`mail sent` or `mail remove` and then given to their owner (`store.c`'s `give_to_owner()`).
+Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`, `mail read` and the other
+commands' message lookup), `mime_view.c` (the render and its view file, private, in the user's
+staging directory `/var/tmp/<uid>`) and `mail_save.c` are the account owner's for the mail and
+the shell's for the staging. `mail send` keeps the account's reference with the question
+(`pending_t.ref`) for the build, the send that follows and the settle.
+
+`mail accounts` is a job (`accounts_step()`): `mail_store_walk()` gives one account per pass of
+the main loop (a user's own, or all of them for root, shown as `alice/work`), so there is no cap
+on how many accounts there are; the reader's list of accounts keeps its own (`READER_ACCOUNTS_MAX`).
+A store in the shape from before mail was per user (an account file at the top of
+`/var/conf/mail`, or anything in `/var/mail/_state`) is refused by every `mail` command
+(`mail_store_old_shape()`): nothing is moved, root removes it and adds the accounts again. An empty
+`/var/mail/_state` is removed at mount (`files/owners.c`), and `sd format` no longer makes it.
+
+`mail_owner.c` (`mail owner <user>/<name> <user>`, root): takes the one mail session; seals the
+password again for the new owner (open with the old seal, seal with the new, never asked for);
+writes the new account file with a mark (`<name>.from`, holding the old uid) beside it; then a job
+gives the five trees' inodes to the new owner one at a time (the count every 500 files),
+renames them into the new owner's `/var/mail/<uid>/`, removes the old file and last the mark. A run
+that was stopped goes on from the mark, and without it a destination with an account of that name,
+or mail kept under it, is refused. `sd adopt` (`files/owners.c`'s `adopt_mail()`) treats each
+`/var/mail/<uid>` as that uid's home: kept if the home was, else root's, 0700; `mail owner` hands
+out what root took.
 
 ## `sync.c`, `state.c`, `maildir.c`: copying a folder to the card (2c)
 
@@ -337,7 +362,7 @@ One SMTP submission session (docs/design/email-send.md §5.1) over `mail_io_t`, 
 ## `outbox.c`, `mail_send.c`: mail compose, drafts, send (phase 4b)
 
 - **`outbox.c`** (pure C over the file layer and wolfCrypt; `test_mail_outbox` on a RAM card with
-  the fake SMTP server) builds `/var/mail/_out/<account>/<id>.eml` from a draft in bounded steps.
+  the fake SMTP server) builds `/var/mail/<uid>/_out/<account>/<id>.eml` from a draft in bounded steps.
   - One `draft_t` serves both parses, and a SHA-256 digest compares their shape and envelope.
   - The draft is held open for the whole build, so the layer's open-file table refuses anyone
     writing it meanwhile.
@@ -407,19 +432,23 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 
 ## `account.c`: account files (pure C, host tested, fuzzed)
 
-One file per account, `/var/conf/mail/<name>`, in a strict `key=value` layout (account.h has it
-line by line): every value has one spelling, so what parses formats back to the same bytes and
-the lines the password is bound to are exactly what the file says. `/var/conf` is a protected
-path (files/path.h): only root changes it, so a session that gets in as an ordinary user can't
-point an account at another server. The mail, in `/var/mail/<account>/`, and its sync state, in
-`/var/mail/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2).
+One file per account, `/var/conf/mail/<uid>/<name>`, in a strict `key=value` layout (account.h has
+it line by line; version 3): every value has one spelling, so what parses formats back to the same
+bytes and the lines the password is bound to are exactly what the file says. The owner is the
+directory's, never a line of the file, but the bound lines gain `owner=<uid>`, so a file copied
+into another user's directory opens nothing. Files of versions 1 and 2 are refused ("made before
+accounts were per user: remove the account and add it again"). `/var/conf` is a protected path
+(files/path.h): only root changes it, so a session that gets in as an ordinary user can't point an
+account at another server. The mail, in `/var/mail/<uid>/<account>/`, and its sync state, in
+`/var/mail/<uid>/_state/<account>/`, aren't protected (docs/design/fs-layout.md §2); they are the
+user's own.
 
 ## `mailseal.c`, `mailkey.c`: the sealed password
 
 The app password is kept on the card sealed (AES-256-GCM, core/seal.h) under the account key (one per board and owner):
 HKDF-SHA256 of the mail seal base (`KEYPROV_MAIL_SEAL_BASE`, from the root secret, derived at
 boot before the key provider locks) salted with the owner secret. The associated data is the
-account's `v`, `name`, `host`, `port` and `user` lines, so an edited or renamed file doesn't open,
+account's `v`, `owner`, `name`, `host`, `port` and `user` lines, so an edited or renamed file doesn't open,
 a card read elsewhere gives nothing, and `config reset` (which erases the owner secret) makes
 every stored password unopenable. `mailseal.c` is the pure part (host tested); `mailkey.c` holds
 the base key and refuses while the board has no owner secret.
