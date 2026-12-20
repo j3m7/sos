@@ -12,8 +12,10 @@
 #include <time.h>
 
 #include "chat/chat.h"
+#include "core/config.h"
 #include "core/resetwhy.h"
 #include "core/settings.h"
+#include "files/files.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "hardware/structs/powman.h"
@@ -105,14 +107,45 @@ const char *cron_port_session(const shell_t *sh) {
     return name;
 }
 
+bool cron_port_user(uint16_t uid, char *name, size_t size) {
+    if (uid == CONFIG_UID_ROOT) {
+        snprintf(name, size, "root");
+        return true;
+    }
+    const char *n = uid == SHELL_UID_NOBODY ? NULL : config_user_name(settings(), uid);
+    if (!n)
+        return false;
+    snprintf(name, size, "%s", n);
+    return true;
+}
+
+int cron_port_uid(const char *name) {
+    return config_user_find(settings(), name);
+}
+
+const fs_cred_t *cron_port_cred(uint16_t uid) {
+    return files_cred_own(uid);
+}
+
+void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
+    files_home_dir(uid, name, out, cap);
+}
+
+const char *cron_port_untrusted(uint16_t uid, const char *path) {
+    const fs_cred_t *who = files_cred_own(uid);
+    return who ? files_untrusted_why(who, uid, path) : NULL;
+}
+
 const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
-                                uint32_t *handle) {
+                                uint16_t uid, const char *name, uint32_t *handle) {
 #if SOS_HAVE_LUA
-    return lua_host_start_bg(path, tag, opts, handle);
+    return lua_host_start_bg(path, tag, opts, uid, name, handle);
 #else
     (void)path;
     (void)tag;
     (void)opts;
+    (void)uid;
+    (void)name;
     (void)handle;
     return "this build has no Lua";
 #endif

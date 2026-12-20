@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Scheduled tasks (#673, docs/design/cron.md): the table of up to 16 entries kept in
-// /var/conf/cron.tab, the once-a-minute tick, the one task that runs at a time on a
-// runner shell with no rights, with its output in the log, the time limit, the crash marker, and the `cron`
+// /var/conf/cron.tab, each its user's (root's by default), the once-a-minute tick, the one task
+// that runs at a time on a runner shell that is its entry's user, with its output in the log, the time limit, the crash marker, and the `cron`
 // command. The schedule maths is cron_sched.h; what it needs from the board is cron_port.h.
 #ifndef SOS_CRON_H
 #define SOS_CRON_H
@@ -22,12 +22,19 @@ bool cron_task_running(void);
 // End the running task and free everything cron holds (tests).
 void cron_reset(void);
 
-// Is this shell cron's runner (the shell a task's lines run on, with no user)?
+// Is this shell cron's runner (the shell a task's lines run on)? It has its entry's user
+// (docs/design/permissions.md §8.1): root for an entry of root's, so "is the runner" says nothing
+// about rights, only that no one is typing.
 bool cron_is_runner(const shell_t *sh);
 
-// May `sh` run `reboot` or `poweroff`: root, or cron's runner, so that a scheduled restart keeps
-// working until a schedule per user gives each entry its own owner (permissions.md §15, step 8).
-// Otherwise refuses, naming `what`, and fails the job; false.
+// A user is no longer one (`user del`, `config reset`): their entries are removed and saved, and
+// the task running for them is stopped. uid CRON_ALL_USERS is every user that isn't root. Returns
+// the entries removed; *stopped says whether a task was running for them.
+#define CRON_ALL_USERS 0xffffu
+unsigned cron_user_removed(uint16_t uid, bool *stopped);
+
+// May `sh` run `reboot` or `poweroff`: root (a root entry's runner is root's). Otherwise refuses,
+// naming `what`, and fails the job; false.
 bool cron_restart_allowed(shell_t *sh, const char *what);
 
 // A `reboot` from cron's runner (a task's line, or a line of a script it runs) is refused in the
@@ -38,14 +45,16 @@ bool cron_restart_allowed(shell_t *sh, const char *what);
 #define CRON_REBOOT_MIN_S 600
 bool cron_reboot_refused(const shell_t *sh, unsigned *up_s);
 
-// Every entry of the table on the mounted card switched off ("off" in /var/conf/cron.tab), for
-// `sd adopt` (docs/design/permissions.md §6): the card is not adopted yet, so cron has read the
-// table without running from it, and root looks at each entry before `cron enable` turns it on.
-// Root's entries too: they would run as root. NULL with the number switched off in *count (0 for
-// a table with none, or none on), or why: the table couldn't be read or written, or it has lines
-// that don't load (kept as they are; they can't be switched off, so root removes them first).
-// Then it is as it was. No task runs from a card that isn't adopted, so none is stopped.
-const char *cron_switch_all_off(unsigned *count);
+// `sd adopt` (docs/design/permissions.md §6, §8.1): every entry of root's on the mounted card
+// switched off ("off" in /var/conf/cron.tab), and every entry that isn't root's removed. The card
+// is not adopted yet, so cron has read the table without running from it; the uids in it are the
+// card's, which the users here may not be, and root's entries would now run as root, so root looks
+// at each before `cron enable` turns it on. NULL with the number of root's switched off in *count
+// and of users' removed in *removed (0 for a table with none, or none on), or why: the table
+// couldn't be read or written, or it has lines that don't load (kept as they are; they can't be
+// switched off, so root removes them first). Then it is as it was. No task runs from a card that
+// isn't adopted, so none is stopped.
+const char *cron_switch_all_off(unsigned *count, unsigned *removed);
 
 // The `cron` command, for shell.c's tables.
 extern const shell_cmd_t cron_commands[];

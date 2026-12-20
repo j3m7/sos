@@ -167,8 +167,41 @@ static bool fs_op(void) {
 static const char *run_refused_path;
 static const char *run_refused_why;
 static int probes;
-const char *cron_port_may_run(const char *path) {
+static uint16_t probe_uid = 9999;       // whose credential the last probe was for
+// Who may be an entry's user (§8.1), their credentials and homes: root, alice 1000 and bob 1001.
+// no_cred_uid: a user the credential table has no record for. removed_uid: a user taken away.
+static const fs_cred_t root_cred = {.uid = 0, .gid = 0, .flags = FS_CRED_ROOT};
+static fs_cred_t creds[2] = {{.uid = 1000, .gid = 1000}, {.uid = 1001, .gid = 1001}};
+static int no_cred_uid = -1, removed_uid = -1;
+static const char *untrusted_path, *untrusted_why;
+static char untrusted_asked[64];
+bool cron_port_user(uint16_t uid, char *name, size_t size) {
+    const char *n = uid == 0 ? "root" : uid == 1000 ? "alice" : uid == 1001 ? "bob" : NULL;
+    if (!n || (int)uid == removed_uid)
+        return false;
+    snprintf(name, size, "%s", n);
+    return true;
+}
+int cron_port_uid(const char *name) {
+    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? 1000 : !strcmp(name, "bob") ? 1001 : -1;
+}
+const fs_cred_t *cron_port_cred(uint16_t uid) {
+    if (uid == 0)
+        return &root_cred;
+    if ((int)uid == no_cred_uid)
+        return NULL;
+    return uid == 1000 ? &creds[0] : uid == 1001 ? &creds[1] : NULL;
+}
+void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
+    snprintf(out, cap, "%s%s", uid ? "/home/" : "/", uid ? name : "");
+}
+const char *cron_port_untrusted(uint16_t uid, const char *path) {
+    snprintf(untrusted_asked, sizeof(untrusted_asked), "%u %s", (unsigned)uid, path);
+    return untrusted_path && !strcmp(untrusted_path, path) ? untrusted_why : NULL;
+}
+const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     probes++;
+    probe_uid = who->uid;
     if (!run_refused_why || (run_refused_path && strcmp(path, run_refused_path)))
         return NULL;
     return run_refused_why;
@@ -312,10 +345,14 @@ static int lua_state = CRON_LUA_RUNNING, lua_stops;
 static uint32_t lua_handle;
 static lua_opts_t lua_opts;                 // the last start's -p and -m
 
+static uint16_t lua_uid = 9999;             // the last start's user
+static char lua_user[16];
 const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
-                                uint32_t *handle) {
+                                uint16_t uid, const char *name, uint32_t *handle) {
     if (lua_refuse)
         return lua_refuse;
+    lua_uid = uid;
+    snprintf(lua_user, sizeof(lua_user), "%s", name);
     lua_opts = *opts;
     snprintf(lua_path, sizeof(lua_path), "%s", path);
     snprintf(lua_tag, sizeof(lua_tag), "%s", tag);
@@ -571,6 +608,12 @@ static void fresh(void) {
     read_fails = NULL;
     run_refused_path = run_refused_why = NULL;
     probes = 0;
+    probe_uid = 9999;
+    no_cred_uid = removed_uid = -1;
+    untrusted_path = untrusted_why = NULL;
+    untrusted_asked[0] = 0;
+    lua_uid = 9999;
+    lua_user[0] = 0;
     tab_writes = 0;
     off = off_save_fails = false;
     marker = 0;
@@ -586,6 +629,7 @@ static void fresh(void) {
     memset(&ssh_chan, 0, sizeof(ssh_chan));
     shell_init(&con, &io_console, &con_chan);
     shell_init(&ssh, &io_ssh, &ssh_chan);
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");       // root over SSH; tests set another user
     cron_poll();                    // loads the (empty) table, first tick
 }
 
@@ -676,9 +720,7 @@ TEST(add_checks) {
     struct {
         const char *line, *said;
     } refused[] = {
-        {"cron add every 1m -- admincmd", "cron: admincmd: needs root"},
         {"cron add every 1m -- conf reset", "cron: conf reset: only on the serial console"},
-        {"cron add every 1m -- 'say a | admincmd'", "cron: admincmd: needs root"},
         {"cron add every 1m -- screen", "cron: screen runs only at the prompt: not in a script"},
         {"cron add every 1m -- 'say a | more'", "cron: more needs the screen"},
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
@@ -707,9 +749,9 @@ TEST(add_checks) {
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
         {"cron add every 0m -- say a", "cron: every 0m: minutes 1-1440"},
         {"cron add every 1m limit=0 -- say a", "cron: limit=0: minutes 1-1440"},
-        {"cron add every 1m say a", "usage: cron add <schedule>"},
-        {"cron add every 1m --", "usage: cron add <schedule>"},
-        {"cron add -- say a", "usage: cron add <schedule>"},
+        {"cron add every 1m say a", "usage: cron add "},
+        {"cron add every 1m --", "usage: cron add "},
+        {"cron add -- say a", "usage: cron add "},
         {"cron add at 03:15 xyz -- say a", "cron: 'xyz': not part of a schedule"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
@@ -721,13 +763,17 @@ TEST(add_checks) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok.sh", "entry 1 added"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- conf show", "entry 2 added"));
 
-    // Over SSH: status and stop only.
-    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "needs root: log in as root"));
-    CHECK(says(&ssh, &ssh_chan, "cron del 1", "needs root: log in as root"));
+    // A user over SSH: their own entries only; the scheduler's switch and the lines that need
+    // root are root's. Entries 1 and 2 are root's: for alice they aren't there.
+    shell_set_user(&ssh, 1000, "alice");
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- admincmd", "cron: admincmd: needs root"));
     CHECK(says(&ssh, &ssh_chan, "cron off", "needs root: log in as root"));
-    CHECK(says(&ssh, &ssh_chan, "cron run 1", "needs root: log in as root"));
+    CHECK(says(&ssh, &ssh_chan, "cron on", "needs root: log in as root"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 1", "cron: no entry 1"));
+    CHECK(says(&ssh, &ssh_chan, "cron run 1", "cron: no entry 1"));
     CHECK(says(&ssh, &ssh_chan, "cron status", "cron: on"));
     CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: no task is running"));
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");
 
     // The table holds 16.
     for (int i = 3; i <= CRON_MAX; i++)
@@ -736,18 +782,19 @@ TEST(add_checks) {
     cron_reset();
 }
 
-// Root over SSH edits the table as the console does (users.md §8.1), and a task it adds still
-// runs unprivileged: a line that needs root or the console is refused for it as for the console.
+// Root over SSH edits the table as the console does (users.md §8.1), and a task it adds runs as
+// root (§8.1), over SSH rather than on the console: a line that needs root is fine, one that needs
+// the console is refused for it as for any root shell over SSH.
 TEST(root_over_ssh_edits_the_table) {
     fresh();
     shell_set_user(&ssh, SHELL_UID_ROOT, "root");
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- sh /var/conf/ok.sh", "entry 1 added"));
-    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- admincmd", "cron: admincmd: needs root"));
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- admincmd", "entry 2 added"));
     CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- conf reset",
                "cron: conf reset: only on the serial console"));
-    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok2.sh", "entry 2 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /var/conf/ok2.sh", "entry 3 added"));
     CHECK(in_log("cron: entry 1 added: every 1m 'sh /var/conf/ok.sh', by root\n"));   // its user
-    CHECK(in_log("cron: entry 2 added: every 1m 'sh /var/conf/ok2.sh', by root on the console\n"));
+    CHECK(in_log("cron: entry 3 added: every 1m 'sh /var/conf/ok2.sh', by root on the console\n"));
     CHECK(says(&ssh, &ssh_chan, "cron disable 1", "disabled"));
     CHECK(in_log("cron: entry 1 disabled, by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron enable 1", "enabled"));
@@ -755,9 +802,11 @@ TEST(root_over_ssh_edits_the_table) {
     CHECK(says(&ssh, &ssh_chan, "cron del 1", "deleted"));
     CHECK(in_log("cron: entry 1 deleted: every 1m 'sh /var/conf/ok.sh', by root\n"));
     CHECK(says(&ssh, &ssh_chan, "cron del 2", "deleted"));
+    CHECK(says(&ssh, &ssh_chan, "cron del 3", "deleted"));
     CHECK(says(&ssh, &ssh_chan, "cron", "cron: no entries"));
-    shell_set_user(&ssh, 1000, "alice");                // and an ordinary user still may not
-    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "needs root"));
+    shell_set_user(&ssh, 1000, "alice");                // an ordinary user adds their own
+    CHECK(says(&ssh, &ssh_chan, "cron add every 1m -- say a", "entry 1 added"));
+    CHECK(says(&ssh, &ssh_chan, "cron add -u bob every 1m -- say a", "add -u is root's"));
     cron_reset();
 }
 
@@ -789,14 +838,14 @@ TEST(sd_adopt_switches_every_entry_off) {
     CHECK(says(&con, &con_chan, "cron add every 1h -- say three", "added"));
     CHECK(says(&con, &con_chan, "cron disable 3", "disabled"));
     not_adopted = true;
-    unsigned n_off = 99;
+    unsigned n_off = 99, n_gone = 99;
     tab_write_fails = "the card is read-only";
-    CHECK(!strcmp(cron_switch_all_off(&n_off), "the card is read-only"));
+    CHECK(!strcmp(cron_switch_all_off(&n_off, &n_gone), "the card is read-only"));
     CHECK_EQ(n_off, 0);
     CHECK(strstr(tab_file, "1 every 15m on say hello\n"));          // as it was
     CHECK(says(&con, &con_chan, "cron", "1 every 15m on say hello"));
     tab_write_fails = NULL;
-    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK(cron_switch_all_off(&n_off, &n_gone) == NULL);
     CHECK_EQ(n_off, 2);
     CHECK(!strcmp(tab_file, "1 every 15m off say hello\n"
                             "2 at boot off say two\n"
@@ -807,7 +856,7 @@ TEST(sd_adopt_switches_every_entry_off) {
     char kept[sizeof(tab_file)];
     memcpy(kept, tab_file, sizeof(kept));
     tab_write_fails = "must not be written";
-    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK(cron_switch_all_off(&n_off, &n_gone) == NULL);
     CHECK_EQ(n_off, 0);
     CHECK(!memcmp(kept, tab_file, sizeof(kept)));
     tab_write_fails = NULL;
@@ -1011,8 +1060,8 @@ TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot
     CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
     log_clear();
     CHECK(run_now(1));                                          // a `lua` line of root's runner
-    CHECK(in_log("cron 1: schedule=1 stop(1000)=0 stop(1001)=0 stop(nobody)=1 stop(root)=0 "
-                 "as=65534"));
+    CHECK(in_log("cron 1: schedule=1 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 "
+                 "as=65534"));                                  // root's runner is root: any script
     cron_reset();
 }
 
@@ -1032,15 +1081,16 @@ TEST(failures_questions_and_the_screen) {
 
 TEST(a_script_task) {
     fresh();
-    ff_put("/var/conf/s.sh", "say one\npwdx\nadmincmd\nsay never\n");
+    ff_put("/var/conf/s.sh", "say one\npwdx\nconf reset\nsay never\n");
     ff_put("/var/conf/ok.sh", "say one\nslow\n");
     CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/s.sh", "added"));
     CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- sh /var/conf/ok.sh", "added"));
     log_clear();
-    // The script's check runs on the runner's own (non-admin) shell: an admin line refuses it.
+    // The script's check runs on the runner's own shell, root's here but not the console: a line
+    // that needs the console refuses it.
     CHECK(run_now(1));
     pass(3);
-    CHECK(in_log("cron 1: sh: /var/conf/s.sh:3: admincmd: needs root; nothing ran"));
+    CHECK(in_log("cron 1: sh: /var/conf/s.sh:3: conf reset: only on the serial console; nothing ran"));
     CHECK(!strstr(logged, "cron 1: one"));
     CHECK(in_log("cron: entry 1 'sh /var/conf/s.sh' ended: failed"));
     // A script stopped by the limit says at which line.
@@ -1396,8 +1446,8 @@ TEST(sd_adopt_is_refused_while_lines_dont_load) {
     char kept[sizeof(tab_file)];
     memcpy(kept, tab_file, sizeof(kept));
     not_adopted = true;
-    unsigned n = 99;
-    const char *why = cron_switch_all_off(&n);
+    unsigned n = 99, n_gone = 99;
+    const char *why = cron_switch_all_off(&n, &n_gone);
     CHECK(why && strstr(why, "has lines that don't load"));
     CHECK_EQ(n, 0);
     CHECK(!memcmp(kept, tab_file, sizeof(kept)));
@@ -1431,13 +1481,13 @@ TEST(a_bad_table_file) {
     char line[SHELL_LINE_MAX + 64];
     snprintf(line, sizeof(line), "5 every 1m on say %0*d\n", SHELL_LINE_MAX, 7);
     snprintf(tab_file, sizeof(tab_file),
-             "1 every 1m on admincmd\n2 every 1m on nosuch\n3 every 1m on say a | lua x\n"
+             "1 every 1m on conf reset\n2 every 1m on nosuch\n3 every 1m on say a | lua x\n"
              "4 every 1m on say fine\n%s", line);
     tab_len = (int)strlen(tab_file);
     cron_reset();
     log_clear();
     cron_poll();
-    CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
+    CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:2: nosuch: unknown command"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p] [-m <size>] <file>', "
                  "nothing else"));
@@ -1446,7 +1496,7 @@ TEST(a_bad_table_file) {
     log_clear();
     pass(55);
     CHECK(in_log("cron 4: fine"));
-    CHECK(!strstr(logged, "admincmd") && !strstr(logged, "x.sh") && !strstr(logged, "'say a"));
+    CHECK(!strstr(logged, "conf reset") && !strstr(logged, "x.sh") && !strstr(logged, "'say a"));
     CHECK(!strstr(logged, "cron 5"));
     // A crash marker's save keeps them too.
     char kept[sizeof(tab_file)];
@@ -1458,7 +1508,7 @@ TEST(a_bad_table_file) {
     marker = marker_for(4, "say fine");
     crash = "fault";
     cron_poll();
-    CHECK(strstr(tab_file, "4 every 1m off say fine\n1 every 1m on admincmd\n"));
+    CHECK(strstr(tab_file, "4 every 1m off say fine\n1 every 1m on conf reset\n"));
     CHECK(strstr(tab_file, "3 every 1m on say a | lua x\n"));
     CHECK(strstr(tab_file, line));
     crash = NULL;
@@ -1794,8 +1844,8 @@ TEST(kept_lines_and_del_and_room) {
     // cron del n takes the kept lines numbered n with it (they'd load as entry n after it).
     fresh();
     snprintf(tab_file, sizeof(tab_file),
-             "1 every 1m on say a\n1 every 2m on say dup\n3 every 1m on admincmd\n"
-             "13 every 1m on admincmd\n");
+             "1 every 1m on say a\n1 every 2m on say dup\n3 every 1m on conf reset\n"
+             "13 every 1m on conf reset\n");
     tab_len = (int)strlen(tab_file);
     reboot();
     CHECK(says(&con, &con_chan, "cron del 1",
@@ -1804,7 +1854,7 @@ TEST(kept_lines_and_del_and_room) {
                  "was:\ncron:   1 every 2m on say dup\n"));
     CHECK(says(&con, &con_chan, "cron del 3", "cron: deleted 1 line numbered 3 that didn't load"));
     CHECK(says(&con, &con_chan, "cron del 3", "cron: no entry 3"));
-    CHECK(!strcmp(tab_file, "13 every 1m on admincmd\n"));
+    CHECK(!strcmp(tab_file, "13 every 1m on conf reset\n"));
     reboot();
     CHECK(!strstr(type(&con, &con_chan, "cron"), "say dup"));
 
@@ -1813,7 +1863,7 @@ TEST(kept_lines_and_del_and_room) {
     char line[SHELL_LINE_MAX + 64];
     size_t len = (size_t)snprintf(tab_file, sizeof(tab_file), "1 every 1h on slow\n");
     for (int i = 0; len + 200 < (size_t)(CRON_MAX * (SHELL_LINE_MAX + 48)); i++) {
-        snprintf(line, sizeof(line), "9 every 1m on admincmd %0170d\n", i);
+        snprintf(line, sizeof(line), "9 every 1m on conf reset %0170d\n", i);
         memcpy(tab_file + len, line, strlen(line) + 1);
         len += strlen(line);
     }
@@ -1824,11 +1874,11 @@ TEST(kept_lines_and_del_and_room) {
     log_clear();
     CHECK(says(&con, &con_chan, line, "cron: entry 2 added"));
     CHECK(in_log("cron: a line that didn't load dropped from /var/conf/cron.tab (no room in the "
-                 "file beside the entries); it was:\ncron:   9 every 1m on admincmd 000"));
-    CHECK(strstr(tab_file, "2 every 1h on say 000") && !strstr(tab_file, "admincmd"));
+                 "file beside the entries); it was:\ncron:   9 every 1m on conf reset 000"));
+    CHECK(strstr(tab_file, "2 every 1h on say 000") && !strstr(tab_file, "conf reset"));
     // The crash rule's disable is saved with them too (here it fits).
-    memcpy(tab_file + tab_len, "9 every 1m on admincmd x\n", 26);
-    tab_len += 25;
+    memcpy(tab_file + tab_len, "9 every 1m on conf reset x\n", 28);
+    tab_len += 27;
     fs_ops_left = -1;
     cron_reset();
     snprintf(line, sizeof(line), "say %0200d", 5);
@@ -1837,7 +1887,7 @@ TEST(kept_lines_and_del_and_room) {
     log_clear();
     cron_poll();
     CHECK(!strstr(logged, "not saved"));
-    CHECK(strstr(tab_file, "2 every 1h off say 000") && strstr(tab_file, "admincmd x\n"));
+    CHECK(strstr(tab_file, "2 every 1h off say 000") && strstr(tab_file, "conf reset x\n"));
     crash = NULL;
     cron_reset();
 }

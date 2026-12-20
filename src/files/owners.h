@@ -74,7 +74,8 @@ typedef struct {
     unsigned home_files_taken;          // entries of /home that aren't directories, given to root
     unsigned mail_kept;                 // /var/mail/<uid> of a user whose home was kept
     unsigned mail_taken;                // the others, given to root, 0700 (and what else is root's to see)
-    unsigned entries_off;               // scheduled entries switched off
+    unsigned entries_off;               // scheduled entries of root's switched off
+    unsigned entries_removed;           // scheduled entries of users' removed
     unsigned staging_emptied;           // /var/tmp/<uid> directories looked at
     unsigned files_removed;             // the entries (files, links, directories) taken out of them
     unsigned loose;                     // top-level entries of the card that aren't root's
@@ -88,9 +89,10 @@ typedef enum {
     OWNERS_ADOPT_NOT_ROOT,              // refused: root's alone
 } owners_adopt_result_t;
 
-// Switches off every scheduled entry on the card (cron.c's cron_switch_all_off()): NULL with the
-// number switched off in *count, or why it couldn't (then the card is not adopted).
-typedef const char *(*owners_cron_off_fn)(unsigned *count);
+// Switches off every scheduled entry of root's on the card and removes the others (cron.c's
+// cron_switch_all_off()): NULL with the number switched off in *count and the number removed in
+// *removed, or why it couldn't (then the card is not adopted).
+typedef const char *(*owners_cron_off_fn)(unsigned *count, unsigned *removed);
 
 // `sd adopt` (docs/design/permissions.md §6), for root alone (`who` passes as root, else
 // OWNERS_ADOPT_NOT_ROOT and nothing is touched), on the mounted card whose /sys/owners names

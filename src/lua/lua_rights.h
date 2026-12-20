@@ -13,10 +13,10 @@
 #include "shell/shell.h"
 
 // Was a script started by root's schedule or the boot, the two that may call sos.reboot and
-// sos.dmesg? Asked of the shell that starts it: none (a Lua task of cron's, /var/lua/autorun.lua)
-// or cron's runner (a `lua` line of a task). Every entry is root's for now, so there is no
-// credential to ask yet; the answer is kept by name at the script's start (§8, step 8 will take
-// it from the entry's owner). A script a user or root starts by hand is not one.
+// sos.dmesg? Asked of the shell that starts it: none (the boot's /var/lua/autorun.lua; a Lua task
+// of cron's is told apart by its entry's user, lua_host_start_bg()) or cron's runner for an entry
+// of root's (a `lua` line of a task): a user's entry runs on a runner that has that user, and
+// gets neither (§8, §8.1). A script a user or root starts by hand is not one.
 bool lua_started_by_schedule_or_boot(const shell_t *sh);
 
 // May `sh` stop the running script, or see its path and arguments in `lua ps`: whoever started
@@ -30,5 +30,7 @@ bool lua_may_control(const shell_t *sh, uint16_t starter);
 // the start, and keeps the record files_cred_own() gives for this uid with the job: a `lua -b`
 // script outlives its shell. A `lua` line in a script `sh` runs is its shell's like any other.
 uint16_t lua_script_uid(const shell_t *sh);
+// The same for a starter known only by its uid (a Lua task of cron's): root's turned into "nobody".
+uint16_t lua_script_uid_of(uint16_t uid);
 
 #endif

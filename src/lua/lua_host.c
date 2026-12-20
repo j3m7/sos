@@ -73,6 +73,11 @@ static bool background;                 // started with `lua -b` or at boot: out
 static uint16_t starter_uid;
 static char starter_name[SHELL_USER_MAX + 1];
 static bool sched_started;
+// Whose a background script is that no shell started (cron's Lua tasks, lua_host_start_bg()): an
+// ordinary user's task has its user's uid and name, and is not "started by root's schedule". Else
+// (root's task, the boot's autorun) "nobody", and it is. Set around start_job() only.
+static uint16_t bg_uid = SHELL_UID_NOBODY;
+static const char *bg_name = "";
 #if SOS_HAVE_FILES
 // Who the running script is to the file layer (permissions.md §8): its starter's record, with
 // root's turned into "nobody" (lua_script_uid()), taken from files_cred_own() at the start and
@@ -1727,7 +1732,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (script_cred). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
-    const fs_cred_t *cred = files_cred_own(lua_script_uid(sh));
+    const fs_cred_t *cred = files_cred_own(sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     // A script file needs the execute flag for the credential it will run as (§3): said here, at
@@ -1787,9 +1792,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
     background = bg;
-    starter_uid = sh ? sh->uid : SHELL_UID_NOBODY;
-    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : "");
-    sched_started = lua_started_by_schedule_or_boot(sh);
+    starter_uid = sh ? sh->uid : bg_uid;
+    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : bg_name);
+    sched_started = sh ? lua_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
 #if SOS_HAVE_FILES
     script_cred = cred;
     held.who = cred;
@@ -1900,11 +1905,21 @@ const char *lua_host_cwd(const shell_t **sh) {
 }
 
 const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
-                              uint32_t *handle) {
+                              uint16_t uid, const char *name, uint32_t *handle) {
     if (opts->psram && !heap_pool_ready(HEAP_POOL_PSRAM))
         return "-p needs PSRAM, and this board has none";
-    const char *err = start_job(NULL, NULL, path, 0, NULL, "/", true, tag, opts->psram,
+    // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
+    // "nobody"'s, as the boot's script.
+    char home[SHELL_PATH_MAX] = "/";
+    if (!shell_user_is_root(uid) && uid != SHELL_UID_NOBODY) {
+        bg_uid = uid;
+        bg_name = name;
+        files_home_dir(uid, name, home, sizeof(home));
+    }
+    const char *err = start_job(NULL, NULL, path, 0, NULL, home, true, tag, opts->psram,
                                 opts->limit);
+    bg_uid = SHELL_UID_NOBODY;
+    bg_name = "";
     if (err)
         return err;
     *handle = job_gen;

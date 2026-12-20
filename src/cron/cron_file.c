@@ -12,22 +12,21 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
-// The table's files are root's: /var/conf is protected, and only root changes the table (`cron
-// add`, `del`, `enable` and `disable` need a root shell, whose files_cred() is FS_ROOT), or cron
-// itself on root's behalf when no shell is in reach (a load, an entry disabled after a crash). So
-// every call below asks as FS_ROOT. The scripts cron runs are another matter: its runner is an
-// unprivileged shell (nobody's credential, FS_USER), whoever added the entry (users.md §7), until
-// permissions.md §15 step 8 gives each entry its user.
+// The table's files are root's: /var/conf is protected, and no user opens them (permissions.md
+// §8.1). cron writes the table on behalf of whoever ran `cron add`, `del`, `enable` or `disable`
+// (their own entries, or root's for any), as it writes a mail account's file, and on its own when
+// no shell is in reach (a load, an entry disabled after a crash). So every call below asks as
+// FS_ROOT. The scripts cron runs are another matter: they are opened as the entry's user.
 #define CRON_CRED (&FS_ROOT)
 
-// A script an entry names runs as the runner (permissions.md §3, §8.1): read and execute for
-// "nobody", wherever the file is. The same test the run makes at its open, so that a mistake shows
-// at `cron add`; the test that counts is the one at the run.
-const char *cron_port_may_run(const char *path) {
+// A script an entry names runs as the entry's user (permissions.md §3, §8.1): read and execute
+// for `who`, wherever the file is. The same test the run makes at its open, so that a mistake
+// shows at `cron add`; the test that counts is the one at the run.
+const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     fs_file_t *f = heap_alloc_in(HEAP_SHELL, HEAP_FAST, sizeof(fs_file_t));
     if (!f)
         return "not enough memory";
-    fs_err_t err = fs_open(f, &FS_USER, path, FS_O_READ | FS_O_EXEC);
+    fs_err_t err = fs_open(f, who, path, FS_O_READ | FS_O_EXEC);
     if (err == FS_OK)
         fs_close(f);
     heap_release(HEAP_SHELL, f);

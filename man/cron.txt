@@ -5,15 +5,17 @@ SYNOPSIS
     cron
     cron status
     cron stop
-    cron add <schedule> [limit=<minutes>] -- <command line>   (root)
-    cron del <n>                                (root)
-    cron run <n>                                (root)
-    cron enable <n> | disable <n>               (root)
+    cron add [-u <user>] <schedule> [limit=<minutes>] -- <command line>
+    cron del <n>
+    cron run <n>
+    cron enable <n> | disable <n>
     cron on | off [--stop]                      (root)
 
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
-    'man install' after a reflash, 'timectl zone install' or a shell script.
+    'man install' after a reflash, 'timectl zone install', a shell script, or
+    a user's 'mail sync'. Each entry is somebody's: its user's, who adds it
+    ('cron add' works for your own entries), or root's, which run as root.
 
         sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
         cron: entry 1 added: next run 2026-12-07 03:15 CET
@@ -24,8 +26,17 @@ DESCRIPTION
 
     'cron' lists the entries with their next and last runs, 'cron status'
     says whether cron is on, what runs now and what runs next. 'cron stop'
-    ends the running task. Those three work on any session; the others
-    need root.
+    ends the running task, if it is yours. Every word works on your own
+    entries and no one else's: another user's entries aren't listed, and
+    their numbers answer "no entry". An entry's number is its place in the
+    table, so yours may be 3, 7 and 9. Root sees and changes every entry,
+    sees whose each is, and adds one for a user with 'cron add -u <user>';
+    'cron on' and 'cron off', which switch the scheduler for everyone, are
+    root's. A user's 'cron run' obeys them.
+
+    A user has at most 4 entries, and the users together 12, so that 4 are
+    always root's. A user's task may run 10 minutes at most ('limit=' of
+    more is refused); root's may have up to a day.
 
 SCHEDULES
     every <n>m     every n minutes, on the clock: 'every 15m' runs at :00,
@@ -54,20 +65,30 @@ WHAT RUNS
     time limit, 10 minutes unless 'limit=<minutes>' (1 to 1440) says
     otherwise; at the limit it is stopped as Ctrl-C stops a command.
 
-    A task runs with an ordinary user's rights, never root's or the
-    console's: 'cron add' refuses a line that uses a command or word that
-    needs root or the console (config, passwd, key, ...), one that needs
-    the screen (edit, more, man, chat) or ends in '&', and a script that
-    task could not run (a file it can't read, or that isn't marked to run
-    for others: root marks a scheduled script with 'chmod +x'):
+    A task runs as its entry's user, with that user's rights: their
+    commands, their files, and their mail, starting in their home. A line
+    of root's runs as root, as it would over SSH, but never with the
+    console's rights. 'cron add' refuses a line that uses a command or word
+    that needs more than that (a user's line with config, passwd, key,
+    reboot ...; any line with 'conf reset' or another console-only word),
+    one that needs the screen (edit, more, man, chat) or ends in '&', and a
+    script the entry's user could not run (a file they can't read, or that
+    isn't marked to run for them: 'chmod +x' marks it):
 
         cron: config reset: only on the serial console
-        cron: /var/lua/x.sh: not marked to run: chmod +x
+        cron: /home/alice/x.sh: not marked to run: chmod +x
 
     The script is tested again at each run, so a file that is later
     unmarked or closed stops being run, with the reason in the log. A
-    script's own lines are checked when it runs ('man sh'), with those
-    same rights: a line that needs root refuses the whole script then.
+    script's own lines are checked when it runs ('man sh'), with the same
+    rights: a line that needs more refuses the whole script then.
+
+    Whoever can change a script an entry runs gets the entry's user's
+    rights at every run: a script in root's schedule that someone else can
+    write is a way to root. 'cron add' warns when the script, or its
+    directory, isn't theirs or root's to change, and a root entry running
+    such a file says so in the log at each run. Keep a scheduled script
+    private to its owner ('chmod go-w').
 
     A command that asks a question stops the task ("it asks a question").
     So 'mail send', which always asks before sending, can't be scheduled.
@@ -90,9 +111,14 @@ WHAT RUNS
     A task has no terminal. Each line of its output goes to the log,
     tagged with the entry's number ('cron 3: ...'), ten lines a second at
     most; lines over that are counted, not logged. Its working directory
-    is '/'. The log says when each task starts and ends:
+    is its user's home ('/' for root's). The log says when each task starts
+    and ends, with its user for a user's:
 
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
+        cron: entry 4 of alice 'mail sync work' ended: ok after 12 s
+
+    A change a task makes to the board is recorded as the task's: "by root
+    (scheduled entry 1)".
 
 THE CLOCK
     Nothing runs until the clock is checked: set, and with no time check
@@ -123,14 +149,28 @@ ON AND OFF
     entry is disabled at the next boot and the log says so: try it with
     'cron run <n>', put it back with 'cron enable <n>'.
 
+REMOVED USERS AND MOVED CARDS
+    'user del' removes the user's entries and stops the task running for
+    them. A card made under another configuration runs nothing until root
+    adopts it ('sd adopt'): that switches root's entries off, for root to
+    look at before 'cron enable', and removes every other user's, since the
+    numbers in them are the old configuration's. An entry whose user is none
+    now is dropped, and logged, when the table is read or the entry starts.
+
 FILES
     /var/conf/cron.tab holds the entries, one per line, written by 'cron'
-    (through cron.tab.part and cron.tab.old, so that a crash in a save
-    leaves the table before it or after it). Don't edit it by hand: a line
+    for whoever ran the command (it is root's file, and users never open
+    it), through cron.tab.part and cron.tab.old, so that a crash in a save
+    leaves the table before it or after it. A line reads
+    '3 every 15m limit=20 user=1001 on <command line>': 'user=' is the
+    entry's user's number, and a line without it is root's, as the lines
+    before users had their own entries are. A command line with a control
+    character is refused at 'cron add'. Don't edit the table by hand: a line
     that doesn't read, or that 'cron add' would refuse, isn't loaded;
     'cron' lists it as "not loaded" and saves keep it as it is, unless the
     file has no room for it beside the entries (it then goes into the log).
-    'cron del <n>' removes such lines numbered n too. A new
+    Such lines are root's: only root sees them, and only root's 'cron del
+    <n>' removes those numbered n too. A new
     card's table is read when it is mounted. A table that can't be read
     then (a card error, no memory) leaves no entries and is read again
     every 10 s; until it is, 'cron' says so and changes are refused, so

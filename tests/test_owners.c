@@ -350,11 +350,13 @@ TEST(staging_per_user_and_its_sweep) {
 
 static unsigned cron_asked;
 static unsigned cron_has = 3;
+static unsigned cron_users_has = 2;     // entries of users' that cron removes
 static const char *cron_why;
 
-static const char *cron_off(unsigned *count) {
+static const char *cron_off(unsigned *count, unsigned *removed) {
     cron_asked++;
     *count = cron_why ? 0 : cron_has;
+    *removed = cron_why ? 0 : cron_users_has;
     return cron_why;
 }
 
@@ -485,7 +487,9 @@ TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
              OWNERS_ADOPT_DONE);
     CHECK_EQ(cron_asked, 1);
     CHECK_EQ(rep.entries_off, 3);
+    CHECK_EQ(rep.entries_removed, 2);
     CHECK(strstr(said, "adopt: 3 scheduled entries switched off") != NULL);
+    CHECK(strstr(said, "adopt: 2 scheduled entries of users removed") != NULL);
     // Emptied by the adopt itself, whoever's the files were.
     CHECK(!there("/var/tmp/1000/x.new"));
     CHECK(!there("/var/tmp/1001/y.new"));

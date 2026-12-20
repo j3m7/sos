@@ -224,25 +224,49 @@ TEST(a_script_is_tested_as_the_runner) {
     fresh();
     const char *why;
     script("/home/alice/job.sh", 1000, 0755);
-    CHECK(cron_port_may_run("/home/alice/job.sh") == NULL);           // marked for others
-    CHECK(cron_port_may_run("/tmp/job.sh") != NULL);                  // not there
+    CHECK(cron_port_may_run(&FS_USER, "/home/alice/job.sh") == NULL);           // marked for others
+    CHECK(cron_port_may_run(&FS_USER, "/tmp/job.sh") != NULL);                  // not there
     script("/home/alice/plain.sh", 1000, 0644);
-    why = cron_port_may_run("/home/alice/plain.sh");
+    why = cron_port_may_run(&FS_USER, "/home/alice/plain.sh");
     CHECK(why && !strcmp(why, "not marked to run: chmod +x"));
     script("/home/alice/mine.sh", 1000, 0700);                        // alice's, not for nobody
-    why = cron_port_may_run("/home/alice/mine.sh");
+    why = cron_port_may_run(&FS_USER, "/home/alice/mine.sh");
     CHECK(why && !strcmp(why, "permission denied"));
     script("/home/alice/exec-only.sh", 1000, 0711);                   // no read: nothing to run
-    why = cron_port_may_run("/home/alice/exec-only.sh");
+    why = cron_port_may_run(&FS_USER, "/home/alice/exec-only.sh");
     CHECK(why && !strcmp(why, "permission denied"));
     script("/var/conf/boot.sh", 0, 0755);                             // root's, marked: any path
-    CHECK(cron_port_may_run("/var/conf/boot.sh") == NULL);
+    CHECK(cron_port_may_run(&FS_USER, "/var/conf/boot.sh") == NULL);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/alice", 0700), FS_OK);    // closed to others
-    why = cron_port_may_run("/home/alice/job.sh");
+    why = cron_port_may_run(&FS_USER, "/home/alice/job.sh");
     CHECK(why && !strcmp(why, "permission denied"));
 }
 
-TEST_MAIN(RUN(a_script_is_tested_as_the_runner);
+// An entry's script is tested as the entry's user (permissions.md §3, §8.1): alice's own file is
+// hers to run and not nobody's, root's reaches whatever is marked, and a file hers marks for
+// others runs for bob, who is none of hers.
+TEST(a_script_is_tested_as_the_entrys_user) {
+    fresh();
+    const fs_cred_t alice = {.uid = 1000, .gid = 1000}, bob = {.uid = 1001, .gid = 1001};
+    const char *why;
+    script("/home/alice/mine.sh", 1000, 0700);                        // alice's, private
+    CHECK(cron_port_may_run(&alice, "/home/alice/mine.sh") == NULL);
+    why = cron_port_may_run(&bob, "/home/alice/mine.sh");
+    CHECK(why && !strcmp(why, "permission denied"));
+    CHECK(cron_port_may_run(&FS_ROOT, "/home/alice/mine.sh") == NULL); // root's flag reads it
+    script("/home/alice/plain.sh", 1000, 0644);                       // not marked: not even hers
+    why = cron_port_may_run(&alice, "/home/alice/plain.sh");
+    CHECK(why && !strcmp(why, "not marked to run: chmod +x"));
+    script("/home/alice/shared.sh", 1000, 0755);
+    CHECK(cron_port_may_run(&bob, "/home/alice/shared.sh") == NULL);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/alice", 0700), FS_OK);    // her directory closes
+    CHECK(cron_port_may_run(&alice, "/home/alice/shared.sh") == NULL);
+    why = cron_port_may_run(&bob, "/home/alice/shared.sh");
+    CHECK(why && !strcmp(why, "permission denied"));
+}
+
+TEST_MAIN(RUN(a_script_is_tested_as_the_runner); RUN(a_script_is_tested_as_the_entrys_user);
 RUN(read_missing); RUN(write_and_read); RUN(read_too_long); RUN(write_refused);
           RUN(the_table_is_private);
           RUN(rename_and_unlink); RUN(asks_as_console);)

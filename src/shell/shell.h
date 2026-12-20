@@ -56,10 +56,14 @@ typedef struct {
     // from 192.168.1.5", the login's key (its fingerprint, and its comment if it has one) and
     // address, in printable ASCII. NULL: nothing to add (the console: "on the console").
     void (*identity)(const shell_t *sh, char *out, size_t len);
+    // Nobody is ever at the other end (cron's runner): a question it asks stops its task, and it
+    // never takes over another shell's question (docs/design/permissions.md §8.1), whoever's
+    // entry it runs.
+    bool unattended;
 } shell_io_t;
 
-// A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (cron's and
-// Lua's) has SHELL_UID_NOBODY and no name. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
+// A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (Lua's, or one
+// no login has bound) has SHELL_UID_NOBODY and no name; cron's runner has its entry's user. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
 #define SHELL_USER_MAX 16
 #define SHELL_UID_ROOT 0
 #define SHELL_UID_NOBODY 65534

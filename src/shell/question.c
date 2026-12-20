@@ -58,7 +58,7 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
     // Another root shell's question, with nothing typed there for 5 minutes: taken over. The
     // holder's callback hears NULL (as at Ctrl-C), its terminal is told in one line, and this
     // command goes on to ask its own (not the console's idle lock: that is a different clock).
-    if (held != sh && shell_is_root(sh) && shell_is_root(held)) {
+    if (held != sh && shell_is_root(sh) && shell_is_root(held) && !sh->io->unattended) {
         uint64_t idle = shell_now_us() - held->last_input_us;
         if (idle >= QUESTION_IDLE_US) {
             char me[SHELL_USER_MAX + 8], note[160];
