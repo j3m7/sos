@@ -275,7 +275,11 @@ def sftp_line(user, op, local):
 
 # --- reading the board's answers --------------------------------------------------------------
 
-LS_RE = re.compile(r"^([-d][-rwxt]{9})\s+(\S+)\s+\S+\s+(\d+)\s+\d{4}-\d\d-\d\d \d\d:\d\d \S+\s+(.+?)/?\s*$")
+LS_RE = re.compile(r"^([-d][-rwxt]{9})\s+(\S+)\s+\S+\s+(\d+|<dir>)\s+\d{4}-\d\d-\d\d \d\d:\d\d \S+\s+(.+?)/?\s*$")
+
+
+# The line `ls` ends with: "7 files, 0 directories, 3804 bytes".
+LS_SUMMARY_RE = re.compile(r"^\d+ files?, \d+ (?:directory|directories), \d+ bytes?$")
 
 
 def parse_ls_l(out):
@@ -285,11 +289,13 @@ def parse_ls_l(out):
     for line in out.splitlines():
         if not line.strip():
             continue
+        if LS_SUMMARY_RE.match(line.strip()):
+            continue
         m = LS_RE.match(line.strip())
         if not m:
             rest.append(line)
             continue
-        entries[m.group(4)] = (m.group(1)[0] == "d", m.group(1), m.group(2), int(m.group(3)))
+        entries[m.group(4)] = (m.group(1)[0] == "d", m.group(1), m.group(2), 0 if m.group(3) == "<dir>" else int(m.group(3)))
     return entries, rest
 
 
