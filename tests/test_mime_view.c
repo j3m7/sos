@@ -242,7 +242,7 @@ static void on_done(shell_t *s, mime_view_status_t st, const char *out_path, voi
 }
 
 #define MSG "/var/mail-msg.eml"
-#define OUT "/var/tmp/mail-view-0.txt"
+#define OUT "/var/tmp/65534/mail-view-0.txt"   // FS_USER's staging directory, made by the firmware
 
 static done_t done;
 static char *view;              // the view file after the render (freed by the next render)

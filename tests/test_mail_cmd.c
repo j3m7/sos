@@ -42,6 +42,7 @@
 #include "time/timeconv.h"
 
 #include "core/heap.h"
+#include "fs_own.h"
 #include "test.h"
 #include "time/tzshow.h"
 
@@ -76,8 +77,16 @@ static bool has(uint16_t uid, const char *name) {
     return mail_ref_make(uid, name, &r) == NULL && mail_store_exists(&r);
 }
 
+// What the test lays down under the owner's /var/mail/1000 (and staging /var/tmp/1000) is hers,
+// as the firmware leaves it.
+static void own_mine(const char *path) {
+    own_under(OWNER_UID, path, MAIL_TOP);
+    own_under(OWNER_UID, path, CARD_VAR_TMP "/1000");
+}
+
 static void write_file(const char *path, const char *text) {
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
+    own_mine(path);
 }
 
 static unsigned files_in(const char *dir) {
@@ -123,6 +132,7 @@ static void mkdirs(const char *path) {
         }
     }
     (void)fs_mkdir(&FS_SYSTEM, p);
+    own_mine(path);
 }
 
 // A card with account t1 (IMAP and SMTP at the fake servers), sent copies kept by the server
@@ -145,7 +155,7 @@ static void world(bool append) {
     a.cap = 500;
     a.sent_append = append;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // what both fake servers take
-    const char *err = mail_store_add(&FS_ROOT, &a);
+    const char *err = mail_store_add(&a);
     if (err)
         printf("mail_store_add: %s\n", err);
     CHECK(err == NULL);
@@ -633,6 +643,7 @@ static void old_list(void) {
 
 static void put_bytes(const char *path, const char *data, size_t n) {
     CHECK_EQ(fs_mem_put(path, data, n), FS_OK);
+    own_mine(path);
 }
 
 // The headers the cases are made of: what senders send, and what they shouldn't.
@@ -1335,6 +1346,7 @@ static void write_state(const char *path, uint32_t pending_uid) {
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
     CHECK_EQ(fs_mem_put(path, buf, n), FS_OK);
+    own_mine(path);
 }
 
 static bool exists_file(const char *path) {
@@ -1479,7 +1491,7 @@ TEST(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone) {
 // #527 (F048): the account removed and added again with another From while the send's question
 // was open: refused, nothing sent.
 static void change_the_account(void) {
-    CHECK(mail_store_remove(&FS_ROOT, (mail_ref_t[]){ref_of(OWNER_UID, ACCOUNT)}) == NULL);
+    CHECK(mail_store_remove((mail_ref_t[]){ref_of(OWNER_UID, ACCOUNT)}) == NULL);
     mail_account_t a;
     memset(&a, 0, sizeof(a));
     snprintf(a.name, sizeof(a.name), "%s", ACCOUNT);
@@ -1492,31 +1504,26 @@ static void change_the_account(void) {
     a.cap = 500;
     a.owner = OWNER_UID;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
 }
 
-// The store's writes go as their cred (ext4.md §4.6 rule 9): the accounts are in the protected
-// /var/conf, so a user's add, sent and remove are refused and change nothing; the console's go
-// through. Its reads go as the system's, whoever asks.
-TEST(store_writes_go_as_their_cred) {
+// The store's writes are the firmware's (permissions.md §9): the account files are in root's
+// private /var/conf/mail/<uid>, so the commands that change them check who asks (`mail add`,
+// `remove`, `sent`: the account's owner, or root: mail_cmd.c) and the store writes. The file goes
+// to its owner, and a user's own credential reads nothing of it.
+TEST(store_writes_are_the_firmwares) {
     world(false);
     mail_account_t a;
     mail_ref_t t1 = ref_of(OWNER_UID, ACCOUNT), t2 = ref_of(OWNER_UID, "t2");
     CHECK(mail_store_load(&t1, &a) == NULL && a.owner == OWNER_UID);
     snprintf(a.name, sizeof(a.name), "t2");
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);    // sealed for t2: the name is bound
-    CHECK(mail_store_add(&FS_USER, &a) != NULL);
-    CHECK(!has(OWNER_UID, "t2"));
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     CHECK(has(OWNER_UID, "t2"));
-    bool changed = true;
-    CHECK(mail_store_set_sent(&FS_USER, &t2, true, &changed) != NULL && !changed);
-    CHECK(mail_store_load(&t2, &a) == NULL && !a.sent_append);
-    CHECK(mail_store_set_sent(&FS_ROOT, &t2, true, &changed) == NULL && changed);
+    bool changed = false;
+    CHECK(mail_store_set_sent(&t2, true, &changed) == NULL && changed);
     CHECK(mail_store_load(&t2, &a) == NULL && a.sent_append);
-    CHECK(mail_store_remove(&FS_USER, &t2) != NULL);
-    CHECK(has(OWNER_UID, "t2"));
-    CHECK(mail_store_remove(&FS_ROOT, &t2) == NULL);
+    CHECK(mail_store_remove(&t2) == NULL);
     CHECK(!has(OWNER_UID, "t2"));
     memset(&a, 0, sizeof(a));
 }
@@ -1533,73 +1540,6 @@ TEST(send_refused_when_the_account_changed) {
     CHECK(exists_file(DRAFTS "/hello"));
     stub_done();
 }
-
-// An ordinary user's `mail add` is refused before any question, over SSH and on the console's
-// channel alike; root over SSH asks, and the account is made (its password typed at a question
-// the shell does not echo: users.md §8.1).
-TEST(add_refused_to_an_ordinary_user) {
-    stub_reset();
-    stub_answers(8, add_answers);
-    CHECK(MAIL("mail", "add", "new1"));
-    CHECK_EQ(W.asked, 0u);
-    CHECK(stub_said("mail add: needs root: log in as root (ssh root@<host>) or use the serial "
-                    "console"));
-    CHECK(!has(0, "new1"));
-    stub_done();
-}
-
-TEST(add_by_root_over_ssh) {
-    stub_reset();
-    mkdirs(CARD_CONF_TMP);
-    W.ssh_root = true;                                  // not the console: root over SSH
-    stub_answers(8, add_answers);
-    CHECK(MAIL("mail", "add", "new1"));
-    CHECK(W.asked > 0u);
-    CHECK(W.secret_asked);                              // the password is asked secret (no echo)
-    CHECK(!stub_said("needs root"));
-    CHECK(has(0, "new1"));
-    stub_done();
-}
-
-// The other account changes are root's too: an ordinary user's `mail remove` and `mail sent` are
-// refused before any question, saying so, and the account stays as it was; root over SSH gets
-// them (the console, root's other channel, is the second pass of each).
-TEST(remove_and_sent_refused_to_an_ordinary_user) {
-    world(false);
-    stub_answers(1, (const char *[]){"y"});
-    CHECK(MAIL("mail", "remove", ACCOUNT));
-    CHECK(stub_said("mail remove: needs root"));
-    CHECK(W.sh.ask.fn == NULL && W.asked == 0u);
-    CHECK(has(OWNER_UID, ACCOUNT));
-    stub_done();
-    world(false);
-    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
-    CHECK(stub_said("mail sent: needs root"));
-    mail_account_t a;
-    CHECK(load_t1(&a) == NULL && !a.sent_append);
-    memset(&a, 0, sizeof(a));
-    stub_done();
-}
-
-TEST(remove_and_sent_by_root_over_ssh) {
-    world(false);
-    W.ssh_root = true;
-    CHECK(MAIL("mail", "sent", ALICES, "append"));
-    CHECK(!stub_said("needs root"));
-    mail_account_t a;
-    CHECK(load_t1(&a) == NULL && a.sent_append);
-    memset(&a, 0, sizeof(a));
-    stub_done();
-    world(false);
-    W.ssh_root = true;
-    stub_answers(1, (const char *[]){"y"});
-    CHECK(MAIL("mail", "remove", ALICES));
-    CHECK(!stub_said("needs root"));
-    CHECK(!has(OWNER_UID, ACCOUNT));
-    stub_done();
-}
-
-// --- accounts per user (permissions.md §9) ---------------------------------------------------------
 
 // The owner and mode of `path`, as the card has them (-1 if it isn't there).
 static int owner_of(const char *path, unsigned *mode) {
@@ -1629,6 +1569,106 @@ static int all_owned_by(const char *dir, unsigned uid) {
     fs_closedir(&d);
     return n;
 }
+
+// An ordinary user adds an account of their own (permissions.md §9, §10): the questions are
+// asked, the password typed at one the shell does not echo, and the account is theirs, private.
+// A user can't add one for another (`alice/new1`) or one that is there.
+TEST(add_by_an_ordinary_user_makes_their_own_account) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(W.asked > 0u);
+    CHECK(W.secret_asked);
+    CHECK(!stub_said("needs root"));
+    CHECK(has(OWNER_UID, "new1") && !has(0, "new1"));
+    unsigned mode = 0;
+    CHECK_EQ(owner_of("/var/conf/mail/1000/new1", &mode), 1000);
+    CHECK_EQ(mode, 0600u);
+    stub_done();
+    // Not for another user, and not over one she has.
+    stub_reset();
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "bob/new2"));
+    CHECK(stub_said("named by its name alone"));
+    CHECK_EQ(W.asked, 0u);
+    CHECK(!has(1001, "new2"));
+    stub_done();
+}
+
+TEST(add_by_root_over_ssh) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.ssh_root = true;                                  // not the console: root over SSH
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(W.asked > 0u);
+    CHECK(W.secret_asked);                              // the password is asked secret (no echo)
+    CHECK(!stub_said("needs root"));
+    CHECK(has(0, "new1"));
+    stub_done();
+}
+
+// The other account changes are the owner's too: an ordinary user's `mail remove` and `mail sent`
+// work on their own accounts, and name nobody else's (root's form `alice/t1` is refused them).
+TEST(remove_and_sent_by_an_ordinary_user_on_their_own_account) {
+    world(false);
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(!stub_said("needs root"));
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL && a.sent_append);
+    memset(&a, 0, sizeof(a));
+    CHECK(MAIL("mail", "sent", ALICES, "server"));
+    CHECK(stub_said("named by its name alone"));
+    CHECK(load_t1(&a) == NULL && a.sent_append);        // unchanged
+    memset(&a, 0, sizeof(a));
+    stub_done();
+    world(false);
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", "nosuch"));
+    CHECK(stub_said("no such account"));
+    CHECK(has(OWNER_UID, ACCOUNT));
+    stub_done();
+    world(false);
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(!stub_said("needs root"));
+    CHECK(!has(OWNER_UID, ACCOUNT));
+    stub_done();
+    // Bob (1001) has no t1 of his: Alice's isn't his to change or remove.
+    world(false);
+    W.user = 1001;
+    CHECK(MAIL("mail", "sent", ACCOUNT, "append"));
+    CHECK(stub_said("no such account"));
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ACCOUNT));
+    CHECK(stub_said("no such account"));
+    CHECK(has(OWNER_UID, ACCOUNT));
+    mail_account_t t;
+    CHECK(load_t1(&t) == NULL && !t.sent_append);
+    memset(&t, 0, sizeof(t));
+    stub_done();
+}
+
+TEST(remove_and_sent_by_root_over_ssh) {
+    world(false);
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "sent", ALICES, "append"));
+    CHECK(!stub_said("needs root"));
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL && a.sent_append);
+    memset(&a, 0, sizeof(a));
+    stub_done();
+    world(false);
+    W.ssh_root = true;
+    stub_answers(1, (const char *[]){"y"});
+    CHECK(MAIL("mail", "remove", ALICES));
+    CHECK(!stub_said("needs root"));
+    CHECK(!has(OWNER_UID, ACCOUNT));
+    stub_done();
+}
+
+// --- accounts per user (permissions.md §9) ---------------------------------------------------------
 
 TEST(an_account_is_made_in_its_owners_directory_with_its_owners_files) {
     stub_reset();
@@ -1677,7 +1717,7 @@ TEST(what_a_sync_writes_is_the_owners_whoever_ran_it) {
     CHECK_EQ(files_in(MAILDIR "/cur"), 3u);
     CHECK_EQ(all_owned_by(MAILDIR "/cur", 1000), 3);
     CHECK(all_owned_by(STATEDIR, 1000) > 0);
-    CHECK_EQ(owner_of(MAIL_TOP, NULL), 0);                      // the directories above are the layer's
+    CHECK_EQ(owner_of(MAIL_TOP, NULL), 1000);                   // her own directory, made for her
     stub_done();
     // And alice's own sync, then her listing, the same.
     world(false);
@@ -1686,6 +1726,41 @@ TEST(what_a_sync_writes_is_the_owners_whoever_ran_it) {
     CHECK_EQ(all_owned_by(MAILDIR "/cur", 1000), 3);
     CHECK(MAIL("mail", "list", ACCOUNT));
     CHECK(stub_said("Third of three"));
+    stub_done();
+}
+
+// A session left after `user del` or `config reset` (its uid has no credential record): every
+// mail command is refused, saying so, never run as "nobody" or another user (permissions.md §8).
+TEST(a_user_with_no_credential_record_is_refused) {
+    world(false);
+    three_messages();
+    W.user = 1002;
+    const char *cmds[][3] = {{"sync", ACCOUNT, NULL}, {"list", ACCOUNT, NULL},
+                             {"sent", ACCOUNT, "append"}, {"remove", ACCOUNT, NULL},
+                             {"check", ACCOUNT, NULL}, {"drafts", ACCOUNT, NULL}};
+    for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        W.out_len = 0;
+        W.out[0] = '\0';
+        if (cmds[i][2])
+            CHECK(MAIL("mail", cmds[i][0], cmds[i][1], cmds[i][2]));
+        else
+            CHECK(MAIL("mail", cmds[i][0], cmds[i][1]));
+        if (!stub_said("no credential record for this user: the board needs a restart")) {
+            printf("mail %s: said \"%s\"\n", cmds[i][0], W.out);
+            CHECK(0);
+        }
+    }
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(stub_said("no credential record for this user"));
+    CHECK_EQ(W.asked, 0u);
+    CHECK(!has(1002, "new1"));
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL && !a.sent_append);        // alice's t1, untouched
+    memset(&a, 0, sizeof(a));
+    CHECK(has(OWNER_UID, ACCOUNT));
     stub_done();
 }
 
@@ -1715,9 +1790,11 @@ TEST(a_user_has_only_their_own_accounts) {
     CHECK(load_t1(&a) == NULL);
     a.owner = 1001;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     memset(&a, 0, sizeof(a));
     W.user = 1001;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1001"), FS_OK);       // the mount makes it, hers
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1001", 1001, 1001), FS_OK);
     CHECK(MAIL("mail", "sync", ACCOUNT));
     CHECK(stub_said("INBOX: 3 new"));
     CHECK_EQ(files_in("/var/mail/1001/" ACCOUNT "/cur"), 3u);
@@ -1732,11 +1809,11 @@ TEST(root_names_any_account_and_sees_them_all) {
     CHECK(load_t1(&a) == NULL);
     a.owner = 1001;                                             // bob's t1, and root's own t2
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     a.owner = 0;
     snprintf(a.name, sizeof(a.name), "t2");
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     memset(&a, 0, sizeof(a));
     // alice lists hers alone.
     CHECK(MAIL("mail", "accounts"));
@@ -1748,11 +1825,11 @@ TEST(root_names_any_account_and_sees_them_all) {
     CHECK(load_t1(&a) == NULL);
     a.owner = 1001;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     a.owner = 0;
     snprintf(a.name, sizeof(a.name), "t2");
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     memset(&a, 0, sizeof(a));
     W.ssh_root = true;
     CHECK(MAIL("mail", "accounts"));
@@ -1784,7 +1861,7 @@ TEST(cron_finds_no_accounts) {
     CHECK(load_t1(&a) == NULL);
     a.owner = 0;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);                // root has a t1 too
+    CHECK(mail_store_add(&a) == NULL);                // root has a t1 too
     memset(&a, 0, sizeof(a));
     W.cron_runner = true;
     CHECK(MAIL("mail", "sync", ACCOUNT));
@@ -1933,7 +2010,7 @@ TEST(mail_owner_is_roots_and_refuses_what_it_cannot_do) {
     CHECK(load_t1(&a) == NULL);
     a.owner = 1001;
     CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
-    CHECK(mail_store_add(&FS_ROOT, &a) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
     memset(&a, 0, sizeof(a));
     W.out_len = 0;
     W.out[0] = '\0';
@@ -2459,6 +2536,7 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
     CHECK_EQ(fs_mem_put(sp, buf, n), FS_OK);
+    own_mine(sp);
     kept_mark("0000004d-11-811c9dc5.re", "", 11, st.uidvalidity);
     W.out_len = 0;
     W.out[0] = '\0';
@@ -3725,15 +3803,16 @@ TEST_MAIN(
     FREED(RUN(sync_reads_the_targets_file));
     FREED(RUN(tab_offers_the_accounts_on_the_card));
     FREED(RUN(a_card_that_isnt_adopted_shows_its_accounts_to_root_alone));
-    FREED(RUN(store_writes_go_as_their_cred));
+    FREED(RUN(store_writes_are_the_firmwares));
     FREED(RUN(send_refused_when_the_account_changed));
-    FREED(RUN(add_refused_to_an_ordinary_user));
+    FREED(RUN(add_by_an_ordinary_user_makes_their_own_account));
     FREED(RUN(add_by_root_over_ssh));
-    FREED(RUN(remove_and_sent_refused_to_an_ordinary_user));
+    FREED(RUN(remove_and_sent_by_an_ordinary_user_on_their_own_account));
     FREED(RUN(remove_and_sent_by_root_over_ssh));
     FREED(RUN(an_account_is_made_in_its_owners_directory_with_its_owners_files));
     FREED(RUN(what_a_sync_writes_is_the_owners_whoever_ran_it));
-    FREED(RUN(a_user_has_only_their_own_accounts));
+    FREED(RUN(a_user_with_no_credential_record_is_refused);
+    RUN(a_user_has_only_their_own_accounts));
     FREED(RUN(root_names_any_account_and_sees_them_all));
     FREED(RUN(cron_finds_no_accounts));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));

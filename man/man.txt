@@ -73,9 +73,9 @@ DESCRIPTION
 
     'man install --from <file>' installs a page archive that is already on
     the card into /sys/man; the file stays. Root only: it names the source
-    of the pages, and takes it only from /sys or /var/conf, where only root
-    writes (a file anywhere else is refused: 'the file must be in /sys or
-    /var/conf, where only root writes: copy it there first'). The way to
+    of the pages, and takes it from anywhere root can read; a file that isn't
+    root's, or that group or others can write, gets one warning line
+    first and is installed all the same ('man sh' says why). The way to
     get the archive there is, on the development machine:
 
         tools/man-install.sh root@<host>

@@ -18,7 +18,9 @@ DESCRIPTION
     again, the memory given back, 30 s after the last script has ended; a
     script that starts while the heap is too short for the stack says so.
     'lua <file>' runs a script from the card (a relative path starts at the
-    working directory); 'lua -e <code>' runs
+    working directory; the file must be readable and marked to run for the
+    one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
+    that 'lua -b', cron or the boot script names); 'lua -e <code>' runs
     the code given; 'lua' opens a prompt where each line runs as entered, in
     one state for the session (an expression's value is printed; Ctrl-C
     interrupts a line; Ctrl-D on an empty line or 'exit' leaves; Tab completes
@@ -50,6 +52,10 @@ DESCRIPTION
     /var/lua/autorun.lua it starts in the background a few seconds after boot,
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.
+
+    A root shell that starts a script file that isn't root's, or that group
+    or others can write, prints one warning line first and runs it as
+    usual (see 'man sh').
 
     A script works on the card's files as the user who started it, in the
     background too, and what it writes is that user's. One root starts, on

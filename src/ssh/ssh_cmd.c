@@ -93,8 +93,37 @@ static void user_list(shell_t *sh) {
                      config_user_key_count(c, c->users[i].uid));
 }
 
+unsigned user_reset_all(void) {
+    unsigned stopped = 0;
+    const sos_config_t *c = settings();
+    for (unsigned i = 0; i < c->user_count; i++) {
+        uint16_t uid = c->users[i].uid;
+#if SOS_HAVE_LUA
+        if (lua_host_stop_user(uid))
+            stopped++;
+#endif
+#if SOS_HAVE_FILES
+        files_cred_removed(uid);
+#endif
+        (void)uid;
+    }
+    return stopped;
+}
+
 static void user_add(shell_t *sh, const char *name) {
     uint16_t uid;
+#if SOS_HAVE_FILES
+    // A uid that has had a user before (after `config reset` the uids start over) has no
+    // credential record any more (user_reset_all(), `user del`): its new user couldn't log in, and
+    // must never get what ran under the old one's.
+    unsigned next = config_next_uid(settings());
+    if (next && !files_cred_own((uint16_t)next)) {
+        shell_eprintf(sh, "not added: uid %u has no credential record (it was used before, or the "
+                          "board's table is full): restart the board first\n", next);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     const char *err = config_user_add(settings(), name, &uid);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);

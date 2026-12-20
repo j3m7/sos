@@ -1367,15 +1367,23 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
         return;
     }
     int old_temp_offset = settings()->temp_offset;
+    // The users go and their uids start over: a script of theirs is stopped and their credential
+    // records become "nobody"'s first (docs/design/permissions.md §8), so nothing keeps running as
+    // a uid that a new user will be given.
+    unsigned scripts = user_reset_all();
+    if (scripts)
+        shell_printf(sh, "stopping a user's Lua script\n");
     bool erased = settings_reset();
     // The live configuration is gone either way, the owner secret with it: an encrypted card
     // doesn't stay open under it, and the SSH host key was that owner's (the hooks the files and
     // SSH subsystems added, core/settings.h).
     settings_owner_gone();
-    if (erased)
+    if (erased) {
         shell_printf(sh, "configuration erased: no Wi-Fi network and no trusted keys; run "
                          "'setup'\n");
-    else {
+        shell_printf(sh, "restart the board before adding users: their uids start over, and a "
+                         "user who had one may not\nuse it again in this run\n");
+    } else {
         shell_eprintf(sh, "error: erasing the saved configuration failed (see dmesg). It's "
                           "cleared in memory, but\nthe saved one is still in flash and comes "
                           "back at the next boot.\n");

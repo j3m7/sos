@@ -194,37 +194,6 @@ TEST(old_store_paths_are_not_protected) {
     CHECK(!path_is_protected("/tz/zones.bundle"));
 }
 
-// The places only root writes, said positively: what's in doubt is "no".
-TEST(console_only_is_said_positively) {
-    CHECK(path_is_root_only("/sys"));
-    CHECK(path_is_root_only("/sys/x.sh"));
-    CHECK(!path_is_root_only("/SYS/x.sh"));                  // another name (bytes)
-    CHECK(!path_is_root_only("/sys./x.sh"));
-    CHECK(path_is_root_only("/var/conf"));
-    CHECK(path_is_root_only("/var/conf/jobs/x.sh"));
-    CHECK(!path_is_root_only("/Var/Conf/x.lua"));
-    CHECK(!path_is_root_only("\\sys\\x.sh"));
-    CHECK(path_is_root_only("/sys/../sys/x.sh"));
-    CHECK(!path_is_root_only("/var"));
-    CHECK(!path_is_root_only("/var/"));
-    CHECK(!path_is_root_only("/var/lua/x.lua"));
-    CHECK(!path_is_root_only("/tmp/x.sh"));
-    CHECK(!path_is_root_only("/var/conf/../../tmp/x.sh"));
-    CHECK(!path_is_root_only("/sys/../tmp/x.sh"));            // path_resolve() follows ".." up
-    CHECK(!path_is_root_only("0:/tmp/x.sh"));
-    CHECK(!path_is_root_only("/0:/tmp/x.sh"));
-    CHECK(!path_is_root_only("/tmp/a:b.sh"));
-    CHECK(!path_is_root_only("/sys/a:b.sh"));                // any ':' at all
-    CHECK(!path_is_root_only("/sys\x01"));
-    CHECK(!path_is_root_only("/sys/a\tb"));
-    CHECK(!path_is_root_only("sys/x.sh"));                   // not absolute
-    char lng[600];
-    memset(lng, 'a', sizeof(lng) - 1);
-    memcpy(lng, "/sys/", 5);
-    lng[sizeof(lng) - 1] = '\0';
-    CHECK(!path_is_root_only(lng));                          // too long to check
-}
-
 TEST(name_check) {
     static const char *const ok[] = {
         "pkg-1.2.tar.gz", "SHA256SUMS", "a", ".hidden", "my file.txt", "caf\xc3\xa9",
@@ -281,7 +250,7 @@ TEST_MAIN(
     RUN(conf_dir_spellings);
     RUN(var_data_is_writable);
     RUN(old_store_paths_are_not_protected);
-    RUN(console_only_is_said_positively);
+    
     RUN(protected_dir_spellings);
     RUN(protected_dir_fails_closed);
     RUN(name_check);

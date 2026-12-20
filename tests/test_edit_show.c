@@ -36,10 +36,26 @@
 #define HOUR 3600
 #define CLOCK (DAY + 36 * HOUR)
 
+
+// What is put on the card is nobody's (FS_USER's own: the editor's shell here), with the
+// directories on its way; a test of root's file puts it with put_root().
+static void own(const char *path, uint16_t uid) {
+    char p[128];
+    size_t len = strlen(path);
+    for (size_t i = 1; i <= len && i < sizeof p; i++) {
+        if (path[i] != '/' && path[i] != '\0')
+            continue;
+        memcpy(p, path, i);
+        p[i] = '\0';
+        (void)fs_set_owner(&FS_SYSTEM, p, uid, uid);
+    }
+}
+
 static void put(const char *path, const char *text) {
     fs_mem_set_time(DAY + 2 * HOUR);
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
     fs_mem_set_time(CLOCK);
+    own(path, FS_UID_NOBODY);
 }
 
 static bool there(const char *path) {
@@ -118,15 +134,7 @@ bool sdcard_mount(shell_t *sh) {
 files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
-static bool writes_allowed = true;
-bool files_write_allowed(const shell_t *sh, const char *path) {
-    (void)sh; (void)path;
-    return writes_allowed;
-}
-// files.c's, which also logs the change (not linked here): the same rule.
-bool files_change_allowed(shell_t *sh, const char *path) {
-    return files_write_allowed(sh, path);
-}
+void files_note_change(shell_t *sh, const char *path) { (void)sh; (void)path; }
 static const fs_cred_t *cred = &FS_USER;
 const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
 
@@ -256,7 +264,6 @@ static void reset(void) {
     left_cancelled = 0;
     mounted_for_shell = 0;
     card_mounts = true;
-    writes_allowed = true;
     no_block = false;
     heap_spare = (size_t)512 * 1024;
     cred = &FS_USER;
@@ -526,34 +533,16 @@ TEST(a_full_view_stack_is_refused_in_words) {
     end_session();
 }
 
-// A path that can't be changed: it opens read only, a save says so, the file stays, and quitting
-// after a change says it was dropped.
-TEST(a_protected_path_opens_and_will_not_save) {
-    open_list("/sys/x");
-    put("/sys/x", "old\n");
-    writes_allowed = false;
-    key('w');
-    CHECK(drafts.opened);
-    CHECK(strstr(message(), "read only") != NULL);
-    type("U");
-    key(CTRL_S);
-    CHECK(strstr(message(), "can only be changed by root") != NULL);
-    key(CTRL_Q);
-    key(CTRL_Q);
-    CHECK_EQ(drafts.result, FSEDIT_DISCARDED);
-    CHECK(!strcmp(text_of("/sys/x"), "old\n"));
-    end_session();
-}
-
 // The layer's own refusal (the shell's cred may not write there): not saved, the temporary file
 // gone, and the editor stays open for another try.
 TEST(a_layer_refusal_leaves_the_file_alone) {
     open_list("/sys/x");
     put("/sys/x", "old\n");
+    own("/sys/x", 0);                       // root's
     key('w');
     type("U");
     key(CTRL_S);
-    CHECK(!strcmp(message(), "not saved: read-only"));
+    CHECK(!strcmp(message(), "not saved: permission denied"));
     CHECK(!there("/sys/x.~edit"));
     CHECK_EQ(fshost_depth(host), 2);
     cred = &FS_ROOT;
@@ -647,7 +636,6 @@ TEST_MAIN(
     RUN(a_relative_path_starts_in_the_shells_directory);
     RUN(no_memory_is_refused_in_words);
     RUN(a_full_view_stack_is_refused_in_words);
-    RUN(a_protected_path_opens_and_will_not_save);
     RUN(a_layer_refusal_leaves_the_file_alone);
     RUN(a_session_ending_with_the_editor_open_frees_it);
     RUN(a_read_failure_gives_everything_back);

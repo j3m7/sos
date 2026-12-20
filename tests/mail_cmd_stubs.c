@@ -442,6 +442,8 @@ static void as_the_user(void) {
         set_user(&W.sh, SHELL_UID_ROOT, "root");
     else if (W.user == 1001)
         set_user(&W.sh, 1001, "bob");
+    else if (W.user == 1002)                        // carol: no credential record (files_cred_own())
+        set_user(&W.sh, 1002, "carol");
     else
         set_user(&W.sh, 1000, "alice");
 }

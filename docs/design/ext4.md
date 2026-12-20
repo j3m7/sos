@@ -39,7 +39,8 @@ Non-goals:
 
 - **Enforcing permissions.** lwext4 stores a mode, a uid and a gid and checks nothing. The file
   layer here carries the caller's identity on every call and keeps today's rule
-  (`files_write_allowed()`); checking modes is the user model's work, with its own note.
+  (`files_write_allowed()`); checking modes is the user model's work, with its own note
+  (permissions.md, built: the test is in the backends' `walk()`, §4.1's path rule gone).
 - **The configuration in flash**, which stays the sealed A/B record.
 - **Vendoring the SD library and FatFs.** Its own note, [sd-vendor.md](sd-vendor.md), which
   says what is copied and where. This note only says what the block glue needs from the

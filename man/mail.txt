@@ -5,7 +5,7 @@ SYNOPSIS
     mail
     mail open <name> [<folder>]
     mail accounts
-    mail add <name>                       (root)
+    mail add <name>
     mail owner <user>/<name> <user>       (root)
     mail check <name>
     mail folders <name>
@@ -20,8 +20,8 @@ SYNOPSIS
     mail drafts <name>
     mail reply [-a] <name> <n> [<folder>]
     mail send <name> <draft>
-    mail sent <name> server|append        (root)
-    mail remove <name>                    (root)
+    mail sent <name> server|append
+    mail remove <name>
 
     Every <name> is the caller's own account; root names another user's as
     <user>/<name>, or <uid>/<name> for a user who is gone.
@@ -328,12 +328,14 @@ WHERE ACCOUNTS ARE KEPT
     both have one called 'work', and a user has only their own (another
     user's doesn't exist for them). Each account is a file,
     /var/conf/mail/<uid>/<name>, on the SD card: the directory is root's
-    and closed, the file is its owner's. Only root may change /var/conf
-    (and /var itself): other users' shells and SFTP can't write it, so a
-    session that gets in as an ordinary user can't point an account at
-    another server. The mail is kept in the user's own closed directory,
-    /var/mail/<uid>/: the account's Maildir <name>/ (INBOX there, other
-    folders as <name>/.<folder>/), one file per message in cur/, and
+    and closed, the file is its owner's, private. Only root may change
+    /var/conf (and /var itself) with the file commands: the firmware
+    writes an account's file for its owner when 'mail add', 'mail sent'
+    or 'mail remove' is run, so a user's account is theirs to make and
+    change, and nobody else's. The mail is kept in the user's own
+    closed directory, /var/mail/<uid>/: the account's Maildir <name>/
+    (INBOX there, other folders as <name>/.<folder>/), one file per
+    message in cur/, and
     what sync knows about each folder in _state/<name>/; drafts in
     _drafts/<name>/, built messages in _out/<name>/ and saved parts in
     _saved/<name>/. Everything of an account is made, read and changed
@@ -356,12 +358,16 @@ WHERE ACCOUNTS ARE KEPT
     password unopenable. 'mail add' refuses until the board has been set
     up and its configuration saved.
 
+CHANGING ACCOUNTS
+    'mail add', 'mail sent' and 'mail remove' work on the caller's own
+    accounts, for every user; 'mail add' asks for the account's password
+    (no echo; over SSH it travels inside the encrypted session). Each is
+    recorded in the auth log with who made it. Root adds an account for a
+    user as 'mail add <user>/<name>', and may change or remove any
+    account the same way.
+
 ROOT ONLY
-    'mail add', 'mail sent', 'mail remove' and 'mail owner': they change the
-    accounts, and 'mail add' asks for the account's password (no echo; over
-    SSH it travels inside the encrypted session). Each is recorded in the
-    auth log with who made it. Root adds an account for a user as
-    'mail add <user>/<name>'.
+    'mail owner' is root's alone.
 
     'mail owner <user>/<name> <user>' gives an account, with its mail,
     drafts and saved files, to another user. It takes the board's one mail

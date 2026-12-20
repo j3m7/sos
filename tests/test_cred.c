@@ -64,6 +64,9 @@ static void setup(void) {
     fs_mem_put("/sys/x", "s", 1);
     fs_mem_put("/var/conf/x", "c", 1);
     fs_mem_put("/var/inbox/x", "i", 1);
+    // /var/inbox is anybody's (the card's layout makes it so, §5); /sys and /var/conf are root's.
+    fs_set_mode(&FS_SYSTEM, "/var/inbox", 0777);
+    fs_set_mode(&FS_SYSTEM, "/var/inbox/x", 0666);
 }
 
 // --- the table ------------------------------------------------------------------------------------
@@ -187,12 +190,12 @@ TEST(a_full_table_gives_the_unprivileged_credential) {
     CHECK(files_cred_of(5000) == &FS_USER);                  // the others' answer is unchanged
 }
 
-// --- who may change a protected path (the invariant of step 3) ---------------------------------
+// --- who may change a root-owned path (the invariant of step 3; the test of step 7) -------------
 
 typedef struct {
     const char *name;
     const fs_cred_t *who;
-    const shell_t *sh;           // files_write_allowed()'s shell (NULL: none)
+    const shell_t *sh;           // the subject's shell (NULL: none)
     bool may;
 } subject_t;
 
@@ -204,7 +207,7 @@ static bool layer_may_write(const fs_cred_t *who, const char *path) {
     return err == FS_OK;
 }
 
-TEST(only_root_may_change_a_protected_path) {
+TEST(only_root_may_change_a_root_owned_path) {
     setup();
     shell_t console = shell_as(&io_console, SHELL_UID_ROOT);
     shell_t ssh_root = shell_as(&io_ssh, SHELL_UID_ROOT);
@@ -229,20 +232,15 @@ TEST(only_root_may_change_a_protected_path) {
         const subject_t *s = &subjects[i];
         for (size_t k = 0; k < sizeof(protected_paths) / sizeof(protected_paths[0]); k++) {
             CHECK(layer_may_write(s->who, protected_paths[k]) == s->may);
-            CHECK(fs_may_change(s->who, protected_paths[k]) == s->may);
-            if (s->sh || s->who == &FS_USER)        // the commands' check, with the shell
-                CHECK(files_write_allowed(s->sh, protected_paths[k]) == s->may);
         }
         // Everything else is anybody's, as before.
         CHECK(layer_may_write(s->who, "/var/inbox/x"));
-        CHECK(fs_may_change(s->who, "/var/inbox/x"));
         // Reading is nobody's to refuse.
         fs_file_t f;
         CHECK_EQ(fs_open(&f, s->who, "/sys/x", FS_O_READ), FS_OK);
         fs_close(&f);
         // The changes by name: /var itself (renaming it takes /var/conf along), a new name in
         // /sys, a remove in /var/conf.
-        CHECK(fs_may_change(s->who, "/var") == s->may);
         CHECK((fs_mkdir(s->who, "/sys/d") == FS_OK) == s->may);
         CHECK((fs_remove(s->who, "/var/conf/x") == FS_OK) == s->may);
         CHECK((fs_rename(s->who, "/var/inbox/x", "/sys/moved", 0) == FS_OK) == s->may);
@@ -254,10 +252,10 @@ TEST(only_root_may_change_a_protected_path) {
 TEST(uid_0_alone_is_no_privilege) {
     setup();
     fs_cred_t zero = {.uid = 0, .gid = 0, .flags = 0, .owner = FS_OWNER_CORE0};
-    CHECK(!fs_may_change(&zero, "/sys/x") && !layer_may_write(&zero, "/sys/x"));
-    CHECK(!fs_may_change(&zero, "/var/conf/x") && !layer_may_write(&zero, "/var/conf/x"));
+    CHECK(!layer_may_write(&zero, "/sys/x"));
+    CHECK(!layer_may_write(&zero, "/var/conf/x"));
     fs_cred_t flagged = {.uid = ALICE, .gid = ALICE, .flags = FS_CRED_ROOT, .owner = FS_OWNER_CORE0};
-    CHECK(fs_may_change(&flagged, "/sys/x"));               // the flag decides, whoever's uid
+    CHECK(layer_may_write(&flagged, "/sys/x"));             // the flag decides, whoever's uid
 }
 
 // The shell's own rule is the one place the credential asks.
@@ -320,7 +318,8 @@ TEST(sftp_as_a_user_cannot_change_a_protected_path) {
         CHECK_EQ(sftp_fs_rename("/sys/x", "/var/inbox/moved"), -1);
         CHECK_EQ(sftp_fs_mkdir("/sys/d"), WS_PERMISSIONS);
         CHECK_EQ(sftp_fs_rmdir("/var/conf"), WS_PERMISSIONS);
-        CHECK_EQ(sftp_fs_setstat_check("/sys/x"), -1);
+        CHECK_EQ(sftp_fs_setstat_check("/sys/x"), 0);                // the layer says no to each change
+        CHECK_EQ(sftp_fs_chmod("/sys/x", 0666), -1);
         CHECK_EQ(sftp_fs_settime("/var/conf/x", 1700000000), -1);
         CHECK_EQ(sftp_fs_truncate("/sys/x", 0), -1);
         // What anybody may do goes through, and reading the protected paths too.
@@ -468,7 +467,7 @@ TEST_MAIN(
     RUN(a_removed_users_record_becomes_nobodys);
     RUN(uid_0_alone_is_no_privilege);
     RUN(the_rule_of_where_root_may_act_is_one_function);
-    RUN(only_root_may_change_a_protected_path);
+    RUN(only_root_may_change_a_root_owned_path);
     RUN(sftp_takes_the_served_sessions_credential);
     RUN(sftp_as_a_user_cannot_change_a_protected_path);
     RUN(sftp_as_root_may_change_a_protected_path);

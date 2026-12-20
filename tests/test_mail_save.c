@@ -23,6 +23,7 @@
 #include "mail/mail_save.h"
 #include "mail/mailpath.h"
 #include "mail/mime.h"
+#include "fs_own.h"
 #include "test.h"
 
 // --- what mail_save.c needs from the rest of SOS ----------------------------------------------------
@@ -73,9 +74,11 @@ files_card_t files_card(void) {
 bool files_card_changed(files_card_t card) {
     return card != card_gen;
 }
-// files.c's rule: the console's cred for the console, else a user's.
+// files.c's rule: root's cred for root, else the account's owner (alice, uid 1000: the account `a`
+// is hers, and saves go into her own /var/mail/1000).
+static const fs_cred_t ALICE = {.uid = 1000, .gid = 1000};
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
+    return shell_is_root(sh) ? &FS_ROOT : &ALICE;
 }
 // mail_cmd.c's resolver (the account `a` is uid 1000's, whoever asks), and files.c's user table
 // that mailpath.c asks about.
@@ -90,7 +93,7 @@ bool mail_name_ok(const char *name) {                   // account.c's rule, for
 }
 const fs_cred_t *files_cred_own(uint16_t uid) {
     (void)uid;
-    return &FS_USER;
+    return &ALICE;
 }
 const char *files_user_name(uint16_t uid) {
     (void)uid;
@@ -174,6 +177,7 @@ static void card(void) {
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000"), FS_OK);
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000/a"), FS_OK);
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000/a/cur"), FS_OK);
+        own_paths(1000, "/var/mail/1000", "/var/mail/1000/a", "/var/mail/1000/a/cur", NULL);
     }
 }
 

@@ -24,6 +24,7 @@
 #include "mail/state.h"
 #include "time/tzshow.h"
 
+#include "fs_own.h"
 #include "test.h"
 
 #define MAILDIR "/var/mail/work"
@@ -59,6 +60,9 @@ static void fresh(void) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/work/cur"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/_state"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/_state/work"), FS_OK);
+    // The user's area: the folder is nobody's own (FS_USER's), /var and /var/tmp are root's.
+    own_paths(FS_UID_NOBODY, "/var/mail", "/var/mail/work", "/var/mail/work/cur",
+              "/var/mail/_state", "/var/mail/_state/work", NULL);
     zone = "";
     tzshow_source(zone_rule);
 }

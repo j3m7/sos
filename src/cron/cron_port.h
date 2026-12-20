@@ -33,6 +33,11 @@ uint32_t cron_port_card(void);
 // no entry starts.
 bool cron_port_card_adopted(void);
 
+// Whether a script a scheduled line names (`sh <file>`, `lua <file>`; an absolute path) may run as
+// the runner: NULL, or why not (the file layer's words: "not marked to run: chmod +x", "permission
+// denied", "no such file"). The test of docs/design/permissions.md §3 for whoever the entry runs as.
+const char *cron_port_may_run(const char *path);
+
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table
 // through them in an order a crash can't lose it in).
 #define CRON_FILE_NONE (-2)         // no such file

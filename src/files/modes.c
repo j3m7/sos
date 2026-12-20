@@ -183,12 +183,11 @@ static void say(shell_t *sh, const modes_job_t *j, const char *path, const char 
     files_say(sh, true, cmd_of(j), ": ", path, ": ", why, NULL);
 }
 
-// The words for a refusal: the layer's FS_ACCES is the path rule's or the owner's.
-static const char *why_not(const modes_job_t *j, const char *path, fs_err_t err) {
+// The words for a refusal: the layer's FS_ACCES is a directory on the way that can't be entered, or
+// the owner's: only the owner and root change a mode, and only root an owner.
+static const char *why_not(const modes_job_t *j, fs_err_t err) {
     if (err != FS_ACCES)
         return fs_strerror(err);
-    if (!fs_may_change(j->who, path))
-        return "not allowed to change this path (needs root)";
     return j->chown ? "only root changes owners" : "not the owner (or root)";
 }
 
@@ -204,7 +203,7 @@ static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_
         err = fs_set_mode(j->who, path, modes_apply(j->spec, st->mode, st->kind == FS_KIND_DIR));
     }
     if (err != FS_OK) {
-        say(sh, j, path, why_not(j, path, err));
+        say(sh, j, path, why_not(j, err));
         j->failed = true;
     } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0)) {
         j->record = true;           // a change of owner, or root's of someone else's file
@@ -258,8 +257,6 @@ static bool modes_end(shell_t *sh, modes_job_t *j, const char *stopped) {
     if (j->cur < j->nargs)
         record(sh, j);                      // stopped in an argument: what it changed so far
     walk_stop(&j->walk);
-    if (!j->chown)
-        shell_printf(sh, "%s\n", MODES_NOT_CHECKED);
     if (j->failed)
         shell_job_failed(sh);
     files_release(j->hold);
@@ -439,10 +436,10 @@ static void run(shell_t *sh, int argc, char **argv, bool chown) {
         heap_release(HEAP_FILES, j);
         return;                             // (it said why, and failed the command)
     }
-    // Root's changes to a protected path are recorded (files_change_allowed()); a refusal there
-    // is said by the walk, with the layer's answer.
+    // Root's changes to a protected path are recorded (files_note_change()); a refusal is said
+    // by the walk, with the layer's answer.
     for (int k = 0; k < j->nargs; k++)
-        (void)files_change_allowed(sh, j->path[k]);
+        files_note_change(sh, j->path[k]);
     j->cur = 0;
     walk_start(&j->walk, j->who, j->path[0]);
     j->hold = files_hold();

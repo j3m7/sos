@@ -75,14 +75,14 @@ static fs_err_t hooked_read(fs_file_store_t *f, void *buf, size_t n, size_t *got
     return hook_hit(HOOK_READ, &err) ? err : fs_ext4_backend.read(f, buf, n, got);
 }
 
-static fs_err_t hooked_stat(const char *path, fs_stat_t *st) {
+static fs_err_t hooked_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     fs_err_t err;
-    return hook_hit(HOOK_STAT, &err) ? err : fs_ext4_backend.stat(path, st);
+    return hook_hit(HOOK_STAT, &err) ? err : fs_ext4_backend.stat(who, path, st);
 }
 
-static fs_err_t hooked_key_of(const char *path, fs_key_t *key) {
+static fs_err_t hooked_key_of(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key) {
     fs_err_t err;
-    return hook_hit(HOOK_KEY_OF, &err) ? err : fs_ext4_backend.key_of(path, key);
+    return hook_hit(HOOK_KEY_OF, &err) ? err : fs_ext4_backend.key_of(who, path, want, key);
 }
 
 static fs_err_t hooked_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {

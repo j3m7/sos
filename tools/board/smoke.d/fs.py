@@ -19,10 +19,11 @@ FILES = []
 
 
 def refused(cmd):
-    """An SSH session may not change this path: the file commands say so."""
+    """An ordinary user may not change this path: the file layer says "permission denied" (the
+    path is root's: owner and mode, docs/design/permissions.md §3)."""
     def check(ssh):
         out = ssh.run(cmd)
-        ok = "not allowed to change this path" in out
+        ok = "permission denied" in out
         return ok, "" if ok else f"{cmd!r} wasn't refused: {out[:200]!r}"
     return check
 
@@ -58,7 +59,7 @@ def root_writes_conf(ssh):
     """Root over SSH may change /var/conf (the file layer's cred is root's): a directory made
     and removed."""
     out = ssh.run("mkdir /var/conf/smoke-fs") + ssh.run("rm /var/conf/smoke-fs")
-    ok = "not allowed" not in out and "failed" not in out
+    ok = "permission denied" not in out and "failed" not in out
     return ok, "" if ok else f"root's change in /var/conf: {out[:200]!r}"
 
 
@@ -92,6 +93,10 @@ def card_health(ssh):
         if stale:
             return True, f"the card check last ran with the card unusable ({stale}); not since"
         return False, line[:160]
+    if m.group(1) == "WARN" and "approved roots.pem missing" in line:
+        # A freshly formatted card has no approved roots (tls roots): a WARN about that, not
+        # about /sys/log.
+        return True, "WARN: approved roots.pem missing (a fresh card); not about /sys/log"
     ok = m.group(1) == "PASS" and "/sys/log ok" in line
     return ok, "" if ok else line[:160]
 
@@ -110,7 +115,9 @@ def conf_step(cmd):
 
 
 STEPS = [
-    ("logs in /sys/log", ("ls /sys/log", [r"daemon\.log", r"auth\.log"])),
+    # /sys/log is root's at 0700: root lists it, an ordinary login is refused.
+    ("logs in /sys/log", only_for("log", {"root": ("ls /sys/log", [r"daemon\.log", r"auth\.log"]),
+                                          "user": refused("ls /sys/log")})),
     ("health card: /sys/log", card_health),
     ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [r"^/var/lua/lib/\?\.lua;"])),
     ("old store paths gone", old_paths_gone),
@@ -124,9 +131,9 @@ STEPS = [
     # An ordinary login is told root is needed; root is told the serial console is.
     ("man --from needs root", only_for("man", {
         "user": ("man install --from /var/inbox/none", [r"needs root"]),
-        "root": ("man install --from /var/inbox/none", [r"where only root writes"])})),
+        "root": ("man install --from /var/inbox/none", [r"no such file"])})),   # any path: §7
     ("tz --from needs root", only_for("tz", {
         "user": ("timectl zone install --from /var/inbox/none", [r"needs root"]),
-        "root": ("timectl zone install --from /var/inbox/none", [r"where only root writes"])})),
+        "root": ("timectl zone install --from /var/inbox/none", [r"no such file"])})),
     ("config reset is console only, for root too", ("config reset", [r"only on the serial console"])),
 ]

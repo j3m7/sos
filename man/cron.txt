@@ -57,22 +57,23 @@ WHAT RUNS
     A task runs with an ordinary user's rights, never root's or the
     console's: 'cron add' refuses a line that uses a command or word that
     needs root or the console (config, passwd, key, ...), one that needs
-    the screen (edit, more, man, chat) or ends in '&', and a script outside
-    /var/conf and /sys, the paths only root can write:
+    the screen (edit, more, man, chat) or ends in '&', and a script that
+    task could not run (a file it can't read, or that isn't marked to run
+    for others: root marks a scheduled script with 'chmod +x'):
 
         cron: config reset: only on the serial console
-        cron: /var/lua/x.sh: not in /var/conf or /sys, where only root writes
+        cron: /var/lua/x.sh: not marked to run: chmod +x
 
-    A script's own lines are checked when it runs ('man sh'), with those
-    same rights: a line that needs root refuses the whole script then. The
-    path rule covers the entry's own line: a script in /var/conf may still
-    run other scripts, wherever they are, as its author chose.
+    The script is tested again at each run, so a file that is later
+    unmarked or closed stops being run, with the reason in the log. A
+    script's own lines are checked when it runs ('man sh'), with those
+    same rights: a line that needs root refuses the whole script then.
 
     A command that asks a question stops the task ("it asks a question").
     So 'mail send', which always asks before sending, can't be scheduled.
 
     'lua [-p] [-m <size>] <file>' runs a Lua script as 'lua -b' does, with
-    a file in /var/conf or /sys: its output goes to the log tagged
+    a file marked to run: its output goes to the log tagged
     'cron <n>:', it has an interactive script's memory (128 KB at most, or
     what -m gives: 16K to 8M; -p puts it in PSRAM, as for 'lua -p', see
     man lua), and the task ends when the script does. It is refused, and

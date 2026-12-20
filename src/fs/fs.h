@@ -34,7 +34,8 @@ typedef enum {
     FS_NOTDIR,                          // a directory was wanted
     FS_ISDIR,                           // a file was wanted, the name is a directory
     FS_NOTEMPTY,                        // a directory to remove still has entries
-    FS_ACCES,                           // not allowed: a protected path, a handle's mode
+    FS_ACCES,                           // not allowed: the credential's owner, group and others
+                                        //   bits (permissions.md §3), or a handle's mode
     FS_BUSY,                            // open elsewhere (the open-file table, §4.3)
     FS_NOSPC,                           // the card is full (a short write says it too)
     FS_NFILE,                           // the open-file table or the handle records are full
@@ -48,6 +49,8 @@ typedef enum {
     FS_CORRUPT,                         // the file system is damaged
     FS_ROFS,                            // over ext4: read-only after an error, until the next
                                         //   mount (decisions 32 and 34)
+    FS_NOEXEC,                          // a file to run has no execute flag for the caller
+                                        //   (permissions.md §3); only where the read right is there
 } fs_err_t;
 
 // The words for a code ("no such file"); never NULL.
@@ -61,19 +64,19 @@ typedef struct {
     int code;
 } fs_why_t;
 
-// Who asks (§4.1; docs/design/users.md §7 for whose credential is whose). A protected path
-// (path_is_protected()) is changed only with FS_CRED_ROOT or FS_CRED_SYSTEM, the flags, never
-// the uid. A file or directory a call makes is the credential's: its uid and gid, or 0 and 0
-// with either flag (docs/design/permissions.md §3). No access test reads them yet (until
-// permissions.md §15 step 7), but fs_set_mode() and fs_set_owner() do. `owner` says whose
-// handles an open makes (§4.6 rule 4): core 0's for everything in phase 2.
+// Who asks (§4.1; docs/design/users.md §7 for whose credential is whose). Every call that names a
+// path tests the credential's uid and gid against the owner, group and mode of what it reaches
+// (docs/design/permissions.md §3, §4); FS_CRED_ROOT and FS_CRED_SYSTEM, the flags, never the uid,
+// pass every test but one (fs_access_ok()). A file or directory a call makes is the credential's:
+// its uid and gid, or 0 and 0 with either flag. `owner` says whose handles an open makes (§4.6
+// rule 4): core 0's for everything in phase 2.
 typedef struct {
     uint16_t uid, gid;
     uint8_t flags;                      // FS_CRED_*
     uint8_t owner;                      // FS_OWNER_*
 } fs_cred_t;
 
-#define FS_CRED_ROOT    0x01            // root's: may change protected paths (users.md §7)
+#define FS_CRED_ROOT    0x01            // root's: passes the access tests (users.md §7)
 #define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same
 #define FS_OWNER_CORE0  0
 #define FS_UID_NOBODY   65534           // the unprivileged credential's uid and gid (users.md §7)
@@ -81,11 +84,6 @@ typedef struct {
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
 extern const fs_cred_t FS_USER;         // "nobody": no shell, cron's runner, root's Lua
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
-
-// May `who` change `path`: false for a protected path unless `who` has FS_CRED_ROOT or
-// FS_CRED_SYSTEM. The rule every changing call below checks itself; the file commands and SFTP
-// ask it first, through files_write_allowed(), to word their refusals.
-bool fs_may_change(const fs_cred_t *who, const char *path);
 
 // Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL
 // only if it is missing (FS_EXIST otherwise: every `.part`), with TRUNC emptied if it is there.
@@ -100,6 +98,10 @@ bool fs_may_change(const fs_cred_t *who, const char *path);
 // What a create makes is private: 0600, and 0700 for fs_mkdir_flags(); without it 0644 and 0755.
 // Always under FS_UMASK (permissions.md §3). Nothing on a file that is there already.
 #define FS_O_PRIVATE 0x40u
+// With READ: the open is to run the file (`sh <file>`, `lua <file>`, a scheduled entry's script,
+// the boot script), which needs read and execute on it (permissions.md §3, §4): without the execute
+// flag FS_NOEXEC, but only for a caller who may read it. Not with WRITE, CREATE, TRUNC or APPEND.
+#define FS_O_EXEC 0x80u
 
 // The modes a create gives, and the mask every mode a call makes goes under (permissions.md §3);
 // there is no call to change the mask. fs_set_mode() widens past it.

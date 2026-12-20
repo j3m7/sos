@@ -38,10 +38,26 @@
 #define CLOCK (DAY + 36 * HOUR)
 
 // `text` put at `path`, stamped `t`.
+
+// What is put on the card is nobody's (FS_USER's own: the editor's shell here), with the
+// directories on its way; a test of root's file puts it with put_root().
+static void own(const char *path, uint16_t uid) {
+    char p[128];
+    size_t len = strlen(path);
+    for (size_t i = 1; i <= len && i < sizeof p; i++) {
+        if (path[i] != '/' && path[i] != '\0')
+            continue;
+        memcpy(p, path, i);
+        p[i] = '\0';
+        (void)fs_set_owner(&FS_SYSTEM, p, uid, uid);
+    }
+}
+
 static void put(const char *path, const char *text, int64_t t) {
     fs_mem_set_time(t);
     CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
     fs_mem_set_time(CLOCK);
+    own(path, FS_UID_NOBODY);
 }
 
 static bool there(const char *path) {
@@ -128,8 +144,7 @@ bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
-bool files_write_allowed(const shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
-bool files_change_allowed(shell_t *sh, const char *path) { (void)sh; (void)path; return true; }
+void files_note_change(shell_t *sh, const char *path) { (void)sh; (void)path; }
 // Who the shell is to the layer: what the test sets, and which shell asked.
 static const fs_cred_t *cred = &FS_USER;
 static const shell_t *cred_asked_by;
@@ -380,17 +395,18 @@ TEST(a_short_write_says_the_card_is_full) {
 }
 
 // The layer is asked as the shell's cred (files_cred(sh)): a protected path that only the
-// console may change is saved with FS_ROOT and refused by the layer itself with FS_USER, even
-// where files_write_allowed() (stubbed here to allow everything) would let it through.
+// console may change is saved with FS_ROOT and refused by the layer itself with FS_USER (root's
+// 0755 directory and file).
 TEST(the_card_is_reached_as_the_shells_cred) {
     reset();
     put("/sys/x", "old\n", DAY + 2 * HOUR);
+    own("/sys/x", 0);                       // root's
     cred = &FS_USER;
     CHECK(edit("/sys/x"));
     CHECK(cred_asked_by == &sh);
     key('U');
     key(CTRL_S);
-    CHECK(!strcmp(message(), "not saved: read-only"));
+    CHECK(!strcmp(message(), "not saved: permission denied"));
     CHECK(!strcmp(text_of("/sys/x"), "old\n"));
     CHECK(!there("/sys/x.~edit"));
     cred = &FS_ROOT;

@@ -185,7 +185,7 @@ TEST(our_card_is_everyones) {
     fs_stat_t st;
     CHECK_EQ(fs_stat(&ALICE, "/var/inbox", &st), FS_OK);
     CHECK_EQ(fs_mkdir(&ALICE, "/home/alice/d"), FS_OK);
-    CHECK(!strcmp(fs_strerror(FS_ACCES), "read-only"));
+    CHECK(!strcmp(fs_strerror(FS_ACCES), "permission denied"));
 }
 
 // The repair: a wrong mode, a wrong owner and a missing directory put right and said; a second
@@ -211,6 +211,27 @@ TEST(the_repair_at_mount) {
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK_EQ(changes(), before);
     CHECK(!said[0]);
+}
+
+// /var/tmp stays root's at 0755 (permissions.md §5): a user can't make anything in it, only the
+// firmware makes /var/tmp/<uid>; a /var/tmp that a mistake left 0777 or a user's own is put right at
+// the next mount, and the user's directory in it stays theirs.
+TEST(var_tmp_stays_roots_and_the_mount_enforces_it) {
+    formatted(OURS);
+    CHECK(is_dir("/var/tmp", 0755, 0));
+    CHECK_EQ(fs_mkdir(&ALICE, "/var/tmp/alice"), FS_ACCES);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &ALICE, "/var/tmp/x", FS_O_WRITE | FS_O_CREATE), FS_ACCES);
+    // Left 0777 and given to alice: a user could make a directory there, and own the whole.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp", 0777), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/tmp", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&ALICE, "/var/tmp/alice"), FS_OK);
+    CHECK_EQ(fs_remove(&ALICE, "/var/tmp/alice"), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/tmp", 0755, 0));
+    CHECK(strstr(said, "owners: /var/tmp put right: root's, 0755\n") != NULL);
+    CHECK_EQ(fs_mkdir(&ALICE, "/var/tmp/alice"), FS_ACCES);
 }
 
 // Mail per user (permissions.md §9): a mount makes every user's /var/mail/<uid>, root's too,
@@ -290,13 +311,15 @@ TEST(staging_per_user_and_its_sweep) {
     CHECK(!strcmp(dir, "/sys/tmp"));
     CHECK(!stage_dir_for(&ALICE, "/home/alice/x", NULL, 0));
     stage_t st;
-    CHECK_EQ(stage_open(&st, &ALICE, "/var/mail/state"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail/1000"), FS_OK);                // hers, as the mail's are
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail/1000", 1000, 1000), FS_OK);
+    CHECK_EQ(stage_open(&st, &ALICE, "/var/mail/1000/state"), FS_OK);
     CHECK(!strcmp(st.tmp, "/var/tmp/1000"));
     CHECK(is_dir("/var/tmp/1000", 0700, 1000));     // made by the stage, before any mount
     size_t w;
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
     CHECK_EQ(stage_commit(&st), FS_OK);
-    CHECK_EQ(at("/var/mail/state").uid, 1000);
+    CHECK_EQ(at("/var/mail/1000/state").uid, 1000);
     // What cuts left: alice's, root's, a number that is no user now, and bob's, whose record
     // this boot has none (his directory waits: never swept as anyone else).
     CHECK_EQ(mount(), FS_OWNERS_OURS);
@@ -398,7 +421,7 @@ TEST(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one) {
     CHECK_EQ(fs_card_owners(), FS_OWNERS_OURS);
     CHECK_EQ(owners_read(OURS), FS_OWNERS_OURS);
     fs_stat_t st;
-    CHECK_EQ(fs_stat(&BOB, "/home/dave/secret", &st), FS_OK);   // the mode isn't tested yet (§15)
+    CHECK_EQ(fs_stat(&BOB, "/home/dave/secret", &st), FS_ACCES);   // root's 0700 home: shut
     CHECK(strstr(said, "adopt: /home/alice kept: alice's, uid 1000\n") != NULL);
     CHECK(strstr(said, "adopt: /home/dave given to root, 0700 (was uid 1001's)") != NULL);
     CHECK(strstr(said, "adopt: /home/erin given to root, 0700 (was uid 1002's)") != NULL);
@@ -611,6 +634,7 @@ TEST_MAIN(
     RUN(a_card_of_another_configuration_is_root_alone);
     RUN(our_card_is_everyones);
     RUN(the_repair_at_mount);
+    RUN(var_tmp_stays_roots_and_the_mount_enforces_it);
     RUN(mail_directories_at_mount);
     RUN(homes_at_mount_and_user_add);
     RUN(staging_per_user_and_its_sweep);

@@ -157,8 +157,16 @@ bool lua_host_stop_user(uint16_t uid) {
     lua_stopped_uid = uid;
     return true;
 }
+static unsigned cred_removed_count;
 void files_cred_removed(uint16_t uid) {
     cred_removed_uid = uid;
+    cred_removed_count++;
+}
+// files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
+static int no_record_uid = -1;
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    static const fs_cred_t record;
+    return (int)uid == no_record_uid ? NULL : &record;
 }
 
 // --- helpers -----------------------------------------------------------------------------------------
@@ -341,6 +349,35 @@ TEST(user_del_stops_her_script_and_hands_her_record_to_nobody) {
     CHECK_EQ(cred_removed_uid, 1001);
     CHECK(said("stopping bob's Lua script"));
     lua_running_uid = 0;
+}
+
+// `config reset` (permissions.md §8): before the users are erased every script of theirs is
+// stopped and every record handed to "nobody", so that no uid runs on under a new user; and a
+// `user add` that would take a uid with no record is refused (the board restarts first).
+TEST(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused) {
+    fresh(true);
+    run("user", "add alice");
+    run("user", "add bob");
+    lua_running_uid = 1001;                         // bob's script runs
+    lua_stopped_uid = cred_removed_uid = -1;
+    cred_removed_count = 0;
+    CHECK_EQ(user_reset_all(), 1);
+    CHECK_EQ(lua_stopped_uid, 1001);
+    CHECK_EQ(cred_removed_count, 2);                // alice's and bob's
+    lua_running_uid = 0;
+    CHECK_EQ(user_reset_all(), 0);                  // no script now, the records go again
+    // After the reset the uids start over; the first one has no record in this run.
+    config_defaults(&config);
+    no_record_uid = 1000;
+    run("user", "add carol");
+    CHECK_EQ(failed, 1);
+    CHECK(said("restart the board first"));
+    CHECK_EQ(config.user_count, 0);
+    CHECK_EQ(saved, 0);
+    no_record_uid = -1;
+    run("user", "add carol");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.user_count, 1);
 }
 
 TEST(user_del_the_last_key_warns) {
@@ -840,4 +877,5 @@ TEST_MAIN(
     RUN(key_del_of_one_user);
     RUN(key_del_usage);
     RUN(user_del_with_a_shared_key);
+    RUN(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused);
 )

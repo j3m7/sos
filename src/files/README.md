@@ -251,8 +251,8 @@ its own working directory (`shell_t.cwd`).
   jobs (`cp`'s in the PSRAM pool on the Plus 2 W, `FS_HEAP_FILES` in `fs/fs.h`; a handle holds
   no buffer and is no DMA target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
   `fs_rename()`, `fs_remove()` and `fs_open()`. `pipe_file_open()` takes the line's shell for
-  it. Each command still checks `files_write_allowed()` first, and words a failure with
-  `fs_strerror()`.
+  it. Each failure is worded with `fs_strerror()`: `FS_ACCES` is "permission denied", and a file that is run
+  without an execute bit is `FS_NOEXEC`, "not marked to run: chmod +x".
   `files_sync_if_due()` syncs a layer handle about once a second.
 
 - **Jobs:** `ls`, `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
@@ -272,18 +272,22 @@ its own working directory (`shell_t.cwd`).
   taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort, and
   `man install`. The editor refuses the first save onto another card and saves on a second Ctrl-S.
   Lua's writes: below and `src/lua/README.md`. Work done within one call needs no check.
-- **`files_write_allowed(sh, path)`:** every change to the card passes this one check: the
-  file commands, SFTP (`ssh/sftp_fs.c`) and Lua's `sos.write` etc. Everything is allowed except
-  changes under `/sys` (system data: the log files, the manual pages, the time zone bundle) and
-  `/var/conf` (settings: TLS roots, mail accounts), and to `/var` itself (renaming it would
-  take `/var/conf` along), which need root's credential (`FS_CRED_ROOT`, held by the console's root alone for now:
-  `shell_user_is_root()`). Lua passes no shell (`NULL`) and SFTP asks the rule with its
-  session's credential (`fs_may_change()`), so both are refused there. The log writer, `man install` and `timectl zone install`
-  write `/sys` as `FS_SYSTEM`, from any shell, since their sources are fixed
-  (docs/design/fs-layout.md §3.1). The card paths are in `core/cardpaths.h`.
+- **The test of owner and mode** (docs/design/permissions.md §3, §4): every call on the card, from
+  the file commands, SFTP (`ssh/sftp_fs.c`) and Lua, is tested inside the file layer (`src/fs`)
+  against the caller's credential, with each directory on the way needing search. `/sys` (system
+  data: the log files, the manual pages, the time zone bundle), `/var/conf` (settings: TLS
+  roots, mail accounts) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
+  a root shell's `sh`, cron's scripts and the `--from` installs take a file from anywhere, as the file's
+  mode lets them. The log writer, `man install` and `timectl zone install` write `/sys` as
+  `FS_SYSTEM`, from any shell, since their sources are fixed (docs/design/fs-layout.md §3.1). The
+  card paths are in `core/cardpaths.h`. **`files_note_change(sh, path)`** only records a change
+  by root's shell in the auth log (once per command line); it allows and refuses nothing.
+  **Running a file** (`sh`, a Lua script, a cron line, the boot script) is `fs_open()` with
+  `FS_O_EXEC`: read and execute for the credential, root needs an execute bit somewhere. The places
+  that do it are the ones named in `tools/lint-run-files.allow`, which `tools/lint-fixed-creds.py`
+  holds the code to.
 - **`files_cred(sh)`:** the shell's user's credential (docs/design/users.md §7), which the file
-  layer (`src/fs`) checks inside every change with the same rule (`fs_may_change()`, which
-  `files_write_allowed()` asks first, so a refusal can say so). `FS_ROOT` for a shell where
+  layer (`src/fs`) checks inside every call (owner and mode). `FS_ROOT` for a shell where
   `shell_user_is_root()` says (the console's root, for now); `FS_USER` ("nobody", uid 65534)
   for the shells of cron and Lua and for no shell; any other user a record of their own (uid
   and gid, no flag). **`files_cred_of(uid, console)`** is the same without a shell (SFTP's
@@ -437,7 +441,7 @@ includes, no SOS warnings).
   archive starts with gzip's magic (`gz.c`), feeds the parser, or writes an entry's data to its
   `<name>.part`, until `STEP_US`. Each file is renamed into place by `files_install_part()`
   (`-f`: the old one moved aside first). The joined path is checked again with
-  `path_resolve()`, every create goes through `files_write_allowed()`, and the archive itself
+  `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
   made is replaced without `-f` (a name is its bytes: one differing only in case is another
   file). The card through the file layer (`src/fs`, #1196), as the shell (`files_cred(sh)`),

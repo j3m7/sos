@@ -28,6 +28,7 @@
 #include "fs/fs_vol.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
+#include "fs_own.h"
 #include "test.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include <ext4.h>
@@ -133,10 +134,12 @@ static void put(const char *path, size_t n) {
     memset(buf, 'x', sizeof(buf));
     CHECK(n <= sizeof(buf));
     CHECK_EQ(fs_mem_put(path, buf, n), FS_OK);
+    own_under(FS_UID_NOBODY, path, "/");               // the tree is the test user's own
 }
 
 static void dir(const char *path) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    own_under(FS_UID_NOBODY, path, "/");
 }
 
 // The tree every test starts from: /a/x/f, /docs/n.txt, /d, /other, /LongDirectoryName/f.

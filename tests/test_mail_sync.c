@@ -26,6 +26,7 @@
 #include "mail/maildir.h"
 #include "mail/sync.h"
 
+#include "fs_own.h"
 #include "test.h"
 
 // --- the server (tests/mail_fake_server.c) ----------------------------------------------------
@@ -202,7 +203,9 @@ static bool card_write(const char *p, const void *data, size_t n, bool append) {
     if (fs_open(&f, &FS_SYSTEM, p, how) != FS_OK)
         return false;
     fs_err_t e = n ? fs_write(&f, data, n, &put) : FS_OK;
-    return fs_close(&f) == FS_OK && e == FS_OK && put == n;
+    bool ok = fs_close(&f) == FS_OK && e == FS_OK && put == n;
+    own_paths(who->uid, p, NULL);               // what the test lays down is the sync's user's own
+    return ok;
 }
 
 static bool exists(const char *p) {
@@ -260,6 +263,8 @@ static void fresh_card(void) {
     fs_init(&fs_mem_backend);
     // As sd format makes it: protected, not the sync's to make.
     CHECK(fs_mkdir(&FS_SYSTEM, "/var") == FS_OK);
+    CHECK(fs_mkdir(&FS_SYSTEM, "/var/mail") == FS_OK);      // the user's area: nobody's (FS_USER's)
+    own_paths(FS_UID_NOBODY, "/var/mail", NULL);
     srv.n = 0;
     srv.uidvalidity = 1000;
     srv.lie = 0;
@@ -2012,10 +2017,11 @@ TEST(a_sync_goes_as_its_cred) {
     add(11, 0, "two");
     maildir = "/var/conf/box";
     state_file = "/var/conf/box/_state/INBOX.state";
+    CHECK(fs_mkdir(&FS_SYSTEM, "/var/conf") == FS_OK);       // root's, as the layout makes it
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-    CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: read-only"));
+    CHECK(!strcmp(mail_sync_error(y), "the folder's directories can't be made: permission denied"));
     fs_stat_t st;
-    CHECK(fs_stat(&FS_SYSTEM, "/var/conf", &st) == FS_NOENT);
+    CHECK(fs_stat(&FS_SYSTEM, "/var/conf/box", &st) == FS_NOENT);     // nothing made
     who = &FS_ROOT;
     CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
     CHECK_EQ(mail_sync_stats(y)->downloaded, 2);
@@ -2026,7 +2032,7 @@ TEST(a_sync_goes_as_its_cred) {
     add(12, 0, "three");
     who = &FS_USER;
     CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
-    CHECK(!strcmp(mail_sync_error(y), "the folder's state can't be saved: read-only"));
+    CHECK(!strcmp(mail_sync_error(y), "the folder's state can't be saved: permission denied"));
     CHECK(!on_card(12, 0));
     CHECK_EQ(files_in_sub("/tmp"), 0);
     CHECK(load());

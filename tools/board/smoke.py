@@ -67,7 +67,7 @@ SSH_STEPS = [
     ("temp", "temp", [r"chip temperature: -?[\d.]+ C"]),
     ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
     ("timectl", "timectl", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
-    ("timectl zone", "timectl zone", [r"^bundle: tzdata \w+"]),
+    ("timectl zone", lambda ssh: zone_step(ssh), None),
     ("tls roots", "tls roots", [r"^built-in: .*ISRG Root X1"]),
     ("wifi", "wifi", [r"^wifi state: +connected"]),
     ("ping", "ping 1.1.1.1 3", [r"\d+ sent, [1-9]\d* received"]),
@@ -76,7 +76,7 @@ SSH_STEPS = [
      [r"^ping one\.one\.one\.one \(\d+\.\d+\.\d+\.\d+\)", r"\d+ sent, [1-9]\d* received"]),
     # ext4, the only file system SOS mounts (docs/design/ext4.md §17).
     ("sd", "sd", [r"^volume: +ext4,", r"since boot 0 failed"]),
-    ("dmesg", "dmesg | tail 3", [r"^\[ *\d+\.\d+\] "]),
+    ("dmesg", lambda ssh: dmesg_step(ssh), None),
     ("log", "log", [r"^files: +writing"]),
     ("who", "who", [r"^\* +\d+ +\S+ +ssh "]),
     ("help", "help | wc", [r"^\d+ \d+ \d+$"]),
@@ -104,6 +104,29 @@ NO_CARD_STEPS = [
 # there is no card code at all. Its commands, log files and health rows aren't there, and Lua's
 # file functions answer "no card on this board" (lua_bridge.h, LUA_NO_CARD).
 NO_CARRIER_TEXT = "no card on this board"
+
+
+def is_root(ssh):
+    """Whether this login is root's (an ordinary login is the other case: dmesg and /sys/log are
+    root's, docs/design/permissions.md §4, §5)."""
+    return ssh._login_name() == "root"
+
+
+def dmesg_step(ssh):
+    """dmesg is root's (step 1): root sees the log's lines, an ordinary login is told it needs root."""
+    out = ssh.run("dmesg | tail 3", timeout=60)
+    if is_root(ssh):
+        return expect(out, [r"^\[ *\d+\.\d+\] "])
+    return expect(out, [r"^dmesg: needs root"])
+
+
+def zone_step(ssh):
+    """The time zone bundle is on the card once `timectl zone install` or a download has put it
+    there; a freshly formatted card has none, and says so."""
+    out = ssh.run("timectl zone", timeout=60)
+    if re.search(r"^bundle: none on the card", out, re.M):
+        return True, "skipped: no bundle installed on this card"
+    return expect(out, [r"^bundle: tzdata \w+"])
 
 
 def absent(cmd, pattern):
@@ -257,7 +280,9 @@ def file_steps(run, ssh, host, user):
         [r"^saved /smoke/r\.txt: [1-9]\d* bytes", r"^sha256: [0-9a-f]{64}$"]))
 
     def gzip_round_trip():
-        ssh.run("cp /sys/log/daemon.log /smoke/d.log", timeout=60)
+        # Root copies the daemon log (/sys/log is root's, 0700); an ordinary login a text of its own.
+        ssh.run("cp /sys/log/daemon.log /smoke/d.log" if is_root(ssh) else "help > /smoke/d.log",
+                timeout=60)
         before = re.search(r"^([0-9a-f]{64})  ", ssh.run("sha256sum /smoke/d.log"), re.M)
         if not before:
             return False, "no hash of /smoke/d.log"
@@ -280,7 +305,8 @@ def file_steps(run, ssh, host, user):
                 f.write(data)
             batch = os.path.join(tmp, "batch")
             with open(batch, "w") as f:
-                f.write(f"put {up} /smoke/u.bin\nget /smoke/u.bin {down}\n")
+                remote = ssh.to_board("/smoke/u.bin")       # in the user's home, for a user
+                f.write(f"put {up} {remote}\nget {remote} {down}\n")
             target = f"{user}@{host}" if user else host
             p = subprocess.run(["sftp", "-q", "-o", "BatchMode=yes", "-b", batch, target],
                                capture_output=True, text=True, timeout=120)
@@ -294,7 +320,7 @@ def file_steps(run, ssh, host, user):
 
     def cleanup():
         clear()
-        out = ssh.run("ls /")
+        out = ssh.run(f"ls {ssh.at_top()}")
         if re.search(r" smoke/?$", out, re.M):
             return False, "/smoke is still there"
         return True, ""
@@ -446,7 +472,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
     finally:
         def cleanup():
             clear()
-            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run("ls /"), re.M):
+            if re.search(rf" {re.escape(mod.DIR.strip('/'))}/?$", ssh.run(f"ls {ssh.at_top()}"), re.M):
                 return False, f"{mod.DIR} is still there"
             return True, ""
         run.step(f"{name}: cleanup", cleanup)

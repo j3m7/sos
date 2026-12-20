@@ -185,7 +185,7 @@ static void writes_refused(void) {
     fs_file_t f;
     CHECK_EQ(fs_mkdir(&FS_USER, "/ro-dir"), FS_ROFS);
     CHECK_EQ(fs_open(&f, &FS_USER, "/ro-new", FS_O_WRITE | FS_O_CREATE), FS_ROFS);
-    CHECK_EQ(fs_set_times(&FS_USER, "/", 1600000000), FS_ROFS);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/", 1600000000), FS_ROFS);
     CHECK(!exists("/ro-dir"));
 }
 
@@ -1152,6 +1152,9 @@ TEST(replace_displaces_to_the_background) {
 // An emptying open of a file whose blocks reach past one step swaps in a new empty file with
 // the old one's mode, owner and time (a new identity), and the old one's blocks go in the
 // background. The open's handle is on the new file.
+// The file's owner, whose file mode 0640 lets it write.
+static const fs_cred_t BIG_OWNER = {.uid = 1001, .gid = 1002};
+
 TEST(long_truncating_open_swaps) {
     memset(mb3, 0x5A, sizeof mb3);
     setup();
@@ -1159,11 +1162,11 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/big", 0640), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/big", 1001, 1002), FS_OK);
-    CHECK_EQ(fs_set_times(&FS_USER, "/big", 1600000000), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, "/big", 1600000000), FS_OK);
     fs_stat_t before, now_st;
     CHECK_EQ(fs_stat(&FS_USER, "/big", &before), FS_OK);
     fs_file_t f;
-    CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_open(&f, &BIG_OWNER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
     CHECK_EQ(fs_size(&f), 0);
     fs_id_t id;
     CHECK_EQ(fs_file_id(&f, &id), FS_OK);
@@ -1183,7 +1186,7 @@ TEST(long_truncating_open_swaps) {
     CHECK_EQ(now_st.size, 5);
     CHECK_EQ(now_st.mtime, clock_now);          // stamped at its close, as an emptied file is
     CHECK_EQ(run_background(), 3);              // the old 3 MB, as a removal frees them
-    CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/big"), FS_OK);
     CHECK_EQ(free_now(), free0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
@@ -2023,13 +2026,15 @@ static void power_cut(void) {
 }
 
 // `n` bytes of `big` from `off` at `path`, or false.
+static const fs_cred_t *reader = &FS_USER;      // who looks: a test that gives a file away says so
+
 static bool holds_from(const char *path, size_t off, size_t n) {
     static uint8_t got[sizeof big];
     fs_file_t f;
     fs_stat_t st;
-    if (fs_stat(&FS_USER, path, &st) != FS_OK || st.size != n)
+    if (fs_stat(reader, path, &st) != FS_OK || st.size != n)
         return false;
-    if (fs_open(&f, &FS_USER, path, FS_O_READ) != FS_OK)
+    if (fs_open(&f, reader, path, FS_O_READ) != FS_OK)
         return false;
     size_t rc = 0;
     fs_err_t err = fs_read(&f, got, sizeof got, &rc);
@@ -2259,7 +2264,11 @@ TEST(a_mode_or_owner_change_joins_the_group) {
     CHECK_EQ(st.mode, 0640);
     CHECK_EQ(st.uid, 1001);
     CHECK_EQ(st.gid, 1002);
+    fs_file_t refused;
+    CHECK_EQ(fs_open(&refused, &FS_USER, "/a", FS_O_READ), FS_ACCES);
+    reader = &FS_SYSTEM;                // the file is 1001's now, and 0640: nobody may not read it
     CHECK(holds("/a", 9000));
+    reader = &FS_USER;
     // Cut with the group: the file and its mode are both gone, or both there.
     CHECK_EQ(write_file("/b", big, 10), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_USER, "/b", 0644), FS_OK);

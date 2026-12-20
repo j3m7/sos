@@ -127,15 +127,9 @@ static bool draft_file(const mail_ref_t *ref, const char *draft, char *out, size
     return mail_path(MAIL_P_DRAFTS, ref, draft, out, cap);
 }
 
-// Whether `path` is there. The stat on its own frame (noinline), off its callers'.
-static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *path) {
-    fs_stat_t st;
-    return fs_stat(who, path, &st) == FS_OK;
-}
-
 // Each directory of p that isn't there, made as `who`. A name that is there already is passed
-// (FS_EXIST): the layer refuses a protected one (/var) to `who` before it looks (FS_ACCES), so
-// that refusal counts as "there" when the name is. (files_make_dirs()'s
+// (FS_EXIST: the backend says so before it tests the directory's rights; a refusal, FS_ACCES, is a
+// directory on the way that `who` may not enter, or one it may not write). (files_make_dirs()'s
 // rule, but a file in the way passes here as it did: the draft's write then fails on it.)
 static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
     char buf[OUTBOX_PATH_MAX];
@@ -149,8 +143,6 @@ static fs_err_t make_dirs(const fs_cred_t *who, const char *p) {
         char c = buf[i];
         buf[i] = '\0';
         fs_err_t err = fs_mkdir(who, buf);
-        if (err == FS_ACCES && there(who, buf))
-            err = FS_EXIST;
         buf[i] = c;
         if (err != FS_OK && err != FS_EXIST)
             return err;

@@ -206,12 +206,34 @@ class Error(Exception):
     pass
 
 
+# The scratch directories the harness makes at the top of the card (/smoke, /smoke-lua, /bench, ...)
+# are root's to make: `/` is root's (docs/design/permissions.md §5). An ordinary user's session
+# keeps them in the user's home instead, /home/<name>, and the harness leaves the scripts as they
+# are: the session maps the paths on the way out and back (Ssh.top, below).
+SCRATCH_RE = re.compile(r"(?<![\w.~/-])(/(?:smoke(?:-[a-z]+)?|bench)\b)")
+
+
 class _Channel:
     """Reading with timeouts from a file descriptor, keeping what has arrived."""
+
+    top = ""            # where the scratch directories are: "" (at the top of the card), or a home
 
     def __init__(self, fd):
         self.fd = fd
         self.buf = ""
+
+    def to_board(self, text):
+        """A line with its scratch paths as this session keeps them."""
+        return SCRATCH_RE.sub(lambda m: self.top + m.group(1), text) if self.top else text
+
+    def from_board(self, text):
+        """Output with the session's scratch paths as the scripts name them."""
+        return text.replace(self.top + "/smoke", "/smoke").replace(self.top + "/bench", "/bench") \
+            if self.top else text
+
+    def at_top(self):
+        """The directory that holds the scratch directories: "/" or the session's home."""
+        return self.top or "/"
 
     def _read(self, timeout):
         r, _, _ = select.select([self.fd], [], [], timeout)
@@ -254,6 +276,7 @@ class _Channel:
         keys: bytes typed `keys_after` seconds later, for a command that waits for them (q for
         the pager, \x03 for Ctrl-C)."""
         self.drain(quiet=0.2, limit=2.0)
+        line = self.to_board(line)
         self.write(line + "\r")
         if keys:
             time.sleep(keys_after)
@@ -272,7 +295,7 @@ class _Channel:
             if l.rstrip().endswith(line.rstrip()):
                 lines = lines[i + 1:]
                 break
-        return "\n".join(lines).rstrip("\n")
+        return self.from_board("\n".join(lines).rstrip("\n"))
 
 
 class Console(_Channel):
@@ -360,6 +383,8 @@ class Ssh(_Channel):
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
         self.drain(quiet=0.5, limit=3.0)
+        name = self._login_name()
+        self.top = "" if name == "root" else f"/home/{name}"
 
     def close(self):
         try:

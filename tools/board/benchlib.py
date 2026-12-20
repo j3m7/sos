@@ -24,7 +24,8 @@ import boardio
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCHEMA = 1
-DIR = "/bench"                      # on the card: made at the start, removed at the end
+DIR = "/bench"                      # on the card: made at the start, removed at the end (in the
+                                    # login's home when it is no root's: Bench.open())
 PROMPT_RE = boardio.PROMPT_RE
 
 
@@ -329,6 +330,9 @@ class Bench:
     def open(self):
         self.ssh = self._connect()
         self.ssh.login()
+        # An ordinary login can't make /bench at the top of the card: it is in the login's home.
+        global DIR
+        DIR = self.ssh.at_top().rstrip("/") + "/bench"
 
     def close(self):
         if self.ssh:
@@ -358,26 +362,16 @@ class Bench:
     def out(self, line, timeout=60.0):
         return timed(self.ssh, line, timeout)[1]
 
-    # A root shell runs a script only from /sys or /var/conf, where only root writes (users.md
-    # §8.3), and the bench's files are on the card's ordinary space, put there over SFTP by
-    # whoever logged in. So `sh <file>` is tried as it is, which is what an ordinary login runs;
-    # a root login is refused that, and then the script is copied to /var/conf for the run (the
-    # copy is root's act; it is not timed) and removed after. The first refusal is remembered.
-    SCRIPT_REFUSAL = "a root shell runs scripts only from /sys or /var/conf"
-
+    # `sh <file>` runs a file marked to run (permissions.md §3, §4): the bench marks each script
+    # once, before its first run, whoever logged in (root needs the mark too). Nothing else about
+    # the path matters; the files are in /bench, or in the login's home when it is no root's.
     def script(self, path, timeout=120.0):
         """(seconds, output) of `sh <path>`, for either kind of login."""
-        staged = f"/var/conf/bench-{os.path.basename(path)}"
-        if not getattr(self, "script_in_conf", False):
-            secs, out = self.run(f"sh {path}", timeout)
-            if self.SCRIPT_REFUSAL not in out:
-                return secs, out
-            self.script_in_conf = True
-        self.out(f"cp {path} {staged}")
-        try:
-            return self.run(f"sh {staged}", timeout)
-        finally:
-            self.out(f"rm {staged}")
+        marked = self.__dict__.setdefault("marked", set())
+        if path not in marked:
+            self.out(f"chmod +x {path}")
+            marked.add(path)
+        return self.run(f"sh {path}", timeout)
 
     def sftp(self):
         return Sftp(self.target, getattr(self.a, "sftp_program", None) or "sftp")

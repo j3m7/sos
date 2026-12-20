@@ -47,11 +47,14 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
 - **The entry pair:** every call goes in and out through `fs_enter()` and `fs_leave()`. They
   are empty while only core 0 calls the layer; once core 1 does, they hold the layer's recursive
   mutex (§4.6).
-- **The write check:** `fs_open()` with anything but `FS_O_READ`, `fs_remove()`, `fs_rename()`
-  (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()` and `fs_set_owner()` refuse a
-  protected path (`path_is_protected()`) with `FS_ACCES` before anything else, unless the cred
-  has `FS_CRED_ROOT` or `FS_CRED_SYSTEM` (`fs_may_change()`; the flag, never the uid):
-  `files_write_allowed()` asks the same rule first, which no caller can forget now. **A card that isn't
+- **The test of owner and mode** (docs/design/permissions.md §3, §4): every call takes the
+  caller's credential and the backend tests it against the owner and mode of each directory on
+  the way (search) and of the file (read, write, or execute), with the one comparison function
+  `fs_access_ok()` (and `fs_sticky_ok()` for a sticky directory); a refusal is `FS_ACCES`, before
+  `FS_BUSY`. A cred with `FS_CRED_ROOT` or `FS_CRED_SYSTEM` (the flag, never the uid: an unflagged
+  uid 0 owns nothing of root's) passes all of it but running a file without any execute bit
+  (`FS_O_EXEC` with no x bit: `FS_NOEXEC`). `who == NULL` in a backend is no test, for the
+  firmware's own calls through the layer. **A card that isn't
   adopted** (docs/design/permissions.md §6; `fs_set_card_owners()` in `fs_vol.h`, set by
   `files/owners.c` at mount, for that card alone): `fs_open()`, `fs_stat()`, `fs_opendir()` and
   every changing call refuse every cred without either flag with `FS_ACCES` (`card_refuses()`),

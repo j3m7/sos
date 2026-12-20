@@ -18,6 +18,7 @@
 #include "mail/maildir.h"
 #include "mail/sync.h"
 
+#include "fs_own.h"
 #include "test.h"
 
 #define MAILDIR "/var/mail/work"
@@ -64,6 +65,8 @@ static void fresh(void) {
     fs_mem_set_capacity(16u << 20);
     fs_init(&fs_mem_backend);    // the sync's calls go through the layer to this card
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);   // as sd format makes it: protected
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);     // the user's area: nobody's (FS_USER's)
+    own_paths(FS_UID_NOBODY, "/var/mail", NULL);
     fake_imap_free(&srv);
     fake_imap_init(&srv);
     trash = NULL;

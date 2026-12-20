@@ -144,7 +144,7 @@ Three rules replace the list:
 
 `/var/mail/**`, `/var/lua/**`, `/var/man/**` (the user's own pages, #979), `/var/inbox` and
 `/var/tmp` stay writable from any shell, SFTP and Lua.
-`files_write_allowed()` keeps its meaning. `path_is_protected()` matches `sys` as the first
+*(`files_write_allowed()` is gone since permissions.md step 7: the file layer tests owner and mode.)* `path_is_protected()` matches `sys` as the first
 component, `var` with no second component, and `var` + `conf`, reading a name as the card does:
 its bytes, so `/SYS`, `/sys.` and `/sys\x` are other names, and `..` can't get past it. (Over
 FatFs the rules also read `\` as a separator and ignored case and trailing dots and spaces, with
@@ -181,7 +181,8 @@ be made to write something the caller chose:
   `time zone install --from <file>`, which are console-only, and take the file only from `/sys`
   or `/var/conf`, where only root writes (users.md §8.1). That refuses a file left in the
   user-writable inbox; it does not say whose file one that was moved in is, so the host tools'
-  route checks the file's SHA-256 after the move (§8).
+  route checks the file's SHA-256 after the move (§8). *Since permissions.md §7 (step 7) the path
+  rule is gone: the `--from` installs are root's and take a file from anywhere root can read.*
 
 Content from anywhere else, a newer tzdata or pages for an unpushed build, comes in by the
 console's `--from` route, where the person at the console names a file in `/sys` or

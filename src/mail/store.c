@@ -2,12 +2,13 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The account files on the card (see store.h), through the file layer (src/fs). They are the
-// board's settings, in the protected /var/conf, one directory per owner (mail/mailpath.h). Writes
-// come only from root's commands (`mail add`, `mail remove`, `mail sent`, `mail owner`:
-// mail_cmd.c refuses them elsewhere) and go as the shell that asked (`who`, its files_cred():
-// FS_ROOT). Reads are SOS's own, of its settings for the mail service, whichever shell's or job's
-// mail needs them (send, sync, check, list), so they go as FS_SYSTEM, as tls reads its roots. The
-// layer's results are worded by fs_strerror().
+// board's settings, in /var/conf, one directory per owner (mail/mailpath.h), root's and private
+// (0700). Their writes (`mail add`, `mail remove`, `mail sent` of the account's owner, and root's
+// `mail owner`) and their reads are SOS's own, of its settings for the mail service, so they go as
+// FS_SYSTEM, as tls reads its roots: a path is the resolver's (the owner's uid, a checked name),
+// never one a user typed, and which account a command may name is decided before it gets here
+// (mail_ref_resolve()). The file is then given to its owner. The layer's results are worded by
+// fs_strerror().
 
 #include "mail/store.h"
 
@@ -97,15 +98,13 @@ bool mail_store_exists(const mail_ref_t *ref) {
 
 // The directory /var/conf/mail/<uid> and the one above it, root's and private (0700): the
 // account's file is read by the firmware alone (permissions.md §5).
-static const char *make_dirs(const fs_cred_t *who, uint16_t uid) {
+static const char *make_dirs(uint16_t uid) {
     char dir[PATH_MAX_ACCT];
     if (!mail_dir_conf(uid, dir, sizeof(dir)))
         return "the account's path doesn't fit";
     const char *paths[2] = {CARD_MAIL_ACCOUNTS, dir};
     for (unsigned i = 0; i < 2; i++) {
-        fs_err_t rc = fs_mkdir_flags(who, paths[i], FS_O_PRIVATE);
-        if (rc == FS_ACCES && there(paths[i]))
-            rc = FS_EXIST;                  // the layer refuses a name it protects before it looks
+        fs_err_t rc = fs_mkdir_flags(&FS_SYSTEM, paths[i], FS_O_PRIVATE);
         if (rc != FS_OK && rc != FS_EXIST)
             return fs_strerror(rc);
     }
@@ -118,7 +117,7 @@ static fs_err_t give_to_owner(const char *path, uint16_t uid) {
     return uid == 0 ? FS_OK : fs_set_owner(&FS_SYSTEM, path, uid, uid);
 }
 
-const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
+const char *mail_store_add(const mail_account_t *a) {
     mail_ref_t ref;
     const char *err = mail_ref_make(a->owner, a->name, &ref);
     if (err)
@@ -138,10 +137,10 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
         err = "no SD card";
     else if (mail_store_exists(&ref))
         err = "the account exists (mail remove it first)";
-    else if ((err = make_dirs(who, ref.uid)) == NULL) {
-        fs_remove(who, tmp);                    // a cut write's leftover
+    else if ((err = make_dirs(ref.uid)) == NULL) {
+        fs_remove(&FS_SYSTEM, tmp);             // a cut write's leftover
         fs_file_t f;                            // where the FIL was
-        fs_err_t rc = fs_open(&f, who, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+        fs_err_t rc = fs_open(&f, &FS_SYSTEM, tmp, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
         size_t wrote = 0;
         if (rc == FS_OK) {
             rc = fs_write(&f, text, n, &wrote);
@@ -153,9 +152,9 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
             if (rc == FS_OK)
                 rc = give_to_owner(tmp, ref.uid);
             if (rc == FS_OK)
-                rc = fs_rename(who, tmp, path, 0);
+                rc = fs_rename(&FS_SYSTEM, tmp, path, 0);
             if (rc != FS_OK)
-                fs_remove(who, tmp);
+                fs_remove(&FS_SYSTEM, tmp);
         }
         if (rc != FS_OK)
             err = fs_strerror(rc);
@@ -164,8 +163,7 @@ const char *mail_store_add(const fs_cred_t *who, const mail_account_t *a) {
     return err;
 }
 
-const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, bool append,
-                                bool *changed) {
+const char *mail_store_set_sent(const mail_ref_t *ref, bool append, bool *changed) {
     *changed = false;
     // Wiped (psram.md §3.3), so SRAM; its stage's handle is no DMA target (fs.h FS_HEAP_FILES).
     struct {
@@ -182,11 +180,11 @@ const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, boo
         w->a.sent_append = append;
         size_t n = mail_account_format(&w->a, text, TEXT_SIZE);
         char path[PATH_MAX_ACCT];
-        // mail sent: the console's alone (mail_cmd.c), and /var/conf is its.
+        // mail sent: the account's owner's, and root's (mail_cmd.c); the file is the system's.
         if (n == 0 || !account_path(path, ref, "")) {
             err = "the account isn't complete";
         } else {
-            fs_err_t rc = stage_open(&w->st, who, path);
+            fs_err_t rc = stage_open(&w->st, &FS_SYSTEM, path);
             size_t wrote = 0;
             if (rc == FS_OK) {
                 rc = fs_write(&w->st.f, text, n, &wrote);
@@ -211,7 +209,7 @@ const char *mail_store_set_sent(const fs_cred_t *who, const mail_ref_t *ref, boo
     return err;
 }
 
-const char *mail_store_remove(const fs_cred_t *who, const mail_ref_t *ref) {
+const char *mail_store_remove(const mail_ref_t *ref) {
     if (!mail_name_ok(ref->name))
         return "an account name is 1-16 of a-z, 0-9 and '-'";
     if (!sdcard_mount(NULL))
@@ -219,7 +217,7 @@ const char *mail_store_remove(const fs_cred_t *who, const mail_ref_t *ref) {
     char path[PATH_MAX_ACCT];
     if (!account_path(path, ref, ""))
         return "the account's path doesn't fit";
-    fs_err_t rc = fs_remove(who, path);
+    fs_err_t rc = fs_remove(&FS_SYSTEM, path);
     if (rc == FS_NOENT || rc == FS_NOPATH || rc == FS_NOTDIR)
         return "no such account";
     return rc == FS_OK ? NULL : fs_strerror(rc);
@@ -231,7 +229,7 @@ const char *mail_store_mark(const fs_cred_t *who, const mail_ref_t *to, uint16_t
     char path[PATH_MAX_ACCT], text[8];
     if (!account_path(path, to, ".from"))
         return "the account's path doesn't fit";
-    const char *err = make_dirs(who, to->uid);
+    const char *err = make_dirs(to->uid);
     if (err)
         return err;
     snprintf(text, sizeof(text), "%u\n", (unsigned)from_uid);

@@ -37,7 +37,7 @@ session has today.
 | 5 | What stays on the console | Only what sets a board up or brings it back: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`, and `poweroff --halt` (§8.2). Everything else that is console only today moves to root |
 | 6 | Root's rights over SFTP | The same as in root's shell: an SFTP session as root may change `/sys` and `/var/conf` |
 | 7 | Who manages users and keys | Root only. A user adding or removing their own keys comes later, if wanted |
-| 8 | Scripts in a root shell | `sh <file>` runs only a file in `/sys` or `/var/conf`, as `cron add` already requires. Lua scripts stay unprivileged whoever starts them |
+| 8 | Scripts in a root shell | `sh <file>` runs only a file in `/sys` or `/var/conf`, as `cron add` already requires (*dropped by permissions.md §7: any file marked to run, by its owner and mode*). Lua scripts stay unprivileged whoever starts them |
 | 9 | The log's record of changes | Every change that needs root says who made it: the user, the key and where from |
 | 10 | What an existing board's keys become | Nothing: they are dropped (§4.4). Only the development boards run SOS, and they are provisioned again |
 | 11 | The log, and what root may do to it | Anything. Root means absolute control of the board: root may turn the log down, change its files, format or unmount the card. A log that root can't touch would need a copy kept off the board (syslog), which is a feature of its own (§3) |
@@ -254,7 +254,7 @@ as the key's label. The console stays `console`.
 - **The unprivileged credential gets a uid of its own** (65534, "nobody") where it has 0 today,
   before anything gives uid 0 a meaning on the card.
 - **Nothing checks owners or modes yet**, and nothing limits reading. A file made by `alice`
-  can be changed by `bob`, as today.
+  can be changed by `bob`, as today. (*Ended by permissions.md step 7: every call is tested.*)
 
 ## 8. What root may do
 
@@ -459,5 +459,6 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
      console's lock does not take it back, as it is not the console's.
    - *Lua and cron stay unprivileged* as §8.3 says: a cron task runs with an ordinary user's
      rights, so `cron add` refuses a line that needs root, and a script outside `/var/conf` and
-     `/sys`.
+     `/sys` (*the path rule is gone, permissions.md §7: `cron add` refuses a script the runner
+     may not run, by its mode*).
 

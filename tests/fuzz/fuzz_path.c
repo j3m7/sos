@@ -2,10 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/files/path.c as the shell's file commands use it on a path someone typed: files.c's
-// resolve() makes path_resolve(sh->cwd, arg, out, PATH_LEN) of it, the command checks
-// files_write_allowed(), that is path_is_protected(out), and hands `out` to the card. An SSH
-// session isn't admin, so for it that check is all that stands between a typed path and
-// /sys, /var or /var/conf.
+// resolve() makes path_resolve(sh->cwd, arg, out, PATH_LEN) of it, the command hands `out`
+// to the card, whose test of owner and mode (not the path) is all that stands between an SSH
+// session's typed path and /sys, /var or /var/conf.
 //
 // Input: [cwd length][cwd][the argument...]. The working directory is what `cd` would have
 // made of the cwd bytes from "/" (path_resolve() into SHELL_PATH_MAX; whether it exists aside).

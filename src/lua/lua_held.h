@@ -55,6 +55,10 @@ typedef struct {
     uint32_t id;            // DIR: its identity when opened (fs_dir_id(), lua_held_list()):
                             // its inode number
     lua_file_mark_t mark;   // FILE: the file as it was when opened (lua_held_read_id())
+    bool run;               // set by the caller for the next read: it is the script's own, opened
+                            // to run (read and execute); a handle opened to read only is opened
+                            // again for it
+    bool opened_run;        // FILE: the handle was opened to run
     fs_file_t f;            // FILE
     fs_dir_t d;             // DIR
     fs_stat_t carry;        // DIR: an entry read that didn't fit in the last page

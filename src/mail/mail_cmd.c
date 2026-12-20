@@ -69,9 +69,14 @@ uint16_t mail_caller_uid(const shell_t *sh) {
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {
     uint16_t caller = mail_caller_uid(sh);
     const char *err = mail_ref_parse(caller, spec, ref);
-    if (!err && !ref->who)
-        ref->who = caller == 0 ? &FS_ROOT : files_cred(sh);     // no record for the owner (the
-                                                                // table is full, or a user gone)
+    if (!err && !ref->who) {
+        // No record for the owner (the table is full, or the user is gone): root's own, for root;
+        // for anyone else a refusal, never "nobody"'s rights or another's. That is a session left
+        // after `user del` or `config reset` (permissions.md §8).
+        if (caller != 0)
+            return "no credential record for this user: the board needs a restart";
+        ref->who = &FS_ROOT;
+    }
     return err;
 }
 
@@ -357,7 +362,7 @@ static void logged_in(shell_t *sh, login_job_t *j) {
     // The state stamp's working space first: an account saved is an account claimed.
     // Small (1.5 KB): stays in SRAM, not worth the pool (psram.md §5)
     claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_FAST, sizeof(*cw));
-    const char *err = cw ? mail_store_add(files_cred(sh), &j->a) : "out of memory";
+    const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
         fail(sh, "mail add", j->a.name, err);
@@ -810,10 +815,6 @@ static void got_host(shell_t *sh, char *answer, void *arg) {
 }
 
 static void mail_add(shell_t *sh, const char *name) {
-    if (!shell_is_root(sh)) {
-        shell_refuse_root(sh, "mail add");
-        return;
-    }
     mail_ref_t ref;
     const char *why = mail_ref_resolve(sh, name, &ref);
     if (why) {
@@ -833,8 +834,8 @@ static void mail_add(shell_t *sh, const char *name) {
         fail(sh, "mail add", NULL, "busy: a mail command is running in another shell");
         return;
     }
-    // One form, so one asker: with two root shells a second `mail add` would write over the
-    // answers of the first (users.md §8.1). One whose question was dropped holds nothing.
+    // One form, so one asker: with two shells a second `mail add` would write over the answers of
+    // the first (users.md §8.1). One whose question was dropped holds nothing.
     static const shell_answer_fn steps[] = {got_host, got_port, got_user, got_from, got_smtp,
                                             got_smtp_port, got_cap, got_password};
     if (shell_question_taken(sh, "mail add", SHELL_QUESTIONS(steps)))
@@ -1922,7 +1923,7 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     const char *name = remove_name;
     if (answer && (!strcmp(trim(answer), "y") || !strcmp(trim(answer), "yes"))) {
-        const char *err = mail_store_remove(files_cred(sh), &remove_ref);
+        const char *err = mail_store_remove(&remove_ref);
         if (err)
             fail(sh, "mail remove", name, err);
         else {
@@ -1935,10 +1936,6 @@ static void confirm_remove(shell_t *sh, char *answer, void *arg) {
 }
 
 static void mail_remove(shell_t *sh, const char *name) {
-    if (!shell_is_root(sh)) {
-        shell_refuse_root(sh, "mail remove");
-        return;
-    }
     mail_ref_t ref;
     const char *why = mail_ref_resolve(sh, name, &ref);
     if (why || !mail_store_exists(&ref)) {
@@ -1959,13 +1956,10 @@ static void mail_remove(shell_t *sh, const char *name) {
 }
 
 // mail sent <name> server|append: who files the copy of a sent message (email-send.md §5.3).
-// Root only, like the other account changes; no question: either value is safe to set.
+// The account's owner's, and root's, like the other account changes; no question: either value is
+// safe to set.
 static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     bool append = !strcmp(how, "append");
-    if (!shell_is_root(sh)) {
-        shell_refuse_root(sh, "mail sent");
-        return;
-    }
     if (!append && strcmp(how, "server") != 0) {
         fail(sh, "mail sent", how, "say server (the server files the copy) or append");
         return;
@@ -1974,7 +1968,7 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     mail_ref_t ref;
     const char *err = mail_ref_resolve(sh, name, &ref);
     if (!err)
-        err = mail_store_set_sent(files_cred(sh), &ref, append, &changed);
+        err = mail_store_set_sent(&ref, append, &changed);
     if (err) {
         fail(sh, "mail sent", name, err);
         return;
@@ -2114,7 +2108,7 @@ static const shell_values_t account_names = SHELL_VALUES_INIT(tab_accounts);
 static const shell_word_t mail_words[] = {
     {"open", SHELL_VALUES_OF(account_names), 0},
     {"accounts", NULL, 0},
-    {"add", NULL, SHELL_ROOT},
+    {"add", NULL, 0},
     {"check", SHELL_VALUES_OF(account_names), 0},
     {"folders", SHELL_VALUES_OF(account_names), 0},
     {"sync", SHELL_VALUES_OF(account_names), 0},
@@ -2128,8 +2122,8 @@ static const shell_word_t mail_words[] = {
     {"drafts", SHELL_VALUES_OF(account_names), 0},
     {"send", SHELL_VALUES_OF(account_names), 0},
     {"reply", SHELL_VALUES_OF(account_names), 0},
-    {"sent", SHELL_VALUES_OF(account_names), SHELL_ROOT},
-    {"remove", SHELL_VALUES_OF(account_names), SHELL_ROOT},
+    {"sent", SHELL_VALUES_OF(account_names), 0},
+    {"remove", SHELL_VALUES_OF(account_names), 0},
     {"owner", SHELL_VALUES_OF(account_names), SHELL_ROOT},
     {NULL, NULL, 0},
 };

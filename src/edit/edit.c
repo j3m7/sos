@@ -133,10 +133,8 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
     char msg[PATH_LEN + 96];    // whole: editor_message() cuts it on a character boundary (#886)
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
-    if (!files_change_allowed(sh, e->path) || !files_change_allowed(sh, tmp)) {
-        fsedit_saved(v, false, "not saved: this path can only be changed by root");
-        return;
-    }
+    files_note_change(sh, e->path);
+    files_note_change(sh, tmp);
     if (!sdcard_mount(NULL)) {
         fsedit_saved(v, false, "not saved: no card");
         return;
@@ -361,9 +359,7 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
         ed->modified = true;                // saving puts it under the real name
         e->tmp_ours = true;                 // and replaces the leftover
     }
-    if (!files_write_allowed(sh, e->path))
-        editor_message(ed, "read only: this path can only be changed by root");
-    else if (finished)
+    if (finished)
         editor_message(ed, "a finished save wasn't renamed: this is " TMP_SUFFIX
                        ", newer than the file; Ctrl-S installs it");
     else if (recovered)

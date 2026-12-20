@@ -3,8 +3,7 @@
 //
 // Owners and modes on the card (docs/design/permissions.md §3, §10): `chmod` and `chown` as shell
 // jobs over the tree walker (walk.h), the mode's parser, and the text `ls -l` shows. Until
-// permissions.md §15 step 7 modes are stored and shown but not tested: `ls -l` and `chmod` end
-// with MODES_NOT_CHECKED.
+// permissions.md §15 step 7 the file layer tests them (fs_access_ok()).
 
 #ifndef SOS_MODES_H
 #define SOS_MODES_H
@@ -14,9 +13,6 @@
 
 #include "fs/fs.h"
 #include "shell/shell.h"
-
-// The line `ls -l` and `chmod` end with until the test is on (permissions.md §15).
-#define MODES_NOT_CHECKED "(modes are stored, not yet checked)"
 
 // The commands, for shell_execute() and Tab (a table as shell.h describes).
 extern const shell_cmd_t modes_commands[];

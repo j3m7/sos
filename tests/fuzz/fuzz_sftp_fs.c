@@ -3,7 +3,7 @@
 //
 // src/ssh/sftp_fs.c: the file functions wolfSSH's SFTP server calls with what a logged-in client
 // sent: paths, open flags, handles, offsets and lengths. A key that may log in is not one that
-// may change /sys or /var/conf (files_write_allowed(): SSH sessions aren't admin), so those
+// may change /sys or /var/conf (the layer's test of owner and mode), so those
 // checks face the client.
 //
 // Input: a list of operations (open, pread, pwrite, close, remove, rename, rmdir, and under one
@@ -42,11 +42,12 @@
 
 // --- the card: fs_mem, its calls that change it checked first ---------------------------------
 
-// Nothing that changes the card may reach the backend with a protected path, as the ext4 card
-// reads it.
-static void check_unprotected(const char *path) {
-    if (ext4_model_path_protected(path))
+// Nothing that changes the card may succeed on a protected path for an ordinary credential, as the
+// ext4 card reads it: the layout's owners and modes keep it out (permissions.md §5).
+static fs_err_t check_unprotected(const fs_cred_t *who, const char *path, fs_err_t err) {
+    if (err == FS_OK && !fs_cred_is_root(who) && ext4_model_path_protected(path))
         abort();                          // a client changed a protected path
+    return err;
 }
 
 static const fs_backend_t *mem;         // fs_mem's table
@@ -54,46 +55,46 @@ static fs_backend_t checked;            // the same, with the checks in front
 
 static fs_err_t c_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
                        fs_key_t *key) {
-    if (flags & ~FS_O_READ)             // any flag but read may create, empty or write it
-        check_unprotected(path);
-    return mem->open(f, who, path, flags, key);
+    fs_err_t err = mem->open(f, who, path, flags, key);
+    if (flags & ~(FS_O_READ | FS_O_EXEC))   // any other flag may create, empty or write it
+        check_unprotected(who, path, err);
+    return err;
 }
 
 static fs_err_t c_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
-    check_unprotected(path);
-    return mem->mkdir(who, path, flags);
+    return check_unprotected(who, path, mem->mkdir(who, path, flags));
 }
 
-static fs_err_t c_remove(const char *path) {
-    check_unprotected(path);
-    return mem->remove(path);
+static fs_err_t c_remove(const fs_cred_t *who, const char *path) {
+    return check_unprotected(who, path, mem->remove(who, path));
 }
 
-static fs_err_t c_rename(const char *from, const char *to) {
-    check_unprotected(from);
-    check_unprotected(to);
-    return mem->rename(from, to);
+static fs_err_t c_rename(const fs_cred_t *who, const char *from, const char *to) {
+    fs_err_t err = mem->rename(who, from, to);
+    if (!strcmp(from, to))              // onto itself: nothing moves, whatever the name
+        return err;
+    check_unprotected(who, from, err);
+    return check_unprotected(who, to, err);
 }
 
-static fs_err_t c_replace(const char *from, const char *to) {
-    check_unprotected(from);
-    check_unprotected(to);
-    return mem->replace(from, to);
+static fs_err_t c_replace(const fs_cred_t *who, const char *from, const char *to) {
+    fs_err_t err = mem->replace(who, from, to);
+    if (!strcmp(from, to))              // onto itself: nothing moves, whatever the name
+        return err;
+    check_unprotected(who, from, err);
+    return check_unprotected(who, to, err);
 }
 
-static fs_err_t c_set_times(const char *path, int64_t mtime) {
-    check_unprotected(path);
-    return mem->set_times(path, mtime);
+static fs_err_t c_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
+    return check_unprotected(who, path, mem->set_times(who, path, mtime));
 }
 
-static fs_err_t c_set_mode(const char *path, unsigned mode) {
-    check_unprotected(path);
-    return mem->set_mode(path, mode);
+static fs_err_t c_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
+    return check_unprotected(who, path, mem->set_mode(who, path, mode));
 }
 
-static fs_err_t c_set_owner(const char *path, uint16_t uid, uint16_t gid) {
-    check_unprotected(path);
-    return mem->set_owner(path, uid, gid);
+static fs_err_t c_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
+    return check_unprotected(who, path, mem->set_owner(who, path, uid, gid));
 }
 
 static void card_reset(void) {
@@ -110,6 +111,15 @@ static void card_reset(void) {
     checked.set_mode = c_set_mode;
     checked.set_owner = c_set_owner;
     fs_init(&checked);
+    // The layout a mount leaves (permissions.md §5): the top and the protected directories are
+    // root's at 0755, so what keeps a client out of them is the owner and the mode; /pub is a
+    // directory anyone may write, for the successes.
+    (void)fs_set_mode(&FS_SYSTEM, "/", 0755);
+    (void)fs_mkdir(&FS_SYSTEM, "/sys");
+    (void)fs_mkdir(&FS_SYSTEM, "/var");
+    (void)fs_mkdir(&FS_SYSTEM, "/var/conf");
+    (void)fs_mkdir(&FS_SYSTEM, "/pub");
+    (void)fs_set_mode(&FS_SYSTEM, "/pub", 0777);
 }
 
 // The next write and the next sync fail with FS_IO, or neither. sftp_fs.c stops

@@ -227,10 +227,11 @@ reported failed removes and renames as successes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
   `cp` do), so `ls` shows their size meanwhile. Each open file is a heap block holding the layer's
   `fs_file_t` (80 bytes on the board).
-- **Write check:** every change passes the layer's write rule (`fs_may_change()`) with the
-  session's credential, so SFTP can't write `/sys`, `/var` itself or `/var/conf`, whoever logged
-  in: a root session over SFTP has uid 0 and no flag, as root's shell over SSH (step 5 of
-  docs/design/users.md §13 gives root the flag, in `shell_user_is_root()`).
+- **Write check:** every call passes the layer's test of owner and mode (docs/design/
+  permissions.md §3, §4) with the session's credential, so SFTP can't write what the user's own
+  rights don't allow, `/sys`, `/var` itself or `/var/conf` included: a root session over SFTP has
+  the root flag, as root's shell over SSH (`shell_user_is_root()`). SFTP's `setstat` for the
+  mode and owner is the layer's `fs_set_mode()` and `fs_set_owner()`: the owner's, or root's.
 - **The session being served:** wolfSSH's file calls carry no session, so pico-sshd calls
   `sftp_step_cb` with the session before each SFTP step and with NULL after it (`sshd.c` sets it),
   and `sftp_fs_serving()` names the session's user to `sftp_fs.c`, whose every call is then made as

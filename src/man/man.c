@@ -277,7 +277,7 @@ static void start_page(shell_t *sh, install_job_t *j, const char *topic) {
     page_path(final, sizeof(final), MAN_DIR, topic);
     if (!j->dir_made) {
         // /sys is written by SOS from any shell, but only from the fixed source (the firmware's
-        // own commit; docs/design/fs-layout.md §3.1), so there is no files_write_allowed() here,
+        // own commit; docs/design/fs-layout.md §3.1), so no test of the shell's rights here,
         // and the layer is told it is the system writing.
         fs_err_t err = files_make_dirs(&FS_SYSTEM, MAN_DIR, true);
         if (err != FS_OK) {
@@ -958,15 +958,11 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         shell_job_failed(sh);
         return;
     }
-    // The file's pages go into /sys with nobody's say but the file's: it must be where only root
-    // writes (users.md §8.1), the resolved path as the file layer will read it.
-    if (!path_is_root_only(src)) {
-        shell_eprintf(sh, "man install --from: %.64s: " PATH_ROOT_ONLY_WHY "\n", arg);
-        shell_job_failed(sh);
-        return;
-    }
+    // The file's pages go into /sys with nobody's say but the file's: root looks at what root
+    // installs, and reads it from anywhere root can (permissions.md §7).
     if (!sdcard_mount(sh))
         return;
+    files_warn_untrusted(sh, "man install --from", src);
     // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
     install_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
     if (!j) {

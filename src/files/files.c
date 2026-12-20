@@ -94,18 +94,6 @@ void files_release(files_hold_t hold) {
         holders--;
 }
 
-// Protected paths (path_is_protected(); docs/design/fs-layout.md §3): /sys holds system data
-// (the log files among it), /var/conf the owner's settings (the TLS trust anchors, the mail
-// accounts). They are changed only with root's credential (FS_CRED_ROOT): the console's, and a
-// login as root over SSH, in its shell and in SFTP. The shells of other users, their SFTP and every
-// Lua script may read them but not change them, so a session that gets in as an ordinary user
-// can't erase its own traces from the log. For the roots file, TLS also checks the contents
-// against a hash approved by root, so this is a second line.
-// Whose credential is whose: files_cred() below.
-bool files_write_allowed(const shell_t *sh, const char *path) {
-    return fs_may_change(files_cred(sh), path);
-}
-
 // The command word of the line the shell is running, for the record: the first word of the job's
 // line (a background job has its own, parked with it).
 static void line_command(const shell_t *sh, char *out, size_t size) {
@@ -137,13 +125,6 @@ void files_note_change(shell_t *sh, const char *path) {
     sh->rec_hash = h;
     sh->rec_more = false;
     shell_log_change(sh, "files: %s: changing %.150s", cmd, path);
-}
-
-bool files_change_allowed(shell_t *sh, const char *path) {
-    if (!files_write_allowed(sh, path))
-        return false;
-    files_note_change(sh, path);
-    return true;
 }
 
 // --- credentials (docs/design/users.md §7) --------------------------------------------------
@@ -228,15 +209,6 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
         snprintf(out, cap, "%s", home);
     if (st)
         heap_release(HEAP_FILES, st);
-}
-
-// For the commands: say so when a write is refused.
-static bool may_write(shell_t *sh, const char *cmd, const char *path) {
-    if (files_change_allowed(sh, path))
-        return true;
-    files_say(sh, true, cmd, ": ", path, ": not allowed to change this path (needs root)", NULL);
-    shell_job_failed(sh);
-    return false;
 }
 
 // --- helpers ---------------------------------------------------------------------------------
@@ -350,10 +322,9 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
     return sync_due(synced_at) ? fs_sync(f) : FS_OK;
 }
 
-// Each directory on the way is made, or found there already. The layer refuses a protected one
-// to `who` before it looks (FS_ACCES), so a refusal is taken as "there already" when the
-// directory is: making /var/inbox as FS_USER passes /var, which only root may change,
-// as FatFs's FR_EXIST passed it before the layer checked.
+// Each directory on the way is made, or found there already. A directory that is there is FS_EXIST
+// from the backend before any test of rights, so a refusal (FS_ACCES) is a real one: the caller
+// may not make what is missing.
 fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
     char dir[PATH_LEN];
     size_t len = strlen(path);
@@ -365,13 +336,11 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
         memcpy(dir, path, i);
         dir[i] = '\0';
         fs_err_t err = fs_mkdir(who, dir);
-        if (err == FS_EXIST || err == FS_ACCES) {
+        if (err == FS_EXIST) {
             fs_stat_t st;
             fs_err_t found = fs_stat(who, dir, &st);
             if (found == FS_OK && st.kind != FS_KIND_DIR)
                 return FS_EXIST;            // a file in the way
-            if (err == FS_ACCES && found != FS_OK)
-                return FS_ACCES;
         } else if (err != FS_OK) {
             return err;
         }
@@ -610,8 +579,6 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (j->open)                                    // cancelled
         fs_closedir(&j->dir);
-    else if (j->lng)
-        shell_printf(sh, "%s\n", MODES_NOT_CHECKED);
     heap_release(HEAP_FILES, (void *)j->names);
     return job_done(j, j->hold);
 }
@@ -626,8 +593,6 @@ static void cmd_ls(shell_t *sh, int n, const char *const *paths, bool lng) {
         if (!resolve(sh, paths[0], path))
             return;
         ls_file_t r = ls_file(sh, paths[0], path, "", lng);
-        if (r == LS_SHOWN && lng)
-            shell_printf(sh, "%s\n", MODES_NOT_CHECKED);
         if (r != LS_NOT_FILE)
             return;
     }
@@ -703,8 +668,7 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    if (!may_write(sh, "mkdir", path))
-        return;
+    files_note_change(sh, path);
     fs_err_t err = fs_mkdir(files_cred(sh), path);
     if (err != FS_OK) {
         files_say(sh, true, "mkdir: ", arg, ": ", fs_strerror(err), NULL);
@@ -804,9 +768,10 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     }
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
-    if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss) || !may_write(sh, "mv", src) ||
-        !may_write(sh, "mv", dst))
+    if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss))
         return;
+    files_note_change(sh, src);
+    files_note_change(sh, dst);
     // A directory moved into itself would be lost (FatFs did so, #492; the layer refuses it as
     // FS_INVAL): `mv * d` with d among the sources, or d/sub into d/sub/x, is refused for that
     // source, in mv's own words.
@@ -889,8 +854,9 @@ struct pipe_file {
 
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card) {
     char abs[PATH_LEN];
-    if (!resolve(sh, name, abs) || !may_write(sh, "tee", abs))
+    if (!resolve(sh, name, abs))
         return false;
+    files_note_change(sh, abs);
     if (strlen(abs) >= size) {
         shell_eprintf(sh, "path too long\n");
         return false;
@@ -1151,9 +1117,9 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     }
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
-    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path, &same, &ss) ||
-        !may_write(sh, "cp", j->dst_path))
+    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path, &same, &ss))
         return false;
+    files_note_change(sh, j->dst_path);
     // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
     // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
     // as it was (#556).
@@ -1162,8 +1128,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    if (!may_write(sh, "cp", j->part_path))
-        return false;
+    files_note_change(sh, j->part_path);
     // (same: samepath_move(src, dst), from dest_for(): the same path, or the same inode.)
     if (same == SAMEPATH_SAME) {
         if (many)

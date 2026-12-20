@@ -954,7 +954,68 @@ TEST(a_child_of_the_held_directory) {
     memset(&h, 0, sizeof(h));
 }
 
+// A read to run (h.run: the script's own file, permissions.md §4) is opened to run: the file needs
+// x for the script's user, root too needs an x bit; an unmarked one is FS_NOEXEC and nothing is
+// held. Marked, then unmarked, given away or re-marked while closed between two chunks: the mark
+// (owner, mode) differs, and the next chunk is refused. A plain read has no such test.
+TEST(a_read_to_run_needs_the_file_marked_and_sees_it_change) {
+    card_new();
+    CHECK(layer_put_file("/r.lua", 6000, 5, 0));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0644), FS_OK);
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    uint8_t buf[CHUNK];
+    lua_file_mark_t id, id2;
+    uint64_t t = 1000000;
+    // Read to run, not marked: refused with the layer's word, nothing held; read as data, fine.
+    h.run = true;
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
+    CHECK(h.kind == LUA_HELD_NONE);
+    h.run = false;
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    lua_held_release(&h);
+    // Marked for others, and nobody (the default) runs it; the mark carries its owner and mode.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
+    h.run = true;
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    CHECK_EQ(got, (size_t)CHUNK);
+    CHECK_EQ(id.mode, LUA_MARK_MODE | 0755u);
+    CHECK_EQ(id.owner, FS_UID_NOBODY | ((uint32_t)FS_UID_NOBODY << 16));
+    // The next chunk of the same read: the same mark.
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+    CHECK(!memcmp(&id, &id2, sizeof(id)));
+    // Idle, and re-marked meanwhile (its owner can still run it): another mark, refused.
+    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0700), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    // Given away and closed to others: the open itself is refused.
+    lua_held_release(&h);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 1000, 1000), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_ACCES);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
+    // Given away: another owner, the same mode.
+    lua_held_release(&h);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    lua_held_idle(&h, t + LUA_HELD_IDLE_US);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 1000, 1000), FS_OK);
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2),
+             LUA_HELD_FILE_CHANGED);
+    // A handle opened for data is opened again to run: a read that runs is never served from it.
+    lua_held_release(&h);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0644), FS_OK);
+    h.run = false;
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+    h.run = true;
+    CHECK_EQ(lua_held_read_id(&h, "/r.lua", CHUNK, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
+    lua_held_release(&h);
+    card_end();
+}
+
 TEST_MAIN(
+    RUN(a_read_to_run_needs_the_file_marked_and_sees_it_change);
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);
     RUN(a_file_rewritten_in_place_is_refused);

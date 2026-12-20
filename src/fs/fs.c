@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The file layer (fs.h; docs/design/ext4.md §4). What it adds to a backend:
-//   - the write check (decisions 13, 18): today's files_write_allowed() rule, in every call
-//     that changes a path, so no caller can forget it;
+//   - the one comparison of the access test (fs_access_ok(), permissions.md §3): the backends
+//     run it in their own walks, since each holds the directories' owners and modes there;
 //   - the open-file table (fs_table.c, §4.3): conflicting opens and a remove or rename over an
 //     open file are FS_BUSY, and readers of a log file give way to the log's writer;
 //   - card changes (decision 19): a handle opened on another card is FS_STALE;
@@ -166,15 +166,29 @@ static void part_drop(fs_part_t *part) {
 
 // --- the checks -----------------------------------------------------------------------------
 
-// The write check, the one rule (files_write_allowed(), src/files/files.c, asks it with a shell's
-// credential): a protected path (/sys, /var itself, /var/conf) is changed only with root's flag
-// or by the firmware from fixed sources. The flag, never the uid.
-bool fs_may_change(const fs_cred_t *who, const char *path) {
-    return !path_is_protected(path) || fs_cred_is_root(who);
-}
-
 bool fs_cred_is_root(const fs_cred_t *who) {
     return (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM)) != 0;
+}
+
+// The class of the access test: the owner's bits, else the group's, else everyone else's (§3).
+bool fs_access_ok(const fs_cred_t *who, uint16_t uid, uint16_t gid, unsigned mode, bool dir,
+                  unsigned want) {
+    if (!who)
+        return true;
+    if (fs_cred_is_root(who))
+        return !(want & FS_ACC_X) || dir || (mode & 0111) != 0;
+    // Root's number is root's flag's alone: a credential with uid 0 and no flag owns nothing of
+    // root's and is in no group of its (a user's uid is never 0; this is for one built by mistake).
+    unsigned bits = (who->uid == uid && uid != 0)   ? mode >> 6
+                    : (who->gid == gid && gid != 0) ? mode >> 3
+                                                    : mode;
+    return ((bits & 7u) & want) == want;
+}
+
+bool fs_sticky_ok(const fs_cred_t *who, uint16_t dir_uid, unsigned dir_mode, uint16_t entry_uid) {
+    if (!who || !(dir_mode & FS_MODE_STICKY) || fs_cred_is_root(who))
+        return true;
+    return (who->uid == entry_uid && entry_uid != 0) || (who->uid == dir_uid && dir_uid != 0);
 }
 
 // The card seen last (follow_card() first, where the card mounted now must decide).
@@ -317,12 +331,13 @@ static bool not_found(fs_err_t err) {
 //   - a file still open is FS_BUSY: the table is the referee (§4.3).
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
 // stops the call, since a busy file might go unseen.
-static fs_err_t clear_to_change(const char *path, bool yield) {
+static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned want,
+                                bool yield) {
     if (fs_table_in_use() == 0)
         return FS_OK;
     bool log = yield && path_is_in_log_dir(path);
     fs_key_t key;
-    fs_err_t err = backend->key_of(path, &key);
+    fs_err_t err = backend->key_of(who, path, want, &key);
     if (not_found(err))
         return FS_OK;
     if (err != FS_OK)
@@ -346,7 +361,11 @@ static bool path_ok(const char *path) {
 
 static bool flags_valid(unsigned flags) {
     if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND |
-                  FS_O_PRIVATE))
+                  FS_O_PRIVATE | FS_O_EXEC))
+        return false;
+    // To run is to read: nothing that writes, creates or empties comes with it.
+    if ((flags & FS_O_EXEC) && (!(flags & FS_O_READ) ||
+        (flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND | FS_O_EXCL | FS_O_PRIVATE))))
         return false;
     if (!(flags & (FS_O_READ | FS_O_WRITE)))
         return false;
@@ -398,7 +417,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     if (new_only && fs_table_in_use() >= within)
         return FS_NFILE;
     if (!new_only && fs_table_in_use() > 0) {
-        fs_err_t err = backend->key_of(path, &key);
+        fs_err_t err = backend->key_of(who, path, flags, &key);
         if (err == FS_OK) {
             if (log && yields)
                 fs_table_yield(key, !append_only);
@@ -416,7 +435,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     // so the lookup is made only on a card that is short (permissions.md §11).
     if ((flags & FS_O_CREATE) && ordinary(who) && room_short(1, 1)) {
         fs_key_t there;
-        if (not_found(backend->key_of(path, &there)))
+        if (not_found(backend->key_of(who, path, FS_WANT_NONE, &there)))
             return FS_NOSPC;
     }
 
@@ -463,9 +482,6 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     fs_err_t err;
     if (!flags_valid(flags))
         err = FS_INVAL;
-    else if ((flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND)) &&
-             !fs_may_change(who, path))
-        err = FS_ACCES;
     else if (card_refuses(who))
         err = FS_ACCES;
     else if (!backend)
@@ -617,8 +633,9 @@ fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     memset(st, 0, sizeof *st);
     fs_enter();
     follow_card();
-    // No rule limits reading yet (the user model's, §4.1), but a card that isn't adopted.
-    fs_err_t err = card_refuses(who) ? FS_ACCES : !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
+    // Nothing beyond the way there (execute on the directories, in the backend's walk, §4), and a
+    // card that isn't adopted.
+    fs_err_t err = card_refuses(who) ? FS_ACCES : !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(who, path, st);
     fs_leave();
     return err;
 }
@@ -645,7 +662,7 @@ fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
         err = rec < 0 || !handle_room(who) ? FS_NFILE
               : card_refuses(who)  ? FS_ACCES
               : !path_ok(path)     ? FS_INVAL
-                                   : backend->opendir(&d->store, path);
+                                   : backend->opendir(&d->store, who, path);
         if (err == FS_OK)
             record_fill(rec, &d->part, d, who, true);
     }
@@ -716,11 +733,9 @@ fs_err_t fs_closedir(fs_dir_t *d) {
     return err;
 }
 
-// The start of every call that changes a path: the write check, then a backend to call.
+// The start of every call that changes a path: the card, then a backend to call.
 static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
     assert(who && path);
-    if (!fs_may_change(who, path))
-        return FS_ACCES;
     follow_card();
     if (card_refuses(who))
         return FS_ACCES;
@@ -751,9 +766,9 @@ fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
     if (err == FS_OK)
-        err = clear_to_change(path, true);
+        err = clear_to_change(who, path, FS_WANT_REMOVE, true);
     if (err == FS_OK)
-        err = backend->remove(path);
+        err = backend->remove(who, path);
     fs_leave();
     return err;
 }
@@ -765,21 +780,30 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     assert(to);
     fs_enter();
     fs_err_t err = change_ready(who, from);
-    if (err == FS_OK && !fs_may_change(who, to))
-        err = FS_ACCES;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
     if (err == FS_OK && ((flags & ~FS_RENAME_REPLACE) != 0 || (flags && !backend->replace)))
         err = FS_INVAL;
     if (err == FS_OK)
-        err = clear_to_change(from, true);
+        err = clear_to_change(who, from, FS_WANT_MOVE_FROM, true);
     // The name taken matters only to a replace: a plain rename onto it is FS_EXIST, which the
     // backend says after the source's own answers, as FatFs did.
     if (err == FS_OK && flags)
-        err = clear_to_change(to, false);
+        err = clear_to_change(who, to, FS_WANT_MOVE_TO, false);
     if (err == FS_OK)
-        err = flags ? backend->replace(from, to) : backend->rename(from, to);
+        err = flags ? backend->replace(who, from, to) : backend->rename(who, from, to);
     fs_leave();
+    return err;
+}
+
+// The file's owner and kind from the backend for a call only its owner and root may make
+// (permissions.md §4); a static, as every call here runs whole on core 0, and 288 bytes there are
+// better not on the stack.
+static fs_stat_t owned_st;
+static fs_err_t owner_test(const fs_cred_t *who, const char *path) {
+    fs_err_t err = backend->stat(who, path, &owned_st);
+    if (err == FS_OK && !fs_cred_is_root(who) && (owned_st.uid != who->uid || who->uid == 0))
+        err = FS_ACCES;
     return err;
 }
 
@@ -787,29 +811,26 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
     if (err == FS_OK)
-        err = backend->set_times(path, mtime);
+        err = owner_test(who, path);
+    if (err == FS_OK)
+        err = backend->set_times(who, path, mtime);
     fs_leave();
     return err;
 }
 
-// The one test before step 7 (permissions.md §3, §15): a mode is its owner's to change, and
-// root's. The file's owner and kind from the backend; a static, as every call here runs whole
-// on core 0, and 288 bytes there are better not on the stack.
+// A mode is its owner's to change, and root's (permissions.md §3).
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
-    static fs_stat_t st;
     fs_enter();
     fs_err_t err = change_ready(who, path);
     if (err == FS_OK && mode > 07777)
         err = FS_INVAL;
     if (err == FS_OK)
-        err = backend->stat(path, &st);
-    if (err == FS_OK && !fs_cred_is_root(who) && st.uid != who->uid)
-        err = FS_ACCES;
+        err = owner_test(who, path);
     if (err == FS_OK) {
         mode &= ~FS_MODE_SETID;
-        if (st.kind != FS_KIND_DIR)
+        if (owned_st.kind != FS_KIND_DIR)
             mode &= ~FS_MODE_STICKY;
-        err = backend->set_mode(path, mode);
+        err = backend->set_mode(who, path, mode);
     }
     fs_leave();
     return err;
@@ -831,9 +852,9 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
     if (err == FS_OK && !fs_cred_is_root(who))
         err = FS_ACCES;
     if (err == FS_OK)
-        err = clear_to_change(path, false);
+        err = clear_to_change(who, path, FS_WANT_ROOT, false);
     if (err == FS_OK)
-        err = backend->set_owner(path, uid, gid);
+        err = backend->set_owner(who, path, uid, gid);
     fs_leave();
     return err;
 }
@@ -1044,7 +1065,7 @@ static const char *const words[] = {
     [FS_NOTDIR] = "not a directory",
     [FS_ISDIR] = "is a directory",
     [FS_NOTEMPTY] = "directory not empty",
-    [FS_ACCES] = "read-only",
+    [FS_ACCES] = "permission denied",
     [FS_BUSY] = "in use by another command",
     [FS_NOSPC] = "the card is full",
     [FS_NFILE] = "too many files open at once",
@@ -1057,6 +1078,7 @@ static const char *const words[] = {
     [FS_REVOKED] = "the log file was rotated: open it again",
     [FS_CORRUPT] = "the file system is damaged (sd check looks)",
     [FS_ROFS] = "the card is read-only after an error: sd unmount, then sd mount",
+    [FS_NOEXEC] = "not marked to run: chmod +x",
 };
 
 const char *fs_strerror(fs_err_t err) {

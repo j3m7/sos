@@ -1325,17 +1325,18 @@ def ssh_steps(run, a):
             run.check("ssh: root: config reset is console only",
                       "only on the serial console" in out)
         else:
-            out = cmd(ch, run, "mail add x")
-            run.check("ssh: mail add is refused", "mail add: needs root" in out)
+            # `mail add`, `sent` and `remove` are the account owner's (permissions.md §9): an
+            # ordinary login has no account of that name, which is the answer, not a refusal.
+            # (`mail add` would ask for a password, so it is not tried here.)
             out = cmd(ch, run, f"mail sent {ACCOUNT} append")
-            run.check("ssh: mail sent is refused", "mail sent: needs root" in out)
+            run.check("ssh: mail sent finds no such account", "no such account" in out)
             out = cmd(ch, run, f"mail remove {ACCOUNT}")
-            run.check("ssh: mail remove is refused", "mail remove: needs root" in out)
+            run.check("ssh: mail remove finds no such account", "no such account" in out)
         if a.user != "root":                    # root may change /var/conf
             out = cmd(ch, run, f"rm {ACCTS}/{ACCOUNT}")
-            run.check("ssh: rm in the accounts directory is refused", "not allowed" in out)
+            run.check("ssh: rm in the accounts directory is refused", "permission denied" in out)
             out = cmd(ch, run, f"echo x > {ACCTS}/{ACCOUNT}")
-            run.check("ssh: writing there is refused", "not allowed" in out)
+            run.check("ssh: writing there is refused", "permission denied" in out)
         out = cmd(ch, run, "mail accounts")
         if a.user == "root":
             run.check("ssh: ...and the account is as it was",

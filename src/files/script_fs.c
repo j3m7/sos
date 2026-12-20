@@ -14,28 +14,26 @@
 #include "fs/fs.h"
 #include "shell/script.h"
 
-// A root shell runs a script only from where only root writes, /sys and /var/conf (users.md §8.3).
-// The check is on the path after path_resolve(): relative to the working directory, "." and ".."
-// gone, no doubled or trailing '/'. The file layer follows no link of its own (a symbolic link
-// is refused at open, ext4.md §4.7), so the resolved path is the file that is read. Every `sh`
-// comes through here, a script's nested ones too. A user's shell runs a file from anywhere.
+// The path after path_resolve(): relative to the working directory, "." and ".." gone, no doubled or
+// trailing '/'. The file layer follows no link of its own (a symbolic link is refused at open,
+// ext4.md §4.1), so the resolved path is the file that is read. Every `sh` comes through here, a
+// script's nested ones too. A file runs where whoever runs it may execute it, wherever it is
+// (permissions.md §3, §7): the test is the layer's, at each open (script_read_at()).
 static bool script_resolve(shell_t *sh, const char *name, char *path, size_t size) {
     if (!path_resolve(sh->cwd, name, path, size)) {
         shell_eprintf(sh, "sh: path too long\n");
         return false;
     }
-    if (shell_is_root(sh) && !path_is_root_only(path)) {
-        shell_eprintf(sh, "sh: %.64s: a root shell runs scripts only from /sys or /var/conf, where "
-                          "only root writes: copy it there first\n", name);
+    if (!sdcard_mount(sh))
         return false;
-    }
-    return sdcard_mount(sh);
+    files_warn_untrusted(sh, "sh", path);     // root's shell runs it with root's rights
+    return true;
 }
 
-// What `path` is: FS_OK and whether it is a directory and its time, or why not. The fs_stat_t
-// (288 bytes) is this frame's alone, not under the open and the read that follow.
+// What `path` is: FS_OK and whether it is a directory, its time, owner and mode, or why not. The
+// fs_stat_t (288 bytes) is this frame's alone, not under the open and the read that follow.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
-                                                  bool *dir, int64_t *mtime) {
+                                                  bool *dir, script_id_t *id) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     if (err != FS_OK)
@@ -46,19 +44,21 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
     if (st.kind == FS_KIND_DIR && !st.name[0])
         return FS_INVAL;
     *dir = st.kind == FS_KIND_DIR;
-    *mtime = st.mtime;
+    id->mtime = st.mtime;
+    id->owner = (uint32_t)st.uid | (uint32_t)st.gid << 16;
+    id->mode = st.mode;
     return FS_OK;
 }
 
-// Open, read, close: no handle is held between two lines (the open-file table, script.h). Read as
-// the shell the script runs in (files_cred()): the cred says whose handle it is; reading needs no
-// right.
+// Open, read, close: no handle is held between two lines (the open-file table, script.h). Opened
+// to run, as the shell the script runs in (files_cred(), permissions.md §3, §4): the layer tests
+// read and execute at each of these opens, the check pass's and the run pass's alike, so a file
+// swapped, given away or unmarked between two lines stops the script (its identity says so too).
 static int script_read_at(const shell_t *sh, const char *path, uint32_t off, char *buf,
                           size_t len, script_id_t *id, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     bool dir = false;
-    int64_t mtime = 0;
-    fs_err_t err = stat_at(who, path, &dir, &mtime);
+    fs_err_t err = stat_at(who, path, &dir, id);
     if (err == FS_OK && dir) {
         *why = "is a directory";
         return -1;
@@ -73,7 +73,7 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
         *why = "out of memory";
         return -1;
     }
-    err = fs_open(f, who, path, FS_O_READ);
+    err = fs_open(f, who, path, FS_O_READ | FS_O_EXEC);
     if (err != FS_OK) {
         *why = fs_strerror(err);
         heap_release(HEAP_FILES, f);
@@ -87,7 +87,6 @@ static int script_read_at(const shell_t *sh, const char *path, uint32_t off, cha
     id->gen = fid.gen;
     uint64_t size = fs_size(f);                 // 64-bit: past 4 GiB, said as
     id->size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;    // the most (over the cap)
-    id->mtime = mtime;
     size_t got = 0;
     err = fs_seek(f, off);
     if (err == FS_OK)

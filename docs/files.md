@@ -372,7 +372,9 @@ sftp> get notes.txt
 - SFTP keeps at most 8 files and directories open at once, over all sessions; of those, at most
   4 directories being listed, 2 per session (`src/ssh/sftp_fs.c`). One more is refused with a
   failure.
-- Every change to the card, from SFTP or the file commands, passes one check,
-  `files_write_allowed()` in `src/files/files.c`. Everything is allowed except changing `/sys`,
-  `/var` itself and `/var/conf`, which only root may do (see
-  [What SOS keeps on the card](#what-sos-keeps-on-the-card)).
+- Every call on the card, from SFTP, the file commands or a script, passes one test inside the
+  file layer (`src/fs`): the caller's credential against the file's owner and mode, and
+  against each directory on the way (read, write, search, and execute for a file that is run).
+  Root passes every test but "run a file that has no execute bit". `/sys`, `/var` and
+  `/var/conf` are root's by their owner and mode, not by their path (docs/design/permissions.md;
+  see [What SOS keeps on the card](#what-sos-keeps-on-the-card)).

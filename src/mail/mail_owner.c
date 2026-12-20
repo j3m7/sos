@@ -231,7 +231,7 @@ static bool owner_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     // The old file and the mark last: a run cut before this goes on from the mark.
-    err = mail_store_remove(j->who, &j->from);
+    err = mail_store_remove(&j->from);
     if (err && strcmp(err, "no such account") != 0) {
         shell_eprintf(sh, "mail owner: the old account file can't be removed: %s\n", err);
         finish(sh, j, NULL, false);
@@ -310,7 +310,7 @@ static const char *prepare(shell_t *sh, owner_job_t *j) {
     if (!why)
         why = mail_store_mark(j->who, &j->to, j->from.uid);
     if (!why)
-        why = mail_store_add(j->who, a);
+        why = mail_store_add(a);
     keyprov_wipe(a, sizeof(*a));
     heap_release(HEAP_MAIL, a);
     (void)sh;

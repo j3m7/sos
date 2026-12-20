@@ -136,7 +136,7 @@ static void unfake(uint32_t ino) {
 // fs_mem_set_size() grew it.
 static uint64_t file_size(const char *path) {
     fs_stat_t st;
-    if (fs_ext4_backend.stat(path, &st) != FS_OK || st.kind != FS_KIND_FILE)
+    if (fs_ext4_backend.stat(NULL, path, &st) != FS_OK || st.kind != FS_KIND_FILE)
         return 0;
     int i = faked_n ? faked_at(ino_of(path)) : -1;
     return i >= 0 ? faked[i].bytes : st.size;
@@ -295,16 +295,16 @@ static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime) {
     return fail ? err : closed;
 }
 
-static fs_err_t w_stat(const char *path, fs_stat_t *st) {
+static fs_err_t w_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     fs_err_t err;
-    return hit(FS_MEM_STAT, &err) ? err : fs_ext4_backend.stat(path, st);
+    return hit(FS_MEM_STAT, &err) ? err : fs_ext4_backend.stat(who, path, st);
 }
 
-static fs_err_t w_opendir(fs_dir_store_t *d, const char *path) {
+static fs_err_t w_opendir(fs_dir_store_t *d, const fs_cred_t *who, const char *path) {
     fs_err_t err;
     if (hit(FS_MEM_OPENDIR, &err))
         return err;
-    err = fs_ext4_backend.opendir(d, path);
+    err = fs_ext4_backend.opendir(d, who, path);
     if (err == FS_OK && ++dirs_now > dirs_most)
         dirs_most = dirs_now;
     return err;
@@ -349,13 +349,13 @@ static fs_err_t w_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
     return hit(FS_MEM_MKDIR, &err) ? err : fs_ext4_backend.mkdir(who, path, flags);
 }
 
-static fs_err_t w_remove(const char *path) {
+static fs_err_t w_remove(const fs_cred_t *who, const char *path) {
     fs_err_t err;
     if (hit(FS_MEM_REMOVE, &err))
         return err;
     uint64_t before = file_size(path);
     uint32_t ino = faked_n ? ino_of(path) : 0;
-    err = fs_ext4_backend.remove(path);
+    err = fs_ext4_backend.remove(who, path);
     if (err == FS_OK) {
         ledger(before, 0);
         unfake(ino);
@@ -363,9 +363,9 @@ static fs_err_t w_remove(const char *path) {
     return err;
 }
 
-static fs_err_t w_rename(const char *from, const char *to) {
+static fs_err_t w_rename(const fs_cred_t *who, const char *from, const char *to) {
     fs_err_t err;
-    return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.rename(from, to);
+    return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.rename(who, from, to);
 }
 
 static fs_err_t w_background(bool *more) {
@@ -373,24 +373,24 @@ static fs_err_t w_background(bool *more) {
 }
 
 // A replace counts as a rename, as the card in memory has it.
-static fs_err_t w_replace(const char *from, const char *to) {
+static fs_err_t w_replace(const fs_cred_t *who, const char *from, const char *to) {
     fs_err_t err;
-    return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.replace(from, to);
+    return hit(FS_MEM_RENAME, &err) ? err : fs_ext4_backend.replace(who, from, to);
 }
 
-static fs_err_t w_set_times(const char *path, int64_t mtime) {
+static fs_err_t w_set_times(const fs_cred_t *who, const char *path, int64_t mtime) {
     fs_err_t err;
-    return hit(FS_MEM_SET_TIMES, &err) ? err : fs_ext4_backend.set_times(path, mtime);
+    return hit(FS_MEM_SET_TIMES, &err) ? err : fs_ext4_backend.set_times(who, path, mtime);
 }
 
-static fs_err_t w_set_mode(const char *path, unsigned mode) {
+static fs_err_t w_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
     fs_err_t err;
-    return hit(FS_MEM_SET_MODE, &err) ? err : fs_ext4_backend.set_mode(path, mode);
+    return hit(FS_MEM_SET_MODE, &err) ? err : fs_ext4_backend.set_mode(who, path, mode);
 }
 
-static fs_err_t w_set_owner(const char *path, uint16_t uid, uint16_t gid) {
+static fs_err_t w_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_err_t err;
-    return hit(FS_MEM_SET_OWNER, &err) ? err : fs_ext4_backend.set_owner(path, uid, gid);
+    return hit(FS_MEM_SET_OWNER, &err) ? err : fs_ext4_backend.set_owner(who, path, uid, gid);
 }
 
 // fs_mem's card of `capacity` bytes: its total, and what is left of it.
@@ -414,9 +414,9 @@ static fs_card_t w_card_id(void) {
     return fs_ext4_backend.card_id();
 }
 
-static fs_err_t w_key_of(const char *path, fs_key_t *key) {
+static fs_err_t w_key_of(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key) {
     fs_err_t err;
-    return hit(FS_MEM_KEY_OF, &err) ? err : fs_ext4_backend.key_of(path, key);
+    return hit(FS_MEM_KEY_OF, &err) ? err : fs_ext4_backend.key_of(who, path, want, key);
 }
 
 static fs_mount_t w_mount(fs_why_t *why, const char **kind, const char **refusal) {
@@ -645,7 +645,7 @@ static uint64_t bytes_under(const char *dir) {
             d.next_off = at;
         } else if (e->inode_type == EXT4_DE_REG_FILE) {
             fs_stat_t st;
-            if (fs_ext4_backend.stat(path, &st) == FS_OK)
+            if (fs_ext4_backend.stat(NULL, path, &st) == FS_OK)
                 sum += st.size;
         }
     }

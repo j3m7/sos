@@ -3,7 +3,8 @@
 #
 # smoke.py module: pipes, redirection and the pager, docs/feature-review.md section 9 (and the
 # pipe steps of section 12). Over SSH, in /smoke-pipes. What it doesn't do: the man pager's
-# search (keys and screen positions), and the timing of a file being written (step 9a).
+# search (keys and screen positions), and the timing of a file being written (step 9a). The lines
+# come from `help`, which every login may run: the log (`dmesg`) is root's alone.
 
 import re
 
@@ -77,19 +78,19 @@ def glob_case(ssh):
 
 # (name, command, patterns) or (name, check function taking the SSH channel), in order.
 STEPS = [
-    ("grep", lines_all_match("dmesg | grep sshd", r"sshd")),
-    ("grep -v", ("dmesg | grep -v sshd | grep sshd | wc", [r"^0 0 0$"])),
+    ("grep", lines_all_match("help | grep file", r"file")),
+    ("grep -v", ("help | grep -v file | grep file | wc", [r"^0 0 0$"])),
     ("wc", ("help | wc", [r"^\d+ \d+ \d+$"])),
-    ("head", line_count("dmesg | head 3", 3)),
-    ("tail", line_count("dmesg | tail 3", 3)),
-    ("tee", same_counts("dmesg | grep sshd | tee /smoke-pipes/t.txt | wc",
+    ("head", line_count("help | head 3", 3)),
+    ("tail", line_count("help | tail 3", 3)),
+    ("tee", same_counts("help | grep file | tee /smoke-pipes/t.txt | wc",
                         "cat /smoke-pipes/t.txt | wc")),
     ("redirect >", same_counts("cat /smoke-pipes/h.txt | wc", "help | wc",
                                before=["help > /smoke-pipes/h.txt"])),
     ("error not piped", ("ls /smoke-pipes/nosuch | wc", [r"no such file", r"^0 0 0$"])),
     ("refused producer", no_hash("ls /smoke-pipes/nosuch | sha256sum")),
-    ("gzip in a pipe", then_expect("dmesg | gzip > /smoke-pipes/d.gz",
-                                   "zcat /smoke-pipes/d.gz | head 1", [r"^\[ *\d+\.\d+\] "])),
+    ("gzip in a pipe", then_expect("help | gzip > /smoke-pipes/d.gz",
+                                   "zcat /smoke-pipes/d.gz | head 1", [r"^help +this list"])),
     # #986: several files, with GNU's markers.
     ("cat several", same_counts("cat /smoke-pipes/t.txt /smoke-pipes/h.txt /smoke-pipes/t.txt | wc | grep -v x",
                                 "cat /smoke-pipes/t.txt /smoke-pipes/t.txt /smoke-pipes/h.txt | wc")),
@@ -100,7 +101,7 @@ STEPS = [
                       [r"^==> /smoke-pipes/t\.txt <==$", r"^==> /smoke-pipes/h\.txt <==$"])),
     ("tail several", ("tail 1 /smoke-pipes/t.txt /smoke-pipes/nosuch /smoke-pipes/h.txt",
                       [r"^==> /smoke-pipes/t\.txt <==$", r"nosuch: no such file", r"^==> /smoke-pipes/h\.txt <==$"])),
-    ("grep several", lines_all_match("grep -n sshd /smoke-pipes/t.txt /smoke-pipes/t.txt", r"^/smoke-pipes/t\.txt:\d+:.*sshd")),
+    ("grep several", lines_all_match("grep -n file /smoke-pipes/t.txt /smoke-pipes/t.txt", r"^/smoke-pipes/t\.txt:\d+:.*file")),
     ("ls several", ("ls /smoke-pipes/ /", [r"^/smoke-pipes/:$", r"^/:$"])),
     # #970: patterns expanded into the names that match, sorted.
     ("glob wc", ("wc /smoke-pipes/*.txt",
@@ -109,6 +110,6 @@ STEPS = [
     ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
     ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: no such file"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
-    ("binary to terminal", ("dmesg | gzip", [r"compressed data not written to the terminal"])),
+    ("binary to terminal", ("help | gzip", [r"compressed data not written to the terminal"])),
     ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
 ]

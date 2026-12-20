@@ -84,3 +84,9 @@ src/time/tzzone.c:place_step | TZZONE_DIR
 src/time/tzzone.c:install_from | TZZONE_BUNDLE, the copy staged from the person's file
 src/time/tzzone.c:install_done | TZZONE_BUNDLE
 src/time/tzzone.c:tzzone_tab | TZZONE_BUNDLE, for Tab
+src/cron/cron_file.c:cron_port_may_run | the runner's own credential (nobody until step 8): asks whether the run's own open would pass, for `cron add`
+src/mail/store.c:make_dirs | the account directories /var/conf/mail/<uid>: paths the resolver names, root's 0700; a user's own account is written by the firmware
+src/mail/store.c:mail_store_add | the account file of a path the resolver names (the caller's own, or root's `<user>/<name>`); written by the firmware into root's directory, then given to its owner
+src/mail/store.c:mail_store_set_sent | as mail_store_add: the account's owner's change, written by the firmware into root's directory
+src/mail/store.c:mail_store_remove | as mail_store_add: the account's owner's removal, a path the resolver names
+src/files/stage.c:make_own_dir | a user's staging directory /var/tmp/<uid>: root's /var/tmp is not theirs to write, so the firmware makes the path it named from the uid, private, and gives it to the user

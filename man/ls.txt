@@ -23,9 +23,8 @@ DESCRIPTION
     The mode is as 'chmod' sets it: d for a directory, then read, write
     and run for the owner, the group and others. Owners are the board's
     users ('user'), and 'nobody' a file made by a script; a number is a
-    uid that is no user here (a card from another board). For now modes are
-    stored and shown but not checked, and 'ls -l' ends with the line
-    '(modes are stored, not yet checked)'.
+    uid that is no user here (a card from another board). Modes are checked
+    at every file call (see 'chmod').
 
     SOS uses ext4 cards ('sd format' makes one); the card is mounted
     when first used. Paths are relative to the shell's working directory

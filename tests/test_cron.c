@@ -162,6 +162,17 @@ static bool fs_op(void) {
         fs_ops_left--;
     return true;
 }
+// What cron_port_may_run() says of a path (the runner's open "to run"): NULL, or why not, for the
+// path in run_refused_path (any path when that is NULL and run_refused_why is set).
+static const char *run_refused_path;
+static const char *run_refused_why;
+static int probes;
+const char *cron_port_may_run(const char *path) {
+    probes++;
+    if (!run_refused_why || (run_refused_path && strcmp(path, run_refused_path)))
+        return NULL;
+    return run_refused_why;
+}
 static const char *read_fails;      // cron_port_read() fails with this (a card error)
 static int reads;
 int cron_port_read(const char *path, char *buf, size_t size, const char **why) {
@@ -558,6 +569,8 @@ static void fresh(void) {
     dst_step = 3600;
     tab_write_fails = NULL;
     read_fails = NULL;
+    run_refused_path = run_refused_why = NULL;
+    probes = 0;
     tab_writes = 0;
     off = off_save_fails = false;
     marker = 0;
@@ -671,15 +684,12 @@ TEST(add_checks) {
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
         {"cron add every 1m -- nosuch", "cron: nosuch: unknown command"},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
-        {"cron add every 1m -- lua x.lua", "cron: x.lua: not in /var/conf or /sys"},
-        {"cron add every 1m -- lua /var/lua/x.lua", "cron: /var/lua/x.lua: not in /var/conf or /sys"},
         {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
         {"cron add every 1m -- lua", LUA_USE ", nothing else"},
         // No arguments for a cron script (#1135): the line is `lua [-p] [-m <size>] <file>` alone.
         {"cron add every 1m -- lua /var/conf/x.lua 10",
          LUA_USE ", nothing else"},
         {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", LUA_USE},
-        {"cron add every 1m -- lua ps", "cron: ps: not in /var/conf or /sys"},
         // The options as `lua` takes them (#1137): a bad size, one twice, a file before them.
         {"cron add every 1m -- lua -m 9M /var/conf/x.lua",
          "cron: -m: the size must be from 16K to 8M"},
@@ -690,22 +700,10 @@ TEST(add_checks) {
         {"cron add every 1m -- lua /var/conf/x.lua -p", LUA_USE},
         {"cron add every 1m -- lua -p -e 'print(1)'", LUA_USE},
         {"cron add every 1m -- lua -b /var/conf/x.lua", LUA_USE},
-        {"cron add every 1m -- lua -m 1M /var/lua/x.lua",
-         "cron: /var/lua/x.lua: not in /var/conf or /sys"},
         {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", LUA_USE},
         {"cron add every 1m -- 'say x | lua -e dofile(1)'", LUA_USE},
         {"cron add every 1m -- 'say x | grep lua | lua'", LUA_USE},
-        {"cron add every 1m -- sh /var/lua/x.sh",
-         "cron: /var/lua/x.sh: not in /var/conf or /sys, where only root writes"},
-        {"cron add every 1m -- sh x.sh", "cron: x.sh: not in /var/conf or /sys"},
-        {"cron add every 1m -- sh /var/conf/../lua/x.sh", "not in /var/conf or /sys"},
-        {"cron add every 1m -- sh 0:/tmp/x.sh", "not in /var/conf or /sys"},
-        {"cron add every 1m -- sh /tmp/a:b.sh", "not in /var/conf or /sys"},
-        {"cron add every 1m -- sh /var", "cron: /var: not in /var/conf or /sys"},
-        {"cron add every 1m -- lua /tmp/a:b.lua", "not in /var/conf or /sys"},
-        {"cron add every 1m -- lua /var", "cron: /var: not in /var/conf or /sys"},
         {"cron add every 1m -- sh", "cron: sh needs a file"},
-        {"cron add every 1m -- 'say a | sh /tmp/x'", "cron: /tmp/x: not in /var/conf or /sys"},
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
         {"cron add every 0m -- say a", "cron: every 0m: minutes 1-1440"},
         {"cron add every 1m limit=0 -- say a", "cron: limit=0: minutes 1-1440"},
@@ -1433,14 +1431,14 @@ TEST(a_bad_table_file) {
     char line[SHELL_LINE_MAX + 64];
     snprintf(line, sizeof(line), "5 every 1m on say %0*d\n", SHELL_LINE_MAX, 7);
     snprintf(tab_file, sizeof(tab_file),
-             "1 every 1m on admincmd\n2 every 1m on sh /tmp/x.sh\n3 every 1m on say a | lua x\n"
+             "1 every 1m on admincmd\n2 every 1m on nosuch\n3 every 1m on say a | lua x\n"
              "4 every 1m on say fine\n%s", line);
     tab_len = (int)strlen(tab_file);
     cron_reset();
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: /tmp/x.sh: not in /var/conf or /sys"));
+    CHECK(in_log("cron: /var/conf/cron.tab:2: nosuch: unknown command"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p] [-m <size>] <file>', "
                  "nothing else"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
@@ -1472,10 +1470,43 @@ TEST(a_bad_table_file) {
     cron_reset();
 }
 
+// permissions.md §7, §8.1: the path rule is gone. A script is any path the runner may run: `cron
+// add` asks the runner's open "to run" (cron_port_may_run()) of each file it names and passes what
+// that passes, home, /tmp or /var/conf alike; one that isn't marked, or isn't readable, is refused
+// with the layer's words, nothing added. A table's load doesn't ask: the run's open is the test.
+TEST(a_script_is_any_path_the_runner_may_run) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/x.sh", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /tmp/x.lua", "entry 2 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | sh /tmp/y.sh'", "entry 3 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh x.sh", "entry 4 added"));
+    CHECK(probes == 4);
+    run_refused_why = "not marked to run: chmod +x";
+    run_refused_path = "/home/alice/z.sh";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/z.sh",
+               "cron: /home/alice/z.sh: not marked to run: chmod +x"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/x.sh", "entry 5 added"));
+    run_refused_path = "/home/alice/z.lua";
+    run_refused_why = "permission denied";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /home/alice/z.lua",
+               "cron: /home/alice/z.lua: permission denied"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | sh /home/alice/z.lua'",
+               "cron: /home/alice/z.lua: permission denied"));
+    // The table's load doesn't ask.
+    run_refused_path = NULL;
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m on sh /home/alice/q.sh\n");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    probes = 0;
+    cron_poll();
+    CHECK_EQ(probes, 0);
+    CHECK(in_log("cron: 1 entry loaded"));
+    cron_reset();
+}
+
 TEST(a_lua_task) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua t2.lua", "not in /var/conf or /sys"));
     CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua /sys/t2.lua", "entry 2 added"));
     log_clear();
     pass(55);                                           // 10:01
@@ -1968,6 +1999,7 @@ TEST_MAIN(
     RUN(a_table_loaded_short_of_memory);
     RUN(a_line_with_leading_spaces_keeps_its_marker);
     RUN(a_bad_table_file);
+    RUN(a_script_is_any_path_the_runner_may_run);
     RUN(a_lua_task);
     RUN(a_lua_task_with_options);
     RUN(a_crash_during_a_save_loses_no_table);

@@ -10,10 +10,10 @@
 // Each path in turn, as POSIX rm does: one that is refused or fails (a match another session
 // deleted first: "no such file") is reported, the rest still go, and the command fails.
 //
-// Refusals, checked for each path before anything of it is deleted: "/", the shell's working directory and anything
-// above it, and paths only root may change (files_write_allowed(): /sys, /var itself,
-// /var/conf). Protection is by path prefix, so a tree whose top may be changed holds nothing
-// protected; each entry is checked again anyway on its way out.
+// Refusals, checked for each path before anything of it is deleted: "/", the shell's working
+// directory and anything above it. What a caller may delete is the file layer's test of owner and
+// mode at each call (permissions.md §4): /sys, /var itself and /var/conf are root's, and a
+// directory is emptied entry by entry, each tested on its way out.
 //
 // An entry that can't go (open by another command: FS_BUSY; read-only) is
 // reported with its path and the reason, the rest is still deleted, the directories above it
@@ -148,10 +148,7 @@ static void left(shell_t *sh, rmr_job_t *j, const char *path, const char *name, 
 // (files_cred()), the result worded by fs_strerror().
 static void delete_entry(shell_t *sh, rmr_job_t *j, bool dir) {
     const char *path = walk_path(&j->walk);
-    if (!files_change_allowed(sh, path)) {
-        left(sh, j, path, NULL, "not allowed to change this path (needs root)");
-        return;
-    }
+    files_note_change(sh, path);
     fs_err_t err = fs_remove(files_cred(sh), path);
     if (err != FS_OK) {
         left(sh, j, path, NULL, fs_strerror(err));
@@ -219,8 +216,6 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
     *who = NULL;
     if (!strcmp(path, "/") || in_cwd != SAMEPATH_APART)     // rm_cwd_within(path, sh->cwd)
         return "is the current directory or above it";
-    if (!files_write_allowed(sh, path))
-        return "not allowed to change this path (needs root)";
     if (!recursive && !dir)
         return NULL;                        // a file: no one works in it
     // A directory, even an empty one without -r (`rm *` reaches every one): not one another

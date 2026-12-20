@@ -240,7 +240,8 @@ TEST(a_card_change_drops_the_stages_hold) {
 }
 
 // Every name a stage changes is changed as the cred it was opened with (#1196): a user's stage
-// can't make or write /sys/tmp, while it passes /var (protected itself) on its way to /var/tmp.
+// can't make or write /sys/tmp; its own /var/tmp/<uid> the firmware makes for it, /var/tmp being
+// root's.
 TEST(a_stage_works_as_its_cred) {
     fresh_card(false);
     stage_t st;
@@ -251,6 +252,7 @@ TEST(a_stage_works_as_its_cred) {
     CHECK_EQ(entries("/sys/tmp"), 0);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/mail", 0777), FS_OK);   // open for this test's target
     CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FS_OK);
     size_t w;
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
@@ -293,8 +295,8 @@ TEST(a_staging_directory_that_isnt_the_stagers_own_is_refused) {
 static const char *link_path;
 static bool link_on;
 static fs_backend_t link_backend;
-static fs_err_t link_stat(const char *path, fs_stat_t *st) {
-    fs_err_t err = fs_mem_backend.stat(path, st);
+static fs_err_t link_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
+    fs_err_t err = fs_mem_backend.stat(who, path, st);
     if (err == FS_OK && link_on && link_path && !strcmp(path, link_path)) {
         st->kind = FS_KIND_LINK;
         st->mode = 0777;

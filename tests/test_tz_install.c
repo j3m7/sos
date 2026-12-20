@@ -581,101 +581,82 @@ TEST(from_is_roots_on_any_channel) {
     }
 }
 
-// A path that can't be root-only, or a directory, is refused or says what it is: the root (which
-// FatFs read no entry for) and a ':' (FatFs's drive prefix) aren't in /sys or /var/conf, and the
-// refusal comes before the card is read; a directory there is no such file.
-TEST(from_the_root_a_colon_or_a_directory_is_refused) {
-    char want[160];
+// The root, a ':' and a directory are no files: the layer's words say so (a name is its bytes, so
+// ':' is a name like another), and nothing is installed.
+TEST(from_the_root_a_colon_or_a_directory_is_no_file) {
     start();
     tz("install --from /");
-    snprintf(want, sizeof(want), "timectl zone install --from: /: " PATH_ROOT_ONLY_WHY "\n");
-    CHECK(strstr(out, want) != NULL);
-    CHECK_EQ(failed_calls, 1);
-    CHECK_EQ(creds_asked, 0);
+    CHECK(strstr(out, "timectl zone install: /: ") != NULL);
+    CHECK(!installed());
     finish();
     start();
     tz("install --from " CARD_CONF "/a:b");
-    snprintf(want, sizeof(want), "timectl zone install --from: " CARD_CONF "/a:b: "
-                                 PATH_ROOT_ONLY_WHY "\n");
-    CHECK(strstr(out, want) != NULL);
-    CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(out, "timectl zone install: " CARD_CONF "/a:b: ") != NULL);
+    CHECK(!installed());
     finish();
     start();                                            // a directory: no such file
     tz("install --from " CARD_CONF);
-    snprintf(want, sizeof(want), "timectl zone install: " CARD_CONF ": no such file\n");
-    CHECK(strstr(out, want) != NULL);
+    CHECK(strstr(out, "timectl zone install: " CARD_CONF ": no such file\n") != NULL);
     finish();
 }
 
-// users.md §8.1: --from takes a file only from /sys or /var/conf, where only root writes, the
-// path as it resolves (the working directory, "..", a trailing '/'): a file anywhere else, the
-// inbox included, is refused with the same words, read and removed by no one, and nothing is
-// installed. The cases that are in /sys or /var/conf still work.
-TEST(from_takes_a_file_only_from_sys_or_var_conf) {
-    const char *outside[] = {
-        "/var/inbox/zones.bundle", "/zones.bundle", "/tmp/zones.bundle", "/var/zones.bundle",
-        "/var/confx/zones.bundle", "/var/conf.old/zones.bundle", "/sysx/zones.bundle",
-        "/var/conf/../zones.bundle", "/var/conf/../inbox/zones.bundle", "/sys/../zones.bundle",
-        "/var/conf/../../zones.bundle", "../zones.bundle", "zones.bundle", "/0:/var/conf/z",
-        "/var/inbox/../../var/conf/../zones.bundle",
+// permissions.md §7: the path rule is gone. --from takes a file from any path root can read, the
+// path as it resolves (the working directory, "..", a trailing '/'): the inbox, the top of the
+// card, /tmp, wherever it is.
+// Root is told before a file that isn't root's alone to change is installed (it still is).
+TEST(from_warns_root_about_a_file_others_can_write) {
+    static const char word[] =
+        "timectl zone install --from: warning: /zones.bundle isn't root's, or group or others can write it: read it before you trust it\n";
+    static const struct { uint16_t owner; unsigned mode; bool warns; } rows[] = {
+        {0, 0644, false}, {0, 0600, false}, {0, 0664, true}, {0, 0666, true}, {1000, 0644, true},
     };
-    for (unsigned i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        start();
+        write_file("/zones.bundle", bundle.data, bundle.len);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/zones.bundle", rows[i].owner, rows[i].owner), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/zones.bundle", (uint16_t)rows[i].mode), FS_OK);
+        tz("install --from /zones.bundle");
+        bool said_it = strstr(out, word) != NULL;
+        if (said_it != rows[i].warns || !installed()) {
+            printf("row %u: warned %d, wanted %d\n%s", i, said_it, rows[i].warns, out);
+            CHECK(0);
+        }
+        finish();
+    }
+}
+
+TEST(from_takes_a_file_from_anywhere) {
+    static const char *const from[][2] = {              // {working directory, name}
+        {"/", "/var/inbox/zones.bundle"}, {"/", "/zones.bundle"}, {"/", "/tmp/zones.bundle"},
+        {"/", "/var/zones.bundle"}, {"/", "/var/conf/../zones.bundle"},
+        {"/", "/var/conf/../inbox/zones.bundle"}, {"/", "/sys/../zones.bundle"},
+        {"/var/inbox", "../../zones.bundle"}, {"/", "zones.bundle"}, {"/tmp", "zones.bundle"},
+        {"/", CARD_CONF "/zones.bundle"}, {"/", "/var//conf/./zones.bundle"},
+        {"/", "/var/conf/x/../zones.bundle"}, {"/", "/sys/x/zones.bundle"},
+        {CARD_CONF "/x", "../zones.bundle"}, {"/tmp", "../var/conf/zones.bundle"},
+    };
+    for (unsigned i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
         start();
         files_make_dirs(&FS_SYSTEM, "/var/inbox", true);
-        write_file("/var/inbox/zones.bundle", bundle.data, bundle.len);
-        write_file("/zones.bundle", bundle.data, bundle.len);
-        write_file("/var/zones.bundle", bundle.data, bundle.len);
-        char line[160];
-        snprintf(line, sizeof(line), "install --from %s", outside[i]);
-        tz(line);
-        if (!strstr(out, PATH_ROOT_ONLY_WHY)) {
-            printf("not refused: %s\n", outside[i]);
-            CHECK(0);
-        }
-        CHECK(!installed());
-        CHECK(exists("/var/inbox/zones.bundle"));       // not read as a source, not removed
-        CHECK(exists("/zones.bundle"));
-        CHECK_EQ(failed_calls, 1);
-        CHECK_EQ(creds_asked, 0);
-        finish();
-    }
-    // From /sys and /var/conf, spelled any way that stays there: {working directory, name}.
-    static const char *const inside[][2] = {
-        {"/", CARD_CONF "/zones.bundle"},
-        {"/", "/var//conf/./zones.bundle"}, {"/", "/var/conf/x/../zones.bundle"},
-        {"/", "/var/conf/zones.bundle/"}, {"/", "/sys/x/zones.bundle"},
-        {"/", "/sys/../sys/x/zones.bundle"}, {CARD_CONF, "zones.bundle"},
-        {CARD_CONF "/x", "../zones.bundle"}, {CARD_CONF, "./x/zones.bundle"},
-        {"/tmp", "../var/conf/zones.bundle"}, {CARD_SYS, "x/zones.bundle"},
-    };
-    for (unsigned i = 0; i < sizeof(inside) / sizeof(inside[0]); i++) {
-        start();
+        files_make_dirs(&FS_SYSTEM, "/tmp", true);
         files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
         files_make_dirs(&FS_SYSTEM, CARD_SYS "/x", true);
-        files_make_dirs(&FS_SYSTEM, "/tmp", true);
+        write_file("/var/inbox/zones.bundle", bundle.data, bundle.len);
+        write_file("/zones.bundle", bundle.data, bundle.len);
+        write_file("/tmp/zones.bundle", bundle.data, bundle.len);
+        write_file("/var/zones.bundle", bundle.data, bundle.len);
         write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
-        write_file(CARD_CONF "/x/zones.bundle", bundle.data, bundle.len);
         write_file(CARD_SYS "/x/zones.bundle", bundle.data, bundle.len);
-        snprintf(sh.cwd, sizeof(sh.cwd), "%s", inside[i][0]);
+        snprintf(sh.cwd, sizeof(sh.cwd), "%s", from[i][0]);
         char line[160];
-        snprintf(line, sizeof(line), "install --from %s", inside[i][1]);
+        snprintf(line, sizeof(line), "install --from %s", from[i][1]);
         tz(line);
-        if (strstr(out, PATH_ROOT_ONLY_WHY) || !installed()) {
-            printf("refused or not installed: %s from %s\n%s", inside[i][1], inside[i][0], out);
+        if (!installed()) {
+            printf("not installed: %s from %s\n%s", from[i][1], from[i][0], out);
             CHECK(0);
         }
         finish();
     }
-    // The working directory counts before the check: from /tmp a relative name is in /tmp.
-    start();
-    files_make_dirs(&FS_SYSTEM, "/tmp", true);
-    write_file("/tmp/zones.bundle", bundle.data, bundle.len);
-    strcpy(sh.cwd, "/tmp");
-    tz("install --from zones.bundle");
-    CHECK(strstr(out, PATH_ROOT_ONLY_WHY) != NULL);
-    CHECK(!installed());
-    CHECK(exists("/tmp/zones.bundle"));
-    finish();
 }
 
 // Lines come as FatFs's f_gets() gave them on the board (fs_gets()): at most 4 bytes short of
@@ -993,8 +974,9 @@ TEST_MAIN(
     RUN(from_a_file_read_and_removed_as_the_consoles);
     RUN(from_is_roots_on_any_channel);
     RUN(setting_the_zone_is_roots_on_any_channel);
-    RUN(from_the_root_a_colon_or_a_directory_is_refused);
-    RUN(from_takes_a_file_only_from_sys_or_var_conf);
+    RUN(from_the_root_a_colon_or_a_directory_is_no_file);
+    RUN(from_takes_a_file_from_anywhere);
+    RUN(from_warns_root_about_a_file_others_can_write);
     RUN(lines_are_read_as_f_gets_read_them);
     RUN(from_a_bad_gzipped_file_installs_nothing_and_keeps_it);
     RUN(from_a_file_that_is_not_a_bundle_installs_nothing);

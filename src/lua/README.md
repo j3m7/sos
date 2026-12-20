@@ -158,16 +158,20 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `coroutine.close()`: core 0 then drops the request when the next one starts, when a prompt line
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its 128 KB.
-- **File rights:** script file changes pass `fs_may_change()` with the script's credential
-  (`script_cred`), so a script has its starter's rights, an ordinary user's, and "nobody"'s when
-  root or the console started it. Root's extra rights (`/sys`, `/var/conf`) are for what root
-  types, not for code it runs. Once the script's shell is gone,
+- **File rights:** every file call of a script passes the layer's test of owner and mode with
+  the script's credential (`script_cred`), so a script has its starter's rights, an ordinary
+  user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
+  root types, not for code it runs. A script file is run only if its credential may run it
+  (read and execute: `FS_O_EXEC`): `may_run()` in `lua_host.c` tests it at the command or the
+  task, and each read of the load (`lua_held_read_id()` with `run` set, and the mark carrying
+  the owner and mode) tests it again, so a file unmarked or given away while it loads is
+  refused. The boot script and cron's scripts are tested as "nobody". Once the script's shell is gone,
   its requests change nothing.
 
 ## Files
 
 `sos.rename` and `sos.stat` are requests of their own (`LR_RENAME`, `LR_STAT`); a rename checks
-both paths with `fs_may_change()` as the script, and refuses one entry (the same path, or one file under
+both paths as the script (the layer's test), and refuses one entry (the same path, or one file under
 two names) or a directory moved into itself (`samepath_move()`, #492). `sos.copy` first asks core
 0 whether `from` and `to` are one entry (`LR_SAME`), then alternates `LR_READ` and `LR_WRITE`, 4
 KB each. `sos.http.download` writes to `<path>.part` and renames it over `path` (`LR_RENAME` with
@@ -180,7 +184,7 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
 2) as the script, `script_cred` (above): `lua_held.c` takes it in `lua_held_t.who`,
-`lua_hash_file()` and `samepath_move()` as an argument, and writes ask `fs_may_change()` with
+`lua_hash_file()` and `samepath_move()` as an argument, and every call is tested by the layer with
 it; nothing on core 1 calls the layer. Results are worded by
 `fs_strerror()`.
 

@@ -169,13 +169,6 @@ static __attribute__((noinline)) fs_err_t stat_at(shell_t *sh, const char *path,
     return err;
 }
 
-// For gunzip and gzip: may this shell change `path`? Says so if not.
-static bool may_write(shell_t *sh, const gzjob_t *j, const char *path) {
-    if (files_change_allowed(sh, path))
-        return true;
-    shell_eprintf(sh, "%s: %s: not allowed to change this path (needs root)\n", j->cmd, path);
-    return false;
-}
 
 // The output's name for gunzip (<x>.gz to <x>) or gzip (<x> to <x>.gz), and its .part. False
 // after saying why.
@@ -255,9 +248,10 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     if (!j->to_out) {
         if (!output_names(sh, j))
             return false;
-        if (!may_write(sh, j, j->out_path) || !may_write(sh, j, j->part_path) ||
-            (!j->keep && !may_write(sh, j, j->in_path)))
-            return false;
+        files_note_change(sh, j->out_path);
+        files_note_change(sh, j->part_path);
+        if (!j->keep)
+            files_note_change(sh, j->in_path);
         bool dir;                           // checked again at the end (files_install_part())
         bool exists = stat_at(sh, j->out_path, &dir) == FS_OK;
         if (exists && dir) {

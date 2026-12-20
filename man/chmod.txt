@@ -18,21 +18,27 @@ DESCRIPTION
     directory too, the directory first. 'ls -l' shows modes.
 
     A file's mode is changed by its owner and by root; anyone else is
-    refused ("not the owner (or root)"), and so is a change under /sys or
-    /var/conf without root. The set-uid and set-gid bits mean nothing on
-    SOS and aren't set ('s' and 6000 are refused); the sticky bit is kept
-    only on a directory. A file that is open stays usable.
+    refused ("not the owner (or root)"). The set-uid and set-gid bits mean
+    nothing on SOS and aren't set ('s' and 6000 are refused); the sticky
+    bit is kept only on a directory. A file that is open stays usable.
 
-    A new file is 0644 and a new directory 0755, whoever makes them;
+    Modes are tested at every file call: a file is read, written or run
+    only by who its mode lets (the owner's bits for its owner, then the
+    group's, then others'), a directory is listed with read and execute
+    and its entries are made, removed and renamed with write and execute,
+    and every directory on the way needs execute. Root passes all of it,
+    but runs a file only if one of its execute flags is set. In a sticky
+    directory (like /var/inbox) an entry is removed or renamed only by its
+    owner, the directory's owner or root.
+
+    A new file is 0644 (no execute flag: 'chmod +x' marks a script to run,
+    which 'sh <file>' and 'lua <file>' ask for) and a new directory 0755,
+    whoever makes them;
     nothing is made writable by group or others until chmod says so. A
     copy, an extracted file and an upload take their source's mode, less
     group and others' write; a file saved over another (the editor, cp,
     an install) keeps the mode of the one it replaces. Root's chmod of a
     file that isn't root's is recorded in the log, a line per path.
-
-    For now modes are stored and shown but not checked: anyone still
-    reads and writes every file the path rules allow, and chmod ends with
-    the line '(modes are stored, not yet checked)'.
 
     A job, a step at a time: Ctrl-C stops it between entries. A path that
     can't be changed is reported and the rest still are; the command then

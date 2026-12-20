@@ -42,6 +42,11 @@ DESCRIPTION
     does not bring them back. The command says so before asking. A mounted
     encrypted card is unmounted. Set the board up again with 'setup', or
     provision it from the development machine (ninja provision).
+    Every user's running Lua script is stopped first, and the board says
+    so. The uids start over, so a user added before the board restarts is
+    refused ('user add' says to restart first): a new user must never be
+    handed the uid, and so the files and the credential, of one who had it
+    before.
 
 SEE ALSO
     setup, wifi, key, user, hostname, time, passwd, rootsecret, sd

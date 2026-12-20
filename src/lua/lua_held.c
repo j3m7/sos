@@ -99,17 +99,19 @@ int lua_held_read(lua_held_t *h, const char *path, uint64_t offset, uint32_t car
     return lua_held_read_id(h, path, offset, card, now_us, NULL, buf, cap, got, &mark);
 }
 
-// `path`'s modification time, its halves xored (lua_file_mark_t), into *mtime. The fs_stat_t
-// (288 bytes) is this frame's alone, not under the open file's reads.
-static __attribute__((noinline)) fs_err_t mark_time(const lua_held_t *h, const char *path,
-                                                    uint32_t *mtime) {
+// `path`'s modification time, its halves xored, and its owner and mode (lua_file_mark_t), into
+// *mark. The fs_stat_t (288 bytes) is this frame's alone, not under the open file's reads.
+static __attribute__((noinline)) fs_err_t mark_stat(const lua_held_t *h, const char *path,
+                                                    lua_file_mark_t *mark) {
     fs_stat_t st;
-    *mtime = 0;
+    mark->mtime = 0;
     fs_err_t err = fs_stat(held_who(h), path, &st);
     if (err != FS_OK)
         return err;
     uint64_t t = (uint64_t)st.mtime;
-    *mtime = (uint32_t)(t ^ (t >> 32));
+    mark->mtime = (uint32_t)(t ^ (t >> 32));
+    mark->owner = (uint32_t)st.uid | (uint32_t)st.gid << 16;
+    mark->mode = LUA_MARK_MODE | (st.mode & 07777u);
     return FS_OK;
 }
 
@@ -123,7 +125,9 @@ static bool file_changed(const lua_file_mark_t *was, const lua_file_mark_t *now,
     return was->ino != now->ino || was->gen != now->gen     // replaced
            || offset > size                                  // cut below the place
            || now->size < was->size                          // cut: no append shrinks it
-           || (now->size == was->size && now->mtime != was->mtime);    // rewritten in place
+           || (now->size == was->size && now->mtime != was->mtime)    // rewritten in place
+           || (was->mode && (was->owner != now->owner || was->mode != now->mode));  // given away
+                                                                                   // or re-marked
 }
 
 int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t card,
@@ -135,6 +139,13 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
+    // A read to run needs the test of execute at an open of its own: a handle opened to read only
+    // is let go and opened again for it (permissions.md §4).
+    bool run = h->run;
+    if (held && run && !h->opened_run) {
+        lua_held_release(h);
+        held = false;
+    }
     if (held && h->ended && offset == h->pos) {
         if (file_changed(expect, &h->mark, 0, 0))     // the end, already reached: nothing more
             return LUA_HELD_FILE_CHANGED;
@@ -146,11 +157,12 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         take(h, LUA_HELD_FILE, path, card);
         h->used_us = now_us;
         h->opens++;
-        fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ);
+        fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ | (run ? FS_O_EXEC : 0));
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
             return err;
         }
+        h->opened_run = run;
         opened(h);
         // The mark (lua_file_mark_t). The time is read with the file open: nobody can open it
         // to write meanwhile (FS_BUSY), so it is this open's.
@@ -160,7 +172,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         h->mark.ino = fid.ino;
         h->mark.gen = fid.gen;
         h->mark.size = size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
-        err = mark_time(h, path, &h->mark.mtime);
+        err = mark_stat(h, path, &h->mark);
         if (err != FS_OK) {
             lua_held_release(h);
             return err;
