@@ -549,6 +549,19 @@ At every mount `sdcard.c` calls `owners_mount()` with the id and the configurati
   (`files_cred_own()`), as the system when the number is no user now, not at all for a user with
   no record this boot.
 `owners_user_add()` is `user add`'s part (`sdcard_owners_user_added()`), on a mounted adopted card.
+`owners_adopt()` is `sd adopt`'s part (docs/design/permissions.md §6; `cmd_adopt()` in `sdcard.c`
+asks root and calls it), on a mounted card whose file names another configuration: every home
+(directory of `/home`) is kept only for a user with its name and its owner's uid, else given to
+root at 0700 (`stage_put_right()`; the inside isn't walked); every scheduled entry is switched
+off through the hook it is given (`cron_switch_all_off()`); every `/var/tmp/<uid>` is emptied as
+the system (`empty_tree()`: files, links not followed and directories, to any depth the path buffer
+holds, failing before the id if it can't); an entry of `/home` that isn't a directory is given to root
+too; the top-level entries that aren't root's are named; then
+`owners_write()` and `owners_mount()` as at a mount. The directories are read with
+`fs_dir_tell()`/`fs_dir_seek()`, one entry at a time with none open while it is changed, up to
+512 entries each (more: refused before the id is written). A card without the file is refused.
+Step 6 will add the per-user mail directories to it (a TODO marks the place). Each line goes to
+the shell and the log (`sd: adopt: ...`).
 `files_home_dir()` (files.c) is where a user's shell, SFTP session and `cd` alone start: the home
 when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 twin.
 

@@ -5,7 +5,11 @@
 # The fixed credentials outside the file layer (docs/design/permissions.md §8, §14 "Lint"):
 # every use of FS_SYSTEM, FS_ROOT or FS_USER in src/ (src/fs apart, whose own they are) is on the
 # list tools/lint-fixed-creds.allow with its reason, so a new one fails until it is added and
-# its reason checked in review. The rule the reasons answer: the system's credential is only
+# its reason checked in review. Two more kinds of use are held to the same list: a mention of
+# FS_CRED_ROOT, the flag that makes a credential root's (a credential built or tested for it
+# outside the layer), and a call of files_cred_own() or files_cred_of() whose argument is a
+# number or a root-uid macro (CONFIG_UID_ROOT, SHELL_UID_ROOT, ...) and not a variable: the
+# record of root, asked for by name. A call's argument is read on the call's own line. The rule the reasons answer: the system's credential is only
 # for paths the firmware names itself; a path a user typed, or one that came from a file a user
 # can write, is opened with that user's credential (files_cred(), sftp_fs_cred(), a Lua
 # script's), never a fixed one.
@@ -32,7 +36,11 @@ allow_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, "tools",
                                                                 "lint-fixed-creds.allow")
 os.chdir(root)
 
-CRED = re.compile(r"\bFS_(?:SYSTEM|ROOT|USER)\b")
+CRED = re.compile(
+    r"\bFS_(?:SYSTEM|ROOT|USER)\b"
+    r"|\bFS_CRED_ROOT\b"
+    r"|\bfiles_cred_(?:own|of)\s*\(\s*(?:\(\s*[A-Za-z_][\w ]*\)\s*)?"
+    r"(?:0[xX][0-9a-fA-F]+|[0-9]+[uUlL]*|\w*UID_ROOT\w*)\s*[,)]")
 # A comment, a string, or a character literal (not a C23 digit separator such as 1'000).
 LITERAL = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"'
                      r"|(?<![0-9A-Za-z_])'(?:\\.|[^'\\\n])*'", re.S)
@@ -114,7 +122,10 @@ for path in sorted(glob.glob("src/**/*.[ch]", recursive=True)):
             matched.update(e[4] for e in hit)
             continue
         where = f"in {func}()" if func else "outside any function"
-        problems.append(f"{path}:{n}: a fixed credential {where}, not on the list: "
+        kind = ("the root flag" if re.search(r"\bFS_CRED_ROOT\b", line)
+                else "root's record asked for by number" if re.search(r"\bfiles_cred_", line)
+                else "a fixed credential")
+        problems.append(f"{path}:{n}: {kind} {where}, not on the list: "
                         f"{line.strip()[:80]}")
         problems.append("    the system's credential is for paths the firmware names itself; a "
                         "path a user typed is opened as that user (permissions.md §8). If it is "

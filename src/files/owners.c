@@ -269,3 +269,276 @@ fs_err_t owners_user_add(const owners_user_t *u, stage_say_fn fn, void *arg) {
     heap_release(HEAP_FILES, w);
     return err;
 }
+
+// --- sd adopt -------------------------------------------------------------------------------
+
+// Directories a step looks at, each: a card with more is refused before the id is written, since
+// an entry not looked at would stay another configuration's.
+#define ADOPT_ENTRIES_MAX 512
+
+typedef struct {
+    fs_dir_t d;
+    fs_stat_t ent;                      // the entry read
+    char path[8 + 256 + 8];
+} adopt_t;
+
+// The entry after `*pos` in `dir` into a->ent, the place after it into *pos: the directory is
+// open only while it is read, so what a step does to the entry (an owner changed) is done with
+// none open. a->ent.name[0] == 0 at the end. A directory that isn't there is an empty one.
+static fs_err_t next_entry(adopt_t *a, const char *dir, uint64_t *pos) {
+    fs_err_t err = fs_opendir(&a->d, &FS_SYSTEM, dir);
+    if (err != FS_OK) {
+        a->ent.name[0] = 0;
+        return missing(err) || err == FS_NOTDIR ? FS_OK : err;
+    }
+    if (*pos)
+        err = fs_dir_seek(&a->d, *pos);
+    if (err == FS_OK)
+        err = fs_readdir(&a->d, &a->ent);
+    *pos = fs_dir_tell(&a->d);
+    fs_closedir(&a->d);
+    // A name with a '/' is no entry of this directory: the layer skips it, and this never acts on
+    // one.
+    if (err == FS_OK && a->ent.name[0] && strchr(a->ent.name, '/'))
+        return FS_INVAL;
+    return err;
+}
+
+// Whether a user of this configuration has both `name` and `uid`.
+static bool user_has(const owners_user_t *users, unsigned n, const char *name, uint32_t uid) {
+    for (unsigned i = 0; i < n; i++)
+        if (users[i].uid == uid && !strcmp(users[i].name, name))
+            return true;
+    return false;
+}
+
+// Every home: kept for a user with its name and uid, else root's, 0700. Stops on a failure.
+static fs_err_t adopt_homes(adopt_t *a, const owners_user_t *users, unsigned n, stage_say_fn fn,
+                            void *arg, owners_adopt_report_t *rep) {
+    uint64_t pos = 0;
+    for (unsigned count = 0;; count++) {
+        fs_err_t err = next_entry(a, CARD_HOME, &pos);
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be read: %s", CARD_HOME, fs_strerror(err));
+            return err;
+        }
+        if (!a->ent.name[0])
+            return FS_OK;
+        if (count >= ADOPT_ENTRIES_MAX) {
+            say(fn, arg, "adopt: %s has more than %u entries: the id is not written, so the card "
+                         "stays not adopted (what was done so far stays done); root removes or "
+                         "hands out some, and runs 'sd adopt' again", CARD_HOME,
+                ADOPT_ENTRIES_MAX);
+            return FS_NOMEM;
+        }
+        owners_home(a->ent.name, a->path, sizeof(a->path));
+        if (a->ent.kind != FS_KIND_DIR) {
+            // Not a home, but the old owner's number would be a user's here: given to root.
+            if (a->ent.uid != 0) {
+                uint16_t was_uid = a->ent.uid;
+                err = fs_set_owner(&FS_SYSTEM, a->path, 0, 0);
+                if (err != FS_OK) {
+                    say(fn, arg, "adopt: %s can't be given to root: %s", a->path, fs_strerror(err));
+                    return err;
+                }
+                rep->home_files_taken++;
+                say(fn, arg, "adopt: %s is not a directory: given to root (was uid %u's)", a->path,
+                    (unsigned)was_uid);
+            }
+            continue;
+        }
+        if (user_has(users, n, a->ent.name, a->ent.uid)) {
+            rep->homes_kept++;
+            say(fn, arg, "adopt: %s kept: %s's, uid %u", a->path, a->ent.name,
+                (unsigned)a->ent.uid);
+            continue;
+        }
+        uint16_t was = a->ent.uid;
+        // The directory itself, root's and 0700. What is inside keeps its numbers.
+        err = stage_put_right(&FS_SYSTEM, a->path, FS_MODE_DIR_PRIVATE, 0, NULL);
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be given to root: %s", a->path, fs_strerror(err));
+            return err;
+        }
+        rep->homes_taken++;
+        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): root's chown -R hands it out, "
+                     "rm -r removes it", a->path, (unsigned)was);
+    }
+}
+
+// Everything inside `root` removed as the system, `root` itself kept: a file, a link (never
+// followed: it is listed and removed as itself) or a directory, down to the end of a->path, which
+// is the cursor. Each pass looks at the first entry of the directory the cursor is in: an empty
+// one is removed and the cursor goes up, a directory is entered, anything else removed. Counts
+// what it removed in *removed. FS_OK, or the failure (a name past the path buffer: FS_NAMETOOLONG,
+// an entry busy or refused).
+static fs_err_t empty_tree(adopt_t *a, const char *root, unsigned *removed) {
+    size_t base = strlen(root);
+    if (base >= sizeof(a->path))
+        return FS_NAMETOOLONG;
+    memcpy(a->path, root, base + 1);
+    for (;;) {
+        size_t len = strlen(a->path);
+        uint64_t pos = 0;
+        fs_err_t err = next_entry(a, a->path, &pos);
+        if (err != FS_OK)
+            return err;
+        if (!a->ent.name[0]) {                  // nothing left in this directory
+            if (len == base)
+                return FS_OK;
+            err = fs_remove(&FS_SYSTEM, a->path);
+            if (err != FS_OK)
+                return err;
+            (*removed)++;
+            *strrchr(a->path, '/') = 0;
+            continue;
+        }
+        size_t nl = strlen(a->ent.name);
+        if (len + 1 + nl >= sizeof(a->path))
+            return FS_NAMETOOLONG;
+        a->path[len] = '/';
+        memcpy(a->path + len + 1, a->ent.name, nl + 1);
+        if (a->ent.kind == FS_KIND_DIR)
+            continue;                           // in, and empty it
+        err = fs_remove(&FS_SYSTEM, a->path);
+        if (err != FS_OK)
+            return err;
+        (*removed)++;
+        a->path[len] = 0;
+    }
+}
+
+// Every staging directory /var/tmp/<uid> emptied, whatever is in it: files, links and directories,
+// as the system (a staging directory holds only files, but a card of another configuration holds
+// what it holds, and what survives would be kept as a local user's).
+static fs_err_t adopt_staging(adopt_t *a, stage_say_fn fn, void *arg,
+                              owners_adopt_report_t *rep) {
+    uint64_t pos = 0;
+    for (unsigned count = 0;; count++) {
+        fs_err_t err = next_entry(a, CARD_VAR_TMP, &pos);
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be read: %s", CARD_VAR_TMP, fs_strerror(err));
+            return err;
+        }
+        if (!a->ent.name[0])
+            return FS_OK;
+        if (count >= ADOPT_ENTRIES_MAX) {
+            say(fn, arg, "adopt: %s has more than %u entries: the id is not written, so the card "
+                         "stays not adopted (what was done so far stays done); root removes some "
+                         "and runs 'sd adopt' again", CARD_VAR_TMP, ADOPT_ENTRIES_MAX);
+            return FS_NOMEM;
+        }
+        if (a->ent.kind != FS_KIND_DIR || number(a->ent.name) < 0)
+            continue;
+        char dir[sizeof(a->path)];
+        snprintf(dir, sizeof(dir), "%s/%s", CARD_VAR_TMP, a->ent.name);
+        unsigned removed = 0;
+        err = empty_tree(a, dir, &removed);
+        rep->files_removed += removed;
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be emptied (at %s): %s; the id is not written, so the "
+                         "card stays not adopted: root removes it and runs 'sd adopt' again", dir,
+                a->path, fs_strerror(err));
+            return err;
+        }
+        rep->staging_emptied++;
+        if (removed)
+            say(fn, arg, "adopt: %s emptied of %u entr%s", dir, removed, removed == 1 ? "y" : "ies");
+    }
+}
+
+// The top-level entries that aren't root's: named, and left. Root hands them out or removes them.
+static void adopt_loose(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
+    uint64_t pos = 0;
+    for (unsigned count = 0; count < ADOPT_ENTRIES_MAX; count++) {
+        if (next_entry(a, "/", &pos) != FS_OK || !a->ent.name[0])
+            return;
+        if (a->ent.uid != 0) {
+            rep->loose++;
+            say(fn, arg, "adopt: /%s is uid %u's, left: root's chown or rm", a->ent.name,
+                (unsigned)a->ent.uid);
+        }
+    }
+}
+
+owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
+                                   const owners_user_t *users, unsigned n,
+                                   owners_cron_off_fn cron_off, stage_say_fn fn, void *arg,
+                                   owners_adopt_report_t *rep) {
+    owners_adopt_report_t none;
+    if (!rep)
+        rep = &none;
+    *rep = (owners_adopt_report_t){ 0 };
+    if (!fs_cred_is_root(who)) {
+        say(fn, arg, "adopt: root's alone");
+        return OWNERS_ADOPT_NOT_ROOT;
+    }
+    switch (fs_card_owners()) {
+    case FS_OWNERS_OURS:
+        say(fn, arg, "adopt: the card is this configuration's already");
+        return OWNERS_ADOPT_ALREADY;
+    case FS_OWNERS_NONE:
+        // No id at all: "root's" says nothing about who wrote a file here (§6), so nothing is
+        // kept by marking it.
+        say(fn, arg, "adopt: %s; 'sd adopt' is for a card of another configuration", FS_OWNERS_NONE_WHY);
+        return OWNERS_ADOPT_NO_FILE;
+    case FS_OWNERS_OTHER:
+        break;
+    default:
+        say(fn, arg, "adopt: no card is mounted");
+        return OWNERS_ADOPT_FAILED;
+    }
+    if (!ours) {
+        say(fn, arg, "adopt: this board has no configuration id (owner secret) to write");
+        return OWNERS_ADOPT_FAILED;
+    }
+    adopt_t *a = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*a));
+    if (!a) {
+        say(fn, arg, "adopt: out of memory; nothing was changed");
+        return OWNERS_ADOPT_FAILED;
+    }
+    owners_adopt_result_t result = OWNERS_ADOPT_FAILED;
+    fs_err_t err = adopt_homes(a, users, n, fn, arg, rep);
+    // TODO(permissions.md §15 step 6): a user's mail directory goes the way of that uid's home,
+    // kept or given to root. There are none until step 6 adds them.
+    if (err == FS_OK && cron_off) {
+        // All of them: root's too, since root's now run as root. Those that aren't root's would
+        // be removed, but every entry is root's until step 8 (§8.1).
+        const char *why = cron_off(&rep->entries_off);
+        if (why) {
+            say(fn, arg, "adopt: the scheduled entries can't be switched off: %s", why);
+            err = FS_IO;
+        } else if (rep->entries_off) {
+            say(fn, arg, "adopt: %u scheduled entr%s switched off: root looks before 'cron enable'",
+                rep->entries_off, rep->entries_off == 1 ? "y" : "ies");
+        }
+    }
+    if (err == FS_OK)
+        err = adopt_staging(a, fn, arg, rep);
+    if (err == FS_OK) {
+        adopt_loose(a, fn, arg, rep);
+        // The id last: until it is there, nothing of this is final, and a card that stopped
+        // half way is still not adopted.
+        err = owners_write(ours);
+        if (err != FS_OK)
+            say(fn, arg, "adopt: %s can't be written: %s; the card stays not adopted", CARD_OWNERS,
+                fs_strerror(err));
+    }
+    heap_release(HEAP_FILES, a);
+    if (err != FS_OK)
+        return result;
+    // As a mount does it: the id read, the layer told, the repair, the users' homes and the sweep.
+    if (owners_mount(ours, users, n, fn, arg) != FS_OWNERS_OURS) {
+        say(fn, arg, "adopt: the id was written but the card did not read as this configuration's "
+                     "afterwards: a remount ('sd unmount', 'sd mount') finishes the job");
+        return result;
+    }
+    say(fn, arg, "adopt: done: %u home%s kept, %u given to root (and %u other entr%s of %s), %u "
+                 "scheduled entr%s off, %u staging director%s emptied, %u top-level entr%s not "
+                 "root's",
+        rep->homes_kept, rep->homes_kept == 1 ? "" : "s", rep->homes_taken, rep->home_files_taken,
+        rep->home_files_taken == 1 ? "y" : "ies", CARD_HOME, rep->entries_off,
+        rep->entries_off == 1 ? "y" : "ies", rep->staging_emptied,
+        rep->staging_emptied == 1 ? "y" : "ies", rep->loose, rep->loose == 1 ? "y" : "ies");
+    return OWNERS_ADOPT_DONE;
+}

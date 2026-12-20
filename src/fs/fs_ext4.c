@@ -1045,7 +1045,7 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st) {
         }
         d->pos = ((uint64_t)major << 32 | minor) + 1;
         d->last_ino = ino;
-        if (!strcmp(st->name, ".") || !strcmp(st->name, "..") ||
+        if (!strcmp(st->name, ".") || !strcmp(st->name, "..") || !fs_name_listable(st->name) ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
         call_start();
@@ -1437,7 +1437,8 @@ static fs_err_t rm_first(uint32_t *ino) {
         if (r == ENOENT)
             return call_end(EOK, false);
         err = call_end(r, true);
-        if (err != FS_OK || type == EXT4_DE_DIR || !strcmp(name, ".") || !strcmp(name, ".."))
+        if (err != FS_OK || type == EXT4_DE_DIR || !strcmp(name, ".") || !strcmp(name, "..") ||
+            !fs_name_listable(name))             // a name with '/' is no file of /.rm's
             continue;
         uint64_t mapped = 0, size = 0;
         uint32_t links = 0;
@@ -1582,6 +1583,20 @@ static fs_err_t e_space(uint64_t *total, uint64_t *free_bytes) {
         return err;
     *total = st.blocks_count * st.block_size;
     *free_bytes = st.free_blocks_count * st.block_size;
+    return FS_OK;
+}
+
+static fs_err_t e_room(fs_room_t *r) {
+    if (!mounted)
+        return FS_NOCARD;
+    struct ext4_mount_stats st;
+    call_start();
+    fs_err_t err = call_end(ext4_mount_point_stats(MP, &st), false);
+    if (err != FS_OK)
+        return err;
+    *r = (fs_room_t){ .total = st.blocks_count * st.block_size,
+                      .free_bytes = st.free_blocks_count * st.block_size,
+                      .inodes = st.inodes_count, .free_inodes = st.free_inodes_count };
     return FS_OK;
 }
 
@@ -1819,7 +1834,7 @@ const fs_backend_t fs_ext4_backend = {
     .time_ok = time_ok,
     .set_mode = e_set_mode,
     .set_owner = e_set_owner,
-    .space = e_space,
+    .space = e_space, .room = e_room,
     .card_id = e_card_id,
     .key_of = e_key_of,
 };

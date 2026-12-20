@@ -9,6 +9,7 @@
 src/files/files.c:files_cred_own | root's flagged record and "nobody"'s are the layer's own (users.md §7)
 src/files/files.c:files_cred_of | a uid with no record is "nobody", never another user's or root's
 src/files/files.c:files_cred | no shell, or one on no channel, is "nobody"
+src/ssh/sshd.c:user_cred | reads the flag of the user's own record to tell root: the test, never a grant (§11)
 src/ssh/sftp_fs.c:sftp_fs_cred | no session served (a host tool): "nobody"
 src/lua/lua_host.c:"static const fs_cred_t *script_cred = &FS_USER;" | no script running: "nobody" until start_job() sets the starter's
 src/lua/lua_host.c:cred_drop | the script ended: back to "nobody" until the next start
@@ -43,6 +44,9 @@ src/files/owners.c:owners_read | CARD_OWNERS, /sys/owners
 src/files/owners.c:repair_layout | the layout's fixed directories (stage_layout())
 src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
 src/files/owners.c:sweep | /var/tmp's directories, each swept as its user, root's and no user's as the system
+src/files/owners.c:next_entry | /home, /var/tmp and the top, read by `sd adopt` (root's, owners_adopt() asks) as the system: the card is not adopted yet
+src/files/owners.c:adopt_homes | every entry of /home, given to root: the firmware's own path, after owners_adopt() checked the caller is root
+src/files/owners.c:empty_tree | everything inside one /var/tmp/<uid>, removed as the system: files, links (not followed) and directories
 src/files/sdcard.c:format_after | the layout `sd format` makes (stage_make_layout())
 
 # Mail's account files, under MAIL_ACCTS_DIR, named by a checked account name (a-z, 0-9, '-').
