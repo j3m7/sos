@@ -28,10 +28,12 @@ bool ext4_card_attach(fs_why_t *why);
 // `sd format` in the ext4 build (§5.6), on the card the layer has started for it (plain, or
 // encrypted with its new key): writes the partition table (ext4_part_table()) and clears the
 // partition's first 4 KB and the volume's last sector, then attaches the device over the
-// partition, with the mount's cache threshold and budget. fs_format() then makes ext4 inside it.
+// partition, with the mount's cache threshold and budget. fs_format() then makes ext4 inside it,
+// with one inode per `inode_kb` KB of the partition (`sd format inodes <KB>`, in
+// EXT4_INODE_RATIO_MIN_KB to _MAX_KB), or ext4_format_default's ratio for 0.
 // False with why when the card is too small (sd format refuses that before its question) or
 // can't be written.
-bool ext4_card_format_prepare(fs_why_t *why);
+bool ext4_card_format_prepare(uint32_t inode_kb, fs_why_t *why);
 
 // Write grouping's settings (docs/design/ext4.md §16, decisions 36 to 39 and 42). The block
 // limit is the one default that differs by board: the changed blocks a group holds come out of

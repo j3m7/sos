@@ -35,6 +35,69 @@ ext4_shape_want_t ext4_format_want(const ext4_format_params_t *p, uint64_t volum
     };
 }
 
+uint64_t ext4_format_inodes(const ext4_format_params_t *p, uint64_t volume_bytes)
+{
+    uint64_t inodes = volume_bytes / p->bytes_per_inode;
+    if (inodes < p->min_inodes)
+        inodes = p->min_inodes;
+    if (inodes > UINT32_MAX)
+        inodes = UINT32_MAX;
+    return inodes;
+}
+
+// ext4_sb_sparse(): the groups holding a superblock backup with sparse_super (0, 1 and the
+// powers of 3, 5 and 7).
+static bool group_has_super(uint32_t g)
+{
+    if (g <= 1)
+        return true;
+    if (!(g & 1))
+        return false;
+    for (uint32_t base = 3; base <= 7; base += 2) {
+        uint64_t n = base;
+        while (n < g)
+            n *= base;
+        if (n == g)
+            return true;
+    }
+    return false;
+}
+
+ext4_format_geometry_t ext4_format_geometry(const ext4_format_params_t *p, uint64_t volume_bytes)
+{
+    ext4_format_geometry_t g = { 0 };
+    const uint32_t bs = p->block_size, inode_size = 256, desc_size = 32;
+    const uint64_t bpg = 8ull * bs;
+    uint64_t len = volume_bytes & ~((uint64_t)bs - 1);
+    uint64_t blocks = len / bs;
+    if (!blocks)
+        return g;
+    uint64_t asked = ext4_format_inodes(p, volume_bytes);    // as ext4_format() asks
+    g.floored = volume_bytes / p->bytes_per_inode < p->min_inodes;
+    // compute_inodes_per_group(): over every group, the last partial one included.
+    uint64_t all = (blocks + bpg - 1) / bpg;
+    uint32_t align = bs / inode_size < 8 ? 8 : bs / inode_size;
+    uint64_t ipg = (asked + all - 1) / all;
+    ipg = (ipg + align - 1) / align * align;
+    // create_fs_aux_info(): the groups counted from the first data block, and the last dropped
+    // when it can't hold its bitmaps, inode table and (in a backup group) superblock and
+    // descriptors.
+    uint64_t first = bs > 1024 ? 0 : 1;
+    uint64_t groups = (blocks - first + bpg - 1) / bpg;
+    uint64_t table_blocks = (ipg * inode_size + bs - 1) / bs;
+    uint64_t last = (blocks - first) % bpg;
+    uint64_t header = 2 + table_blocks;
+    if (group_has_super((uint32_t)(groups - 1)))
+        header += 1 + (groups * desc_size + bs - 1) / bs;
+    if (last > 0 && last < header)
+        groups--;
+    g.groups = (uint32_t)groups;
+    g.inodes_per_group = (uint32_t)ipg;
+    g.inodes = groups * ipg;
+    g.table_bytes = groups * table_blocks * bs;
+    return g;
+}
+
 int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const uint8_t uuid[16],
                 const uint32_t hash_seed[4])
 {
@@ -43,12 +106,7 @@ int ext4_format(struct ext4_blockdev *bd, const ext4_format_params_t *p, const u
     struct ext4_fs *fs = ext4_user_calloc(1, sizeof *fs);
     if (!fs)
         return ENOMEM;
-    uint64_t bytes = bd->part_size;
-    uint64_t inodes = bytes / p->bytes_per_inode;
-    if (inodes < p->min_inodes)
-        inodes = p->min_inodes;
-    if (inodes > UINT32_MAX)
-        inodes = UINT32_MAX;
+    uint64_t inodes = ext4_format_inodes(p, bd->part_size);
     struct ext4_mkfs_info info = {
         .block_size = p->block_size,
         .journal_blocks = p->journal_blocks,
