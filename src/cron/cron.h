@@ -42,8 +42,9 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s);
 // `sd adopt` (docs/design/permissions.md §6): the card is not adopted yet, so cron has read the
 // table without running from it, and root looks at each entry before `cron enable` turns it on.
 // Root's entries too: they would run as root. NULL with the number switched off in *count (0 for
-// a table with none, or none on), or why the table couldn't be read or written: then it is as it
-// was. No task runs from a card that isn't adopted, so none is stopped.
+// a table with none, or none on), or why: the table couldn't be read or written, or it has lines
+// that don't load (kept as they are; they can't be switched off, so root removes them first).
+// Then it is as it was. No task runs from a card that isn't adopted, so none is stopped.
 const char *cron_switch_all_off(unsigned *count);
 
 // The `cron` command, for shell.c's tables.

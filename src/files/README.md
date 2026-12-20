@@ -554,7 +554,9 @@ asks root and calls it), on a mounted card whose file names another configuratio
 (directory of `/home`) is kept only for a user with its name and its owner's uid, else given to
 root at 0700 (`stage_put_right()`; the inside isn't walked); every scheduled entry is switched
 off through the hook it is given (`cron_switch_all_off()`); every `/var/tmp/<uid>` is emptied as
-the system (`stage_sweep_dir()`); the top-level entries that aren't root's are named; then
+the system (`empty_tree()`: files, links not followed and directories, to any depth the path buffer
+holds, failing before the id if it can't); an entry of `/home` that isn't a directory is given to root
+too; the top-level entries that aren't root's are named; then
 `owners_write()` and `owners_mount()` as at a mount. The directories are read with
 `fs_dir_tell()`/`fs_dir_seek()`, one entry at a time with none open while it is changed, up to
 512 entries each (more: refused before the id is written). A card without the file is refused.

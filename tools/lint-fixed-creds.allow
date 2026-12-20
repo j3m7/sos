@@ -45,8 +45,8 @@ src/files/owners.c:repair_layout | the layout's fixed directories (stage_layout(
 src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
 src/files/owners.c:sweep | /var/tmp's directories, each swept as its user, root's and no user's as the system
 src/files/owners.c:next_entry | /home, /var/tmp and the top, read by `sd adopt` (root's, owners_adopt() asks) as the system: the card is not adopted yet
-src/files/owners.c:adopt_homes | every directory of /home, given to root: the firmware's own path, after owners_adopt() checked the caller is root
-src/files/owners.c:adopt_staging | every /var/tmp/<uid> emptied as the system, so that files of any former user go
+src/files/owners.c:adopt_homes | every entry of /home, given to root: the firmware's own path, after owners_adopt() checked the caller is root
+src/files/owners.c:empty_tree | everything inside one /var/tmp/<uid>, removed as the system: files, links (not followed) and directories
 src/files/sdcard.c:format_after | the layout `sd format` makes (stage_make_layout())
 
 # Mail's account files, under MAIL_ACCTS_DIR, named by a checked account name (a-z, 0-9, '-').

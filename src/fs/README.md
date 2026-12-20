@@ -82,11 +82,11 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   that needs an entry of its own; one already open shares its entry). Of the card, the larger
   of 16 MB (`FS_RESERVE_FLOOR`) and 1% is root's, and the same share of its inodes, as the
   backend's `room()` counts them (`fs_room_t`; NULL: no reserve): an ordinary credential's
-  `fs_write()`, create and `mkdir` that would cut into it is `FS_NOSPC`. `fs_write()` has no
+  `fs_write()`, `fs_seek()` past the end, create and `mkdir` that would cut into it is `FS_NOSPC`. `fs_write()` has no
   credential, so the handle keeps one bit from its open (`fs_file_t.ordinary`). The counts are
   cached (`room` in `fs.c`) and read again at a card change, when the estimate (the cached
   free count less what every credential's calls used since) is within twice the reserve of the
-  line, and after 1 MB or 64 files, so the cache errs on the side of a fresh read, never of a
+  line, and after 1 MB (counted in blocks, a write at least one) or 64 files, so the cache errs on the side of a fresh read, never of a
   refusal that wasn't owed. A card under 4 times the floor keeps none (tests; `fs_reserve_floor()`
   sets the floor for them).
 - **Owners:** 32 records for open handles, files and directories together (`FS_HANDLES`; more

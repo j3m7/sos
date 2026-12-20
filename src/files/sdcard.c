@@ -1126,10 +1126,12 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
                                            cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
     if (r == OWNERS_ADOPT_DONE) {
-        shell_log_change(sh, "sd: adopt: %u home%s kept, %u given to root, %u scheduled entr%s "
+        shell_log_change(sh, "sd: adopt: %u home%s kept, %u given to root (and %u other entries of "
+                             "/home), %u scheduled entr%s "
                              "switched off, %u staging director%s emptied (%u files), %u "
                              "top-level entr%s not root's", rep.homes_kept,
-                         rep.homes_kept == 1 ? "" : "s", rep.homes_taken, rep.entries_off,
+                         rep.homes_kept == 1 ? "" : "s", rep.homes_taken, rep.home_files_taken,
+                         rep.entries_off,
                          rep.entries_off == 1 ? "y" : "ies", rep.staging_emptied,
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");

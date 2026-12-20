@@ -321,14 +321,26 @@ static fs_err_t adopt_homes(adopt_t *a, const owners_user_t *users, unsigned n, 
         if (!a->ent.name[0])
             return FS_OK;
         if (count >= ADOPT_ENTRIES_MAX) {
-            say(fn, arg, "adopt: %s has more than %u entries: none is taken, the card stays as it "
-                         "is (root removes or hands out some, and runs 'sd adopt' again)",
-                CARD_HOME, ADOPT_ENTRIES_MAX);
+            say(fn, arg, "adopt: %s has more than %u entries: the id is not written, so the card "
+                         "stays not adopted (what was done so far stays done); root removes or "
+                         "hands out some, and runs 'sd adopt' again", CARD_HOME,
+                ADOPT_ENTRIES_MAX);
             return FS_NOMEM;
         }
         owners_home(a->ent.name, a->path, sizeof(a->path));
         if (a->ent.kind != FS_KIND_DIR) {
-            say(fn, arg, "adopt: %s is not a directory: left alone", a->path);
+            // Not a home, but the old owner's number would be a user's here: given to root.
+            if (a->ent.uid != 0) {
+                uint16_t was_uid = a->ent.uid;
+                err = fs_set_owner(&FS_SYSTEM, a->path, 0, 0);
+                if (err != FS_OK) {
+                    say(fn, arg, "adopt: %s can't be given to root: %s", a->path, fs_strerror(err));
+                    return err;
+                }
+                rep->home_files_taken++;
+                say(fn, arg, "adopt: %s is not a directory: given to root (was uid %u's)", a->path,
+                    (unsigned)was_uid);
+            }
             continue;
         }
         if (user_has(users, n, a->ent.name, a->ent.uid)) {
@@ -350,7 +362,51 @@ static fs_err_t adopt_homes(adopt_t *a, const owners_user_t *users, unsigned n, 
     }
 }
 
-// Every staging directory /var/tmp/<uid> emptied, the files in it removed as the system.
+// Everything inside `root` removed as the system, `root` itself kept: a file, a link (never
+// followed: it is listed and removed as itself) or a directory, down to the end of a->path, which
+// is the cursor. Each pass looks at the first entry of the directory the cursor is in: an empty
+// one is removed and the cursor goes up, a directory is entered, anything else removed. Counts
+// what it removed in *removed. FS_OK, or the failure (a name past the path buffer: FS_NAMETOOLONG,
+// an entry busy or refused).
+static fs_err_t empty_tree(adopt_t *a, const char *root, unsigned *removed) {
+    size_t base = strlen(root);
+    if (base >= sizeof(a->path))
+        return FS_NAMETOOLONG;
+    memcpy(a->path, root, base + 1);
+    for (;;) {
+        size_t len = strlen(a->path);
+        uint64_t pos = 0;
+        fs_err_t err = next_entry(a, a->path, &pos);
+        if (err != FS_OK)
+            return err;
+        if (!a->ent.name[0]) {                  // nothing left in this directory
+            if (len == base)
+                return FS_OK;
+            err = fs_remove(&FS_SYSTEM, a->path);
+            if (err != FS_OK)
+                return err;
+            (*removed)++;
+            *strrchr(a->path, '/') = 0;
+            continue;
+        }
+        size_t nl = strlen(a->ent.name);
+        if (len + 1 + nl >= sizeof(a->path))
+            return FS_NAMETOOLONG;
+        a->path[len] = '/';
+        memcpy(a->path + len + 1, a->ent.name, nl + 1);
+        if (a->ent.kind == FS_KIND_DIR)
+            continue;                           // in, and empty it
+        err = fs_remove(&FS_SYSTEM, a->path);
+        if (err != FS_OK)
+            return err;
+        (*removed)++;
+        a->path[len] = 0;
+    }
+}
+
+// Every staging directory /var/tmp/<uid> emptied, whatever is in it: files, links and directories,
+// as the system (a staging directory holds only files, but a card of another configuration holds
+// what it holds, and what survives would be kept as a local user's).
 static fs_err_t adopt_staging(adopt_t *a, stage_say_fn fn, void *arg,
                               owners_adopt_report_t *rep) {
     uint64_t pos = 0;
@@ -363,19 +419,27 @@ static fs_err_t adopt_staging(adopt_t *a, stage_say_fn fn, void *arg,
         if (!a->ent.name[0])
             return FS_OK;
         if (count >= ADOPT_ENTRIES_MAX) {
-            say(fn, arg, "adopt: %s has more than %u entries: the card stays as it is", CARD_VAR_TMP,
-                ADOPT_ENTRIES_MAX);
+            say(fn, arg, "adopt: %s has more than %u entries: the id is not written, so the card "
+                         "stays not adopted (what was done so far stays done); root removes some "
+                         "and runs 'sd adopt' again", CARD_VAR_TMP, ADOPT_ENTRIES_MAX);
             return FS_NOMEM;
         }
         if (a->ent.kind != FS_KIND_DIR || number(a->ent.name) < 0)
             continue;
-        snprintf(a->path, sizeof(a->path), "%s/%s", CARD_VAR_TMP, a->ent.name);
-        unsigned removed = stage_sweep_dir(&FS_SYSTEM, a->path, fn, arg);
-        rep->staging_emptied++;
+        char dir[sizeof(a->path)];
+        snprintf(dir, sizeof(dir), "%s/%s", CARD_VAR_TMP, a->ent.name);
+        unsigned removed = 0;
+        err = empty_tree(a, dir, &removed);
         rep->files_removed += removed;
+        if (err != FS_OK) {
+            say(fn, arg, "adopt: %s can't be emptied (at %s): %s; the id is not written, so the "
+                         "card stays not adopted: root removes it and runs 'sd adopt' again", dir,
+                a->path, fs_strerror(err));
+            return err;
+        }
+        rep->staging_emptied++;
         if (removed)
-            say(fn, arg, "adopt: %s emptied of %u file%s", a->path, removed,
-                removed == 1 ? "" : "s");
+            say(fn, arg, "adopt: %s emptied of %u entr%s", dir, removed, removed == 1 ? "y" : "ies");
     }
 }
 
@@ -461,12 +525,15 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
         return result;
     // As a mount does it: the id read, the layer told, the repair, the users' homes and the sweep.
     if (owners_mount(ours, users, n, fn, arg) != FS_OWNERS_OURS) {
-        say(fn, arg, "adopt: the card did not read as this configuration's after the id was written");
+        say(fn, arg, "adopt: the id was written but the card did not read as this configuration's "
+                     "afterwards: a remount ('sd unmount', 'sd mount') finishes the job");
         return result;
     }
-    say(fn, arg, "adopt: done: %u home%s kept, %u given to root, %u scheduled entr%s off, %u "
-                 "staging director%s emptied, %u top-level entr%s not root's",
-        rep->homes_kept, rep->homes_kept == 1 ? "" : "s", rep->homes_taken, rep->entries_off,
+    say(fn, arg, "adopt: done: %u home%s kept, %u given to root (and %u other entr%s of %s), %u "
+                 "scheduled entr%s off, %u staging director%s emptied, %u top-level entr%s not "
+                 "root's",
+        rep->homes_kept, rep->homes_kept == 1 ? "" : "s", rep->homes_taken, rep->home_files_taken,
+        rep->home_files_taken == 1 ? "y" : "ies", CARD_HOME, rep->entries_off,
         rep->entries_off == 1 ? "y" : "ies", rep->staging_emptied,
         rep->staging_emptied == 1 ? "y" : "ies", rep->loose, rep->loose == 1 ? "y" : "ies");
     return OWNERS_ADOPT_DONE;

@@ -1864,6 +1864,7 @@ add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_RO
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_owners PRIVATE FS_MEM_ENTRIES=256)    # the staging tree of the adopt test
 add_test(NAME owners COMMAND test_owners)
 
 # Started first on a first run (later runs use ctest's own timings).

@@ -67,9 +67,10 @@ fs_err_t owners_user_add(const owners_user_t *u, stage_say_fn say, void *arg);
 typedef struct {
     unsigned homes_kept;                // a user of this configuration has the name and the uid
     unsigned homes_taken;               // given to root, 0700
+    unsigned home_files_taken;          // entries of /home that aren't directories, given to root
     unsigned entries_off;               // scheduled entries switched off
     unsigned staging_emptied;           // /var/tmp/<uid> directories looked at
-    unsigned files_removed;             // the files taken out of them
+    unsigned files_removed;             // the entries (files, links, directories) taken out of them
     unsigned loose;                     // top-level entries of the card that aren't root's
 } owners_adopt_report_t;
 
@@ -93,7 +94,9 @@ typedef const char *(*owners_cron_off_fn)(unsigned *count);
 //     uid; any other is given to root, at 0700, and not walked: what is inside keeps its old
 //     numbers and only root reaches it;
 //   - (per-user mail directories: none yet, step 6 of §15)
-//   - every scheduled entry is switched off, and every staging directory /var/tmp/<uid> emptied;
+//   - (an entry of /home that isn't a directory is given to root too, and counted apart)
+//   - every scheduled entry is switched off, and every staging directory /var/tmp/<uid> emptied
+//     whole: files, links (not followed) and directories, as deep as the path buffer goes;
 //   - the top-level entries of the card that aren't root's are named;
 //   - this configuration's id is written to /sys/owners, last, and the card is mounted as adopted
 //     (owners_mount(): the repair, the users' homes and the sweep).

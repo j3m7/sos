@@ -831,6 +831,12 @@ const char *cron_switch_all_off(unsigned *count) {
     table_load();
     if (st.unread)
         return st.unread;
+    // Lines that didn't load are kept as they are, and can't be switched off in their text (what
+    // is wrong with one decides where its "on" is, if it has one): a card with any is refused,
+    // since a later change (a file it names) might make one run. The log has each (table_load()).
+    if (st.kept_len)
+        return "/var/conf/cron.tab has lines that don't load (the log says which): root fixes or "
+               "removes them, then runs 'sd adopt' again";
     unsigned off = 0;
     for (int i = 0; i < CRON_MAX; i++)
         if (tab[i].used && tab[i].on) {

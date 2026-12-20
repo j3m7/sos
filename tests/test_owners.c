@@ -330,6 +330,7 @@ static void former_card(void) {
     old_dir("/home/dave/sub", 1001, 0755);
     old_file("/home/dave/sub/deeper", 1001);
     old_file("/home/alice/notes", 1000);
+    old_dir("/var/tmp/1000", 1000, 0700);
     old_file("/var/tmp/1000/x.new", 1000);
     old_dir("/var/tmp/1001", 1001, 0700);
     old_file("/var/tmp/1001/y.new", 1001);
@@ -392,16 +393,79 @@ TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
     CHECK(!there("/var/tmp/1001/another"));
     CHECK(!there("/var/tmp/4242/z.new"));
     CHECK_EQ(rep.files_removed, 4);
-    CHECK(strstr(said, "adopt: /var/tmp/1001 emptied of 2 files\n") != NULL);
+    CHECK(strstr(said, "adopt: /var/tmp/1001 emptied of 2 entries\n") != NULL);
     // The top of the card that isn't root's is named, and left.
     CHECK_EQ(rep.loose, 2);
     CHECK(strstr(said, "adopt: /scratch is uid 1000's, left") != NULL);
     CHECK(strstr(said, "adopt: /loose.txt is uid 1002's, left") != NULL);
     CHECK_EQ(at("/scratch").uid, 1000);
-    CHECK(strstr(said, "adopt: done: 1 home kept, 3 given to root, 3 scheduled entries off") != NULL);
+    CHECK(strstr(said, "adopt: done: 1 home kept, 3 given to root (and 0 other entries of /home), "
+                       "3 scheduled entries off") != NULL);
 }
 
 // The id is written last: a step that fails leaves the card not adopted, and a second run works.
+static bool is_empty(const char *dir) {
+    fs_dir_t d;
+    fs_stat_t st;
+    bool empty = fs_opendir(&d, &FS_SYSTEM, dir) == FS_OK && fs_readdir(&d, &st) == FS_OK &&
+                 !st.name[0];
+    fs_closedir(&d);
+    return empty;
+}
+
+// A staging directory is emptied whole: more than the sweep's 16 files, a directory in it with
+// files in it, and the same two levels down. The directory itself stays.
+TEST(adopt_empties_a_staging_directory_whole) {
+    former_card();
+    char path[64];
+    for (int i = 0; i < 40; i++) {
+        snprintf(path, sizeof(path), "/var/tmp/1000/f%d.new", i);
+        old_file(path, 1000);
+    }
+    old_dir("/var/tmp/1000/sub", 1000, 0700);
+    old_dir("/var/tmp/1000/sub/deeper", 2000, 0700);
+    old_dir("/var/tmp/1000/sub/empty", 1000, 0700);
+    for (int i = 0; i < 20; i++) {
+        snprintf(path, sizeof(path), "/var/tmp/1000/sub/deeper/g%d", i);
+        old_file(path, 2000);
+    }
+    old_file("/var/tmp/1000/sub/h", 1000);
+    old_dir("/var/tmp/4242/d", 4242, 0700);
+    old_file("/var/tmp/4242/d/e", 4242);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK(is_empty("/var/tmp/1000"));
+    CHECK(is_empty("/var/tmp/4242"));
+    CHECK(is_dir("/var/tmp/1000", 0700, 1000));
+    CHECK(!there("/var/tmp/1000/sub"));
+    CHECK(!there("/var/tmp/4242/d/e"));
+    // 40 files, 3 directories and 21 files below them, 4 of the card's own, 2 of 4242's, and
+    // 1001's two: every entry is counted.
+    CHECK(rep.files_removed >= 40 + 3 + 21 + 1 + 2);
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+}
+
+// An entry of /home that isn't a directory has its old owner's number, which a user here may
+// hold: given to root, and counted.
+TEST(adopt_gives_the_files_in_home_to_root) {
+    former_card();
+    old_file("/home/stray.txt", 1000);
+    old_file("/home/rootsown", 0);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(at("/home/stray.txt").uid, 0);
+    CHECK_EQ(at("/home/stray.txt").kind, FS_KIND_FILE);
+    CHECK_EQ(rep.home_files_taken, 1);
+    CHECK_EQ(rep.homes_taken, 3);
+    CHECK(strstr(said, "adopt: /home/stray.txt is not a directory: given to root (was uid 1000's)") !=
+          NULL);
+}
+
 TEST(adopt_writes_the_id_last) {
     former_card();
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
@@ -475,6 +539,8 @@ TEST_MAIN(
     RUN(staging_per_user_and_its_sweep);
     RUN(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one);
     RUN(adopt_switches_off_the_schedule_and_empties_the_staging_directories);
+    RUN(adopt_empties_a_staging_directory_whole);
+    RUN(adopt_gives_the_files_in_home_to_root);
     RUN(adopt_writes_the_id_last);
     RUN(adopt_refuses_a_card_without_the_file);
     RUN(adopt_is_root_alone);
