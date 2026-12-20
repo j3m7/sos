@@ -190,8 +190,8 @@ static const count_t expected[] = {
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 1, 0, 1},                // cron edits; its own channel is not the console;
                                                    // cron_restart_allowed(): root, or the runner
-    {"lua/lua_host.c", 0, 0, 1, 0, 0},             // `lua ps` names a root-started script "root"
-    {"lua/lua_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
+    {"lua/lua_host.c", 0, 0, 2, 0, 0},             // `lua ps` names a root-started script "root"; root's script runs as nobody
+    {"lua/lua_rights.c", 0, 0, 2, 0, 0},           // who may stop the script: its starter, root; the uid it runs as
     {"files/sdcard.c", 3, 0, 10, 0, 0},
     {"files/script_fs.c", 0, 0, 1, 0, 0},          // a root shell runs scripts from /sys, /var/conf
     {"mail/mail_cmd.c", 0, 0, 4, 0, 0},
