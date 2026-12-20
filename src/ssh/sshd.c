@@ -265,7 +265,10 @@ static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
         const char *name = config_user_name(settings(), ss->auth_user);
         files_home_dir(ss->auth_user, name, home, sizeof(home));
         wolfSSH_SFTP_SetDefaultPath(ss->ssh, home);
-        sftp_home_set[ss->index] = ss->session_id;
+        // Recorded only once sshd_poll() has admitted it: a pass before that runs ahead of
+        // its mount, and the home is set again on the next pass with the card mounted.
+        if (slot_admitted[ss->index] == ss->session_id)
+            sftp_home_set[ss->index] = ss->session_id;
     }
     sftp_fs_serving(ss->auth_user, ok);
 }
