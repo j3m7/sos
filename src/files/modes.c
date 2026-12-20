@@ -96,7 +96,8 @@ static bool clause(const char **p, unsigned *mode, bool dir, const char **why) {
         } else if (op == '-') {
             *mode &= ~(bits | (sticky ? FS_MODE_STICKY : 0));
         } else {
-            *mode = (*mode & ~mask) | bits;
+            // With no class `=` clears all nine bits and sets the mask's: `=r` is 0444.
+            *mode = (*mode & ~(who ? who : 0777u)) | bits;
             if (sticky)
                 *mode |= FS_MODE_STICKY;
             else if (!who || (who & 0007))
@@ -144,6 +145,8 @@ unsigned modes_apply(const char *spec, unsigned old, bool dir) {
 
 // For `ls -l` (files.h): the name of the user with `uid` in the users table, "root" for 0.
 const char *files_user_name(uint16_t uid) {
+    if (uid == FS_UID_NOBODY)
+        return "nobody";                    // the unprivileged credential's (users.md §7)
     return config_user_name(settings(), uid);
 }
 

@@ -1281,7 +1281,7 @@ static fs_err_t swap_empty(uint32_t old) {
     if (err != FS_OK)
         return err;
     uint32_t ino = 0;
-    struct ext4_inode_owner owner = { .uid = uid, .gid = gid, .mode = mode & 07777 };
+    struct ext4_inode_owner owner = { .uid = uid, .gid = gid, .mode = mode & 01777 };
     err = make_empty(made, &ino, &owner);         // made with old's owner and mode
     if (err != FS_OK)
         return err;

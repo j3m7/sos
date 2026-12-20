@@ -944,8 +944,9 @@ TEST(chmod_parses_octal_and_symbolic_modes) {
         { "+w", 0444, false, 0644 },            // the mask: no class named, no group or other w
         { "a+w", 0444, false, 0666 },           // named: chmod widens past the mask
         { "-r", 0644, false, 0200 },
-        { "=rw", 0777, false, 0666 },           // = without a class: the mask's bits stay
-        { "=r", 0777, false, 0466 },
+        { "=rw", 0777, false, 0644 },           // = without a class: all cleared, the mask's set
+        { "=r", 0777, false, 0444 },
+        { "=r", 0666, false, 0444 },            // as Unix's, not 0466
         { "u=rw,go=", 0755, false, 0600 },
         { "ug+X", 0640, true, 0750 },           // a directory: X is x
         { "ug+X", 0640, false, 0640 },          // a file with no x: nothing
@@ -985,10 +986,10 @@ TEST(ls_long_shows_mode_owner_and_group) {
     card_add("/d/sub", true, NULL);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1000, 1001), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/d/f", 0600), FS_OK);
-    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 65534), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 65534), FS_OK);   // "nobody", not its number
     run("ls -l /d");
     CHECK_LS("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n"
-             "-rw-r--r--  4242      65534                3  2026-11-27 17:42 UTC     g\n"
+             "-rw-r--r--  4242      nobody               3  2026-11-27 17:42 UTC     g\n"
              "drwxr-xr-x  root      root             <dir>  2026-11-27 17:42 UTC     sub/\n"
              "2 files, 1 directories, 6 bytes\n" NOT_CHECKED);
     run("ls -l /d/f");                          // a file alone: its line, dated too

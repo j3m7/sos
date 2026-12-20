@@ -12,10 +12,10 @@ DESCRIPTION
     the letters r (read), w (write), x (run, or pass through a directory),
     X (x for a directory, or for a file that has an x already) and t
     (sticky). Clauses join with ',': 'u+w', 'go-r', 'a=r', 'u=rw,go='.
-    With no u, g, o or a, the bits a mask of 022 holds back are left alone,
+    With no u, g, o or a, the bits a mask of 022 holds back are left out,
     as on Unix: '+x' marks a file to run for all three, '+w' only for its
-    owner. -R changes everything below each directory too, the directory
-    first. 'ls -l' shows modes.
+    owner, and '=r' gives 0444. -R changes everything below each
+    directory too, the directory first. 'ls -l' shows modes.
 
     A file's mode is changed by its owner and by root; anyone else is
     refused ("not the owner (or root)"), and so is a change under /sys or

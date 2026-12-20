@@ -464,7 +464,7 @@ static __attribute__((noinline)) ls_file_t ls_file(shell_t *sh, const char *arg,
         shell_job_failed(sh);
         return LS_FAILED;
     }
-    char head[32], lhead[48] = "", date[TZSHOW_LEN] = "";
+    char head[32], lhead[64] = "", date[TZSHOW_LEN] = "";
     snprintf(head, sizeof(head), "%12llu  ", (unsigned long long)st.size);
     if (lng) {
         ls_long_head(&st, lhead, sizeof lhead);
@@ -535,7 +535,7 @@ static __attribute__((noinline)) void ls_entry(shell_t *sh, ls_job_t *j) {
     char date[TZSHOW_LEN];
     tzshow(st.mtime, TZSHOW_DATE_TIME | TZSHOW_PAD, date, sizeof(date));
     char head[32 + TZSHOW_LEN];     // size and date; the name after it, whole (#884)
-    char lhead[48] = "";            // -l: mode, owner and group before them
+    char lhead[64] = "";            // -l: mode, owner and group (16 bytes each, at most)
     if (j->lng)
         ls_long_head(&st, lhead, sizeof lhead);
     if (st.kind == FS_KIND_DIR) {

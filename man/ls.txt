@@ -22,8 +22,8 @@ DESCRIPTION
     -rw-r--r--  alice     alice              120  2026-12-19 10:02 UTC     notes
     The mode is as 'chmod' sets it: d for a directory, then read, write
     and run for the owner, the group and others. Owners are the board's
-    users ('user'); a number is a uid that is no user here (a card from
-    another board, or a file made by a script, 65534). For now modes are
+    users ('user'), and 'nobody' a file made by a script; a number is a
+    uid that is no user here (a card from another board). For now modes are
     stored and shown but not checked, and 'ls -l' ends with the line
     '(modes are stored, not yet checked)'.
 
