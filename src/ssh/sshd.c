@@ -172,6 +172,7 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
 // the connection is gone; root's holds none against the users, and a detached shell has no slot.
 // slot_admitted[k] is the session_id session_login_ok() let through, 0 = none: what SFTP waits for.
 static uint32_t slot_admitted[SOS_SSH_MAX_SESSIONS];
+static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
 
 // Root by the flag of the credential (never uid 0 written out), and whether the user has a
 // credential record of their own.
@@ -247,11 +248,16 @@ static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
         sftp_fs_serving_end();
         return;
     }
+    // Only a session the limits let through, and a user with a record of their own: never
+    // "nobody"'s through sftp_fs_cred(). A session session_login_ok() has admitted is known; in
+    // the pass its handshake ended in, before sshd_poll() has looked at it, the same rules are
+    // asked here, so the requests behind the handshake are served and not failed (#1458). Nothing
+    // is recorded here: a refusal is acted on by sshd_poll(), which ends the session.
     bool ok = ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len) &&
-              // only a session session_login_ok() has admitted, and a user with a record of
-              // their own: never "nobody"'s through sftp_fs_cred()
-              ss->index < SOS_SSH_MAX_SESSIONS && slot_admitted[ss->index] &&
-              slot_admitted[ss->index] == ss->session_id && files_cred_own(ss->auth_user) != NULL;
+              ss->index < SOS_SSH_MAX_SESSIONS && files_cred_own(ss->auth_user) != NULL &&
+              ((slot_admitted[ss->index] && slot_admitted[ss->index] == ss->session_id) ||
+               (session_ids[ss->index] != ss->session_id &&
+                admit(ss->auth_user, ss->index) == SSH_ADMIT_OK));
     // Once a session, before its first request is served: relative paths (`scp f alice@sos:`)
     // start in the user's home (docs/design/permissions.md §5), "/" for root and with no card.
     if (ok && ss->ssh && sftp_home_set[ss->index] != ss->session_id) {
@@ -259,7 +265,10 @@ static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
         const char *name = config_user_name(settings(), ss->auth_user);
         files_home_dir(ss->auth_user, name, home, sizeof(home));
         wolfSSH_SFTP_SetDefaultPath(ss->ssh, home);
-        sftp_home_set[ss->index] = ss->session_id;
+        // Recorded only once sshd_poll() has admitted it: a pass before that runs ahead of
+        // its mount, and the home is set again on the next pass with the card mounted.
+        if (slot_admitted[ss->index] == ss->session_id)
+            sftp_home_set[ss->index] = ss->session_id;
     }
     sftp_fs_serving(ss->auth_user, ok);
 }
@@ -426,7 +435,6 @@ static const shell_io_t session_io = {
 // freed when that session ends, or detached (ssh/detach.h); NULL for a free slot, an SFTP
 // session, a login that got no shell (out of memory), or one whose shell was taken over.
 static ssh_shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
-static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
 // `attach` on slot i, done once its shell's pass has returned (the command runs inside that
 // shell, which attaching frees): 0 = none, n > 0 = detached shell d<n>, n < 0 = take over the
 // shell of session -n.

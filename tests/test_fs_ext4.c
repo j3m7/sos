@@ -1989,6 +1989,28 @@ static uint32_t commits(void) {
     return fs_ext4_group_stats().commits;
 }
 
+// A call that doesn't join the group (a cut of a file in place): a transaction of its own.
+// The file stays open until cut_close(): that close joins a stamp, which a test may not want yet.
+static fs_file_t cut_f;
+static bool cut_open;
+
+static fs_err_t cut_to(const char *path, uint64_t size) {
+    fs_err_t err = fs_open(&cut_f, &FS_USER, path, FS_O_READ | FS_O_WRITE);
+    if (err != FS_OK)
+        return err;
+    cut_open = true;
+    err = fs_seek(&cut_f, size);
+    if (err == FS_OK)
+        err = fs_truncate(&cut_f);
+    return err;
+}
+
+static void cut_close(void) {
+    if (cut_open)
+        fs_close(&cut_f);
+    cut_open = false;
+}
+
 // The board loses power now: the card keeps what it holds, and the next mount recovers it.
 static void power_cut(void) {
     uint8_t *card = malloc(IMAGE_BYTES);
@@ -2197,15 +2219,15 @@ TEST(a_call_that_does_not_join_commits_first) {
     CHECK_EQ(commits(), 0);
     CHECK_EQ(fs_set_times(&FS_USER, "/a", 1600000000), FS_OK);  // a time joins
     CHECK_EQ(commits(), 0);
-    CHECK_EQ(fs_set_mode(&FS_USER, "/a", 0600), FS_OK);         // a mode doesn't
+    CHECK_EQ(cut_to("/a", 5000), FS_OK);                        // a cut in place doesn't
     CHECK_EQ(commits(), 1);
     CHECK_EQ(fs_ext4_group_wait_ms(), UINT32_MAX);
+    cut_close();
     power_cut();
-    CHECK(holds("/a", 9000));
+    CHECK(holds("/a", 5000));
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
     CHECK_EQ(st.mtime, 1600000000);
-    CHECK_EQ(st.mode, 0600);
     // Switched to off with a group open: the next writing call ends it the same way.
     CHECK_EQ(write_file("/b", big, 10), FS_OK);
     CHECK_EQ(commits(), 0);
@@ -2215,6 +2237,37 @@ TEST(a_call_that_does_not_join_commits_first) {
     power_cut();
     CHECK(holds("/b", 10));
     CHECK(exists("/d"));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A mode or an owner change joins the open group (#1457): SFTP makes a file private and then
+// widens it, and a transaction of its own for that cost about 140 ms a file. Lost with the
+// group, the change goes with the create it was grouped with.
+TEST(a_mode_or_owner_change_joins_the_group) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/a", big, 9000), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/a", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/a", 1001, 1002), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a", 0640), FS_OK);
+    CHECK_EQ(commits(), 0);
+    CHECK(fs_ext4_group_wait_ms() != UINT32_MAX);       // one group is open
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(commits(), 1);
+    power_cut();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    CHECK_EQ(st.mode, 0640);
+    CHECK_EQ(st.uid, 1001);
+    CHECK_EQ(st.gid, 1002);
+    CHECK(holds("/a", 9000));
+    // Cut with the group: the file and its mode are both gone, or both there.
+    CHECK_EQ(write_file("/b", big, 10), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/b", 0644), FS_OK);
+    power_cut();
+    CHECK(!exists("/b"));
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -2446,8 +2499,9 @@ TEST(grouped_commit_failing_at_a_nonjoining_calls_start) {
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);       // in the open group
     CHECK_EQ(commits(), 0 + 1);
     card_fails_writes();
-    fs_err_t err = fs_set_mode(&FS_USER, "/keep", 0600); // doesn't join: commits the group first
+    fs_err_t err = cut_to("/keep", 50);                  // doesn't join: commits the group first
     card_works();
+    cut_close();
     CHECK(err != FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
     fs_ext4_group_stats_t st = fs_ext4_group_stats();
@@ -2528,8 +2582,9 @@ TEST(grouped_one_failure_in_a_nonjoining_calls_commit) {
             } else {
                 ramdisk_alloc_fail_at = ramdisk_allocs + k;
             }
-            fs_err_t err = fs_set_mode(&FS_USER, "/keep", 0600);
+            fs_err_t err = cut_to("/keep", 50);
             card_works();
+            cut_close();
             ramdisk_alloc_fail_at = 0;
             if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
                 ro_cases++;
@@ -2760,6 +2815,7 @@ TEST_MAIN(
     RUN(sync_all_commits_with_no_handle);
     RUN(unmount_commits_the_group);
     RUN(a_call_that_does_not_join_commits_first);
+    RUN(a_mode_or_owner_change_joins_the_group);
     RUN(freed_blocks_wait_for_their_commit);
     RUN(staged_file_is_whole_or_absent);
     RUN(a_lost_group_is_counted);
