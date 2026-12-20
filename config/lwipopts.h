@@ -72,8 +72,8 @@
 // Receive windows (#678). One connection takes at most window / round-trip time: with 8 segments
 // about 119 KB/s at 96 ms, which is what held fetch back. TCP_WND, lwIP's ceiling, is fetch's
 // window. Every other connection (SSH sessions, http, mail, NTS-KE, Lua) is held to
-// SOS_TCP_WND_SMALL by net/tcpwnd.h right after it is set up, so its receive buffer (each SSH
-// session preallocates one) stays 8 segments. Only fetch's TLS receive buffer grows, while a
+// SOS_TCP_WND_SMALL by net/tcpwnd.h right after it is set up (the SSH server holds its sessions
+// smaller still, below), so its receive buffer stays 8 segments. Only fetch's TLS receive buffer grows, while a
 // fetch runs.
 #ifndef SOS_TCP_WND_FETCH_SEGS
 #define SOS_TCP_WND_FETCH_SEGS      16
