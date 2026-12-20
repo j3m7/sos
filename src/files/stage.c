@@ -35,27 +35,53 @@ static bool under(const char *path, const char *dir) {
     return !strncmp(path, dir, n) && (path[n] == '/' || path[n] == '\0');
 }
 
-const char *stage_dir_for(const char *target) {
+_Static_assert(sizeof(CARD_VAR_TMP) == sizeof("/var/tmp"), "stage_user_dir() names /var/tmp");
+
+bool stage_dir_for(const fs_cred_t *who, const char *target, char *out, size_t cap) {
+    const char *dir = NULL;             // NULL with `own`: the stager's /var/tmp/<uid>
+    bool own = false;
     if (under(target, CARD_SYS_TMP) || under(target, CARD_CONF_TMP) || under(target, CARD_VAR_TMP))
-        return NULL;                    // never a staged file's target
+        return false;                   // never a staged file's target
     if (under(target, CARD_SYS) && strlen(target) > strlen(CARD_SYS))
-        return CARD_SYS_TMP;
-    if (under(target, CARD_CONF) && strlen(target) > strlen(CARD_CONF))
-        return CARD_CONF_TMP;
-    if ((under(target, CARD_MAIL) && strlen(target) > strlen(CARD_MAIL)) ||
-        (under(target, CARD_LUA) && strlen(target) > strlen(CARD_LUA)))
-        return CARD_VAR_TMP;
-    return NULL;
+        dir = CARD_SYS_TMP;
+    else if (under(target, CARD_CONF) && strlen(target) > strlen(CARD_CONF))
+        dir = CARD_CONF_TMP;
+    else if ((under(target, CARD_MAIL) && strlen(target) > strlen(CARD_MAIL)) ||
+             (under(target, CARD_LUA) && strlen(target) > strlen(CARD_LUA)))
+        own = true;
+    if (!dir && !own)
+        return false;
+    if (out && cap) {
+        if (own)
+            stage_user_dir(who, out, cap);
+        else
+            snprintf(out, cap, "%s", dir);
+    }
+    return true;
 }
 
 // What is at `path`: FS_OK and its kind, or why not. The fs_stat_t (288 bytes) is this frame's
 // alone, not its callers', which go on to deeper calls (a rename, an open) after it.
 static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const char *path,
-                                                  uint8_t *kind) {
+                                                  uint8_t *kind, uint16_t *mode) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
     *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    if (mode)
+        *mode = err == FS_OK ? st.mode : 0;
     return err;
+}
+
+// The fs_stat_t (288 bytes) is this frame's alone, not its callers'.
+__attribute__((noinline)) fs_err_t stage_user_dir_check(const fs_cred_t *who, const char *dir) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, dir, &st);
+    if (err != FS_OK)
+        return err;
+    uint16_t uid = fs_cred_is_root(who) ? 0 : who->uid;
+    if (st.kind != FS_KIND_DIR || st.uid != uid || (st.mode & 0777u) != 0700u)
+        return FS_ACCES;
+    return FS_OK;
 }
 
 // Make `dir` and its parents as `who`; one that exists is fine, a file in the way isn't
@@ -65,7 +91,9 @@ static __attribute__((noinline)) fs_err_t kind_at(const fs_cred_t *who, const ch
 // (files_make_dirs() does the same).
 // `dir` is a staging directory or one of the layout's, so STAGE_WHERE_MAX holds it: the frame
 // stays small under kind_at()'s.
-static fs_err_t make_dirs(const fs_cred_t *who, const char *dir, char *where, size_t cap) {
+// `last`: the flags the last directory is made with (FS_O_PRIVATE for a user's staging directory).
+static fs_err_t make_dirs(const fs_cred_t *who, const char *dir, unsigned last, char *where,
+                          size_t cap) {
     char p[STAGE_WHERE_MAX];
     size_t len = strlen(dir);
     if (len >= sizeof(p))
@@ -75,11 +103,11 @@ static fs_err_t make_dirs(const fs_cred_t *who, const char *dir, char *where, si
             continue;
         memcpy(p, dir, i);
         p[i] = '\0';
-        fs_err_t err = fs_mkdir(who, p);
+        fs_err_t err = fs_mkdir_flags(who, p, i == len ? last : 0);
         fs_err_t r = FS_OK;
         if (err == FS_EXIST || err == FS_ACCES) {
             uint8_t kind;
-            fs_err_t found = kind_at(who, p, &kind);
+            fs_err_t found = kind_at(who, p, &kind, NULL);
             if (found == FS_OK && kind != FS_KIND_DIR)
                 r = FS_EXIST;          // a file where the directory goes
             else if (err == FS_ACCES && found != FS_OK)
@@ -122,19 +150,27 @@ fs_err_t stage_open(stage_t *s, const fs_cred_t *who, const char *target) {
     memset(s, 0, sizeof(*s));
     s->who = *who;
     s->card = fs_card_id();
-    const char *tmp = stage_dir_for(target);
-    if (!tmp || strlen(target) >= sizeof(s->target))
+    if (!stage_dir_for(who, target, s->tmp, sizeof(s->tmp)) || strlen(target) >= sizeof(s->target))
         return FS_INVAL;
-    snprintf(s->tmp, sizeof(s->tmp), "%s", tmp);
     snprintf(s->target, sizeof(s->target), "%s", target);
-    fs_err_t r = make_dirs(&s->who, s->tmp, NULL, 0);
+    // A user's own staging directory is theirs and private (permissions.md §5); the mount makes
+    // it with the home, and a stage makes it if it is missing.
+    bool own = !strncmp(s->tmp, CARD_VAR_TMP "/", sizeof(CARD_VAR_TMP));
+    fs_err_t r = make_dirs(&s->who, s->tmp, own ? FS_O_PRIVATE : 0, NULL, 0);
     if (r != FS_OK)
         return r;
+    if (own) {                          // made by someone else first: not ours to write into
+        r = stage_user_dir_check(&s->who, s->tmp);
+        if (r != FS_OK)
+            return r;
+    }
     char p[48];
     for (int tries = 0; tries < 64; tries++) {
         snprintf(s->name, sizeof(s->name), "%08x", ++next_name);
         set_path(p, sizeof(p), s->tmp, s->name, ".new");
-        fs_err_t err = fs_open(&s->f, &s->who, p, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+        // Private while it is written; its mode comes at the commit (permissions.md §5).
+        fs_err_t err = fs_open(&s->f, &s->who, p,
+                               FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
         if (err == FS_EXIST)
             continue;                   // taken (next_name above): the next one
         if (err == FS_OK) {
@@ -194,12 +230,16 @@ static fs_err_t commit(stage_t *s, bool may_replace) {
     s->closed = false;
     const fs_cred_t *who = &s->who;
     uint8_t at;
-    r = kind_at(who, s->target, &at);
+    r = kind_at(who, s->target, &at, NULL);
     bool replace = r == FS_OK;
     if (replace && (at == FS_KIND_DIR || !may_replace))
         r = FS_EXIST;                  // a directory in the way, or a file not to be replaced
     else if (r == FS_NOENT)
         r = FS_OK;
+    // The mode of the regular file it replaces (a link's 0777 is not a file's), or a new file's;
+    // failing, it stays private.
+    if (r == FS_OK)
+        fs_take_mode(who, pnew, s->target, FS_MODE_FILE);
     if (r == FS_OK)
         r = fs_rename(who, pnew, s->target, replace ? FS_RENAME_REPLACE : 0);
     if (r != FS_OK)
@@ -215,24 +255,80 @@ fs_err_t stage_commit_new(stage_t *s) {
     return commit(s, false);
 }
 
+// The layout of permissions.md §5 (fs-layout.md §2), in the order it is made: a parent before
+// its children. `made`: stage_make_layout() makes it; the top and lost+found it only narrows.
+static const stage_layout_t layout[] = {
+    { "/", 0755, false },
+    { CARD_HOME, 0755, true },
+    { CARD_SYS, 0755, true },
+    { CARD_LOG_DIR, 0700, true },
+    { CARD_MAN_DIR, 0755, true },
+    { CARD_TZ_DIR, 0755, true },
+    { CARD_SYS_TMP, 0700, true },
+    { CARD_VAR, 0755, true },
+    { CARD_CONF, 0755, true },
+    { CARD_TLS_DIR, 0755, true },
+    { CARD_MAIL_ACCOUNTS, 0700, true },
+    { CARD_CONF_TMP, 0700, true },
+    { CARD_MAIL, 0755, true },
+    { CARD_MAIL_STATE, 0755, true },
+    { CARD_LUA, 0755, true },
+    { CARD_LUA_LIB, 0755, true },
+    { CARD_USER_MAN, 0755, true },
+    { CARD_INBOX, 01777, true },
+    { CARD_VAR_TMP, 0755, true },
+    { CARD_LOST_FOUND, 0700, false },
+};
+#define FITS(d) _Static_assert(sizeof(d) <= STAGE_WHERE_MAX, d " is longer than STAGE_WHERE_MAX")
+FITS(CARD_HOME); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
+FITS(CARD_TLS_DIR); FITS(CARD_MAIL_ACCOUNTS); FITS(CARD_CONF_TMP); FITS(CARD_MAIL_STATE);
+FITS(CARD_LUA_LIB); FITS(CARD_USER_MAN); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
+FITS(CARD_LOST_FOUND);
+#undef FITS
+
+const stage_layout_t *stage_layout(size_t *n) {
+    *n = sizeof(layout) / sizeof(layout[0]);
+    return layout;
+}
+
+fs_err_t stage_put_right(const fs_cred_t *who, const char *path, unsigned mode, uint16_t uid,
+                         bool *changed) {
+    fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
+    if (!st)
+        return FS_NOMEM;
+    if (changed)
+        *changed = false;
+    fs_err_t err = fs_stat(who, path, st);
+    if (err == FS_OK && st->kind != FS_KIND_DIR)
+        err = FS_EXIST;
+    if (err == FS_OK && (st->uid != uid || st->gid != uid)) {
+        err = fs_set_owner(who, path, uid, uid);
+        if (err == FS_OK && changed)
+            *changed = true;
+    }
+    if (err == FS_OK && (st->mode & 07777u) != mode) {
+        err = fs_set_mode(who, path, mode);
+        if (err == FS_OK && changed)
+            *changed = true;
+    }
+    heap_release(HEAP_FILES, st);
+    return err;
+}
+
 fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap) {
     if (where && cap)
         where[0] = '\0';
-    static const char *const dirs[] = {
-        CARD_LOG_DIR, CARD_MAN_DIR, CARD_TZ_DIR, CARD_SYS_TMP,
-        CARD_TLS_DIR, CARD_MAIL_ACCOUNTS, CARD_CONF_TMP,
-        CARD_MAIL_STATE, CARD_LUA_LIB, CARD_INBOX, CARD_VAR_TMP,
-    };
-#define FITS(d) _Static_assert(sizeof(d) <= STAGE_WHERE_MAX, d " is longer than STAGE_WHERE_MAX")
-    FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
-    FITS(CARD_TLS_DIR); FITS(CARD_MAIL_ACCOUNTS); FITS(CARD_CONF_TMP);
-    FITS(CARD_MAIL_STATE); FITS(CARD_LUA_LIB); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
-#undef FITS
-    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
-        fs_err_t r = make_dirs(who, dirs[i], where, cap);
+    for (size_t i = 0; i < sizeof(layout) / sizeof(layout[0]); i++) {
+        const stage_layout_t *l = &layout[i];
+        fs_err_t r = l->made ? make_dirs(who, l->path, 0, where, cap) : FS_OK;
+        if (r == FS_OK) {
+            r = stage_put_right(who, l->path, l->mode, 0, NULL);
+            if (!l->made && (r == FS_NOENT || r == FS_NOPATH))
+                r = FS_OK;              // no lost+found (the card in memory has none)
+        }
         if (r != FS_OK) {
             if (where && cap && !where[0])
-                snprintf(where, cap, "%s", dirs[i]);
+                snprintf(where, cap, "%s", l->path);
             return r;
         }
     }
@@ -316,7 +412,9 @@ static unsigned sweep_dir(sweep_t *w, const char *dir, stage_say_fn fn, void *ar
     return removed;
 }
 
-unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
+// The sweep of `n` directories as `who`.
+static unsigned sweep(const fs_cred_t *who, const char *const *dirs, unsigned n, stage_say_fn fn,
+                      void *arg) {
     // Small (624 B): stays in SRAM, not worth the pool (psram.md §5)
     sweep_t *w = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*w));
     if (!w) {
@@ -325,8 +423,18 @@ unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
         return 0;
     }
     w->who = *who;
-    unsigned removed = sweep_dir(w, CARD_SYS_TMP, fn, arg) + sweep_dir(w, CARD_CONF_TMP, fn, arg) +
-                       sweep_dir(w, CARD_VAR_TMP, fn, arg);
+    unsigned removed = 0;
+    for (unsigned i = 0; i < n; i++)
+        removed += sweep_dir(w, dirs[i], fn, arg);
     heap_release(HEAP_FILES, w);
     return removed;
+}
+
+unsigned stage_sweep(const fs_cred_t *who, stage_say_fn fn, void *arg) {
+    static const char *const dirs[] = { CARD_SYS_TMP, CARD_CONF_TMP, CARD_VAR_TMP };
+    return sweep(who, dirs, 3, fn, arg);
+}
+
+unsigned stage_sweep_dir(const fs_cred_t *who, const char *dir, stage_say_fn fn, void *arg) {
+    return sweep(who, &dir, 1, fn, arg);
 }

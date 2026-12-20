@@ -51,12 +51,18 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()` and `fs_set_owner()` refuse a
   protected path (`path_is_protected()`) with `FS_ACCES` before anything else, unless the cred
   has `FS_CRED_ROOT` or `FS_CRED_SYSTEM` (`fs_may_change()`; the flag, never the uid):
-  `files_write_allowed()` asks the same rule first, which no caller can forget now. Who has
+  `files_write_allowed()` asks the same rule first, which no caller can forget now. **A card that isn't
+  adopted** (docs/design/permissions.md §6; `fs_set_card_owners()` in `fs_vol.h`, set by
+  `files/owners.c` at mount, for that card alone): `fs_open()`, `fs_stat()`, `fs_opendir()` and
+  every changing call refuse every cred without either flag with `FS_ACCES` (`card_refuses()`),
+  whatever the path, and `fs_strerror(FS_ACCES)` gives §6's words while it is mounted. Who has
   which credential: `files_cred()` and `files_cred_of()` (`src/files`, docs/design/users.md §7).
   `FS_ROOT` is root's, `FS_USER` is "nobody" (uid and gid 65534), every other user has a record of
-  their own with no flag. Nothing reads `uid` or `gid` yet, and the backend doesn't record them
-  on a file it makes (lwext4 makes every inode with uid 0, and `fs_set_owner()` is the only call
-  that sets one).
+  their own with no flag. A file or directory the backend makes is its maker's: the layer gives
+  the backend the cred, and `fs_made_owner()` the uid, gid and mode (FS_MODE_FILE or FS_MODE_DIR,
+  or the private ones with FS_O_PRIVATE), which lwext4 writes into the new inode
+  (`ext4_fopen_owned()`, `ext4_dir_mk_owned()`). `fs_set_mode()` is the owner's and root's,
+  `fs_set_owner()` root's (fs.h).
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips

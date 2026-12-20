@@ -14,10 +14,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/cardpaths.h"
 #include "core/config.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "ssh/sshd.h"
+#if SOS_HAVE_FILES
+#include "files/sdcard.h"
+#endif
 
 // --- users ---------------------------------------------------------------------------------------
 
@@ -97,9 +101,19 @@ static void user_add(shell_t *sh, const char *name) {
     shell_log_change(sh, "config: user added (%s, uid %u)", name, (unsigned)uid);
     shell_eprintf(sh, "added user %s (uid %u); 'key add %s <key>' trusts a key for it\n", name,
                   (unsigned)uid, name);
+#if SOS_HAVE_FILES
+    // The home and staging directory, on a card that is mounted and adopted; else the next
+    // mount's (docs/design/permissions.md §5).
+    if (sdcard_owners_user_added(uid, name) == FS_OK)
+        shell_eprintf(sh, "home: %s/%s\n", CARD_HOME, name);
+    else
+        shell_eprintf(sh, "home: %s/%s, made at the next mount of an adopted card\n", CARD_HOME,
+                      name);
+#endif
 }
 
 static void user_del(shell_t *sh, const char *name) {
+    int uid = config_user_find(settings(), name);       // for the files' words below
     unsigned keys;
     const char *err = config_user_remove(settings(), name, &keys);
     if (err) {
@@ -114,6 +128,9 @@ static void user_del(shell_t *sh, const char *name) {
     if (keys)
         shell_eprintf(sh, " and %u key%s listed for no one else", keys, keys == 1 ? "" : "s");
     shell_eprintf(sh, "\n");
+    // The files stay (docs/design/permissions.md §5), shown by the uid's number from now on.
+    shell_eprintf(sh, "files kept: %s/%s and whatever %s owned, shown as uid %d ('chown -R' "
+                      "or 'rm -r' them)\n", CARD_HOME, name, name, uid);
     if (keys && !settings()->key_count)
         shell_eprintf(sh, "warning: no trusted keys left; SSH logins are no longer possible\n");
 }

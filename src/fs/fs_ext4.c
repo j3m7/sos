@@ -715,7 +715,14 @@ static int inode_reach(uint32_t ino, uint64_t *mapped, uint64_t *size, uint32_t 
 static int long_removal(uint32_t ino, bool *is_long);
 static fs_err_t swap_empty(uint32_t old);
 
-static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_key_t *key) {
+// What a create by `who` gives its inode, in lwext4's terms (ext4_fopen_owned()).
+static struct ext4_inode_owner made_by(const fs_cred_t *who, bool dir, unsigned flags) {
+    fs_owner_t o = fs_made_owner(who, dir, flags);
+    return (struct ext4_inode_owner){ .uid = o.uid, .gid = o.gid, .mode = o.mode };
+}
+
+static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *path,
+                       unsigned flags, fs_key_t *key) {
     e4_file_t *h = hfile(s);
     memset(h, 0, sizeof *h);
     at_t at;
@@ -763,7 +770,8 @@ static fs_err_t e_open(fs_file_store_t *s, const char *path, unsigned flags, fs_
     call_start();
     if (!at.ino)
         group_join(GROUP_ALLOCS);               // a create joins; an emptying open doesn't
-    int r = ext4_fopen2(&h->f, path_a, of);
+    struct ext4_inode_owner owner = made_by(who, false, flags);
+    int r = ext4_fopen_owned(&h->f, path_a, of, &owner);
     if (!at.ino)
         r = group_joined(r, 0);
     err = call_end(r, !at.ino || truncates);
@@ -1089,7 +1097,7 @@ static fs_err_t e_closedir(fs_dir_store_t *s) {
     return FS_OK;
 }
 
-static fs_err_t e_mkdir(const char *path) {
+static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     at_t at;
     fs_err_t err = walk(path, path_a, &at, true);
     if (err != FS_OK)
@@ -1100,7 +1108,8 @@ static fs_err_t e_mkdir(const char *path) {
         return FS_ROFS;
     call_start();
     group_join(GROUP_ALLOCS);
-    return call_end(group_joined(ext4_dir_mk(path_a), 0), true);
+    struct ext4_inode_owner owner = made_by(who, true, flags);
+    return call_end(group_joined(ext4_dir_mk_owned(path_a, &owner), 0), true);
 }
 
 // Whether directory `ino` has an entry besides "." and "..".
@@ -1235,12 +1244,13 @@ static __attribute__((noinline)) int inode_attrs(uint32_t ino, uint32_t *mode, u
     return ext4_fs_put_inode_ref(&ref);
 }
 
-// An empty file at `path`, its inode into *ino. Apart, so that its ext4_file (about 100 bytes)
-// isn't on the stack beside the replace.
-static __attribute__((noinline)) fs_err_t make_empty(const char *path, uint32_t *ino) {
+// An empty file at `path` with `owner`'s owner and mode, its inode into *ino. Apart, so that its
+// ext4_file (about 100 bytes) isn't on the stack beside the replace.
+static __attribute__((noinline)) fs_err_t make_empty(const char *path, uint32_t *ino,
+                                                     const struct ext4_inode_owner *owner) {
     ext4_file f;
     call_start();
-    int r = ext4_fopen2(&f, path, O_WRONLY | O_CREAT);
+    int r = ext4_fopen_owned(&f, path, O_WRONLY | O_CREAT, owner);
     if (r == EOK) {
         *ino = f.inode;
         r = ext4_fclose(&f);
@@ -1271,22 +1281,15 @@ static fs_err_t swap_empty(uint32_t old) {
     if (err != FS_OK)
         return err;
     uint32_t ino = 0;
-    err = make_empty(made, &ino);
+    struct ext4_inode_owner owner = { .uid = uid, .gid = gid, .mode = mode & 01777 };
+    err = make_empty(made, &ino, &owner);         // made with old's owner and mode
     if (err != FS_OK)
         return err;
     rm_pending = true;
     // A transaction each, a call each: a refusal at the start of one leaves a whole file in the
     // removal directory, which is no harm done.
     call_start();
-    err = call_end(ext4_mode_set(made, mode & 07777), true);
-    if (err == FS_OK) {
-        call_start();
-        err = call_end(ext4_owner_set(made, uid, gid), true);
-    }
-    if (err == FS_OK) {
-        call_start();
-        err = call_end(ext4_inode_mtime_set(MP, ino, mtime), true);
-    }
+    err = call_end(ext4_inode_mtime_set(MP, ino, mtime), true);
     if (err == FS_OK)
         err = rm_free_name(dir, to);
     if (err != FS_OK)

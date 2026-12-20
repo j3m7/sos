@@ -1942,8 +1942,20 @@ static void usage(shell_t *sh) {
     shell_job_failed(sh);
 }
 
+// The account files are read as the firmware (FS_SYSTEM), whoever asks. On a card that isn't
+// adopted (permissions.md §6) that would show an ordinary user a foreign card's account names, and
+// perhaps its server and login: refused, with the layer's words, unless the user is root.
+static bool card_not_for(const shell_t *sh) {
+    return fs_card_not_adopted() && !shell_is_root(sh);
+}
+
 static void run_mail(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "";
+    if (card_not_for(sh)) {
+        shell_eprintf(sh, "mail: %s\n", fs_strerror(FS_ACCES));
+        shell_job_failed(sh);
+        return;
+    }
     if (argc == 1)
         mail_reader_run(sh, NULL, NULL);
     else if (!strcmp(sub, "open") && (argc == 3 || argc == 4))
@@ -1992,8 +2004,7 @@ static void run_mail(shell_t *sh, int argc, char **argv) {
 
 // Tab: the account names on the card.
 static void tab_accounts(shell_t *sh, shell_value_fn fn, void *arg) {
-    (void)sh;
-    if (!sdcard_mounted())
+    if (!sdcard_mounted() || card_not_for(sh))
         return;
     fs_dir_t d;
     fs_stat_t st;

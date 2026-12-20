@@ -28,6 +28,9 @@
 #define OUT    "/var/mail/_out/t1"
 #define DRAFT  DRAFTS "/hello"
 
+// FS_USER's staging directory, where a build stages (files/stage.h).
+#define STAGED "/var/tmp/65534"
+
 static outbox_build_t *b;
 static outbox_env_t env;
 
@@ -143,7 +146,7 @@ TEST(a_build) {
     CHECK(!memcmp(h, env.hash, 32));
     CHECK(strstr(eml, "Subject: Lunch\r\n") && !strstr(eml, "hid@"));
     CHECK(strstr(eml, "\r\n\r\nHi Ana,\r\n.dot line\r\nsee you\r\n") != NULL);
-    CHECK_EQ(files_in("/var/tmp"), 0);                  // nothing left staged
+    CHECK_EQ(files_in(STAGED), 0);                  // nothing left staged
     CHECK(exists(DRAFT));                               // the draft stays until it's sent
 }
 
@@ -169,7 +172,7 @@ TEST(drafts_it_refuses) {
     write_file(DRAFT, "To: a@example.com\nFrom: x@example.com\n\nbody\n", 44);
     CHECK_EQ(build(NULL), OUTBOX_FAILED);
     CHECK(strstr(outbox_build_error(b), "line 2:") != NULL);
-    CHECK_EQ(files_in("/var/tmp"), 0);
+    CHECK_EQ(files_in(STAGED), 0);
     CHECK(!exists(OUT) || files_in(OUT) == 0);
     fresh_card();
     mail_msg_opts_t o = opts();
@@ -222,7 +225,7 @@ TEST(stopped_mid_build) {
         outbox_build_step(b);                           // well into the second parse
     outbox_build_end(b);                                // Ctrl-C
     no_holds_left();
-    CHECK_EQ(files_in("/var/tmp"), 0);
+    CHECK_EQ(files_in(STAGED), 0);
     CHECK(!exists(env.eml));
     CHECK(exists(DRAFT));
 }

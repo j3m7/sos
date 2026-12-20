@@ -710,6 +710,9 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   (ext4.md §3); encryption is what protects a card at rest. A card that has been edited
   elsewhere and put back is root's problem; §5's repair at mount limits what such a card
   can do, and that is all.
+- **The card's id is no authenticator.** It is public: anyone who can read `/sys/owners` from
+  an adopted card can write it onto a crafted card, and that card's `cron.tab` and autorun
+  would then run. Encryption is what protects a card, not its id.
 - **Shares.** The heap, the processor, the 16 open files, the background jobs and the card's
   space beyond §11's reserve are first come, first served. One user can slow the board or
   fill the card for the others. The same goes for the three things the board does one at a
@@ -838,7 +841,29 @@ Then:
    `/sys/owners` names another configuration (after `config reset`) has no `sd adopt`
    either: root copies it off and formats it. Shells and SFTP sessions start in the home.
    The first measurements of §13. A board behaves as before except that files have their
-   makers' names.
+   makers' names. Built so far (part A): the create's owner and mode
+   (`ext4_fopen_owned()`, `ext4_dir_mk_owned()`, ext4.md §5.2 item 10; `fs_made_owner()` and
+   `FS_O_PRIVATE` in the layer, `fs_mkdir_flags()`), `fs_set_mode()` for the owner and root
+   and `fs_set_owner()` for root, refused as busy on an open file, and `ls -l`, `chmod` and
+   `chown` (`src/files/modes.c`). Part B: SFTP's attributes (the real mode, uid and gid),
+   SETSTAT through `fs_set_mode()` and `fs_set_owner()`, an upload's mode under the mask
+   (`src/ssh/sftp_fs.c`); `tar` records modes and owners and extracts the bits under the
+   mask; every `.part` and staged `.new` is made private and takes its mode before the
+   rename (`fs_take_mode()`); root's `chown` and `chmod` of another's file are recorded. Part C,
+   and with it step 3 is built: the layout's modes at `sd format` (`stage_make_layout()` over
+   `stage_layout()`, `src/files/stage.c`) and `/sys/owners` with the configuration's id
+   (`cardkey_owners_id()`, `src/files/cardkey.c`: HMAC-SHA256 keyed by the owner secret over
+   its own label, `sdcrypt_owners_id()`); at every mount `owners_mount()`
+   (`src/files/owners.c`) compares it and tells the layer (`fs_set_card_owners()`), which on a
+   card that isn't adopted refuses every ordinary credential in `fs_open()`, `fs_stat()`,
+   `fs_opendir()` and every changing call (`card_refuses()`, `src/fs/fs.c`), with §6's words
+   from `fs_strerror()`; on an adopted card it repairs the layout, makes or puts right each
+   user's home and `/var/tmp/<uid>`, and sweeps each of those as its user. Until step 5 the
+   words for a card of another configuration say to copy off and format. Cron
+   (`cron_port_card_adopted()`) and the boot script start nothing from such a card. `user add`
+   makes the home (`sdcard_owners_user_added()`), `user del` says the files stay; shells and SFTP
+   start in the home (`files_home_dir()`); `stage_dir_for()` takes the credential; mail's view
+   files are in the user's staging directory; `cron.tab` is written private.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and

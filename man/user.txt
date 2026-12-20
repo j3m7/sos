@@ -15,7 +15,10 @@ DESCRIPTION
     and up to 7 other users.
 
     'user add <name>' makes a user with the next uid, from 1000 up, and no key
-    yet: 'key add <name> <line>' trusts one for it. A name is 1 to 16
+    yet: 'key add <name> <line>' trusts one for it. With an adopted card
+    mounted ('man sd', OWNERS) it also makes the user's home, /home/<name>,
+    and staging directory, /var/tmp/<uid>, both the user's at 0700; else the
+    next mount does. A name is 1 to 16
     characters: a lowercase letter, then lowercase letters, digits, '_' or
     '-'. Refused: 'root', the names the system shows for things that aren't
     users ('console', 'cron', 'lua', 'ssh' alone or followed by digits) and
@@ -27,7 +30,11 @@ DESCRIPTION
     (its open SSH and SFTP sessions end, as with 'key del'). The uid of a
     removed user is not given to another user while the configuration lives
     (the record keeps the next one): 'config reset' and provisioning start at
-    1000 again.
+    1000 again. The user's files stay on the card, the home too, and are
+    shown with the uid's number where the name was; the command says so.
+    Root decides what becomes of them ('chown -R', 'rm -r'): a user added
+    again by the same name has a new uid, and the mount leaves the old home
+    alone.
 
     Users are kept in the saved configuration. The login name picks the user:
     'ssh alice@<device-ip>' logs in as alice if alice is a user and the key

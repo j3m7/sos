@@ -14,10 +14,10 @@
 #include <string.h>
 
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #ifdef SOS_EXT4_TWIN_TEST
-#include "files/stage.h"
 #include "fs/fs_ext4.h"
 #include "fs_mem_ext4.h"
 #endif
@@ -733,7 +733,9 @@ TEST(a_lost_or_broken_state) {
     CHECK_EQ(loaded.n, 2);
     CHECK_EQ(files_in_sub("/cur"), 2);
     CHECK_EQ(files_in_sub("/tmp"), 0);              // the leftover is gone
-    CHECK_EQ(files_in("/var/tmp"), 0);                  // nothing left staged
+    char stage[STAGE_DIR_MAX];                          // the syncer's staging directory
+    stage_user_dir(who, stage, sizeof(stage));
+    CHECK_EQ(files_in(stage), 0);                       // nothing left staged
     CHECK(exists(STATE));
 }
 

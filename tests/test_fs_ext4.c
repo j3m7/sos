@@ -86,6 +86,7 @@ static void mount_or_die(void) {
                 why.code, refusal);
         exit(1);
     }
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
 }
 
 // The cases down to the grouping ones are about one call's transaction: what a failure inside
@@ -765,10 +766,11 @@ TEST(budget_refuses_partway) {
     mount_or_die();
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);    // part done: still there, shorter
     CHECK(st.size < sizeof mb3);
-    // Emptying it with one name: the swap (#1297), six calls of a transaction each (the removal
-    // directory, the new file, its mode, owner and time, the replace), each refused at its start.
-    // The file is as it was, and a new file left in the removal directory goes in the background.
-    for (unsigned n = 1; n <= 6; n++) {
+    // Emptying it with one name: the swap (#1297), four calls of a transaction each (the removal
+    // directory, the new file made with the old one's mode and owner, its time, the replace),
+    // each refused at its start. The file is as it was, and a new file left in the removal
+    // directory goes in the background.
+    for (unsigned n = 1; n <= 4; n++) {
         setup();
         CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
         CHECK_EQ(refused_at(n, empty_big), FS_NOMEM);
@@ -1561,6 +1563,7 @@ TEST(volume_calls) {
     }
     const char *kind = "", *refusal = "x";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(!strcmp(kind, "ext4"));
     CHECK(!strcmp(refusal, ""));
     CHECK(fs_card_id() != 0 && fs_card_id() != before);
@@ -1791,6 +1794,7 @@ TEST(partition_table) {
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
     const char *kind = "", *refusal = "";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);   // an adopted card, as owners_mount() leaves one
     CHECK(!strcmp(kind, "ext4"));
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
     fs_unmount();

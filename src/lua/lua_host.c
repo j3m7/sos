@@ -232,9 +232,11 @@ static void serve_write(void) {
     } else {
         write_card = files_card();
     }
+    // A download's .part (LR_WRITE_NEW) is private until it takes its mode at the finish's rename
+    // (permissions.md §5).
     unsigned mode = FS_O_WRITE | FS_O_CREATE |
                     (lua_req.offset == LR_WRITE_FIRST ? FS_O_TRUNC
-                     : lua_req.offset == LR_WRITE_NEW ? FS_O_EXCL : FS_O_APPEND);
+                     : lua_req.offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
     fs_err_t err = fs_open(&f, &FS_USER, path, mode);
     if (err == FS_EXIST) {
         req_error("exists (move or remove it)");
@@ -357,6 +359,10 @@ static void serve_rename(void) {
     }
     // The root is never in the way: f_stat() refused it, where fs_stat() gives a directory, and
     // the rename then says why it can't be done, as before.
+    // The finished .part takes the mode of the file it replaces, or a new file's, before that file
+    // goes (fs_take_mode()); failing, it stays private. As the script, as every call here.
+    if (lua_req.offset & LR_RENAME_FINISH)
+        fs_take_mode(&FS_USER, from, to, FS_MODE_FILE);
     lua_stat_t ts;
     bool removed = false;
     if ((lua_req.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(to, &ts) == FS_OK) {
@@ -1792,6 +1798,13 @@ static void autorun_check(void) {
         return;
     }
     autorun_done = true;
+    // Nothing runs from a card that isn't adopted (docs/design/permissions.md §6): it could
+    // come from a computer or another board.
+    if (fs_card_not_adopted()) {
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: the card isn't adopted "
+                "('sd info')", AUTORUN_PATH);
+        return;
+    }
     lua_stat_t st;
     fs_err_t found = stat_at(AUTORUN_PATH, &st);
     if (found != FS_OK) {

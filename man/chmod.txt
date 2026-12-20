@@ -1,0 +1,42 @@
+NAME
+    chmod - change the mode of files and directories on the SD card
+
+SYNOPSIS
+    chmod [-R] <mode> <path>...
+
+DESCRIPTION
+    Sets each path's mode: who may read, write and run a file, and list,
+    change and pass through a directory. A mode is octal (644, 0755) or
+    symbolic: one or more of u (the owner), g (the group), o (others) or a
+    (all three), then + to add, - to take away or = to set exactly, then
+    the letters r (read), w (write), x (run, or pass through a directory),
+    X (x for a directory, or for a file that has an x already) and t
+    (sticky). Clauses join with ',': 'u+w', 'go-r', 'a=r', 'u=rw,go='.
+    With no u, g, o or a, the bits a mask of 022 holds back are left out,
+    as on Unix: '+x' marks a file to run for all three, '+w' only for its
+    owner, and '=r' gives 0444. -R changes everything below each
+    directory too, the directory first. 'ls -l' shows modes.
+
+    A file's mode is changed by its owner and by root; anyone else is
+    refused ("not the owner (or root)"), and so is a change under /sys or
+    /var/conf without root. The set-uid and set-gid bits mean nothing on
+    SOS and aren't set ('s' and 6000 are refused); the sticky bit is kept
+    only on a directory. A file that is open stays usable.
+
+    A new file is 0644 and a new directory 0755, whoever makes them;
+    nothing is made writable by group or others until chmod says so. A
+    copy, an extracted file and an upload take their source's mode, less
+    group and others' write; a file saved over another (the editor, cp,
+    an install) keeps the mode of the one it replaces. Root's chmod of a
+    file that isn't root's is recorded in the log, a line per path.
+
+    For now modes are stored and shown but not checked: anyone still
+    reads and writes every file the path rules allow, and chmod ends with
+    the line '(modes are stored, not yet checked)'.
+
+    A job, a step at a time: Ctrl-C stops it between entries. A path that
+    can't be changed is reported and the rest still are; the command then
+    fails. Links and special files met by -R are passed over.
+
+SEE ALSO
+    chown, ls, user

@@ -1668,8 +1668,9 @@ TEST(xf_looks_names_up_few_times) {
     // own opening and the target's checks are a handful more. The layer's table is the referee
     // (the card has no lock of its own), so it looks one name up per file besides: the rename's
     // source, which must not be open (none before the .part's create, FS_O_EXCL, and none of
-    // the free name, which a plain rename can't take).
-    const unsigned most = 40 * 4 + 12;
+    // the free name, which a plain rename can't take). And the .part's mode, the archive's, set
+    // after its private create (fs_set_mode(): one look for the owner, one for the change).
+    const unsigned most = 40 * 5 + 12;
     unsigned looked = lookups();
     CHECK(looked <= most);
     if (looked > most)
@@ -2668,6 +2669,148 @@ TEST(the_jobs_are_in_the_pool_and_not_counted_against_sram) {
 }
 #endif
 
+// Modes and owners (docs/design/permissions.md §10): the archive records each entry's, and an
+// extraction gives everything to whoever extracts, with the archive's bits under the mask.
+static fs_stat_t mode_of(const char *path) {
+    fs_stat_t st = { 0 };
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    return st;
+}
+
+// The header block of the archive's entry `name` (a short ustar name), or NULL.
+static const uint8_t *header_of(const uint8_t *a, size_t len, const char *name) {
+    for (size_t at = 0; at + 512 <= len; at += 512)
+        if (!strcmp((const char *)a + at, name) && !memcmp(a + at + 257, "ustar", 5))
+            return a + at;
+    return NULL;
+}
+
+TEST(tar_keeps_modes_and_gives_files_to_the_extractor) {
+    setup();
+    CHECK(card_mk("/src", true, "", 0));
+    CHECK(card_mk("/src/m", true, "", 0));
+    CHECK(card_mk("/src/m/plain", false, "a", 1));
+    CHECK(card_mk("/src/m/script", false, "b", 1));
+    CHECK(card_mk("/src/m/secret", false, "c", 1));
+    CHECK(card_mk("/src/m/wide", false, "d", 1));
+    CHECK(card_mk("/src/m/priv", true, "", 0));
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/script", 0755), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/secret", 0600), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/wide", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/src/m/priv", 0700), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/src/m/secret", 1000, 1000), FS_OK);
+    run("tar cf /a.tar -C /src m");
+    size_t len = 0;
+    const uint8_t *a = card_data("/a.tar", &len);
+    CHECK(a != NULL);
+    const uint8_t *h = a ? header_of(a, len, "m/secret") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000600", 8) && !memcmp(h + 108, "0001750", 8) &&
+          !memcmp(h + 116, "0001750", 8));             // mode, uid 1000, gid 1000 (octal)
+    h = a ? header_of(a, len, "m/wide") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000777", 8));
+    h = a ? header_of(a, len, "m/priv/") : NULL;
+    CHECK(h && !memcmp(h + 100, "0000700", 8));
+    // Extracted by bob (1001), over SSH.
+    CHECK(card_mk("/out", true, "", 0));
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1001, 1001), FS_OK);
+    sh.io = &io_ssh;
+    sh.uid = 1001;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("4 files, 2 directories, 0 skipped: ");
+    static const struct { const char *path; unsigned mode; } want[] = {
+        { "/out/m", 0755 }, { "/out/m/plain", 0644 }, { "/out/m/script", 0755 },
+        { "/out/m/secret", 0600 }, { "/out/m/wide", 0755 }, { "/out/m/priv", 0700 },
+    };
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        fs_stat_t st = mode_of(want[i].path);
+        CHECK_EQ(st.mode, want[i].mode);
+        CHECK_EQ(st.uid, 1001);
+        CHECK_EQ(st.gid, 1001);
+        if (st.mode != want[i].mode || st.uid != 1001)
+            fprintf(stderr, "  %s: %o %u\n", want[i].path, st.mode, st.uid);
+    }
+    sh.io = &io_console;
+    sh.uid = SHELL_UID_ROOT;
+    check_released();
+}
+
+// A crafted archive: a file at 06777 and a directory at 01777 lose set-uid and set-gid, the
+// directory keeps the sticky bit and the file doesn't get one; a directory at 0500 is filled
+// first and given its mode at the end; one that was there and is the extractor's is narrowed to
+// its entry's bits, never widened, and another's is left as it was.
+TEST(xf_strips_set_id_and_keeps_sticky_on_directories_only) {
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    n += tarw_header_owned(a + n, "m", true, 0, 1700000000, 01777, 0, 0);
+    n += tarw_header_owned(a + n, "m/suid", false, 1, 1700000000, 06777, 0, 0);
+    memcpy(a + n, "x", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "m/sticky", false, 1, 1700000000, 01644, 0, 0);
+    memcpy(a + n, "y", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "ro", true, 0, 1700000000, 0500, 0, 0);
+    n += tarw_header_owned(a + n, "ro/f", false, 1, 1700000000, 0644, 0, 0);
+    memcpy(a + n, "z", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "mine", true, 0, 1700000000, 06751, 0, 0);
+    n += tarw_header_owned(a + n, "theirs", true, 0, 1700000000, 0700, 0, 0);
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    setup();
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    card_add("/out/mine", true, "", 0);
+    card_add("/out/theirs", true, "", 0);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/out/theirs", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/mine", 0775), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/theirs", 0755), FS_OK);
+    run("tar xf /a.tar -C /out");                  // as root: everything it makes is uid 0's
+    CHECK_HAS("3 files, 2 directories, 0 skipped: ");
+    CHECK_EQ(mode_of("/out/m").mode, 01755);       // sticky kept, under the mask
+    CHECK_EQ(mode_of("/out/m/suid").mode, 0755);   // no set-uid, no set-gid
+    CHECK_EQ(mode_of("/out/m/sticky").mode, 0644); // no sticky bit on a file
+    CHECK_EQ(mode_of("/out/ro").mode, 0500);       // its mode at the end: its file went in first
+    CHECK(card_has("/out/ro/f"));
+    CHECK_EQ(mode_of("/out/mine").mode, 0751);     // narrowed: 0775 & 0751, no set-id
+    CHECK_EQ(mode_of("/out/theirs").mode, 0755);   // another's: left
+    check_released();
+}
+
+// Past the 16 directories kept for the end, a directory's mode is set at once only if it keeps
+// the owner's rwx: a 0500 one stays private (0700) so that its own file goes in.
+TEST(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_nothing) {
+    static uint8_t a[32 << 10];
+    size_t n = 0;
+    for (unsigned k = 0; k < 16; k++) {
+        char name[8];
+        snprintf(name, sizeof(name), "d%02u", k);
+        n += tarw_header_owned(a + n, name, true, 0, 1700000000, 0755, 0, 0);
+    }
+    n += tarw_header_owned(a + n, "ro", true, 0, 1700000000, 0500, 0, 0);
+    n += tarw_header_owned(a + n, "ro/f", false, 1, 1700000000, 0644, 0, 0);
+    memcpy(a + n, "z", 1);
+    memset(a + n + 1, 0, tarw_pad(1));
+    n += 1 + tarw_pad(1);
+    n += tarw_header_owned(a + n, "wide", true, 0, 1700000000, 0750, 0, 0);
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    n += end;
+    setup();
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("1 files, 18 directories, 0 skipped: ");
+    CHECK(card_has("/out/ro/f"));                  // it was let in
+    CHECK_EQ(mode_of("/out/ro").mode, 0700);       // private, not 0500
+    CHECK_EQ(mode_of("/out/wide").mode, 0750);     // keeps the owner's rwx: set now
+    CHECK_EQ(mode_of("/out/d15").mode, 0755);
+    check_released();
+}
+
 TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(xf_remembers_what_mem_limit_tar_sets);
@@ -2686,6 +2829,8 @@ TEST_MAIN(
     RUN(x_from_a_failed_pipe_leaves_no_part);
     RUN(x_from_a_pipe_usage_and_memory);
     RUN(xf_each_format);
+    RUN(xf_past_the_kept_directories_a_mode_that_shuts_the_owner_out_waits_for_nothing);
+    RUN(xf_strips_set_id_and_keeps_sticky_on_directories_only);
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
@@ -2711,6 +2856,7 @@ TEST_MAIN(
     RUN(xf_dates_a_file_synced_just_before_its_close);
     RUN(xf_checks_the_gzip_trailer_after_the_end_marker);
     RUN(xf_looks_names_up_few_times);
+    RUN(tar_keeps_modes_and_gives_files_to_the_extractor);
     RUN(xf_decides_at_the_rename_in_a_new_directory);
     RUN(xf_ignores_an_mtime_past_the_cards_range);
     RUN(cf_stops);

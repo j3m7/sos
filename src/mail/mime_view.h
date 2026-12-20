@@ -55,10 +55,11 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
 // admission before the lock is taken.
 size_t mime_view_size(void);
 
-// The file this shell's renders go to: /var/tmp/mail-view-<n>.txt, one per live shell. out holds
+// The file this shell's renders go to: /var/tmp/<uid>/mail-view-<n>.txt, in the shell's user's
+// staging directory, one per live shell. out holds
 // at least MIME_VIEW_PATH_MAX bytes. False, out empty, when every one belongs to another live
 // shell (#530: a slot is never taken from a shell that may still have its view open).
-#define MIME_VIEW_PATH_MAX 32
+#define MIME_VIEW_PATH_MAX 48
 #define MIME_VIEW_BUSY "every mail view is in use by another session; try again when one ends"
 bool mime_view_path(const shell_t *sh, char *out);
 

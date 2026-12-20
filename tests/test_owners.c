@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/files/owners.c and the layout of src/files/stage.c (docs/design/permissions.md §5, §6),
+// through the file layer on its card in memory (src/fs/fs_mem.c), built again over ext4 as its
+// twin: the layout's modes after a format, the configuration's id in /sys/owners (missing,
+// another's, ours) with the layer's refusal of every ordinary credential on a card that isn't
+// adopted, the repair at mount, the users' homes and staging directories, and the sweep per user.
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "files/owners.h"
+#include "files/stage.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
+
+#include "test.h"
+
+static const uint8_t OURS[OWNERS_ID_LEN] = { 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef };
+static const uint8_t THEIRS[OWNERS_ID_LEN] = { 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10 };
+
+static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
+static const fs_cred_t BOB = { .uid = 1001, .gid = 1001 };
+static owners_user_t users[] = {
+    { 1000, "alice", &ALICE },
+    { 1001, "bob", &BOB },
+};
+#define NUSERS 2u
+
+static char said[8192];
+
+static void say(const char *line, void *arg) {
+    (void)arg;
+    size_t n = strlen(said);
+    snprintf(said + n, sizeof(said) - n, "%s\n", line);
+}
+
+static fs_stat_t at(const char *path) {
+    fs_stat_t st;
+    if (fs_stat(&FS_SYSTEM, path, &st) != FS_OK)
+        memset(&st, 0xff, sizeof(st));
+    return st;
+}
+
+static bool is_dir(const char *path, unsigned mode, unsigned uid) {
+    fs_stat_t st = at(path);
+    bool ok = st.kind == FS_KIND_DIR && (st.mode & 07777u) == mode && st.uid == uid &&
+              st.gid == uid;
+    if (!ok)
+        fprintf(stderr, "  %s: kind %u mode %04o uid %u gid %u, wanted %04o uid %u\n", path,
+                st.kind, st.mode & 07777u, st.uid, st.gid, mode, uid);
+    return ok;
+}
+
+static bool there(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK;
+}
+
+// A card as `sd format` leaves it: the layout, and /sys/owners with `id` (NULL: none).
+static void formatted(const uint8_t *id) {
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, NULL, 0), FS_OK);
+    if (id)
+        CHECK_EQ(owners_write(id), FS_OK);
+    said[0] = '\0';
+}
+
+// A mount: the card id moves on (nothing recorded of the one before), then owners' part.
+static fs_owners_t mount(void) {
+    fs_unmount();
+    CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);     // not adopted until owners' part says
+    return owners_mount(OURS, users, NUSERS, say, NULL);
+}
+
+static unsigned changes(void) {
+    return fs_mem_calls(FS_MEM_SET_MODE) + fs_mem_calls(FS_MEM_SET_OWNER) +
+           fs_mem_calls(FS_MEM_MKDIR);
+}
+
+TEST(the_layout_after_a_format) {
+    formatted(OURS);
+    size_t n;
+    const stage_layout_t *l = stage_layout(&n);
+    for (size_t i = 0; i < n; i++)
+        if (there(l[i].path) || l[i].made)
+            CHECK(is_dir(l[i].path, l[i].mode, 0));
+    CHECK(is_dir("/", 0755, 0));
+    CHECK(is_dir("/home", 0755, 0));
+    CHECK(is_dir("/sys/log", 0700, 0));
+    CHECK(is_dir("/sys/tmp", 0700, 0));
+    CHECK(is_dir("/var/conf/tmp", 0700, 0));
+    CHECK(is_dir("/var/conf/mail", 0700, 0));
+    CHECK(is_dir("/var/inbox", 01777, 0));
+    CHECK(is_dir("/var/tmp", 0755, 0));
+    CHECK(is_dir("/var/man", 0755, 0));
+    CHECK(is_dir("/var/lua/lib", 0755, 0));
+#ifdef SOS_EXT4_TWIN_TEST
+    CHECK(is_dir("/lost+found", 0700, 0));      // lwext4's format made it 0777
+#endif
+    fs_stat_t st = at("/sys/owners");
+    CHECK(st.kind == FS_KIND_FILE && (st.mode & 0777u) == 0644 && st.uid == 0 && st.size == 17);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OURS);
+    CHECK_EQ(owners_read(THEIRS), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_read(NULL), FS_OWNERS_OTHER);
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, NULL, 0), FS_OK);    // again: nothing changes
+}
+
+// An ordinary credential on a card that isn't adopted: refused on every path, with the words;
+// root and the system as always.
+static void refused(const fs_cred_t *who, const char *words) {
+    fs_stat_t st;
+    fs_file_t f;
+    fs_dir_t d;
+    CHECK_EQ(fs_stat(who, "/", &st), FS_ACCES);
+    CHECK_EQ(fs_stat(who, "/var/inbox", &st), FS_ACCES);
+    CHECK_EQ(fs_open(&f, who, "/sys/owners", FS_O_READ), FS_ACCES);
+    CHECK_EQ(fs_open(&f, who, "/var/inbox/x", FS_O_WRITE | FS_O_CREATE), FS_ACCES);
+    CHECK_EQ(fs_opendir(&d, who, "/"), FS_ACCES);
+    CHECK_EQ(fs_mkdir(who, "/mine"), FS_ACCES);
+    CHECK_EQ(fs_remove(who, "/var/inbox"), FS_ACCES);
+    CHECK_EQ(fs_rename(who, "/var/inbox", "/x", 0), FS_ACCES);
+    CHECK_EQ(fs_set_mode(who, "/var/inbox", 0777), FS_ACCES);
+    CHECK_EQ(fs_set_times(who, "/var/inbox", 0), FS_ACCES);
+    CHECK(!strcmp(fs_strerror(FS_ACCES), words));
+    CHECK(!there("/mine"));
+    CHECK_EQ(fs_stat(&FS_ROOT, "/var/inbox", &st), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, "/"), FS_OK);
+    fs_closedir(&d);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/roots"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/roots"), FS_OK);
+}
+
+TEST(a_card_without_the_file_is_root_alone) {
+    formatted(NULL);
+    CHECK(fs_mem_put("/sys/tmp/left.new", "x", 1) == FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/inbox", 0777), FS_OK);
+    unsigned before = changes();
+    CHECK_EQ(mount(), FS_OWNERS_NONE);
+    CHECK_EQ(changes(), before);                    // no repair, no homes
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);
+    CHECK(fs_card_not_adopted());
+    CHECK(strstr(said, FS_OWNERS_NONE_WHY) != NULL);
+    refused(&ALICE, FS_OWNERS_NONE_WHY);
+    refused(&FS_USER, FS_OWNERS_NONE_WHY);          // "nobody": cron's runner, Lua's reads
+    // No sweep either.
+    CHECK(!there("/home/alice"));
+    CHECK(there("/sys/tmp/left.new"));
+    CHECK(is_dir("/var/inbox", 0777, 0));
+    CHECK_EQ(owners_user_add(&users[0], say, NULL), FS_NOCARD);
+    CHECK(!there("/home/alice"));
+    // The state is the card's: another mount starts as not adopted until owners look again.
+    fs_unmount();
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);    // none mounted: nothing refused
+    CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);
+    CHECK(fs_card_not_adopted());
+}
+
+TEST(a_card_of_another_configuration_is_root_alone) {
+    formatted(THEIRS);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK(strstr(said, FS_OWNERS_OTHER_WHY) != NULL);
+    refused(&BOB, FS_OWNERS_OTHER_WHY);
+    CHECK(!there("/home/bob"));
+    // A file that isn't an id is another configuration's too.
+    CHECK_EQ(fs_mem_put("/sys/owners", "0123456789abcdeX\n", 17), FS_OK);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OTHER);
+    CHECK_EQ(fs_mem_put("/sys/owners", "0123456789abcdef", 16), FS_OK);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OTHER);
+    CHECK_EQ(fs_mem_put("/sys/owners", "0123456789abcdef\n", 17), FS_OK);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OURS);
+}
+
+TEST(our_card_is_everyones) {
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(!fs_card_not_adopted());
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&ALICE, "/var/inbox", &st), FS_OK);
+    CHECK_EQ(fs_mkdir(&ALICE, "/home/alice/d"), FS_OK);
+    CHECK(!strcmp(fs_strerror(FS_ACCES), "read-only"));
+}
+
+// The repair: a wrong mode, a wrong owner and a missing directory put right and said; a second
+// mount changes nothing.
+TEST(the_repair_at_mount) {
+    formatted(OURS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp", 0777), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/sys/log", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/inbox", 0755), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/man"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/tmp", 0755, 0));
+    CHECK(is_dir("/sys/log", 0700, 0));
+    CHECK(is_dir("/var/inbox", 01777, 0));
+    CHECK(is_dir("/var/man", 0755, 0));
+    CHECK(is_dir("/", 0755, 0));
+    CHECK(strstr(said, "owners: /var/tmp put right: root's, 0755\n") != NULL);
+    CHECK(strstr(said, "owners: /sys/log put right: root's, 0700\n") != NULL);
+    CHECK(strstr(said, "owners: /var/man was missing: made, root's, 0755\n") != NULL);
+    said[0] = '\0';
+    unsigned before = changes();
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(changes(), before);
+    CHECK(!said[0]);
+}
+
+// Homes and staging directories: made at mount for every user who has none, and at `user add`;
+// put right when the user's; another's left alone, said.
+TEST(homes_at_mount_and_user_add) {
+    formatted(OURS);
+    CHECK(!there("/home/alice"));
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/home/alice", 0700, 1000));
+    CHECK(is_dir("/home/bob", 0700, 1001));
+    CHECK(is_dir("/var/tmp/1000", 0700, 1000));
+    CHECK(is_dir("/var/tmp/1001", 0700, 1001));
+    CHECK(is_dir("/var/tmp/0", 0700, 0));
+    CHECK(!there("/home/root"));
+    CHECK(strstr(said, "owners: alice's home /home/alice made\n") != NULL);
+    // user add, on the card mounted now
+    static const fs_cred_t CAROL = { .uid = 1002, .gid = 1002 };
+    owners_user_t carol = { 1002, "carol", &CAROL };
+    CHECK_EQ(owners_user_add(&carol, say, NULL), FS_OK);
+    CHECK(is_dir("/home/carol", 0700, 1002));
+    CHECK(is_dir("/var/tmp/1002", 0700, 1002));
+    // alice opened hers; bob's is another uid's (bob removed and added again): left alone
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/alice", 0755), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/bob", 1007, 1007), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home/bob", 0755), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/home/alice", 0700, 1000));
+    CHECK(is_dir("/home/bob", 0755, 1007));
+    CHECK(strstr(said, "owners: alice's home /home/alice put right: alice's, 0700\n") != NULL);
+    CHECK(strstr(said, "owners: bob's home /home/bob is uid 1007's: left alone") != NULL);
+    CHECK(strstr(said, "carol") == NULL);           // no user now: nothing made for her
+}
+
+// Staging per user: a user's stage goes into their own directory, made private and theirs; the
+// sweep empties each, as its user, and one whose number is no user now as the system.
+TEST(staging_per_user_and_its_sweep) {
+    formatted(OURS);
+    char dir[STAGE_DIR_MAX];
+    CHECK(stage_dir_for(&ALICE, "/var/mail/a/cur/1", dir, sizeof(dir)));
+    CHECK(!strcmp(dir, "/var/tmp/1000"));
+    CHECK(stage_dir_for(&FS_ROOT, "/var/lua/lib/m.lua", dir, sizeof(dir)));
+    CHECK(!strcmp(dir, "/var/tmp/0"));
+    CHECK(stage_dir_for(&FS_SYSTEM, "/var/mail/x", dir, sizeof(dir)));
+    CHECK(!strcmp(dir, "/var/tmp/0"));
+    CHECK(stage_dir_for(&ALICE, "/sys/man/ls.txt", dir, sizeof(dir)));
+    CHECK(!strcmp(dir, "/sys/tmp"));
+    CHECK(!stage_dir_for(&ALICE, "/home/alice/x", NULL, 0));
+    stage_t st;
+    CHECK_EQ(stage_open(&st, &ALICE, "/var/mail/state"), FS_OK);
+    CHECK(!strcmp(st.tmp, "/var/tmp/1000"));
+    CHECK(is_dir("/var/tmp/1000", 0700, 1000));     // made by the stage, before any mount
+    size_t w;
+    CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
+    CHECK_EQ(stage_commit(&st), FS_OK);
+    CHECK_EQ(at("/var/mail/state").uid, 1000);
+    // What cuts left: alice's, root's, a number that is no user now, and bob's, whose record
+    // this boot has none (his directory waits: never swept as anyone else).
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(fs_mem_put("/var/tmp/1000/00000001.new", "a", 1), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/tmp/0/00000002.new", "r", 1), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp/4242"), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/tmp/4242/00000003.new", "g", 1), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/tmp/1001/00000004.new", "b", 1), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/tmp/notes", "n", 1), FS_OK);   // an old image's, at the top
+    users[1].cred = NULL;
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    users[1].cred = &BOB;
+    CHECK(!there("/var/tmp/1000/00000001.new"));
+    CHECK(!there("/var/tmp/0/00000002.new"));
+    CHECK(!there("/var/tmp/4242/00000003.new"));
+    CHECK(there("/var/tmp/1001/00000004.new"));
+    CHECK(!there("/var/tmp/notes"));
+    CHECK(strstr(said, "owners: /var/tmp/4242, of no user now, emptied of 1 file\n") != NULL);
+    CHECK(strstr(said, "owners: /var/tmp/1001 not swept: bob has no credential record") != NULL);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(!there("/var/tmp/1001/00000004.new"));
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+}
+
+TEST_MAIN(
+    RUN(the_layout_after_a_format);
+    RUN(a_card_without_the_file_is_root_alone);
+    RUN(a_card_of_another_configuration_is_root_alone);
+    RUN(our_card_is_everyones);
+    RUN(the_repair_at_mount);
+    RUN(homes_at_mount_and_user_add);
+    RUN(staging_per_user_and_its_sweep);
+)

@@ -63,6 +63,10 @@ uint32_t cron_port_card(void) {
     return fs_card_id();                // 0 while none is mounted, as the port asks
 }
 
+bool cron_port_card_adopted(void) {
+    return !fs_card_not_adopted();
+}
+
 bool cron_port_off(void) {
     return settings()->cron_off != 0;
 }

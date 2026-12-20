@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fs/fs.h"
+
 #include "core/core1.h"
 #include "files/sdstat.h"
 #include "shell/shell.h"
@@ -29,6 +31,11 @@ bool sdcard_mount(shell_t *sh);
 // often (the log files do). Not after `sd unmount` or a card job, until `sd mount`: the card may
 // be on its way out. Not during a card job either. True if a card is mounted.
 bool sdcard_mount_retry(void);
+
+// `user add` has made a user: their home and staging directory on the card mounted now, if it is
+// adopted (files/owners.h): FS_OK; FS_NOCARD with none, or one not adopted (the next mount makes
+// them), or the failure. Never mounts one.
+fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name);
 
 // Is a card mounted now? Never mounts one.
 bool sdcard_mounted(void);

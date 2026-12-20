@@ -64,9 +64,10 @@ static bool hook_hit(hook_op_t op, fs_err_t *err) {
     return false;
 }
 
-static fs_err_t hooked_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
+static fs_err_t hooked_open(fs_file_store_t *f, const fs_cred_t *who, const char *path,
+                            unsigned flags, fs_key_t *key) {
     fs_err_t err;
-    return hook_hit(HOOK_OPEN, &err) ? err : fs_ext4_backend.open(f, path, flags, key);
+    return hook_hit(HOOK_OPEN, &err) ? err : fs_ext4_backend.open(f, who, path, flags, key);
 }
 
 static fs_err_t hooked_read(fs_file_store_t *f, void *buf, size_t n, size_t *got) {
@@ -84,9 +85,9 @@ static fs_err_t hooked_key_of(const char *path, fs_key_t *key) {
     return hook_hit(HOOK_KEY_OF, &err) ? err : fs_ext4_backend.key_of(path, key);
 }
 
-static fs_err_t hooked_mkdir(const char *path) {
+static fs_err_t hooked_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     fs_err_t err;
-    return hook_hit(HOOK_MKDIR, &err) ? err : fs_ext4_backend.mkdir(path);
+    return hook_hit(HOOK_MKDIR, &err) ? err : fs_ext4_backend.mkdir(who, path, flags);
 }
 
 static fs_err_t hooked_close(fs_file_store_t *f, const int64_t *mtime) {

@@ -81,6 +81,7 @@
 #include "files/du.h"
 #include "files/files.h"
 #include "files/gzip.h"
+#include "files/modes.h"
 #include "files/rm.h"
 #include "files/script_fs.h"
 #include "files/sdcard.h"
@@ -3135,7 +3136,8 @@ static const shell_cmd_t commands[] = {
 static const shell_cmd_t *const command_tables[] = {commands,
 #if SOS_HAVE_FILES
                                                       files_commands, rm_commands,
-                                                      du_commands, tail_commands, sums_commands,
+                                                      du_commands, modes_commands, tail_commands,
+                                                      sums_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
 #endif

@@ -159,8 +159,9 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     const fs_cred_t *who = files_cred(sh);
     files_hold_t hold = files_hold();
     // A new file only: <file>.~edit that isn't ours is someone's file, not a leftover (#539).
-    // A short write is FS_NOSPC: the card is full.
-    const unsigned excl = FS_O_WRITE | FS_O_CREATE | FS_O_EXCL;
+    // A short write is FS_NOSPC: the card is full. Private while it is written: it takes the
+    // saved file's mode before the rename (fs_take_mode(), permissions.md §5).
+    const unsigned excl = FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE;
     fs_err_t err = fs_open(&e->file, who, tmp, excl);
     if (err == FS_EXIST && e->tmp_ours && fs_remove(who, tmp) == FS_OK)
         err = fs_open(&e->file, who, tmp, excl);
@@ -187,6 +188,7 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
         } else {
             // The old one is removed first, as FatFs couldn't rename over a file. If the rename
             // then fails, the text is safe under the temporary name.
+            fs_take_mode(who, tmp, e->path, FS_MODE_FILE);
             fs_err_t ur = fs_remove(who, e->path);
             if (ur != FS_OK && ur != FS_NOENT) {
                 fs_remove(who, tmp);

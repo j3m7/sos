@@ -25,6 +25,7 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "fs/fs.h"
+#include "fs/fs_backend.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
 
@@ -254,25 +255,103 @@ TEST(a_stage_works_as_its_cred) {
     size_t w;
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
     CHECK_EQ(stage_commit(&st), FS_OK);
-    CHECK_EQ(entries("/var/tmp"), 0);
+    CHECK_EQ(entries("/var/tmp"), 1);                   // nobody's own: /var/tmp/65534, empty
+    CHECK_EQ(entries("/var/tmp/65534"), 0);
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, "/var/mail/state", &fi) == FS_OK && fi.size == 1);
 }
 
+// A /var/tmp/<uid> someone else made first (a directory of another owner, or one open to all)
+// isn't written into (permissions.md §5): FS_ACCES, and no .new is made there.
+TEST(a_staging_directory_that_isnt_the_stagers_own_is_refused) {
+    fresh_card(false);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp/65534"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/tmp/65534", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/65534", 0700), FS_OK);
+    stage_t st;
+    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FS_ACCES);   // another user's
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(entries("/var/tmp/65534"), 0);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/tmp/65534", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/65534", 0777), FS_OK);
+    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FS_ACCES);   // theirs, but open to all
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/65534", 0700), FS_OK);
+    CHECK_EQ(stage_open(&st, &FS_USER, "/var/mail/state"), FS_OK);      // theirs and private
+    stage_abort(&st);
+    // Root's and the system's is uid 0's.
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/tmp/0"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/tmp/0", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/tmp/0", 0700), FS_OK);
+    CHECK_EQ(stage_open(&st, &FS_SYSTEM, "/var/mail/state"), FS_ACCES);
+}
+
+// The backend as it is, except that one path is said to be a symbolic link (mode 0777) while
+// `link_on`: SOS makes no links, and a card made elsewhere has them (fs_take_mode()).
+static const char *link_path;
+static bool link_on;
+static fs_backend_t link_backend;
+static fs_err_t link_stat(const char *path, fs_stat_t *st) {
+    fs_err_t err = fs_mem_backend.stat(path, st);
+    if (err == FS_OK && link_on && link_path && !strcmp(path, link_path)) {
+        st->kind = FS_KIND_LINK;
+        st->mode = 0777;
+    }
+    return err;
+}
+
+// A staged file replacing a link takes a new file's mode, not the link's 0777; replacing a
+// regular file it takes that file's.
+TEST(a_commit_takes_a_regular_files_mode_not_a_links) {
+    fresh_card(true);
+    link_backend = fs_mem_backend;
+    link_backend.stat = link_stat;
+    fs_init(&link_backend);
+    link_path = TARGET;
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, TARGET, 0640), FS_OK);
+    stage_t st;
+    CHECK_EQ(stage_open(&st, &FS_SYSTEM, TARGET), FS_OK);
+    write_new(&st);
+    CHECK_EQ(stage_commit(&st), FS_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, TARGET, &fi) == FS_OK && (fi.mode & 0777) == 0640);
+    link_on = true;                                     // now the target "is" a link
+    CHECK_EQ(stage_open(&st, &FS_SYSTEM, TARGET), FS_OK);
+    write_new(&st);
+    CHECK_EQ(stage_commit(&st), FS_OK);
+    link_on = false;
+    CHECK(fs_stat(&FS_SYSTEM, TARGET, &fi) == FS_OK && (fi.mode & 0777) == 0644);
+    fs_init(&fs_mem_backend);
+}
+
+// The staging directory of a target, for the cred that stages it: /var/mail and /var/lua in the
+// stager's own /var/tmp/<uid> (root's and the system's 0), the rest by tree.
+static const char *dir_for(const fs_cred_t *who, const char *target) {
+    static char d[STAGE_DIR_MAX];
+    return stage_dir_for(who, target, d, sizeof(d)) ? d : NULL;
+}
+
 TEST(tree_mapping) {
-    CHECK(!strcmp(stage_dir_for("/sys/man/ls.txt"), "/sys/tmp"));
-    CHECK(!strcmp(stage_dir_for("/sys/tz/zones.bundle"), "/sys/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/conf/tls/roots.pem"), "/var/conf/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/conf/mail/work"), "/var/conf/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/mail/work/cur/1.2.sos"), "/var/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/lua/lib/x.lua"), "/var/tmp"));
-    CHECK(stage_dir_for("/review/x") == NULL);          // the user's own files
-    CHECK(stage_dir_for("/var/inbox/man.tgz") == NULL);
-    CHECK(stage_dir_for("/sys") == NULL);
-    CHECK(stage_dir_for("/sys/tmp/x") == NULL);         // never a staged file's target
-    CHECK(stage_dir_for("/var/conf/tmp/x") == NULL);
-    CHECK(stage_dir_for("/var/tmp/x") == NULL);
-    CHECK(stage_dir_for("/system/x") == NULL);
+    const fs_cred_t alice = { .uid = 1000, .gid = 1000 };
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/sys/man/ls.txt"), "/sys/tmp"));
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/sys/tz/zones.bundle"), "/sys/tmp"));
+    CHECK(!strcmp(dir_for(&FS_ROOT, "/var/conf/tls/roots.pem"), "/var/conf/tmp"));
+    CHECK(!strcmp(dir_for(&FS_ROOT, "/var/conf/mail/work"), "/var/conf/tmp"));
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/var/mail/work/cur/1.2.sos"), "/var/tmp/0"));
+    CHECK(!strcmp(dir_for(&alice, "/var/mail/work/cur/1.2.sos"), "/var/tmp/1000"));
+    CHECK(!strcmp(dir_for(&FS_USER, "/var/lua/lib/x.lua"), "/var/tmp/65534"));
+    CHECK(!strcmp(dir_for(&alice, "/sys/man/ls.txt"), "/sys/tmp"));
+    CHECK(dir_for(&alice, "/review/x") == NULL);        // the user's own files
+    CHECK(dir_for(&alice, "/var/inbox/man.tgz") == NULL);
+    CHECK(dir_for(&alice, "/sys") == NULL);
+    CHECK(dir_for(&alice, "/sys/tmp/x") == NULL);       // never a staged file's target
+    CHECK(dir_for(&alice, "/var/conf/tmp/x") == NULL);
+    CHECK(dir_for(&alice, "/var/tmp/x") == NULL);
+    CHECK(dir_for(&alice, "/var/tmp/1000/x") == NULL);
+    CHECK(dir_for(&alice, "/system/x") == NULL);
+    CHECK(stage_dir_for(&alice, "/var/mail/x", NULL, 0));
 }
 
 // Stray files in a staging directory are removed; a stage made after a sweep starts clean.
@@ -723,6 +802,8 @@ TEST_MAIN(
     RUN(tree_mapping);
     RUN(a_stage_holds_the_files_while_open);
     RUN(a_stage_works_as_its_cred);
+    RUN(a_staging_directory_that_isnt_the_stagers_own_is_refused);
+    RUN(a_commit_takes_a_regular_files_mode_not_a_links);
     RUN(a_card_change_drops_the_stages_hold);
     RUN(layout_made_on_a_new_card);
     RUN(a_commit_is_one_rename);

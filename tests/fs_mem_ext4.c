@@ -175,14 +175,15 @@ static void ledger(uint64_t before, uint64_t after) {
     used_bytes = used_bytes - (before < used_bytes ? before : used_bytes) + after;
 }
 
-static fs_err_t w_open(fs_file_store_t *f, const char *path, unsigned flags, fs_key_t *key) {
+static fs_err_t w_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
+                       fs_key_t *key) {
     fs_err_t err;
     if (flags & ~FS_O_READ)
         write_opens++;
     if (hit(FS_MEM_OPEN, &err))
         return err;
     uint64_t before = flags & FS_O_TRUNC ? file_size(path) : 0;
-    err = fs_ext4_backend.open(f, path, flags, key);
+    err = fs_ext4_backend.open(f, who, path, flags, key);
     if (err == FS_OK) {
         files_now++;
         set_writer(f, false);                      // a handle the layer dropped unclosed
@@ -343,9 +344,9 @@ static fs_err_t w_closedir(fs_dir_store_t *d) {
     return fail ? err : closed;
 }
 
-static fs_err_t w_mkdir(const char *path) {
+static fs_err_t w_mkdir(const fs_cred_t *who, const char *path, unsigned flags) {
     fs_err_t err;
-    return hit(FS_MEM_MKDIR, &err) ? err : fs_ext4_backend.mkdir(path);
+    return hit(FS_MEM_MKDIR, &err) ? err : fs_ext4_backend.mkdir(who, path, flags);
 }
 
 static fs_err_t w_remove(const char *path) {

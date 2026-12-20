@@ -371,6 +371,16 @@ int ext4_fopen(ext4_file *file, const char *path, const char *flags);
  * @return  Standard error code.*/
 int ext4_fopen2(ext4_file *file, const char *path, int flags);
 
+struct ext4_inode_owner;	/* Changed by SOS: ext4_fs.h */
+
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): ext4_fopen2(), where
+ *          a create gives the new inode `owner`'s uid, gid and permission
+ *          bits in the transaction that makes it (NULL: as ext4_fopen2()).
+ *
+ * @return  Standard error code.*/
+int ext4_fopen_owned(ext4_file *file, const char *path, int flags,
+		     const struct ext4_inode_owner *owner);
+
 /**@brief   File close function.
  *
  * @param   file File handle.
@@ -653,6 +663,13 @@ int ext4_dir_mv(const char *path, const char *new_path);
  *
  * @return  Standard error code.*/
 int ext4_dir_mk(const char *path);
+
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): ext4_dir_mk(), the new
+ *          directory with `owner`'s uid, gid and permission bits, written in
+ *          the transaction that makes it (NULL: as ext4_dir_mk()).
+ *
+ * @return  Standard error code.*/
+int ext4_dir_mk_owned(const char *path, const struct ext4_inode_owner *owner);
 
 /**@brief   Directory open.
  *

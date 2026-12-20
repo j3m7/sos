@@ -523,6 +523,9 @@ up. Of the ones expected before it:
 9. **The journal superblock is not written when it would not change** (§16; decision §12,
    44). The write at a commit repeats what the last checkpoint left on the card whenever no
    earlier transaction waits to be written home, which with write-back off is always.
+10. **A create takes its owner and mode** (permissions.md §3): `ext4_fs_alloc_inode()` writes
+   the caller's uid, gid and permission bits in the transaction that makes the inode, through
+   `ext4_fopen_owned()` and `ext4_dir_mk_owned()`.
 
 Not a patch, a rule for the layer: **`ext4_dir_rm()` removes a whole tree in one transaction**
 (28 KB of small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it

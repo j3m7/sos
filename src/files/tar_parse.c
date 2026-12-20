@@ -11,6 +11,8 @@
 // Header fields (offset, length): POSIX ustar, which GNU's layout shares up to the magic.
 #define H_NAME      0
 #define H_NAME_LEN  100
+#define H_MODE      100
+#define H_ID_LEN    8
 #define H_SIZE      124
 #define H_MTIME     136
 #define H_CHKSUM    148
@@ -247,6 +249,11 @@ static tar_event_t header(tar_t *t) {
     e->offset = at;
     e->mtime = mtime;
     e->dated = dated;
+    // The mode's bits (permissions.md §10); one that can't be read is a file's or a directory's
+    // usual. The owner isn't kept: an extraction gives every file to whoever extracts.
+    int64_t mode;
+    e->moded = number(b + H_MODE, H_ID_LEN, false, &mode);
+    e->mode = (uint16_t)(e->moded ? mode & 07777 : e->kind == TAR_DIR ? 0755 : 0644);
     e->refused = t->next_refused;
     if (t->next_name) {
         strcpy(e->name, t->next_name_buf);

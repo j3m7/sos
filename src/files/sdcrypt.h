@@ -105,6 +105,14 @@ void sdcrypt_stop(sdcrypt_t *c);                // forgets the key
 bool sdcrypt_encrypt(sdcrypt_t *c, uint8_t *out, const uint8_t *in, uint32_t lsector, uint32_t count);
 bool sdcrypt_decrypt(sdcrypt_t *c, uint8_t *buf, uint32_t lsector, uint32_t count);
 
+// The configuration's id for /sys/owners (docs/design/permissions.md §6): the first 8 bytes of
+// HMAC-SHA256(key = owner, message = SDCRYPT_OWNERS_ID_LABEL). Not a secret: another label than
+// the card key's, keyed by the owner secret alone, so it says nothing of the card key and needs no
+// root secret. SDCRYPT_OK, else as sdcrypt_wrap_key() (out zeroed).
+#define SDCRYPT_OWNERS_ID_LEN 8
+#define SDCRYPT_OWNERS_ID_LABEL "SOS card owners: configuration id"
+int sdcrypt_owners_id(uint8_t out[SDCRYPT_OWNERS_ID_LEN], const uint8_t owner[SDCRYPT_OWNER_LEN]);
+
 // The card key: HMAC-SHA256(key = base, message = owner). SDCRYPT_OK, else SDCRYPT_NO_MEMORY or
 // SDCRYPT_FAILED (out zeroed).
 int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],

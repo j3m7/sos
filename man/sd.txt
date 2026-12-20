@@ -26,7 +26,8 @@ DESCRIPTION
     card id, then the bus's errors
     since the card was last started and since boot: reads and writes that
     failed after the driver's retries, errors it retried, and timeouts (what
-    the sd-bus health check judges; see 'health'). On an ext4 card its
+    the sd-bus health check judges; see 'health'), and whose the card is
+    ('owners:', see OWNERS below). On an ext4 card its
     'memory:' line is the file system's own: what it holds of its budget,
     its small blocks now and at most since boot, and the SRAM it may still
     take, which mail counts before a sync or a send. 'sd speed' shows the SPI
@@ -123,9 +124,30 @@ DESCRIPTION
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Old files on the card aren't erased: what was written
     unencrypted before stays readable until overwritten. The new card gets
-    the directories SOS keeps its data in, /sys and /var (/sys/log, /sys/man,
-    /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/lua/lib,
-    /var/inbox and the staging directories).
+    the directories SOS keeps its data in, /home, /sys and /var (/sys/log,
+    /sys/man, /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail,
+    /var/lua/lib, /var/man, /var/inbox and the staging directories), all
+    root's: /sys/log, the staging directories and /var/conf/mail 0700,
+    /var/inbox 1777, the rest 0755 ('ls -l /'); a home for each user,
+    /home/<name>, the user's at 0700; and /sys/owners, which names this
+    configuration.
+
+    OWNERS. A card is this configuration's (adopted) when its /sys/owners
+    holds the configuration's id, which comes from the owner secret, so
+    'setup' and 'config reset' make it anew. 'sd' shows it on the 'owners:'
+    line. A card without the file (one formatted before owners, or on a
+    computer), or one whose file names another configuration (after 'config
+    reset', or from another board), is mounted for root and the firmware
+    alone: every other user is refused on every path, with 'the card was made
+    before owners: root copies off and runs 'sd format'' (or 'the card's
+    owners aren't this configuration's: ...'), and nothing runs from it: not
+    /var/lua/autorun.lua, no scheduled entry. Root copies off what is to be
+    kept (SFTP), runs 'sd format', and copies it back. At every mount of an
+    adopted card SOS puts the layout right (each directory's owner and mode,
+    where they differ), makes each user's home and staging directory
+    (/var/tmp/<uid>) if missing, and empties the staging directories; the
+    log ('dmesg') says what it changed. A home whose owner is someone else
+    is left alone, and logged.
 
     SOS mounts only the ext4 volume 'sd format' makes. A card without one
     (a new card, which ships as FAT32 or exFAT, or one formatted on a

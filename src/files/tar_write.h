@@ -6,8 +6,9 @@
 // (tests/test_tar_write.c: read back by files/tar_parse.h, and by GNU tar and bsdtar when the
 // host has them); files/tar.c writes what it makes, then the file's data padded to a block.
 //
-// What it writes: POSIX ustar headers (magic "ustar\0", version "00"), mode 0644 for files and
-// 0755 for directories, uid and gid 0, no user or group names. A name that fits the 100-byte
+// What it writes: POSIX ustar headers (magic "ustar\0", version "00"), each entry's mode, uid
+// and gid (tarw_header_owned(); tarw_header() gives 0644 for files, 0755 for directories, uid and
+// gid 0), no user or group names. A name that fits the 100-byte
 // name field, or splits at a '/' into the 155-byte prefix and the name field, goes there;
 // a longer one gets a pax 'x' record (`path`) before its header, as GNU tar and bsdtar write it.
 // Directories are stored with a trailing '/'. Sizes and dates in octal, sizes from 8 GB in
@@ -36,6 +37,9 @@
 // `name` is empty, ends in '/', or is longer than TAR_NAME_MAX - 2 bytes (what tar_parse.c reads
 // back, with the '/'). The file's data follows, then zeros to the next block (tarw_pad()).
 size_t tarw_header(uint8_t *out, const char *name, bool dir, uint64_t size, int64_t mtime);
+// The same with the entry's mode (its bits of 07777), uid and gid (docs/design/permissions.md §10).
+size_t tarw_header_owned(uint8_t *out, const char *name, bool dir, uint64_t size, int64_t mtime,
+                         unsigned mode, uint16_t uid, uint16_t gid);
 
 // Zeros after `size` bytes of data, up to the next block: 0 to 511.
 size_t tarw_pad(uint64_t size);

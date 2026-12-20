@@ -1,0 +1,27 @@
+NAME
+    chown - give files and directories on the SD card another owner
+
+SYNOPSIS
+    chown [-R] <user>[:<user>] <path>...      (root)
+
+DESCRIPTION
+    Sets each path's owner, its group, or both, to users of this board
+    ('user' lists them; 'root' is one). 'alice' sets the owner, ':alice'
+    the group, 'root:alice' both, and 'alice:' both to alice. There are no
+    groups but the users: 'chown root:alice' with 'chmod 640' gives a file
+    of root's to alice to read and to nobody else. -R changes everything
+    below each directory too, the directory first. 'ls -l' shows owners.
+
+    Root's alone: a user can't give a file away, so a file's owner is
+    always whoever made it, or whom root gave it to. A file that is open
+    (a running command, an SFTP transfer, the log) is refused ("in use by
+    another command"), as a remove of it is. A name that is no user is
+    refused before anything is changed. Every change is recorded in the
+    log, a line per path.
+
+    A job, a step at a time: Ctrl-C stops it between entries. A path that
+    can't be changed is reported and the rest still are; the command then
+    fails. Links and special files met by -R are passed over.
+
+SEE ALSO
+    chmod, ls, user
