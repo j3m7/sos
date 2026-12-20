@@ -74,7 +74,11 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   `key del <n> <user>`, `user del`, `config reset`): `sshd_poll()` asks `ssh_login_valid()`
   each pass, and the shell is freed, not detached. Taking one user off a key leaves the
   sessions of the key's other users alone.
-  An SFTP session gets no shell: wolfSSH serves it directly.
+  An SFTP session gets no shell: wolfSSH serves it directly. A shell session and an SFTP one
+  start in the user's home (`files_home_dir()`: `/home/<name>`, `/` for root and with no card;
+  for SFTP `wolfSSH_SFTP_SetDefaultPath()` once a session, in `sftp_step_cb()`), so
+  `scp f alice@sos:` lands there. `user add` makes the home on a mounted adopted card, and
+  `user del` says the files stay (docs/design/permissions.md §5).
 - **Output** is batched into few packets (`ssh_session_send_output()`). `write_space()` lets
   long jobs such as `cat` slow down for a slow client instead of losing output.
 - **A client that stops reading loses output** (by design, #471). Messages and the prompt

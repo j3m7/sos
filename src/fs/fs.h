@@ -279,6 +279,30 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh);
 // Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
 bool fs_cred_is_root(const fs_cred_t *who);
+
+// Whose the mounted card is (docs/design/permissions.md §6), as the card's code found it at the
+// mount (fs_set_card_owners(), fs_vol.h): its /sys/owners names this configuration (OURS), the
+// card has no such file (NONE: made before owners, or on a computer), or it names another (OTHER).
+// UNSET for a card nothing has looked at, and with none mounted: the layer refuses nothing for it.
+// On a card that is NONE or OTHER, *not adopted*, every call with an ordinary credential (neither
+// root's nor the system's) is FS_ACCES before it looks at the path: fs_open(), fs_stat(),
+// fs_opendir() and every call that changes a name, so no path is reached by any user; a handle
+// opened before the mount is stale anyway. fs_strerror(FS_ACCES) then gives FS_OWNERS_*_WHY.
+typedef enum {
+    FS_OWNERS_UNSET,
+    FS_OWNERS_OURS,
+    FS_OWNERS_NONE,
+    FS_OWNERS_OTHER,
+} fs_owners_t;
+fs_owners_t fs_card_owners(void);
+// True on a card that isn't adopted (FS_OWNERS_NONE or _OTHER): nothing runs from it (no boot
+// script, no scheduled entry) and nothing repairs it.
+bool fs_card_not_adopted(void);
+// The words of a refusal on a card that isn't adopted. Until `sd adopt` (§15 step 5) the remedy
+// for both is the same.
+#define FS_OWNERS_NONE_WHY  "the card was made before owners: root copies off and runs 'sd format'"
+#define FS_OWNERS_OTHER_WHY "the card's owners aren't this configuration's: root copies off and " \
+                            "runs 'sd format'"
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
 // The SRAM the file system may still take for its own use (ext4's cache and transactions, up to

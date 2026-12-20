@@ -254,25 +254,38 @@ TEST(a_stage_works_as_its_cred) {
     size_t w;
     CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
     CHECK_EQ(stage_commit(&st), FS_OK);
-    CHECK_EQ(entries("/var/tmp"), 0);
+    CHECK_EQ(entries("/var/tmp"), 1);                   // nobody's own: /var/tmp/65534, empty
+    CHECK_EQ(entries("/var/tmp/65534"), 0);
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, "/var/mail/state", &fi) == FS_OK && fi.size == 1);
 }
 
+// The staging directory of a target, for the cred that stages it: /var/mail and /var/lua in the
+// stager's own /var/tmp/<uid> (root's and the system's 0), the rest by tree.
+static const char *dir_for(const fs_cred_t *who, const char *target) {
+    static char d[STAGE_DIR_MAX];
+    return stage_dir_for(who, target, d, sizeof(d)) ? d : NULL;
+}
+
 TEST(tree_mapping) {
-    CHECK(!strcmp(stage_dir_for("/sys/man/ls.txt"), "/sys/tmp"));
-    CHECK(!strcmp(stage_dir_for("/sys/tz/zones.bundle"), "/sys/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/conf/tls/roots.pem"), "/var/conf/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/conf/mail/work"), "/var/conf/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/mail/work/cur/1.2.sos"), "/var/tmp"));
-    CHECK(!strcmp(stage_dir_for("/var/lua/lib/x.lua"), "/var/tmp"));
-    CHECK(stage_dir_for("/review/x") == NULL);          // the user's own files
-    CHECK(stage_dir_for("/var/inbox/man.tgz") == NULL);
-    CHECK(stage_dir_for("/sys") == NULL);
-    CHECK(stage_dir_for("/sys/tmp/x") == NULL);         // never a staged file's target
-    CHECK(stage_dir_for("/var/conf/tmp/x") == NULL);
-    CHECK(stage_dir_for("/var/tmp/x") == NULL);
-    CHECK(stage_dir_for("/system/x") == NULL);
+    const fs_cred_t alice = { .uid = 1000, .gid = 1000 };
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/sys/man/ls.txt"), "/sys/tmp"));
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/sys/tz/zones.bundle"), "/sys/tmp"));
+    CHECK(!strcmp(dir_for(&FS_ROOT, "/var/conf/tls/roots.pem"), "/var/conf/tmp"));
+    CHECK(!strcmp(dir_for(&FS_ROOT, "/var/conf/mail/work"), "/var/conf/tmp"));
+    CHECK(!strcmp(dir_for(&FS_SYSTEM, "/var/mail/work/cur/1.2.sos"), "/var/tmp/0"));
+    CHECK(!strcmp(dir_for(&alice, "/var/mail/work/cur/1.2.sos"), "/var/tmp/1000"));
+    CHECK(!strcmp(dir_for(&FS_USER, "/var/lua/lib/x.lua"), "/var/tmp/65534"));
+    CHECK(!strcmp(dir_for(&alice, "/sys/man/ls.txt"), "/sys/tmp"));
+    CHECK(dir_for(&alice, "/review/x") == NULL);        // the user's own files
+    CHECK(dir_for(&alice, "/var/inbox/man.tgz") == NULL);
+    CHECK(dir_for(&alice, "/sys") == NULL);
+    CHECK(dir_for(&alice, "/sys/tmp/x") == NULL);       // never a staged file's target
+    CHECK(dir_for(&alice, "/var/conf/tmp/x") == NULL);
+    CHECK(dir_for(&alice, "/var/tmp/x") == NULL);
+    CHECK(dir_for(&alice, "/var/tmp/1000/x") == NULL);
+    CHECK(dir_for(&alice, "/system/x") == NULL);
+    CHECK(stage_dir_for(&alice, "/var/mail/x", NULL, 0));
 }
 
 // Stray files in a staging directory are removed; a stage made after a sweep starts clean.

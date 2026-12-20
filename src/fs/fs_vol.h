@@ -53,6 +53,11 @@ size_t fs_format_work(void);
 // mounted. Not mounted afterwards: the caller mounts it.
 fs_err_t fs_format(void *work, size_t work_len, fs_why_t *why);
 
+// Record whose the card mounted now is (fs_card_owners(), fs.h), after the card's code has read
+// its /sys/owners. It holds for this card alone: a mount, an unmount or a format forgets it.
+// Nothing mounted: nothing recorded.
+void fs_set_card_owners(fs_owners_t owners);
+
 void fs_card_event(fs_card_event_t e);
 
 // Work left from earlier calls, one bounded step a call, for the main loop's card poll: over

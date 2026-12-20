@@ -97,7 +97,8 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   the boot is "nobody"'s);
   a prompt stopped while its shell waits for a line is closed from `lua_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
-- **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. If the card won't
+- **Autorun:** `autorun_check()` runs from `lua_host_poll()` 3 s after boot. Never from a card
+  that isn't adopted (`fs_card_not_adopted()`, docs/design/permissions.md §6): logged, not run. If the card won't
   mount yet but a card answered (slow, a passing error, a card job holding it), it tries again
   every 2 s (quietly) until 13 s, and then logs `lua: /var/lua/autorun.lua not started: ...`. No
   card stops it at the first try, and no card or no file stay silent (#519). It starts

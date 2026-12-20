@@ -1853,6 +1853,15 @@ target_include_directories(test_stage PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_stage PRIVATE FS_MEM_ENTRIES=1024)   # a flooded staging directory
 add_test(NAME stage COMMAND test_stage)
 
+# src/files/owners.c: whose the card is (/sys/owners), the layout's modes, the repair at mount,
+# the homes and the sweep per user (docs/design/permissions.md §5, §6), over the card in memory
+# and over ext4 as its twin.
+add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
+add_test(NAME owners COMMAND test_owners)
+
 # Started first on a first run (later runs use ctest's own timings).
 set_tests_properties(tzrule PROPERTIES COST 100)
 
@@ -2701,4 +2710,5 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
     cuts_old_new=the_index_through_power_cuts_past_an_old_idx_new)
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
+sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)

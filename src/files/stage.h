@@ -8,10 +8,12 @@
 // ext4 RAM disk (tests/test_stage.c and its twin).
 //
 // The staging directory has the protection of its target (a staged file can't be swapped by
-// someone who couldn't write the target):
+// someone who couldn't write the target), and below /var/tmp is the stager's own (permissions.md
+// §5: no user guesses or takes another's stage names):
 //   /sys/**                         -> /sys/tmp
 //   /var/conf/**                    -> /var/conf/tmp
-//   /var/mail/**, /var/lua/**       -> /var/tmp
+//   /var/mail/**, /var/lua/**       -> /var/tmp/<uid>, 0700 and the user's; root's and the
+//                                      system's /var/tmp/0
 // The user's own files aren't staged: they keep their temporaries beside the file.
 //
 // A replace, `<n>` a name unique in the staging directory:
@@ -35,25 +37,33 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "fs/fs.h"
 
 #define STAGE_PATH_MAX 256
+#define STAGE_DIR_MAX 24                // a staging directory: /var/tmp/<uid> the longest
 
 typedef struct {
     fs_file_t f;                        // tmp/<n>.new, open for writing after stage_open()
     fs_cred_t who;                      // whose stage: every name it changes is changed as this
     bool open;
     bool closed;                        // stage_close() done: complete, not yet committed
-    char tmp[24];                       // the staging directory
+    char tmp[STAGE_DIR_MAX];            // the staging directory
     char name[12];                      // <n>
     char target[STAGE_PATH_MAX];
     fs_card_t card;                     // fs_card_id() at stage_open() (#446)
     uint32_t hold;                      // the files hold while .new is open (files/holds.h)
 } stage_t;
 
-// The staging directory for `target` (absolute, resolved), or NULL if it isn't in a staged tree.
-const char *stage_dir_for(const char *target);
+// The staging directory for `target` (absolute, resolved) when `who` stages it, into `out`
+// (`cap` bytes; NULL: only the answer): false if the target isn't in a staged tree.
+bool stage_dir_for(const fs_cred_t *who, const char *target, char *out, size_t cap);
+// /var/tmp/<uid> for `who` (0 for root and the system), whatever it stages. Inline, for the
+// callers that put a file of their own there (mail's view files) without the rest of stage.c.
+static inline void stage_user_dir(const fs_cred_t *who, char *out, size_t cap) {
+    snprintf(out, cap, "/var/tmp/%u", fs_cred_is_root(who) ? 0u : (unsigned)who->uid);
+}
 
 // Step 1's start: make the staging directory if needed and open tmp/<n>.new for writing (write
 // with fs_write(&s->f, ...)), all as `who`, which every later step of this stage uses too. FS_OK,
@@ -90,16 +100,33 @@ fs_err_t stage_commit_new(stage_t *s);
 // Give up: close and delete .new. The target is untouched.
 void stage_abort(stage_t *s);
 
-// The layout's directories (docs/design/fs-layout.md §2, §5), as `sd format` makes them on a new
-// card: /sys/{log,man,tz,tmp}, /var/conf/{tls,mail,tmp}, /var/mail/_state, /var/lua/lib,
-// /var/inbox and /var/tmp, made as `who`. Ones that exist are fine; a file where one goes is a
-// failure (FS_EXIST: every stage into it would fail later, #555). FS_OK, or the first failure,
-// with the path that failed copied into `where` (`cap` bytes, cut to fit; "" when nothing
-// failed). STAGE_WHERE_MAX holds every path the layout makes.
+// The layout's directories (docs/design/permissions.md §5, fs-layout.md §2), with their modes,
+// all root's: / 0755, /home, /sys/{man,tz}, /var/{conf,conf/tls,mail,mail/_state,lua,lua/lib,man}
+// and /var/tmp 0755, /sys/log, /sys/tmp, /var/conf/mail, /var/conf/tmp and /lost+found 0700,
+// /var/inbox 1777. `made`: false for the top and lost+found, which a format makes.
+typedef struct {
+    const char *path;
+    uint16_t mode;
+    bool made;
+} stage_layout_t;
+const stage_layout_t *stage_layout(size_t *n);
+
+// The directory `path` owned by `uid` (gid the same) and at `mode`, changed as `who` only where
+// it differs: FS_OK (and *changed, if not NULL, says whether anything was), FS_EXIST for a file
+// there, or the failure.
+fs_err_t stage_put_right(const fs_cred_t *who, const char *path, unsigned mode, uint16_t uid,
+                         bool *changed);
+
+// The layout as `sd format` makes it on a new card, made as `who` (the firmware's FS_SYSTEM),
+// each directory root's at its mode, the top and lost+found narrowed. Ones that exist are fine;
+// a file where one goes is a failure (FS_EXIST: every stage into it would fail later, #555).
+// FS_OK, or the first failure, with the path that failed copied into `where` (`cap` bytes, cut
+// to fit; "" when nothing failed). STAGE_WHERE_MAX holds every path the layout makes.
 #define STAGE_WHERE_MAX 32
 fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
 
-// At mount: empty the three staging directories, as `who` (the firmware's FS_SYSTEM), a bounded
+// At mount: empty /sys/tmp, /var/conf/tmp and the files at /var/tmp's top (an image's from before
+// the staging per user), as `who` (the firmware's FS_SYSTEM), a bounded
 // number of files a directory and mount: a .new a cut left, the leftovers of an image from
 // before the replace by one rename (a .dst record, a .old), anything else. None is acted on.
 // Directories in them are left. `say` gets a line for a staging directory that can't be read,
@@ -107,5 +134,8 @@ fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
 // (ext4.md §4.6 rule 8). Returns how many files were removed.
 typedef void (*stage_say_fn)(const char *line, void *arg);
 unsigned stage_sweep(const fs_cred_t *who, stage_say_fn say, void *arg);
+// One staging directory, swept the same way as `who`: a user's /var/tmp/<uid> as that user
+// (files/owners.c drives them).
+unsigned stage_sweep_dir(const fs_cred_t *who, const char *dir, stage_say_fn say, void *arg);
 
 #endif

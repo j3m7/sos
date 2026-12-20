@@ -23,6 +23,7 @@
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/holds.h"
+#include "files/stage.h"
 #include "fs/fs.h"
 #include "mail/mail_cmd.h"
 #include "mail/mime.h"
@@ -462,10 +463,14 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
 }
 
 static bool open_out(view_t *v, bool *replaced) {
-    const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC;
+    // A message's text: private, in the user's own staging directory (permissions.md §5).
+    const unsigned mode = FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_PRIVATE;
     fs_err_t err = fs_open(&v->of, v->who, v->out, mode);
-    if (err == FS_NOPATH) {             // /var/tmp missing (a card made before the layout)
+    if (err == FS_NOPATH) {             // the staging directory missing: the mount makes it
+        char dir[MIME_VIEW_PATH_MAX];
+        stage_user_dir(v->who, dir, sizeof(dir));
         fs_mkdir(v->who, CARD_VAR_TMP);
+        fs_mkdir_flags(v->who, dir, FS_O_PRIVATE);
         err = fs_open(&v->of, v->who, v->out, mode);
     }
     if (err == FS_BUSY)                 // open elsewhere: another session reads the message
@@ -657,8 +662,11 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
 #define SLOTS 8
 static const shell_t *slots[SLOTS];
 
-static void slot_file(unsigned k, char *out) {
-    snprintf(out, MIME_VIEW_PATH_MAX, CARD_VAR_TMP "/mail-view-%u.txt", k);
+// In the shell's user's staging directory, /var/tmp/<uid> (permissions.md §5).
+static void slot_file(const shell_t *sh, unsigned k, char *out) {
+    char dir[16];                       // "/var/tmp/65535"
+    stage_user_dir(files_cred(sh), dir, sizeof(dir));
+    snprintf(out, MIME_VIEW_PATH_MAX, "%s/mail-view-%u.txt", dir, k);
 }
 
 bool mime_view_path(const shell_t *sh, char *out) {
@@ -674,7 +682,7 @@ bool mime_view_path(const shell_t *sh, char *out) {
         k = free_k;
         slots[k] = sh;
     }
-    slot_file(k, out);
+    slot_file(sh, k, out);
     return true;
 }
 
@@ -683,9 +691,9 @@ void mime_view_forget(const shell_t *sh) {
         if (slots[k] == sh) {
             slots[k] = NULL;
             char path[MIME_VIEW_PATH_MAX];
-            slot_file(k, path);
+            slot_file(sh, k, path);
             // A message's text: not left for the next session. As the shell that is ending, whose
-            // file it is (/var/tmp isn't protected).
+            // file it is.
             fs_remove(files_cred(sh), path);
         }
 }

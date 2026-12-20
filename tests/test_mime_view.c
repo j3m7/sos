@@ -651,7 +651,7 @@ TEST(a_view_file_per_shell) {
     mime_view_path(&a, pa2);
     CHECK(strcmp(pa, pb) != 0);
     CHECK(!strcmp(pa, pa2));
-    CHECK(!strncmp(pa, "/var/tmp/mail-view-", 19));
+    CHECK(!strncmp(pa, "/var/tmp/65534/mail-view-", 25));    // a shell of no user: nobody's
 }
 
 // #530 (F032): slots are held by live shells. When every one is taken, a new shell is refused

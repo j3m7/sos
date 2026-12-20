@@ -16,6 +16,9 @@
 #include <wolfssl/wolfcrypt/asn_public.h>
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssh/ssh.h>
+#if SOS_HAVE_FILES
+#include <wolfssh/wolfsftp.h>
+#endif
 
 #include "pico-sshd.h"
 #include "pico-sshd/log.h"
@@ -234,19 +237,31 @@ static bool verified_cb(void *ctx, const byte *login, word32 login_len, const by
 // the login (session_login_ok()).
 static ssh_session_t *serving_session;      // the session being served, for sftp_changed()
 
+// The session whose SFTP start directory is set, per slot (its session_id; 0: none yet).
+static uint32_t sftp_home_set[SOS_SSH_MAX_SESSIONS];
+
 static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
     (void)ctx;
     serving_session = ss;
-    if (!ss)
+    if (!ss) {
         sftp_fs_serving_end();
-    else
-        sftp_fs_serving(ss->auth_user,
-                        ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len) &&
-                            // only a session session_login_ok() has admitted, and a user with
-                            // a record of their own: never "nobody"'s through sftp_fs_cred()
-                            ss->index < SOS_SSH_MAX_SESSIONS && slot_admitted[ss->index] &&
-                            slot_admitted[ss->index] == ss->session_id &&
-                            files_cred_own(ss->auth_user) != NULL);
+        return;
+    }
+    bool ok = ssh_login_valid(settings(), ss->auth_user, ss->auth_key, ss->auth_key_len) &&
+              // only a session session_login_ok() has admitted, and a user with a record of
+              // their own: never "nobody"'s through sftp_fs_cred()
+              ss->index < SOS_SSH_MAX_SESSIONS && slot_admitted[ss->index] &&
+              slot_admitted[ss->index] == ss->session_id && files_cred_own(ss->auth_user) != NULL;
+    // Once a session, before its first request is served: relative paths (`scp f alice@sos:`)
+    // start in the user's home (docs/design/permissions.md §5), "/" for root and with no card.
+    if (ok && ss->ssh && sftp_home_set[ss->index] != ss->session_id) {
+        char home[64];
+        const char *name = config_user_name(settings(), ss->auth_user);
+        files_home_dir(ss->auth_user, name, home, sizeof(home));
+        wolfSSH_SFTP_SetDefaultPath(ss->ssh, home);
+        sftp_home_set[ss->index] = ss->session_id;
+    }
+    sftp_fs_serving(ss->auth_user, ok);
 }
 #endif
 
@@ -674,6 +689,10 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     const char *user = config_user_name(settings(), ss->auth_user);
     shell_bind(&s->sh, &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
+#if SOS_HAVE_FILES
+    // The user's home, or "/" (root, no card, a card that isn't adopted: files_home_dir()).
+    files_home_dir(s->sh.uid, s->sh.user, s->sh.cwd, sizeof(s->sh.cwd));
+#endif
     set_who(s, i);
     // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
     char label[CONFIG_KEY_COMMENT_MAX + 16];

@@ -634,6 +634,39 @@ TEST(cp_into_a_directory_with_a_space) {
     CHECK(card_has("/new dir/my file"));
 }
 
+// A user's shell starts in their home, and `cd` alone goes there (permissions.md §5): a home that
+// is theirs, else "/"; root's is "/". On a card that isn't adopted the user reaches no path, so "/".
+TEST(cd_alone_goes_home) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
+    CHECK_EQ(fs_mkdir_flags(&FS_SYSTEM, "/home/alice", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/bob"), FS_OK);           // left to root: not bob's
+    char home[64];
+    files_home_dir(1000, "alice", home, sizeof(home));
+    CHECK(!strcmp(home, "/home/alice"));
+    files_home_dir(1001, "bob", home, sizeof(home));
+    CHECK(!strcmp(home, "/"));
+    files_home_dir(1002, "carol", home, sizeof(home));            // none yet
+    CHECK(!strcmp(home, "/"));
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
+    CHECK(!strcmp(home, "/"));
+    sh.uid = 1000;
+    strcpy(sh.user, "alice");
+    run("cd /home");
+    run("cd");
+    CHECK_OUT("");
+    CHECK(!strcmp(sh.cwd, "/home/alice"));
+    fs_set_card_owners(FS_OWNERS_NONE);                             // not adopted: "/"
+    files_home_dir(1000, "alice", home, sizeof(home));
+    CHECK(!strcmp(home, "/"));
+    fs_set_card_owners(FS_OWNERS_OURS);
+    sh.uid = SHELL_UID_ROOT;
+    strcpy(sh.user, "root");
+    run("cd");
+    CHECK(!strcmp(sh.cwd, "/"));
+}
+
 TEST(cd_takes_one_word) {
     setup();
     run("mkdir 'new dir'");
@@ -1755,6 +1788,7 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
+    RUN(cd_alone_goes_home);
     RUN(cd_takes_one_word);
     RUN(mkdir_makes_each_directory);
     RUN(a_root_shells_changes_to_protected_paths_are_recorded);

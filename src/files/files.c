@@ -22,6 +22,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "files/modes.h"
@@ -194,6 +195,23 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
 // refuses).
 const fs_cred_t *files_cred(const shell_t *sh) {
     return sh && sh->io ? files_cred_of(sh->uid) : &FS_USER;
+}
+
+void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
+    snprintf(out, cap, "/");
+    if (shell_user_is_root(uid) || uid == SHELL_UID_NOBODY || !name || !name[0])
+        return;
+    const fs_cred_t *who = files_cred_own(uid);
+    char home[48];
+    snprintf(home, sizeof(home), "%s/%s", CARD_HOME, name);
+    // As the user: refused on a card that isn't adopted (fs.h), so "/" there. Only a home that is
+    // theirs: one left to someone else (permissions.md §5) is root's to settle.
+    fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
+    if (who && st && fs_stat(who, home, st) == FS_OK && st->kind == FS_KIND_DIR && st->uid == uid &&
+        strlen(home) < cap)
+        snprintf(out, cap, "%s", home);
+    if (st)
+        heap_release(HEAP_FILES, st);
 }
 
 // For the commands: say so when a write is refused.
@@ -614,7 +632,10 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     // shell (SFTP, Lua), and without this it takes that test as a sign sh may be NULL here.
     assert(sh);
     char path[PATH_LEN];
-    if (!resolve(sh, arg ? arg : "/", path))
+    char home[SHELL_PATH_MAX];
+    if (!arg)                           // `cd` alone: the user's home ("/" for root, no card)
+        files_home_dir(sh->uid, sh->user, home, sizeof(home));
+    if (!resolve(sh, arg ? arg : home, path))
         return;
     if (strlen(path) >= sizeof(sh->cwd)) {
         shell_eprintf(sh, "cd: path too long (%u characters at most)\n",
@@ -623,7 +644,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
         return;
     }
     if (!is_dir(files_cred(sh), path)) {
-        shell_eprintf(sh, "cd: %s: no such directory\n", arg);
+        shell_eprintf(sh, "cd: %s: no such directory\n", arg ? arg : path);
         shell_job_failed(sh);
         return;
     }

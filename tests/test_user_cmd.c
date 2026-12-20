@@ -20,7 +20,10 @@
 #include "core/settings.h"
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
+#include "files/sdcard.h"
+#include "fs/fs.h"
 #include "ssh/sshd.h"
+#include "fs/fs.h"
 #include "test.h"
 #include "shell_nth_stub.h"
 
@@ -132,6 +135,16 @@ void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
     snprintf(sh->user, sizeof(sh->user), "%s", name);
 }
 
+// The card's part of `user add` (files/sdcard.h): the user it was asked for, and the answer.
+static uint16_t home_uid;
+static char home_name[24];
+static fs_err_t home_answer = FS_OK;
+fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
+    home_uid = uid;
+    snprintf(home_name, sizeof(home_name), "%s", name);
+    return home_answer;
+}
+
 // --- helpers -----------------------------------------------------------------------------------------
 
 static void fresh(bool admin) {
@@ -192,11 +205,18 @@ TEST(user_add_makes_a_user_from_1000) {
     CHECK_EQ(config.users[0].uid, 1000);
     CHECK(said("added user alice (uid 1000)"));
     CHECK(strstr(logged, "user added (alice, uid 1000), by root on the console\n"));
+    CHECK(home_uid == 1000 && !strcmp(home_name, "alice"));    // the home, on the card
+    CHECK(said("home: /home/alice\n"));
     run("user", "add bob");
     CHECK_EQ(config.users[1].uid, 1001);
     run("user", "");
     CHECK(strstr(out, "alice") && strstr(out, "1000") && strstr(out, "bob") && strstr(out, "1001"));
     CHECK(strstr(out, "root") < strstr(out, "alice"));
+    home_answer = FS_NOCARD;                                    // no adopted card mounted
+    run("user", "add zed");
+    home_answer = FS_OK;
+    CHECK(said("home: /home/zed, made at the next mount of an adopted card\n"));
+    run("user", "del zed");
 }
 
 TEST(user_add_and_del_are_console_only) {
@@ -273,6 +293,7 @@ TEST(user_del_removes_a_user_and_the_keys_only_it_had) {
     CHECK_EQ(saved, 1);
     CHECK(said("removed user alice"));
     CHECK(said("1 key"));
+    CHECK(said("files kept: /home/alice and whatever alice owned, shown as uid 1000"));
     CHECK(strstr(logged, "user removed (alice)"));
     CHECK_EQ(config.user_count, 1);
     CHECK_EQ(config.key_count, 1);                  // KEY_A, alice's alone, went with her

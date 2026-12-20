@@ -10,7 +10,8 @@
 //               accounts) is root's; /var/mail, /var/lua and /var/inbox are writable from
 //               any shell. `--from` installs take their file from /sys or /var/conf only.
 //
-// Everything else on the card is the user's own. A protected component is matched by its bytes,
+// Everything else on the card is root's to hand out: each user has a home, /home/<name>
+// (docs/design/permissions.md §5). A protected component is matched by its bytes,
 // as ext4 names are (files/path.c): `/SYS` and `/sys.` are other names.
 
 #ifndef SOS_CARDPATHS_H
@@ -23,7 +24,12 @@
 #define CARD_MAN_ARCHIVE    CARD_SYS "/man.tgz"     // the last complete install's archive (#979)
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
+#define CARD_OWNERS         CARD_SYS "/owners"      // the configuration's id (files/owners.h)
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
+
+// --- the top ----------------------------------------------------------------------------------
+#define CARD_HOME           "/home"                 // the users' homes: <this>/<name>
+#define CARD_LOST_FOUND     "/lost+found"           // ext4's own (lwext4's format makes it)
 
 // --- /var -------------------------------------------------------------------------------------
 #define CARD_VAR            "/var"
@@ -42,6 +48,6 @@
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
 #define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
-#define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua
+#define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua: <this>/<uid>
 
 #endif

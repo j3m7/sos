@@ -140,6 +140,10 @@ void cron_port_show(int64_t t, char *buf, unsigned len) {
 uint32_t cron_port_card(void) {
     return card;
 }
+static bool not_adopted;            // the card isn't adopted: no entry starts
+bool cron_port_card_adopted(void) {
+    return !not_adopted;
+}
 uint32_t cron_port_zone(void) {
     return (uint32_t)zone_id;
 }
@@ -544,6 +548,7 @@ static void fresh(void) {
     now_us = 1000000000u;
     zone_offset = 0;
     card = 1;
+    not_adopted = false;
     for (int i = 0; i < 3; i++)
         fs[i].len = CRON_FILE_NONE;
     fs_ops_left = -1;
@@ -771,6 +776,28 @@ TEST(a_due_entry_runs_with_its_output_in_the_log) {
     CHECK(shell_nth(2) == NULL);                        // con, ssh: the runner has left the list
     CHECK(says(&con, &con_chan, "cron", "next: 2026-12-03 10:02 UTC; last: 2026-12-03 10:01 UTC, ok after 0 s"));
     log_clear();
+    pass(60);
+    CHECK(in_log("cron: entry 1 'pwdx' started"));
+    cron_reset();
+}
+
+// Nothing runs from a card that isn't adopted (permissions.md §6): a due entry, `cron run`, `at
+// boot`; said once for the card. Adopted again, the next tick runs it.
+TEST(nothing_runs_from_a_card_that_isnt_adopted) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- pwdx", "added"));
+    not_adopted = true;
+    log_clear();
+    pass(55);                                           // to 10:01:00: due
+    CHECK(!in_log("started"));
+    CHECK(in_log("cron: no entry runs from this card: it isn't adopted ('sd info')"));
+    CHECK(!cron_task_running());
+    log_clear();
+    CHECK(run_now(1));
+    CHECK(!in_log("started"));
+    CHECK(!in_log("isn't adopted"));                    // said once for this card
+    CHECK(!cron_task_running());
+    not_adopted = false;
     pass(60);
     CHECK(in_log("cron: entry 1 'pwdx' started"));
     cron_reset();
@@ -1854,6 +1881,7 @@ TEST_MAIN(
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
+    RUN(nothing_runs_from_a_card_that_isnt_adopted);
     RUN(one_task_at_a_time);
     RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);

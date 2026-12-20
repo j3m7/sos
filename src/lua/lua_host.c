@@ -1792,6 +1792,13 @@ static void autorun_check(void) {
         return;
     }
     autorun_done = true;
+    // Nothing runs from a card that isn't adopted (docs/design/permissions.md §6): it could
+    // come from a computer or another board.
+    if (fs_card_not_adopted()) {
+        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: the card isn't adopted "
+                "('sd info')", AUTORUN_PATH);
+        return;
+    }
     lua_stat_t st;
     fs_err_t found = stat_at(AUTORUN_PATH, &st);
     if (found != FS_OK) {

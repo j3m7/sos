@@ -742,7 +742,7 @@ bool mail_sync_start(mail_sync_t *y, mail_session_t *s, const mail_sync_opts_t *
     y->ix_on = y->ix_pend_cap > 0 && o->state_file &&
                mail_index_path(o->state_file, true, ip, sizeof(ip));
     if (cap == 0 || !o->who || !o->folder || !o->folder_len || !o->maildir || !o->state_file ||
-        !stage_dir_for(o->state_file)) {
+        !stage_dir_for(o->who, o->state_file, NULL, 0)) {
         fail(y, "the sync's options aren't valid", NULL);
         return false;
     }

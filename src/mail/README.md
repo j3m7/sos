@@ -43,8 +43,8 @@ settings for any shell's mail, and go as `FS_SYSTEM` (as tls reads its roots). `
 `answered.c` work under `/var/mail` as the cred of the shell that started the mail work
 (`files_cred()`): `mail_change_t.who`, and a `who` argument to `mail_targets_add()` and the
 `mail_answered_*()` calls. Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`,
-`mail read` and the other commands' message lookup), `mime_view.c` (the render and its view file
-in `/var/tmp`) and `mail_save.c` go through the layer as the shell that runs the command
+`mail read` and the other commands' message lookup), `mime_view.c` (the render and its view file,
+private, in the user's staging directory `/var/tmp/<uid>`) and `mail_save.c` go through the layer as the shell that runs the command
 (`files_cred()`), taken once when the job starts. `mail_send.c` (`mail compose`, `mail drafts`,
 `mail send`, `mail reply`) does the same: `mail send` keeps its shell's cred with the question
 (`pending_t.who`) for the build, the send that follows and the settle, and passes it to every

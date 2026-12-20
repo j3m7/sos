@@ -50,6 +50,9 @@ static fs_card_t card_seen;             // the backend's card id at the last cal
 // backend's id is 0 already.
 static bool unmounted;
 static fs_card_t last_mounted;          // the card id when the volume was last let go
+// Whose the card is (fs_set_card_owners()), for the card `owners_card` alone: 0 is none.
+static fs_owners_t owners;
+static fs_card_t owners_card;
 
 // The volume is let go: the card it was is kept for fs_card_last().
 static void let_go(void) {
@@ -159,6 +162,33 @@ bool fs_may_change(const fs_cred_t *who, const char *path) {
 
 bool fs_cred_is_root(const fs_cred_t *who) {
     return (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM)) != 0;
+}
+
+// The card seen last (follow_card() first, where the card mounted now must decide).
+static fs_owners_t owners_seen(void) {
+    return !unmounted && owners_card && owners_card == card_seen ? owners : FS_OWNERS_UNSET;
+}
+
+static bool not_adopted(fs_owners_t o) {
+    return o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER;
+}
+
+fs_owners_t fs_card_owners(void) {
+    fs_enter();
+    follow_card();
+    fs_owners_t o = owners_seen();
+    fs_leave();
+    return o;
+}
+
+bool fs_card_not_adopted(void) {
+    return not_adopted(fs_card_owners());
+}
+
+// The refusal on a card that isn't adopted (permissions.md §6): every ordinary credential, on
+// every path. Asked after follow_card(), so it is the card mounted now that decides.
+static bool card_refuses(const fs_cred_t *who) {
+    return !fs_cred_is_root(who) && not_adopted(owners_seen());
 }
 
 // Root and the system make as uid 0, never as whatever uid their credential carries.
@@ -323,6 +353,8 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     else if ((flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC | FS_O_APPEND)) &&
              !fs_may_change(who, path))
         err = FS_ACCES;
+    else if (card_refuses(who))
+        err = FS_ACCES;
     else if (!backend)
         err = FS_NOCARD;
     else if (!path_ok(path))
@@ -453,11 +485,11 @@ fs_err_t fs_close_at(fs_file_t *f, int64_t mtime) {
 
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
     assert(who && path);
-    (void)who;                          // no rule limits reading yet: the user model's (§4.1)
     memset(st, 0, sizeof *st);
     fs_enter();
     follow_card();
-    fs_err_t err = !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
+    // No rule limits reading yet (the user model's, §4.1), but a card that isn't adopted.
+    fs_err_t err = card_refuses(who) ? FS_ACCES : !backend ? FS_NOCARD : !path_ok(path) ? FS_INVAL : backend->stat(path, st);
     fs_leave();
     return err;
 }
@@ -481,7 +513,10 @@ fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path) {
     fs_err_t err = FS_NOCARD;
     if (backend) {
         int rec = record_free();
-        err = rec < 0 ? FS_NFILE : !path_ok(path) ? FS_INVAL : backend->opendir(&d->store, path);
+        err = rec < 0              ? FS_NFILE
+              : card_refuses(who)  ? FS_ACCES
+              : !path_ok(path)     ? FS_INVAL
+                                   : backend->opendir(&d->store, path);
         if (err == FS_OK)
             record_fill(rec, &d->part, d, who, true);
     }
@@ -554,6 +589,8 @@ static fs_err_t change_ready(const fs_cred_t *who, const char *path) {
     if (!fs_may_change(who, path))
         return FS_ACCES;
     follow_card();
+    if (card_refuses(who))
+        return FS_ACCES;
     return !backend ? FS_NOCARD : path_ok(path) ? FS_OK : FS_INVAL;
 }
 
@@ -775,6 +812,14 @@ void fs_no_card(fs_why_t *why) {
         why_nocard(why);
 }
 
+void fs_set_card_owners(fs_owners_t o) {
+    fs_enter();
+    follow_card();
+    owners = o;
+    owners_card = unmounted ? 0 : card_seen;
+    fs_leave();
+}
+
 void fs_card_event(fs_card_event_t e) {
     fs_enter();
     if (backend && backend->card_event)
@@ -871,6 +916,11 @@ static const char *const words[] = {
 };
 
 const char *fs_strerror(fs_err_t err) {
+    // On a card that isn't adopted every refusal an ordinary user meets is that one (fs.h).
+    // Words only: the card as the last call saw it, with no call into the backend.
+    fs_owners_t o = owners_seen();
+    if (err == FS_ACCES && not_adopted(o))
+        return o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY;
     if ((unsigned)err < sizeof words / sizeof words[0] && words[err])
         return words[err];
     return "Unknown";

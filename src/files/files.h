@@ -65,6 +65,11 @@ const fs_cred_t *files_cred_of(uint16_t uid);
 // without a record of their own is refused and never works as "nobody".
 const fs_cred_t *files_cred_own(uint16_t uid);
 
+// Where a user's shell and SFTP session start, and `cd` alone goes (docs/design/permissions.md
+// §5): /home/<name> when it is a directory of theirs the user's credential can reach, else "/"
+// (root, no card, a card that isn't adopted, no home yet). Into `out` (`cap` bytes).
+void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap);
+
 // The name of the user with `uid` for `ls -l` ("root" for 0), or NULL if none has it: the users
 // table's (modes.c). files.c's own, weak, says NULL, for a build without modes.c (the host tests
 // that don't link it): then every owner shows as its number.

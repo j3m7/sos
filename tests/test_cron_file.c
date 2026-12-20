@@ -124,6 +124,24 @@ TEST(write_and_read) {
     CHECK(why == NULL);
 }
 
+static unsigned mode_of(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.mode & 07777u : 0xffffu;
+}
+
+// The table is private (permissions.md §5: 0600): written so, and a .part takes the mode of the
+// table it is renamed over, 0600 for a new one.
+TEST(the_table_is_private) {
+    fresh();
+    CHECK(cron_port_write(TAB, "x\n", 2) == NULL);
+    CHECK_EQ(mode_of(TAB), 0600u);
+    CHECK(cron_port_write(TAB ".part", "y\n", 2) == NULL);
+    CHECK_EQ(mode_of(TAB ".part"), 0600u);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, TAB, 0640), FS_OK);            // root chose another
+    CHECK(cron_port_write(TAB ".part", "z\n", 2) == NULL);
+    CHECK_EQ(mode_of(TAB ".part"), 0640u);
+}
+
 TEST(read_too_long) {
     fresh();
     CHECK(cron_port_write(TAB, "0123456789", 10) == NULL);
@@ -194,4 +212,5 @@ TEST(asks_as_console) {
 }
 
 TEST_MAIN(RUN(read_missing); RUN(write_and_read); RUN(read_too_long); RUN(write_refused);
+          RUN(the_table_is_private);
           RUN(rename_and_unlink); RUN(asks_as_console);)

@@ -29,6 +29,9 @@ uint32_t cron_port_zone(void);
 
 // The mounted card's id (fs_card_id()); 0 with no card mounted.
 uint32_t cron_port_card(void);
+// False on a card that isn't adopted (fs_card_not_adopted(), docs/design/permissions.md §6):
+// no entry starts.
+bool cron_port_card_adopted(void);
 
 // Files on the card, for /var/conf/cron.tab and its .part and .old (cron.c writes the table
 // through them in an order a crash can't lose it in).

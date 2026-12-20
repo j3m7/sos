@@ -53,6 +53,7 @@
 #include "fs/ext4_format.h"
 #include "fs/ext4_mem.h"
 #include "files/stage.h"
+#include "files/owners.h"
 #include "files/sd_probe.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
@@ -777,6 +778,10 @@ static void sweep_say(const char *line, void *arg) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
 }
 
+// The mount a format makes (format_after()): its owners' step waits for the layout.
+static bool formatting;
+static void owners_step(void);
+
 // The card is held, unmounted, by a card job (sdcard_hold_begin()): nothing else may reach the
 // card, so nothing mounts it, and the other `sd` commands refuse.
 static bool checking;
@@ -1032,14 +1037,44 @@ static bool mount(shell_t *sh) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
            "sd: mounted %s%s in %lu ms", mounted_kind,
            card_kind == KIND_ENCRYPTED ? " (encrypted)" : "", (unsigned long)ms);
-    // Empty the staging directories (docs/design/fs-layout.md §4): a few small files at most,
-    // before anything can stage a new one. Part of the mount, so a long call too: over ext4 each
-    // removal is a journal transaction of several block writes.
+    // Whose the card is, and on one that is this configuration's the repair, the homes and the
+    // sweep (files/owners.h): before anything can stage a new file. Not for the card a format has
+    // just made, which has no /sys/owners yet: format_after() does it once the layout is there.
+    if (!formatting)
+        owners_step();
+    return true;
+}
+
+// The card's owners (files/owners.h, docs/design/permissions.md §6), at every mount: the file
+// layer told whether the card is adopted, and on one that is the layout put right, each user's
+// home and staging directory made or put right, and the staging directories emptied. Part of the
+// mount, so a long call too: over ext4 each change is a journal transaction of several block
+// writes.
+static void owners_step(void) {
+    uint8_t id[CARDKEY_OWNERS_ID_LEN];
+    bool have = cardkey_owners_id(id);
+    const sos_config_t *c = settings();
+    owners_user_t users[CONFIG_MAX_USERS];
+    unsigned n = 0;
+    for (unsigned i = 0; i < c->user_count && n < CONFIG_MAX_USERS; i++)
+        if (c->users[i].uid)
+            users[n++] = (owners_user_t){ .uid = c->users[i].uid, .name = c->users[i].name,
+                                          .cred = files_cred_own(c->users[i].uid) };
     bool was_long = long_call;
     long_call = true;
-    stage_sweep(&FS_SYSTEM, sweep_say, NULL);
+    owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
     long_call = was_long;
-    return true;
+}
+
+fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
+    if (!card.state.mounted || checking)
+        return FS_NOCARD;
+    owners_user_t u = { .uid = uid, .name = name, .cred = files_cred_own(uid) };
+    bool was_long = long_call;
+    long_call = true;
+    fs_err_t err = owners_user_add(&u, sweep_say, NULL);
+    long_call = was_long;
+    return err;
 }
 
 static void cmd_info(shell_t *sh) {
@@ -1076,6 +1111,13 @@ static void cmd_info(shell_t *sh) {
     } else {
         shell_printf(sh, "crypt:  none (a plain card)\n");
     }
+    // Whose the card is (docs/design/permissions.md §6).
+    fs_owners_t o = fs_card_owners();
+    if (o == FS_OWNERS_OURS)
+        shell_printf(sh, "owners: this configuration's (adopted)\n");
+    else if (o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER)
+        shell_printf(sh, "owners: not adopted, root's alone, nothing runs from it: %s\n",
+                     o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);
     if (err != FS_OK) {
         shell_printf(sh, "free:   can't read the free space: %s\n", why.words);
         return;
@@ -1682,21 +1724,38 @@ static void format_after(shell_t *sh, bool failed) {
     // longer than SOS_WATCHDOG_MS.
     bool was_long = long_call;
     long_call = true;
-    if (mount(sh)) {
-        // The layout's directories (docs/design/fs-layout.md §5): /sys and /var with the
-        // stores' places, the staging directories and the inbox, so nothing waits for a
-        // console mkdir. A fixed list: the firmware's to make (FS_SYSTEM).
+    formatting = true;
+    bool mounted = mount(sh);
+    formatting = false;
+    if (mounted) {
+        // The layout's directories (docs/design/permissions.md §5): /home, /sys and /var with
+        // the stores' places, the staging directories and the inbox, each root's at its mode,
+        // so nothing waits for a console mkdir. A fixed list: the firmware's to make (FS_SYSTEM).
+        // Then /sys/owners, the configuration's id (§6), and the mount's owners' step, which now
+        // finds the card this configuration's and makes the users' homes.
         char where[STAGE_WHERE_MAX];
         fs_err_t lr = stage_make_layout(&FS_SYSTEM, where, sizeof(where));
         if (lr != FS_OK)
             sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: making the layout after a format failed: "
                    "%s: %s", where[0] ? where : "?", fs_strerror(lr));
+        uint8_t id[CARDKEY_OWNERS_ID_LEN];
+        fs_err_t ow = lr != FS_OK              ? lr
+                      : !cardkey_owner_ready() || !cardkey_owners_id(id) ? FS_NOMEM
+                                                                         : owners_write(id);
+        if (lr == FS_OK && ow != FS_OK)
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: writing %s after a format failed: %s",
+                   CARD_OWNERS, ow == FS_NOMEM ? "no configuration id (owner secret)"
+                                               : fs_strerror(ow));
+        owners_step();
         if (sh) {
             if (lr == FS_OK)
-                shell_printf(sh, "made /sys and /var (the layout SOS keeps its data in)\n");
+                shell_printf(sh, "made /home, /sys and /var (the layout SOS keeps its data in)\n");
             else
                 shell_printf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
                              lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
+            if (lr == FS_OK && ow != FS_OK)
+                shell_printf(sh, "writing %s failed: the card is for root alone until it is "
+                                 "formatted again\n", CARD_OWNERS);
             cmd_info(sh);
         }
     }

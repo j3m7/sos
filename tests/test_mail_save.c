@@ -212,9 +212,11 @@ static bool save(const char *msg, const char *part, bool force) {
     CHECK_EQ(stub_bad_releases, 0);
     CHECK(!locked);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    char stage[STAGE_DIR_MAX];              // the shell's own staging directory
+    stage_user_dir(files_cred(&sh), stage, sizeof(stage));
     if (holds_see_swap)                     // the stage saw the swap too: another card's .new
-        clear_dir("/var/tmp");              // is left alone (#446); here it is the same disk
-    CHECK_EQ(count_dir("/var/tmp"), 0u);    // nothing left in the stage
+        clear_dir(stage);                   // is left alone (#446); here it is the same disk
+    CHECK_EQ(count_dir(stage), 0u);         // nothing left in the stage
     return failed_calls == 0;
 }
 

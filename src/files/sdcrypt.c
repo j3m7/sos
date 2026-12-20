@@ -46,15 +46,16 @@ static void state_free(void *p, size_t size) {
 _Static_assert(SDCRYPT_DEVKEY_LEN == WC_SHA256_DIGEST_SIZE,
                "the card key is an HMAC-SHA256 output");
 
-int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
-                     const uint8_t owner[SDCRYPT_OWNER_LEN]) {
+// HMAC-SHA256(key, msg) into out (32 bytes): SDCRYPT_OK, else out zeroed.
+static int hmac32(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t *key, unsigned key_len,
+                  const uint8_t *msg, unsigned msg_len) {
     sdcrypt_wipe(out, SDCRYPT_DEVKEY_LEN);
     Hmac *hmac = state_new(sizeof(*hmac));
     if (!hmac)
         return SDCRYPT_NO_MEMORY;
     bool init = wc_HmacInit(hmac, NULL, INVALID_DEVID) == 0;
-    bool ok = init && wc_HmacSetKey(hmac, WC_SHA256, base, SDCRYPT_DEVKEY_LEN) == 0 &&
-              wc_HmacUpdate(hmac, owner, SDCRYPT_OWNER_LEN) == 0 && wc_HmacFinal(hmac, out) == 0;
+    bool ok = init && wc_HmacSetKey(hmac, WC_SHA256, key, key_len) == 0 &&
+              wc_HmacUpdate(hmac, msg, msg_len) == 0 && wc_HmacFinal(hmac, out) == 0;
     if (init)
         wc_HmacFree(hmac);
     state_free(hmac, sizeof(*hmac));
@@ -63,6 +64,20 @@ int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT
         return SDCRYPT_FAILED;
     }
     return SDCRYPT_OK;
+}
+
+int sdcrypt_wrap_key(uint8_t out[SDCRYPT_DEVKEY_LEN], const uint8_t base[SDCRYPT_DEVKEY_LEN],
+                     const uint8_t owner[SDCRYPT_OWNER_LEN]) {
+    return hmac32(out, base, SDCRYPT_DEVKEY_LEN, owner, SDCRYPT_OWNER_LEN);
+}
+
+int sdcrypt_owners_id(uint8_t out[SDCRYPT_OWNERS_ID_LEN], const uint8_t owner[SDCRYPT_OWNER_LEN]) {
+    static const char label[] = SDCRYPT_OWNERS_ID_LABEL;
+    uint8_t mac[SDCRYPT_DEVKEY_LEN];
+    int r = hmac32(mac, owner, SDCRYPT_OWNER_LEN, (const uint8_t *)label, sizeof(label) - 1);
+    memcpy(out, mac, SDCRYPT_OWNERS_ID_LEN);
+    sdcrypt_wipe(mac, sizeof(mac));
+    return r;
 }
 
 void sdcrypt_wipe(void *p, unsigned len) {

@@ -50,3 +50,15 @@ bool cardkey_ensure(void) {
     // encrypted under a key that would be gone at the next boot (#372).
     return settings_has_owner_secret() || (settings_save() && settings_has_owner_secret());
 }
+
+_Static_assert(CARDKEY_OWNERS_ID_LEN == SDCRYPT_OWNERS_ID_LEN, "the id's size");
+
+bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]) {
+    memset(out, 0, CARDKEY_OWNERS_ID_LEN);
+    return settings_has_owner_secret() &&
+           sdcrypt_owners_id(out, settings()->owner_secret) == SDCRYPT_OK;
+}
+
+bool cardkey_owner_ready(void) {
+    return settings_has_owner_secret() || (settings_save() && settings_has_owner_secret());
+}

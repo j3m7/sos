@@ -489,7 +489,9 @@ includes, no SOS warnings).
 Files SOS keeps under `/sys`, `/var/conf`, `/var/mail` and `/var/lua` are written through a
 stage (docs/design/fs-layout.md §4):
 - **`stage_open()`** opens `<tmp>/<n>.new` in the staging directory with the target's protection
-  (`stage_dir_for()`: `/sys/tmp`, `/var/conf/tmp` or `/var/tmp`). `<n>` is 8 hex digits, a
+  (`stage_dir_for()`, which takes the cred: `/sys/tmp`, `/var/conf/tmp`, or for `/var/mail` and
+  `/var/lua` the stager's own `/var/tmp/<uid>`, made 0700 and theirs if missing, root's and the
+  system's `/var/tmp/0`: permissions.md §5). `<n>` is 8 hex digits, a
   counter; `.new` is created only if new. The caller writes with `fs_write(&st.f, ...)`.
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
   every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
@@ -509,8 +511,9 @@ stage (docs/design/fs-layout.md §4):
   to the ext4 backend's removal directory, which removes it (ext4.md §5.2, patch 3). A cut leaves
   the old file or the new one at the target. **`stage_commit_new()`** never replaces
   (`FS_EXIST`). **`stage_abort()`** removes `.new`.
-- **`stage_sweep()`** runs at each mount (`sdcard.c`, after the mount line). It empties the three
-  staging directories, at most 16 files a directory and mount: a `.new` a cut left, and the
+- **`stage_sweep()`** runs at each mount of an adopted card (`owners_mount()`, below). It empties
+  `/sys/tmp`, `/var/conf/tmp` and the files at `/var/tmp`'s top, and **`stage_sweep_dir()`** one
+  user's `/var/tmp/<uid>` as that user, at most 16 files a directory and mount: a `.new` a cut left, and the
   `.dst`, `.old` and `.new` files an image from before the replace by one rename left, which it
   removes and never acts on. It logs only a directory it can't read, or no memory to sweep
   (`sd: staging: ...`).
@@ -523,6 +526,31 @@ later.
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
 the old file or the new one, whole, that the old file a replace displaced doesn't stay in the
 removal directory, and runs `e2fsck -fn` on every cut image.
+
+- **The layout** (`stage_layout()`): each directory of permissions.md §5 with its mode, all root's.
+  `stage_make_layout()` makes it for `sd format`, narrows the top and `lost+found`, and
+  `stage_put_right()` sets a directory's owner and mode only where they differ.
+
+## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
+
+docs/design/permissions.md §5, §6. `sd format` writes `/sys/owners` (`owners_write()`): the
+configuration's id, 8 bytes from the owner secret (`cardkey_owners_id()`), as 16 hex digits.
+At every mount `sdcard.c` calls `owners_mount()` with the id and the configuration's users:
+- the file is compared (`owners_read()`) and the layer told (`fs_set_card_owners()`): a card
+  without it, or naming another configuration, is *not adopted*. The layer then refuses every
+  ordinary credential on every path (`FS_ACCES`, worded by `fs_strerror()`: src/fs/README.md),
+  and nothing runs from it: cron (`cron_port_card_adopted()`) and the boot script ask
+  `fs_card_not_adopted()`. Nothing below touches such a card;
+- the layout is put right (made where missing, owner and mode where they differ), and each
+  user's home (`/home/<name>`) and staging directory (`/var/tmp/<uid>`; root's `/var/tmp/0`)
+  made 0700 and theirs, or put right; one whose owner is someone else is left alone. Each change
+  goes to the log (`sd: owners: ...`);
+- the sweep: `stage_sweep()` as the system, then each `/var/tmp/<uid>` as its user's own record
+  (`files_cred_own()`), as the system when the number is no user now, not at all for a user with
+  no record this boot.
+`owners_user_add()` is `user add`'s part (`sdcard_owners_user_added()`), on a mounted adopted card.
+`files_home_dir()` (files.c) is where a user's shell, SFTP session and `cd` alone start: the home
+when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 twin.
 
 ## `path.c`: paths (pure C, host tested)
 

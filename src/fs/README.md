@@ -51,7 +51,11 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   (both names), `fs_mkdir()`, `fs_set_times()`, `fs_set_mode()` and `fs_set_owner()` refuse a
   protected path (`path_is_protected()`) with `FS_ACCES` before anything else, unless the cred
   has `FS_CRED_ROOT` or `FS_CRED_SYSTEM` (`fs_may_change()`; the flag, never the uid):
-  `files_write_allowed()` asks the same rule first, which no caller can forget now. Who has
+  `files_write_allowed()` asks the same rule first, which no caller can forget now. **A card that isn't
+  adopted** (docs/design/permissions.md §6; `fs_set_card_owners()` in `fs_vol.h`, set by
+  `files/owners.c` at mount, for that card alone): `fs_open()`, `fs_stat()`, `fs_opendir()` and
+  every changing call refuse every cred without either flag with `FS_ACCES` (`card_refuses()`),
+  whatever the path, and `fs_strerror(FS_ACCES)` gives §6's words while it is mounted. Who has
   which credential: `files_cred()` and `files_cred_of()` (`src/files`, docs/design/users.md §7).
   `FS_ROOT` is root's, `FS_USER` is "nobody" (uid and gid 65534), every other user has a record of
   their own with no flag. A file or directory the backend makes is its maker's: the layer gives
