@@ -14,8 +14,13 @@ import time
 
 SECTION = "15"
 DIR = "/smoke-lua"
-FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "f.txt", "a.lua", "side.lua", "main.lua",
+FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "tick.txt", "f.txt", "a.lua", "side.lua", "main.lua",
          "ask.lua"]
+
+
+def is_root(ssh):
+    """Whether this login is root's: dmesg, the log, is root's alone (permissions.md §4)."""
+    return ssh._login_name() == "root"
 
 
 def mark(ssh, name):
@@ -68,7 +73,8 @@ def arguments():
                 break
             time.sleep(1)
         want = "/smoke-lua/a.lua wait two words " + " ".join(["0123456789"] * 4) + " 0..."
-        if want + ": in the background" not in ps:
+        # "...: started by <user>, in the background" (the starter is named since step 4)
+        if not re.search(re.escape(want) + r": started by \S+, in the background", ps):
             return False, f"lua ps doesn't show the words as expected: {ps[:200]!r}"
         return True, ""
     return check
@@ -132,7 +138,9 @@ def background():
     def check(ssh):
         if re.search(r"\S+\.lua", ssh.run("lua ps")):
             return True, "skipped: a script already runs in the background"
-        ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") end)' > /smoke-lua/tick.lua")
+        # The tick goes to the log (root reads it with dmesg) and to a file of the script's own.
+        ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") "
+                "sos.write(\"/smoke-lua/tick.txt\", \"smoke tick\") end)' > /smoke-lua/tick.lua")
         mark(ssh, "tick.lua")
         ssh.run("lua -b /smoke-lua/tick.lua")
         ps = ssh.run("lua ps")
@@ -140,7 +148,8 @@ def background():
             ssh.run("lua stop")
             return False, f"lua ps doesn't list it: {ps[:200]!r}"
         time.sleep(5)
-        log = ssh.run("dmesg -f user | tail 5")
+        # The log is root's (dmesg); an ordinary login sees the tick in the script's own file.
+        log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
         ssh.run("lua stop")
         after = ssh.run("lua ps")
         if "smoke tick" not in log:

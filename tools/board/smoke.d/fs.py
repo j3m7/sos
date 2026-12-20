@@ -93,6 +93,10 @@ def card_health(ssh):
         if stale:
             return True, f"the card check last ran with the card unusable ({stale}); not since"
         return False, line[:160]
+    if m.group(1) == "WARN" and "approved roots.pem missing" in line:
+        # A freshly formatted card has no approved roots (tls roots): a WARN about that, not
+        # about /sys/log.
+        return True, "WARN: approved roots.pem missing (a fresh card); not about /sys/log"
     ok = m.group(1) == "PASS" and "/sys/log ok" in line
     return ok, "" if ok else line[:160]
 
@@ -111,7 +115,9 @@ def conf_step(cmd):
 
 
 STEPS = [
-    ("logs in /sys/log", ("ls /sys/log", [r"daemon\.log", r"auth\.log"])),
+    # /sys/log is root's at 0700: root lists it, an ordinary login is refused.
+    ("logs in /sys/log", only_for("log", {"root": ("ls /sys/log", [r"daemon\.log", r"auth\.log"]),
+                                          "user": refused("ls /sys/log")})),
     ("health card: /sys/log", card_health),
     ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [r"^/var/lua/lib/\?\.lua;"])),
     ("old store paths gone", old_paths_gone),
