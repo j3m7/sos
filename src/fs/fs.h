@@ -311,11 +311,10 @@ fs_owners_t fs_card_owners(void);
 // True on a card that isn't adopted (FS_OWNERS_NONE or _OTHER): nothing runs from it (no boot
 // script, no scheduled entry) and nothing repairs it.
 bool fs_card_not_adopted(void);
-// The words of a refusal on a card that isn't adopted. Until `sd adopt` (§15 step 5) the remedy
-// for both is the same.
+// The words of a refusal on a card that isn't adopted: another configuration's card is `sd adopt`'s
+// (§6); one without the file is copied off and formatted (§2.2).
 #define FS_OWNERS_NONE_WHY  "the card was made before owners: root copies off and runs 'sd format'"
-#define FS_OWNERS_OTHER_WHY "the card's owners aren't this configuration's: root copies off and " \
-                            "runs 'sd format'"
+#define FS_OWNERS_OTHER_WHY "the card's owners aren't this configuration's: root runs 'sd adopt'"
 fs_err_t fs_space(uint64_t *total, uint64_t *free_bytes);
 
 // The SRAM the file system may still take for its own use (ext4's cache and transactions, up to

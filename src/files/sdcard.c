@@ -54,6 +54,7 @@
 #include "fs/ext4_mem.h"
 #include "files/stage.h"
 #include "files/owners.h"
+#include "cron/cron.h"
 #include "files/sd_probe.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
@@ -1050,16 +1051,22 @@ static bool mount(shell_t *sh) {
 // home and staging directory made or put right, and the staging directories emptied. Part of the
 // mount, so a long call too: over ext4 each change is a journal transaction of several block
 // writes.
-static void owners_step(void) {
-    uint8_t id[CARDKEY_OWNERS_ID_LEN];
-    bool have = cardkey_owners_id(id);
+// This configuration's users, root aside, with their own credential records.
+static unsigned owners_users(owners_user_t users[CONFIG_MAX_USERS]) {
     const sos_config_t *c = settings();
-    owners_user_t users[CONFIG_MAX_USERS];
     unsigned n = 0;
     for (unsigned i = 0; i < c->user_count && n < CONFIG_MAX_USERS; i++)
         if (c->users[i].uid)
             users[n++] = (owners_user_t){ .uid = c->users[i].uid, .name = c->users[i].name,
                                           .cred = files_cred_own(c->users[i].uid) };
+    return n;
+}
+
+static void owners_step(void) {
+    uint8_t id[CARDKEY_OWNERS_ID_LEN];
+    bool have = cardkey_owners_id(id);
+    owners_user_t users[CONFIG_MAX_USERS];
+    unsigned n = owners_users(users);
     bool was_long = long_call;
     long_call = true;
     owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
@@ -1075,6 +1082,66 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     fs_err_t err = owners_user_add(&u, sweep_say, NULL);
     long_call = was_long;
     return err;
+}
+
+static bool files_in_use(shell_t *sh);
+
+// A line of `sd adopt`'s report: to the person and to the log, where root's change is recorded
+// (users.md §8.4).
+static void adopt_say(const char *line, void *arg) {
+    shell_t *sh = arg;
+    shell_printf(sh, "%s\n", line);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: %s", line);
+}
+
+// `sd adopt` (docs/design/permissions.md §6), root's alone: a card whose /sys/owners names another
+// configuration is taken for this one (files/owners.c, owners_adopt()). Not on a card without the
+// file, which is copied off and formatted (§2.2). Long: each change is a journal transaction, so
+// it runs as the mount's owners' step does.
+static void cmd_adopt(shell_t *sh, const char *extra) {
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, "sd adopt");
+        return;
+    }
+    if (extra) {
+        shell_eprintf(sh, "usage: sd adopt\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    if (!mount(sh)) {
+        shell_eprintf(sh, "sd adopt: no card is mounted\n");
+        shell_job_failed(sh);
+        return;
+    }
+    uint8_t id[CARDKEY_OWNERS_ID_LEN];
+    bool have = cardkey_owner_ready() && cardkey_owners_id(id);
+    owners_user_t users[CONFIG_MAX_USERS];
+    unsigned n = owners_users(users);
+    owners_adopt_report_t rep;
+    bool was_long = long_call;
+    long_call = true;
+    owners_adopt_result_t r = owners_adopt(files_cred(sh), have ? id : NULL, users, n,
+                                           cron_switch_all_off, adopt_say, sh, &rep);
+    long_call = was_long;
+    if (r == OWNERS_ADOPT_DONE) {
+        shell_log_change(sh, "sd: adopt: %u home%s kept, %u given to root, %u scheduled entr%s "
+                             "switched off, %u staging director%s emptied (%u files), %u "
+                             "top-level entr%s not root's", rep.homes_kept,
+                         rep.homes_kept == 1 ? "" : "s", rep.homes_taken, rep.entries_off,
+                         rep.entries_off == 1 ? "y" : "ies", rep.staging_emptied,
+                         rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
+                         rep.loose == 1 ? "y" : "ies");
+        shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
+                         "(or remove it), look at the entries 'cron' lists before 'cron enable', "
+                         "and hand out or remove what 'sd adopt' named at the top of the card\n");
+        return;
+    }
+    if (r != OWNERS_ADOPT_ALREADY)
+        shell_log_change(sh, "sd: adopt refused or failed: homes given to root so far %u",
+                         rep.homes_taken);
+    shell_job_failed(sh);
 }
 
 static void cmd_info(shell_t *sh) {
@@ -2749,6 +2816,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_speed(sh, arg);
     else if (!strcmp(sub, "format"))
         cmd_format(sh, arg, arg2);
+    else if (!strcmp(sub, "adopt"))
+        cmd_adopt(sh, arg);
     else if (!strcmp(sub, "check"))
         cmd_check(sh, arg, arg2);
     else if (!strcmp(sub, "scan"))
@@ -2790,7 +2859,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
+                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
                           "detect|group"
                           SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);

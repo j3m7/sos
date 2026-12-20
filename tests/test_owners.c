@@ -5,7 +5,8 @@
 // through the file layer on its card in memory (src/fs/fs_mem.c), built again over ext4 as its
 // twin: the layout's modes after a format, the configuration's id in /sys/owners (missing,
 // another's, ours) with the layer's refusal of every ordinary credential on a card that isn't
-// adopted, the repair at mount, the users' homes and staging directories, and the sweep per user.
+// adopted, the repair at mount, the users' homes and staging directories, and the sweep per user,
+// and `sd adopt` (owners_adopt()) on a card of another configuration.
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -292,6 +293,178 @@ TEST(staging_per_user_and_its_sweep) {
     CHECK_EQ(fs_mem_dirs_open(NULL), 0);
 }
 
+// --- sd adopt ---------------------------------------------------------------------------------
+
+static unsigned cron_asked;
+static unsigned cron_has = 3;
+static const char *cron_why;
+
+static const char *cron_off(unsigned *count) {
+    cron_asked++;
+    *count = cron_why ? 0 : cron_has;
+    return cron_why;
+}
+
+// A directory of the card of another configuration: made as the system, then given to `uid`.
+static void old_dir(const char *path, unsigned uid, unsigned mode) {
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, (uint16_t)uid, (uint16_t)uid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, mode), FS_OK);
+}
+
+static void old_file(const char *path, unsigned uid) {
+    CHECK_EQ(fs_mem_put(path, "old", 3), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, (uint16_t)uid, (uint16_t)uid), FS_OK);
+}
+
+// A card of the configuration before: alice (1000) kept her name and number; dave was 1001, whom
+// bob (1001, new here) now shares a number with; erin (1002) and bob's own old home (1005) are no
+// user's here; and what each left in a staging directory and at the top.
+static void former_card(void) {
+    formatted(THEIRS);
+    old_dir("/home/alice", 1000, 0700);
+    old_dir("/home/dave", 1001, 0700);
+    old_dir("/home/erin", 1002, 0750);
+    old_dir("/home/bob", 1005, 0700);
+    old_file("/home/dave/secret", 1001);
+    old_dir("/home/dave/sub", 1001, 0755);
+    old_file("/home/dave/sub/deeper", 1001);
+    old_file("/home/alice/notes", 1000);
+    old_file("/var/tmp/1000/x.new", 1000);
+    old_dir("/var/tmp/1001", 1001, 0700);
+    old_file("/var/tmp/1001/y.new", 1001);
+    old_file("/var/tmp/1001/another", 2000);        // not its user's: still goes
+    old_dir("/var/tmp/4242", 4242, 0700);
+    old_file("/var/tmp/4242/z.new", 4242);
+    old_dir("/scratch", 1000, 0755);                // loose at the top of the card
+    old_file("/loose.txt", 1002);
+    cron_asked = 0;
+    cron_has = 3;
+    cron_why = NULL;
+    said[0] = '\0';
+}
+
+TEST(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one) {
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    // alice's name and number: hers. bob's number is dave's: dave's goes to root. erin has no
+    // user. /home/bob has bob's name and another number.
+    CHECK(is_dir("/home/alice", 0700, 1000));
+    CHECK(is_dir("/home/dave", 0700, 0));
+    CHECK(is_dir("/home/erin", 0700, 0));
+    CHECK(is_dir("/home/bob", 0700, 0));
+    CHECK_EQ(rep.homes_kept, 1);
+    CHECK_EQ(rep.homes_taken, 3);
+    // Not walked: what is inside keeps its old numbers (and its modes).
+    CHECK_EQ(at("/home/dave/secret").uid, 1001);
+    CHECK_EQ(at("/home/dave/sub").uid, 1001);
+    CHECK_EQ(at("/home/dave/sub/deeper").uid, 1001);
+    CHECK_EQ(at("/home/alice/notes").uid, 1000);
+    // The card is this configuration's now, and bob can't reach dave's home.
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OURS);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OURS);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&BOB, "/home/dave/secret", &st), FS_OK);   // the mode isn't tested yet (§15)
+    CHECK(strstr(said, "adopt: /home/alice kept: alice's, uid 1000\n") != NULL);
+    CHECK(strstr(said, "adopt: /home/dave given to root, 0700 (was uid 1001's)") != NULL);
+    CHECK(strstr(said, "adopt: /home/erin given to root, 0700 (was uid 1002's)") != NULL);
+    CHECK(strstr(said, "adopt: /home/bob given to root, 0700 (was uid 1005's)") != NULL);
+    // The mount's part ran: bob's home name is taken (left alone, said), his staging made.
+    CHECK(strstr(said, "owners: bob's home /home/bob is uid 0's: left alone") != NULL);
+    CHECK(is_dir("/var/tmp/1001", 0700, 1001));
+}
+
+TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(cron_asked, 1);
+    CHECK_EQ(rep.entries_off, 3);
+    CHECK(strstr(said, "adopt: 3 scheduled entries switched off") != NULL);
+    // Emptied by the adopt itself, whoever's the files were.
+    CHECK(!there("/var/tmp/1000/x.new"));
+    CHECK(!there("/var/tmp/1001/y.new"));
+    CHECK(!there("/var/tmp/1001/another"));
+    CHECK(!there("/var/tmp/4242/z.new"));
+    CHECK_EQ(rep.files_removed, 4);
+    CHECK(strstr(said, "adopt: /var/tmp/1001 emptied of 2 files\n") != NULL);
+    // The top of the card that isn't root's is named, and left.
+    CHECK_EQ(rep.loose, 2);
+    CHECK(strstr(said, "adopt: /scratch is uid 1000's, left") != NULL);
+    CHECK(strstr(said, "adopt: /loose.txt is uid 1002's, left") != NULL);
+    CHECK_EQ(at("/scratch").uid, 1000);
+    CHECK(strstr(said, "adopt: done: 1 home kept, 3 given to root, 3 scheduled entries off") != NULL);
+}
+
+// The id is written last: a step that fails leaves the card not adopted, and a second run works.
+TEST(adopt_writes_the_id_last) {
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    cron_why = "the table can't be read";
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK(strstr(said, "adopt: the scheduled entries can't be switched off: the table can't") != NULL);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OTHER);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
+    refused(&ALICE, FS_OWNERS_OTHER_WHY);
+    CHECK(there("/var/tmp/1001") && there("/var/tmp/1001/y.new"));  // staging waits for the rest
+    // Again, the table readable: the homes already given are looked at once more and stay root's.
+    cron_why = NULL;
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.homes_kept, 1);
+    CHECK_EQ(rep.homes_taken, 3);
+    CHECK(is_dir("/home/dave", 0700, 0));
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OURS);
+    // And once the card is ours there is nothing to adopt.
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_ALREADY);
+    CHECK(strstr(said, "already") != NULL);
+}
+
+TEST(adopt_refuses_a_card_without_the_file) {
+    formatted(NULL);
+    old_dir("/home/alice", 1000, 0700);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/inbox", 0777), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_NONE);
+    unsigned before = changes();
+    cron_asked = 0;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_NO_FILE);
+    CHECK(strstr(said, "copies off and runs 'sd format'") != NULL);
+    CHECK_EQ(changes(), before);
+    CHECK_EQ(cron_asked, 0);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_NONE);
+    CHECK(!there("/sys/owners"));
+    CHECK(is_dir("/home/alice", 0700, 1000));
+}
+
+TEST(adopt_is_root_alone) {
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    unsigned before = changes();
+    for (const fs_cred_t *who = &ALICE; who; who = who == &ALICE ? &FS_USER : NULL) {
+        CHECK_EQ(owners_adopt(who, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+                 OWNERS_ADOPT_NOT_ROOT);
+        CHECK_EQ(changes(), before);
+        CHECK_EQ(cron_asked, 0);
+        CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
+        CHECK(is_dir("/home/dave", 0700, 1001));
+    }
+    CHECK(strstr(said, "adopt: root's alone") != NULL);
+    // The system's credential does it (the firmware); this board with no id can't.
+    CHECK_EQ(owners_adopt(&FS_SYSTEM, NULL, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK_EQ(changes(), before);
+}
+
 TEST_MAIN(
     RUN(the_layout_after_a_format);
     RUN(a_card_without_the_file_is_root_alone);
@@ -300,4 +473,9 @@ TEST_MAIN(
     RUN(the_repair_at_mount);
     RUN(homes_at_mount_and_user_add);
     RUN(staging_per_user_and_its_sweep);
+    RUN(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one);
+    RUN(adopt_switches_off_the_schedule_and_empties_the_staging_directories);
+    RUN(adopt_writes_the_id_last);
+    RUN(adopt_refuses_a_card_without_the_file);
+    RUN(adopt_is_root_alone);
 )

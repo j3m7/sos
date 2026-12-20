@@ -818,6 +818,38 @@ void cron_reset(void) {
     st.minute = -1;
 }
 
+const char *cron_switch_all_off(unsigned *count) {
+    *count = 0;
+    uint32_t card = cron_port_card();
+    if (!card)
+        return "no card is mounted";
+    if (run)
+        return "a task is running";
+    // The table as the card has it now, read again: this is the file about to change.
+    st.card = card;
+    st.unread = NULL;
+    table_load();
+    if (st.unread)
+        return st.unread;
+    unsigned off = 0;
+    for (int i = 0; i < CRON_MAX; i++)
+        if (tab[i].used && tab[i].on) {
+            tab[i].on = false;
+            off++;
+        }
+    if (!off)
+        return NULL;
+    const char *why = table_save();
+    if (why) {
+        table_load();                           // as it was: the file is unchanged
+        return why;
+    }
+    *count = off;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: sd adopt switched off %u entr%s", off,
+            off == 1 ? "y" : "ies");
+    return NULL;
+}
+
 // --- the command -------------------------------------------------------------------------------
 
 // The next run of an entry, as shown: "2026-12-03 03:15 CET", "at the next boot", ...

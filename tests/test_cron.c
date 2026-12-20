@@ -782,6 +782,41 @@ TEST(a_due_entry_runs_with_its_output_in_the_log) {
     cron_reset();
 }
 
+// `sd adopt` switches every entry off, root's too, in the file; an entry already off stays off, and
+// a table that can't be written is left as it was.
+TEST(sd_adopt_switches_every_entry_off) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 15m -- say hello", "added"));
+    CHECK(says(&con, &con_chan, "cron add at boot -- say two", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say three", "added"));
+    CHECK(says(&con, &con_chan, "cron disable 3", "disabled"));
+    not_adopted = true;
+    unsigned n_off = 99;
+    tab_write_fails = "the card is read-only";
+    CHECK(!strcmp(cron_switch_all_off(&n_off), "the card is read-only"));
+    CHECK_EQ(n_off, 0);
+    CHECK(strstr(tab_file, "1 every 15m on say hello\n"));          // as it was
+    CHECK(says(&con, &con_chan, "cron", "1 every 15m on say hello"));
+    tab_write_fails = NULL;
+    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK_EQ(n_off, 2);
+    CHECK(!strcmp(tab_file, "1 every 15m off say hello\n"
+                            "2 at boot off say two\n"
+                            "3 every 1h off say three\n"));
+    CHECK(says(&con, &con_chan, "cron", "1 every 15m off say hello"));
+    CHECK(in_log("cron: sd adopt switched off 2 entries"));
+    // Nothing on: nothing written.
+    char kept[sizeof(tab_file)];
+    memcpy(kept, tab_file, sizeof(kept));
+    tab_write_fails = "must not be written";
+    CHECK(cron_switch_all_off(&n_off) == NULL);
+    CHECK_EQ(n_off, 0);
+    CHECK(!memcmp(kept, tab_file, sizeof(kept)));
+    tab_write_fails = NULL;
+    not_adopted = false;
+    cron_reset();
+}
+
 // Nothing runs from a card that isn't adopted (permissions.md §6): a due entry, `cron run`, `at
 // boot`; said once for the card. Adopted again, the next tick runs it.
 TEST(nothing_runs_from_a_card_that_isnt_adopted) {
@@ -1894,6 +1929,7 @@ TEST_MAIN(
     RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
     RUN(nothing_runs_from_a_card_that_isnt_adopted);
+    RUN(sd_adopt_switches_every_entry_off);
     RUN(one_task_at_a_time);
     RUN(cron_run_queues_the_task_for_the_next_poll);
     RUN(the_time_limit_stops_a_task);

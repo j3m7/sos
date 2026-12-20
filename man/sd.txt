@@ -1,5 +1,6 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, test, format
+    sd - the SD card: info, speed, unmounting, check, scan, probe, test, format,
+    adopt
 
 SYNOPSIS
     sd
@@ -13,6 +14,7 @@ SYNOPSIS
     sd probe [full]                       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain]                     (root)
+    sd adopt                              (root)
     sd detect [<gpio> | off]              (change: root)
     sd group
     sd group mode off | close | sync      (root)
@@ -139,15 +141,41 @@ DESCRIPTION
     computer), or one whose file names another configuration (after 'config
     reset', or from another board), is mounted for root and the firmware
     alone: every other user is refused on every path, with 'the card was made
-    before owners: root copies off and runs 'sd format'' (or 'the card's
-    owners aren't this configuration's: ...'), and nothing runs from it: not
-    /var/lua/autorun.lua, no scheduled entry. Root copies off what is to be
-    kept (SFTP), runs 'sd format', and copies it back. At every mount of an
+    before owners: root copies off and runs 'sd format'' (a card without the
+    file) or 'the card's owners aren't this configuration's: root runs 'sd
+    adopt'', and nothing runs from it: not /var/lua/autorun.lua, no scheduled
+    entry. For a card without the file root copies off what is to be kept
+    (SFTP), runs 'sd format', and copies it back. At every mount of an
     adopted card SOS puts the layout right (each directory's owner and mode,
     where they differ), makes each user's home and staging directory
     (/var/tmp/<uid>) if missing, and empties the staging directories; the
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
+
+    'sd adopt' (root) takes a card whose file names another configuration for
+    this one, in this order: a home (a directory of /home) is kept only if a
+    user of this configuration has both its name and its owner's number;
+    every other home directory is given to root, and stays 0700 (what is
+    inside keeps its old numbers; only root reaches it); every scheduled
+    entry is switched off, root's too ('cron' lists them: look at each before
+    'cron enable'); every staging directory is emptied; and it lists what it
+    kept and what it took, and names the top-level entries of the card that
+    aren't root's. Last it writes this configuration's id to /sys/owners and
+    mounts the card as adopted, so the repair and the users' homes run as at
+    any mount. Root then hands out what was taken ('chown -R', 'rm -r'). A
+    step that fails leaves the card as it was, not adopted, and 'sd adopt'
+    can be run again. It refuses a card without the file (made before
+    owners, or on a computer): on it 'root's' says nothing about who wrote a
+    file, so copy off what is to be kept and run 'sd format'. 'sd adopt' is
+    recorded in the log of changes.
+
+    ROOM KEPT FOR ROOT. When less than the larger of 16 MB and 1% of the card
+    is free, or less than the same share of its files (inodes), an ordinary
+    user's write or create fails as a full card does; root's and the log's go
+    on. Of the board's 16 open files and 32 open handles an ordinary user's
+    commands may hold 12 and 24 ('too many files open at once' past that);
+    the rest are root's and the system's. A card under 64 MB keeps no such
+    reserve.
 
     SOS mounts only the ext4 volume 'sd format' makes. A card without one
     (a new card, which ships as FAT32 or exFAT, or one formatted on a

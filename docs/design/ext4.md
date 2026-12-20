@@ -1583,6 +1583,12 @@ Later the same day:
 7. **A card stays with its board.** Cards are encrypted with a key in the board's flash, and
    none is expected to move between boards. So the format `sd format` makes and the memory
    settings may differ per board (§5.4, §5.6), and the shape check accepts this board's shape.
+   *Since [permissions.md](permissions.md) §6 (step 5):* for a plain card that is no longer
+   all: `sd adopt` (root's) takes a plain card whose `/sys/owners` names another
+   configuration, from after `config reset` or from another board, for this one, giving the
+   former users' homes to root and shutting the rest of their doors; a card without that file
+   is still copied off and formatted. An encrypted card still doesn't open under another
+   configuration's key, so it never reaches `sd adopt`.
 8. **The SRAM budget on the Pico 2 W: 64 KB at peak, with 4 KB blocks on both boards.** From
    §9.1's estimates: up to about 39 KB steady and about 52 KB at everyday peaks, against
    about 5 KB and up to 32 KB of directory tables for FatFs today. It depends on removal in
