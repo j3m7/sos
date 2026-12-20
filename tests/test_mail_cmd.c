@@ -1729,6 +1729,41 @@ TEST(what_a_sync_writes_is_the_owners_whoever_ran_it) {
     stub_done();
 }
 
+// A session left after `user del` or `config reset` (its uid has no credential record): every
+// mail command is refused, saying so, never run as "nobody" or another user (permissions.md §8).
+TEST(a_user_with_no_credential_record_is_refused) {
+    world(false);
+    three_messages();
+    W.user = 1002;
+    const char *cmds[][3] = {{"sync", ACCOUNT, NULL}, {"list", ACCOUNT, NULL},
+                             {"sent", ACCOUNT, "append"}, {"remove", ACCOUNT, NULL},
+                             {"check", ACCOUNT, NULL}, {"drafts", ACCOUNT, NULL}};
+    for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        W.out_len = 0;
+        W.out[0] = '\0';
+        if (cmds[i][2])
+            CHECK(MAIL("mail", cmds[i][0], cmds[i][1], cmds[i][2]));
+        else
+            CHECK(MAIL("mail", cmds[i][0], cmds[i][1]));
+        if (!stub_said("no credential record for this user: the board needs a restart")) {
+            printf("mail %s: said \"%s\"\n", cmds[i][0], W.out);
+            CHECK(0);
+        }
+    }
+    CHECK_EQ(files_in(MAILDIR "/cur"), 0u);
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(stub_said("no credential record for this user"));
+    CHECK_EQ(W.asked, 0u);
+    CHECK(!has(1002, "new1"));
+    mail_account_t a;
+    CHECK(load_t1(&a) == NULL && !a.sent_append);        // alice's t1, untouched
+    memset(&a, 0, sizeof(a));
+    CHECK(has(OWNER_UID, ACCOUNT));
+    stub_done();
+}
+
 TEST(a_user_has_only_their_own_accounts) {
     world(false);
     three_messages();
@@ -3776,7 +3811,8 @@ TEST_MAIN(
     FREED(RUN(remove_and_sent_by_root_over_ssh));
     FREED(RUN(an_account_is_made_in_its_owners_directory_with_its_owners_files));
     FREED(RUN(what_a_sync_writes_is_the_owners_whoever_ran_it));
-    FREED(RUN(a_user_has_only_their_own_accounts));
+    FREED(RUN(a_user_with_no_credential_record_is_refused);
+    RUN(a_user_has_only_their_own_accounts));
     FREED(RUN(root_names_any_account_and_sees_them_all));
     FREED(RUN(cron_finds_no_accounts));
     FREED(RUN(a_store_in_the_old_shape_is_refused_in_both_forms));

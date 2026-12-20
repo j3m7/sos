@@ -69,9 +69,14 @@ uint16_t mail_caller_uid(const shell_t *sh) {
 const char *mail_ref_resolve(const shell_t *sh, const char *spec, mail_ref_t *ref) {
     uint16_t caller = mail_caller_uid(sh);
     const char *err = mail_ref_parse(caller, spec, ref);
-    if (!err && !ref->who)
-        ref->who = caller == 0 ? &FS_ROOT : files_cred(sh);     // no record for the owner (the
-                                                                // table is full, or a user gone)
+    if (!err && !ref->who) {
+        // No record for the owner (the table is full, or the user is gone): root's own, for root;
+        // for anyone else a refusal, never "nobody"'s rights or another's. That is a session left
+        // after `user del` or `config reset` (permissions.md §8).
+        if (caller != 0)
+            return "no credential record for this user: the board needs a restart";
+        ref->who = &FS_ROOT;
+    }
     return err;
 }
 
