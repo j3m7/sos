@@ -191,7 +191,9 @@ static void shared_key_setup(bool alice_on_b) {
     b.uids[0] = alice_uid;
     CHECK(config_key_add(&cfg, &b) == NULL);
     login_as(ALICE_A, key_a, sizeof(key_a), alice_uid, 21);
-    login_as(BOB_A, key_a, sizeof(key_a), bob_uid, 22);
+    // Only 2 sessions may be ordinary users' (permissions.md §11): with alice on both keys, the
+    // other user on key A is root's.
+    login_as(BOB_A, key_a, sizeof(key_a), alice_on_b ? 0 : bob_uid, 22);
     if (alice_on_b)
         login_as(ALICE_B, key_b, sizeof(key_b), alice_uid, 24);
     else
@@ -240,7 +242,7 @@ TEST(user_del_ends_that_users_sessions_on_every_key) {
     CHECK_EQ(keys, 1);                                      // key B was hers alone
     sshd_poll();
     CHECK(ended(ALICE_A) && ended(ALICE_B));
-    CHECK(!ended(BOB_A));                                   // key A is still bob's
+    CHECK(!ended(BOB_A));                                   // key A is still the other's (root's)
     CHECK(slot_shell[ALICE_A] == NULL && slot_shell[ALICE_B] == NULL);
     CHECK(slot_shell[BOB_A] != NULL);
 }
@@ -303,6 +305,7 @@ TEST(an_sftp_step_names_its_user_and_whether_the_login_is_valid) {
     cfg.keys[0].uids[cfg.keys[0].uid_count++] = alice;      // key A: root and alice
     login(0, key_a, sizeof(key_a), true, 31);
     sessions[0].auth_user = alice;
+    sshd_poll();                                             // the session is admitted (sftp_step_cb)
     server->sftp_step_cb(server->auth_cb_ctx, &sessions[0]);
     CHECK(stub_sftp_serving && stub_sftp_valid && stub_sftp_uid == alice);
     server->sftp_step_cb(server->auth_cb_ctx, NULL);
