@@ -86,6 +86,7 @@
 #include "files/script_fs.h"
 #include "files/sdcard.h"
 #include "fs/ext4_card.h"
+#include "fs/ext4_format.h"
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -442,9 +443,12 @@ static void cmd_help(shell_t *sh) {
             shell_printf(sh, "config reset      erase the configuration\n");
         shell_printf(sh, "crash fault|stack|panic|hang  testing: stop the firmware that way\n");
 #if SOS_HAVE_FILES
-        shell_printf(sh, "sd format [plain] erase and format the SD card as ext4: encrypted\n");
-        shell_printf(sh, "                  unless plain, showing the card's key once, to store\n");
-        shell_printf(sh, "                  offline\n");
+        shell_printf(sh, "sd format [plain] [inodes <KB>]  erase and format the SD card as ext4:\n");
+        shell_printf(sh, "                  encrypted unless plain, showing the card's key once,\n");
+        shell_printf(sh, "                  to store offline; one inode (file) per <KB> of card\n");
+        shell_printf(sh, "                  (%u to %u, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
+                     EXT4_INODE_RATIO_MAX_KB,
+                     (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
         shell_printf(sh, "sd check          report the card's file system state\n");
@@ -2949,7 +2953,8 @@ static const shell_word_t sd_words[] = {
     W("info"),
     W("speed"),
     {"test", NULL, SHELL_ROOT},
-    {"format", (const shell_word_t[]){W("plain"), END}, SHELL_ROOT},
+    {"format", (const shell_word_t[]){
+        {"plain", (const shell_word_t[]){W("inodes"), END}, 0}, W("inodes"), END}, SHELL_ROOT},
     {"adopt", NULL, SHELL_ROOT},
     {"mount", NULL, SHELL_ROOT},
     {"unmount", NULL, SHELL_ROOT},
