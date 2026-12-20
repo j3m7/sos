@@ -20,7 +20,9 @@
 #include "core/settings.h"
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
+#include "files/files.h"
 #include "files/sdcard.h"
+#include "lua/lua_host.h"
 #include "fs/fs.h"
 #include "ssh/sshd.h"
 #include "fs/fs.h"
@@ -143,6 +145,20 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     home_uid = uid;
     snprintf(home_name, sizeof(home_name), "%s", name);
     return home_answer;
+}
+
+// What `user del` stops and hands to "nobody" (lua_host.h, files.h): the running script's starter
+// here, and the uids it was asked about.
+static uint16_t lua_running_uid;
+static int lua_stopped_uid = -1, cred_removed_uid = -1;
+bool lua_host_stop_user(uint16_t uid) {
+    if (!lua_running_uid || uid != lua_running_uid)
+        return false;
+    lua_stopped_uid = uid;
+    return true;
+}
+void files_cred_removed(uint16_t uid) {
+    cred_removed_uid = uid;
 }
 
 // --- helpers -----------------------------------------------------------------------------------------
@@ -304,6 +320,27 @@ TEST(user_del_removes_a_user_and_the_keys_only_it_had) {
     // Her uid is not given again.
     run("user", "add carol");
     CHECK_EQ(config.users[1].uid, 1002);
+}
+
+// Nothing of hers runs on (permissions.md §8): her `lua -b` script is stopped and her credential
+// record handed to "nobody"; bob's script is left alone, and a failed `user del` touches nothing.
+TEST(user_del_stops_her_script_and_hands_her_record_to_nobody) {
+    fresh(true);
+    run("user", "add alice");
+    run("user", "add bob");
+    lua_running_uid = 1001;                         // bob's script runs
+    lua_stopped_uid = cred_removed_uid = -1;
+    run("user", "del alice");
+    CHECK_EQ(lua_stopped_uid, -1);
+    CHECK_EQ(cred_removed_uid, 1000);
+    CHECK(!said("Lua script"));
+    run("user", "del nosuch");
+    CHECK_EQ(cred_removed_uid, 1000);
+    run("user", "del bob");
+    CHECK_EQ(lua_stopped_uid, 1001);
+    CHECK_EQ(cred_removed_uid, 1001);
+    CHECK(said("stopping bob's Lua script"));
+    lua_running_uid = 0;
 }
 
 TEST(user_del_the_last_key_warns) {
@@ -786,6 +823,7 @@ TEST_MAIN(
     RUN(user_usage);
     RUN(user_del_removes_a_user_and_the_keys_only_it_had);
     RUN(user_del_the_last_key_warns);
+    RUN(user_del_stops_her_script_and_hands_her_record_to_nobody);
     RUN(user_del_refuses_root_and_strangers);
     RUN(key_list_shows_users);
     RUN(key_add_with_a_line);

@@ -66,6 +66,12 @@ const fs_cred_t *files_cred_of(uint16_t uid);
 // without a record of their own is refused and never works as "nobody".
 const fs_cred_t *files_cred_own(uint16_t uid);
 
+// `user del` (docs/design/permissions.md §8): uid's record, if it has one, becomes "nobody"'s
+// (uid 65534, no flag), so a job or script still holding it goes on as nobody, never as the
+// removed user; from now on files_cred_own(uid) is NULL and files_cred_of(uid) FS_USER. Root and
+// "nobody" have no record here: nothing happens for them.
+void files_cred_removed(uint16_t uid);
+
 // Where a user's shell and SFTP session start, and `cd` alone goes (docs/design/permissions.md
 // §5): /home/<name> when it is a directory of theirs the user's credential can reach, else "/"
 // (root, no card, a card that isn't adopted, no home yet). Into `out` (`cap` bytes).

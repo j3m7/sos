@@ -149,23 +149,28 @@ bool files_change_allowed(shell_t *sh, const char *path) {
 // --- credentials (docs/design/users.md §7) --------------------------------------------------
 //
 // A credential is a user's uid and, by the rule shell_user_is_root(), the flag. They are fixed
-// records: jobs keep the pointer files_cred() gave them (a download, a mail sync, a tree walk)
-// and can outlive the shell that started them, so a pointer must never dangle or change
-// meaning. Root's flagged one (FS_ROOT) and the unprivileged one (FS_USER, "nobody") are the
-// layer's own. The others, one per uid that has asked, are made when first asked and kept to the
-// restart, in a table that never shrinks: a removed user's record stays, with no flag and so no
-// rights, and nothing gives it out again (uids are not reused while a configuration lives; one
-// reused after `config reset` has the same record, which carries nothing but the uid).
+// records: jobs keep the pointer files_cred() gave them (a download, a mail sync, a tree walk, a
+// Lua script) and can outlive the shell that started them, so a pointer must never dangle. Root's
+// flagged one (FS_ROOT) and the unprivileged one (FS_USER, "nobody") are the layer's own. The
+// others, one per uid that has asked, are made when first asked and kept to the restart, in a
+// table that never shrinks. A removed user's record (files_cred_removed()) becomes "nobody"'s,
+// uid 65534 and no flag, so whatever still holds it goes on as nobody and never as the user; the
+// slot stays taken and its uid is given no record again (files_cred_own() is NULL for it, and
+// files_cred_of() FS_USER): uids are not reused while a configuration lives, and one reused after
+// `config reset` waits for the restart, as a full table does.
 //
 // A full table gives out FS_USER, to a uid it has no room for: it fails safe, never to another
 // user's record and never to root's. A login asks files_cred_own() instead and is refused when
 // there is no record (permissions.md §8): a user must never act as "nobody". It takes more users than this ever to have logged in since
 // the board started (7 at a time, and a uid only comes back with `config reset`).
 //
-// Only core 0 asks (the shells, SFTP, cron); core 1's Lua uses FS_USER, which is const.
+// Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and lua_host.c for core
+// 1's script, whose file calls core 0 serves).
 #define CRED_TABLE_MAX 16
 
 static fs_cred_t cred_table[CRED_TABLE_MAX];
+static uint16_t cred_uid[CRED_TABLE_MAX];       // whose each record is: kept when it is removed
+static bool cred_gone[CRED_TABLE_MAX];          // its user removed: the record is nobody's
 static unsigned cred_used;
 
 const fs_cred_t *files_cred_own(uint16_t uid) {
@@ -174,14 +179,25 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     if (uid == SHELL_UID_NOBODY)
         return &FS_USER;
     for (unsigned i = 0; i < cred_used; i++)
-        if (cred_table[i].uid == uid)
-            return &cred_table[i];
+        if (cred_uid[i] == uid)
+            return cred_gone[i] ? NULL : &cred_table[i];
     if (cred_used == CRED_TABLE_MAX)
         return NULL;
+    cred_uid[cred_used] = uid;
+    cred_gone[cred_used] = false;
     fs_cred_t *c = &cred_table[cred_used++];
     // gid = uid: there are no groups (users.md §4.1). No flag: that is FS_ROOT's alone.
     *c = (fs_cred_t){ .uid = uid, .gid = uid, .flags = 0, .owner = FS_OWNER_CORE0 };
     return c;
+}
+
+void files_cred_removed(uint16_t uid) {
+    for (unsigned i = 0; i < cred_used; i++)
+        if (cred_uid[i] == uid && !cred_gone[i]) {
+            cred_gone[i] = true;
+            cred_table[i] = (fs_cred_t){ .uid = FS_UID_NOBODY, .gid = FS_UID_NOBODY, .flags = 0,
+                                         .owner = FS_OWNER_CORE0 };
+        }
 }
 
 const fs_cred_t *files_cred_of(uint16_t uid) {
@@ -189,8 +205,8 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
     return c ? c : &FS_USER;
 }
 
-// A shell's: its user's, on whatever channel (root's over SSH too: decision 6). No shell (Lua's
-// reads, the firmware's own jobs) is nobody, and so is a shell that was never bound to a
+// A shell's: its user's, on whatever channel (root's over SSH too: decision 6). No shell (the
+// firmware's own jobs) is nobody, and so is a shell that was never bound to a
 // channel: a zeroed shell_t has uid 0, and it is no one's (the same shells shell_is_root()
 // refuses).
 const fs_cred_t *files_cred(const shell_t *sh) {

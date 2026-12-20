@@ -1979,6 +1979,16 @@ static void lua_stop(shell_t *sh) {
     job_stop();
 }
 
+bool lua_host_stop_user(uint16_t uid) {
+    if (job_state() == CORE1_IDLE || starter_uid != uid || shell_user_is_root(uid) ||
+        uid == SHELL_UID_NOBODY)
+        return false;
+    if (repl)
+        lua_job.repl_quit = true;               // the prompt: leave it, not just the line
+    job_stop();
+    return true;
+}
+
 #if SOS_HAVE_FILES
 #define LUA_PIPE_USE "lua <file> or lua -e <code>"
 #else
