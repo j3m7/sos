@@ -1,0 +1,46 @@
+SOS's own change, not from upstream: a smaller packet limit until the user is authenticated,
+WOLFSSH_PREAUTH_MAX_PACKET_SZ (config/user_settings.h), carried as a patch to src/internal.c by
+cmake/wolfssh_patch.cmake (after wolfssh-channel-grow.patch, whose lines it follows).
+
+Why: SOS's SSH memory budget (#1451 and after). Before authentication the largest packets SOS takes are a client's KEXINIT (about 2 KB) and its
+ML-KEM-768 + X25519 key exchange (about 1.25 KB); logins are by Ed25519 or ECDSA key only, no
+RSA, certificates or keyboard-interactive, so a userauth request stays under 400 bytes. 8 KB
+leaves room. A limit under 1 KB, where the size check would wrap, or over MAX_PACKET_SZ is a
+build error. After authentication packets keep RFC 4253's 35,000 bytes. A server's acceptState decides, not clientState,
+which a rekey's KEXINIT sets back.
+
+Unset, wolfSSH behaves as upstream. A candidate for upstream as it is.
+
+--- src/internal.c
++++ src/internal.c
+@@ -14800,6 +14800,7 @@
+     byte aeadMode = ssh->peerAeadMode;
+     byte bufferConsumed = 0;
+     byte alignBlockSz;
++    word32 maxPacketSz;
+ 
+     switch (ssh->processReplyState) {
+         case PROCESS_INIT:
+@@ -14832,7 +14833,21 @@
+ 
+             /* Peek at the packet_length field. */
+             ato32(ssh->inputBuffer.buffer + ssh->inputBuffer.idx, &ssh->curSz);
+-            if (ssh->curSz > MAX_PACKET_SZ - (word32)peerMacSz - UINT32_SZ) {
++            maxPacketSz = MAX_PACKET_SZ;
++#if defined(WOLFSSH_PREAUTH_MAX_PACKET_SZ) && !defined(NO_WOLFSSH_SERVER)
++    #if WOLFSSH_PREAUTH_MAX_PACKET_SZ < 1024 || \
++            WOLFSSH_PREAUTH_MAX_PACKET_SZ > MAX_PACKET_SZ
++        #error "WOLFSSH_PREAUTH_MAX_PACKET_SZ: 1024 to MAX_PACKET_SZ"
++    #endif
++            /* Until the user is authenticated, no packet needs the
++             * 35,000 bytes RFC 4253 section 6.1 asks for, and a smaller
++             * limit spares memory. acceptState, unlike clientState,
++             * stays put on a rekey. */
++            if (ssh->ctx->side == WOLFSSH_ENDPOINT_SERVER &&
++                    ssh->acceptState < ACCEPT_CLIENT_USERAUTH_DONE)
++                maxPacketSz = WOLFSSH_PREAUTH_MAX_PACKET_SZ;
++#endif
++            if (ssh->curSz > maxPacketSz - (word32)peerMacSz - UINT32_SZ) {
+                 WLOG(WS_LOG_DEBUG, "Packet length overflow: size = %u",
+                         ssh->curSz);
+                 ssh->error = WS_OVERFLOW_E;
