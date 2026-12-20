@@ -815,7 +815,9 @@ First, two steps that store nothing new on the card:
    exception for Lua (§8). Scheduled entries stay "nobody" for now, and until step 8 the
    runner alone may still `reboot` and `poweroff`, so that a scheduled restart keeps
    working. Until step 7 a user can still read the log's files directly; the commands are
-   closed first because they are independent.
+   closed first because they are independent. Built: `cron_restart_allowed()` (cron.c) for
+   `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `lua_rights.c` for `lua stop`,
+   `lua ps` and the flag Lua's `sos.reboot` and `sos.dmesg` ask.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
    *Built:* `verified_cb()` in `sshd.c` decides both where the login is verified (a refusal is
    a failed login), and `session_login_ok()` asks again at the session's start; both use
@@ -834,18 +836,18 @@ Then:
    the repair, the homes and the sweep never touch a card from before. Each dev board's card
    is copied off, formatted and copied back here, once. Until step 5 a card whose
    `/sys/owners` names another configuration (after `config reset`) has no `sd adopt`
-   either: root copies it off and formats it;
-   where shells and SFTP start. The first measurements of §13. A board behaves as before
-   except that files have their makers' names.
+   either: root copies it off and formats it. Shells and SFTP sessions start in the home.
+   The first measurements of §13. A board behaves as before except that files have their
+   makers' names.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
 5. **`sd adopt`** (§6), for a card whose `/sys/owners` names another configuration, and
    the reserves (§11).
 6. **Mail per user** (§9): the resolver, the owner's credential for an account's files,
    root's naming of any account, `mail owner`, the listing as a job. `mail add`, `remove`
-   and `sent` stay root's for this step. Nothing is moved: a store in the old shape is refused (§9),
-   and on each dev board root removes it and adds the accounts again. The session
-   building the mail reader is told before it starts.
+   and `sent` stay root's for this step. Nothing is moved: a store in the old shape is
+   refused (§9), and on each dev board root removes it and adds the accounts again. The
+   session building the mail reader is told before it starts.
 7. **The test on** (§3, §4), the execute flag with it, and the path rule off (§7), in one
    change, so that at no commit do the rules that rested on the path rule rest on nothing.
    `mail add`, `remove` and `sent` open to users. The board tools and tests that write at

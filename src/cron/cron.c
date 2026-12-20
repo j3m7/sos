@@ -418,10 +418,21 @@ static const shell_io_t cron_io = {
 
 // --- running a task ----------------------------------------------------------------------------
 
+bool cron_is_runner(const shell_t *sh) {
+    return sh && sh->io == &cron_io;
+}
+
+bool cron_restart_allowed(shell_t *sh, const char *what) {
+    if (cron_is_runner(sh) || shell_is_root(sh))
+        return true;
+    shell_refuse_root(sh, what);
+    return false;
+}
+
 bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     uint64_t up = shell_now_us() / 1000000;
     *up_s = up > UINT32_MAX ? UINT32_MAX : (unsigned)up;
-    return sh->io == &cron_io && up < CRON_REBOOT_MIN_S;
+    return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
 // The crash marker of entry n: the magic, 8 bits of its line's FNV-1a hash and its number.
