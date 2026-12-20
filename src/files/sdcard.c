@@ -1136,8 +1136,9 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
-                         "(or remove it), look at the entries 'cron' lists before 'cron enable', "
-                         "and hand out or remove what 'sd adopt' named at the top of the card\n");
+                         "(or remove it),\n");
+        shell_printf(sh, "look at the entries 'cron' lists before 'cron enable', and hand out or "
+                         "remove what 'sd adopt' named at the top of the card\n");
         return;
     }
     if (r != OWNERS_ADOPT_ALREADY)
