@@ -847,6 +847,9 @@ if (BASH_EXE)
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
+    # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
+    # fake board output, and the guards before a run.
+    add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
     # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
     # until the rare failure under full parallel load is understood (#399).
     set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
