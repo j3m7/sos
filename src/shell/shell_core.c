@@ -1009,6 +1009,74 @@ static void pipe_resume(shell_t *sh) {
         shell_run_job(sh, prod, arg);
 }
 
+// --- running a script by its name (byname.h, docs/design/run-by-name.md) ---------------------
+
+// What the lookup said of `argv[0]`, with a refusal said and the line marked failed. Its own
+// frame, the path and the refusal's words, gone before the line runs.
+static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc, char **argv,
+                                                           char *path, size_t size) {
+    char msg[BYNAME_MSG_MAX];
+    byname_kind_t kind = shell_byname(sh, argv[0], argc - 1, path, size, msg, sizeof(msg));
+    if (kind == BYNAME_REFUSED) {
+        shell_eprintf(sh, "%s\n", msg);
+        shell_job_failed(sh);
+    }
+    return kind;
+}
+
+// shell_execute() found no command named argv[0]: run it as a script found by that name, if there
+// is one. False when there is none (the caller says "unknown command"); true when it ran, or when
+// it was refused after saying why. The line becomes `lua <path> <words>` or `sh <path>` and goes
+// through shell_execute() again, so every rule of those commands holds. Its own frame, entered
+// only for a word no table knows: the rewritten words are not on the stack of every command's
+// start (#918). Room for a full line of SHELL_WORDS_MAX words, the one word the long form
+// adds, and the closing NULL.
+static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
+    if (argc < 1 || !argv[0])
+        return false;
+    char path[BYNAME_PATH_MAX];
+    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path));
+    if (kind == BYNAME_NOT)
+        return false;
+    if (kind == BYNAME_REFUSED)
+        return true;
+    char runner[4];
+    snprintf(runner, sizeof(runner), "%s", kind == BYNAME_LUA ? "lua" : "sh");
+    char *v[SHELL_WORDS_MAX + 2];
+    int n = 0;
+    v[n++] = runner;
+    v[n++] = path;
+    if (kind == BYNAME_LUA) {                   // a shell script has been told it takes no words
+        if (argc > SHELL_WORDS_MAX) {           // expanded past what a line holds
+            shell_eprintf(sh, "%.32s: too many words\n", argv[0]);
+            shell_job_failed(sh);
+            return true;
+        }
+        for (int i = 1; i < argc; i++)
+            v[n++] = argv[i];
+    }
+    v[n] = NULL;
+    if (!shell_execute(sh, n, v)) {             // a build without Lua has no `lua`
+        shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
+        shell_job_failed(sh);
+    }
+    return true;
+}
+
+// shell_execute(), and for a word no table knows, a script by that name. Built-in commands always
+// win: the lookup happens only where "unknown command" would be said. False when neither knows the
+// word: the caller says so on the terminal.
+static bool execute(shell_t *sh, int argc, char **argv) {
+    return shell_execute(sh, argc, argv) || byname_run(sh, argc, argv);
+}
+
+__attribute__((weak)) byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords,
+                                                 char *path, size_t psize, char *msg,
+                                                 size_t msize) {
+    (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)msg, (void)msize;
+    return BYNAME_NOT;
+}
+
 // --- `watch`'s inner line (#718) ------------------------------------------------------------
 
 // The capture sink: a fixed block; once full the command has given a screen's worth and is ended
@@ -1205,7 +1273,7 @@ static void capture_execute(shell_t *sh, void *arg) {
     const capture_line_t *l = arg;
     const words_t *outer = sh->words;
     sh->words = l->w;
-    if (!shell_execute(sh, l->argc, l->w->v))
+    if (!execute(sh, l->argc, l->w->v))
         shell_printf(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
     sh->words = outer;
 }
@@ -1751,7 +1819,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
     for (int k = n - 1; k >= 0 && ok; k--) {
         c->cur = k;
         c->starting = true;
-        bool found = shell_execute(sh, words[k], &w->v[start[k]]);
+        bool found = execute(sh, words[k], &w->v[start[k]]);
         c->starting = false;
         c->cur = -1;
         chain_cmd_t *m = &c->cmd[k];
@@ -1942,7 +2010,7 @@ static bool run_words(shell_t *sh, words_t *w, int argc) {
 
 static bool run_words_in(shell_t *sh, words_t *w, int argc) {
     if (argc == w->n) {                     // no stages
-        if (shell_execute(sh, argc, w->v))
+        if (execute(sh, argc, w->v))
             return true;
         shell_printf(sh, "%s: unknown command (try 'help')\n", w->v[0]);
         return false;
@@ -1955,7 +2023,7 @@ static bool run_words_in(shell_t *sh, words_t *w, int argc) {
         return run_chain(sh, w, argc, at, more_cmds + 1);
     if (!line_pipe_open(sh, w, argc))       // a stage doesn't parse: why, and nothing runs
         return false;
-    if (!shell_execute(sh, argc, w->v)) {   // no such command: no stage runs (a redirect's file
+    if (!execute(sh, argc, w->v)) {         // no such command: no stage runs (a redirect's file
         pipe_drop(sh);                      // isn't made), and the message is the terminal's
         shell_printf(sh, "%s: unknown command (try 'help')\n", w->v[0]);
         return false;

@@ -155,6 +155,14 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
   `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
   and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
+- **Running a script by its name** (`docs/design/run-by-name.md`): a first word no command
+  table knows is looked for as a file (`byname.c`, pure C, host tested; the card behind
+  callbacks, `files/byname_fs.c` over the file layer as the shell's user): in `/home/<name>/bin`
+  then `/var/bin` (root's shell and one with no user: `/var/bin`), or the file a word with a
+  `/` names. The file's first line (`#!/sys/bin/lua`, or none) says Lua or `sh`, and
+  `byname_run()` in `shell_core.c`, a frame of its own entered only for an unknown word, turns
+  the line into `lua <path> <words>` or `sh <path>` and runs it again through `shell_execute()`.
+  The four places that said "unknown command" call `execute()`, which does both.
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the

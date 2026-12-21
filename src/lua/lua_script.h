@@ -31,6 +31,15 @@ int lua_script_args(lua_State *L, const char *path, const char *args, size_t len
 // package.path isn't a string. Allocates: call it under lua_pcall.
 void lua_script_path(lua_State *L, const char *path);
 
+// Load the text of a script file (`len` bytes at `src`, named `chunk` in messages: "@<path>") as
+// text, never precompiled, as luaL_loadbufferx() does, and the same results. Unlike
+// luaL_loadfilex() that one doesn't skip a first line starting with '#', so a file starting with
+// "#!" (a script run by its name, docs/design/run-by-name.md §4) is loaded with the line made a
+// comment: "--" in place of its '#', read from the text with no copy of it, so every line keeps
+// its number. Only "#!": a first line "#[[" would become "--[[", a long comment that swallows
+// the code. Allocates: call it under lua_pcall.
+int lua_script_load(lua_State *L, const char *src, size_t len, const char *chunk);
+
 // Run the script whose chunk is on top of the stack, loaded from `path`: lua_script_path(), then
 // lua_script_args(), then the chunk with the words as its `...` and no results, under lua_pcall
 // with the message handler at stack index `msgh` (0: none). Returns lua_pcall's status: LUA_OK

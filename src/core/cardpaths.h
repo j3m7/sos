@@ -48,6 +48,7 @@
 // The old shape's /var/mail/_state: an account's state at the top of the mail tree, from before
 // mail was per user. A card with one is refused, an empty one removed at mount (permissions.md §9).
 #define CARD_MAIL_OLD_STATE   CARD_MAIL "/" CARD_MAIL_STATE_NAME
+#define CARD_BIN            CARD_VAR "/bin"         // scripts run by name: root's (docs/design/run-by-name.md)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)

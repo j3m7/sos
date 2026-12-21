@@ -11,6 +11,7 @@
 #include "core/log.h"
 #include "shell/holdbuf.h"
 #include "shell/keys.h"
+#include "shell/byname.h"
 #include "shell/lineedit.h"
 #include "shell/pipe.h"
 #include "shell/termtext.h"
@@ -511,6 +512,16 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 // its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
 // do. True if the command exists, whether it ran or was refused.
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
+
+// Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
+// word no command table knows, names for this shell: a Lua or shell script found in its user's
+// `bin` and /var/bin (or the file a word with '/' names), its absolute path in `path` (`psize`
+// bytes, BYNAME_PATH_MAX is enough), or BYNAME_REFUSED with `msg` (`msize` bytes) saying why.
+// `nwords` is the number of words after the name. BYNAME_NOT with no card, a card that isn't
+// adopted, and a word that can't be a name (which leaves the card alone). Implemented by
+// files/byname_fs.c; shell_core.c has a weak default, always BYNAME_NOT, for builds without files.
+byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
+                           char *msg, size_t msize);
 
 // Show `len` bytes of `text`, a HEAP_EDIT block that the callee owns from here on, in the pager
 // under `name` (`<command> | more`). Implemented by the command module (shell.c); shell_core.c

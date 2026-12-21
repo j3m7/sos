@@ -17,6 +17,7 @@
 #include "files/bigjob.h"
 #include "files/partname.h"
 #include "files/path.h"
+#include "shell/byname.h"
 #include "shell/clear_cmd.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
@@ -777,10 +778,107 @@ static bool globbed(const char *name) {
     return false;
 }
 
+// --- scripts run by their name (docs/design/run-by-name.md) ---------------------------------------
+// shell_byname() is the real search and first line (shell/byname.c) over a card that is this table
+// of files; the fake shell_execute() below doesn't know the words "bn-*" or any with a '/', and
+// takes the `lua <file>` and `sh <file>` they become for the files of the table, recording them.
+
+typedef struct {
+    const char *path;
+    const char *text;
+    bool dir;
+} bn_file_t;
+
+static const bn_file_t bn_files[] = {
+    {"/var/bin/bn-lua", "#!/sys/bin/lua\nprint(1)\n", false},
+    {"/var/bin/bn-sh", "echo hi\n", false},
+    {"/var/bin/bn-env", "#!/usr/bin/env lua\nprint(1)\n", false},
+    {"/var/bin/bn-opts", "#!/sys/bin/lua -m 512K\n", false},
+    {"/var/bin/bn-mine", "echo the system's\n", false},
+    {"/home/alice/bin/bn-mine", "#!/sys/bin/lua\n", false},
+    {"/home/alice/bin/bn-hid", "#!/sys/bin/lua\n", false},
+    {"/home/bob/bin/bn-bobs", "#!/sys/bin/lua\n", false},
+    {"/home/alice/bin/bn-dir", "", true},
+    {"/var/bin/bn-dir", "#!/sys/bin/lua\n", false},
+    {"/home/alice/bin/ls", "#!/sys/bin/lua\n", false},
+    {"/var/bin/ls", "#!/sys/bin/lua\n", false},
+    {"/home/alice/bn-here", "#!/sys/bin/lua\n", false},
+    {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
+    {NULL, NULL, false},
+};
+
+static bool bn_card = true;             // false: no card, or one that isn't adopted
+static int bn_looks;                    // times shell_byname() was asked
+static int bn_touched;                  // questions the card was asked
+static char bn_word[64];                // the word it was last asked about
+static int bn_nwords;                   // and the words after it
+static char bn_ran[8][512];             // the `lua` and `sh` lines run, words joined by '|'
+static int bn_ran_n;
+
+static const bn_file_t *bn_at(const char *path) {
+    for (const bn_file_t *f = bn_files; f->path; f++)
+        if (!strcmp(f->path, path))
+            return f;
+    return NULL;
+}
+
+static bool bn_is_file(void *ctx, const char *path) {
+    (void)ctx;
+    bn_touched++;
+    const bn_file_t *f = bn_at(path);
+    return f && !f->dir;
+}
+
+static int bn_head(void *ctx, const char *path, char *buf, size_t cap, const char **why) {
+    (void)ctx, (void)why;
+    const bn_file_t *f = bn_at(path);
+    size_t n = strlen(f->text);
+    if (n > cap)
+        n = cap;
+    memcpy(buf, f->text, n);
+    return (int)n;
+}
+
+static bool bn_resolve(void *ctx, const char *word, char *path, size_t size) {
+    return path_resolve(((const shell_t *)ctx)->cwd, word, path, size);
+}
+
+byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
+                           char *msg, size_t msize) {
+    static const byname_card_t card = {bn_is_file, bn_head, bn_resolve};
+    bn_looks++;
+    snprintf(bn_word, sizeof(bn_word), "%s", word);
+    bn_nwords = nwords;
+    if (!bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
+        return BYNAME_NOT;
+    const char *user = !shell_user_is_root(s->uid) && s->uid != SHELL_UID_NOBODY && s->user[0]
+                           ? s->user : NULL;
+    return byname_find(word, user, nwords, &card, s, path, psize, msg, msize);
+}
+
+static void bn_reset(void) {
+    bn_card = true;
+    bn_looks = bn_touched = bn_ran_n = 0;
+    bn_word[0] = '\0';
+    memset(bn_ran, 0, sizeof(bn_ran));
+}
+
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
+    if (!strncmp(argv[0], "bn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
+        argv[0][0] == '-' || argv[0][0] == '.')
+        return false;                       // a script by its name: no table knows it
+    if ((!strcmp(argv[0], "lua") || !strcmp(argv[0], "sh")) && argc >= 2 && bn_at(argv[1])) {
+        char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
+        to[0] = '\0';
+        for (int i = 0; i < argc; i++)       // each word as it reached the command
+            snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
+        bn_ran_n++;
+        shell_printf(sh, "%s-out\n", argv[0]);
+        return true;
+    }
     if (!strcmp(argv[0], "jobs")) {         // the real commands (shell_core.c), before words_join()
         shell_jobs_command(sh, argc, argv);
         return true;
@@ -1212,6 +1310,7 @@ static void start(const shell_io_t *io) {
     fake_cols = 0;
     pass_us = 0;
     n_executed = 0;
+    bn_reset();
     fake_now_us = 0;
     no_tables = false;
     no_card = false;
@@ -9858,6 +9957,223 @@ TEST(a_glob_list_the_pool_cant_grow_is_refused_as_in_sram) {
 #define POOL_CASES
 #endif
 
+// --- running a script by its name (docs/design/run-by-name.md §3, §4) -------------------------
+
+static void bn_as(const char *user, uint16_t uid, const char *cwd) {
+    start(&io_plain);
+    shell_set_user(&sh, uid, user);
+    snprintf(sh.cwd, sizeof(sh.cwd), "%s", cwd);
+}
+
+TEST(a_lua_script_runs_by_its_name_as_lua_with_the_words) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-lua a \"b c\" 'd  e' ''\r");
+    CHECK_HAS("lua-out\n");
+    CHECK_LACKS("unknown command");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|a|b c|d  e|"));   // quoting survives: words
+    CHECK_EQ(bn_looks, 1);
+    CHECK(!strcmp(bn_word, "bn-lua") && bn_nwords == 4);
+    CHECK_EQ(n_executed, 0);
+}
+
+TEST(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-sh\r");
+    CHECK_HAS("sh-out\n");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "sh|/var/bin/bn-sh"));
+    clear_out();
+    type("bn-sh x\r");
+    CHECK_HAS("bn-sh: a shell script takes no words\n");
+    CHECK_EQ(bn_ran_n, 1);                              // nothing more ran
+}
+
+TEST(another_interpreter_is_refused_with_its_line) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-env a\r");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)\n");
+    CHECK_LACKS("unknown command");
+    clear_out();
+    type("bn-opts\r");
+    CHECK_HAS("bn-opts: unknown interpreter '/sys/bin/lua -m 512K' (#!/sys/bin/lua runs Lua)\n");
+    CHECK_EQ(bn_ran_n, 0);
+    CHECK(!piped_now());
+}
+
+TEST(a_user_looks_in_their_bin_then_var_bin_root_in_var_bin_only) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-mine\r");                                  // alice's own, Lua; /var/bin's is a shell script
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/bin/bn-mine"));
+    type("bn-bobs\r");                                  // bob's bin isn't searched
+    CHECK_HAS("bn-bobs: unknown command (try 'help')\n");
+    type("bn-dir\r");                                   // a directory is passed over
+    CHECK(!strcmp(bn_ran[1], "lua|/var/bin/bn-dir"));
+    // Root's shell: /var/bin alone, and its own home isn't looked in.
+    bn_as("root", 0, "/home/alice");
+    type("bn-mine\r");
+    CHECK(!strcmp(bn_ran[0], "sh|/var/bin/bn-mine"));
+    type("bn-hid\r");
+    CHECK_HAS("bn-hid: unknown command (try 'help')\n");
+    // A shell with no user.
+    bn_as("", SHELL_UID_NOBODY, "/");
+    type("bn-mine\r");
+    CHECK(!strcmp(bn_ran[0], "sh|/var/bin/bn-mine"));
+    type("bn-hid\r");
+    CHECK_HAS("bn-hid: unknown command (try 'help')\n");
+}
+
+TEST(a_word_with_a_slash_names_a_file_from_the_working_directory) {
+    bn_as("alice", 1000, "/home/alice");
+    type("./bn-here 1\r");
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/bn-here|1"));
+    clear_out();
+    type("/var/bin/bn-sh\r");
+    CHECK(!strcmp(bn_ran[1], "sh|/var/bin/bn-sh"));
+    clear_out();
+    type("./missing\r");
+    CHECK_HAS("./missing: unknown command (try 'help')\n");
+    // Not the working directory for a name.
+    clear_out();
+    type("bn-cwd\r");
+    CHECK_HAS("bn-cwd: unknown command (try 'help')\n");
+}
+
+TEST(a_built_in_command_never_looks_for_a_file) {
+    bn_as("alice", 1000, "/home/alice");
+    type("ls\r");                                       // /home/alice/bin/ls exists: not asked
+    CHECK_EQ(bn_looks, 0);
+    CHECK_EQ(bn_touched, 0);
+    CHECK_EQ(n_executed, 1);
+    CHECK_EQ(bn_ran_n, 0);
+}
+
+TEST(a_word_that_is_no_name_leaves_the_card_alone) {
+    bn_as("alice", 1000, "/home/alice");
+    type("-x\r");
+    CHECK_HAS("-x: unknown command (try 'help')\n");
+    type(".hidden\r");
+    CHECK_HAS(".hidden: unknown command (try 'help')\n");
+    type("a:b\r");
+    CHECK_HAS("a:b: unknown command (try 'help')\n");
+    CHECK_EQ(bn_touched, 0);
+}
+
+TEST(no_card_is_an_unknown_command_as_before) {
+    bn_as("alice", 1000, "/home/alice");
+    bn_card = false;
+    type("bn-lua\r");
+    CHECK_OUT("bn-lua\nbn-lua: unknown command (try 'help')\nsos> ");
+    CHECK_EQ(bn_ran_n, 0);
+    CHECK_EQ(bn_touched, 0);
+    CHECK_EQ(n_executed, 0);
+}
+
+TEST(a_by_name_line_keeps_its_redirect_and_pipe_stages) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-lua x > /out\r");
+    CHECK(!strcmp(tee_card, "lua-out\n"));
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|x"));
+    CHECK(!tee_open_now && !piped_now());
+    clear_out();
+    type("bn-lua x | grep lua\r");
+    CHECK_HAS("lua-out\n");
+    CHECK(!piped_now());
+    // Refused: no stage runs, no file is made.
+    clear_out();
+    tee_card[0] = '\0';
+    tee_path[0] = '\0';
+    type("bn-sh x > /out2\r");
+    CHECK_HAS("bn-sh: a shell script takes no words\n");
+    CHECK(!tee_open_now);
+}
+
+TEST(a_by_name_line_in_the_background_and_timed) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-lua q &\r");
+    idle(3);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|q"));
+    CHECK_LACKS("unknown command");
+    clear_out();
+    fake_now_us = 5000000;
+    type("time bn-lua r\r");
+    CHECK(!strcmp(bn_ran[1], "lua|/var/bin/bn-lua|r"));
+    CHECK_HAS("lua-out\n");
+    CHECK_HAS("time: ");
+    CHECK_LACKS("unknown command");
+    // A refusal is a line that failed: said, and timed as one.
+    clear_out();
+    type("time bn-env\r");
+    CHECK_HAS("unknown interpreter");
+    CHECK_HAS("(failed)");
+    CHECK_EQ(bn_ran_n, 2);
+}
+
+TEST(a_by_name_command_starts_a_pipe_chain) {
+    bn_as("alice", 1000, "/home/alice");
+    type("bn-lua z | rdecho\r");
+    idle(5);
+    CHECK_LACKS("unknown command");
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|z"));
+    clear_out();
+    type("bn-nope | rdecho\r");
+    CHECK_HAS("bn-nope: unknown command (try 'help')\n");
+    CHECK(!piped_now());
+    clear_out();
+    type("bn-env | rdecho\r");                          // refused: nothing reads
+    CHECK_HAS("bn-env: unknown interpreter");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!piped_now());
+}
+
+TEST(watch_captures_a_by_name_line) {
+    bn_as("alice", 1000, "/home/alice");
+    type("raw\r");
+    clear_out();
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("bn-lua w", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(len == 8 && !memcmp(text, "lua-out\n", 8) && !failed);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|w"));
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("bn-sh x", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(strstr(text, "bn-sh: a shell script takes no words") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(capture("bn-nope", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(strstr(text, "bn-nope: unknown command") != NULL);
+    heap_release(HEAP_EDIT, text);
+    CHECK_EQ(bn_ran_n, 1);
+}
+
+TEST(a_full_line_of_words_fits_the_rewrite) {
+    bn_as("alice", 1000, "/home/alice");
+    // SHELL_WORDS_MAX words in all: the name and 31 more. The rewrite adds one and keeps the NULL.
+    char line[SHELL_LINE_MAX + 1] = "bn-lua";
+    for (int i = 1; i < SHELL_WORDS_MAX; i++)
+        snprintf(line + strlen(line), sizeof(line) - strlen(line), " w%d", i);
+    strcat(line, "\r");
+    type_n(line, strlen(line));
+    CHECK_LACKS("too many words");
+    CHECK_LACKS("unknown command");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK_EQ(bn_nwords, SHELL_WORDS_MAX - 1);
+    char want[512] = "lua|/var/bin/bn-lua";
+    for (int i = 1; i < SHELL_WORDS_MAX; i++)
+        snprintf(want + strlen(want), sizeof(want) - strlen(want), "|w%d", i);
+    CHECK(!strcmp(bn_ran[0], want));
+    // One word more is the line's own limit, as before.
+    clear_out();
+    strcpy(line, "bn-lua");
+    for (int i = 1; i <= SHELL_WORDS_MAX; i++)
+        snprintf(line + strlen(line), sizeof(line) - strlen(line), " w%d", i);
+    strcat(line, "\r");
+    type_n(line, strlen(line));
+    CHECK_HAS("too many words");
+    CHECK_EQ(bn_ran_n, 1);
+}
+
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -9990,6 +10306,19 @@ TEST_MAIN(
     RUN(a_line_that_does_not_split_runs_nothing);
     RUN(redirect_writes_the_output_to_a_file_and_nothing_to_the_terminal);
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
+    RUN(a_lua_script_runs_by_its_name_as_lua_with_the_words);
+    RUN(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words);
+    RUN(another_interpreter_is_refused_with_its_line);
+    RUN(a_user_looks_in_their_bin_then_var_bin_root_in_var_bin_only);
+    RUN(a_word_with_a_slash_names_a_file_from_the_working_directory);
+    RUN(a_built_in_command_never_looks_for_a_file);
+    RUN(a_word_that_is_no_name_leaves_the_card_alone);
+    RUN(no_card_is_an_unknown_command_as_before);
+    RUN(a_by_name_line_keeps_its_redirect_and_pipe_stages);
+    RUN(a_by_name_line_in_the_background_and_timed);
+    RUN(a_by_name_command_starts_a_pipe_chain);
+    RUN(watch_captures_a_by_name_line);
+    RUN(a_full_line_of_words_fits_the_rewrite);
     RUN(redirect_refused_runs_nothing);
     RUN(redirect_target_longer_than_a_typed_path_is_refused);
     RUN(lines_against_the_grammar_run_nothing);

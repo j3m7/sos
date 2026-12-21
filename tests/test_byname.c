@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/shell/byname.c (docs/design/run-by-name.md §3, §4): the words that may be
+// looked up, the search order for each kind of caller, the first regular file winning, the first
+// line's grammar, and the refusals, against a card faked as a table of paths.
+
+#include <stdio.h>
+#include <string.h>
+
+#include "shell/byname.h"
+#include "test.h"
+
+// --- the card, as a table ---------------------------------------------------------------------
+
+typedef struct {
+    const char *path;
+    bool dir;                       // a directory, not a file
+    const char *text;               // a file's start
+    size_t len;                     // its length, when `text` holds NULs (0: strlen)
+    const char *deny;               // the reason it can't be read, or NULL
+} entry_t;
+
+static entry_t card[16];
+static int cards;
+static const char *cwd = "/home/alice";
+static int stats, heads;            // calls: a name that isn't one never touches the card
+static char heads_of[8][BYNAME_PATH_MAX];
+
+static void reset(void) {
+    memset(card, 0, sizeof(card));
+    cards = 0;
+    stats = heads = 0;
+    cwd = "/home/alice";
+}
+
+static void file(const char *path, const char *text) {
+    card[cards++] = (entry_t){.path = path, .text = text};
+}
+
+static void dir(const char *path) {
+    card[cards++] = (entry_t){.path = path, .dir = true};
+}
+
+static void denied(const char *path, const char *why) {
+    card[cards++] = (entry_t){.path = path, .text = "", .deny = why};
+}
+
+static entry_t *at(const char *path) {
+    for (int i = 0; i < cards; i++)
+        if (!strcmp(card[i].path, path))
+            return &card[i];
+    return NULL;
+}
+
+static bool is_file(void *ctx, const char *path) {
+    (void)ctx;
+    stats++;
+    entry_t *e = at(path);
+    return e && !e->dir;
+}
+
+static int head(void *ctx, const char *path, char *buf, size_t cap, const char **why) {
+    (void)ctx;
+    if (heads < 8)
+        snprintf(heads_of[heads], sizeof(heads_of[0]), "%s", path);
+    heads++;
+    entry_t *e = at(path);
+    CHECK(e && !e->dir);
+    if (e->deny) {
+        *why = e->deny;
+        return -1;
+    }
+    size_t n = e->len ? e->len : strlen(e->text);
+    if (n > cap)
+        n = cap;
+    memcpy(buf, e->text, n);
+    return (int)n;
+}
+
+static bool resolve(void *ctx, const char *word, char *path, size_t size) {
+    (void)ctx;
+    int n = word[0] == '/' ? snprintf(path, size, "%s", word)
+                           : snprintf(path, size, "%s/%s", cwd, word + (word[0] == '.' ? 2 : 0));
+    return n >= 0 && (size_t)n < size;
+}
+
+static const byname_card_t fake = {is_file, head, resolve};
+
+static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+
+static byname_kind_t find(const char *word, const char *user, int nwords) {
+    return byname_find(word, user, nwords, &fake, NULL, path, sizeof(path), msg, sizeof(msg));
+}
+
+#define LUA_FILE "#!/sys/bin/lua\nprint('x')\n"
+#define SH_FILE "echo hi\n"
+
+// --- the name filter --------------------------------------------------------------------------
+
+TEST(name_filter) {
+    CHECK(byname_name_ok("plot"));
+    CHECK(byname_name_ok("a"));
+    CHECK(byname_name_ok("Backup_2-nightly"));
+    CHECK(byname_name_ok("plot.lua"));          // a dot inside is a name: found as plot.lua
+    CHECK(byname_name_ok("0x"));
+    CHECK(byname_name_ok("a."));
+    CHECK(!byname_name_ok(""));
+    CHECK(!byname_name_ok(NULL));
+    CHECK(!byname_name_ok("-n"));               // an option
+    CHECK(!byname_name_ok("-"));
+    CHECK(!byname_name_ok(".hidden"));
+    CHECK(!byname_name_ok("."));
+    CHECK(!byname_name_ok(".."));
+    CHECK(!byname_name_ok("a b"));
+    CHECK(!byname_name_ok("a/b"));
+    CHECK(!byname_name_ok("caf\xc3\xa9"));      // ASCII only
+    CHECK(!byname_name_ok("a*"));
+    CHECK(!byname_name_ok("a:b"));
+    CHECK(!byname_name_ok("a~"));
+    char max[BYNAME_NAME_MAX + 2];
+    memset(max, 'x', sizeof(max));
+    max[BYNAME_NAME_MAX] = '\0';
+    CHECK(byname_name_ok(max));                 // 32 bytes
+    max[BYNAME_NAME_MAX] = 'x';
+    max[BYNAME_NAME_MAX + 1] = '\0';
+    CHECK(!byname_name_ok(max));                // 33
+}
+
+TEST(a_word_that_is_no_name_never_touches_the_card) {
+    reset();
+    file("/var/bin/-n", LUA_FILE);
+    file("/var/bin/.x", LUA_FILE);
+    CHECK_EQ(find("-n", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(find(".x", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(find("a b", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(find("", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(stats + heads, 0);
+}
+
+// --- the search -------------------------------------------------------------------------------
+
+TEST(a_users_bin_then_var_bin) {
+    reset();
+    file("/home/alice/bin/plot", LUA_FILE);
+    file("/var/bin/plot", SH_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/home/alice/bin/plot"));
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    reset();
+    file("/home/alice/bin/plot", SH_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_SH);
+    CHECK(!strcmp(path, "/home/alice/bin/plot"));
+}
+
+TEST(root_and_a_shell_with_no_user_look_in_var_bin_only) {
+    reset();
+    file("/home/alice/bin/plot", LUA_FILE);
+    file("/home/root/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(find("plot", "", 0), BYNAME_NOT);      // an empty name is no user
+    file("/var/bin/plot", SH_FILE);
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_SH);
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    CHECK_EQ(find("plot", "", 0), BYNAME_SH);
+}
+
+TEST(never_the_working_directory) {
+    reset();
+    cwd = "/var/bin";
+    file("/home/alice/plot", LUA_FILE);
+    file("/home/alice/bin/other", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_NOT);
+    CHECK(path[0] == '\0');
+    file("/plot", LUA_FILE);
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_NOT);
+}
+
+TEST(a_user_sees_nobody_elses_bin) {
+    reset();
+    file("/home/bob/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_NOT);
+}
+
+TEST(the_first_regular_file_wins_even_if_it_may_not_run) {
+    reset();
+    denied("/home/alice/bin/plot", "permission denied");
+    file("/var/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
+    CHECK(!strcmp(msg, "plot: permission denied"));
+    CHECK_EQ(heads, 1);
+    CHECK(!strcmp(heads_of[0], "/home/alice/bin/plot"));
+}
+
+TEST(a_directory_or_another_kind_is_passed_over) {
+    reset();
+    dir("/home/alice/bin/plot");
+    file("/var/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    reset();
+    dir("/var/bin/plot");
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(heads, 0);
+}
+
+TEST(nothing_found) {
+    reset();
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_NOT);
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_NOT);
+    CHECK_EQ(stats, 3);             // two for a user, one for root
+    CHECK_EQ(heads, 0);
+}
+
+TEST(a_word_with_a_slash_names_a_file) {
+    reset();
+    file("/home/alice/bin/plot", LUA_FILE);
+    file("/var/bin/plot", SH_FILE);
+    file("/home/alice/plot", LUA_FILE);
+    CHECK_EQ(find("./plot", "alice", 0), BYNAME_LUA);       // relative to the working directory
+    CHECK(!strcmp(path, "/home/alice/plot"));
+    CHECK_EQ(find("/var/bin/plot", "alice", 0), BYNAME_SH);
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    CHECK_EQ(find("/var/bin/plot", NULL, 0), BYNAME_SH);    // root too, by its path
+    CHECK_EQ(find("./missing", "alice", 0), BYNAME_NOT);
+    dir("/home/alice/d");
+    CHECK_EQ(find("./d", "alice", 0), BYNAME_NOT);          // a directory is no script
+    CHECK_EQ(find("/no/such/file", NULL, 0), BYNAME_NOT);
+}
+
+TEST(a_slash_word_is_not_held_to_the_name_filter) {
+    reset();
+    file("/home/alice/-x", LUA_FILE);
+    file("/home/alice/.hid", LUA_FILE);
+    file("/home/alice/a b", LUA_FILE);
+    CHECK_EQ(find("./-x", "alice", 0), BYNAME_LUA);
+    CHECK_EQ(find("-x", "alice", 0), BYNAME_NOT);           // no slash: an option
+}
+
+TEST(a_slash_path_that_does_not_fit) {
+    reset();
+    char big[BYNAME_PATH_MAX + 8];
+    memset(big, 'a', sizeof(big));
+    big[0] = '/';
+    big[sizeof(big) - 1] = '\0';
+    CHECK_EQ(find(big, NULL, 0), BYNAME_REFUSED);
+    CHECK(strstr(msg, "path too long") != NULL);
+    // A name whose path in /home/<user>/bin doesn't fit is passed over, not cut.
+    char name[BYNAME_NAME_MAX + 1];
+    memset(name, 'n', BYNAME_NAME_MAX);
+    name[BYNAME_NAME_MAX] = '\0';
+    char tiny[24];
+    CHECK_EQ(byname_find(name, "alice", 0, &fake, NULL, tiny, sizeof(tiny), msg, sizeof(msg)),
+             BYNAME_NOT);
+}
+
+// --- the first line ---------------------------------------------------------------------------
+
+static byname_kind_t first(const char *text, size_t n, char *shown) {
+    return byname_first_line(text, n, shown, BYNAME_SHOW_MAX + 1);
+}
+
+TEST(a_lua_first_line) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(first("#!/sys/bin/lua\n", 15, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!/sys/bin/lua\r\n", 16, shown), BYNAME_LUA);
+    CHECK_EQ(first("#! /sys/bin/lua\n", 16, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!\t \t/sys/bin/lua \t \n", 21, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!/sys/bin/lua  \r\n", 18, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!/sys/bin/lua", 14, shown), BYNAME_LUA);       // no newline: the end
+    CHECK_EQ(first("#!/sys/bin/lua\r", 15, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!/sys/bin/lua  ", 16, shown), BYNAME_LUA);
+    CHECK_EQ(first("#!/sys/bin/lua\nprint(1)\n", 24, shown), BYNAME_LUA);
+}
+
+TEST(no_shebang_is_a_shell_script) {
+    char shown[BYNAME_SHOW_MAX + 1] = "x";
+    CHECK_EQ(first("echo hi\n", 8, shown), BYNAME_SH);
+    CHECK(shown[0] == '\0');
+    CHECK_EQ(first("", 0, shown), BYNAME_SH);                       // an empty file
+    CHECK_EQ(first("#", 1, shown), BYNAME_SH);
+    CHECK_EQ(first("# a comment\n", 12, shown), BYNAME_SH);
+    CHECK_EQ(first(" #!/sys/bin/lua\n", 16, shown), BYNAME_SH);     // `#!` is the first two bytes
+    CHECK_EQ(first("#/sys/bin/lua\n", 14, shown), BYNAME_SH);
+    CHECK_EQ(first("--#!/sys/bin/lua\n", 17, shown), BYNAME_SH);
+}
+
+TEST(any_other_shebang_is_refused) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(first("#!/usr/bin/env lua\n", 19, shown), BYNAME_REFUSED);
+    CHECK(!strcmp(shown, "/usr/bin/env lua"));
+    CHECK_EQ(first("#!/bin/sh\r\necho\n", 16, shown), BYNAME_REFUSED);
+    CHECK(!strcmp(shown, "/bin/sh"));
+    CHECK_EQ(first("#!/sys/bin/lua -m 512K\n", 23, shown), BYNAME_REFUSED);  // options: for now no
+    CHECK(!strcmp(shown, "/sys/bin/lua -m 512K"));
+    CHECK_EQ(first("#!/sys/bin/luax\n", 16, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!/sys/bin/lu\n", 14, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!/sys/bin/lua\rx\n", 17, shown), BYNAME_REFUSED);       // CR then more
+    CHECK_EQ(first("#!/sys/bin/lua x\n", 17, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!\n", 3, shown), BYNAME_REFUSED);
+    CHECK(shown[0] == '\0');
+    CHECK_EQ(first("#!", 2, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!/SYS/BIN/LUA\n", 15, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!/home/alice/mylua\n", 20, shown), BYNAME_REFUSED);
+}
+
+TEST(a_first_line_that_fills_the_read_is_refused) {
+    // BYNAME_HEAD_MAX bytes and no end of line in them: a line too long to read whole, or the
+    // end of a file exactly that long. Either way not Lua.
+    char text[BYNAME_HEAD_MAX + 1];
+    memset(text, ' ', sizeof(text));
+    memcpy(text, "#!/sys/bin/lua", 14);
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_REFUSED);
+    text[BYNAME_HEAD_MAX - 1] = '\n';
+    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_LUA);
+    text[BYNAME_HEAD_MAX - 2] = '\n';                  // the line ends one byte earlier
+    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_LUA);
+    memcpy(text, "#!/sys/bin/lua", 14);
+    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX - 1, shown, sizeof(shown)), BYNAME_LUA);
+    // A long interpreter line shows its first 40 bytes after the "#!".
+    char longline[BYNAME_HEAD_MAX];
+    memset(longline, 'a', sizeof(longline));
+    memcpy(longline, "#!", 2);
+    CHECK_EQ(byname_first_line(longline, sizeof(longline), shown, sizeof(shown)), BYNAME_REFUSED);
+    CHECK_EQ(strlen(shown), (size_t)BYNAME_SHOW_MAX);
+    CHECK(shown[0] == 'a' && shown[BYNAME_SHOW_MAX - 1] == 'a');
+}
+
+TEST(what_is_shown_is_printable) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(first("#!/x\x1b[2Jy\x01\x7f\xc3\xa9\n", 14, shown), BYNAME_REFUSED);
+    CHECK(!strcmp(shown, "/x?[2Jy???" "?"));
+    // A small buffer is filled to its size, NUL-terminated.
+    char tiny[5];
+    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, tiny, sizeof(tiny)), BYNAME_REFUSED);
+    CHECK(!strcmp(tiny, "/usr"));
+    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, NULL, 0), BYNAME_REFUSED);
+}
+
+// --- find() with the first line ---------------------------------------------------------------
+
+TEST(find_says_what_a_file_is) {
+    reset();
+    file("/var/bin/l", LUA_FILE);
+    file("/var/bin/s", SH_FILE);
+    file("/var/bin/e", "");
+    file("/var/bin/e2", "#!/sys/bin/lua");
+    CHECK_EQ(find("l", NULL, 3), BYNAME_LUA);           // a Lua script takes words
+    CHECK_EQ(find("s", NULL, 0), BYNAME_SH);
+    CHECK_EQ(find("e", NULL, 0), BYNAME_SH);            // empty: an empty shell script
+    CHECK_EQ(find("e2", NULL, 0), BYNAME_LUA);          // only the line: an empty Lua script
+}
+
+TEST(a_shell_script_takes_no_words) {
+    reset();
+    file("/var/bin/backup", SH_FILE);
+    CHECK_EQ(find("backup", NULL, 1), BYNAME_REFUSED);
+    CHECK(!strcmp(msg, "backup: a shell script takes no words"));
+    CHECK_EQ(find("backup", NULL, 0), BYNAME_SH);
+    reset();
+    file("/var/bin/plot", "#!/usr/bin/env lua\nprint()\n");
+    CHECK_EQ(find("plot", NULL, 2), BYNAME_REFUSED);        // the interpreter is the reason
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)"));
+}
+
+TEST(an_unknown_interpreter_is_refused_with_the_line) {
+    reset();
+    file("/home/alice/bin/plot", "#!/usr/bin/env lua\n");
+    file("/var/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)"));
+    reset();
+    file("/var/bin/plot", "#!/sys/bin/lua -m 512K\n");
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_REFUSED);
+    CHECK(strstr(msg, "unknown interpreter '/sys/bin/lua -m 512K'") != NULL);
+}
+
+TEST(a_long_first_line_is_an_unknown_interpreter) {
+    reset();
+    char text[200];
+    memset(text, 'z', sizeof(text));
+    memcpy(text, "#!/sys/bin/lua", 14);
+    memset(text + 14, ' ', 120);                    // a line well over 64 bytes
+    text[199] = '\n';
+    card[cards++] = (entry_t){.path = "/var/bin/long", .text = text, .len = sizeof(text)};
+    CHECK_EQ(find("long", NULL, 0), BYNAME_REFUSED);
+    CHECK(strstr(msg, "long: unknown interpreter '/sys/bin/lua") != NULL);
+}
+
+TEST(a_name_in_a_message_is_cut) {
+    reset();
+    char name[BYNAME_NAME_MAX + 1];
+    memset(name, 'n', BYNAME_NAME_MAX);
+    name[BYNAME_NAME_MAX] = '\0';
+    char p[64];
+    snprintf(p, sizeof(p), "/var/bin/%s", name);
+    denied(p, "no");
+    CHECK_EQ(find(name, NULL, 0), BYNAME_REFUSED);
+    CHECK(strlen(msg) < BYNAME_MSG_MAX);
+}
+
+TEST(an_unreadable_file_is_refused_with_the_reason) {
+    reset();
+    denied("/var/bin/secret", "permission denied");
+    CHECK_EQ(find("secret", NULL, 0), BYNAME_REFUSED);
+    CHECK(!strcmp(msg, "secret: permission denied"));
+    CHECK_EQ(find("secret", "alice", 0), BYNAME_REFUSED);
+}
+
+TEST(the_first_line_is_read_once_and_only_that_much) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    CHECK_EQ(find("plot", NULL, 0), BYNAME_LUA);
+    CHECK_EQ(heads, 1);
+    CHECK_EQ(BYNAME_HEAD_MAX, 64);
+}
+
+TEST_MAIN(
+    RUN(name_filter);
+    RUN(a_word_that_is_no_name_never_touches_the_card);
+    RUN(a_users_bin_then_var_bin);
+    RUN(root_and_a_shell_with_no_user_look_in_var_bin_only);
+    RUN(never_the_working_directory);
+    RUN(a_user_sees_nobody_elses_bin);
+    RUN(the_first_regular_file_wins_even_if_it_may_not_run);
+    RUN(a_directory_or_another_kind_is_passed_over);
+    RUN(nothing_found);
+    RUN(a_word_with_a_slash_names_a_file);
+    RUN(a_slash_word_is_not_held_to_the_name_filter);
+    RUN(a_slash_path_that_does_not_fit);
+    RUN(a_lua_first_line);
+    RUN(no_shebang_is_a_shell_script);
+    RUN(any_other_shebang_is_refused);
+    RUN(a_first_line_that_fills_the_read_is_refused);
+    RUN(what_is_shown_is_printable);
+    RUN(find_says_what_a_file_is);
+    RUN(a_shell_script_takes_no_words);
+    RUN(an_unknown_interpreter_is_refused_with_the_line);
+    RUN(a_long_first_line_is_an_unknown_interpreter);
+    RUN(a_name_in_a_message_is_cut);
+    RUN(an_unreadable_file_is_refused_with_the_reason);
+    RUN(the_first_line_is_read_once_and_only_that_much);
+)

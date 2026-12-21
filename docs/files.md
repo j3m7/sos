@@ -113,6 +113,7 @@ SOS keeps its own data in two trees; everything else on the card is yours
 | `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
 | `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
+| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
 | `/var/inbox/` | files uploaded by any user: nothing installs from here, because any user can write it (`man install --from` and `timectl zone install --from` take their file from `/var/conf` or `/sys`, where only root writes: `tools/man-install.sh root@<host>` and `tools/tz-install.sh root@<host>` upload there) |
 
 Each writer makes the directories it needs, so a card that has never had a log line has no

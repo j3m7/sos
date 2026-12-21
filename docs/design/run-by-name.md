@@ -1,7 +1,10 @@
 # Running a script by its name: design note
 
-Status (2026-12-21): **a design, nothing built.** It lets a Lua app or a shell script be started
-by its name, as a command, instead of `lua /path/to/app.lua`. It builds on
+Status (2026-12-21): **a design; step 1 of §12 is built** (the lookup, the first line and the
+rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
+`src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
+`lua_script_load()`); steps 2 to 4 are not. It lets a Lua app or a shell script be started by
+its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
 gate. The user took three decisions on 2026-12-21 (§2); the rest are recommendations. One
@@ -95,6 +98,8 @@ read fails here, with the file system's reason):
 - **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, any spaces or tabs, an optional CR,
   then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
   first line longer than 64 bytes is an unknown interpreter (the message shows the first 40).
+  Exactly 64 bytes read with no end of line among them are refused too, since the read can't
+  tell a longer line from a file that ends there.
   Options after the path (`#!/sys/bin/lua -m 512K`) are refused for now; a later step may allow
   `-m` and `-p`. There is no `env`.
 - **Only known interpreters.** `#!` names an interpreter of the firmware's by the path of its gate
@@ -264,7 +269,7 @@ return main(...)
 ## 12. Build plan
 
 1. **The lookup, the first line and the rewrite** (§3, §4) at the four "unknown command" places,
-   with `/var/bin` in the layout and Lua's line blanking.
+   with `/var/bin` in the layout and Lua's line blanking. **Built.**
 2. **The pipe and the script check** (§5), and `cron add`'s refusal.
 3. **`which`, Tab and `help`** (§8).
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's

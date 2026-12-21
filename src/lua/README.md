@@ -50,6 +50,9 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   before the script's first line into the global `arg` and the main chunk's `...`
   (`lua_script.c`, pure Lua C API, `tests/test_lua_script.c`). They are bounded by the shell's
   line, 256 bytes. `lua -e`, the prompt, autorun and cron's scripts pass none.
+  A file whose text starts with `#!` (a script run by its name) is loaded by `lua_script_load()`
+  with that line made a comment: a reader gives `--` and then the text from its second byte, with
+  no copy, so error messages keep the file's line numbers.
 - **Stopping (#1431):** no hook is installed while a script simply runs: any count hook makes
   the VM take its hook path before every instruction, which halved script speed. A hardware
   timer alarm whose interrupt runs on core 1 sets a count hook of 1 on the running thread every
