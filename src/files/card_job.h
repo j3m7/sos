@@ -99,6 +99,14 @@ void card_job_run(shell_t *sh, card_job_t *job);
 
 // Core 1, from ops->run.
 void card_job_say(card_job_t *job, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+// A report line longer than CARD_JOB_LINE, in pieces: card_job_say_more() for each piece but the
+// last (each at most CARD_JOB_LINE - 2 characters), then card_job_say() for the last, which ends
+// the line. Core 0 shows them joined, in one line and with no newline between them.
+void card_job_say_more(card_job_t *job, const char *piece);
+// A line for the log only, at notice priority (not shown), by the driver's lines' ring but waiting
+// for room as card_job_say() does (a stop drops it, counted). At most CARD_JOB_LINE - 4
+// characters. `sd bench` logs its result line this way, in lines of about 140.
+void card_job_log(card_job_t *job, const char *text);
 void card_job_beat(card_job_t *job);
 bool card_job_stop_asked(void);
 

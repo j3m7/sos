@@ -118,6 +118,14 @@ struct sd_card_t {
     block_dev_err_t (*erase)(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
                              const sd_erase_info_t *info, sd_erase_kind_t kind);
 
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the pre-erase hint. Not 0: every multi-block
+    // write that begins a new CMD25 is preceded by ACMD23 (SET_WR_BLK_ERASE_COUNT) with this many
+    // blocks (at most 0x7FFFFF, the command's 23 bits), telling the card how many blocks the
+    // transfer will cover so it can prepare them. 0 (the default): ACMD23 is never sent. Set by
+    // `sd bench` only (docs/design/card-jobs.md); a write that continues an open CMD25 sends
+    // nothing, and CMD24 (a single block) is not preceded by it.
+    uint32_t pre_erase_blocks;
+
     // Useful when use_card_detect is false - call periodically to check for presence of SD card
     // Returns true if and only if SD card was sensed on the bus
     bool (*sd_test_com)(sd_card_t *sd_card_p);

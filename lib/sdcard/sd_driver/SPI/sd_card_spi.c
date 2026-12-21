@@ -1111,6 +1111,16 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
     }
     return status;
 }
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): ACMD23 (SET_WR_BLK_ERASE_COUNT), sent before a CMD25
+// that begins a transfer when the caller set `pre_erase_blocks`. It is a hint: a card that
+// answers it with an error (illegal command) still gets the write, and the write is what fails or
+// not. The argument is 23 bits (SD_PRE_ERASE_MAX, sd_erase.h).
+static block_dev_err_t pre_erase_send(sd_card_t *sd_card_p) {
+    uint32_t n = sd_card_p->pre_erase_blocks;
+    if (!n) return SD_BLOCK_DEVICE_ERROR_NONE;
+    if (n > SD_PRE_ERASE_MAX) n = SD_PRE_ERASE_MAX;
+    return sd_cmd(sd_card_p, ACMD23_SET_WR_BLK_ERASE_COUNT, n, true, NULL);
+}
 /**
  * @brief Write multiple blocks of data to the SD card.
  * 
@@ -1148,6 +1158,8 @@ static block_dev_err_t in_sd_write_blocks(sd_card_t *sd_card_p,
         status = stop_wr_tran(sd_card_p);
         if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
     }
+
+    (void)pre_erase_send(sd_card_p);  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
 
     // Send command to perform write operation
     status = sd_cmd(sd_card_p, CMD25_WRITE_MULTIPLE_BLOCK, *data_address_p, false, 0);

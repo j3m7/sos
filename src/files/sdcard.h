@@ -215,6 +215,23 @@ bool sdcard_erase_stuck(void);
 bool sdcard_hold_stopped(void);
 void sdcard_hold_end(void);
 
+// `sd bench` (files/sd_bench.h), in a Volume-mode hold. The held card as its start read it, for the
+// result line: its CID (the raw register, 16 bytes, files/cardid.h), its size in sectors (the
+// whole card, an encryption header included), the SPI clock it runs at in kHz (the SPI block's
+// divider, as the `sd-bus` counters show it), and whether it is encrypted. False when the card
+// isn't up.
+typedef struct {
+    uint8_t cid[16];
+    uint64_t raw_sectors;
+    uint32_t khz;
+    bool encrypted;
+} sdcard_hold_card_t;
+bool sdcard_hold_card(sdcard_hold_card_t *c);
+// The driver's ACMD23 hint (sd_card_t.pre_erase_blocks, lib/sdcard/SOS-CHANGES.md): not 0, and
+// each multi-block write that begins a transfer says the card it covers that many blocks first.
+// 0 turns it off, as every hold's begin and end do. From core 1, in a hold.
+void sdcard_hold_pre_erase(uint32_t blocks);
+
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
 // encrypted card), through `sd fault`'s hooks and the counters, by 512-byte sector. Core 0, while

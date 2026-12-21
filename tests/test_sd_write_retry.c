@@ -6,19 +6,24 @@
 // sd_write_blocks(), cut out of the sd_card_spi.c the firmware compiles
 // (sd_write_fns.inc, made by tests/CMakeLists.txt), run against a card model: 512-byte sectors,
 // a CMD25 that counts the blocks the card kept (what ACMD22 answers), and one fault per run.
-// The caller's buffer is exactly the request, so the sanitizers catch a read past it.
+// The caller's buffer is exactly the request, so the sanitizers catch a read past it. Also
+// pre_erase_send() (SOS's ACMD23 before a CMD25, for `sd bench`): sent only when the card's
+// `pre_erase_blocks` is set, only before a CMD25 that begins a transfer, with the count (at most
+// 23 bits), and a card that refuses it still gets the write.
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "sd_erase.h"
 #include "test.h"
 
 // --- what the cut functions use, as the library declares it ---------------------------------
 
 typedef enum {
     SD_BLOCK_DEVICE_ERROR_NONE = 0,
+    SD_BLOCK_DEVICE_ERROR_UNSUPPORTED = 1,
     SD_BLOCK_DEVICE_ERROR_PARAMETER = 2,
     SD_BLOCK_DEVICE_ERROR_WRITE = 5,
 } block_dev_err_t;
@@ -35,12 +40,14 @@ typedef struct {
         int m_Status;
         uint32_t sectors;
     } state;
+    uint32_t pre_erase_blocks;
 } sd_card_t;
 #define STA_NOINIT 1
 #define STA_NODISK 2
 #define SPI_START_BLK_MUL_WRITE 0xFC
 #define CMD24_WRITE_BLOCK 24
 #define CMD25_WRITE_MULTIPLE_BLOCK 25
+#define ACMD23_SET_WR_BLK_ERASE_COUNT 23
 #define DBG_PRINTF(...) ((void)0)        // its arguments too (sd_get_drive_prefix())
 #define TRACE_PRINTF(...) ((void)0)
 #define myASSERT(x) CHECK(x)
@@ -75,11 +82,25 @@ static int fault_at, fault;
 static uint32_t answer;
 static int acmd22;                      // what the next ACMD22 does: F_* or F_NONE (the truth)
 
+// The commands sent, in order: ACMD23 as 23 with its flag, CMD25 as 25; ACMD23's arguments.
+static int sent_cmds[32];
+static unsigned n_sent;
+static uint32_t acmd23_args[32];
+static bool acmd23_refused;             // the card answers ACMD23 with "illegal command"
+
 static block_dev_err_t sd_cmd(sd_card_t *c, int cmd, uint32_t arg, bool a, uint32_t *r) {
     (void)c;
-    (void)a;
     (void)r;
+    if (a && cmd == ACMD23_SET_WR_BLK_ERASE_COUNT) {
+        if (n_sent < 32) {
+            acmd23_args[n_sent] = arg;
+            sent_cmds[n_sent++] = 1000 + cmd;
+        }
+        return acmd23_refused ? SD_BLOCK_DEVICE_ERROR_UNSUPPORTED : SD_BLOCK_DEVICE_ERROR_NONE;
+    }
     if (cmd == CMD25_WRITE_MULTIPLE_BLOCK) {
+        if (n_sent < 32)
+            sent_cmds[n_sent++] = cmd;
         tr_addr = arg;
         tr_kept = 0;
     }
@@ -137,13 +158,16 @@ static block_dev_err_t write_block(sd_card_t *c, const uint8_t *b, uint32_t a) {
 // --- runs ---------------------------------------------------------------------------------
 
 static sd_spi_if_t sif;
-static sd_card_t sd = {&sif, {0, SECTORS}};
+static sd_card_t sd = {&sif, {0, SECTORS}, 0};
 
 static void fresh(int at, int kind) {
     memset(card, '.', sizeof(card));
     memset(written, 0, sizeof(written));
     memset(&sif, 0, sizeof(sif));
     sent_total = 0;
+    n_sent = 0;
+    acmd23_refused = false;
+    sd.pre_erase_blocks = 0;
     fault_at = at;
     fault = kind;
     acmd22 = F_NONE;
@@ -281,6 +305,66 @@ TEST(the_last_sector_is_written) {
     CHECK(written_only(0, 0));
 }
 
+static unsigned acmd23_sent(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < n_sent; i++)
+        n += sent_cmds[i] == 1000 + ACMD23_SET_WR_BLK_ERASE_COUNT;
+    return n;
+}
+
+TEST(acmd23_is_never_sent_without_the_flag) {
+    fresh(-1, F_NONE);
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(put(30, 8, 'b'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(put(5, 1, 'c'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(acmd23_sent(), 0);
+    CHECK_EQ(n_sent, 2);                        // the two CMD25s, and nothing else
+}
+
+TEST(acmd23_comes_right_before_the_cmd25_that_begins_a_transfer_with_the_count) {
+    fresh(-1, F_NONE);
+    sd.pre_erase_blocks = 8;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(10, 8, 'a'));
+    CHECK_EQ(n_sent, 2);
+    CHECK_EQ(sent_cmds[0], 1000 + ACMD23_SET_WR_BLK_ERASE_COUNT);
+    CHECK_EQ(acmd23_args[0], 8);
+    CHECK_EQ(sent_cmds[1], CMD25_WRITE_MULTIPLE_BLOCK);
+    // A write that goes on in the open CMD25 sends nothing; one elsewhere begins a new transfer
+    // and says it again.
+    sd.pre_erase_blocks = 16;
+    CHECK_EQ(put(18, 8, 'A'), SD_BLOCK_DEVICE_ERROR_NONE);      // contiguous: continued
+    CHECK_EQ(n_sent, 2);
+    CHECK_EQ(put(40, 8, 'b'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(n_sent, 4);
+    CHECK_EQ(acmd23_args[2], 16);
+    CHECK_EQ(sent_cmds[3], CMD25_WRITE_MULTIPLE_BLOCK);
+    CHECK(holds(10, 8, 'a') && holds(18, 8, 'A') && holds(40, 8, 'b'));
+}
+
+TEST(a_single_block_write_is_not_preceded_by_acmd23) {
+    fresh(-1, F_NONE);
+    sd.pre_erase_blocks = 8;
+    CHECK_EQ(put(10, 1, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(n_sent, 0);
+    CHECK(holds(10, 1, 'a'));
+}
+
+TEST(the_count_is_at_most_23_bits_and_a_refusing_card_still_gets_the_write) {
+    fresh(-1, F_NONE);
+    sd.pre_erase_blocks = 0xFFFFFFFFu;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(acmd23_args[0], SD_PRE_ERASE_MAX);
+    CHECK_EQ(SD_PRE_ERASE_MAX, 0x7FFFFF);
+    fresh(-1, F_NONE);
+    sd.pre_erase_blocks = 8;
+    acmd23_refused = true;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(10, 8, 'a'));
+    CHECK_EQ(acmd23_sent(), 1);
+    CHECK_EQ(sent_cmds[1], CMD25_WRITE_MULTIPLE_BLOCK);
+}
+
 TEST_MAIN(
     RUN(a_write_without_faults);
     RUN(a_rejected_block_is_sent_again);
@@ -292,4 +376,8 @@ TEST_MAIN(
     RUN(no_count_retries_from_the_failed_block);
     RUN(the_last_block_kept_but_seen_failing);
     RUN(the_last_sector_is_written);
+    RUN(acmd23_is_never_sent_without_the_flag);
+    RUN(acmd23_comes_right_before_the_cmd25_that_begins_a_transfer_with_the_count);
+    RUN(a_single_block_write_is_not_preceded_by_acmd23);
+    RUN(the_count_is_at_most_23_bits_and_a_refusing_card_still_gets_the_write);
 )

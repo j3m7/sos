@@ -196,7 +196,7 @@ static const count_t expected[] = {
                                                    // a user's cron task is theirs, a root one nobody's
     {"lua/lua_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"
-    {"files/sdcard.c", 3, 0, 12, 0, 0},
+    {"files/sdcard.c", 3, 0, 13, 0, 0},
     {"mail/mail_cmd.c", 0, 0, 1, 0, 0},
     {"mail/mail_owner.c", 0, 0, 1, 0, 0},          // a mail owner is moved by root, and by name
     {"man/man.c", 0, 0, 3, 0, 0},
@@ -245,7 +245,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 39, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 40, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
@@ -350,6 +350,7 @@ static const fn_gate_t fn_expected[] = {
     {"files/sdcard.c", "cmd_speed", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_test", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_trim", 0, 0, 1, 0},
+    {"files/sdcard.c", "cmd_bench", 0, 0, 1, 0},
     {"files/sdcard.c", "sdcard_command", 0, 0, 2, 0},
     {"net/wifi_cmd.c", "cmd_dns", 1, 0, 0, 0},
     {"net/wifi_cmd.c", "cmd_ip", 1, 0, 0, 0},
@@ -551,6 +552,7 @@ static const record_row_t record_expected[] = {
     {"files/sdcard.c", "sd: scan asked", "sd_scan_command(sh"},
     {"files/sdcard.c", "sd: probe asked", "sd_probe_command(sh"},
     {"files/sdcard.c", "sd: trim asked", "sd_trim_command(sh"},
+    {"files/sdcard.c", "sd: bench asked", "sd_bench_command(sh"},
     {"files/sdcard.c", "sd: rbench asked", "rbench_dir(sh, arg2)"},
     {"net/wifi_cmd.c", "wifi: connect asked", "wifi_reconnect();"},
     {"net/wifi_cmd.c", "wifi: iovar", "wifi_iovar_set(name, v)"},
@@ -656,8 +658,8 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // every `sd` command that changes or tests the card
         {"sd", "sd unmount", "root"}, {"sd", "sd mount", "root"}, {"sd", "sd check", "root"},
         {"sd", "sd check fix", "root"}, {"sd", "sd scan", "root"}, {"sd", "sd probe", "root"},
-        {"sd", "sd trim", "root"}, {"sd", "sd test", "root"}, {"sd", "sd format", "root"},
-        {"sd", "sd group default", "root"},
+        {"sd", "sd trim", "root"}, {"sd", "sd bench", "root"}, {"sd", "sd test", "root"},
+        {"sd", "sd format", "root"}, {"sd", "sd group default", "root"},
         {"sd", "sd speed", "change"}, {"sd", "sd detect", "change"},
         // the log levels and rotation, the pins, the glitch detector, the calibrations
         {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},

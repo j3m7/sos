@@ -116,6 +116,45 @@ void card_job_say(card_job_t *j, const char *fmt, ...) {
     core1_task.waiting = CORE1_WAIT_NONE;
 }
 
+// A piece of a longer line: the entry begins with MORE, which core 0 reads as "show it with no
+// newline after it". A control character the report lines don't hold.
+#define MORE '\x01'
+
+void card_job_say_more(card_job_t *j, const char *piece) {
+    card_job_say(j, "%c%s", MORE, piece);
+}
+
+static void log_sink(int priority, const char *text);
+
+// A log entry as log_sink() makes it, but waiting for room as card_job_say() does (a stop drops
+// it, counted): the job's own lines, which no driver error may crowd out.
+void card_job_log(card_job_t *j, const char *text) {
+    char line[CARD_JOB_LINE + 3];
+    int n = snprintf(line, CARD_JOB_LINE, "%02x%s", (unsigned)(SOS_LOG_DAEMON | SOS_LOG_NOTICE) & 0xffu, text);
+    if (n < 0)
+        return;
+    size_t len = (size_t)n < CARD_JOB_LINE ? (size_t)n : CARD_JOB_LINE - 1;
+    for (size_t i = 2; i < len; i++)
+        if (line[i] == '\n')
+            line[i] = ' ';
+    line[len++] = '\n';
+    for (;;) {
+        uint32_t before = j->log.head - j->log.tail;
+        if (ring_put(&j->log, line, len)) {
+            wake_for(&j->log, before);
+            break;
+        }
+        if (card_job_stop_asked()) {
+            j->log_dropped++;
+            break;
+        }
+        core1_task.waiting = CORE1_WAIT_OUTPUT;
+        core1_wake();
+        __wfe();
+    }
+    core1_task.waiting = CORE1_WAIT_NONE;
+}
+
 // sd_log()'s sink on core 1 (files/sdcard.h): the driver's lines, never waited on. Each entry is
 // the priority in two hex digits, then the line.
 static void log_sink(int priority, const char *text) {
@@ -228,7 +267,10 @@ static void drain(shell_t *sh, card_job_t *j) {
     while (ring_take(&j->report, line, sizeof(line))) {
         if (sh) {
             progline_clear(&prog, sh);
-            shell_printf(sh, "%s\n", line);
+            if (line[0] == MORE)
+                shell_write(sh, line + 1, strlen(line + 1));
+            else
+                shell_printf(sh, "%s\n", line);
         }
     }
     drain_log(j);

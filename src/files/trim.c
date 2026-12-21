@@ -161,7 +161,7 @@ static uint64_t mb(uint64_t sectors) {
 // The part of the volume sectors [first, first + n) the erase unit lets through: inside the
 // card's own unit boundaries (the card's sector is the volume's plus its offset). *a_n is 0 for
 // a run no unit fits in.
-static void inward(const trim_t *t, uint64_t first, uint64_t n, uint64_t *a_first, uint64_t *a_n) {
+void trim_inward(const trim_t *t, uint64_t first, uint64_t n, uint64_t *a_first, uint64_t *a_n) {
     uint64_t al = t->align > 1 ? t->align : 1;
     uint64_t cs = (uint64_t)t->card_offset + first, ce = cs + n;
     uint64_t as = (cs + al - 1) / al * al, ae = ce / al * al;
@@ -190,7 +190,7 @@ static void list_run(trim_t *t, uint64_t first, uint64_t n) {
 static void run_found(trim_t *t, uint64_t blk, uint64_t len) {
     uint64_t first = t->part_start + blk * SPB, n = len * SPB;
     uint64_t a_first, a_n;
-    inward(t, first, n, &a_first, &a_n);
+    trim_inward(t, first, n, &a_first, &a_n);
     // Before anything else here, the partition's bounds: no run, aligned or not, leaves it.
     if (first < t->part_start || n > t->part_sectors || first - t->part_start > t->part_sectors - n) {
         t->pass_result = TRIM_FAILED;
@@ -200,6 +200,14 @@ static void run_found(trim_t *t, uint64_t blk, uint64_t len) {
         t->runs++;
         t->free_sectors += n;
         t->erasable_sectors += a_n;
+        if (a_n > t->best_n) {
+            t->best_first = a_first;
+            t->best_n = a_n;
+        }
+        if (n > t->big_n) {
+            t->big_first = first;
+            t->big_n = n;
+        }
         list_run(t, first, n);
         return;
     }
@@ -369,6 +377,7 @@ static trim_result_t pass(trim_t *t, bool erasing) {
     } else {
         t->free_sectors = t->erasable_sectors = 0;
         t->runs = t->listed = 0;
+        t->best_first = t->best_n = t->big_first = t->big_n = 0;
     }
     for (uint32_t g = 0; g < t->groups; g++) {
         if (stopped(t)) {
