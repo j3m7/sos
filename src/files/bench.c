@@ -5,6 +5,7 @@
 
 #include "files/bench.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -558,48 +559,271 @@ void bench_summary(const bench_t *b, void (*emit)(void *arg, const char *piece, 
     sink_end(&s);
 }
 
+// --- the card's offset -------------------------------------------------------------------------
+
+bool bench_offset_ok(bool encrypted, uint32_t card_offset, bool info_ok, uint32_t info_offset,
+                     char *why, size_t why_len) {
+    if (encrypted != (card_offset != 0)) {
+        snprintf(why, why_len, "the card's volume offset (%lu) doesn't fit its being %s",
+                 (unsigned long)card_offset, encrypted ? "encrypted" : "plain");
+        return false;
+    }
+    if (info_ok && info_offset != card_offset) {
+        snprintf(why, why_len, "the card's volume offset is %lu, its erase info says %lu",
+                 (unsigned long)card_offset, (unsigned long)info_offset);
+        return false;
+    }
+    return true;
+}
+
+// --- the bound ---------------------------------------------------------------------------------
+
+void bench_bound_clear(bench_bound_t *bd) {
+    memset(bd, 0, sizeof *bd);
+}
+
+void bench_bound_set(bench_bound_t *bd, const bench_t *b) {
+    bd->write_lo = b->region_first + b->card_offset;
+    bd->write_hi = bd->write_lo + b->region_len;
+    bd->erase_lo = b->region_first;
+    bd->erase_hi = b->region_first + b->erase_len;
+}
+
+static bool inside(bench_bound_t *bd, uint64_t lo, uint64_t hi, uint64_t lba, uint32_t n) {
+    if (n && lba >= lo && lba <= hi && n <= hi - lba)
+        return true;
+    bd->violated = true;
+    return false;
+}
+
+bool bench_bound_write(bench_bound_t *bd, uint64_t lba, uint32_t n) {
+    return inside(bd, bd->write_lo, bd->write_hi, lba, n);
+}
+
+bool bench_bound_erase(bench_bound_t *bd, uint64_t lba, uint32_t n) {
+    return inside(bd, bd->erase_lo, bd->erase_hi, lba, n);
+}
+
 // --- whole -------------------------------------------------------------------------------------
 
 static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-bool bench_whole_ok(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
-                    uint64_t volume_sectors, uint32_t card_offset, uint8_t *buf, char *why,
-                    size_t why_len) {
-    if (card_offset) {
-        snprintf(why, why_len, "the card is encrypted: 'whole' is for a card with no volume on "
-                               "it (use the card's free blocks)");
+static uint64_t le64(const uint8_t *p) {
+    return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
+}
+
+// The encrypted card's header begins with these 16 bytes (sdcrypt.c's magic).
+static const uint8_t crypt_magic[16] = "SOS-CRYPT-CARD\0";
+
+#define WHOLE_BACKUP 4096u              // sdcrypt.h SDCRYPT_BACKUP: the header's copy
+#define WHOLE_PARTS 16
+
+typedef struct {
+    uint64_t start, len;                // sectors
+    const char *name;                   // what the type says it is
+    uint8_t mbr_type;                   // 0: from the GPT
+} whole_part_t;
+
+static const struct { uint8_t type; const char *name; } mbr_types[] = {
+    {0x01, "FAT12"}, {0x04, "FAT16"}, {0x06, "FAT16"}, {0x0B, "FAT32"}, {0x0C, "FAT32"},
+    {0x0E, "FAT16"}, {0x07, "exFAT or NTFS"}, {0x83, "Linux"}, {0x82, "Linux swap"},
+    {0x05, "extended"}, {0x0F, "extended"}, {0xEE, "GPT protective"}, {0xEF, "EFI system"},
+    {0xAF, "HFS+"}, {0xA5, "BSD"}, {0xDA, "non-file-system data"},
+};
+
+static const char *mbr_type_name(uint8_t t) {
+    for (unsigned i = 0; i < sizeof mbr_types / sizeof mbr_types[0]; i++)
+        if (mbr_types[i].type == t)
+            return mbr_types[i].name;
+    return "unknown";
+}
+
+// GPT partition type GUIDs as they are on disk (the first three fields little endian).
+static const struct { uint8_t guid[16]; const char *name; } gpt_types[] = {
+    {{0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99,
+      0xC7}, "FAT, exFAT or NTFS"},
+    {{0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D,
+      0xE4}, "Linux"},
+    {{0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9,
+      0x3B}, "EFI system"},
+};
+
+static const char *gpt_type_name(const uint8_t *guid) {
+    for (unsigned i = 0; i < sizeof gpt_types / sizeof gpt_types[0]; i++)
+        if (!memcmp(gpt_types[i].guid, guid, 16))
+            return gpt_types[i].name;
+    return "other type";
+}
+
+static void size_text(char *out, size_t n, uint64_t sectors) {
+    uint64_t mb = sectors / 2048;
+    if (mb >= 10240)
+        snprintf(out, n, "%llu GB", (unsigned long long)(mb / 1024));
+    else
+        snprintf(out, n, "%llu MB", (unsigned long long)mb);
+}
+
+static void found(bench_whole_t *w, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void found(bench_whole_t *w, const char *fmt, ...) {
+    if (w->nfound >= BENCH_FOUND_LINES)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(w->found[w->nfound++], BENCH_FOUND_LEN, fmt, ap);
+    va_end(ap);
+}
+
+typedef enum { SB_NONE, SB_OK, SB_ODD } sb_t;
+
+// The superblock of an ext4 volume that would start at `start`: its magic 1024 bytes in, 56 into
+// it. SB_ODD: the magic is there but a count is 0, the block size is not one, or the file system
+// is marked with errors: a damaged volume is still somebody's.
+static sb_t superblock_at(const uint8_t *sb) {
+    if (sb[56] != 0x53 || sb[57] != 0xEF)
+        return SB_NONE;
+    if (!le32(sb) || !le32(sb + 4) || le32(sb + 24) > 6 || (sb[58] & 2))
+        return SB_ODD;
+    return SB_OK;
+}
+
+static bool refuse(bench_whole_t *w, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static bool refuse(bench_whole_t *w, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(w->why, sizeof w->why, fmt, ap);
+    va_end(ap);
+    w->refuse = true;
+    return true;
+}
+
+bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
+                      uint64_t card_sectors, uint32_t card_offset, uint8_t *buf,
+                      bench_whole_t *w) {
+    memset(w, 0, sizeof *w);
+    if (card_offset)
+        return refuse(w, "the card is encrypted: 'whole' is for a card with no volume on it "
+                         "(use the card's free blocks)");
+    uint8_t *s0 = buf, *scratch = buf + BENCH_SECTOR, *ents = buf + 2 * BENCH_SECTOR;
+    // Sector 0 stays in s0; the rest is read through scratch (a sector) and ents (up to 32).
+    if (card_sectors > WHOLE_BACKUP) {
+        if (!read(ctx, WHOLE_BACKUP, 1, scratch)) {
+            snprintf(w->why, sizeof w->why, "sector %u can't be read", WHOLE_BACKUP);
+            return false;
+        }
+        if (!memcmp(scratch, crypt_magic, sizeof crypt_magic))
+            return refuse(w, "the card holds an encryption header (its backup, at sector %u): "
+                             "'whole' would destroy the key to what it protects", WHOLE_BACKUP);
+    }
+    if (!read(ctx, 0, 1, s0)) {
+        snprintf(w->why, sizeof w->why, "the card's first sector can't be read");
         return false;
     }
-    if (!read(ctx, 0, 1, buf)) {
-        snprintf(why, why_len, "the card's first sector can't be read");
-        return false;
-    }
-    uint64_t start[5];
-    unsigned n = 0;
-    start[n++] = 0;                             // an ext4 volume on the whole card
-    if (buf[510] == 0x55 && buf[511] == 0xAA) {
+    if (!memcmp(s0, crypt_magic, sizeof crypt_magic))
+        return refuse(w, "the card holds an encryption header (at sector 0): 'whole' would "
+                         "destroy the key to what it protects");
+
+    whole_part_t part[WHOLE_PARTS];
+    unsigned np = 0, more = 0;
+    uint64_t starts[WHOLE_PARTS + 1];
+    unsigned ns = 0;
+    starts[ns++] = 0;                           // a volume on the whole card
+    const char *table = NULL;
+    bool mbr = s0[510] == 0x55 && s0[511] == 0xAA;
+    if (mbr && !memcmp(s0 + 3, "EXFAT   ", 8))
+        table = "an exFAT volume starts at sector 0 (no partition table)";
+    else if (mbr && !memcmp(s0 + 3, "NTFS    ", 8))
+        table = "an NTFS volume starts at sector 0 (no partition table)";
+    else if (mbr && !memcmp(s0 + 82, "FAT32", 5))
+        table = "a FAT32 volume starts at sector 0 (no partition table)";
+    else if (mbr && (s0[0] == 0xEB || s0[0] == 0xE9) && !memcmp(s0 + 54, "FAT", 3))
+        table = "a FAT volume starts at sector 0 (no partition table)";
+    else if (mbr) {
+        bool protective = false;
         for (unsigned e = 0; e < 4; e++) {
-            const uint8_t *ent = buf + 446 + 16 * e;
-            uint64_t s = le32(ent + 8);
-            if (ent[4] && s && s + 3 < volume_sectors)
-                start[n++] = s;
+            const uint8_t *ent = s0 + 446 + 16 * e;
+            if (ent[4] == 0xEE)
+                protective = true;
+            if (!ent[4] || ent[4] == 0xEE)
+                continue;
+            part[np++] = (whole_part_t){le32(ent + 8), le32(ent + 12), mbr_type_name(ent[4]),
+                                        ent[4]};
         }
+        table = np ? "an MBR partition table"
+                : protective ? "a protective MBR (the card has a GPT)"
+                             : "an MBR with no partitions in it";
     }
-    for (unsigned i = 0; i < n; i++) {
-        // The superblock is 1024 bytes in; its magic, 0xEF53, 56 bytes into it.
-        uint64_t sb = start[i] + 2;
-        if (!read(ctx, sb, 1, buf)) {
-            snprintf(why, why_len, "sector %llu can't be read", (unsigned long long)sb);
+    // A GPT: its header is in sector 1 (a protective MBR in sector 0 points at it).
+    bool gpt = false;
+    if (card_sectors > 34) {
+        if (!read(ctx, 1, 1, scratch)) {
+            snprintf(w->why, sizeof w->why, "sector 1 can't be read");
             return false;
         }
-        if (buf[56] == 0x53 && buf[57] == 0xEF) {
-            snprintf(why, why_len, "the card holds an ext4 volume (at sector %llu): 'whole' is for "
-                                   "a card with no volume on it (use the card's free blocks)",
-                     (unsigned long long)start[i]);
-            return false;
+        if (!memcmp(scratch, "EFI PART", 8)) {
+            gpt = true;
+            uint64_t at = le64(scratch + 72);
+            uint32_t cnt = le32(scratch + 80), esz = le32(scratch + 84);
+            if (esz == 128 && cnt && cnt <= 128 && at >= 2 && at + 32 <= card_sectors) {
+                uint32_t sectors = (cnt * esz + BENCH_SECTOR - 1) / BENCH_SECTOR;
+                if (!read(ctx, at, sectors, ents)) {
+                    snprintf(w->why, sizeof w->why, "sector %llu can't be read",
+                             (unsigned long long)at);
+                    return false;
+                }
+                for (uint32_t e = 0; e < cnt; e++) {
+                    const uint8_t *ent = ents + (size_t)e * esz;
+                    static const uint8_t zero[16];
+                    if (!memcmp(ent, zero, 16))
+                        continue;
+                    uint64_t first = le64(ent + 32), last = le64(ent + 40);
+                    if (np == WHOLE_PARTS) {
+                        more++;
+                        continue;
+                    }
+                    part[np++] = (whole_part_t){first, last >= first ? last - first + 1 : 0,
+                                                gpt_type_name(ent), 0};
+                }
+            }
         }
     }
+    for (unsigned i = 0; i < np; i++)
+        if (part[i].len && part[i].start + 3 < card_sectors && ns < WHOLE_PARTS + 1)
+            starts[ns++] = part[i].start;
+    // An ext4 volume, damaged or not, is not overwritten.
+    for (unsigned i = 0; i < ns; i++) {
+        if (!read(ctx, starts[i] + 2, 1, scratch)) {
+            snprintf(w->why, sizeof w->why, "sector %llu can't be read",
+                     (unsigned long long)(starts[i] + 2));
+            return false;
+        }
+        sb_t sb = superblock_at(scratch);
+        if (sb != SB_NONE)
+            return refuse(w, "the card holds an ext4 volume%s (at sector %llu): 'whole' is for "
+                             "a card with no volume on it (use the card's free blocks)",
+                          sb == SB_ODD ? " whose superblock looks damaged" : "",
+                          (unsigned long long)starts[i]);
+    }
+    // What is there, for the person to read.
+    if (table)
+        found(w, "sector 0: %s", table);
+    if (gpt)
+        found(w, "sector 1: a GPT partition table");
+    unsigned shown = np < BENCH_FOUND_LINES - 3 ? np : BENCH_FOUND_LINES - 3;
+    for (unsigned i = 0; i < shown; i++) {
+        char size[24];
+        size_text(size, sizeof size, part[i].len);
+        if (part[i].mbr_type)
+            found(w, "partition %u: type 0x%02X (%s), %s, from sector %llu", i + 1,
+                  part[i].mbr_type, part[i].name, size, (unsigned long long)part[i].start);
+        else
+            found(w, "partition %u: %s, %s, from sector %llu", i + 1, part[i].name, size,
+                  (unsigned long long)part[i].start);
+    }
+    if (more + np - shown)
+        found(w, "and %u more partitions", more + np - shown);
+    if (!w->nfound)
+        found(w, "sectors 0 and 1: nothing recognisable (no partition table, no file system)");
     return true;
 }

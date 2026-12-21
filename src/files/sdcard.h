@@ -225,6 +225,8 @@ typedef struct {
     uint64_t raw_sectors;
     uint32_t khz;
     bool encrypted;
+    uint32_t volume_offset;             // the card's sector of volume sector 0: past the header
+                                        // on an encrypted card (SDCRYPT_OFFSET), else 0
 } sdcard_hold_card_t;
 bool sdcard_hold_card(sdcard_hold_card_t *c);
 // The driver's ACMD23 hint (sd_card_t.pre_erase_blocks, lib/sdcard/SOS-CHANGES.md): not 0, and

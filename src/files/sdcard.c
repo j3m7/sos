@@ -2512,6 +2512,7 @@ bool sdcard_hold_card(sdcard_hold_card_t *c) {
     memcpy(c->cid, &card.state.CID, sizeof(c->cid));
     c->raw_sectors = hold_raw_sectors;
     c->encrypted = card_kind == KIND_ENCRYPTED;
+    c->volume_offset = c->encrypted ? SDCRYPT_OFFSET : 0;
     sdcard_counters_t ctr;
     sdcard_counters(&ctr);
     c->khz = ctr.khz;

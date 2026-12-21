@@ -852,39 +852,235 @@ static bool whole_read_fails(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf) 
     return false;
 }
 
-TEST(whole_refuses_a_card_with_an_ext4_volume_or_an_encrypted_header) {
-    char why[200];
-    uint8_t sec[512];
-    // The formatted card: a partition table, the volume in its partition.
+static void put16(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+static void put64(uint8_t *p, uint64_t v) {
+    put32(p, (uint32_t)v);
+    put32(p + 4, (uint32_t)(v >> 32));
+}
+
+static void blank_card(void) {
     fresh(0);
-    CHECK(!bench_whole_ok(whole_read, NULL, card_sectors, 0, sec, why, sizeof why));
-    CHECK(strstr(why, "ext4") != NULL);
-    // An encrypted card (the hold's volume starts past the header): refused by that alone.
-    CHECK(!bench_whole_ok(whole_read, NULL, card_sectors, 8192, sec, why, sizeof why));
-    CHECK(strstr(why, "encrypted") != NULL);
-    // A volume on the whole card, with no partition table.
     memset(card, 0, (size_t)card_sectors * 512);
-    memcpy(card, golden, 16384);
-    CHECK(card[510] != 0x55 || card[511] != 0xAA);
-    CHECK(!bench_whole_ok(whole_read, NULL, card_sectors, 0, sec, why, sizeof why));
-    CHECK(strstr(why, "ext4") != NULL);
-    // A blank card, and one that holds only a table with a FAT-like partition (no superblock).
-    memset(card, 0, (size_t)card_sectors * 512);
-    CHECK(bench_whole_ok(whole_read, NULL, card_sectors, 0, sec, why, sizeof why));
-    card[446 + 4] = 0x0C;
-    card[446 + 8] = 0x00;
-    card[446 + 9] = 0x20;                       // starts at sector 8192
+}
+
+static void mbr_entry(unsigned e, uint8_t type, uint32_t start, uint32_t len) {
+    uint8_t *ent = card + 446 + 16 * e;
+    ent[4] = type;
+    put32(ent + 8, start);
+    put32(ent + 12, len);
     card[510] = 0x55;
     card[511] = 0xAA;
-    memset(card + 8192 * 512, 0x5A, 512);
-    CHECK(bench_whole_ok(whole_read, NULL, card_sectors, 0, sec, why, sizeof why));
-    // The same table, its partition holding a superblock: refused.
-    card[(8192 + 2) * 512 + 56] = 0x53;
-    card[(8192 + 2) * 512 + 57] = 0xEF;
-    CHECK(!bench_whole_ok(whole_read, NULL, card_sectors, 0, sec, why, sizeof why));
-    CHECK(strstr(why, "8192") != NULL);
+}
+
+// An ext4 superblock's magic and the counts that make it look right, in the sector 2 on from `at`.
+static void put_superblock(uint64_t at, bool sane) {
+    uint8_t *sb = card + (at + 2) * 512;
+    put16(sb + 56, 0xEF53);
+    if (sane) {
+        put32(sb, 1000);                        // inodes
+        put32(sb + 4, 4000);                    // blocks
+        put32(sb + 24, 2);                      // 4 KB blocks
+        put16(sb + 58, 1);                      // clean
+    }
+}
+
+static bool look(bench_whole_t *w) {
+    return bench_whole_look(whole_read, NULL, card_sectors, 0, work_buf, w);
+}
+
+static bool said(const bench_whole_t *w, const char *text) {
+    for (unsigned i = 0; i < w->nfound; i++)
+        if (strstr(w->found[i], text))
+            return true;
+    return false;
+}
+
+static void put_guid_entry(unsigned e, const uint8_t *guid, uint64_t first, uint64_t last) {
+    uint8_t *ent = card + 2 * 512 + (size_t)e * 128;
+    memcpy(ent, guid, 16);
+    ent[16] = 0x77;
+    put64(ent + 32, first);
+    put64(ent + 40, last);
+}
+
+static const uint8_t guid_basic[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87,
+                                       0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
+static const uint8_t guid_linux[16] = {0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E,
+                                       0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4};
+static const uint8_t guid_efi[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA,
+                                     0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B};
+
+static void put_gpt(void) {
+    mbr_entry(0, 0xEE, 1, 0xFFFFFFFF);
+    uint8_t *h = card + 512;
+    memcpy(h, "EFI PART", 8);
+    put64(h + 72, 2);
+    put32(h + 80, 128);
+    put32(h + 84, 128);
+}
+
+TEST(whole_refuses_an_ext4_volume_and_an_encrypted_card_and_says_the_rest) {
+    bench_whole_t w;
+    // The formatted card: a partition table, the volume in its partition. Refused.
+    fresh(0);
+    CHECK(look(&w));
+    CHECK(w.refuse);
+    CHECK(strstr(w.why, "ext4") != NULL);
+    // An encrypted card (the hold's volume starts past the header): refused by that alone.
+    CHECK(bench_whole_look(whole_read, NULL, card_sectors, 8192, work_buf, &w));
+    CHECK(w.refuse);
+    CHECK(strstr(w.why, "encrypted") != NULL);
+    // A volume on the whole card, with no partition table.
+    blank_card();
+    memcpy(card, golden, 16384);
+    CHECK(card[510] != 0x55 || card[511] != 0xAA);
+    CHECK(look(&w));
+    CHECK(w.refuse);
+    CHECK(strstr(w.why, "ext4") != NULL && strstr(w.why, "damaged") == NULL);
+    // ...with a superblock that looks damaged (no blocks): refused, and said so.
+    put32(card + 2 * 512 + 4, 0);
+    CHECK(look(&w));
+    CHECK(w.refuse);
+    CHECK(strstr(w.why, "damaged") != NULL);
+    // A superblock marked with errors, and one with a block size no ext4 has.
+    put_superblock(0, true);
+    card[2 * 512 + 58] = 2;
+    CHECK(look(&w) && w.refuse && strstr(w.why, "damaged") != NULL);
+    put_superblock(0, true);
+    put32(card + 2 * 512 + 24, 9);
+    CHECK(look(&w) && w.refuse && strstr(w.why, "damaged") != NULL);
+    // An ext4 volume in a partition of the table, intact and damaged.
+    blank_card();
+    mbr_entry(0, 0x83, 8192, 100000);
+    put_superblock(8192, true);
+    CHECK(look(&w) && w.refuse);
+    CHECK(strstr(w.why, "8192") != NULL && strstr(w.why, "damaged") == NULL);
+    memset(card + (8192 + 2) * 512, 0, 512);
+    put_superblock(8192, false);
+    CHECK(look(&w) && w.refuse && strstr(w.why, "damaged") != NULL);
+    // ...and in the GPT's.
+    blank_card();
+    put_gpt();
+    put_guid_entry(0, guid_efi, 2048, 4095);
+    put_guid_entry(1, guid_linux, 16384, 100000);
+    put_superblock(16384, true);
+    CHECK(look(&w) && w.refuse && strstr(w.why, "16384") != NULL);
+    // The encryption header, at sector 0 and its backup at 4096: refused, whatever else is there.
+    blank_card();
+    memcpy(card, "SOS-CRYPT-CARD\0", 16);
+    CHECK(look(&w) && w.refuse);
+    CHECK(strstr(w.why, "encryption header") != NULL && strstr(w.why, "sector 0") != NULL);
+    blank_card();
+    memcpy(card + 4096 * 512, "SOS-CRYPT-CARD\0", 16);
+    CHECK(look(&w) && w.refuse);
+    CHECK(strstr(w.why, "encryption header") != NULL && strstr(w.why, "4096") != NULL);
     // A card that can't be read is not overwritten.
-    CHECK(!bench_whole_ok(whole_read_fails, NULL, card_sectors, 0, sec, why, sizeof why));
+    CHECK(!bench_whole_look(whole_read_fails, NULL, card_sectors, 0, work_buf, &w));
+    CHECK(w.why[0] != '\0');
+}
+
+TEST(whole_goes_ahead_on_a_card_with_fat_or_exfat_and_says_what_it_found) {
+    bench_whole_t w;
+    // Nothing recognisable: said.
+    blank_card();
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK_EQ(w.nfound, 1);
+    CHECK(said(&w, "nothing recognisable"));
+    // A FAT32 card as sold: an MBR with one partition, from sector 8192.
+    blank_card();
+    mbr_entry(0, 0x0C, 8192, 4194304);
+    memset(card + 8192 * 512, 0x5A, 512);
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "MBR partition table"));
+    CHECK(said(&w, "partition 1: type 0x0C (FAT32), 2048 MB, from sector 8192"));
+    // An exFAT card: type 7, a large one in GB.
+    blank_card();
+    mbr_entry(0, 0x07, 32768, 61415424);
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "type 0x07 (exFAT or NTFS), 29 GB, from sector 32768"));
+    // Two partitions, a Linux one with no superblock (not ext4, or a ruined one), and an empty
+    // table.
+    blank_card();
+    mbr_entry(0, 0x0B, 2048, 20480);
+    mbr_entry(1, 0x83, 30000, 40960);
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "partition 1: type 0x0B (FAT32), 10 MB, from sector 2048"));
+    CHECK(said(&w, "partition 2: type 0x83 (Linux), 20 MB, from sector 30000"));
+    blank_card();
+    card[510] = 0x55;
+    card[511] = 0xAA;
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "an MBR with no partitions in it"));
+    // A FAT volume on the whole card, no table; an exFAT one.
+    blank_card();
+    card[0] = 0xEB;
+    card[1] = 0x58;
+    card[2] = 0x90;
+    memcpy(card + 82, "FAT32   ", 8);
+    card[510] = 0x55;
+    card[511] = 0xAA;
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "a FAT32 volume starts at sector 0"));
+    blank_card();
+    memcpy(card + 3, "EXFAT   ", 8);
+    card[510] = 0x55;
+    card[511] = 0xAA;
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "an exFAT volume starts at sector 0"));
+    // A GPT: its partitions with their types and sizes.
+    blank_card();
+    put_gpt();
+    put_guid_entry(0, guid_efi, 2048, 4095);
+    put_guid_entry(1, guid_basic, 8192, 8192 + 204800 - 1);
+    put_guid_entry(2, guid_linux, card_sectors + 100, card_sectors + 1000);   // past the card's end
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(said(&w, "protective MBR"));
+    CHECK(said(&w, "GPT partition table"));
+    CHECK(said(&w, "partition 1: EFI system, 1 MB, from sector 2048"));
+    CHECK(said(&w, "partition 2: FAT, exFAT or NTFS, 100 MB, from sector 8192"));
+    CHECK(said(&w, "partition 3: Linux"));
+    // More partitions than lines: the rest are counted.
+    blank_card();
+    put_gpt();
+    for (unsigned e = 0; e < 12; e++)
+        put_guid_entry(e, guid_basic, 8192 + e * 2048, 8192 + e * 2048 + 2047);
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+    CHECK(w.nfound <= BENCH_FOUND_LINES);
+    CHECK(said(&w, "and 7 more partitions"));
+}
+
+TEST(the_offset_must_fit_the_card_and_the_erase_info) {
+    char why[160];
+    CHECK(bench_offset_ok(false, 0, true, 0, why, sizeof why));
+    CHECK(bench_offset_ok(true, 8192, true, 8192, why, sizeof why));
+    // The erase info could not be had (its offset reads 0): the card's own is the one used.
+    CHECK(bench_offset_ok(true, 8192, false, 0, why, sizeof why));
+    CHECK(bench_offset_ok(false, 0, false, 0, why, sizeof why));
+    // An encrypted card with no offset, a plain one with one, the two sources disagreeing.
+    CHECK(!bench_offset_ok(true, 0, false, 0, why, sizeof why));
+    CHECK(strstr(why, "encrypted") != NULL);
+    CHECK(!bench_offset_ok(false, 8192, false, 0, why, sizeof why));
+    CHECK(strstr(why, "plain") != NULL);
+    CHECK(!bench_offset_ok(true, 8192, true, 0, why, sizeof why));
+    CHECK(strstr(why, "erase info") != NULL);
 }
 
 // --- the runs ----------------------------------------------------------------------------------
@@ -1183,6 +1379,117 @@ TEST(whole_runs_on_the_card_past_sector_8192_and_touches_nothing_before_it) {
     whole_mode = false;
 }
 
+// --- the bound ---------------------------------------------------------------------------------
+
+// The glue's wrappers (sd_bench.c write_raw and erase_vol), in front of the fake card: the same
+// bench_bound_* calls. sd_bench.c itself needs the SDK and is not built here.
+static bench_bound_t g_bound;
+
+static bool g_write(void *ctx, uint64_t lba, uint32_t n, const uint8_t *buf) {
+    if (!bench_bound_write(&g_bound, lba, n))
+        return false;
+    return f_write(ctx, lba, n, buf);
+}
+
+static trim_erase_t g_erase(void *ctx, uint64_t lba, uint32_t n) {
+    if (!bench_bound_erase(&g_bound, lba, n))
+        return TRIM_ERASE_ABORT;
+    return f_erase(ctx, lba, n);
+}
+
+TEST(the_bound_allows_the_region_and_nothing_outside_it) {
+    bench_bound_t bd;
+    bench_t b;
+    memset(&b, 0, sizeof b);
+    bench_bound_clear(&bd);
+    // Empty until set: nothing is allowed.
+    CHECK(!bench_bound_write(&bd, 0, 1));
+    CHECK(bd.violated);
+    CHECK(!bench_bound_erase(&bd, 0, 1));
+    b.region_first = 1000;
+    b.region_len = 400;
+    b.erase_len = 512;
+    b.card_offset = 8192;
+    bench_bound_clear(&bd);
+    bench_bound_set(&bd, &b);
+    CHECK(bench_bound_write(&bd, 9192, 400));           // all of it
+    CHECK(bench_bound_write(&bd, 9192, 1));
+    CHECK(bench_bound_write(&bd, 9591, 1));             // the last sector
+    CHECK(bench_bound_erase(&bd, 1000, 512));           // the whole erase
+    CHECK(bench_bound_erase(&bd, 1511, 1));
+    CHECK(!bd.violated);
+    // Every way out is refused, and the bound stays violated.
+    CHECK(!bench_bound_write(&bd, 9191, 1));            // one before (the volume's own sector)
+    CHECK(bd.violated);
+    bd.violated = false;
+    CHECK(!bench_bound_write(&bd, 9592, 1));            // one past
+    CHECK(!bench_bound_write(&bd, 9591, 2));            // starts in, ends out
+    CHECK(!bench_bound_write(&bd, 9190, 3));            // starts out, ends in
+    CHECK(!bench_bound_write(&bd, 1000, 1));            // the region's number, not by the offset
+    CHECK(!bench_bound_write(&bd, 9192, 0));            // nothing to write
+    CHECK(!bench_bound_write(&bd, UINT64_MAX - 1, 5));  // wraps
+    CHECK(!bench_bound_erase(&bd, 999, 1));
+    CHECK(!bench_bound_erase(&bd, 1512, 1));
+    CHECK(!bench_bound_erase(&bd, 1000, 513));
+    CHECK(!bench_bound_erase(&bd, 9192, 1));            // a card sector given as a volume's
+    CHECK(bd.violated);
+    // No erase covers nothing: no erase is allowed.
+    b.erase_len = 0;
+    bench_bound_clear(&bd);
+    bench_bound_set(&bd, &b);
+    CHECK(!bench_bound_erase(&bd, 1000, 1));
+}
+
+TEST(a_run_through_the_bound_stays_in_its_region_on_a_plain_and_an_encrypted_card) {
+    for (unsigned h = 0; h < 2; h++) {
+        bench_t b;
+        trim_t t;
+        bench_free(&b, &t, h ? 8192 : 0, 2048, 8192, REGION_SECTORS, true);
+        b.write = g_write;
+        b.erase = g_erase;
+        bench_bound_clear(&g_bound);
+        bench_bound_set(&g_bound, &b);
+        CHECK_EQ(bench_run(&b), BENCH_RUN_OK);
+        CHECK(!g_bound.violated);
+        full_run_checks(&b, true);
+        check_image(&b, before, true);
+        CHECK_EQ(b.card_offset, h ? 8192u : 0u);
+        CHECK(g_bound.write_lo == b.region_first + b.card_offset);
+    }
+}
+
+TEST(a_region_that_is_wrong_is_stopped_before_the_card_and_fails_the_run) {
+    bench_t b;
+    trim_t t;
+    bench_free(&b, &t, 8192, 2048, 8192, REGION_SECTORS, true);
+    b.write = g_write;
+    b.erase = g_erase;
+    bench_bound_clear(&g_bound);
+    bench_bound_set(&g_bound, &b);
+    // The region arithmetic gone wrong (here: a region twice as long as the one the bound has,
+    // and an erase longer): what lies past the bound is never sent.
+    b.region_len *= 2;
+    b.erase_len *= 2;
+    bench_run_t r = bench_run(&b);
+    CHECK(r != BENCH_RUN_OK);
+    CHECK(g_bound.violated);
+    CHECK_EQ(fake.outside, 0);
+    CHECK_EQ(fake.in_use, 0);
+    // A card offset that is wrong (0 on an encrypted card, the header's sectors): the writes
+    // would fall in the header; they are not sent.
+    bench_free(&b, &t, 8192, 2048, 8192, REGION_SECTORS, false);
+    b.write = g_write;
+    b.erase = g_erase;
+    bench_bound_clear(&g_bound);
+    bench_bound_set(&g_bound, &b);
+    b.card_offset = 0;
+    CHECK(bench_run(&b) != BENCH_RUN_OK);
+    CHECK(g_bound.violated);
+    CHECK_EQ(fake.write_calls, 0);
+    for (uint64_t c = 0; c < 8192; c++)
+        CHECK(!wrote_flag[c] && !erased_flag[c]);
+}
+
 TEST(the_table_row_and_the_line_of_a_real_run_are_whole) {
     bench_t b;
     trim_t t;
@@ -1223,7 +1530,9 @@ int main(int argc, char **argv) {
     RUN(a_bucket_is_never_more_than_an_eighth_wide_and_holds_its_value);
     RUN(the_data_comes_from_the_seed_and_the_sector_and_a_wrong_sector_is_found);
     RUN(the_result_line_is_one_line_in_a_stable_order_and_form);
-    RUN(whole_refuses_a_card_with_an_ext4_volume_or_an_encrypted_header);
+    RUN(whole_refuses_an_ext4_volume_and_an_encrypted_card_and_says_the_rest);
+    RUN(whole_goes_ahead_on_a_card_with_fat_or_exfat_and_says_what_it_found);
+    RUN(the_offset_must_fit_the_card_and_the_erase_info);
     RUN(only_free_sectors_in_the_region_are_written_or_erased_and_the_volume_goes_on_working);
     RUN(erase_clears_the_region_before_the_run_and_says_how_long);
     RUN(what_was_written_is_erased_at_the_end_whatever_the_card_is);
@@ -1235,6 +1544,9 @@ int main(int argc, char **argv) {
     RUN(a_card_that_stops_answering_ends_the_run_and_what_was_written_is_still_erased);
     RUN(erases_that_fail_are_said_and_do_not_end_the_run);
     RUN(whole_runs_on_the_card_past_sector_8192_and_touches_nothing_before_it);
+    RUN(the_bound_allows_the_region_and_nothing_outside_it);
+    RUN(a_run_through_the_bound_stays_in_its_region_on_a_plain_and_an_encrypted_card);
+    RUN(a_region_that_is_wrong_is_stopped_before_the_card_and_fails_the_run);
     RUN(the_table_row_and_the_line_of_a_real_run_are_whole);
     if (test_unknown_names())
         return 2;

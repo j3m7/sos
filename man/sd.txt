@@ -163,9 +163,12 @@ DESCRIPTION
     always erased, after a stop too, so the card isn't left holding it as data
     in use; the file system sees the blocks free throughout. A free run too
     small for a whole erase unit is used as it is and nothing is erased ('erase'
-    is then refused). 'whole' is for a card with no volume: it writes from
-    sector 8192 on, whatever is there, so it asks for 'yes' first, and is
-    refused for a card with an ext4 volume or an encrypted one. The table is
+    is then refused). 'whole' is for a card with no volume of ours, a new
+    one as sold included: it writes from sector 8192 on, whatever is there
+    (FAT or exFAT too), so it says what it found (the partition table with
+    each partition's type and size, or nothing) and asks for 'yes' first. It
+    is refused for a card with an ext4 volume (a damaged one too) or an
+    encryption header, and for an encrypted card. The table is
     printed as the patterns end, then one line starting 'sd bench:' with the
     card's id (CID: maker, OEM, name, revision, serial, date), size, bus (spi)
     and clock in kHz, the firmware's commit, plain or encrypted, the region and

@@ -491,12 +491,29 @@ measures the card. The file system never sees the blocks: they are free before, 
 after. On an encrypted card the test data is plain and the erased blocks read as garbage, which
 shows where the bench was; the command asks for `yes` first, as `sd trim` does.
 
-**`whole`** is for an unformatted card: the region is the card past sector 8192 (the headers and
-tables before it are left alone), behind the typed `yes` of `sd format` (it destroys what is
-there), after a check that refuses a card with an encrypted header (the hold's volume offset) or
-an ext4 superblock at the card's start or at a partition the MBR names. The check is made on
-core 0 before the question, and again on core 1 before anything is written. The region is still
-`<MB>` MB: `whole` says where free space is, not how much to write.
+**`whole`** is for a card with no volume of ours: the region is the card past sector 8192 (the
+headers and tables before it are left alone), behind a typed `yes` (it destroys what is there).
+A new card is sold formatted (FAT32 or exFAT, under an MBR or a GPT), and benchmarking it is what
+`whole` is for, so those are not refused. What is refused, with no question, is an ext4 volume
+(a superblock at the card's start, or at a partition of the MBR or of the GPT; one whose counts,
+block size or state look damaged too: it is somebody's) and an encryption header (at sector 0,
+or its backup at sector 4096), and so is an encrypted card (the hold's volume offset). Before
+the question the command says what it found, from raw sectors: an MBR with each partition's
+type, size and start, a GPT with each partition's type, size and start (the first five and a
+count of the rest), a FAT, exFAT or NTFS volume with no table, or "nothing recognisable". The
+check is made on core 0 before the question, and again on core 1 before anything is written. The
+region is still `<MB>` MB: `whole` says where free space is, not how much to write.
+
+**The bound.** Every write and erase of the run goes through `bench_bound_t` (`bench.h`), set
+from the region once it is chosen: a write must lie in `[region_first + card_offset, + region_len)`
+and an erase in `[region_first, + erase_len)`. A call outside is not sent, the job fails, and an
+erase outside also stops everything sent to the card, so the region arithmetic is not the only
+guard. The bound's functions are host tested, and the run is tested through wrappers that call
+them as the glue does; `sd_bench.c` itself uses the SDK and has no host build.
+
+**The volume offset** (the card's sector of volume sector 0) is `SDCRYPT_OFFSET` on an encrypted
+card and 0 on a plain one, from the card (`sdcard_hold_card()`), not from the erase info, which
+reads 0 when it can't be had. `bench_offset_ok()` refuses the job when the two disagree.
 
 **The patterns**, in order: sequential write then read at 512 B, 4 KB, 32 KB and 1 MB a
 command, then 4 KB at random places in the region. Every multi-block write (4 KB and up) runs
@@ -556,7 +573,8 @@ largest call, also the free map's block buffer), the bench's state (about 2 KB: 
 Pico 2 W whose files heap has less refuses with "not enough memory", as every card job does.
 
 **Risk.** It writes only to blocks the volume's bitmaps show free; a volume that fails the checks
-is refused before anything is written, and `whole` refuses a formatted card. What it cannot
+is refused before anything is written, and `whole` refuses an ext4 volume and an encrypted card
+and says what else it found before it asks. What it cannot
 know is a card whose bitmaps are stale (a volume left mid-write: the journal check catches
 that), and a card that erases more than its range (the unit alignment is the protection).
 Written blocks the cleanup could not erase stay free to the file system and hold test data. The

@@ -193,12 +193,59 @@ void bench_fill(uint8_t *buf, uint64_t lba, uint32_t n, uint32_t seed);
 uint32_t bench_check(const uint8_t *buf, uint64_t lba, uint32_t n, uint32_t seed,
                      uint64_t *first_bad);
 
-// `whole`'s refusal: false, with the reason in why, for a card that holds an encrypted header
-// (card_offset not 0) or an ext4 volume (a superblock at the start of a partition the MBR names,
-// or at the start of the card). `read` reads sectors of the volume as it is (the card's, with no
-// header); buf holds a sector. A card that can't be read is refused too.
-bool bench_whole_ok(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
-                    uint64_t volume_sectors, uint32_t card_offset, uint8_t *buf, char *why,
-                    size_t why_len);
+// --- the card's offset ---------------------------------------------------------------------------
+
+// The offset the card says of itself (encrypted: its volume starts past the header) must agree
+// with what its erase info says when that could be read (info_ok), and an encrypted card has one,
+// a plain card none: false, with the reason in why, when they disagree. Every write and erase of
+// the run lands by this offset, so a wrong one would put them in the header or the wrong blocks.
+bool bench_offset_ok(bool encrypted, uint32_t card_offset, bool info_ok, uint32_t info_offset,
+                     char *why, size_t why_len);
+
+// --- the bound ---------------------------------------------------------------------------------
+
+// Where the run may write and erase: the glue's guard in front of the card, apart from the
+// region arithmetic of bench_region() and bench_run() (a mistake there is caught here, and fails
+// the run). Writes are card sectors, erases volume sectors, as the callbacks of bench_t take them.
+typedef struct {
+    uint64_t write_lo, write_hi;        // card sectors [lo, hi) a write may touch
+    uint64_t erase_lo, erase_hi;        // volume sectors [lo, hi) an erase may touch
+    bool violated;                      // a write or an erase was refused: the run has failed
+} bench_bound_t;
+
+// Empty (nothing allowed) until set.
+void bench_bound_clear(bench_bound_t *bd);
+// From the region bench_region() chose: writes in the region (by card_offset), erases in what the
+// erase covers (erase_len).
+void bench_bound_set(bench_bound_t *bd, const bench_t *b);
+// True when the n sectors from lba are inside; else false, and the bound is violated for good.
+bool bench_bound_write(bench_bound_t *bd, uint64_t lba, uint32_t n);
+bool bench_bound_erase(bench_bound_t *bd, uint64_t lba, uint32_t n);
+
+// --- whole -------------------------------------------------------------------------------------
+
+#define BENCH_FOUND_LINES 8
+#define BENCH_FOUND_LEN 112
+
+// What `whole` found on the card, to show before it asks: lines of what is at sector 0 (a
+// partition table with its partitions' types and sizes, a GPT, a file system, or nothing known).
+typedef struct {
+    bool refuse;                        // an ext4 volume or an encryption header: not overwritten
+    char why[160];                      // when refused: the reason
+    char found[BENCH_FOUND_LINES][BENCH_FOUND_LEN];
+    unsigned nfound;
+} bench_whole_t;
+
+// Looks at the card for `whole`, reading its sectors as they are, raw (header included):
+//  - an encryption header at sector 0, or its backup at sector 4096: refused;
+//  - an ext4 superblock where a volume would start (sector 0, a partition of the MBR or the GPT),
+//    one that looks damaged included: refused;
+//  - card_offset not 0 (an encrypted card): refused without a look;
+//  - else the lines of what is there, and the card is not refused: FAT, exFAT, NTFS or any other
+//    file system is overwritten if the person says so.
+// buf holds BENCH_BUF_BYTES. False when a sector can't be read (why says which): not overwritten.
+bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
+                      uint64_t card_sectors, uint32_t card_offset, uint8_t *buf,
+                      bench_whole_t *out);
 
 #endif

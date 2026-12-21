@@ -35,6 +35,8 @@ typedef struct {
     uint64_t want;                      // sectors asked for
     bool whole, erase, can_erase, au_known;
     char logbuf[BENCH_LOG_LINE + 8];    // a log line of the result line being put together
+    bench_bound_t bound;                // where the run may write and erase (bench.h)
+    bench_whole_t found;                // `whole`: what the card holds
 } bench_work_t;
 
 // --- core 1 ------------------------------------------------------------------------------------
@@ -44,8 +46,14 @@ static bool read_vol(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf) {
     return sdcard_hold_read(lba, n, buf);
 }
 
+// Writes and erases go through the bound: the region bench_region() chose, and nothing else. A
+// write outside it is not sent (the run fails); an erase outside it is not sent either, and
+// nothing more is sent to the card (ABORT, as for a card that stopped answering).
 static bool write_raw(void *ctx, uint64_t lba, uint32_t n, const uint8_t *buf) {
-    (void)ctx;
+    card_job_t *job = ctx;
+    bench_work_t *w = job->work;
+    if (!bench_bound_write(&w->bound, lba, n))
+        return false;
     return sdcard_hold_write_raw(lba, n, buf);
 }
 
@@ -60,7 +68,10 @@ static bool sync_card(void *ctx) {
 }
 
 static trim_erase_t erase_vol(void *ctx, uint64_t lba, uint32_t n) {
-    (void)ctx;
+    card_job_t *job = ctx;
+    bench_work_t *w = job->work;
+    if (!bench_bound_erase(&w->bound, lba, n))
+        return TRIM_ERASE_ABORT;
     switch (sdcard_hold_erase(lba, n, SDCARD_ERASE_PLAIN)) {
     case SDCARD_ERASE_OK:
         return TRIM_ERASE_OK;
@@ -146,9 +157,12 @@ static void run(card_job_t *job) {
 
     if (w->whole) {
         // Asked again where it counts: it destroys what it overwrites.
-        char why[160];
-        if (!bench_whole_ok(read_vol, job, job->sectors, b->card_offset, w->buf, why, sizeof why)) {
-            fail(job, why);
+        if (!bench_whole_look(read_raw, job, b->card_sectors, b->card_offset, w->buf, &w->found)) {
+            fail(job, w->found.why);
+            return;
+        }
+        if (w->found.refuse) {
+            fail(job, w->found.why);
             return;
         }
         if (job->sectors <= BENCH_FIRST_SECTOR) {
@@ -186,6 +200,7 @@ static void run(card_job_t *job) {
         fail(job, "the free space holds no whole erase unit, so 'erase' can't be done");
         return;
     }
+    bench_bound_set(&w->bound, b);
     job->total = bench_total(b);
     job->done = 0;
     char size[PROGLINE_FMT], unit[PROGLINE_FMT];
@@ -215,6 +230,13 @@ static void run(card_job_t *job) {
         card_job_say(job, "what was written is not erased: the card can't erase this region");
     bench_summary(b, emit, job);
 
+    if (w->bound.violated) {
+        // The run asked for a write or an erase outside its region, and none was sent.
+        snprintf(job->summary, sizeof job->summary, "the run left its region: a write or erase "
+                 "outside it was not sent (a bug in sd bench)");
+        job->failed = true;
+        return;
+    }
     const char *clean = b->cleaned == BENCH_CLEAN_OK ? "erased what it wrote"
                       : b->cleaned == BENCH_CLEAN_FAILED ? "its erase failed"
                       : b->cleaned == BENCH_CLEAN_SKIPPED ? "nothing erased" : "nothing written";
@@ -308,10 +330,21 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
     // is ours.
     sdcard_erase_info_t info;
     sdcard_hold_card_t card;
-    if (!sdcard_hold_erase_info(&info))
+    bool info_ok = sdcard_hold_erase_info(&info);
+    if (!info_ok)
         info = (sdcard_erase_info_t){0};
     if (!sdcard_hold_card(&card)) {
         shell_eprintf(sh, "sd bench: the card can't be read\n");
+        card_job_abandon(job);
+        shell_job_failed(sh);
+        return;
+    }
+    // Where the volume starts on the card comes from what the card is, not from the erase info
+    // (which is zero when the card can't give it, and an encrypted card's volume is not at 0).
+    char why[160];
+    if (!bench_offset_ok(card.encrypted, card.volume_offset, info_ok, info.volume_offset, why,
+                         sizeof why)) {
+        shell_eprintf(sh, "sd bench: %s\n", why);
         card_job_abandon(job);
         shell_job_failed(sh);
         return;
@@ -341,7 +374,7 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
     b->line = say;
     b->ctx = job;
     b->buf = w->buf;
-    b->card_offset = info.volume_offset;
+    b->card_offset = card.volume_offset;
     b->align = info.au_sectors ? info.au_sectors : BENCH_UNKNOWN_AU;
     b->chunk = b->align > BENCH_CHUNK_SECTORS ? b->align
                                               : BENCH_CHUNK_SECTORS / b->align * b->align;
@@ -361,25 +394,28 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
     t->ctx = job;
     t->buf = w->buf;
     t->volume_sectors = job->sectors;
-    t->card_offset = info.volume_offset;
+    t->card_offset = card.volume_offset;
     t->align = b->align;
     t->chunk = b->chunk;
     if (whole) {
-        // Refused before the question: a volume on the card, or its encryption header. `whole`
-        // overwrites what is there, so nothing it would hurt may be there.
-        char why[160];
-        if (!bench_whole_ok(read_vol, job, job->sectors, info.volume_offset, w->buf, why,
-                            sizeof why)) {
-            shell_eprintf(sh, "sd bench: %s\n", why);
+        // Looked at before the question: what is on the card is said, and an ext4 volume or an
+        // encryption header refuses it. Anything else (a FAT or exFAT card as it is sold, a
+        // table with nothing in it) is overwritten when the person says so.
+        if (!bench_whole_look(read_raw, job, card.raw_sectors, card.volume_offset, w->buf,
+                              &w->found) || w->found.refuse) {
+            shell_eprintf(sh, "sd bench: %s\n", w->found.why);
             card_job_abandon(job);
             shell_job_failed(sh);
             return;
         }
         sdcard_say_held(sh);
-        shell_printf(sh, "EXPERIMENTAL. This writes test data over the card from sector %u on, "
-                         "then erases it.\n", (unsigned)BENCH_FIRST_SECTOR);
-        shell_printf(sh, "Whatever is in that part of the card is lost. The card has no ext4 "
-                         "volume and is not encrypted.\n");
+        shell_printf(sh, "EXPERIMENTAL. On the card:\n");
+        for (unsigned i = 0; i < w->found.nfound; i++)
+            shell_printf(sh, "  %s\n", w->found.found[i]);
+        shell_printf(sh, "This writes test data over the card from sector %u on, then erases "
+                         "it.\n", (unsigned)BENCH_FIRST_SECTOR);
+        shell_printf(sh, "Everything in that part of the card is lost, a file system there "
+                         "included.\n");
         shell_ask(sh, "Overwrite the card? Type 'yes': ", false, answered, job);
         return;
     }
