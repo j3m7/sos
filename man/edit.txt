@@ -85,8 +85,10 @@ NOTES
     until you 'attach' to it (see attach); if the console locks itself, the
     editor waits behind the lock and redraws after the next login. Log
     messages aren't printed on the console while the editor runs there: the
-    status bar counts them and they appear when you quit. Files under /sys
-    and /var/conf can be opened by any user but only saved by root.
+    status bar counts them and they appear when you quit. A file opens if
+    you may read it and saves if you may write it, by its owner and mode
+    and its directory's: most files under /sys and /var/conf are open to
+    read and saved only by root.
 
 SEE ALSO
     more, cat, echo

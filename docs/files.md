@@ -100,11 +100,12 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 
 ## What SOS keeps on the card
 
-SOS keeps its own data in two trees; everything else on the card is yours
-(design: [fs-layout.md](design/fs-layout.md)):
+SOS keeps its own data in two trees, and each user has a home of their own
+(design: [fs-layout.md](design/fs-layout.md), [permissions.md](design/permissions.md) Â§5):
 
 | Path | Holds |
 |---|---|
+| `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). An ordinary user's shell and SFTP session start there; root's start at `/` |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
@@ -112,27 +113,33 @@ SOS keeps its own data in two trees; everything else on the card is yours
 | `/var/conf/tls/roots.pem` | extra trusted roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
 | `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
-| `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot ([Lua](lua.md)) |
-| `/var/inbox/` | files uploaded by any user: nothing installs from here, because any user can write it (`man install --from` and `timectl zone install --from` take their file from `/var/conf` or `/sys`, where only root writes: `tools/man-install.sh root@<host>` and `tools/tz-install.sh root@<host>` upload there) |
+| `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
+| `/var/man/` | manual pages root adds (`man man`) |
+| `/var/tmp/<uid>/` | a user's staging directory (0700): what a command writes before it has its name, and the mail reader's view |
+| `/var/inbox/` | the one shared place (1777): any user leaves a file there, and only its owner (or root) removes it |
 
-Each writer makes the directories it needs, so a card that has never had a log line has no
-`/sys/log`.
+`sd format` makes these directories, and every mount puts their owners and modes right (a
+card changed on a computer, or a mode root got wrong). A user's home, mail directory and
+staging directory are made by `user add`, or by the next mount.
 
-**Who may change what.** With the file commands (`cp`, `mv`, `rm`, `mkdir`, `tee` and `>`,
-`fetch`, `gzip`, `tar`, `edit`), SFTP or a Lua script:
-- `/sys` and everything in it: root;
-- `/var` itself (renaming or removing it): root;
-- `/var/conf` and everything in it: root;
-- everything else, `/var/mail`, `/var/lua`, `/var/inbox` and `/var/tmp` included: any shell.
+**Who may change what.** Every file and directory has an owner and a mode, as on Unix
+(`ls -l` shows them; `chmod` changes a mode, for the owner and root, and `chown` an owner, for
+root only). The file commands,
+SFTP and Lua scripts all go through the same test: the caller's user against the file's owner
+and mode, and against each directory on the way. Root passes every test but "run a file that
+has no execute bit". So:
+- `/`, `/sys`, `/var` and `/var/conf`, and what root puts in them, are root's, and readable by all
+  but the log (`/sys/log`), the schedule (`/var/conf/cron.tab`), the mail accounts' files and
+  the staging directories;
+- a user's home, mail and staging directory are theirs alone;
+- `/var/inbox` is the shared place.
 
 Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP session has the
 rights of the user who logged in). A Lua script and a cron task never have root's rights, even
-when started by root. Anyone may read all of it. A refused change says `<command>: <path>: not
-allowed to change this path (needs root)`. The check reads paths as the card does: a name is its
-bytes, so `/SYS`, `/sys.` and `/sys\x` are other names than `/sys`, and `..` doesn't get past it
-(`/x/../sys`). SOS's own commands still write `/sys` from any shell, but only from sources the
-caller can't choose: the logger, and `man install` and `timectl zone install`, which download
-from fixed URLs.
+when started by root. A refused change says `<command>: <path>: permission denied`. New files
+are 0644 and new directories 0755: a file in a home is private because the home is. SOS's own commands still
+write `/sys` for any shell, but only from sources the caller can't choose: the logger, and
+`man install` and `timectl zone install`, which download from fixed URLs.
 
 A `\` is a name's byte on the card, so the shell, `tar` and `fetch` can make a name with one.
 SFTP lists such a name but can't open, rename or remove it: the SFTP server reads `\` as `/`.
@@ -242,13 +249,15 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
 
 - **Names are checked first.** A leading `/` is removed; names with `..`, names the card can't
   store (a `:` or control characters), links, devices and FIFOs are skipped
-  with the reason, and the rest is extracted. Protected paths need the console, as for `cp`.
+  with the reason, and the rest is extracted. A path you may not write (by its owner and
+  mode) is skipped with `permission denied`, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
   and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,
   removing only the current `.part`. An existing file is skipped unless `-f` (which here means
   overwrite, not "archive file" as on Unix).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
-  date on the card). Modes and owners are ignored.
+  date on the card). Files and directories get the archive's modes, less group and others'
+  write and set-uid or set-gid; the owner is whoever extracts.
 - **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
   keep a progress line up to date: files, size, rate, how much of the archive is read and the
   directory being written. It ends with the counts, size, time and rate (`28258 files, 0
@@ -263,7 +272,7 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
 `tar cf www.tar -C /apps www` makes an archive of `/apps/www` with names starting `www/`;
 `tar czf` makes it gzipped. Paths are relative to `-C` (or the working directory), stored as
 given without a leading `/`; directories are taken whole, up to 16 levels deep. The archive is
-ustar with pax records for long names (mode 0644 for files, 0755 for directories, owner 0, the
+ustar with pax records for long names (each entry's mode, its owner's and group's uid, the
 card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
 - **Skipped and said:** the archive itself, files being written (open for writing elsewhere,
@@ -354,10 +363,13 @@ sftp> get notes.txt
 - Upload, download (resumable: `reput`, `reget`), `ls`, `mkdir`, `rmdir`, `rm`, `rename`. The root
   is the card's root.
 - Attribute changes: a file's or directory's modification time can be set (`scp -p`, sftp's
-  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). `chmod`, `chown` and
-  access times are accepted and ignored: SFTP sets no owner or Unix permissions. All pass the
-  same write check as any change (below), and the card keeps times in UTC to the second (up to
-  2038).
+  `put -p`), and a file's size (cut, or extended with zeros up to 1 MB). A client's `chmod` is
+  carried out for the file's owner and root; a change of owner only for root (the owner and
+  group a file has already pass for anyone). Access times are accepted and ignored. All pass the
+  same test as any change (below), and the card keeps times in UTC to the second (up to 2038).
+- Listings show each file's real mode, owner and group (as uids). An upload takes the mode the
+  client sends, less group and others' write, so a file private on the computer is private on
+  the board.
 - `scp` (OpenSSH 9.0 and later) copies over SFTP and works. `scp -O` doesn't: the old protocol
   needs an exec request, which SOS refuses (see [Remote access](remote-access.md#running-commands-without-logging-in)).
 - About 250â€“300 KB/s up and 170â€“200 KB/s down (2 MB files, over Wi-Fi that loses a few percent of

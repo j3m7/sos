@@ -122,7 +122,8 @@ DESCRIPTION
     forwarded messages) are listed at the end with their part numbers,
     names, types and sizes. A large message takes a few seconds to decode;
     Ctrl-C stops it. The decoded text is written to
-    /var/tmp/mail-view-<n>.txt, one file for each session. 'mail read -r'
+    /var/tmp/<uid>/mail-view-<n>.txt, in your own staging directory, one
+    file for each session. 'mail read -r'
     shows the message as stored, header and body undecoded.
 
     The commands that read the card ('list', 'read', 'save', 'flag',
