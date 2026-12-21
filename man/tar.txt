@@ -46,7 +46,8 @@ SAFETY
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
       as files, never followed
-    - protected paths (/sys, /var/conf) only by root, as for cp
+    - a path whose file or directories don't let you write it (their owner
+      and mode, as for cp): 'permission denied'
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
 
