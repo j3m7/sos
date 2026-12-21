@@ -1,6 +1,6 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, test, format,
-    adopt
+    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, test,
+    format, adopt
 
 SYNOPSIS
     sd
@@ -12,6 +12,7 @@ SYNOPSIS
     sd check fix                          (root)
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
+    sd trim [dry]                         (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [inodes <KB>]       (root)
     sd adopt                              (root)
@@ -23,19 +24,18 @@ SYNOPSIS
 
 DESCRIPTION
     'sd' (or 'sd info') shows the card and volume information, the SPI clock,
-    the card's own identity (product name, maker, serial number and date
-    made, from its CID register), whether the card is encrypted, with its
-    card id, then the bus's errors
-    since the card was last started and since boot: reads and writes that
-    failed after the driver's retries, errors it retried, and timeouts (what
-    the sd-bus health check judges; see 'health'), and whose the card is
-    ('owners:', see OWNERS below). On an ext4 card its
-    'memory:' line is the file system's own: what it holds of its budget,
-    its small blocks now and at most since boot, and the SRAM it may still
-    take, which mail counts before a sync or a send. 'sd speed' shows the SPI
-    clock, set and actual; 'sd speed <MHz>' sets it (1 to 75) and
-    reinitializes the card; not saved. Above 25 MHz, the SD standard's limit,
-    any error the driver has to retry is a health warning.
+    the card's own identity (product name, maker, serial number and date made,
+    from its CID register), whether the card is encrypted, with its card id, its
+    erase unit and whether it advertises discard and FULE, then the bus's errors
+    since the card was last started and since boot: reads and writes that failed
+    after the driver's retries, errors it retried, and timeouts (what the sd-bus
+    health check judges; see 'health'), and whose the card is ('owners:', see
+    OWNERS below). On an ext4 card its 'memory:' line is the file system's own:
+    what it holds of its budget, its small blocks now and at most since boot,
+    and the SRAM it may still take, which mail counts before a sync or a send.
+    'sd speed' shows the SPI clock, set and actual; 'sd speed <MHz>' sets it (1
+    to 75) and reinitializes the card; not saved. Above 25 MHz, the SD
+    standard's limit, any error the driver has to retry is a health warning.
 
     'sd unmount' unmounts the card before it is taken out; refused while a
     file is open. The card then stays unmounted until 'sd mount' (root
@@ -109,6 +109,36 @@ DESCRIPTION
     again from the start. Problems are listed as found, consecutive samples
     of one kind on one line ('sectors A-B (n sampled)'), and the summary is
     logged.
+
+    'sd trim' (EXPERIMENTAL) erases the ext4 volume's free blocks with the
+    card's own erase commands, as 'fstrim' does on Linux, so a card whose write
+    speed has fallen after being filled and emptied may recover it. The card
+    must be unmounted ('sd unmount') and its volume let go cleanly: a volume
+    whose journal isn't empty (the card came out or the board reset while
+    writing, and it wasn't mounted since) is refused, saying to 'sd mount' it
+    once and 'sd unmount' it. The block bitmaps are read, the free blocks joined
+    into runs, and each run erased inward to the card's allocation unit, in
+    chunks of 4 MB or one unit; blocks in use, the journal, every group's own
+    structures, the encryption header and its backup, the partition table and
+    whatever lies outside the partition are never touched. A volume whose
+    bitmaps disagree with their descriptors, or whose error flag is set, is
+    refused before anything is erased. A group never used (BLOCK_UNINIT) is left
+    alone. 'sd trim dry' only lists the ranges (the first 64, the rest counted:
+    first and last card sector and size) and what would be erased. The erase is
+    the plain erase (CMD38, argument 0; DISCARD isn't supported over SPI, and
+    'sd info' and 'sd trim' say whether the card advertises it), and the summary
+    says the MB erased and the time; a card with no erase command is refused. An
+    erase that outlasts the card's own time stops the trim at once, and a card
+    still busy after a further 10 minutes is left alone until it is taken out
+    and put in. On an encrypted card it first warns that a trim shows which
+    blocks are in use (the erased ones read as garbage) and asks for 'yes'; on a
+    plain card it just runs. What the erased blocks read as afterwards is the
+    card's choice (0x00 or 0xFF, garbage on an encrypted card): nothing reads a
+    free block as data. Like 'sd scan' it runs on core 1, unmounted, root only,
+    in the background with '&'. Ctrl-C or 'kill' stops it between chunks, safely
+    (only free blocks have been erased), saying where it got to; run it again to
+    go on. Afterwards the card stays unmounted until 'sd mount'. Experimental:
+    tried on few cards; a card that is slow to erase makes it long.
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves

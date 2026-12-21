@@ -54,4 +54,16 @@ typedef enum {
 ext4_shape_t ext4_shape_check(const ext4_shape_want_t *want, ext4_shape_read_fn read, void *ctx,
                               char *why, size_t why_len);
 
+// What the check also read, for a reader that never mounts (`sd trim`, files/trim.h): whether
+// the superblock has needs-recovery set, and whether the journal's superblock says the log is
+// not empty (its start is not 0). A volume unmounted cleanly has neither: lwext4 sets both at
+// every writable mount and clears them at the journal's stop. Valid when the result is
+// EXT4_SHAPE_OK (needs_recovery also for a refusal after the superblock's features).
+typedef struct {
+    bool needs_recovery;
+    bool journal_in_use;
+} ext4_shape_info_t;
+ext4_shape_t ext4_shape_check_info(const ext4_shape_want_t *want, ext4_shape_read_fn read,
+                                   void *ctx, char *why, size_t why_len, ext4_shape_info_t *info);
+
 #endif

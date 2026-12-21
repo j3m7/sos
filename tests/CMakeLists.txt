@@ -1652,6 +1652,30 @@ add_executable(test_sd_read_end test_sd_read_end.c)
 target_include_directories(test_sd_read_end PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sd_read_end COMMAND test_sd_read_end)
 
+# The library's erase (SOS's addition for `sd trim`), cut out the same way and run by
+# tests/test_sd_erase.c against a card model.
+set(sd_erase_fns "")
+foreach(sig "static uint32_t ssr_bits(" "static void ssr_parse(" "static bool sd_erase_info_get("
+        "static uint32_t erase_timeout_ms(" "static bool erase_wait("
+        "static block_dev_err_t erase_once(" "static block_dev_err_t sd_erase_blocks(")
+    string(FIND "${sd_spi_src}" "\n${sig}" at)
+    if (at LESS 0)
+        message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines '${sig}': "
+            "tests/test_sd_erase.c must follow the library")
+    endif()
+    string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+    string(FIND "${rest}" "\n}\n" end)
+    math(EXPR end "${end} + 3")
+    string(SUBSTRING "${rest}" 0 ${end} body)
+    string(APPEND sd_erase_fns "${body}")
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_erase_fns.inc.tmp "${sd_erase_fns}")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_erase_fns.inc.tmp
+    ${CMAKE_CURRENT_BINARY_DIR}/sd_erase_fns.inc COPYONLY)
+add_executable(test_sd_erase test_sd_erase.c)
+target_include_directories(test_sd_erase PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${SDCARD_DIR}/include)
+add_test(NAME sd_erase COMMAND test_sd_erase)
+
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).
@@ -2513,6 +2537,11 @@ add_executable(test_fs_layer_ext4 test_fs_layer.c ${FS_EXT4_TEST_SOURCES})
 target_compile_definitions(test_fs_layer_ext4 PRIVATE FS_LAYER_TEST_HOOKS="fs_layer_ext4_hooks.h")
 target_link_libraries(test_fs_layer_ext4 PRIVATE sos_ext4_host)
 add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
+# src/files/trim.c: `sd trim`'s free map and erase loop, over a card in memory holding an ext4
+# volume made through the file layer (test_trim.c); e2fsck judges every image.
+add_executable(test_trim test_trim.c ${SOS_ROOT}/src/files/trim.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_trim PRIVATE sos_ext4_host)
+add_test(NAME trim COMMAND test_trim)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
