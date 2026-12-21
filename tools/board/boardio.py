@@ -405,7 +405,7 @@ class Ssh(_Channel):
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
         self.drain(quiet=0.5, limit=3.0)
-        name = self.name = self._login_name()
+        name = self._login_name()
         self.top = "" if name == "root" else f"/home/{name}"
 
     def close(self):

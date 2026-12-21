@@ -339,6 +339,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check(soak.slot_ok() is False and waits == [5], f"a retry that answers not-ours stops: {waits}")
     log_text = open(os.path.join(tmp, "soak.log")).read() if os.path.exists(os.path.join(tmp, "soak.log")) else ""
     check("asking again in 5 s" in log_text, "each retry is logged in soak.log")
+    # Ctrl-C and no answer: a phase's checkpoint stops (Stopped); the cleanup and quiesce give up
+    # quietly (no traceback, nothing sent), so the run still closes and summarises
+    del waits[:]
+    answers[:] = [("lock.sh holder --board bench gave no answer in 20 s", False)]
+    soak.stop = True
+    n = len(cmds)
+    try:
+        soak.cleanup()
+        soak.quiesce()
+        soak.fill_remove("claude", "/home/claude/fill")
+        check(len(cmds) == n, f"no command after Ctrl-C with no answer: {cmds[n:]}")
+        check(waits == [5, 5, 5], f"each gives up after one wait once Ctrl-C is pressed: {waits}")
+    except ps.Stopped:
+        check(False, "cleanup/quiesce raised Stopped on Ctrl-C with no answer")
+    soak.stop = False
     ps.boardio.slot_holder_answer = lambda who, board, lock=None, timeout=None: (holder.append((who, board, timeout)), (holder_why[0], True))[1]
 
     # a fill that fails still removes its directory

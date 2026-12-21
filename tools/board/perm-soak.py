@@ -637,10 +637,12 @@ class Soak:
     SLOT_RETRY_S = (5, 15, 30, 60)
     sleep = staticmethod(time.sleep)
 
-    def slot_ok(self):
+    def slot_ok(self, stoppable=False):
         """Whether the run still holds the board's slot (lock.sh asked, with a limit on the wait).
         A definite answer that it isn't ours is final. No answer is asked again after growing
-        waits (SLOT_RETRY_S), sending nothing to the board; ours once confirmed, else not."""
+        waits (SLOT_RETRY_S), sending nothing to the board; ours once confirmed, else not.
+        Ctrl-C while waiting: `stoppable` (a phase's checkpoint) raises Stopped; any other (the
+        cleanup, which must go on to close and summarise) gives up: False."""
         waits = iter(self.SLOT_RETRY_S)
         while True:
             why, answered = boardio.slot_holder_answer(self.args.who, self.board_name, timeout=20)
@@ -656,7 +658,9 @@ class Soak:
             self.slot_why = why
             self.sleep(wait)
             if self.stop:
-                raise Stopped()
+                if stoppable:
+                    raise Stopped()
+                break
         self.slot_why = why
         return why is None
 
@@ -666,7 +670,7 @@ class Soak:
         """Before each phase of a round: Ctrl-C ends the run here, and the slot must be held."""
         if self.stop:
             raise Stopped()
-        if not self.slot_ok():
+        if not self.slot_ok(stoppable=True):
             raise SoakFailure("slot", self.slot_why)
 
     # baselines
