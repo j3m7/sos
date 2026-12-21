@@ -36,6 +36,8 @@ typedef struct sd_card_t sd_card_t;
 #include "sd_status.h"
 #include "sd_card_constants.h"
 #include "sd_regs.h"
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase.
+#include "sd_erase.h"
 #include "util.h"
 
 #ifdef __cplusplus
@@ -102,6 +104,19 @@ struct sd_card_t {
                                    uint32_t ulSectorNumber, uint32_t ulSectorCount);
     block_dev_err_t (*sync)(sd_card_t *sd_card_p);
     uint32_t (*get_num_sectors)(sd_card_t *sd_card_p);
+
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase. erase_info() reads what the card
+    // says of its erase (CSD, SD Status): true when the card has an erase command class.
+    // erase() erases `count` sectors from `first` (CMD32, CMD33, CMD38), waits for the card, and
+    // checks its status; `info` (from erase_info(), or NULL) gives the wait. `kind` is CMD38's
+    // argument: the SPI driver does SD_ERASE_PLAIN only (DISCARD isn't supported through SPI) and
+    // refuses the others with SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI before it sends anything; an
+    // SD-mode (4-bit) driver can take them. A card that is still busy after its time
+    // gets a long extra wait: SD_BLOCK_DEVICE_ERROR_ERASE_LATE if it finishes in it, _ERASE_BUSY
+    // if not (send it nothing, and never CMD0).
+    bool (*erase_info)(sd_card_t *sd_card_p, sd_erase_info_t *info);
+    block_dev_err_t (*erase)(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
+                             const sd_erase_info_t *info, sd_erase_kind_t kind);
 
     // Useful when use_card_detect is false - call periodically to check for presence of SD card
     // Returns true if and only if SD card was sensed on the bus

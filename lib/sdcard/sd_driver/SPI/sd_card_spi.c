@@ -1331,6 +1331,146 @@ static block_dev_err_t sd_sync(sd_card_t *sd_card_p) {
     return status;
 }
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase of a range of sectors (CMD32, CMD33,
+// CMD38), for `sd trim`. Everything from here to the next marker is SOS's.
+
+// Called about every 100 ms while the driver waits for an erase: SOS adds to core 1's heartbeat
+// there. A weak function: where nothing defines it, nothing is called.
+void sd_erase_busy_hook(void) __attribute__((weak));
+
+// Bits `hi` down to `lo` of the SD Status register, which the card sends most significant byte
+// first: bit 511 is the first byte's top bit.
+static uint32_t ssr_bits(const uint8_t ssr[64], unsigned hi, unsigned lo) {
+    uint32_t v = 0;
+    for (unsigned b = hi + 1; b-- > lo;)
+        v = (v << 1) | (((unsigned)ssr[(511 - b) / 8] >> (b % 8)) & 1u);
+    return v;
+}
+
+// The SD Status's erase fields (SD Physical Layer Simplified Specification, SD Status
+// Register): AU_SIZE [431:428], ERASE_SIZE [423:408], ERASE_TIMEOUT [407:402], ERASE_OFFSET
+// [401:400], and, from version 5.0, DISCARD_SUPPORT [313] and FULE_SUPPORT [312]: what the card
+// advertises, which an SD-mode driver may use; the SPI driver sends neither (sd_erase_blocks()).
+static void ssr_parse(const uint8_t ssr[64], sd_erase_info_t *info) {
+    // AU_SIZE's codes 1 to 15: 16 KB, then doubling to 8 MB, 12 MB, 16 MB, 24 MB, 32 MB, 64 MB.
+    static const uint32_t au_sectors[16] = {0,     32,    64,    128,   256,   512,
+                                            1024,  2048,  4096,  8192,  16384, 24576,
+                                            32768, 49152, 65536, 131072};
+    info->au_sectors = au_sectors[ssr_bits(ssr, 431, 428)];
+    info->erase_size = ssr_bits(ssr, 423, 408);
+    info->erase_timeout = ssr_bits(ssr, 407, 402);
+    info->erase_offset = ssr_bits(ssr, 401, 400);
+    info->discard_support = ssr_bits(ssr, 313, 313) != 0;
+    info->fule_support = ssr_bits(ssr, 312, 312) != 0;
+    info->ssr_ok = true;
+}
+
+static bool sd_erase_info_get(sd_card_t *sd_card_p, sd_erase_info_t *info) {
+    memset(info, 0, sizeof(*info));
+    if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
+        return false;
+    // The CSD's command classes [95:84]: class 5 is erase.
+    const uint8_t *csd = sd_card_p->state.CSD;
+    uint32_t ccc = ((uint32_t)csd[4] << 4) | (csd[5] >> 4);
+    info->erase_class = (ccc & (1u << 5)) != 0;
+    sd_acquire(sd_card_p);
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) stop_wr_tran(sd_card_p);
+    // ACMD13: an R2 answer (sd_cmd reads its second byte, as for CMD13), then a 64-byte block.
+    uint8_t ssr[64];
+    block_dev_err_t err = sd_cmd(sd_card_p, ACMD13_SD_STATUS, 0, true, NULL);
+    if (SD_BLOCK_DEVICE_ERROR_NONE == err)
+        err = read_bytes(sd_card_p, ssr, sizeof(ssr));
+    sd_release(sd_card_p);
+    if (SD_BLOCK_DEVICE_ERROR_NONE == err)
+        ssr_parse(ssr, info);
+    return info->erase_class;
+}
+
+// The longest wait for an erase of `count` sectors, in ms: the card's own timing when it gave
+// it (the SD Status's ERASE_OFFSET plus ERASE_TIMEOUT for each ERASE_SIZE allocation units, one
+// unit more for a range that doesn't start on one), twice over and a second more; else
+// SD_ERASE_FALLBACK_MS.
+static uint32_t erase_timeout_ms(const sd_erase_info_t *info, uint32_t count) {
+    if (!info || !info->ssr_ok || !info->au_sectors || !info->erase_size || !info->erase_timeout)
+        return SD_ERASE_FALLBACK_MS;
+    uint64_t aus = ((uint64_t)count + info->au_sectors - 1) / info->au_sectors + 1;
+    uint64_t units = (aus + info->erase_size - 1) / info->erase_size;
+    uint64_t ms = (2 * (info->erase_offset + units * info->erase_timeout) + 1) * 1000;
+    if (ms < 3000) ms = 3000;
+    if (ms > 4ull * SD_ERASE_FALLBACK_MS) ms = 4ull * SD_ERASE_FALLBACK_MS;
+    return (uint32_t)ms;
+}
+
+// The card holds DO low while it erases: wait for it to release the line, up to `timeout` ms.
+static bool erase_wait(sd_card_t *sd_card_p, uint32_t timeout) {
+    uint32_t start = millis(), beat = start;
+    for (;;) {
+        // Two bytes of 0xFF in a row, as sd_wait_ready()'s margin asks.
+        if (sd_spi_write_read(sd_card_p, 0xFF) == 0xFF && sd_spi_write_read(sd_card_p, 0xFF) == 0xFF)
+            return true;
+        uint32_t now = millis();
+        if (now - start >= timeout)
+            return false;                   // (no DBG_PRINTF: COUNTCHECK_SD_DBG_PRINTF_CALLS)
+        if (now - beat >= 100) {
+            beat = now;
+            if (sd_erase_busy_hook) sd_erase_busy_hook();
+        }
+    }
+}
+
+// One erase (CMD38 with argument 0, the only kind sent here: the SD specification (v6.00,
+// 4.3.5.2) says DISCARD, argument 1, isn't supported through the SPI interface, and a card may
+// then do nothing; sd_erase_blocks() refuses the other kinds).
+//
+// A card still holding DO low after its own timing is not given up on at once: sending it
+// anything, CMD0 above all, while it erases may corrupt it. The wait goes on for
+// SD_ERASE_BUSY_LIMIT_MS (the heartbeat fed); a card that comes ready then finished late
+// (SD_BLOCK_DEVICE_ERROR_ERASE_LATE: fine itself, but the caller should stop erasing), one that
+// doesn't is SD_BLOCK_DEVICE_ERROR_ERASE_BUSY and must not be sent a command, CMD0 least of all,
+// before it is powered off.
+static block_dev_err_t erase_once(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
+                                  uint32_t timeout) {
+    // SDHC and SDXC take block addresses, and the driver starts no other card (init refuses an
+    // SDSC), so the sector numbers are the arguments.
+    block_dev_err_t status = sd_cmd(sd_card_p, CMD32_ERASE_WR_BLK_START_ADDR, first, false, NULL);
+    if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
+    status = sd_cmd(sd_card_p, CMD33_ERASE_WR_BLK_END_ADDR, first + count - 1, false, NULL);
+    if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
+    // CMD38 answers R1b: sd_cmd waits sd_timeouts.sd_command for the busy to end, which an
+    // erase can outlast; the wait goes on here for the card's own time.
+    status = sd_cmd(sd_card_p, CMD38_ERASE, 0, false, NULL);
+    if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
+    if (!erase_wait(sd_card_p, timeout)) {
+        if (!erase_wait(sd_card_p, SD_ERASE_BUSY_LIMIT_MS)) return SD_BLOCK_DEVICE_ERROR_ERASE_BUSY;
+        return SD_BLOCK_DEVICE_ERROR_ERASE_LATE;
+    }
+    // The status says whether the erase went through (erase parameter, reset, write protection).
+    return sd_cmd(sd_card_p, CMD13_SEND_STATUS, 0, false, NULL);
+}
+
+static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
+                                       const sd_erase_info_t *info, sd_erase_kind_t kind) {
+    if (NULL == sd_card_p) return SD_BLOCK_DEVICE_ERROR_PARAMETER;
+    // Nothing is sent for a kind SPI mode doesn't have; an SD-mode driver's erase takes them.
+    if (SD_ERASE_PLAIN != kind) return SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI;
+    if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
+        return SD_BLOCK_DEVICE_ERROR_PARAMETER;
+    if (!count || first >= sd_card_p->state.sectors ||
+        count > sd_card_p->state.sectors - first)
+        return SD_BLOCK_DEVICE_ERROR_PARAMETER;
+    if (SDCARD_V2HC != sd_card_p->state.card_type) return SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
+    uint32_t timeout = erase_timeout_ms(info, count);
+    sd_acquire(sd_card_p);
+    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
+    // An open multi-block write ends before anything else is sent.
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) status = stop_wr_tran(sd_card_p);
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status)
+        status = erase_once(sd_card_p, first, count, timeout);
+    sd_release(sd_card_p);
+    return status;
+}
+// End of SOS's erase.
+
 /*!< Number of retries for sending CMDO */
 #define SD_CMD0_GO_IDLE_STATE_RETRIES 10
 
@@ -1735,6 +1875,8 @@ void sd_spi_ctor(sd_card_t *sd_card_p) {
     sd_card_p->write_blocks = sd_write_blocks;
     sd_card_p->read_blocks = sd_read_blocks;
     sd_card_p->sync = sd_sync;
+    sd_card_p->erase = sd_erase_blocks;         // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
+    sd_card_p->erase_info = sd_erase_info_get;
     sd_card_p->init = sd_card_spi_init;
     sd_card_p->deinit = sd_deinit;
     sd_card_p->get_num_sectors = sd_spi_sectors;

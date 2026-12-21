@@ -18,6 +18,50 @@ To update from upstream, see docs/design/sd-vendor.md §4.
 
 Each change is marked in the code with `Changed by SOS` and this file's name.
 
+### `sd_driver/SPI/sd_card_spi.c`: erase (`sd trim`)
+
+Added, SOS's own (upstream has no erase): `sd_card_t` gains `erase_info()` and `erase()`, set in
+`sd_spi_ctor()` with the other methods, and `include/sd_erase.h` the `sd_erase_info_t` they fill
+(and `SD_ERASE_FALLBACK_MS`, 30 s). They are used by `sd trim` (docs/design/ext4.md §5.8).
+
+- **`erase_info()`** reads the CSD's command classes (class 5 is erase) and the SD Status
+  (ACMD13, 64 bytes): AU_SIZE (bits 431:428, in sectors by the specification's table),
+  ERASE_SIZE (423:408), ERASE_TIMEOUT (407:402) and ERASE_OFFSET (401:400): the AU and the
+  timing, and DISCARD_SUPPORT (bit 313) and FULE_SUPPORT (bit 312), what the card advertises
+  (the bit positions are from the SD 5.x specification as remembered, not yet checked against a
+  card; they are only reported, by `sd trim` and `sd info`). A card without class 5 has no erase; a card whose status can't be read has the
+  class but no figures.
+- **`erase()`** takes a kind (`sd_erase_kind_t` in `sd_erase.h`: `SD_ERASE_PLAIN` 0,
+  `SD_ERASE_DISCARD` 1, `SD_ERASE_FULE` 2: CMD38's argument). The SPI driver does PLAIN only: the
+  SD Physical Layer Specification v6.00 (4.3.5.2) says DISCARD is "not supported through SPI
+  interface", so a card may do nothing with it. The other kinds are refused with
+  `SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI` before anything is sent (not a command, not a byte clocked),
+  a place for an SD-mode (4-bit) driver's erase to land. The call sends CMD32 (first sector),
+  CMD33 (last) and CMD38, then waits for the busy line and asks CMD13. The card must be SDHC or SDXC (block addresses):
+  the driver never inits an SDSC card, and the call refuses one. An open multi-block write is
+  stopped first.
+- **A card still busy after its time** isn't given up on at once: the wait goes on up to
+  `SD_ERASE_BUSY_LIMIT_MS` (10 minutes), the hook feeding the heartbeat. A card that comes ready
+  then returns `SD_BLOCK_DEVICE_ERROR_ERASE_LATE` (added to `sd_card_constants.h`: it finished,
+  and the caller stops erasing); one that doesn't, `SD_BLOCK_DEVICE_ERROR_ERASE_BUSY`. After
+  that the caller must send the card nothing and never CMD0, which would reset a pending erase:
+  `src/files/sdcard.c` marks the card not initialized and refuses to initialize it until it is
+  taken out or the board is reset.
+- **The wait** is the card's own figures, twice over, plus a second (ERASE_OFFSET + the units of
+  ERASE_SIZE AUs to cover the range, times ERASE_TIMEOUT), at least 3 s and at most 120 s;
+  `SD_ERASE_FALLBACK_MS` when the status gave none. `sd_cmd()`'s own 2 s wait for the busy line
+  is too short for CMD38 and is left as it is: `erase_wait()` polls the line itself.
+- **`sd_erase_busy_hook()`**, a weak function called about every 100 ms while waiting, which
+  `src/files/sdcard.c` overrides to feed core 1's heartbeat (or core 0's watchdog).
+
+`tests/test_sd_erase.c` runs the new functions against a card model, cut out of this file by
+`tests/CMakeLists.txt` as for the other tests here. The erase's range checks, wait and the
+card that stays busy are tested there; no real card's behaviour is: what an erased block reads as is the
+card's choice.
+
+The file's debug lines print `__LINE__`, so the insertion moves them (the `sd-bus` counter,
+CMakeLists.txt).
+
 ### `sd_driver/SPI/sd_card_spi.c`: a failed multi-block write resumes where the card stopped
 
 The same change as upstream PR #118 (issue #117), which upstream hasn't merged. Remove this entry

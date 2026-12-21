@@ -437,6 +437,8 @@ set(SOS_SOURCES_FILES
     src/files/sd_scan.c
     src/files/probe.c               #   sd probe's writing, reading and judging, and its command:
     src/files/sd_probe.c
+    src/files/trim.c                #   sd trim's free map and erase loop, and its command:
+    src/files/sd_trim.c
     src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
     src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c
