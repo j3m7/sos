@@ -1349,7 +1349,8 @@ static uint32_t ssr_bits(const uint8_t ssr[64], unsigned hi, unsigned lo) {
 
 // The SD Status's erase fields (SD Physical Layer Simplified Specification, SD Status
 // Register): AU_SIZE [431:428], ERASE_SIZE [423:408], ERASE_TIMEOUT [407:402], ERASE_OFFSET
-// [401:400]. (DISCARD_SUPPORT [313] isn't read: CMD38's argument 1 is never sent in SPI mode.)
+// [401:400], and, from version 5.0, DISCARD_SUPPORT [313] and FULE_SUPPORT [312]: what the card
+// advertises, which an SD-mode driver may use; the SPI driver sends neither (sd_erase_blocks()).
 static void ssr_parse(const uint8_t ssr[64], sd_erase_info_t *info) {
     // AU_SIZE's codes 1 to 15: 16 KB, then doubling to 8 MB, 12 MB, 16 MB, 24 MB, 32 MB, 64 MB.
     static const uint32_t au_sectors[16] = {0,     32,    64,    128,   256,   512,
@@ -1359,6 +1360,8 @@ static void ssr_parse(const uint8_t ssr[64], sd_erase_info_t *info) {
     info->erase_size = ssr_bits(ssr, 423, 408);
     info->erase_timeout = ssr_bits(ssr, 407, 402);
     info->erase_offset = ssr_bits(ssr, 401, 400);
+    info->discard_support = ssr_bits(ssr, 313, 313) != 0;
+    info->fule_support = ssr_bits(ssr, 312, 312) != 0;
     info->ssr_ok = true;
 }
 
@@ -1415,8 +1418,9 @@ static bool erase_wait(sd_card_t *sd_card_p, uint32_t timeout) {
     }
 }
 
-// One erase (CMD38 with argument 0, always: the SD specification (v6.00, 4.3.5.2) says DISCARD,
-// argument 1, isn't supported through the SPI interface, and a card may then do nothing).
+// One erase (CMD38 with argument 0, the only kind sent here: the SD specification (v6.00,
+// 4.3.5.2) says DISCARD, argument 1, isn't supported through the SPI interface, and a card may
+// then do nothing; sd_erase_blocks() refuses the other kinds).
 //
 // A card still holding DO low after its own timing is not given up on at once: sending it
 // anything, CMD0 above all, while it erases may corrupt it. The wait goes on for
@@ -1445,8 +1449,10 @@ static block_dev_err_t erase_once(sd_card_t *sd_card_p, uint32_t first, uint32_t
 }
 
 static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
-                                       const sd_erase_info_t *info) {
+                                       const sd_erase_info_t *info, sd_erase_kind_t kind) {
     if (NULL == sd_card_p) return SD_BLOCK_DEVICE_ERROR_PARAMETER;
+    // Nothing is sent for a kind SPI mode doesn't have; an SD-mode driver's erase takes them.
+    if (SD_ERASE_PLAIN != kind) return SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI;
     if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
         return SD_BLOCK_DEVICE_ERROR_PARAMETER;
     if (!count || first >= sd_card_p->state.sectors ||

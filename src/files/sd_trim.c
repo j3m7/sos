@@ -27,6 +27,7 @@ typedef struct {
     bool dry;
     bool encrypted;
     bool au_known;
+    const char *advertises;             // what the card says of discard and FULE (the SSR)
 } trim_work_t;
 
 // --- core 1 ------------------------------------------------------------------------------------
@@ -38,7 +39,9 @@ static bool read_vol(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf) {
 
 static trim_erase_t erase_vol(void *ctx, uint64_t lba, uint32_t n) {
     (void)ctx;
-    switch (sdcard_hold_erase(lba, n)) {
+    // PLAIN: the SPI driver does nothing else. When there is an SD-mode (4-bit) driver, ask for
+    // DISCARD instead if the bus supports it and the card advertises it (info.discard).
+    switch (sdcard_hold_erase(lba, n, SDCARD_ERASE_PLAIN)) {
     case SDCARD_ERASE_OK:
         return TRIM_ERASE_OK;
     case SDCARD_ERASE_ABORT:
@@ -97,6 +100,8 @@ static void run(card_job_t *job) {
     else
         snprintf(unit, sizeof(unit), "the card gives no erase unit: %s taken",
                  progline_size(a, (uint64_t)t->align * TRIM_SECTOR));
+    card_job_say(job, "the card advertises %s; over SPI the erase is the plain one (CMD38 "
+                      "argument 0)", w->advertises);
     card_job_say(job, "%u free runs, %s free; %s can be erased (%s)%s", (unsigned)t->runs,
                  progline_size(a, t->free_sectors * TRIM_SECTOR),
                  progline_size(b, t->erasable_sectors * TRIM_SECTOR), unit,
@@ -191,6 +196,9 @@ void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     w->dry = arg != NULL;
     w->encrypted = info.volume_offset != 0;
     w->au_known = info.au_sectors != 0;
+    w->advertises = info.ssr_ok ? (info.discard ? (info.fule ? "discard and FULE" : "discard")
+                                                : (info.fule ? "FULE" : "neither discard nor FULE"))
+                                : "nothing readable";
     t->read = read_vol;
     t->erase = erase_vol;
     t->stop = stop;

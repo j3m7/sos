@@ -9,9 +9,18 @@ does. */
 #include <stdbool.h>
 #include <stdint.h>
 
+/* What an erase asks of the card: CMD38's argument. */
+typedef enum {
+    SD_ERASE_PLAIN = 0,      /* erase: the blocks read as 0x00 or 0xFF afterwards, the card's choice */
+    SD_ERASE_DISCARD = 1,    /* discard (SD 5.0): contents undefined; not available over SPI */
+    SD_ERASE_FULE = 2,       /* full user area logical erase (SD 5.0): not available over SPI */
+} sd_erase_kind_t;
+
 typedef struct {
     bool erase_class;        // the CSD's command classes include 5 (erase)
     bool ssr_ok;             // the SD Status was read; the fields below are valid
+    bool discard_support;    // what the card advertises (SD Status bit 313): usable in SD mode only
+    bool fule_support;       // likewise, bit 312
     uint32_t au_sectors;     // the allocation unit, in 512-byte sectors; 0: the card doesn't say
     uint32_t erase_size;     // AUs one ERASE_TIMEOUT covers; 0: not given
     uint32_t erase_timeout;  // seconds to erase erase_size AUs; 0: not given

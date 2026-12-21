@@ -701,7 +701,10 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   unit (from the SD Status; 4 MB when unknown) in card sectors (volume sector plus the
   encryption header's 8192), and erased in chunks of 4 MB or one unit. Erases are plain
   (CMD38 argument 0): DISCARD, argument 1, is "not supported through SPI interface" (SD
-  Physical Layer v6.00, 4.3.5.2), and the driver never sends it. Between chunks the job
+  Physical Layer v6.00, 4.3.5.2), and the SPI driver refuses it, and FULE, before sending
+  anything. The driver's erase takes a kind so that an SD-mode (4-bit) driver can take DISCARD
+  later: the job should then prefer it when the bus supports it and the card advertises it (SD
+  Status bit 313). What the card advertises is shown by `sd trim` and `sd info`. Between chunks the job
   checks for a stop (Ctrl-C, `kill`) and feeds core 1's heartbeat; after 3 failed chunks in a
   row it gives up. A chunk the card doesn't finish in its own time (the SD Status's figures
   twice over, else 30 s) aborts the job at once, and the driver waits up to 10 minutes more,

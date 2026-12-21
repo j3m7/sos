@@ -1158,6 +1158,30 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     shell_job_failed(sh);
 }
 
+// `sd info`'s line on the card's erase: what it advertises (its SD Status), which the SPI driver
+// uses only in part (a plain erase: SD_ERASE_PLAIN).
+static void say_erase(shell_t *sh) {
+    sd_erase_info_t e;
+    if (!card.erase_info || (card.state.m_Status & STA_NOINIT))
+        return;
+    if (!card.erase_info(&card, &e)) {
+        shell_printf(sh, "erase:  none (the card has no erase command class)\n");
+        return;
+    }
+    if (!e.ssr_ok) {
+        shell_printf(sh, "erase:  the card's erase figures can't be read\n");
+        return;
+    }
+    char unit[24];
+    if (e.au_sectors)
+        snprintf(unit, sizeof(unit), "%lu KB", (unsigned long)e.au_sectors / 2);
+    else
+        snprintf(unit, sizeof(unit), "not given");
+    shell_printf(sh, "erase:  unit %s; the card advertises discard %s, FULE %s (SPI: plain "
+                     "erase only)\n", unit, e.discard_support ? "yes" : "no",
+                 e.fule_support ? "yes" : "no");
+}
+
 static void cmd_info(shell_t *sh) {
     if (unmounted_by_hand && !card.state.mounted) {
         shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
@@ -1185,6 +1209,7 @@ static void cmd_info(shell_t *sh) {
                      "failed, %lu retried, %lu timeouts (health state-dump: by kind)\n",
                  i_failed, i_retried, (unsigned long)i->timeout, b_failed, b_retried,
                  (unsigned long)b->timeout);
+    say_erase(sh);
     if (card_kind == KIND_ENCRYPTED) {
         char id[2 * SDCRYPT_ID_LEN + 1];
         hex(id, card_id, SDCRYPT_ID_LEN);
@@ -2389,6 +2414,8 @@ bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
     bool has = card.erase_info(&card, &erase_cache);
     info->has_erase = has;
     info->ssr_ok = erase_cache.ssr_ok;
+    info->discard = erase_cache.ssr_ok && erase_cache.discard_support;
+    info->fule = erase_cache.ssr_ok && erase_cache.fule_support;
     info->au_sectors = erase_cache.ssr_ok ? erase_cache.au_sectors : 0;
     info->volume_offset = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     return true;
@@ -2398,7 +2425,11 @@ bool sdcard_erase_stuck(void) {
     return erase_stuck;
 }
 
-sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count) {
+_Static_assert((int)SDCARD_ERASE_PLAIN == (int)SD_ERASE_PLAIN &&
+               (int)SDCARD_ERASE_DISCARD == (int)SD_ERASE_DISCARD &&
+               (int)SDCARD_ERASE_FULE == (int)SD_ERASE_FULE, "the erase kinds are CMD38's arguments");
+
+sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count, sdcard_erase_kind_t kind) {
     if (hold_mode != SDCARD_HOLD_VOLUME || !card.erase ||
         !hold_reaches(lba, count, hold_volume_sectors))
         return SDCARD_ERASE_FAILED;
@@ -2410,9 +2441,12 @@ sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count) {
     readahead_drop(&ra);                        // the card's sectors change under it
     if (card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
         return SDCARD_ERASE_FAILED;
-    block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache);
+    block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache,
+                                   (sd_erase_kind_t)kind);
     if (r == SD_BLOCK_DEVICE_ERROR_NONE)
         return SDCARD_ERASE_OK;
+    if (r == SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI)
+        return SDCARD_ERASE_FAILED;             // nothing was sent: not an error of the card
     SDSTAT_COUNT(failed_writes, 1);
     sdstat.last_error = (int)r;
     if (r == SD_BLOCK_DEVICE_ERROR_ERASE_BUSY) {

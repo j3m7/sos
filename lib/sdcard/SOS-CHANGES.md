@@ -27,12 +27,17 @@ Added, SOS's own (upstream has no erase): `sd_card_t` gains `erase_info()` and `
 - **`erase_info()`** reads the CSD's command classes (class 5 is erase) and the SD Status
   (ACMD13, 64 bytes): AU_SIZE (bits 431:428, in sectors by the specification's table),
   ERASE_SIZE (423:408), ERASE_TIMEOUT (407:402) and ERASE_OFFSET (401:400): the AU and the
-  timing only. A card without class 5 has no erase; a card whose status can't be read has the
+  timing, and DISCARD_SUPPORT (bit 313) and FULE_SUPPORT (bit 312), what the card advertises
+  (the bit positions are from the SD 5.x specification as remembered, not yet checked against a
+  card; they are only reported, by `sd trim` and `sd info`). A card without class 5 has no erase; a card whose status can't be read has the
   class but no figures.
-- **`erase()`** sends CMD32 (first sector), CMD33 (last) and CMD38 with argument 0, always: the
-  SD Physical Layer Specification v6.00 (4.3.5.2) says DISCARD (argument 1) is "not supported
-  through SPI interface", so a card may do nothing with it; the driver has no discard path. It
-  then waits for the busy line and asks CMD13. The card must be SDHC or SDXC (block addresses):
+- **`erase()`** takes a kind (`sd_erase_kind_t` in `sd_erase.h`: `SD_ERASE_PLAIN` 0,
+  `SD_ERASE_DISCARD` 1, `SD_ERASE_FULE` 2: CMD38's argument). The SPI driver does PLAIN only: the
+  SD Physical Layer Specification v6.00 (4.3.5.2) says DISCARD is "not supported through SPI
+  interface", so a card may do nothing with it. The other kinds are refused with
+  `SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI` before anything is sent (not a command, not a byte clocked),
+  a place for an SD-mode (4-bit) driver's erase to land. The call sends CMD32 (first sector),
+  CMD33 (last) and CMD38, then waits for the busy line and asks CMD13. The card must be SDHC or SDXC (block addresses):
   the driver never inits an SDSC card, and the call refuses one. An open multi-block write is
   stopped first.
 - **A card still busy after its time** isn't given up on at once: the wait goes on up to
