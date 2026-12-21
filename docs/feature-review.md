@@ -207,8 +207,7 @@ Write down any WARN or FAIL with its reason.
    /sys/log/user.log | tail 3` shows the same; `grep review /sys/log/user.log` and `wc
    /sys/log/user.log` take the file too (#715).
 7. **[ssh]** `rm /sys/log/user.log`
-   You should see: `rm: /sys/log/user.log: not allowed to change this path (needs root)` (only root
-   changes `/sys`).
+   You should see: `rm: /sys/log/user.log: permission denied` (`/sys/log` is root's, 0700).
 8. **[console]** `dmesg -w -f user`; then, **[ssh]**, `logger review step 4.8`
    You should see: on the console, the last user messages, then the new `logger` line appears
    on its own within a second (#715). Ctrl-C on the console ends it and the prompt comes back.
@@ -407,11 +406,10 @@ Keep one SSH session open beside the console.
     You should see: `log`, and `man` and `tz` once the manual pages and the time zone bundle
     are installed (`tmp` too after an `sd test`).
 12. **[ssh]** `mkdir /sys/x`
-    You should see: `mkdir: /sys/x: not allowed to change this path` (only root changes
-    `/sys`).
+    You should see: `mkdir: /sys/x: permission denied` (`/sys` is root's, 0755).
 13. **[ssh]** `mkdir /var/conf/x`
-    You should see: `mkdir: /var/conf/x: not allowed to change this path` (only root
-    changes `/var/conf`). **[root]** `mkdir /var/conf/x`, then `rm /var/conf/x`: both work, and
+    You should see: `mkdir: /var/conf/x: permission denied` (`/var/conf` is root's, 0755).
+    **[root]** `mkdir /var/conf/x`, then `rm /var/conf/x`: both work, and
     `dmesg -f auth | tail 2` shows `files: mkdir: changing /var/conf/x, by root (SHA256:...
     <comment>) from <ip>` for the first and `files: rm: changing /var/conf/x, ...` for the second
     (once per command line; a root change over SFTP in `/sys` or `/var/conf`, and a setting, are
@@ -432,9 +430,10 @@ Keep one SSH session open beside the console.
     You should see: each entry as it goes (`deleted /review/rmt/sub/b`, `deleted
     /review/rmt/sub/`, ...), then `rm: /review/rmt: 2 directories, 2 files deleted`, and `ls
     /review` without `rmt`.
-18. **[ssh]** `rm -r /var`, then `rm -r /`
-    You should see: `rm: /var: not allowed to change this path (needs root)` and `rm: /: is the current
-    directory or above it`; nothing deleted (`ls /var` as before).
+18. **[ssh]** `rm -r /sys`, then `rm -r /` (not `/var` as an ordinary user: that would delete
+    your own mail and your files in `/var/inbox`, which are yours to delete).
+    You should see: `permission denied` for what `/sys` holds, and `rm: /: is the current
+    directory or above it`; nothing deleted (`ls /sys` as before).
 19. **[console]** A script (#685): `echo "# a test script" > /review/s.sh`, then append
     `echo "echo one" >> /review/s.sh`, `echo "-rm /review/nosuch" >> /review/s.sh`,
     `echo "ls /review" >> /review/s.sh`, `echo "cat /review/nosuch" >> /review/s.sh` and
@@ -643,7 +642,8 @@ Keep one SSH session open beside the console.
 21. **[host]** In `~/sos-review`: `sftp $B`, `get /review/back.tgz`, `bye`, then
     `tar tzvf back.tgz`
     You should see: the tree read by your computer's tar: files `-rw-r--r--`, directories
-    `drwxr-xr-x`, owner 0, the card's dates.
+    `drwxr-xr-x`, owned by the uid of the user who made the archive (1000 and up; 0 for root),
+    the card's dates.
 22. `cat /review/back.tgz | tar t | head 3`, then `mkdir /review/p` and
    `cat /review/back.tgz | tar x -C /review/p`
    You should see: the first three entries; then the same summary as `tar xf` gives, and the
@@ -886,7 +886,7 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    You should see: the first five decoded lines twice (the view's slot is given back each time,
    #530), then the stored header, undecoded.
 25. Only if step 23 listed a part: `mail save <name> 1 <part>`
-   You should see: `mail save: part <part>, <size>, written to /var/mail/_saved/<name>/<file>`, the
+   You should see: `mail save: part <part>, <size>, written to /var/mail/<uid>/_saved/<name>/<file>`, the
    file named after the attachment made safe (no directories, none of the characters Windows and
    FAT names refuse, no hidden characters, #529). The same again numbers the new file (`-2`) rather
    than replacing it; `-f` replaces.
@@ -895,7 +895,7 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    You should see: `F` on the line after the first flag, gone after the second; the INBOX line
    of the sync ends with `, <n> flag change(s) sent` (the read mark of step 23 and these two).
 27. `mail compose <name>`
-   You should see: the editor on a new draft (`/var/mail/_drafts/<name>/draft-1`) with `To:`,
+   You should see: the editor on a new draft (`/var/mail/<uid>/_drafts/<name>/draft-1`) with `To:`,
    `Cc:`, `Bcc:`, `Subject:` lines and an empty line. Fill `To: <me>` and `Subject: review
    <today>`, type a line of text below the empty line, Ctrl-S, Ctrl-Q. Then `mail drafts <name>`.
    You should see: the draft with its size, first recipient and subject.
@@ -912,7 +912,7 @@ account to itself; steps 30-31 delete it again. Only delete the message you sent
    You should see: the editor on a draft answering it: `To: <me>`, `Subject: Re: review ...`, the
    text quoted with `> ` under an `On <date>, <name> wrote:` line. Ctrl-Q without saving sends
    nothing; the draft stays: `mail drafts <name>` lists `draft-2`, and `rm
-   /var/mail/_drafts/<name>/draft-2` removes it.
+   /var/mail/<uid>/_drafts/<name>/draft-2` removes it.
 31. Clean up: `mail delete <name> 1` (your own message, step 29), then `mail sync <name>`; then
    `mail list <name> "<sent folder>"` (as `mail folders` names it; `"[Gmail]/Sent Mail"` on
    Gmail, quoted for the space), `mail delete <name> <its number> "<sent folder>"`, `mail sync

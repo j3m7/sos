@@ -30,16 +30,15 @@ DESCRIPTION
 
     An entry that can't go is reported with its path and why, and the rest
     is still deleted: a file a running command has open ("in use by
-    another command"), a read-only one, a name whose path is longer than
-    255 characters. The directories above it stay, the summary says how
-    many entries are left, and the command fails.
+    another command"), a read-only one, one whose directory's owner and
+    mode don't let you change it ("permission denied"), a name whose path
+    is longer than 255 characters. The directories above it stay, the
+    summary says how many entries are left, and the command fails.
 
     Refused, each path before anything of it is deleted (the other paths
     still go):
         /, the working directory and anything above it, in any spelling
           ('.', '..');
-        paths only root may change: anything under /sys or
-          /var/conf, or /var itself;
         a directory (with -r, a tree) holding another session's working
           directory or a running script's (sh or Lua), or overlapping
           another 'rm -r'.

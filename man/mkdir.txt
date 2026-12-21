@@ -8,10 +8,11 @@ DESCRIPTION
     Creates each directory in turn; one that can't be made is reported, the
     rest are still made, and the command then fails. Ctrl-C stops between
     them. Patterns are expanded (man intro, PATTERNS): 'mkdir */old' makes
-    an old directory in each directory. Only root may create anything
-    under /sys (system data: logs, manual pages, zones) or under /var/conf
-    (settings: the extra TLS root certificates, mail accounts), or /var
-    itself.
+    an old directory in each directory. A directory is made only where
+    the parent's owner and mode let you write ('permission denied'): /sys
+    (system data: logs, manual pages, zones), /var and /var/conf
+    (settings: the extra TLS root certificates, mail accounts) are root's.
+    A new directory is yours, 0755.
 
     A refusal says why: 'already exists' or 'the card is full' (also when
     the directory holds all the subdirectories it can).
