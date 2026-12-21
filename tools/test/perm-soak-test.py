@@ -356,4 +356,34 @@ with tempfile.TemporaryDirectory() as tmp:
 check(ps.Soak.is_root(type("S", (), {"ssh": object()})()) is False, "no last_prompt: not root")
 check(ps.Soak.is_root(type("S", (), {"ssh": type("P", (), {"last_prompt": "sos# "})()})()) is True, "sos# is root")
 
+# the fill: the cp that meets the reserve removes its partial copy, so small writes may go
+# through for a while (the gap) before the card refuses one; one that never refuses fails
+class GapSh(FakeSh):
+    def __init__(self, user, log, gap): super().__init__(user, log); self.gap = gap; self.cps = 0
+    def run(self, line, timeout=30):
+        self.log.append((self.user, line))
+        if line.startswith("cp "):
+            self.cps += 1
+            return "cp: the card is full\n" if self.cps > 3 else "copied 8 bytes in 1 ms (8 KB/s)\n"
+        if line.startswith('echo "x" >'):
+            self.gap -= 1
+            return "sh: the card is full\n" if self.gap < 0 else ""
+        if line == "cat /fill-root.txt":
+            return "room\n"
+        return ""
+    expect_clean = run
+
+ps.boardio.slot_holder_check = lambda who, board, lock=None, timeout=None: None   # the slot is ours
+for gap, ok in ((0, True), (40, True), (10 ** 6, False)):
+    with tempfile.TemporaryDirectory() as tmp:
+        soak, cmds = make_soak(tmp, "--fill")
+        soak.board.shell = lambda user, g=gap: GapSh(user, cmds, g)
+        soak.board.sftp = lambda user, lines, timeout=60: (1, "Failure") if "small2" in " ".join(lines) else (0, "")
+        try:
+            soak.fill_steps("claude", "/home/claude/fill", tmp + "/big", 64, 8)
+            passed = True
+        except ps.SoakFailure:
+            passed = False
+        check(passed == ok, f"fill with a gap of {gap} small writes: {'passes' if ok else 'fails'}")
+
 sys.exit(failed)

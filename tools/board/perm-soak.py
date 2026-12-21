@@ -948,7 +948,21 @@ class Soak:
                     raise SoakFailure("fill", f"{user}: cp {k}: {out.strip()[:300]!r}")
             else:
                 raise SoakFailure("fill", f"{user}: the card never said it was full after {k} copies")
-            self.checkpoint()
+            # The cp that met the reserve removed its partial copy, which leaves up to one big
+            # file's room above the reserve: small files fill it, and the card must refuse one
+            # long before that gap could hold them all (a block each).
+            gap_files = big_mb * 256 + 64
+            for j in range(gap_files):
+                if j % 64 == 0:
+                    self.checkpoint()
+                out = sh.run(f'echo "x" > {d}/s{j}')
+                kind = classify_shell(out)
+                if kind in ("full", "refused"):
+                    break
+                if kind != "clean":
+                    raise SoakFailure("fill", f"{user}: small write {j}: {out.strip()[:300]!r}")
+            else:
+                raise SoakFailure("fill", f"{user}: {gap_files} small writes went through on a full card")
             out = sh.run(f'echo "x" > {d}/small')
             if classify_shell(out) not in ("full", "refused"):
                 raise SoakFailure("fill", f"{user}: a small write on a full card: {out.strip()[:300]!r}")
