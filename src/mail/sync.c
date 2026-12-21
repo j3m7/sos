@@ -66,6 +66,12 @@ struct mail_sync {
     fs_file_t f;                        // where the FIL was
     bool f_open, write_failed;
     files_hold_t f_hold;                // the files hold while f is open (#849)
+    // The whole sync holds the files layer too, from its first step to its last state save
+    // (mail_sync_step()): between two main-loop passes no file is open (after the last message,
+    // while the server finishes its answer, before the save), and an `sd unmount` landing there
+    // left the downloaded files without their state.
+    bool sync_held;
+    files_hold_t sync_hold;
     fs_err_t write_err;                 // why write_failed
     bool too_much;                      // more than the sync may be (P7): the batch is cut (a
                                         // message over its own limit is only skipped, #484)
@@ -420,6 +426,15 @@ static void dir_shut(mail_sync_t *y) {
     files_release(y->d_hold);
 }
 
+// The sync's own hold (sync_held): taken at its first step, given back once, when its last state
+// save is made (or the sync ends or fails).
+static void hold_drop(mail_sync_t *y) {
+    if (!y->sync_held)
+        return;
+    y->sync_held = false;
+    files_release(y->sync_hold);
+}
+
 // Whether the card is the one the sync began on. Once it isn't, the open file and directory are
 // forgotten without a close or an unlink (their names would now be another card's files) and
 // nothing touches the card again.
@@ -427,6 +442,7 @@ static bool card_same(mail_sync_t *y) {
     if (!y->card_changed && (!y->o.card_gen || y->o.card_gen() == y->o.gen))
         return true;
     y->card_changed = true;
+    hold_drop(y);
     if (y->f_open)                      // forgotten unclosed; the old card's holds count no more
         files_release(y->f_hold);
     if (y->d_open)
@@ -2036,7 +2052,7 @@ static void ix_step(mail_sync_t *y, uint32_t now_ms) {
     }
 }
 
-mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
+static mail_sync_result_t sync_step(mail_sync_t *y, uint32_t now_ms) {
     if (y->phase == PH_DONE)
         return MAIL_SYNC_DONE;
     if (y->phase == PH_FAILED)
@@ -2115,6 +2131,21 @@ mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
          : y->phase == PH_FAILED ? MAIL_SYNC_FAILED : MAIL_SYNC_RUNNING;
 }
 
+// The sync's hold covers every step up to the last state save (the index pass after it works on
+// a copy: a cut there loses nothing): taken before the first step, given back as the step that
+// saved last returns, whether it ended the sync, failed it or went on to the index.
+mail_sync_result_t mail_sync_step(mail_sync_t *y, uint32_t now_ms) {
+    if (!y->sync_held && y->phase <= PH_SAVE && !y->card_changed &&
+        (!y->o.card_gen || y->o.card_gen() == y->o.gen)) {
+        y->sync_hold = files_hold();
+        y->sync_held = true;
+    }
+    mail_sync_result_t r = sync_step(y, now_ms);
+    if (y->phase >= PH_IX_IDX)
+        hold_drop(y);
+    return r;
+}
+
 bool mail_sync_save_now(mail_sync_t *y) {
     if (!y->s)
         return false;                       // never started (Ctrl-C while logging in): no session
@@ -2127,6 +2158,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
         file_shut(y);
         (void)fs_remove(y->o.who, y->dl_tmp);
     }
+    dir_shut(y);                            // the reconcile walk's: its hold ends with the save
     if (y->phase >= PH_IX_IDX && y->phase <= PH_IX_MERGE) {
         ix_end(y);                          // the state is saved: only the index's pass is left
         return true;
@@ -2140,6 +2172,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
         y->stats.stop_why = "stopped";
     if (!save_state(y))
         return false;
+    hold_drop(y);
     y->phase = PH_DONE;
     return true;
 }
@@ -2154,6 +2187,7 @@ const char *mail_sync_error(const mail_sync_t *y) {
 
 void mail_sync_end(mail_sync_t *y) {
     card_same(y);                           // another card's files are left alone
+    hold_drop(y);
     y->wlen = 0;
     if (y->f_open) {
         file_shut(y);
