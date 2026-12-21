@@ -1014,6 +1014,12 @@ static bool mount(shell_t *sh) {
             shell_eprintf(sh, "sd: no card in the socket (card detect)\n");
         return false;
     }
+    if (m == FS_MOUNT_FAILED && erase_stuck) {      // card_initialize() refused it (sd trim)
+        if (sh)
+            shell_eprintf(sh, "sd: the card is still busy with an erase: power-cycle it (take it "
+                              "out and put it back, or reset the board)\n");
+        return false;
+    }
     if (m == FS_MOUNT_FAILED) {                     // the backend let the failed volume go
         if (sh)
             shell_eprintf(sh, "mount failed: %s (%d) after %lu ms\n", why.words, why.code,
@@ -1183,6 +1189,11 @@ static void say_erase(shell_t *sh) {
 }
 
 static void cmd_info(shell_t *sh) {
+    if (erase_stuck) {                          // nothing is sent to it until it's powered off
+        shell_printf(sh, "card:   still busy with an erase: power-cycle it (take it out and "
+                         "put it back, or reset the board)\n");
+        return;
+    }
     if (unmounted_by_hand && !card.state.mounted) {
         shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
         return;
