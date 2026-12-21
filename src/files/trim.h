@@ -75,6 +75,11 @@ typedef struct {
     uint64_t erasable_sectors;          // of them, what the erase unit lets through
     uint32_t runs;                      // coalesced free runs
     uint32_t uninit_groups;             // groups left alone
+    // The survey also keeps two runs for `sd bench` (files/bench.h), in volume sectors: the one
+    // with the most the erase unit lets through (best_first, best_n: already aligned inward), and
+    // the longest of all (big_first, big_n: its free blocks as they are).
+    uint64_t best_first, best_n;
+    uint64_t big_first, big_n;
 
     // Done by trim_erase().
     uint64_t done_sectors;              // free sectors handled so far, erased or not
@@ -98,6 +103,10 @@ trim_result_t trim_check(trim_t *t);
 // Reads every bitmap: the totals, and one line a run for the first TRIM_LINES_MAX. Needs
 // trim_check(). Nothing is written.
 trim_result_t trim_survey(trim_t *t);
+// The part of the volume sectors [first, first + n) the erase unit lets through: inside the
+// card's own unit boundaries (the card's sector is the volume's plus card_offset; align 0 or 1:
+// any). *a_n is 0 for a range no unit fits in. Uses only t->align and t->card_offset.
+void trim_inward(const trim_t *t, uint64_t first, uint64_t n, uint64_t *a_first, uint64_t *a_n);
 // Erases the runs trim_survey() counted. A stop is seen before every chunk; what was erased by
 // then is in the totals and `next`.
 trim_result_t trim_erase(trim_t *t);

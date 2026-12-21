@@ -1607,14 +1607,14 @@ add_test(NAME sdfault COMMAND test_sdfault)
 set(SDCARD_DIR ${SOS_ROOT}/lib/sdcard)
 
 # The SD library's multi-block write, as the firmware compiles it (lib/sdcard, with SOS's
-# change: lib/sdcard/SOS-CHANGES.md): send_all_blocks(), in_sd_write_blocks() and
+# change: lib/sdcard/SOS-CHANGES.md): send_all_blocks(), pre_erase_send(), in_sd_write_blocks() and
 # sd_write_blocks() are cut out of it here, each from its definition to the first line that is
 # just '}', and tests/test_sd_write_retry.c runs them against a card model.
 set(SDCARD_SPI_C ${SDCARD_DIR}/sd_driver/SPI/sd_card_spi.c)
 file(READ ${SDCARD_SPI_C} sd_spi_src)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SDCARD_SPI_C})
 set(sd_write_fns "")
-foreach(fn send_all_blocks in_sd_write_blocks sd_write_blocks)
+foreach(fn send_all_blocks pre_erase_send in_sd_write_blocks sd_write_blocks)
     string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t ${fn}(" at)
     if (at LESS 0)
         message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines ${fn}(): "
@@ -1630,7 +1630,8 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp "${sd_write_fns}")
 configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc.tmp
     ${CMAKE_CURRENT_BINARY_DIR}/sd_write_fns.inc COPYONLY)
 add_executable(test_sd_write_retry test_sd_write_retry.c)
-target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(test_sd_write_retry PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+    ${SDCARD_DIR}/include)
 add_test(NAME sd_write_retry COMMAND test_sd_write_retry)
 
 # The library's read entry, sd_read_blocks(), cut out the same way (SOS's change: a multi-block
@@ -2542,6 +2543,12 @@ add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
 add_executable(test_trim test_trim.c ${SOS_ROOT}/src/files/trim.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_trim PRIVATE sos_ext4_host)
 add_test(NAME trim COMMAND test_trim)
+# src/files/bench.c: `sd bench`'s patterns, histogram, verify, erase and result line, over a card
+# in memory holding an ext4 volume made as test_trim.c makes it (test_bench.c).
+add_executable(test_bench test_bench.c ${SOS_ROOT}/src/files/bench.c ${SOS_ROOT}/src/files/trim.c
+    ${SOS_ROOT}/src/files/cardid.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_bench PRIVATE sos_ext4_host)
+add_test(NAME bench COMMAND test_bench)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).

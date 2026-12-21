@@ -1111,6 +1111,20 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
     }
     return status;
 }
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): ACMD23 (SET_WR_BLK_ERASE_COUNT), sent before a CMD25
+// that begins a transfer when the caller set `pre_erase_blocks`. It is a hint: a card that
+// answers it with an error (illegal command) still gets the write, and the write is what fails or
+// not. The argument is 23 bits (SD_PRE_ERASE_MAX, sd_erase.h). `done` is how many blocks of this
+// write an earlier try already got to the card (a retry after a failed block, which begins a new
+// CMD25 at the rest): the count is the hint less those, so it names the blocks still to come; a
+// hint already used up sends nothing.
+static block_dev_err_t pre_erase_send(sd_card_t *sd_card_p, uint32_t done) {
+    uint32_t n = sd_card_p->pre_erase_blocks;
+    if (!n || n <= done) return SD_BLOCK_DEVICE_ERROR_NONE;
+    n -= done;
+    if (n > SD_PRE_ERASE_MAX) n = SD_PRE_ERASE_MAX;
+    return sd_cmd(sd_card_p, ACMD23_SET_WR_BLK_ERASE_COUNT, n, true, NULL);
+}
 /**
  * @brief Write multiple blocks of data to the SD card.
  * 
@@ -1130,7 +1144,8 @@ static block_dev_err_t send_all_blocks(sd_card_t *sd_card_p, const uint8_t *buff
 static block_dev_err_t in_sd_write_blocks(sd_card_t *sd_card_p, 
                                           const uint8_t *buffer_p[],
                                           uint32_t * const data_address_p,
-                                          uint32_t * const num_wrt_blks_p)
+                                          uint32_t * const num_wrt_blks_p,
+                                          const uint32_t done_blks)
 {
     block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
 
@@ -1148,6 +1163,8 @@ static block_dev_err_t in_sd_write_blocks(sd_card_t *sd_card_p,
         status = stop_wr_tran(sd_card_p);
         if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
     }
+
+    (void)pre_erase_send(sd_card_p, done_blks);  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
 
     // Send command to perform write operation
     status = sd_cmd(sd_card_p, CMD25_WRITE_MULTIPLE_BLOCK, *data_address_p, false, 0);
@@ -1291,9 +1308,11 @@ static block_dev_err_t sd_write_blocks(sd_card_t *sd_card_p, uint8_t const buffe
     } else {
         // If writing multiple blocks, retry the operation until it succeeds or reaches the maximum number of retries
         unsigned retries = sd_timeouts.sd_command_retries;
+        const uint32_t requested = num_wrt_blks;
         do {
             if (retries < sd_timeouts.sd_command_retries) DBG_PRINTF("Retrying\n");
-            status = in_sd_write_blocks(sd_card_p, &buffer, &data_address, &num_wrt_blks);
+            status = in_sd_write_blocks(sd_card_p, &buffer, &data_address, &num_wrt_blks,
+                                        requested - num_wrt_blks);
             if (SD_BLOCK_DEVICE_ERROR_WRITE == status)
                 DBG_PRINTF("%s status=0x%x data_address=%lu num_wrt_blks=%lu\n", sd_get_drive_prefix(sd_card_p), status, data_address, num_wrt_blks);
         } while (SD_BLOCK_DEVICE_ERROR_WRITE == status && --retries && num_wrt_blks);

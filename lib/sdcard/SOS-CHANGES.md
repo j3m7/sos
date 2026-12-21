@@ -62,6 +62,21 @@ card's choice.
 The file's debug lines print `__LINE__`, so the insertion moves them (the `sd-bus` counter,
 CMakeLists.txt).
 
+### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
+
+Upstream never sends ACMD23 (SET_WR_BLK_ERASE_COUNT), which tells the card how many blocks the
+next multi-block write will cover so it can prepare them. `sd_card_t` gains `pre_erase_blocks`
+(`sd_card.h`): 0, the default, changes nothing; otherwise `in_sd_write_blocks()` sends
+`pre_erase_send()` (CMD55, ACMD23 with the count, at most `SD_PRE_ERASE_MAX` = 23 bits) just
+before the CMD25 that begins a transfer. A write that continues an open CMD25 sends nothing, and
+a single-block write (CMD24) is never preceded by it. A write retried after a failed block begins
+a new CMD25 at the rest, and the count is then the hint less the blocks of that write already
+got to the card, so it names the blocks still to come. The answer is not checked: it is a hint, and
+a card that refuses it (illegal command) still gets the write. Only `sd bench` sets it, to measure
+multi-block writes with and without it (docs/design/card-jobs.md); `src/files/sdcard.c` clears it
+at every hold's begin and end. `tests/test_sd_erase.c` runs `in_sd_write_blocks()` and the helper
+against a card model, cut out of this file as for the erase.
+
 ### `sd_driver/SPI/sd_card_spi.c`: a failed multi-block write resumes where the card stopped
 
 The same change as upstream PR #118 (issue #117), which upstream hasn't merged. Remove this entry

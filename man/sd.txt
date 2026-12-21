@@ -1,6 +1,6 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, test,
-    format, adopt
+    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, bench,
+    test, format, adopt
 
 SYNOPSIS
     sd
@@ -13,6 +13,7 @@ SYNOPSIS
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
     sd trim [dry]                         (root)
+    sd bench [<MB>] [erase] [whole]       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [inodes <KB>]       (root)
     sd adopt                              (root)
@@ -139,6 +140,45 @@ DESCRIPTION
     (only free blocks have been erased), saying where it got to; run it again to
     go on. Afterwards the card stays unmounted until 'sd mount'. Experimental:
     tried on few cards; a card that is slow to erase makes it long.
+
+    'sd bench' (EXPERIMENTAL) measures the card itself: no file system, Wi-Fi
+    or SSH in the numbers, to compare cards and tune them. It writes and reads
+    one region of <MB> megabytes (default 64, at most what is free) of the ext4
+    volume's free blocks, as 'sd trim' finds them, through the card's own
+    sectors with no decryption, so the volume must be one 'sd trim' accepts
+    (unmounted, its journal empty). Only blocks no file uses are touched; the
+    file system never sees them. It runs on core 1 with the card unmounted,
+    root only, in the background with '&', and takes about 40 KB of memory
+    (the command says). The patterns: sequential write then read at 512 B,
+    4 KB, 32 KB and 1 MB a command, then 4 KB at random places. Each
+    multi-block write (4 KB and up) runs twice, without and with ACMD23, the
+    command that tells the card how many blocks are coming: if it helps a card,
+    that is what to set for it. A 1 MB command is 32 calls of 32 KB, timed as
+    one, as the board can't hold 1 MB. What is read back is checked against
+    what was written. Each pattern reports its MB/s (of 1048576 bytes) and
+    commands a second, and the p50, p99 and p99.9 latency and the worst stall
+    of a command; with fewer than 1000 commands the p99.9 is the worst one.
+    With 'erase' the region is erased first (the plain erase) and the time
+    said, to show the card fresh against as it is. At the end, what it wrote is
+    always erased, after a stop too, so the card isn't left holding it as data
+    in use; the file system sees the blocks free throughout. A free run too
+    small for a whole erase unit is used as it is and nothing is erased ('erase'
+    is then refused). 'whole' is for a card with no volume of ours, a new
+    one as sold included: it writes from sector 8192 on, whatever is there
+    (FAT or exFAT too), so it says what it found (the partition table with
+    each partition's type and size, or nothing) and asks for 'yes' first. It
+    is refused for a card with an ext4 volume (a damaged one too) or an
+    encryption header, and for an encrypted card. The table is
+    printed as the patterns end, then one line starting 'sd bench:' with the
+    card's id (CID: maker, OEM, name, revision, serial, date), size, bus (spi)
+    and clock in kHz, the firmware's commit, plain or encrypted, the region and
+    every pattern's figures as key=value words (latencies in microseconds), for
+    a results file per card; the line is logged too, in several lines. A run
+    takes minutes (the 512 B patterns most). Ctrl-C or 'kill' stops it between
+    commands, saying where it got to, and still erases what it wrote.
+    Afterwards the card stays unmounted until 'sd mount'. On an encrypted card
+    it warns that the test data is plain and asks for 'yes'. Experimental: tried
+    on few cards.
 
     'sd test [<KB> [keep]]' is a write and read benchmark: 4 to 65536 KB,
     default 256; everything else waits until it finishes. 'keep' leaves

@@ -61,3 +61,31 @@ void cardid_size_text(uint64_t sectors, char *out, size_t len) {
         snprintf(out, len, "%llu MB (%llu sectors)", (unsigned long long)(bytes / 1000000ull),
                  (unsigned long long)sectors);
 }
+
+// A character of a CID's text for a key=value word: printable ASCII but not blank and not '='.
+static char word_char(uint8_t c) {
+    return c > 0x20 && c < 0x7f && c != '=' ? (char)c : '_';
+}
+
+void cardid_fields(const uint8_t cid[CARDID_LEN], char *out, size_t len) {
+    static const uint8_t none[CARDID_LEN];
+    if (!memcmp(cid, none, CARDID_LEN)) {
+        snprintf(out, len, "cid_mid=none");
+        return;
+    }
+    char name[6], oem[3];
+    for (int i = 0; i < 5; i++)
+        name[i] = word_char(cid[3 + i]);
+    int n = 5;
+    while (n > 0 && name[n - 1] == '_' && cid[3 + n - 1] == ' ')
+        n--;                                // the name's padding is not part of it
+    name[n] = '\0';
+    oem[0] = word_char(cid[1]);
+    oem[1] = word_char(cid[2]);
+    oem[2] = '\0';
+    snprintf(out, len, "cid_mid=0x%02x cid_oem=%s cid_name=%s cid_rev=%u.%u cid_psn=0x%08lx "
+                       "cid_date=%u-%02u",
+             (unsigned)bits(cid, 127, 120), oem, n ? name : "?", (unsigned)bits(cid, 63, 60),
+             (unsigned)bits(cid, 59, 56), (unsigned long)bits(cid, 55, 24),
+             (unsigned)(2000 + bits(cid, 19, 12)), (unsigned)bits(cid, 11, 8));
+}

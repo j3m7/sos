@@ -1,5 +1,7 @@
 # Card jobs on core 1: design note
 
+Since: `sd trim` (ext4.md §5.8) and `sd bench` (§9.1, #1469, stacked on it) are built.
+
 Status (2026-12-16): phases 1, 2 and 4 of §11 are built and merged, tracked in #1277: the runner
 (#1281, PR #1282), the card hold and core 1's counters (#1286, #1287), the frame and `sd scan`
 (#1292, PR #1294), and `sd probe` (#1296, PR #1301). `sd format` as a card job (phase 3; #1303,
@@ -461,11 +463,123 @@ stay on core 0. The question and the `yes` stay on core 0, before the job starts
 
 These are not planned. Each is a card job that would fit the frame:
 
-- **`sd test`** (the benchmark), which today makes everything else wait.
+- **`sd test`** (the benchmark), which today makes everything else wait. The mounted file
+  system's side of it (small files, write grouping) can't move: the file layer has no cross-core
+  lock. The card's own speed is `sd bench` (§9.1).
 - **Erasing the card** before a format (SD erase commands), if the driver can send them over
   SPI. The driver can now (`erase()`, lib/sdcard/SOS-CHANGES.md), and `sd trim` (ext4.md §5.8)
   is the first user: a card job that erases the unmounted volume's free blocks.
 - **Repair** on the board (§8).
+
+### 9.1 `sd bench` (experimental, #1469)
+
+`sd bench [<MB>] [erase] [whole]` measures the card itself, with no file system, Wi-Fi or SSH in
+the numbers, to compare cards and tune them. It is a card job on the Volume-mode hold, built on
+`sd trim`'s free map (files/trim.h) and erase (the driver's CMD32, CMD33, CMD38). The patterns,
+timing, verify and result line are files/bench.c's (pure C, host-tested over a card in memory);
+the command and the card are files/sd_bench.c's.
+
+**Where it writes.** One region of at most `<MB>` MB (default 64, capped to what is free), taken
+from the volume's free blocks as the unmounted, held card's block bitmaps say (the volume must
+be one `sd trim` accepts: shape, empty journal, consistent bitmaps). The region is the start of
+the free run that holds the most whole erase units (aligned inward to the card's unit, the
+unit assumed 4 MB when the card gives none), so an erase of it never reaches a neighbour; with no
+whole unit in any run it is the longest free run, and nothing is erased. Groups never used
+(BLOCK_UNINIT) are left alone, as in trim. Writes and reads go through the raw hold, on the
+card's own sectors (`sdcard_hold_write_raw()`, `_read_raw()`), so there is no decryption: it
+measures the card. The file system never sees the blocks: they are free before, during and
+after. On an encrypted card the test data is plain and the erased blocks read as garbage, which
+shows where the bench was; the command asks for `yes` first, as `sd trim` does.
+
+**`whole`** is for a card with no volume of ours: the region is the card past sector 8192 (the
+headers and tables before it are left alone), behind a typed `yes` (it destroys what is there).
+A new card is sold formatted (FAT32 or exFAT, under an MBR or a GPT), and benchmarking it is what
+`whole` is for, so those are not refused. What is refused, with no question, is an ext4 volume
+(a superblock at the card's start, or at a partition of the MBR or of the GPT; one whose counts,
+block size or state look damaged too: it is somebody's) and an encryption header (at sector 0,
+or its backup at sector 4096), and so is an encrypted card (the hold's volume offset). Before
+the question the command says what it found, from raw sectors: an MBR with each partition's
+type, size and start, a GPT with each partition's type, size and start (the first five and a
+count of the rest), a FAT, exFAT or NTFS volume with no table, or "nothing recognisable". The
+check is made on core 0 before the question, and again on core 1 before anything is written. The
+region is still `<MB>` MB: `whole` says where free space is, not how much to write.
+
+**The bound.** Every write and erase of the run goes through `bench_bound_t` (`bench.h`), set
+from the region once it is chosen: a write must lie in `[region_first + card_offset, + region_len)`
+and an erase in `[region_first, + erase_len)`. A call outside is not sent, the job fails, and an
+erase outside also stops everything sent to the card, so the region arithmetic is not the only
+guard. The bound's functions are host tested, and the run is tested through wrappers that call
+them as the glue does; `sd_bench.c` itself uses the SDK and has no host build.
+
+**The volume offset** (the card's sector of volume sector 0) is `SDCRYPT_OFFSET` on an encrypted
+card and 0 on a plain one, from the card (`sdcard_hold_card()`), not from the erase info, which
+reads 0 when it can't be had. `bench_offset_ok()` refuses the job when the two disagree.
+
+**The patterns**, in order: sequential write then read at 512 B, 4 KB, 32 KB and 1 MB a
+command, then 4 KB at random places in the region. Every multi-block write (4 KB and up) runs
+twice, without and with ACMD23 (SET_WR_BLK_ERASE_COUNT), the second read back to verify. A
+pattern runs at most 16384 commands (512 B: 8 MB; the rest cover the region). The data is a
+seed and the sector (bench_fill()), checked on every read; the seed differs per pattern, so a
+write that never reached the card shows. The latency of a command is the time of the driver
+calls in it (the buffer filling and checking between them is not counted); a random 4 KB write
+includes the driver's stop of it (the wait for the card to finish), a sequential write stream
+is closed once, at the pattern's end, and that sync is in the pattern's time, not a command's.
+The latencies go into a fixed log-scale histogram (200 buckets, eight an octave above 8 us, 800
+bytes, a percentile at most 12.5% over and never past the largest seen), with p99.9 the
+largest below 1000 commands. A pattern's rate is bytes over the sum of its commands' times.
+
+**1 MB is 32 calls.** A job can't hold a 1 MB buffer on a Pico 2 W (the driver's DMA is SRAM only).
+A 1 MB command is 32 back-to-back calls of 32 KB, timed as one. A write goes on as one CMD25
+(the driver continues a contiguous write); a read is one CMD18 per call, so the 1 MB read is a
+little slower than a single CMD18 would be.
+
+**ACMD23.** `sd_card_t.pre_erase_blocks` (lib/sdcard/SOS-CHANGES.md) makes the driver send
+ACMD23 with that count before each CMD25 that begins a transfer, never for a single block or for
+a write that continues one. The bench sets it to the stream's blocks for a sequential pattern and
+to 8 for a random one, 0 otherwise, and 0 at the end of the run, whatever ended it (and at every
+hold's begin and end). The with-ACMD23 patterns run after the without ones over the same region,
+so an effect of order (the card's state after the first writes) is in them; `erase` clears the
+region only once, before the run.
+
+**`erase`** erases the region (plain erase) before the run and reports the time, to show the card
+fresh against as it is. **At the end, always:** what was written, rounded up to the erase unit
+inside the region's span, is erased, after a stop or a card that gave up too, so no junk is left
+as data in use for the card's controller. An erase that never ends (the driver's ABORT) ends
+the run, with nothing more sent to the card.
+
+**Output.** A table row for each reported pattern as it ends, then ONE result line beginning
+`sd bench: v=1`, in a stable order and form: the card's CID (`cid_mid`, `cid_oem`, `cid_name`,
+`cid_rev`, `cid_psn`, `cid_date`), `size_mb`, `bus=spi` (the field a later SD-mode driver
+changes, so figures of two buses are never compared as one), `khz`, `fw` (the firmware's commit),
+`enc` (plain or encrypted), `mode` (free or whole), `region_mb`, `region_at`, `erase`,
+`erase_ms`, `cleanup` (ok, failed, skipped or none), `bad` (sectors that read back wrong) and
+`run` (ok, stopped, failed), then per reported pattern `<key>_mbps` (MB of 1048576 bytes a
+second, two decimals), `_iops`, and the latencies `_p50`, `_p99`, `_p999`, `_max` in
+microseconds; a pattern the region has no command for is `<key>=skipped`, one not reached
+`<key>=notrun`, and one with failures or a stop also `_state`, `_failed`, `_bad`. The line is
+over 1.5 KB, more than a log line (160) or a report line (160) holds, so the console gets it in
+pieces the frame joins (`card_job_say_more()`: no newline between them), and the log gets it in
+lines of about 140 characters, the first beginning `sd bench: ` and each next `sd bench+ `.
+
+**The contract.** Root only, refuses a mounted or held card, stoppable between commands (and
+between the calls of a 1 MB one), the heartbeat fed at every call and erase chunk, `&` allowed.
+A stop prints the pattern and command it got to and still erases what it wrote. The card stays
+unmounted after, as for every card job.
+
+**Memory.** About 40 KB of SRAM from the files heap while it runs, none after: the frame's
+card_job_t (about 4.4 KB: the two rings) and a work block of about 35.5 KB: a 32 KB buffer (the
+largest call, also the free map's block buffer), the bench's state (about 2 KB: the histogram,
+800 bytes, and 18 results of 56) and the trim's (about 0.4 KB). The command says the figure. A
+Pico 2 W whose files heap has less refuses with "not enough memory", as every card job does.
+
+**Risk.** It writes only to blocks the volume's bitmaps show free; a volume that fails the checks
+is refused before anything is written, and `whole` refuses an ext4 volume and an encrypted card
+and says what else it found before it asks. What it cannot
+know is a card whose bitmaps are stale (a volume left mid-write: the journal check catches
+that), and a card that erases more than its range (the unit alignment is the protection).
+Written blocks the cleanup could not erase stay free to the file system and hold test data. The
+numbers are the driver's, not the bare card's: they include its per-block CRC, the CMD13 after
+every single-block write and its retries.
 
 ## 10. Size and cost
 

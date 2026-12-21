@@ -32,6 +32,13 @@ static inline bool cardid_same(const uint8_t asked[CARDID_LEN], const uint8_t no
 // printable ASCII show as '?'. False, with "not read", for an all-zero CID.
 bool cardid_text(const uint8_t cid[CARDID_LEN], char *out, size_t len);
 
+// The CID as key=value words for a results line (`sd bench`): "cid_mid=0x03 cid_oem=SD
+// cid_name=SC32G cid_rev=8.0 cid_psn=0x1a2b3c4d cid_date=2023-05". A blank, '=' or a character
+// that isn't printable ASCII in a name shows as '_' (no word of it holds a space). An all-zero
+// CID: "cid_mid=none". Room: CARDID_FIELDS_MAX.
+#define CARDID_FIELDS_MAX 112
+void cardid_fields(const uint8_t cid[CARDID_LEN], char *out, size_t len);
+
 // A card's size in 512-byte sectors as text, in decimal GB (or MB below 1 GB) as card makers
 // label them, then the sector count: "31.9 GB (62333952 sectors)". "unknown" for 0.
 void cardid_size_text(uint64_t sectors, char *out, size_t len);
