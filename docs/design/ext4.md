@@ -699,10 +699,15 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   its backup and the partition table lie outside the partition and are never in a range.
 - **Runs** of free blocks are made into sector ranges, aligned inward to the card's allocation
   unit (from the SD Status; 4 MB when unknown) in card sectors (volume sector plus the
-  encryption header's 8192), and erased in chunks of 4 MB or one unit. Erased ranges are
-  discards when the card says it supports them, plain erases otherwise. Between chunks the job
+  encryption header's 8192), and erased in chunks of 4 MB or one unit. Erases are plain
+  (CMD38 argument 0): DISCARD, argument 1, is "not supported through SPI interface" (SD
+  Physical Layer v6.00, 4.3.5.2), and the driver never sends it. Between chunks the job
   checks for a stop (Ctrl-C, `kill`) and feeds core 1's heartbeat; after 3 failed chunks in a
-  row it gives up.
+  row it gives up. A chunk the card doesn't finish in its own time (the SD Status's figures
+  twice over, else 30 s) aborts the job at once, and the driver waits up to 10 minutes more,
+  heartbeat fed: a card that finishes then is fine; one that doesn't is marked lost with nothing
+  sent to it, CMD0 least of all (it would reset a pending erase), and `card_initialize()` refuses
+  it until it is taken out and put in or the board is reset.
 - **What an erased block reads as** is the card's choice (0x00 or 0xFF, or anything). Nothing
   reads a free block as data: lwext4 zeroes the blocks it takes without reading (directories,
   extent blocks, the journal) and the file layer zero-fills a seek past the end of a file.

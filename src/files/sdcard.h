@@ -174,12 +174,11 @@ bool sdcard_hold_sync(void);            // the driver's open multi-block write f
 
 // The card's erase (`sd trim`, files/sd_trim.h), in a Volume-mode hold, from core 1. What the
 // card says of its erase: has_erase, whether it has an erase command class; ssr_ok, whether its
-// SD Status was read (the rest of the card's own timing is the driver's); discard, whether it
-// takes the SD 5.0 discard; au_sectors, its allocation unit in sectors (0: it doesn't say);
-// volume_offset, the card's sector of volume sector 0 (the encryption header's size, 0 on a
+// SD Status was read (the rest of the card's own timing is the driver's); au_sectors, its
+// allocation unit in sectors (0: it doesn't say); volume_offset, the card's sector of volume sector 0 (the encryption header's size, 0 on a
 // plain card). False when the card can't be asked.
 typedef struct {
-    bool has_erase, ssr_ok, discard;
+    bool has_erase, ssr_ok;
     uint32_t au_sectors;
     uint32_t volume_offset;
 } sdcard_erase_info_t;
@@ -188,10 +187,21 @@ bool sdcard_hold_erase_info(sdcard_erase_info_t *info);
 // status), as the volume sees them: on an encrypted card the card's sectors are the header's
 // size on, so the header, its backup at SDCRYPT_BACKUP and the partition table (the volume's
 // sector 0 is the table, which the caller leaves out) are never named by a volume sector.
-// *discarded: whether CMD38's argument 1 was used. Volume mode only; false on any failure, and
-// for a range outside the volume. What the erased sectors read as afterwards is the card's
-// (0x00 or 0xFF on a plain card, garbage on an encrypted one).
-bool sdcard_hold_erase(uint64_t lba, uint32_t count, bool *discarded);
+// Always the plain erase (CMD38, argument 0): DISCARD isn't supported through SPI. Volume mode
+// only. What the erased sectors read as afterwards is the card's (0x00 or 0xFF on a plain card,
+// garbage on an encrypted one).
+typedef enum {
+    SDCARD_ERASE_OK,
+    SDCARD_ERASE_FAILED,                // this range wasn't erased (or lies outside the volume)
+    // The card outlasted its erase time, even if it finished later, or never finished: stop
+    // erasing. A card that never finished is marked lost, with nothing sent to it (no CMD0, at
+    // the hold's end or after it) until it is powered off: sdcard_erase_stuck().
+    SDCARD_ERASE_ABORT,
+} sdcard_erase_t;
+sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count);
+// An erase never finished (see above): the card isn't initialized again until it is taken out
+// and put in, or the board is reset, so the card's own state is never reset under an erase.
+bool sdcard_erase_stuck(void);
 // sdcard_owner_gone() ran during the hold: every read and write fails from then on, and the
 // task of kind `task` was asked to stop. Still true after _end(), until the next begin (even a
 // refused one).

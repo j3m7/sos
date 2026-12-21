@@ -34,7 +34,10 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_NO_RESPONSE = 1 << 7,     /*!< No response from device */
     SD_BLOCK_DEVICE_ERROR_CRC = 1 << 8,             /*!< CRC error */
     SD_BLOCK_DEVICE_ERROR_ERASE = 1 << 9,           /*!< Erase error: reset/sequence */
-    SD_BLOCK_DEVICE_ERROR_WRITE = 1 << 10           /*!< Write error: !SPI_DATA_ACCEPTED */
+    SD_BLOCK_DEVICE_ERROR_WRITE = 1 << 10,          /*!< Write error: !SPI_DATA_ACCEPTED */
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase.
+    SD_BLOCK_DEVICE_ERROR_ERASE_LATE = 1 << 11,     /*!< An erase outlasted its time, then finished */
+    SD_BLOCK_DEVICE_ERROR_ERASE_BUSY = 1 << 12      /*!< An erase never finished: send nothing */
 } block_dev_err_t;
 
 /** Represents the different SD/MMC card types  */

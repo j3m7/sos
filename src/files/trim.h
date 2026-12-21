@@ -41,14 +41,19 @@ typedef enum {
     TRIM_FAILED,                        // the card failed a read, or stopped erasing
 } trim_result_t;
 
+typedef enum {
+    TRIM_ERASE_OK,
+    TRIM_ERASE_FAILED,                  // this range wasn't erased; the next may be tried
+    TRIM_ERASE_ABORT,                   // stop at once: nothing more is sent to the card
+} trim_erase_t;
+
 typedef struct {
     // The caller's, set before trim_check().
     // Read n sectors of the volume (as the file system sees it: past the encryption header,
     // decrypted) from lba into buf: true when the read worked.
     bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf);
-    // Erase n sectors of the volume from lba; *discarded says whether the card's discard was
-    // used. True when the card did it.
-    bool (*erase)(void *ctx, uint64_t lba, uint32_t n, bool *discarded);
+    // Erase n sectors of the volume from lba, with the plain erase.
+    trim_erase_t (*erase)(void *ctx, uint64_t lba, uint32_t n);
     bool (*stop)(void *ctx);            // true when a stop was asked (NULL: never)
     void (*beat)(void *ctx);            // before each read and erase (NULL: none)
     void (*line)(void *ctx, const char *text);      // a report line, without its newline
@@ -75,10 +80,10 @@ typedef struct {
     uint64_t done_sectors;              // free sectors handled so far, erased or not
     uint64_t erased_sectors;
     uint32_t erased_chunks, failed_chunks;
-    uint32_t discard_chunks;            // of the erased, those by discard
     uint64_t next;                      // after a stop: the volume sector to go on from
     uint32_t in_row;
     bool gave_up;
+    bool aborted;                       // the erase call said ABORT; `next` is its range
 
     // Internal.
     bool erasing;                       // the pass in progress: erase, else survey

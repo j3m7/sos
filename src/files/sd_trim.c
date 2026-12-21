@@ -26,7 +26,6 @@ typedef struct {
     trim_t trim;
     bool dry;
     bool encrypted;
-    bool discard;                       // the card says it takes discard
     bool au_known;
 } trim_work_t;
 
@@ -37,9 +36,16 @@ static bool read_vol(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf) {
     return sdcard_hold_read(lba, n, buf);
 }
 
-static bool erase_vol(void *ctx, uint64_t lba, uint32_t n, bool *discarded) {
+static trim_erase_t erase_vol(void *ctx, uint64_t lba, uint32_t n) {
     (void)ctx;
-    return sdcard_hold_erase(lba, n, discarded);
+    switch (sdcard_hold_erase(lba, n)) {
+    case SDCARD_ERASE_OK:
+        return TRIM_ERASE_OK;
+    case SDCARD_ERASE_ABORT:
+        return TRIM_ERASE_ABORT;
+    default:
+        return TRIM_ERASE_FAILED;
+    }
 }
 
 static bool stop(void *ctx) {
@@ -58,16 +64,6 @@ static void beat(void *ctx) {
 
 static void say(void *ctx, const char *text) {
     card_job_say(ctx, "%s", text);
-}
-
-static const char *kind_of(const trim_t *t) {
-    if (!t->erased_chunks)
-        return "no erase";
-    if (t->discard_chunks == t->erased_chunks)
-        return "discard (CMD38 argument 1)";
-    if (!t->discard_chunks)
-        return "erase (CMD38 argument 0)";
-    return "erase and discard";
 }
 
 static void run(card_job_t *job) {
@@ -117,13 +113,21 @@ static void run(card_job_t *job) {
     job->done = t->done_sectors;
     progline_time(took, time_us_64() - t0);
     char what[80];
-    snprintf(what, sizeof(what), "erased %s in %s by %s", progline_size(a, t->erased_sectors * TRIM_SECTOR),
-             took, kind_of(t));
+    snprintf(what, sizeof(what), "erased %s in %s", progline_size(a, t->erased_sectors * TRIM_SECTOR),
+             took);
     if (r == TRIM_STOPPED) {
         snprintf(job->summary, sizeof(job->summary), "stopped at sector %llu (%llu of %llu MB): %s",
                  (unsigned long long)(t->next + t->card_offset),
                  (unsigned long long)(t->done_sectors * TRIM_SECTOR >> 20),
                  (unsigned long long)(t->erasable_sectors * TRIM_SECTOR >> 20), what);
+        job->failed = true;
+        return;
+    }
+    if (t->aborted) {
+        snprintf(job->summary, sizeof(job->summary), "stopped at once at sector %llu: the card "
+                 "outlasted its erase time; %s", (unsigned long long)(t->next + t->card_offset),
+                 sdcard_erase_stuck() ? "it is still busy: power-cycle it (take it out, put it in)"
+                                      : what);
         job->failed = true;
         return;
     }
@@ -186,7 +190,6 @@ void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     }
     w->dry = arg != NULL;
     w->encrypted = info.volume_offset != 0;
-    w->discard = info.discard;
     w->au_known = info.au_sectors != 0;
     t->read = read_vol;
     t->erase = erase_vol;
@@ -213,7 +216,7 @@ void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     // One line per shell_printf (its buffer is 256 bytes), as `sd format` asks.
     sdcard_say_held(sh);
     shell_printf(sh, "EXPERIMENTAL. This erases the volume's free blocks with the card's own "
-                     "erase command (%s).\n", info.discard ? "discard" : "erase");
+                     "erase command (CMD38).\n");
     shell_printf(sh, "Files and the file system are not touched: only blocks no file uses.\n");
     shell_printf(sh, "The card is encrypted. A trim shows which blocks are in use: the erased "
                      "ones read as\n");

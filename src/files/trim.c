@@ -221,12 +221,17 @@ static void run_found(trim_t *t, uint64_t blk, uint64_t len) {
         }
         if (t->beat)
             t->beat(t->ctx);
-        bool discarded = false;
-        if (t->erase(t->ctx, cur, (uint32_t)c, &discarded)) {
+        trim_erase_t e = t->erase(t->ctx, cur, (uint32_t)c);
+        if (e == TRIM_ERASE_ABORT) {
+            t->failed_chunks++;
+            t->aborted = true;
+            t->next = cur;
+            t->pass_result = TRIM_FAILED;
+            return;
+        }
+        if (e == TRIM_ERASE_OK) {
             t->erased_sectors += c;
             t->erased_chunks++;
-            if (discarded)
-                t->discard_chunks++;
             t->in_row = 0;
         } else {
             t->failed_chunks++;
@@ -358,9 +363,9 @@ static trim_result_t pass(trim_t *t, bool erasing) {
     t->uninit_groups = 0;
     if (erasing) {
         t->done_sectors = t->erased_sectors = 0;
-        t->erased_chunks = t->failed_chunks = t->discard_chunks = 0;
+        t->erased_chunks = t->failed_chunks = 0;
         t->in_row = 0;
-        t->gave_up = false;
+        t->gave_up = t->aborted = false;
     } else {
         t->free_sectors = t->erasable_sectors = 0;
         t->runs = t->listed = 0;

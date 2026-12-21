@@ -1349,7 +1349,7 @@ static uint32_t ssr_bits(const uint8_t ssr[64], unsigned hi, unsigned lo) {
 
 // The SD Status's erase fields (SD Physical Layer Simplified Specification, SD Status
 // Register): AU_SIZE [431:428], ERASE_SIZE [423:408], ERASE_TIMEOUT [407:402], ERASE_OFFSET
-// [401:400], and, from version 5.0, DISCARD_SUPPORT [313].
+// [401:400]. (DISCARD_SUPPORT [313] isn't read: CMD38's argument 1 is never sent in SPI mode.)
 static void ssr_parse(const uint8_t ssr[64], sd_erase_info_t *info) {
     // AU_SIZE's codes 1 to 15: 16 KB, then doubling to 8 MB, 12 MB, 16 MB, 24 MB, 32 MB, 64 MB.
     static const uint32_t au_sectors[16] = {0,     32,    64,    128,   256,   512,
@@ -1359,7 +1359,6 @@ static void ssr_parse(const uint8_t ssr[64], sd_erase_info_t *info) {
     info->erase_size = ssr_bits(ssr, 423, 408);
     info->erase_timeout = ssr_bits(ssr, 407, 402);
     info->erase_offset = ssr_bits(ssr, 401, 400);
-    info->discard_support = ssr_bits(ssr, 313, 313) != 0;
     info->ssr_ok = true;
 }
 
@@ -1416,9 +1415,17 @@ static bool erase_wait(sd_card_t *sd_card_p, uint32_t timeout) {
     }
 }
 
-// One erase with CMD38's argument `arg` (0 erase, 1 discard).
+// One erase (CMD38 with argument 0, always: the SD specification (v6.00, 4.3.5.2) says DISCARD,
+// argument 1, isn't supported through the SPI interface, and a card may then do nothing).
+//
+// A card still holding DO low after its own timing is not given up on at once: sending it
+// anything, CMD0 above all, while it erases may corrupt it. The wait goes on for
+// SD_ERASE_BUSY_LIMIT_MS (the heartbeat fed); a card that comes ready then finished late
+// (SD_BLOCK_DEVICE_ERROR_ERASE_LATE: fine itself, but the caller should stop erasing), one that
+// doesn't is SD_BLOCK_DEVICE_ERROR_ERASE_BUSY and must not be sent a command, CMD0 least of all,
+// before it is powered off.
 static block_dev_err_t erase_once(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
-                                  uint32_t arg, uint32_t timeout) {
+                                  uint32_t timeout) {
     // SDHC and SDXC take block addresses, and the driver starts no other card (init refuses an
     // SDSC), so the sector numbers are the arguments.
     block_dev_err_t status = sd_cmd(sd_card_p, CMD32_ERASE_WR_BLK_START_ADDR, first, false, NULL);
@@ -1427,17 +1434,18 @@ static block_dev_err_t erase_once(sd_card_t *sd_card_p, uint32_t first, uint32_t
     if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
     // CMD38 answers R1b: sd_cmd waits sd_timeouts.sd_command for the busy to end, which an
     // erase can outlast; the wait goes on here for the card's own time.
-    status = sd_cmd(sd_card_p, CMD38_ERASE, arg, false, NULL);
+    status = sd_cmd(sd_card_p, CMD38_ERASE, 0, false, NULL);
     if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
-    if (!erase_wait(sd_card_p, timeout)) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    if (!erase_wait(sd_card_p, timeout)) {
+        if (!erase_wait(sd_card_p, SD_ERASE_BUSY_LIMIT_MS)) return SD_BLOCK_DEVICE_ERROR_ERASE_BUSY;
+        return SD_BLOCK_DEVICE_ERROR_ERASE_LATE;
+    }
     // The status says whether the erase went through (erase parameter, reset, write protection).
     return sd_cmd(sd_card_p, CMD13_SEND_STATUS, 0, false, NULL);
 }
 
 static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
-                                       const sd_erase_info_t *info, bool discard,
-                                       bool *discarded) {
-    if (discarded) *discarded = false;
+                                       const sd_erase_info_t *info) {
     if (NULL == sd_card_p) return SD_BLOCK_DEVICE_ERROR_PARAMETER;
     if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
         return SD_BLOCK_DEVICE_ERROR_PARAMETER;
@@ -1450,18 +1458,8 @@ static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uin
     block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
     // An open multi-block write ends before anything else is sent.
     if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) status = stop_wr_tran(sd_card_p);
-    if (SD_BLOCK_DEVICE_ERROR_NONE == status) {
-        bool used = discard;
-        status = erase_once(sd_card_p, first, count, used ? 1 : 0, timeout);
-        // A card that took the SD Status's discard bit for what it isn't says so with an error
-        // of the command: the same range is erased the plain way.
-        if (used && (status & (SD_BLOCK_DEVICE_ERROR_ERASE | SD_BLOCK_DEVICE_ERROR_PARAMETER |
-                               SD_BLOCK_DEVICE_ERROR_UNSUPPORTED))) {
-            used = false;
-            status = erase_once(sd_card_p, first, count, 0, timeout);
-        }
-        if (discarded) *discarded = used;
-    }
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status)
+        status = erase_once(sd_card_p, first, count, timeout);
     sd_release(sd_card_p);
     return status;
 }

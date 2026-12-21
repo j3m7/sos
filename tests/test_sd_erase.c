@@ -28,6 +28,8 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_PARAMETER = 1 << 2,
     SD_BLOCK_DEVICE_ERROR_NO_RESPONSE = 1 << 7,
     SD_BLOCK_DEVICE_ERROR_ERASE = 1 << 9,
+    SD_BLOCK_DEVICE_ERROR_ERASE_LATE = 1 << 11,
+    SD_BLOCK_DEVICE_ERROR_ERASE_BUSY = 1 << 12,
 } block_dev_err_t;
 typedef enum {
     CMD13_SEND_STATUS = 13,
@@ -70,7 +72,7 @@ static struct {
     bool have_start, have_end;
     unsigned erases;
     uint32_t erase_args[8];
-    bool refuse_discard;
+    unsigned commands;                  // every command sent, CMD13 and the rest
     bool status_bad;                    // CMD13 after an erase says "erase parameter"
     unsigned hooks;
     unsigned stops;
@@ -94,7 +96,6 @@ static block_dev_err_t stop_wr_tran(sd_card_t *c) {
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
-void sd_erase_busy_hook(void);
 void sd_erase_busy_hook(void) {
     m.hooks++;
 }
@@ -110,6 +111,7 @@ static block_dev_err_t sd_cmd(sd_card_t *c, cmdSupported cmd, uint32_t arg, bool
                               uint32_t *resp) {
     (void)c;
     (void)resp;
+    m.commands++;
     if (m.cmd_error)
         return m.cmd_error;
     if (cmd == CMD32_ERASE_WR_BLK_START_ADDR && !acmd) {
@@ -124,10 +126,6 @@ static block_dev_err_t sd_cmd(sd_card_t *c, cmdSupported cmd, uint32_t arg, bool
     } else if (cmd == CMD38_ERASE && !acmd) {
         if (!m.have_start || !m.have_end)
             return SD_BLOCK_DEVICE_ERROR_ERASE;
-        if (arg == 1 && m.refuse_discard) {
-            m.have_start = m.have_end = false;
-            return SD_BLOCK_DEVICE_ERROR_PARAMETER;
-        }
         if (m.erases < 8)
             m.erase_args[m.erases] = arg;
         m.erases++;
@@ -175,30 +173,28 @@ static void fresh(void) {
     memset(sd.state.CSD, 0, sizeof sd.state.CSD);
     sd.state.CSD[4] = 0x5B;                 // CCC 0x5B5: classes 0, 2, 4, 5, 7, 8, 10
     sd.state.CSD[5] = 0x50;
-    // AU 4 MB, 8 AUs per timeout, 3 s, offset 2 s, discard supported.
+    // AU 4 MB, 8 AUs per timeout, 3 s, offset 2 s.
     set_bits(m.ssr, 431, 428, 9);
     set_bits(m.ssr, 423, 408, 8);
     set_bits(m.ssr, 407, 402, 3);
     set_bits(m.ssr, 401, 400, 2);
-    set_bits(m.ssr, 313, 313, 1);
 }
 
 TEST(the_sd_status_gives_the_cards_erase_figures) {
     fresh();
     sd_erase_info_t info;
     CHECK(sd_erase_info_get(&sd, &info));
-    CHECK(info.erase_class && info.ssr_ok && info.discard_support);
+    CHECK(info.erase_class && info.ssr_ok);
     CHECK_EQ(info.au_sectors, 8192);
     CHECK_EQ(info.erase_size, 8);
     CHECK_EQ(info.erase_timeout, 3);
     CHECK_EQ(info.erase_offset, 2);
-    // Another card: 16 KB AU, nothing given, no discard.
+    // Another card: 16 KB AU, nothing given.
     memset(m.ssr, 0, sizeof m.ssr);
     set_bits(m.ssr, 431, 428, 1);
     CHECK(sd_erase_info_get(&sd, &info));
     CHECK_EQ(info.au_sectors, 32);
     CHECK_EQ(info.erase_size, 0);
-    CHECK(!info.discard_support);
     // AU codes from the table's far end.
     set_bits(m.ssr, 431, 428, 0xF);
     CHECK(sd_erase_info_get(&sd, &info));
@@ -227,15 +223,13 @@ TEST(an_erase_is_cmd32_cmd33_cmd38_with_block_addresses) {
     fresh();
     sd_erase_info_t info;
     CHECK(sd_erase_info_get(&sd, &info));
-    bool discarded = true;
     m.busy_ms = 500;
-    CHECK_EQ(sd_erase_blocks(&sd, 8192, 8192, &info, false, &discarded),
+    CHECK_EQ(sd_erase_blocks(&sd, 8192, 8192, &info),
              SD_BLOCK_DEVICE_ERROR_NONE);
     CHECK_EQ(m.start, 8192);
     CHECK_EQ(m.end, 8192 + 8192 - 1);
     CHECK_EQ(m.erases, 1);
     CHECK_EQ(m.erase_args[0], 0);
-    CHECK(!discarded);
     CHECK(m.now_ms >= m.busy_until);        // it waited for the card
 }
 
@@ -246,86 +240,104 @@ TEST(the_wait_is_the_cards_own_timing_twice_over) {
     // 8192 sectors from an AU boundary: 2 AUs counted, one timeout unit: 2 + 3 = 5 s, twice, and
     // a second: 11 s.
     m.busy_ms = 10500;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info), SD_BLOCK_DEVICE_ERROR_NONE);
     fresh();
     CHECK(sd_erase_info_get(&sd, &info));
     m.busy_ms = 12000;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info, false, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info), SD_BLOCK_DEVICE_ERROR_ERASE_LATE);
     // 32 MB: 9 AUs counted, two units: 2 + 6 = 8 s, 17 s.
     fresh();
     CHECK(sd_erase_info_get(&sd, &info));
     m.busy_ms = 16500;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 65536, &info, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 65536, &info), SD_BLOCK_DEVICE_ERROR_NONE);
 }
 
 TEST(a_card_that_gives_no_figures_gets_the_fixed_wait) {
     fresh();
     m.busy_ms = SD_ERASE_FALLBACK_MS - 1000;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
     fresh();
     m.busy_ms = SD_ERASE_FALLBACK_MS + 1000;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_ERASE_LATE);
     sd_erase_info_t info = { .ssr_ok = true, .au_sectors = 8192 };   // a status with no timing
     fresh();
     m.busy_ms = SD_ERASE_FALLBACK_MS - 1000;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info), SD_BLOCK_DEVICE_ERROR_NONE);
 }
 
 TEST(the_heartbeat_runs_while_the_card_is_busy) {
     fresh();
     m.busy_ms = 2000;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
     CHECK(m.hooks >= 15 && m.hooks <= 21);      // about every 100 ms
 }
 
-TEST(discard_is_used_only_when_asked_and_the_plain_erase_when_it_is_refused) {
+TEST(argument_1_is_never_sent_not_even_for_a_card_that_says_it_takes_it) {
     fresh();
-    bool discarded = false;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, true, &discarded), SD_BLOCK_DEVICE_ERROR_NONE);
-    CHECK(discarded);
-    CHECK_EQ(m.erase_args[0], 1);
+    set_bits(m.ssr, 313, 313, 1);               // the SD Status's DISCARD_SUPPORT bit, set
+    sd_erase_info_t info;
+    CHECK(sd_erase_info_get(&sd, &info));
+    for (unsigned i = 0; i < 3; i++)
+        CHECK_EQ(sd_erase_blocks(&sd, i * 8192, 8192, &info), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(m.erases, 3);
+    for (unsigned i = 0; i < 3; i++)
+        CHECK_EQ(m.erase_args[i], 0);
+}
+
+// DO stays low past the card's own time: the erase isn't given up on at once (a card sent a
+// command or reset in the middle of an erase may be corrupted): the wait goes on, then the card
+// that finished is _LATE, and one that never does is _BUSY.
+TEST(a_card_that_outlasts_its_time_gets_a_long_wait_and_is_then_called_stuck) {
     fresh();
-    m.refuse_discard = true;
-    discarded = true;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, true, &discarded), SD_BLOCK_DEVICE_ERROR_NONE);
-    CHECK(!discarded);
-    CHECK_EQ(m.erases, 1);
-    CHECK_EQ(m.erase_args[0], 0);
+    sd_erase_info_t info;
+    CHECK(sd_erase_info_get(&sd, &info));
+    m.busy_ms = 11000 + 60000;                  // past the 11 s the figures give, ready at 71 s
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, &info), SD_BLOCK_DEVICE_ERROR_ERASE_LATE);
+    CHECK(m.now_ms >= m.busy_until);            // it waited for the card
+    CHECK(m.hooks > 500);                       // the heartbeat ran through it
     fresh();
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, &discarded), SD_BLOCK_DEVICE_ERROR_NONE);
-    CHECK_EQ(m.erase_args[0], 0);
+    CHECK(sd_erase_info_get(&sd, &info));
+    m.busy_ms = 4000000;                        // never, as far as the limit goes
+    block_dev_err_t r = sd_erase_blocks(&sd, 0, 8192, &info);
+    CHECK_EQ(r, SD_BLOCK_DEVICE_ERROR_ERASE_BUSY);
+    CHECK(m.now_ms < 11000 + SD_ERASE_BUSY_LIMIT_MS + 5000);    // bounded
+    CHECK(m.now_ms >= 11000 + SD_ERASE_BUSY_LIMIT_MS);
+    CHECK(m.hooks > 5000);
+    // ACMD13, CMD32, CMD33, CMD38 and nothing after: no CMD13, no stop, no reset.
+    CHECK_EQ(m.commands, 4);
+    CHECK_EQ(m.stops, 0);
 }
 
 TEST(a_status_that_says_the_erase_failed_is_an_error) {
     fresh();
     m.status_bad = true;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_ERASE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_ERASE);
     fresh();
     m.cmd_error = SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, true, NULL), SD_BLOCK_DEVICE_ERROR_UNSUPPORTED);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_UNSUPPORTED);
 }
 
 TEST(ranges_outside_the_card_and_cards_that_cant_are_refused_untouched) {
     fresh();
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 0, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
-    CHECK_EQ(sd_erase_blocks(&sd, SECTORS, 1, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
-    CHECK_EQ(sd_erase_blocks(&sd, SECTORS - 1, 2, NULL, false, NULL),
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 0, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_erase_blocks(&sd, SECTORS, 1, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_erase_blocks(&sd, SECTORS - 1, 2, NULL),
              SD_BLOCK_DEVICE_ERROR_PARAMETER);
-    CHECK_EQ(sd_erase_blocks(&sd, SECTORS - 1, 1, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, SECTORS - 1, 1, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
     CHECK_EQ(m.erases, 1);                  // the last sector's, the one
     sd.state.card_type = SDCARD_V1;         // byte addressing: refused
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_UNSUPPORTED);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_UNSUPPORTED);
     CHECK_EQ(m.erases, 1);
     sd.state.card_type = SDCARD_V2HC;
     sd.state.m_Status = STA_NOINIT;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
     CHECK_EQ(m.erases, 1);
 }
 
 TEST(an_open_multi_block_write_ends_first) {
     fresh();
     spi_if.state.ongoing_mlt_blk_wrt = true;
-    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL, false, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(sd_erase_blocks(&sd, 0, 8192, NULL), SD_BLOCK_DEVICE_ERROR_NONE);
     CHECK_EQ(m.stops, 1);
     CHECK(!spi_if.state.ongoing_mlt_blk_wrt);
 }
@@ -337,7 +349,8 @@ TEST_MAIN(
     RUN(the_wait_is_the_cards_own_timing_twice_over);
     RUN(a_card_that_gives_no_figures_gets_the_fixed_wait);
     RUN(the_heartbeat_runs_while_the_card_is_busy);
-    RUN(discard_is_used_only_when_asked_and_the_plain_erase_when_it_is_refused);
+    RUN(argument_1_is_never_sent_not_even_for_a_card_that_says_it_takes_it);
+    RUN(a_card_that_outlasts_its_time_gets_a_long_wait_and_is_then_called_stuck);
     RUN(a_status_that_says_the_erase_failed_is_an_error);
     RUN(ranges_outside_the_card_and_cards_that_cant_are_refused_untouched);
     RUN(an_open_multi_block_write_ends_first);

@@ -215,7 +215,13 @@ static DSTATUS card_status(void) {
     return card.state.m_Status;
 }
 
+// An erase that never finished (sdcard_hold_erase()): the card is left alone, not initialized
+// again (CMD0 into a pending erase may corrupt it) until it is taken out or powered off.
+static bool erase_stuck;
+
 static DSTATUS card_initialize(void) {
+    if (erase_stuck)
+        return STA_NOINIT;
     if (!driver_init())
         return STA_NOINIT;
     DSTATUS st = card_status();
@@ -1463,6 +1469,7 @@ void sdcard_poll(void) {
     detect_present = raw;
     if (!raw) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
+        erase_stuck = false;                // out of the socket is powered off
         drop_card("card taken out");
         card_lost = false;
         return;
@@ -2382,37 +2389,54 @@ bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
     bool has = card.erase_info(&card, &erase_cache);
     info->has_erase = has;
     info->ssr_ok = erase_cache.ssr_ok;
-    info->discard = erase_cache.ssr_ok && erase_cache.discard_support;
     info->au_sectors = erase_cache.ssr_ok ? erase_cache.au_sectors : 0;
     info->volume_offset = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
     return true;
 }
 
-bool sdcard_hold_erase(uint64_t lba, uint32_t count, bool *discarded) {
-    if (discarded)
-        *discarded = false;
+bool sdcard_erase_stuck(void) {
+    return erase_stuck;
+}
+
+sdcard_erase_t sdcard_hold_erase(uint64_t lba, uint32_t count) {
     if (hold_mode != SDCARD_HOLD_VOLUME || !card.erase ||
         !hold_reaches(lba, count, hold_volume_sectors))
-        return false;
+        return SDCARD_ERASE_FAILED;
     // The card's sectors: the volume's from the header's end, so the header (sectors 0 to
     // SDCRYPT_OFFSET - 1, its backup at SDCRYPT_BACKUP among them) is out of reach of any `lba`.
     uint64_t first = lba + (card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0);
     if (first + count > hold_raw_sectors)
-        return false;
+        return SDCARD_ERASE_FAILED;
     readahead_drop(&ra);                        // the card's sectors change under it
     if (card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
-        return false;
-    block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache,
-                                   erase_cache.ssr_ok && erase_cache.discard_support, discarded);
-    if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
-        SDSTAT_COUNT(failed_writes, 1);
-        sdstat.last_error = (int)r;
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu failed (%d)",
-               (unsigned long)count, (unsigned long)first, (int)r);
-        note_failure(r);
-        return false;
+        return SDCARD_ERASE_FAILED;
+    block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache);
+    if (r == SD_BLOCK_DEVICE_ERROR_NONE)
+        return SDCARD_ERASE_OK;
+    SDSTAT_COUNT(failed_writes, 1);
+    sdstat.last_error = (int)r;
+    if (r == SD_BLOCK_DEVICE_ERROR_ERASE_BUSY) {
+        // Still busy after the card's time and the long wait after it. Nothing more is sent: the
+        // card is marked not initialized (the driver refuses its calls) without the CMD0 that
+        // the next initialization would send, and card_initialize() refuses until it is taken
+        // out (below) or the board is reset.
+        erase_stuck = true;
+        card.state.m_Status |= STA_NOINIT;
+        card.state.sectors = 0;
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu: the card is still "
+               "busy: power-cycle it (take it out and put it in)", (unsigned long)count,
+               (unsigned long)first);
+        return SDCARD_ERASE_ABORT;
     }
-    return true;
+    if (r == SD_BLOCK_DEVICE_ERROR_ERASE_LATE) {
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu took longer than "
+               "the card's own time: stopped", (unsigned long)count, (unsigned long)first);
+        return SDCARD_ERASE_ABORT;
+    }
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu failed (%d)",
+           (unsigned long)count, (unsigned long)first, (int)r);
+    note_failure(r);
+    return SDCARD_ERASE_FAILED;
 }
 
 bool sdcard_hold_stopped(void) {

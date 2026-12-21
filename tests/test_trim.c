@@ -29,19 +29,22 @@
 
 #include "test.h"
 
-#define PART_BYTES (144u << 20)         // two block groups: 128 MB and 16 MB
+#define SMALL_BYTES (144u << 20)        // two block groups: 128 MB and 16 MB
+#define BIG_BYTES (1280ull << 20)       // ten groups: the superblock copies of 1, 3, 5, 7, 9
 #define HEADER_SECTORS 8192u            // an encrypted card's header area (SDCRYPT_OFFSET)
 #define BACKUP_SECTOR 4096u             // the header's backup
 #define SPB 8u
-#define BLOCKS (PART_BYTES / 4096u)
+#define MAX_BLOCKS ((uint32_t)(BIG_BYTES / 4096u))
 
 // --- the card ----------------------------------------------------------------------------------
 
+static size_t card_cap;
 static uint8_t *card;                   // [header][partition table .. gap][partition]
 static uint64_t card_sectors;
 static uint32_t offset;                 // the header's sectors: 0 (plain) or HEADER_SECTORS
 static uint64_t part_start;             // the partition, in sectors of the volume
 static uint64_t part_count;
+static uint64_t part_bytes = SMALL_BYTES;
 static uint8_t *golden;                 // the partition as the file system left it
 static ramdisk_t rd;                    // the partition's slice of the card
 
@@ -65,9 +68,11 @@ static void paint_header(void) {
 
 static void lay_out(uint32_t header) {
     offset = header;
-    card_sectors = offset + EXT4_PART_START + PART_BYTES / 512 + 64;
-    if (!card)
-        card = malloc(card_sectors * 512 + (size_t)HEADER_SECTORS * 512);
+    card_sectors = offset + EXT4_PART_START + part_bytes / 512 + 64;
+    if (card_cap < card_sectors * 512) {
+        free(card);
+        card = malloc(card_cap = card_sectors * 512);
+    }
     if (!card) {
         fprintf(stderr, "test_trim: out of memory\n");
         exit(1);
@@ -81,7 +86,7 @@ static void lay_out(uint32_t header) {
     }
     part_start = start;
     part_count = count;
-    ramdisk_wrap(&rd, part(), PART_BYTES);
+    ramdisk_wrap(&rd, part(), part_bytes);
 }
 
 // --- the file system's side --------------------------------------------------------------------
@@ -96,7 +101,7 @@ static fs_ext4_device_t device(void) {
     return (fs_ext4_device_t){
         .bd = &rd.bd,
         .params = &ext4_format_default,
-        .bytes = PART_BYTES,
+        .bytes = part_bytes,
         .read = ramdisk_shape_read,
         .read_ctx = &rd,
         .now = now,
@@ -104,7 +109,7 @@ static fs_ext4_device_t device(void) {
 }
 
 static void attach(void) {
-    ramdisk_wrap(&rd, part(), PART_BYTES);
+    ramdisk_wrap(&rd, part(), part_bytes);
     fs_ext4_device_t d = device();
     fs_ext4_attach(&d);
     fs_init(&fs_ext4_backend);
@@ -298,17 +303,17 @@ static void make_volume(void) {
     populate();
     fs_unmount();                       // clean: the journal stopped, nothing left to replay
     CHECK_EQ(fsck(), 0);
-    golden = malloc(PART_BYTES);
+    golden = malloc(part_bytes);
     if (!golden)
         exit(1);
-    memcpy(golden, part(), PART_BYTES);
+    memcpy(golden, part(), part_bytes);
     fs_unmount();
 }
 
 // A fresh card with `header` sectors before the volume and the golden partition in it.
 static void fresh(uint32_t header) {
     lay_out(header);
-    memcpy(part(), golden, PART_BYTES);
+    memcpy(part(), golden, part_bytes);
     attach();
 }
 
@@ -323,7 +328,7 @@ static uint16_t le16(const uint8_t *p) {
 }
 
 // free_map[b]: block b is free in the volume's on-card bitmaps (groups left BLOCK_UNINIT: not).
-static uint8_t free_map[BLOCKS];
+static uint8_t free_map[MAX_BLOCKS];
 static unsigned free_blocks;
 
 static void read_bitmaps(const uint8_t *p) {
@@ -354,8 +359,9 @@ typedef struct {
 static struct {
     range_t ranges[16384];
     unsigned calls;
+    unsigned nranges;                   // the erases that were done: ranges[0 .. nranges - 1]
     int fill;                           // 0xFF, 0x00, or -1: random bytes
-    bool discard;                       // says its erases were discards
+    unsigned abort_at;                  // the erase with this number (1-based) answers ABORT
     unsigned stop_after;                // the stop is asked after this many erases (0: never)
     unsigned fail_from, fail_count;     // erases numbered from fail_from (1-based) fail
     unsigned cut_at;                    // before this erase, the card's bytes are copied (0: none)
@@ -372,26 +378,27 @@ static bool fake_read(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf) {
     return true;
 }
 
-static bool fake_erase(void *ctx, uint64_t lba, uint32_t n, bool *discarded) {
+static trim_erase_t fake_erase(void *ctx, uint64_t lba, uint32_t n) {
     (void)ctx;
     fake.calls++;
     if (fake.cut_at && fake.calls == fake.cut_at)
-        memcpy(fake.cut_copy, part(), PART_BYTES);
-    *discarded = fake.discard;
+        memcpy(fake.cut_copy, part(), part_bytes);
+    if (fake.abort_at && fake.calls == fake.abort_at)
+        return TRIM_ERASE_ABORT;
     if (fake.fail_from && fake.calls >= fake.fail_from &&
         fake.calls < fake.fail_from + fake.fail_count)
-        return false;
-    if (fake.calls <= sizeof fake.ranges / sizeof fake.ranges[0])
-        fake.ranges[fake.calls - 1] = (range_t){ lba, n };
+        return TRIM_ERASE_FAILED;
+    if (fake.nranges < sizeof fake.ranges / sizeof fake.ranges[0])
+        fake.ranges[fake.nranges++] = (range_t){ lba, n };
     if (lba + n > volume_sectors())
-        return false;
+        return TRIM_ERASE_FAILED;
     uint8_t *p = volume_at(lba);
     if (fake.fill >= 0)
         memset(p, fake.fill, (size_t)n * 512);
     else
         for (size_t i = 0; i < (size_t)n * 512; i++)
             p[i] = (uint8_t)rand();
-    return true;
+    return TRIM_ERASE_OK;
 }
 
 static bool fake_stop(void *ctx) {
@@ -433,10 +440,8 @@ static void setup_trim(trim_t *t, uint32_t align, uint32_t chunk) {
 //   inside them is the fill (a random fill: not what it was).
 static void check_erased(const trim_t *t, const uint8_t *before, uint32_t align, uint32_t chunk) {
     uint64_t total = 0;
-    unsigned calls = fake.calls < sizeof fake.ranges / sizeof fake.ranges[0]
-                         ? fake.calls
-                         : (unsigned)(sizeof fake.ranges / sizeof fake.ranges[0]);
-    static uint8_t touched[(1u << 20)];     // a bit a sector of the card: 1M sectors, 512 MB
+    unsigned calls = fake.nranges;
+    static uint8_t touched[1u << 19];       // a bit a sector of the card: 4M sectors, 2 GB
     memset(touched, 0, sizeof touched);
     for (unsigned i = 0; i < calls; i++) {
         range_t r = fake.ranges[i];
@@ -451,7 +456,7 @@ static void check_erased(const trim_t *t, const uint8_t *before, uint32_t align,
         CHECK(r.lba >= part_start);
         for (uint64_t s = r.lba; s < r.lba + r.n; s++) {
             uint64_t blk = (s - part_start) / SPB;
-            if (blk >= BLOCKS || !free_map[blk]) {
+            if (blk >= part_bytes / 4096 || !free_map[blk]) {
                 CHECK(false);
                 return;
             }
@@ -478,11 +483,14 @@ static void check_erased(const trim_t *t, const uint8_t *before, uint32_t align,
     CHECK_EQ(bad_inside, 0);
 }
 
+static size_t before_cap;
 static uint8_t *before;
 
 static void snapshot(void) {
-    if (!before)
-        before = malloc((size_t)card_sectors * 512 + (size_t)HEADER_SECTORS * 512);
+    if (before_cap < (size_t)card_sectors * 512) {
+        free(before);
+        before = malloc(before_cap = (size_t)card_sectors * 512);
+    }
     if (!before)
         exit(1);
     memcpy(before, card, (size_t)card_sectors * 512);
@@ -492,14 +500,13 @@ static void snapshot(void) {
 
 // One whole trim of a fresh card with `fill`, in a layout: the checks above, then the card
 // mounts, reads every file, takes writes, and e2fsck passes.
-static void whole_trim(uint32_t header, int fill, bool discard, uint32_t align, uint32_t chunk) {
+static void whole_trim(uint32_t header, int fill, uint32_t align, uint32_t chunk) {
     fresh(header);
     snapshot();
     read_bitmaps(part());
     trim_t t;
     setup_trim(&t, align, chunk);
     fake.fill = fill;
-    fake.discard = discard;
     CHECK_EQ(trim_check(&t), TRIM_OK);
     CHECK_EQ(t.part_start, part_start);
     CHECK_EQ(trim_survey(&t), TRIM_OK);
@@ -511,7 +518,6 @@ static void whole_trim(uint32_t header, int fill, bool discard, uint32_t align, 
     CHECK_EQ(trim_erase(&t), TRIM_OK);
     CHECK_EQ(t.erased_sectors, t.erasable_sectors);
     CHECK_EQ(t.failed_chunks, 0);
-    CHECK_EQ(t.discard_chunks, discard ? t.erased_chunks : 0);
     CHECK(t.erased_sectors > 0);
     check_erased(&t, before, align, chunk ? chunk : 8192);
     if (offset) {                               // the header, its backup, the partition table
@@ -525,22 +531,22 @@ static void whole_trim(uint32_t header, int fill, bool discard, uint32_t align, 
 }
 
 TEST(only_free_blocks_are_erased_and_the_card_goes_on_working) {
-    whole_trim(0, 0xFF, false, 1, 64);          // many small chunks: every run in pieces
+    whole_trim(0, 0xFF, 1, 64);          // many small chunks: every run in pieces
 }
 
 TEST(random_bytes_in_the_erased_blocks_do_no_harm) {
-    whole_trim(0, -1, false, 1, 8192);
+    whole_trim(0, -1, 1, 8192);
     srand(7);
 }
 
 TEST(zeros_in_the_erased_blocks_do_no_harm) {
-    whole_trim(0, 0x00, true, 1, 8192);
+    whole_trim(0, 0x00, 1, 8192);
 }
 
 TEST(an_encrypted_layout_keeps_the_header_and_aligns_to_the_unit) {
-    whole_trim(HEADER_SECTORS, 0xFF, false, 2048, 8192);       // a 1 MB unit, 4 MB chunks
-    whole_trim(HEADER_SECTORS, -1, true, 8192, 8192);          // a 4 MB unit
-    whole_trim(HEADER_SECTORS, 0xFF, false, 32768, 32768);     // a 16 MB unit: chunks of one
+    whole_trim(HEADER_SECTORS, 0xFF, 2048, 8192);       // a 1 MB unit, 4 MB chunks
+    whole_trim(HEADER_SECTORS, -1, 8192, 8192);          // a 4 MB unit
+    whole_trim(HEADER_SECTORS, 0xFF, 32768, 32768);     // a 16 MB unit: chunks of one
 }
 
 TEST(a_unit_larger_than_every_run_erases_nothing) {
@@ -599,10 +605,10 @@ TEST(a_volume_with_a_log_is_refused_until_it_is_mounted_once) {
     CHECK_EQ(fs_sync_all(), FS_OK);             // committed to the journal, not yet checkpointed
     static uint8_t *cut;
     if (!cut)
-        cut = malloc(PART_BYTES);
-    memcpy(cut, part(), PART_BYTES);            // the power goes here
+        cut = malloc(part_bytes);
+    memcpy(cut, part(), part_bytes);            // the power goes here
     fs_unmount();
-    memcpy(part(), cut, PART_BYTES);
+    memcpy(part(), cut, part_bytes);
     snapshot();
     trim_t t;
     setup_trim(&t, 1, 8192);
@@ -699,7 +705,7 @@ TEST(a_group_never_used_is_left_alone) {
     CHECK_EQ(t.uninit_groups, 1);
     CHECK_EQ(trim_erase(&t), TRIM_OK);
     check_erased(&t, before, 1, 8192);
-    for (unsigned i = 0; i < fake.calls; i++)
+    for (unsigned i = 0; i < fake.nranges; i++)
         CHECK(fake.ranges[i].lba < part_start + 32768 * SPB);   // nothing in group 1
 }
 
@@ -777,7 +783,7 @@ TEST(a_power_cut_at_any_erase_leaves_a_volume_that_mounts_and_checks_clean) {
     static const unsigned cuts[] = { 1, 2, 3, 7, 20, 60 };
     static uint8_t *copy;
     if (!copy)
-        copy = malloc(PART_BYTES);
+        copy = malloc(part_bytes);
     for (unsigned k = 0; k < sizeof cuts / sizeof cuts[0]; k++) {
         fresh(HEADER_SECTORS);
         trim_t t;
@@ -789,9 +795,103 @@ TEST(a_power_cut_at_any_erase_leaves_a_volume_that_mounts_and_checks_clean) {
         CHECK_EQ(trim_survey(&t), TRIM_OK);
         CHECK_EQ(trim_erase(&t), TRIM_OK);
         CHECK(fake.calls >= cuts[k]);
-        memcpy(part(), copy, PART_BYTES);       // the card as the cut left it
+        memcpy(part(), copy, part_bytes);       // the card as the cut left it
         mount_checks_and_writes();
     }
+}
+
+// A chunk the card doesn't finish in its own time: the erase call answers ABORT, and the job
+// stops there and then: no further chunk is asked, and what was erased is free blocks only, so
+// the card mounts and checks clean.
+TEST(an_erase_that_outlasts_the_card_aborts_the_job_at_once) {
+    fresh(HEADER_SECTORS);
+    snapshot();
+    read_bitmaps(part());
+    trim_t t;
+    setup_trim(&t, 2048, 2048);
+    fake.abort_at = 4;
+    CHECK_EQ(trim_check(&t), TRIM_OK);
+    CHECK_EQ(trim_survey(&t), TRIM_OK);
+    CHECK_EQ(trim_erase(&t), TRIM_FAILED);
+    CHECK(t.aborted);
+    CHECK(!t.gave_up);
+    CHECK_EQ(fake.calls, 4);                    // none after the abort
+    CHECK_EQ(t.erased_chunks, 3);
+    CHECK_EQ(t.failed_chunks, 1);
+    CHECK(t.next >= part_start);
+    check_erased(&t, before, 2048, 2048);
+    // A first chunk that aborts erases nothing at all.
+    fresh(0);
+    snapshot();
+    setup_trim(&t, 1, 8192);
+    fake.abort_at = 1;
+    CHECK_EQ(trim_check(&t), TRIM_OK);
+    CHECK_EQ(trim_survey(&t), TRIM_OK);
+    CHECK_EQ(trim_erase(&t), TRIM_FAILED);
+    CHECK(t.aborted);
+    CHECK_EQ(fake.calls, 1);
+    CHECK_EQ(t.erased_sectors, 0);
+    CHECK_EQ(memcmp(before, card, (size_t)card_sectors * 512), 0);
+    mount_checks_and_writes();
+}
+
+// Ten groups, so that every group with a copy of the superblock and the descriptors that a
+// sparse_super volume has (1, 3, 5, 7, 9) is there: files across the first groups, one of them
+// removed, so free runs lie against the copies' blocks; a trim of it erases free blocks only
+// and the volume checks clean; a bitmap that shows a copy's first block free is refused.
+TEST(a_volume_of_ten_groups_keeps_every_superblock_copy) {
+    free(golden);
+    golden = NULL;
+    part_bytes = BIG_BYTES;
+    lay_out(HEADER_SECTORS);
+    attach();
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    mount_or_die();
+    populate();
+    CHECK_EQ(put("/big1", 700u << 20, 31), FS_OK);
+    CHECK_EQ(put("/big2", 100u << 20, 32), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/big1"), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    snapshot();
+    read_bitmaps(part());
+    uint32_t groups = (uint32_t)(part_bytes / 4096 / 32768);
+    CHECK_EQ(groups, 10);
+    trim_t t;
+    setup_trim(&t, 2048, 8192);
+    CHECK_EQ(trim_check(&t), TRIM_OK);
+    CHECK_EQ(t.groups, 10);
+    CHECK_EQ(trim_survey(&t), TRIM_OK);
+    CHECK_EQ(t.free_sectors, (uint64_t)free_blocks * SPB);
+    CHECK_EQ(trim_erase(&t), TRIM_OK);
+    check_erased(&t, before, 2048, 8192);
+    // Not one range touches a copy's superblock or descriptor block.
+    for (unsigned i = 0; i < fake.nranges; i++) {
+        uint64_t blk0 = (fake.ranges[i].lba - part_start) / SPB;
+        uint64_t blk1 = (fake.ranges[i].lba + fake.ranges[i].n - part_start) / SPB;
+        for (uint32_t g = 1; g < 10; g += 2)
+            CHECK(blk1 <= (uint64_t)g * 32768 || blk0 >= (uint64_t)g * 32768 + 2);
+    }
+    mount_checks_and_writes();
+    // Each copy's blocks shown free (a damaged volume): refused, nothing erased.
+    snapshot();
+    for (uint32_t g = 1; g < 10; g += 2) {
+        uint8_t *d = part() + 4096 + g * 32;
+        uint8_t *bm = part() + (uint64_t)le32(d) * 4096;
+        uint8_t was_bm = bm[0], was_free = d[0x0C];
+        bm[0] &= (uint8_t)~1u;
+        d[0x0C] = (uint8_t)(was_free + 1);
+        setup_trim(&t, 2048, 8192);
+        CHECK_EQ(trim_check(&t), TRIM_OK);
+        CHECK_EQ(trim_survey(&t), TRIM_REFUSED);
+        CHECK(strstr(t.why, "own structures") != NULL);
+        CHECK_EQ(fake.calls, 0);
+        bm[0] = was_bm;
+        d[0x0C] = was_free;
+    }
+    CHECK_EQ(memcmp(before, card, (size_t)card_sectors * 512), 0);
+    part_bytes = SMALL_BYTES;                   // the later cases' size, should any come
 }
 
 int main(int argc, char **argv) {
@@ -813,6 +913,8 @@ int main(int argc, char **argv) {
     RUN(a_stop_in_the_survey_erases_nothing);
     RUN(a_card_that_fails_some_erases_is_tried_on_and_one_that_fails_all_is_given_up);
     RUN(a_power_cut_at_any_erase_leaves_a_volume_that_mounts_and_checks_clean);
+    RUN(an_erase_that_outlasts_the_card_aborts_the_job_at_once);
+    RUN(a_volume_of_ten_groups_keeps_every_superblock_copy);
     if (test_unknown_names())
         return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);
