@@ -177,9 +177,19 @@ def add_account(ch, run, host, user, cap, password):
     return out
 
 
-def remove_account(ch, run):
-    cmd(ch, run, f"mail remove {ACCOUNT}", until=r"\[y/N\] $")
+def remove_account(ch, run, name=ACCOUNT):
+    """mail remove <name> (the console's root names another user's account as user/t1)."""
+    cmd(ch, run, f"mail remove {name}", until=r"\[y/N\] $")
     return answer(ch, run, "y", PROMPT)
+
+
+ADDED = []        # the test accounts this run added, as root's `mail accounts` names them (cleanup)
+
+
+def test_accounts(out):
+    """The test account's names in a `mail accounts` listing: t1, and for root's listing every
+    user's as <user>/t1 (permissions.md §9)."""
+    return re.findall(rf"^((?:[^\s/]+/)?{ACCOUNT}) ", out, re.M)
 
 
 # --- the test folder on the server, from the host (2d) --------------------------------------------
@@ -972,6 +982,7 @@ def console_steps(ch, run, a, cfg):
         out = cmd(ch, run, "mail accounts")
     run.check("no test account before", not re.search(rf"^{ACCOUNT} ", out, re.M))
 
+    ADDED.append(ACCOUNT)
     out = add_account(ch, run, host, user, a.cap, pw)
     run.check("mail add logs in and saves", f"account '{ACCOUNT}' added" in out)
     if "login refused" in out:
@@ -1131,12 +1142,23 @@ def in_thread(fn):
     return t, box
 
 
+def ssh_user(s):
+    """Who an SSH session is, from the board: "root" if its prompt is sos#, else the name in
+    its home directory (pwd: /home/<name>); None if that can't be told."""
+    out = s.run("pwd")
+    if getattr(s, "last_prompt", None) == "sos# ":
+        return "root"
+    m = re.search(r"^/home/([^/\s]+)\s*$", out, re.M)
+    return m.group(1) if m else None
+
+
 def holds_steps(ch, run, a, cfg):
     print("== holds (sd unmount while mail has files open, #849)")
     runid = secrets.token_hex(4)
     host = HostImap(cfg, run)
     s = boardio.Ssh(a.host, a.user)
     saved = None
+    mine = False                                # the SSH user's own t1 is on the board
     try:
         host.ensure_boxes()
         # Six: one batch of about 5 MB, so batch.part stays open long enough to be seen.
@@ -1144,7 +1166,37 @@ def holds_steps(ch, run, a, cfg):
                  for k in range(1, 7))
         run.check("host: the run's six 850 KB messages appended to sos-test", ok)
         s.login()
-        maildir = f"{MAILROOT}/{ACCOUNT}/.{TEST_BOX}"     # Maildir++: a folder is .<name>
+        user = ssh_user(s)
+        if user is None:
+            run.check("holds: who the SSH session is (prompt and pwd)", False,
+                      "can't tell the user: pass --user, or check the board's pwd")
+            return
+        # Accounts are per user (permissions.md §9). The console's t1 is root's: an SSH user who
+        # isn't root adds a t1 of their own to sync, and the console, which is root, names it
+        # <user>/t1 and finds its files in that user's /var/mail/<uid>.
+        acct, mroot = ACCOUNT, MAILROOT
+        if user != "root":
+            out = cmd(s, run, "mail accounts")
+            if re.search(rf"^{ACCOUNT} ", out, re.M):          # not ours to remove
+                run.check(f"holds: {user} has no {ACCOUNT} before", False,
+                          f"remove {user}'s {ACCOUNT} first: this run only removes what it adds")
+                return
+            ADDED.append(f"{user}/{ACCOUNT}")
+            out = add_account(s, run, cfg["MAIL_TEST_HOST"], cfg["MAIL_TEST_USER"], a.cap,
+                              cfg["MAIL_TEST_APP_PASSWORD"])
+            mine = f"account '{ACCOUNT}' added" in out
+            run.check(f"holds: mail add as {user} logs in and saves", mine)
+            run.check("holds: the password isn't echoed", not run.leaks(out))
+            if not mine:
+                return
+            acct = f"{user}/{ACCOUNT}"
+            out = cmd(ch, run, f"ls -l {MAILROOT.rsplit('/', 1)[0]}", timeout=30)
+            m = re.search(rf"^d\S+\s+{re.escape(user)}\s.*\s(\d+)/?\s*$", out, re.M)
+            run.check(f"holds: {user}'s mail directory found", m is not None)
+            if not m:
+                return
+            mroot = f"{MAILROOT.rsplit('/', 1)[0]}/{m.group(1)}"
+        maildir = f"{mroot}/{ACCOUNT}/.{TEST_BOX}"     # Maildir++: a folder is .<name>
 
         # The sync: probed once its batch.part is open (the login and listing hold nothing).
         t, box = in_thread(lambda: s.run(f"mail sync {ACCOUNT} {TEST_BOX}", timeout=600))
@@ -1167,7 +1219,7 @@ def holds_steps(ch, run, a, cfg):
             _, worked = unmount_probe(ch, run, lambda: False, 30)
         run.check("sync: sd unmount works after it", worked)
 
-        lst = cmd(ch, run, f"mail list {ACCOUNT} {TEST_BOX}", timeout=120)
+        lst = cmd(ch, run, f"mail list {acct} {TEST_BOX}", timeout=120)
         n = list_number(lst, runid, 1)
         run.check("the run's message is listed", n is not None)
         if n is None:
@@ -1207,6 +1259,17 @@ def holds_steps(ch, run, a, cfg):
         command("mail reply", f"mail reply {ACCOUNT} {n} {TEST_BOX}", r"draft draft-\d+",
                 keys="\x11")
     finally:
+        if mine:                                # the account this section added, removed on any path
+            try:
+                out = remove_account(s, run)
+                gone = f"account '{ACCOUNT}' removed" in out
+                if gone:
+                    ADDED.remove(f"{user}/{ACCOUNT}")
+                run.check(f"holds: mail remove as {user}", gone)
+            except Exception as e:              # noqa: BLE001
+                print(f"mail-test: holds: removing {user}'s {ACCOUNT}: "
+                      f"{run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)
+                run.check(f"holds: mail remove as {user}", False)
         try:
             s.close()
         except Exception:                       # noqa: BLE001
@@ -1214,8 +1277,8 @@ def holds_steps(ch, run, a, cfg):
         if saved:
             cmd(ch, run, f"rm {saved}")
         for name in list(reply_drafts):
-            cmd(ch, run, f"rm {DRAFTS}/{name}")
-            cmd(ch, run, f"rm {DRAFTS}/{name}.re")
+            cmd(ch, run, f"rm {mroot}/_drafts/{ACCOUNT}/{name}")
+            cmd(ch, run, f"rm {mroot}/_drafts/{ACCOUNT}/{name}.re")
         host.cleanup(runid)
         left = sum(len(host.uids(b, runid)) for b in (TEST_BOX,) + ((host.trash,)
                                                                    if host.trash else ()))
@@ -1363,11 +1426,12 @@ def cleanup(ch, run, port, console_pw):
             ch.write("\x03")
             ch.drain(quiet=0.5, limit=3.0)
             out = cmd(ch, run, "mail accounts")
-            if re.search(rf"^{ACCOUNT} ", out, re.M):
-                out = remove_account(ch, run)
-                run.check("mail remove", f"account '{ACCOUNT}' removed" in out)
+            for name in [n for n in test_accounts(out) if n in ADDED]:   # only what this run added
+                out = remove_account(ch, run, name)     # root names a user's as <user>/t1
+                run.check("mail remove" if name == ACCOUNT else f"mail remove {name}",
+                          f"account '{name}' removed" in out)
             out = cmd(ch, run, "mail accounts")
-            run.check("no test account after", not re.search(rf"^{ACCOUNT} ", out, re.M))
+            run.check("no test account after", not [n for n in test_accounts(out) if n in ADDED])
             break
         except Exception as e:                  # noqa: BLE001
             print(f"mail-test: cleanup: {run.mask(f'{type(e).__name__}: {e}')}", file=sys.stderr)

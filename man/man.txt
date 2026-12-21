@@ -100,8 +100,8 @@ DESCRIPTION
     and says which ('man install: busy: tar is running in another shell').
 
 YOUR OWN PAGES
-    Pages you write go in /var/man/<topic>.txt (make the directory with
-    'mkdir /var/man'; it is writable from any shell, SFTP included).
+    Pages you write go in /var/man/<topic>.txt. The directory is root's
+    (0755): root adds pages there, from the shell or over SFTP.
     'man <topic>' looks in /sys/man first, then /var/man, so an installed
     page wins over yours of the same name. 'man' lists yours under 'local
     pages (/var/man)'. No install, --clean included, reads, writes or

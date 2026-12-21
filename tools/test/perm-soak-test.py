@@ -285,8 +285,8 @@ def make_soak(tmp, *argv):
 
 
 holder = []
-orig_holder = ps.boardio.slot_holder_check
-ps.boardio.slot_holder_check = lambda who, board, lock=None, timeout=None: (holder.append((who, board, timeout)), holder_why[0])[1]
+orig_holder = ps.boardio.slot_holder_answer
+ps.boardio.slot_holder_answer = lambda who, board, lock=None, timeout=None: (holder.append((who, board, timeout)), (holder_why[0], True))[1]
 holder_why = [None]
 with tempfile.TemporaryDirectory() as tmp:
     soak, cmds = make_soak(tmp, "--fill")
@@ -310,6 +310,51 @@ with tempfile.TemporaryDirectory() as tmp:
     soak.cleanup(); soak.quiesce(); soak.fill_remove("claude", "/home/claude/fill")
     check(len(cmds) == n, f"no command without the slot: {cmds[n:]}")
     holder_why[0] = None
+
+    # no answer from lock.sh: asked again after growing waits, nothing sent to the board; a
+    # definite "not ours" stops at once
+    answers = []
+    waits = []
+    def scripted(who, board, lock=None, timeout=None):
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+    ps.boardio.slot_holder_answer = scripted
+    soak.sleep = waits.append
+    n = len(cmds)
+    answers[:] = [("lock.sh holder --board bench gave no answer in 20 s", False)] * 2 + [(None, True)]
+    check(soak.slot_ok() is True and waits == [5, 15], f"a timeout that clears carries on after waits {waits}")
+    check(len(cmds) == n, "no command to the board while waiting")
+    del waits[:]
+    answers[:] = [("lock.sh holder --board bench gave no answer in 20 s", False)]
+    try:
+        soak.checkpoint()
+        check(False, "a timeout that never clears fails")
+    except ps.SoakFailure as e:
+        check(e.check == "slot" and "no answer" in str(e), f"the failure is the slot's: {e}")
+    check(waits == [5, 15, 30, 60], f"the waits grow, about 2 minutes in all: {waits}")
+    del waits[:]
+    answers[:] = [("bench is held by 'x', not 'w'", True), (None, True)]
+    check(soak.slot_ok() is False and waits == [], f"a definite not-ours doesn't retry: {waits}")
+    del waits[:]
+    answers[:] = [("lock.sh holder --board bench gave no answer in 20 s", False), ("bench is free: take", True)]
+    check(soak.slot_ok() is False and waits == [5], f"a retry that answers not-ours stops: {waits}")
+    log_text = open(os.path.join(tmp, "soak.log")).read() if os.path.exists(os.path.join(tmp, "soak.log")) else ""
+    check("asking again in 5 s" in log_text, "each retry is logged in soak.log")
+    # Ctrl-C and no answer: a phase's checkpoint stops (Stopped); the cleanup and quiesce give up
+    # quietly (no traceback, nothing sent), so the run still closes and summarises
+    del waits[:]
+    answers[:] = [("lock.sh holder --board bench gave no answer in 20 s", False)]
+    soak.stop = True
+    n = len(cmds)
+    try:
+        soak.cleanup()
+        soak.quiesce()
+        soak.fill_remove("claude", "/home/claude/fill")
+        check(len(cmds) == n, f"no command after Ctrl-C with no answer: {cmds[n:]}")
+        check(waits == [5, 5, 5], f"each gives up after one wait once Ctrl-C is pressed: {waits}")
+    except ps.Stopped:
+        check(False, "cleanup/quiesce raised Stopped on Ctrl-C with no answer")
+    soak.stop = False
+    ps.boardio.slot_holder_answer = lambda who, board, lock=None, timeout=None: (holder.append((who, board, timeout)), (holder_why[0], True))[1]
 
     # a fill that fails still removes its directory
     removed = []
@@ -342,7 +387,7 @@ with tempfile.TemporaryDirectory() as tmp:
     soak.quiesce()
     check([l for _, l in cmds if l.startswith("cron ")].count("cron disable 1") == 2
           and not any(l.startswith("rm") for _, l in cmds), f"quiesce disables and removes nothing: {cmds}")
-ps.boardio.slot_holder_check = orig_holder
+ps.boardio.slot_holder_answer = orig_holder
 
 # the log rolls
 with tempfile.TemporaryDirectory() as tmp:
@@ -373,7 +418,7 @@ class GapSh(FakeSh):
         return ""
     expect_clean = run
 
-ps.boardio.slot_holder_check = lambda who, board, lock=None, timeout=None: None   # the slot is ours
+ps.boardio.slot_holder_answer = lambda who, board, lock=None, timeout=None: (None, True)   # the slot is ours
 for gap, ok in ((0, True), (40, True), (10 ** 6, False)):
     with tempfile.TemporaryDirectory() as tmp:
         soak, cmds = make_soak(tmp, "--fill")
@@ -387,6 +432,6 @@ for gap, ok in ((0, True), (40, True), (10 ** 6, False)):
         check((not why) == ok, f"fill with a gap of {gap} small writes: {'passes' if ok else 'fails'}: {why}")
         if not ok:
             check("small writes went through on a full card" in why, f"the cap names the gap that never closed: {why}")
-ps.boardio.slot_holder_check = orig_holder
+ps.boardio.slot_holder_answer = orig_holder
 
 sys.exit(failed)

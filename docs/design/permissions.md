@@ -1,6 +1,7 @@
 # Keeping users apart: design note
 
-Status (2026-12-19): **a design, nothing built.** The user decided the ten questions of §2,
+Status (2026-12-21): **built.** The eight steps of §15 are merged; where this note and the code
+differ, the code is the reference. The user decided the ten questions of §2,
 and then the nine points that followed from them (§2.1), on 2026-12-17, and on 2026-12-19 that
 this is a breaking change: cards are formatted again, nothing is converted (§2.2). Four
 independent reviews of the text against the code are folded in (§17). It follows
