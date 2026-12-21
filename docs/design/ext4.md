@@ -1764,12 +1764,16 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       reserve. The first transaction of a call refused that way is `FS_NOMEM` with the card
       still writable; a later one leaves the call's work part done, which is a failure inside
       the call (decision 32). #1267 measures the reserve.
-      The reserve is asked for after the clean blocks of lwext4's cache are given back
-      (`ext4_cache_trim()`): the cache holds them only to save a read, and with a 64 KB budget
-      a cache full of them left less than a call that dirties eight blocks needs. The
-      reserve is 48 KB (a `mkdir` four directories deep, with a cold cache and the commit,
-      measured 44 KB; the permissions soak on dev-1 on 2026-12-20 went read-only at the
-      old 24 KB, when a group's commit found no room for its journal block).
+      What only saves a read is given back before anything is refused (`ext4_cache_trim()`): the
+      allocator makes a request the budget would refuse again once after it
+      (`ext4_mem_reclaim`), and the reserve is asked for after it. That is the cache's clean
+      blocks and the blocks committed groups left waiting for their checkpoint, which the trim
+      writes first. What stays is lwext4's idle floor (4 KB on the host) and what a call
+      changes. The reserve is 48 KB: a `mkdir` four directories deep dirties eight blocks and
+      its commit takes three more, 44 KB measured (`--reserve`), and the permissions soak on dev-1
+      on 2026-12-20, at the old 24 KB, went read-only when a group's commit found no room for
+      its journal block. Below 44 KB the soak mix still goes read-only on the host (7 of 20
+      seeds at 40 KB, none at 44).
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.

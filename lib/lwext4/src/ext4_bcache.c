@@ -179,14 +179,42 @@ void ext4_bcache_mark_drop(struct ext4_bcache *bc)
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_bcache.h. */
 size_t ext4_bcache_trim(struct ext4_bcache *bc)
 {
-	struct ext4_buf *buf, *tmp;
 	size_t dropped = 0;
-	RB_FOREACH_SAFE(buf, ext4_buf_lru, &bc->lru_root, tmp) {
-		if (ext4_bcache_test_flag(buf, BC_DIRTY) || buf->end_write)
-			continue;
-		ext4_bcache_drop_buf(bc, buf);
+	/* A flush or a shake in progress holds a buffer it will use again
+	 * (dont_shake): nothing is dropped from under it. */
+	if (bc->dont_shake)
+		return 0;
+	bc->dont_shake = true;
+	for (;;) {
+		struct ext4_buf *buf, *pick = NULL;
+		/* One buffer at a time, and the tree searched again after it:
+		 * a write's callback (the journal's) can change the others. */
+		RB_FOREACH(buf, ext4_buf_lru, &bc->lru_root) {
+			if (!ext4_bcache_test_flag(buf, BC_DIRTY)) {
+				if (!buf->end_write) {
+					pick = buf;
+					break;
+				}
+			} else if (buf->end_write && !bc->bdev->write_error &&
+				   ext4_bcache_test_flag(buf, BC_UPTODATE)) {
+				/* Committed to the journal, its block waiting to
+				 * be written to its place (the checkpoint). */
+				pick = buf;
+				break;
+			}
+		}
+		if (!pick)
+			break;
+		if (ext4_bcache_test_flag(pick, BC_DIRTY) &&
+		    ext4_block_flush_buf(bc->bdev, pick) != EOK)
+			break;
+		if (ext4_bcache_test_flag(pick, BC_DIRTY) || pick->end_write ||
+		    pick->refctr)
+			break;
+		ext4_bcache_drop_buf(bc, pick);
 		dropped++;
 	}
+	bc->dont_shake = false;
 	return dropped;
 }
 

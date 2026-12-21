@@ -274,6 +274,14 @@ uint32_t fs_ext4_group_wait_ms(void) {
     return age >= group.ms ? 0 : group.ms - age;
 }
 
+// The clean blocks of lwext4's cache given back: the allocator's reclaim (ext4_mem_reclaim), so
+// that a request the budget would refuse is made again once, whatever asks (a read in a call,
+// a journal block in a commit, a transaction's records), and room_for()'s.
+static void reclaim_cache(void) {
+    if (mounted)
+        ext4_cache_trim(MP);
+}
+
 // The budget has `need` bytes of room: the bytes held plus `need` fit it (ext4_mem.h; 0: no
 // budget). The clean blocks of lwext4's cache are given back first when they would make it so:
 // they hold memory only to save a read, and a call that needs room for the blocks it changes
@@ -283,8 +291,7 @@ static bool room_for(size_t need) {
     ext4_mem_stats(&s);
     if (!s.budget || (s.now <= s.budget && s.budget - s.now >= need))
         return true;
-    if (mounted)
-        ext4_cache_trim(MP);
+    reclaim_cache();
     ext4_mem_stats(&s);
     return s.now <= s.budget && s.budget - s.now >= need;
 }
@@ -1821,6 +1828,7 @@ static void let_go(void) {
         registered = false;
     }
     ext4_trans_start_hook = NULL;
+    ext4_mem_reclaim = NULL;
 }
 
 static char refusal_words[96];
@@ -1868,6 +1876,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     registered = true;
     ext4_time_hook = time_hook;
     ext4_trans_start_hook = trans_hook;
+    ext4_mem_reclaim = reclaim_cache;
     r = ext4_mount(DEV, MP, false);
     if (r == EOK) {
         mounted = true;

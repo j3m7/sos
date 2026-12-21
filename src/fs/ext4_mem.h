@@ -41,6 +41,11 @@ typedef struct {
 // the file system's block size, set at mount and at format.
 extern size_t ext4_mem_big;
 
+// Called once before a request the budget would refuse, to give back memory that only saves a
+// read (the backend's: the clean blocks of lwext4's cache). A request then refused counts as
+// refused. NULL: none. Not for the backend's own failures (raw_alloc returning NULL).
+extern void (*ext4_mem_reclaim)(void);
+
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
 void ext4_mem_stats(ext4_mem_stats_t *out);

@@ -249,9 +249,12 @@ struct ext4_buf *ext4_buf_lowest_lru(struct ext4_bcache *bc);
 void ext4_bcache_mark_drop(struct ext4_bcache *bc);
 
 /**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): drop every buffer
- *          that nothing holds and that is clean (not dirty, with no write
- *          waited on), so that the memory it takes is free. Nothing is
- *          written: what is dropped is read again when it is next needed.
+ *          that nothing holds and that is clean, so that the memory it takes
+ *          is free. A block a committed transaction left dirty (it waits to
+ *          be written to its place) is written first, as a checkpoint is,
+ *          unless writes are refused. A buffer in use, or in the open
+ *          transaction, stays. What is dropped is read again when it is next
+ *          needed. Does nothing inside a flush or a shake (dont_shake).
  * @param   bc block cache descriptor
  * @return  the number of buffers dropped*/
 size_t ext4_bcache_trim(struct ext4_bcache *bc);
