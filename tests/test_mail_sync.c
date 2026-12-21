@@ -123,7 +123,26 @@ static unsigned most_per_step;                          // downloads finished in
 
 static unsigned cut_at_saved;          // 0: no cut (see sync_once)
 
-static mail_sync_result_t sync_once(bool stop_after_first) {
+// `sd unmount` tried after every step (probe_unmount): refused while the files layer is held
+// (files_busy(), as the command does), else done at once, and the same card put back (`sd mount`).
+// unmount_landed counts those that went through, unmount_unsaved those among them that found the
+// folder's state without the messages it should have (probe_expect of them, probe_top the highest).
+static bool probe_unmount;
+static unsigned probe_expect, probe_top, unmount_refused, unmount_landed, unmount_unsaved;
+static bool state_has_all(unsigned n, uint32_t top);
+
+static void try_unmount(void) {
+    if (stub_holders > 0) {
+        unmount_refused++;
+        return;
+    }
+    unmount_landed++;
+    if (!state_has_all(probe_expect, probe_top))
+        unmount_unsaved++;
+    fs_mem_card_change(true);               // out and in again: every open handle is stale
+}
+
+static void sync_begin(void) {
     fake_imap_connect(&srv);
     mail_io_t io = fake_imap_io(&srv);
     CHECK(mail_session_start(&sess, &io, "me", "pw", 2, now));
@@ -141,7 +160,12 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
         .backfill_ms = backfill_ms,
     };
     CHECK(mail_sync_start(y, &sess, &o));
+}
+
+static mail_sync_result_t sync_once(bool stop_after_first) {
+    sync_begin();
     mail_sync_result_t r = MAIL_SYNC_RUNNING;
+    bool cut_unsaved = false;
     unsigned after = 0;
     most_per_step = 0;
     most_holders = 0;
@@ -153,6 +177,8 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             most_holders = stub_holders;
         if (mail_sync_stats(y)->downloaded - before > most_per_step)
             most_per_step = mail_sync_stats(y)->downloaded - before;
+        if (probe_unmount && r == MAIL_SYNC_RUNNING)
+            try_unmount();
         if (stop_after_first && mail_sync_stats(y)->downloaded == 1)
             mail_sync_stop(y);
         if (i == stop_at_step)
@@ -162,6 +188,7 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
             gen_now++;
         if (i == save_now_at_step && r == MAIL_SYNC_RUNNING) {
             saved_now = mail_sync_save_now(y);
+            cut_unsaved = !saved_now;           // nothing saved: only the end gives the hold back
             r = MAIL_SYNC_DONE;
             break;
         }
@@ -178,6 +205,10 @@ static mail_sync_result_t sync_once(bool stop_after_first) {
     }
     if (r == MAIL_SYNC_FAILED)
         printf("  sync failed: %s\n", mail_sync_error(y));
+    // The sync's own hold is given back by the exit itself (its last save, fail(), a save_now()
+    // that saved), not left for the caller's mail_sync_end() below to find.
+    if (r != MAIL_SYNC_RUNNING && !cut_unsaved)
+        CHECK_EQ(stub_holders, 0);
     mail_sync_end(y);
     CHECK_EQ(stub_holders, 0);                          // every hold given back, once (#849)
     CHECK_EQ(stub_bad_releases, 0);
@@ -257,6 +288,10 @@ static bool load(void) {
     return mail_fstate_parse(buf, got, &loaded) == NULL;
 }
 
+static bool state_has_all(unsigned n, uint32_t top) {
+    return n > 0 && load() && loaded.n == n && loaded.r[n - 1].uid == top;
+}
+
 static void fresh_card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(16u << 20);
@@ -274,6 +309,8 @@ static void fresh_card(void) {
     backfill_ms = step_ms = 0;
     stop_at_step = save_now_at_step = gen_at_step = -1;
     who = &FS_USER;
+    probe_unmount = false;
+    unmount_refused = unmount_landed = unmount_unsaved = 0;
 }
 
 TEST(a_first_sync_and_the_next) {
@@ -1447,6 +1484,163 @@ TEST(the_open_files_hold_the_files_layer) {
     CHECK_EQ(files_in_sub("/tmp"), 0);
 }
 
+// The whole sync holds the files layer, not only its open files: from its first step to the
+// state's save no main-loop pass lets `sd unmount` through (after the last message, with no
+// batch.part open, one landed and the state was lost: "the folder's state can't be saved: no
+// card"). It is tried after every step; the only ones that go through come after the save.
+TEST(sd_unmount_is_refused_until_the_state_is_saved) {
+    for (unsigned n = 1; n <= 7; n += 3) {              // one batch, and a second behind it
+        fresh_card();
+        for (uint32_t u = 1; u <= n; u++)
+            add(u, 0, "m");
+        probe_unmount = true;
+        probe_expect = probe_top = n;
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK(unmount_refused > n);                     // at every step there was
+        CHECK_EQ(unmount_unsaved, 0);                   // none went through before the save
+        CHECK(state_has_all(n, n));
+        CHECK_EQ(mail_sync_stats(y)->downloaded, n);
+        for (uint32_t u = 1; u <= n; u++)
+            CHECK(on_card(u, 0));
+        CHECK_EQ(files_in_sub("/tmp"), 0);
+    }
+    // The next sync, from an old state of 4 records: 2 gone, 5 and 6 new (5 records after; the
+    // old state, and the one saved after the prune, hold fewer).
+    fresh_card();
+    for (uint32_t u = 1; u <= 4; u++)
+        add(u, 0, "m");
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(state_has_all(4, 4));
+    drop(2);
+    add(5, 0, "m");
+    add(6, 0, "m");
+    probe_unmount = true;
+    probe_expect = 5;
+    probe_top = 6;
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    CHECK(unmount_refused > 5);
+    CHECK_EQ(unmount_unsaved, 0);
+    CHECK(state_has_all(5, 6));
+    CHECK(!on_card(2, 0) && on_card(5, 0) && on_card(6, 0));
+}
+
+// Whatever ends the sync gives its hold back, with no help from the caller's own cleanup: a
+// cancel before the first step, one at every step after (Ctrl-C: mail_cmd.c's sync_end() saves
+// what came, then ends it; with the card gone it only ends it), and the card changing under it.
+TEST(every_way_a_sync_ends_gives_its_hold_back) {
+    fresh_card();
+    for (uint32_t u = 1; u <= 5; u++)
+        add(u, 0, "m");
+    sync_begin();                                       // before any step: nothing held yet
+    CHECK(!mail_sync_save_now(y));
+    CHECK_EQ(stub_holders, 0);
+    mail_sync_end(y);
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+
+    CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+    int steps = last_steps;
+    CHECK(steps > 10);
+    unsigned held = 0, saved_ones = 0;
+    for (int how = 0; how < 2; how++) {                 // 0: save_now() then end; 1: end only
+        for (int k = 1; k <= steps; k++) {
+            fresh_card();
+            for (uint32_t u = 1; u <= 5; u++)
+                add(u, 0, "m");
+            sync_begin();
+            mail_sync_result_t r = MAIL_SYNC_RUNNING;
+            for (int i = 0; i < k && r == MAIL_SYNC_RUNNING; i++)
+                r = mail_sync_step(y, now);
+            if (r != MAIL_SYNC_RUNNING) {               // it ended by itself first
+                CHECK_EQ(stub_holders, 0);
+                mail_sync_end(y);
+                CHECK_EQ(stub_holders, 0);
+                continue;
+            }
+            if (stub_holders > 0)
+                held++;
+            if (how == 0 && mail_sync_save_now(y)) {
+                saved_ones++;
+                CHECK_EQ(stub_holders, 0);              // its save was the last write
+            }
+            mail_sync_end(y);
+            CHECK_EQ(stub_holders, 0);
+            CHECK_EQ(stub_bad_releases, 0);
+            CHECK_EQ(files_in_sub("/tmp"), 0);
+        }
+    }
+    CHECK(held > 20);                                   // it did hold, from the first step on
+    CHECK(saved_ones > 10);
+
+    // The card changed, and the cancel is the first to find out (no step in between): nothing
+    // is saved (a_changed_card_is_never_written looks at the card), and the hold is given back
+    // there, not left to the end.
+    with_gen = true;
+    for (int k = 1; k <= steps; k += 3) {
+        fresh_card();
+        for (uint32_t u = 1; u <= 5; u++)
+            add(u, 0, "m");
+        gen_now = gen_begun = 7;
+        sync_begin();
+        mail_sync_result_t r = MAIL_SYNC_RUNNING;
+        for (int i = 0; i < k && r == MAIL_SYNC_RUNNING; i++)
+            r = mail_sync_step(y, now);
+        if (r == MAIL_SYNC_RUNNING) {
+            gen_now++;
+            CHECK(!mail_sync_save_now(y));
+            CHECK_EQ(stub_holders, 0);
+        }
+        mail_sync_end(y);
+        CHECK_EQ(stub_holders, 0);
+        CHECK_EQ(stub_bad_releases, 0);
+    }
+    with_gen = false;
+}
+
+// A save that fails for another reason leaves the folder as it was and nothing a next sync would
+// mishandle: no record of a message that isn't there, and the files that came (their records
+// unsaved) are met again, not kept twice or left behind.
+TEST(a_failed_save_leaves_the_folder_consistent) {
+    for (int old = 0; old <= 1; old++) {
+        fresh_card();
+        if (old) {
+            add(1, 0, "a");
+            add(2, IMAP_FLAG_SEEN, "b");
+            CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        }
+        unsigned base = old ? 2 : 0;
+        add(10, 0, "c");
+        add(11, IMAP_FLAG_FLAGGED, "d");
+        add(12, 0, "e");
+        // The renames of the three into cur/, then the state's: that one fails.
+        fs_mem_fail(FS_MEM_RENAME, 4, FS_IO);
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        CHECK(strstr(mail_sync_error(y), "the folder's state can't be saved") != NULL);
+        if (old) {
+            CHECK(load());
+            CHECK_EQ(loaded.n, base);                   // as it was: no record of a new one
+        } else {
+            CHECK(!load());                             // none yet
+        }
+        CHECK_EQ(files_in_sub("/tmp"), 0);
+        // The files that came are in cur/, named for their messages, and nothing else is.
+        CHECK(on_card(10, 0) && on_card(11, IMAP_FLAG_FLAGGED) && on_card(12, 0));
+        CHECK_EQ(files_in_sub("/cur"), base + 3);
+        // The next sync meets them again: all there once, recorded, and no file twice.
+        srv.msgs[old ? 3 : 1].flags |= IMAP_FLAG_SEEN;      // 11's flags moved on meanwhile
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        CHECK(load());
+        CHECK_EQ(loaded.n, base + 3);
+        CHECK_EQ(files_in_sub("/cur"), base + 3);
+        CHECK_EQ(files_in_sub("/tmp"), 0);
+        CHECK(on_card(10, 0) && on_card(12, 0));
+        CHECK(!on_card(11, IMAP_FLAG_FLAGGED) || !on_card(11, IMAP_FLAG_FLAGGED | IMAP_FLAG_SEEN));
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);     // and settled: nothing more to do
+        CHECK_EQ(mail_sync_stats(y)->downloaded, 0);
+        CHECK_EQ(files_in_sub("/cur"), base + 3);
+    }
+}
+
 TEST(other_files_are_left_alone) {
     fresh_card();
     add(1, 0, "a");
@@ -2082,6 +2276,9 @@ int main(int argc, char **argv) {
     RUN(a_renamed_file_and_a_lost_state);
     RUN(other_files_are_left_alone);
     RUN(the_open_files_hold_the_files_layer);
+    RUN(sd_unmount_is_refused_until_the_state_is_saved);
+    RUN(a_failed_save_leaves_the_folder_consistent);
+    RUN(every_way_a_sync_ends_gives_its_hold_back);
     RUN(a_sync_goes_as_its_cred);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);

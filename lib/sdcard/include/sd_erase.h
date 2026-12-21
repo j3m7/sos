@@ -37,3 +37,6 @@ typedef struct {
 /* Called about every 100 ms while the driver waits for an erase. The driver declares it weak:
  * a program that defines it (src/files/sdcard.c feeds a heartbeat) is called, else nothing. */
 void sd_erase_busy_hook(void);
+
+/* The most blocks ACMD23 (SET_WR_BLK_ERASE_COUNT) can name: its argument is 23 bits. */
+#define SD_PRE_ERASE_MAX 0x7FFFFFu

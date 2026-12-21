@@ -56,6 +56,7 @@
 #include "files/owners.h"
 #include "cron/cron.h"
 #include "files/sd_probe.h"
+#include "files/sd_bench.h"
 #include "files/sd_trim.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
@@ -2169,6 +2170,21 @@ static void cmd_trim(shell_t *sh, const char *arg, bool extra) {
     sd_trim_command(sh, arg, extra);
 }
 
+// `sd bench [<MB>] [erase] [whole]` (experimental): root's, as `sd scan`; the rest is the frame's
+// and the bench's (files/sd_bench.c).
+static void cmd_bench(shell_t *sh, const char *const *words, unsigned n) {
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, "sd bench");
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    shell_log_change(sh, "sd: bench asked%s%s%s%s%s%s", n > 0 ? " " : "", n > 0 ? words[0] : "",
+                     n > 1 ? " " : "", n > 1 ? words[1] : "", n > 2 ? " " : "",
+                     n > 2 ? words[2] : "");
+    sd_bench_command(sh, words, n);
+}
+
 void sdcard_say_held(shell_t *sh) {
     say_card(sh, CARD_SAY_ASK, false);
 }
@@ -2337,6 +2353,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     hold_who = who;
     hold_raw_sectors = hold_volume_sectors = 0;
     memset(&erase_cache, 0, sizeof(erase_cache));
+    card.pre_erase_blocks = 0;                  // `sd bench`'s ACMD23 hint, never left on
     fs_unmount();                               // nothing left for a path call to mount
     // Initialized again for real, so a card swapped since it was last up (no card detect, a
     // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
@@ -2488,9 +2505,28 @@ bool sdcard_hold_stopped(void) {
     return hold_stop;
 }
 
+bool sdcard_hold_card(sdcard_hold_card_t *c) {
+    *c = (sdcard_hold_card_t){0};
+    if (!holding || (card.state.m_Status & STA_NOINIT))
+        return false;
+    memcpy(c->cid, &card.state.CID, sizeof(c->cid));
+    c->raw_sectors = hold_raw_sectors;
+    c->encrypted = card_kind == KIND_ENCRYPTED;
+    c->volume_offset = c->encrypted ? SDCRYPT_OFFSET : 0;
+    sdcard_counters_t ctr;
+    sdcard_counters(&ctr);
+    c->khz = ctr.khz;
+    return true;
+}
+
+void sdcard_hold_pre_erase(uint32_t blocks) {
+    card.pre_erase_blocks = holding ? blocks : 0;
+}
+
 void sdcard_hold_end(void) {
     if (!holding)
         return;
+    card.pre_erase_blocks = 0;
     if (!(card.state.m_Status & STA_NOINIT))
         card_sync(&card);
     forget_card();                              // crypt_off(), put off by sdcard_owner_gone()
@@ -3023,6 +3059,14 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_probe(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "trim"))
         cmd_trim(sh, arg, arg2 != NULL);
+    else if (!strcmp(sub, "bench")) {
+        // [<MB>] [erase] [whole]: three words, and a fourth to refuse.
+        const char *w[4] = { arg, arg2 };
+        unsigned n = !arg ? 0 : !arg2 ? 1 : 2;
+        while (n >= 2 && n < 4 && (w[n] = strtok(NULL, " ")) != NULL)
+            n++;
+        cmd_bench(sh, w, n);
+    }
     else if (!strcmp(sub, "detect"))
         cmd_detect(sh, arg);
     else if (!strcmp(sub, "group"))
@@ -3059,7 +3103,7 @@ void sdcard_command(shell_t *sh, char *args) {
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
                           "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|trim [dry]|"
-                          "detect|group"
+                          "bench [<MB>] [erase] [whole]|detect|group"
                           SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }

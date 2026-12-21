@@ -440,6 +440,8 @@ set(SOS_SOURCES_FILES
     src/files/sd_probe.c
     src/files/trim.c                #   sd trim's free map and erase loop, and its command:
     src/files/sd_trim.c
+    src/files/bench.c               #   sd bench's patterns, timing and results, and its command:
+    src/files/sd_bench.c
     src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
     src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c
