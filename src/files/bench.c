@@ -795,7 +795,7 @@ bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t 
     for (unsigned i = 0; i < ns; i++) {
         if (!read(ctx, starts[i] + 2, 1, scratch)) {
             snprintf(w->why, sizeof w->why, "sector %llu can't be read",
-                     (unsigned long long)(starts[i] + 2));
+                     (unsigned long long)starts[i] + 2u);
             return false;
         }
         sb_t sb = superblock_at(scratch);
