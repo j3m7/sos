@@ -117,6 +117,6 @@ installed. The archive is checked whole
 before any page is written, so a failed download or a bad archive installs nothing (#991). A
 complete install keeps its archive as `/sys/man.tgz` and removes no page: it counts the pages its
 archive no longer has (a command removed or renamed), and `man install --clean` (root)
-lists them and removes them after you type `yes`. Your own pages go in `/var/man/<topic>.txt`: `man <topic>` looks there
+lists them and removes them after you type `yes`. Pages root adds go in `/var/man/<topic>.txt` (root's directory): `man <topic>` looks there
 after `/sys/man`, `man` lists them as local pages, and no install touches them. See
 [man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).

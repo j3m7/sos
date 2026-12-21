@@ -10,8 +10,8 @@ DESCRIPTION
     /dmesg.txt' shows dmesg and saves it, and 'dmesg | tee /d.txt | more'
     pages it as well. The file is replaced; with -a the output is appended
     to it. The path is relative to the working directory, as for the file
-    commands, and the same paths are protected as for 'echo': only
-    root may write under /sys and /var/conf.
+    commands, and it is written only where owners and modes let you, as
+    for 'echo': /sys and /var/conf are root's.
 
     The file is written as the output comes, and a command stopped with Ctrl-C
     leaves what it had written, as on Unix. Stages before tee decide what it
