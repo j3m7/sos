@@ -2158,6 +2158,7 @@ bool mail_sync_save_now(mail_sync_t *y) {
         file_shut(y);
         (void)fs_remove(y->o.who, y->dl_tmp);
     }
+    dir_shut(y);                            // the reconcile walk's: its hold ends with the save
     if (y->phase >= PH_IX_IDX && y->phase <= PH_IX_MERGE) {
         ix_end(y);                          // the state is saved: only the index's pass is left
         return true;
