@@ -350,6 +350,34 @@ TEST(a_single_block_write_is_not_preceded_by_acmd23) {
     CHECK(holds(10, 1, 'a'));
 }
 
+// A block rejected part way: the retry begins a new CMD25 at the rest, and ACMD23 names the
+// blocks still to come, not the original count.
+TEST(acmd23_after_a_retry_counts_the_blocks_still_to_come) {
+    fresh(3, F_REJECTED);                       // the card keeps 3 of the 8, the retry sends 5
+    sd.pre_erase_blocks = 8;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(holds(10, 8, 'a'));
+    CHECK_EQ(n_sent, 4);
+    CHECK_EQ(sent_cmds[0], 1000 + ACMD23_SET_WR_BLK_ERASE_COUNT);
+    CHECK_EQ(acmd23_args[0], 8);
+    CHECK_EQ(sent_cmds[1], CMD25_WRITE_MULTIPLE_BLOCK);
+    CHECK_EQ(sent_cmds[2], 1000 + ACMD23_SET_WR_BLK_ERASE_COUNT);
+    CHECK_EQ(acmd23_args[2], 5);
+    CHECK_EQ(sent_cmds[3], CMD25_WRITE_MULTIPLE_BLOCK);
+    // A hint for a longer stream (100 blocks): 100, then 97.
+    fresh(3, F_REJECTED);
+    sd.pre_erase_blocks = 100;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(acmd23_args[0], 100);
+    CHECK_EQ(acmd23_args[2], 97);
+    // A hint the first try already used up (4 blocks, 5 to go): the retry says nothing.
+    fresh(3, F_REJECTED);
+    sd.pre_erase_blocks = 3;
+    CHECK_EQ(put(10, 8, 'a'), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK_EQ(acmd23_sent(), 1);
+    CHECK(holds(10, 8, 'a'));
+}
+
 TEST(the_count_is_at_most_23_bits_and_a_refusing_card_still_gets_the_write) {
     fresh(-1, F_NONE);
     sd.pre_erase_blocks = 0xFFFFFFFFu;
@@ -379,5 +407,6 @@ TEST_MAIN(
     RUN(acmd23_is_never_sent_without_the_flag);
     RUN(acmd23_comes_right_before_the_cmd25_that_begins_a_transfer_with_the_count);
     RUN(a_single_block_write_is_not_preceded_by_acmd23);
+    RUN(acmd23_after_a_retry_counts_the_blocks_still_to_come);
     RUN(the_count_is_at_most_23_bits_and_a_refusing_card_still_gets_the_write);
 )
