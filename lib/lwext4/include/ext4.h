@@ -130,6 +130,11 @@ int ext4_trans_group_blocks(const char *mount_point);
 int ext4_trans_group_commit(const char *mount_point);
 void ext4_trans_group_abort(const char *mount_point);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): drops the clean blocks nothing
+ * holds from the cache (ext4_bcache_trim()); the number dropped. The
+ * budget's reserve is asked for after this (docs/design/ext4.md §12, 33). */
+size_t ext4_cache_trim(const char *mount_point, bool write_home);
+
 /********************************MOUNT OPERATIONS****************************/
 
 /**@brief   Register block device.

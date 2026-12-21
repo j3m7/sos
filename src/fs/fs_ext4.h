@@ -83,8 +83,9 @@ uint32_t fs_ext4_removal_refused(void);
 
 // The reserve the budget keeps for one transaction (decision 33): a transaction starts only
 // while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h). Measured over
-// the host workload (tests/test_fs_ext4.c, `--reserve`); see the figure's comment there.
-#define FS_EXT4_RESERVE (24u * 1024u)
+// the host workload (tests/test_fs_ext4.c, `--reserve`), from a cold cache (lwext4's clean blocks
+// are given back first when the room is short); see the figure's comment there.
+#define FS_EXT4_RESERVE (48u * 1024u)
 
 // --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
 //

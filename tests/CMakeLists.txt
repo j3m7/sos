@@ -2541,6 +2541,13 @@ add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
 add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
 add_test(NAME fs_ext4_cuts_rewrites_smallest
     COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
+# The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and
+# checkpoint-waiting blocks given back to make room: cut at every write, so also between a
+# trim's write of a block to its place and the journal's superblock update.
+foreach(o RANGE 3)
+    add_test(NAME fs_ext4_cuts_soak_${o}
+        COMMAND test_fs_ext4_cuts --soak --stride 4 --offset ${o})
+endforeach()
 # The differential test (#1268, decision 51): the same random calls through the layer on the
 # backend in memory and on lwext4 (an ext4 RAM disk), compared call by call
 # (tests/test_fs_diff.c): what holds fs_mem.c to ext4's rules. ctest runs a fixed set of

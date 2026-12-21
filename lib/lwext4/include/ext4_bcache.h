@@ -138,6 +138,13 @@ struct ext4_bcache {
 	/**@brief   The cache should not be shaked */
 	bool dont_shake;
 
+	/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): a walk of the
+	 *          journal's lists is going on (a flush of a transaction, the
+	 *          checkpoint's purge): nothing may be written to a block's place
+	 *          by a trim, which ends writes the walk holds records of.
+	 *          Dropping clean blocks is still allowed. */
+	bool journal_walk;
+
 	/**@brief   A tree holding all bufs*/
 	RB_HEAD(ext4_buf_lba, ext4_buf) lba_root;
 
@@ -247,6 +254,23 @@ struct ext4_buf *ext4_buf_lowest_lru(struct ext4_bcache *bc);
  *          use BC_DROP.
  * @param   bc block cache descriptor*/
 void ext4_bcache_mark_drop(struct ext4_bcache *bc);
+
+/**@brief   Changed by SOS (lib/lwext4/SOS-CHANGES.md): drop every buffer
+ *          that nothing holds and that is clean, so that the memory it takes
+ *          is free. With write_home, a block a committed transaction left
+ *          dirty (it waits to be written to its place, the checkpoint) is
+ *          written first, as the cache's shake does, unless writes are
+ *          refused; that ends the write of the journal's record of it, so the
+ *          caller must not be walking the journal's lists (an allocation
+ *          inside a commit or a flush is not a place for it: without
+ *          write_home nothing is written and nothing the journal holds
+ *          is touched). A buffer in use or in the open transaction stays.
+ *          What is dropped is read again when it is next needed. Does
+ *          nothing inside a flush, a shake or a journal's walk (dont_shake).
+ * @param   bc block cache descriptor
+ * @param   write_home also write and drop the blocks waiting for it
+ * @return  the number of buffers dropped*/
+size_t ext4_bcache_trim(struct ext4_bcache *bc, bool write_home);
 
 /**@brief   Drop unreferenced buffer from bcache.
  * @param   bc block cache descriptor

@@ -8,6 +8,7 @@
 #include <string.h>
 
 size_t ext4_mem_big = 4096;
+void (*ext4_mem_reclaim)(void);
 
 static ext4_mem_stats_t st;
 
@@ -77,8 +78,19 @@ void *ext4_user_malloc(size_t n)
     size_t whole = n + EXT4_MEM_HEADER;
     st.allocs++;
     if (st.budget && whole > st.budget - (st.now < st.budget ? st.now : st.budget)) {
-        st.refused++;
-        return NULL;
+        // Memory that only saves a read is given back, once, before a request is refused.
+        static bool reclaiming;
+        bool fits = false;
+        if (ext4_mem_reclaim && !reclaiming) {
+            reclaiming = true;
+            ext4_mem_reclaim();
+            reclaiming = false;
+            fits = whole <= st.budget - (st.now < st.budget ? st.now : st.budget);
+        }
+        if (!fits) {
+            st.refused++;
+            return NULL;
+        }
     }
     bool big = n >= ext4_mem_big;
     hdr_t *h = ext4_mem_raw_alloc(whole, big);

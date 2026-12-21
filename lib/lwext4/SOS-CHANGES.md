@@ -526,3 +526,30 @@ both made inside `ext4_fopen2()`'s write-back bracket (an emptying open with a g
 above). Found by the review's random workload with power cuts; the regression test is
 `grouped_emptying_open_leaves_no_checkpoint_waiting` in `tests/test_fs_ext4.c`. Now the
 question is asked where the answer is used, after the callback.
+
+### `src/ext4_bcache.c`, `src/ext4.c`, `include/ext4_bcache.h`, `include/ext4.h`: the cache given back (`ext4_cache_trim()`)
+
+docs/design/ext4.md §12, 33. SOS's addition; offer upstream as an option.
+
+lwext4 keeps up to `CONFIG_BLOCK_DEV_CACHE_SIZE` blocks of what it read, and the blocks of
+committed transactions that wait to be written to their place (the checkpoint, which lwext4 does
+only when the cache is full by count). It drops one only then, never because an allocation was
+refused. With the board's 64 KB budget and 4 KB blocks they held half of it, and a call that
+changed eight blocks (a `mkdir` four directories deep) plus the commit of its group found the
+other half too small: the commit's journal block was refused (`ENOMEM`), which sets
+`write_error` and leaves the card read-only (found by the permissions soak on dev-1,
+2026-12-20).
+`ext4_bcache_trim(bc, write_home)` drops every buffer that nothing holds and that is clean; with
+`write_home`, one that a committed transaction left dirty is written to its place first, as a
+checkpoint is (not while writes are refused). A buffer in use or in the open transaction stays.
+It does nothing inside a flush or a shake (`dont_shake`), and writes nothing inside the journal's
+walk of a transaction (`journal_walk`, set by `jbd_journal_flush_trans()` and
+`jbd_journal_purge_cp_trans()`, which also set `dont_shake` unless an outer one is in force): the
+walk holds the next record of its list, and a write's callback frees records
+(`jbd_trans_end_write()`, and the transaction itself); a clean drop is no danger to it.
+`ext4_block_flush_buf()` puts `dont_shake` back as it found it. `ext4_cache_trim()` does it for a
+mount. SOS's backend calls it from the allocator when the budget would refuse a request
+(`ext4_mem_reclaim`, once, then the request is made again) with `write_home` false, so every
+allocation lwext4 makes (a block read in a call, a journal's block in a commit, a transaction's
+records) gets the clean blocks, and from `room_for()` with `write_home` true, at the start of a
+call or a transaction, before it refuses one or commits a group early (`src/fs/fs_ext4.c`).

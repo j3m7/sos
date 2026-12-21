@@ -144,7 +144,10 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   `fs_ext4_drained()` and `fs_ext4_dropped()` say so for the card's log line.
 - **The budget's reserve** (decision 33): a transaction starts only while the bytes lwext4
   holds plus `FS_EXT4_RESERVE` fit the budget (`ext4_mem.h`). `test_fs_ext4 --reserve` measures
-  the most one transaction takes over a workload through the layer.
+  the most one transaction takes over a workload through the layer, from a cold cache: what
+  only saves a read is given back (`ext4_cache_trim()`): the cache's clean blocks before any
+  request the budget would refuse, and those and the blocks waiting for their checkpoint (written
+  to their places first) at the start of a call, before the reserve.
 - **Write grouping** (§16, decisions 35 to 46; #1324): calls that write share one journal
   transaction, a group, instead of each paying a commit's 11 card writes. A write, a create, a
   time stamp, `mkdir`, the removal of a short file or an empty directory and a plain rename
