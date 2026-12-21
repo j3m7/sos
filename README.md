@@ -1,55 +1,74 @@
 # Small/Secure OS
 
-SOS is firmware that turns a Raspberry Pi Pico 2 W into a small headless computer you use over
-Wi-Fi. You log in with SSH, and from the shell you can:
+SOS is firmware that turns a Raspberry Pi Pico 2 W (or a Pimoroni Pico Plus 2 W) into a small
+headless computer you use over Wi-Fi. You log in with SSH, and from the shell you can:
 - work with files on an encrypted microSD card;
 - download over HTTPS;
 - read and send e-mail;
 - talk to the other people logged in;
-- run Lua scripts.
+- run Lua scripts, and schedule commands and scripts.
+
+A board has a root user and up to 7 others, each with their own SSH keys, home directory and
+files.
 
 It needs no operating system underneath and has no screen or keyboard. Everything runs on the
-RP2350's 520 KB of RAM and the board's 4 MB of flash (16 MB on the Pico Plus 2 W).
+RP2350's 520 KB of RAM and the board's flash, with the Pimoroni Pico Plus 2 W's PSRAM as extra
+room where it is present ([Hardware](#hardware)).
 
-The first release candidate, `v0.1.0-rc.1`, was tagged on 2026-12-02. One development board
-runs SOS day to day, with secure boot on.
+Releases are listed on the [releases page](https://github.com/j3m7/sos/releases), and
+[docs/releasing.md](docs/releasing.md) says how one is made.
 
 ## What it does
 
 - **SSH shell:** up to 3 sessions at once, public-key login (Ed25519 or ECDSA P-256 keys), and
   SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
-  - pipes, and a pager (`more`) and editor (`edit`) that work over SSH and on the console.
+  - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
+    over SSH and on the console;
+  - background jobs (`&`, `jobs`, `fg`, `bg`, `kill`), and shell scripts (`sh`);
+  - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
   up again. `who`, `wall` and `chat` let the people logged in talk to each other.
+- **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
+  (`key add <user>`), a home directory and their own mail accounts. Files have owners and modes
+  (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
 - **Files on the SD card:**
   - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
   - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
-  - `gzip`, `gunzip`, `zcat` and `tar`, extracting into the card.
+  - `gzip`, `gunzip`, `zcat` and `tar`, to make and extract archives on the card.
 
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,
-  encrypted or plain); a damaged card is checked and repaired with `e2fsck` on a computer.
+  encrypted or plain), checks it (`sd check`) and takes over a card from another configuration
+  (`sd adopt`); a damaged card is repaired with `e2fsck` on a computer.
 - **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
   against a small list of trusted roots, to which you can add your own. `fetch` downloads to
   the card or into a pipe, and `http` makes single requests.
-- **E-mail:** IMAP and SMTP accounts over TLS. You can:
-  - copy mail to the card, then read, flag, move and delete it;
+- **Network:** Wi-Fi with several saved networks (`wifi add`, `wifi prefer`), DHCP or a fixed
+  address (`net ip`, `net dns`), and `ping`.
+- **E-mail:** IMAP and SMTP accounts over TLS, each owned by one user. You can:
+  - copy mail to the card, then read, flag, move and delete it, in a full-screen reader
+    (`mail`) or with one command at a time;
   - write, reply to and send plain-text mail.
 
   Account passwords are stored sealed under the board's key.
 - **Time:** a battery-backed RTC (on the Adalogger) keeps the time across power loss, and NTS
   (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
-  the logs, and what SFTP reports. Only what the shell prints is converted to your time zone.
-- **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, and can
-  autorun at boot. The `sos` library lets a script:
-  - read files in chunks, and write them;
-  - make HTTPS requests;
-  - log, and read the clock and memory use.
+  the logs, and what SFTP reports. Only what the shell prints is converted to your time zone,
+  from a zone database you install on the card (`timectl zone install`).
+- **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, in the
+  foreground, in the background (`lua -b`), from `cron` or at boot. The `sos` library lets a
+  script:
+  - read, write and list files, and read what is piped into it;
+  - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
+  - ask questions and draw a full screen with keys;
+  - compute hashes, convert to and from base64 and JSON, and do dense linear algebra in C;
+  - set timers, log, and read the clock and the board's health.
 
-  Scripts can't run shell commands.
+  A script works on files as the user who started it ("nobody" when root, `cron` or the boot
+  started it), never with root's rights, and can't run shell commands.
 - **Looking after itself:**
   - a system log, kept in memory and rotated to files on the card;
   - a watchdog and crash reports;
@@ -58,7 +77,8 @@ runs SOS day to day, with secure boot on.
   - a voltage-glitch detector;
   - chip temperature and supply voltage readings;
   - LED blink patterns that show a missing card, no Wi-Fi or an unchecked clock without
-    logging in.
+    logging in;
+  - `pin` to read and drive the GPIO pins (root).
 - **Manual pages:** `help` lists the commands, and `man <command>` explains one. `man install`
   downloads the pages to the card.
 
@@ -73,13 +93,17 @@ runs SOS day to day, with secure boot on.
   - Changes to configuration and system files need root (the console, or `ssh root@<host>`); a
     few, such as `setup`, `passwd` and `config reset`, only the serial console. Every change is
     recorded in the log with who made it.
+  - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
+    never runs with root's rights.
 - **Small:**
-  - The firmware image takes 1.5 to 1.7 MB of the Pico 2 W's 4 MB flash, depending on the build.
+  - The firmware image takes about 2 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
-    [system.md](docs/system.md).
+    [system.md](docs/system.md). On a Pico Plus 2 W, Lua scripts (`lua -p`), mail sync, archives
+    and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
-  - Optional parts (networking, TLS, SSH, Lua, archives) are build options, so smaller images
-    can leave them out.
+  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua and mail
+    are build options; everything else is always built
+    ([build presets](docs/building.md)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.
 - **Tested:**
@@ -90,10 +114,9 @@ runs SOS day to day, with secure boot on.
 
 ## Limits
 
-- **Speed:**
-  - Downloads run at about 200 KB/s from a distant server, and SFTP at about 180 KB/s.
-  - Small files are slow to store: 200 files of 4 KB take about 11 s over SFTP on a Pico Plus
-    2 W and about 34 s on a Pico 2 W (each file is several encrypted card writes).
+- **Speed:** downloads and SFTP run at a few hundred KB/s, and small files are slow to store
+  (each file is several encrypted card writes). [docs/benchmarks](docs/benchmarks/README.md)
+  has the measured figures for each release and board.
 - **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the chip doesn't sleep between tasks yet.
 - **Not offered:**
   - running programs over SSH (`ssh host cmd`): pipe commands into `ssh -T` instead;
@@ -102,17 +125,23 @@ runs SOS day to day, with secure boot on.
     (certificate URLs are often plain HTTP);
   - a graphical interface;
   - running Linux or POSIX software;
-  - serving more than a few users.
+  - serving more than a few users: 3 SSH sessions at once, and 8 users in all.
 
 ## Hardware
 
-- Raspberry Pi Pico 2 W
-- Adafruit [PiCowbell Adalogger](https://www.adafruit.com/product/5703) (RTC and microSD slot)
+SOS runs on either board, with an Adafruit
+[PiCowbell Adalogger](https://www.adafruit.com/product/5703) on top for the RTC and the microSD
+slot:
 
-The Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM) builds with the `plus2w` and
-`plus2w-release` presets. For now it runs without an Adalogger: no card and no RTC (the time comes
-from NTS at each boot), and its PSRAM isn't used
-([docs/design/board-plus2w.md](docs/design/board-plus2w.md)).
+| Board | Chip | Flash | PSRAM | Presets |
+|---|---|---|---|---|
+| Raspberry Pi Pico 2 W | RP2350A | 4 MB | none | `debug`, `release`, `minsize` |
+| Pimoroni Pico Plus 2 W | RP2350B | 16 MB | 8 MB | `plus2w`, `plus2w-release` |
+
+Without an Adalogger (the `pico2w-none` and `plus2w-none` presets and their `-release` twins), a
+board has no card and no RTC: no files or mail, and the time comes from NTS at each boot
+([docs/design/board-plus2w.md](docs/design/board-plus2w.md),
+[docs/design/build-targets.md](docs/design/build-targets.md)).
 
 ## Quick start
 
@@ -153,7 +182,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 |---|---|
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
-| [Command reference](docs/commands.md) | every shell command (mail included), and which need root or work only on the serial console |
+| [Command reference](docs/commands.md) | every shell command (mail, users, `cron` and jobs included), and which need root or work only on the serial console |
 | [Remote access](docs/remote-access.md) | the SSH server, detached shells, messages and chat between sessions |
 | [Files (SD card)](docs/files.md) | file commands, checksums, gzip and tar, pipes of bytes, checking the card, encrypted cards, SFTP and scp |
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |
@@ -161,6 +190,8 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
 | [Lua scripts](docs/lua.md) | running scripts, autorun, the `sos` library, modules, HTTPS from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
+| [Benchmarks](docs/benchmarks/README.md) | how fast each release is at logins, transfers, downloads, mail sync, file commands and Lua, per board |
+| [Design notes](docs/design/) | how each subsystem was designed and why: users and permissions, ext4, PSRAM, mail, jobs, cron and more |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
