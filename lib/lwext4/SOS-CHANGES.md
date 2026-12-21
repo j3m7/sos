@@ -539,11 +539,17 @@ changed eight blocks (a `mkdir` four directories deep) plus the commit of its gr
 other half too small: the commit's journal block was refused (`ENOMEM`), which sets
 `write_error` and leaves the card read-only (found by the permissions soak on dev-1,
 2026-12-20).
-`ext4_bcache_trim()` drops every buffer that nothing holds and that is clean; one that a
-committed transaction left dirty is written to its place first, as a checkpoint is (not while
-writes are refused); a buffer in use or in the open transaction stays. It does nothing inside
-a flush or a shake (`dont_shake`). `ext4_cache_trim()` does it for a mount. SOS's backend calls
-it from the allocator when the budget would refuse a request (`ext4_mem_reclaim`, once, then
-the request is made again), so every allocation lwext4 makes (a block read in a call, a
-journal's block in a commit, a transaction's records) gets it, and from `room_for()` before it
-refuses a transaction or commits a group early (`src/fs/fs_ext4.c`).
+`ext4_bcache_trim(bc, write_home)` drops every buffer that nothing holds and that is clean; with
+`write_home`, one that a committed transaction left dirty is written to its place first, as a
+checkpoint is (not while writes are refused). A buffer in use or in the open transaction stays.
+It does nothing inside a flush or a shake (`dont_shake`), and writes nothing inside the journal's
+walk of a transaction (`journal_walk`, set by `jbd_journal_flush_trans()` and
+`jbd_journal_purge_cp_trans()`, which also set `dont_shake` unless an outer one is in force): the
+walk holds the next record of its list, and a write's callback frees records
+(`jbd_trans_end_write()`, and the transaction itself); a clean drop is no danger to it.
+`ext4_block_flush_buf()` puts `dont_shake` back as it found it. `ext4_cache_trim()` does it for a
+mount. SOS's backend calls it from the allocator when the budget would refuse a request
+(`ext4_mem_reclaim`, once, then the request is made again) with `write_home` false, so every
+allocation lwext4 makes (a block read in a call, a journal's block in a commit, a transaction's
+records) gets the clean blocks, and from `room_for()` with `write_home` true, at the start of a
+call or a transaction, before it refuses one or commits a group early (`src/fs/fs_ext4.c`).

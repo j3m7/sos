@@ -160,9 +160,13 @@ int ext4_block_flush_buf(struct ext4_blockdev *bdev, struct ext4_buf *buf)
 		r = ext4_blocks_set_direct(bdev, buf->data, buf->lba, 1);
 		if (r) {
 			if (buf->end_write) {
+				/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+				 * flag is put back as it was, not cleared: a
+				 * shake or a trim that called this is going on. */
+				bool dont_shake = bc->dont_shake;
 				bc->dont_shake = true;
 				buf->end_write(bc, buf, r, buf->end_write_arg);
-				bc->dont_shake = false;
+				bc->dont_shake = dont_shake;
 			}
 
 			return r;
@@ -171,9 +175,10 @@ int ext4_block_flush_buf(struct ext4_blockdev *bdev, struct ext4_buf *buf)
 		ext4_bcache_remove_dirty_node(bc, buf);
 		ext4_bcache_clear_flag(buf, BC_DIRTY);
 		if (buf->end_write) {
+			bool dont_shake = bc->dont_shake;
 			bc->dont_shake = true;
 			buf->end_write(bc, buf, r, buf->end_write_arg);
-			bc->dont_shake = false;
+			bc->dont_shake = dont_shake;
 		}
 	}
 	return EOK;

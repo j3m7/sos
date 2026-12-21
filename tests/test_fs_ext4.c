@@ -65,6 +65,8 @@ static bool flush(void) {
     return !flush_fails;
 }
 
+static const ext4_format_params_t *test_params = &ext4_format_default;
+
 static fs_ext4_device_t device(const ext4_format_params_t *p) {
     return (fs_ext4_device_t){
         .bd = &rd.bd,
@@ -105,7 +107,7 @@ static void setup(void) {
     if (!formatted) {
         if (!ramdisk_open(&rd, IMAGE_BYTES))
             exit(1);
-        fs_ext4_device_t d = device(&ext4_format_default);
+        fs_ext4_device_t d = device(test_params);
         fs_ext4_attach(&d);
         fs_init(&fs_ext4_backend);
         fs_why_t why = { 0 };
@@ -120,7 +122,7 @@ static void setup(void) {
     } else {
         fs_unmount();
         memcpy(rd.image, formatted, IMAGE_BYTES);
-        fs_ext4_device_t d = device(&ext4_format_default);
+        fs_ext4_device_t d = device(test_params);
         fs_ext4_attach(&d);
     }
     fs_init(&fs_ext4_backend);
@@ -687,7 +689,7 @@ static size_t held(void) {
 // What lwext4 holds beyond its cache's clean blocks, which the backend gives back before it
 // refuses anything (room_for()).
 static size_t held_trimmed(void) {
-    ext4_cache_trim("/");
+    ext4_cache_trim("/", true);
     return held();
 }
 
@@ -1491,7 +1493,7 @@ static int measuring_hook(void) {
     trans_close();
     int r = backend_hook();
     if (r == EOK) {
-        ext4_cache_trim("/");                   // the hook's own state at a shortfall: a cold cache
+        ext4_cache_trim("/", true);                   // the hook's own state at a shortfall: a cold cache
         trans_start = held();
         ext4_mem_reset_peak();
         in_trans = true;
@@ -1652,7 +1654,7 @@ TEST(volume_refusals) {
     fs_ext4_device_t small = device(&ext4_format_small);
     fs_ext4_attach(&small);
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
     refusal = "";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNT_REFUSED);
@@ -1975,7 +1977,7 @@ TEST(a_new_format_forgets_the_old_journal) {
     const unsigned all = sizeof dirs / sizeof dirs[0], before = 6;
     setup();
     fs_unmount();
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     d.random = counter_random;
     fs_ext4_attach(&d);
     fs_init(&fs_ext4_backend);
@@ -2065,7 +2067,7 @@ static void power_cut(void) {
     fs_unmount();                               // what it writes is undone below
     memcpy(rd.image, card, IMAGE_BYTES);
     free(card);
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
     mount_or_die();
 }
@@ -2250,7 +2252,7 @@ TEST(unmount_commits_the_group) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
     mount_or_die();
     CHECK_EQ(fs_ext4_mount_info().recovered, false);    // a clean stop
@@ -2405,7 +2407,7 @@ TEST(a_lost_group_is_counted) {
     fs_unmount();
     CHECK_EQ(rd.writes, writes);                // nothing more written
     recover_and_check();
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
     mount_or_die();
     CHECK(!exists("/a"));
@@ -2434,7 +2436,7 @@ TEST(grouped_readonly_close_of_written_handle) {
     CHECK_EQ(fs_close(&w), FS_ROFS);
     CHECK_EQ(fs_close(&w), FS_STALE);                   // closed all the same
     recover_and_check();
-    fs_ext4_device_t d = device(&ext4_format_default);
+    fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
     mount_or_die();
     CHECK_EQ(fs_open(&r, &FS_USER, "/w", FS_O_READ), FS_OK);
@@ -3030,6 +3032,15 @@ static void fill_cache_clean(void) {
     }
 }
 
+static void fill_cache_clean_of(int n) {
+    char path[32];
+    fs_stat_t st;
+    for (int i = 0; i < n; i++) {
+        snprintf(path, sizeof path, "/p%d", i);
+        CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    }
+}
+
 static void group_with_files(void) {
     setup_default();
     char path[32];
@@ -3099,6 +3110,116 @@ TEST(commits_get_room_from_the_clean_cache) {
     }
 }
 
+// The journal's flush of an older transaction, when the log is full, walks its records, and for
+// a block a newer transaction changed again it reads the log's copy, which allocates. An
+// allocation the budget would refuse gives memory back first, and that must write nothing and
+// drop nothing the walk holds: the first version wrote the block to its place, which ends the
+// write the walk holds the record of and frees it (use after free in jbd_journal_flush_trans(),
+// found by review, under ASan). Blocks wait unwritten in a write-back bracket (a file's open to
+// write holds one), so a transaction a time of one changed block fills the 1,024-block log in
+// 350 commits with every one of them still in it. From then each commit flushes the oldest, with
+// the cache holding clean blocks to give and the budget no more.
+// The log's free blocks, to its first unwritten transaction: 1,023 of the 1,024 at first.
+static int log_room(void) {
+    struct jbd_journal *j = ext4_mount_fs("/")->jbd_journal;
+    int ring = 1023;
+    return ring - (int)(((int)j->last - (int)j->start + ring) % ring);
+}
+
+TEST(the_journals_walk_is_left_alone_by_the_give_back) {
+    unsigned tried = 0, spared = 0;
+    for (unsigned trial = 0; trial < 60; trial++) {
+        setup_default();
+        char path[32];
+        CHECK_EQ(ext4_cache_write_back("/", true), EOK);
+        for (unsigned i = 0; i < 12; i++) {
+            snprintf(path, sizeof path, "/p%u", i);
+            CHECK_EQ(write_file(path, "x", 1), FS_OK);
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);                 // the oldest transaction: several blocks
+        unsigned i = 0;
+        // The log fills, every commit still in it, to two blocks free: the commit's second
+        // block (after the descriptor's, which it holds) is the one that flushes the oldest
+        // transaction, and its allocation the first the budget can refuse in the flush. A
+        // commit of one changed block takes 3 blocks of the log, a new small file 2.
+        while (log_room() > 2 && i < 800) {
+            if (log_room() > 24) {                      // the same blocks again: the directory's...
+                snprintf(path, sizeof path, "/m%u", i);
+                CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
+            } else if (log_room() % 3 == 2) {
+                CHECK_EQ(fs_set_times(&FS_USER, "/p0", 1600000000 + i), FS_OK);
+            } else {
+                snprintf(path, sizeof path, "/q%u", i);
+                CHECK_EQ(write_file(path, "x", 1), FS_OK);
+            }
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            i++;
+        }
+        CHECK(log_room() >= 1 && log_room() <= 2);
+        // This commit flushes the oldest transaction, with `cut` bytes less than it holds.
+        CHECK_EQ(fs_set_times(&FS_USER, "/p0", 1600000000 + i), FS_OK);
+        fill_cache_clean_of(12);
+        size_t h = held();
+        ext4_mem_set_budget(h + 600u * trial);          // from none to 35 KB spare
+        fs_err_t err = fs_sync_all();
+        ext4_mem_set_budget(0);
+        tried++;
+        if (fs_ext4_read_only() == FS_EXT4_WRITABLE) {
+            CHECK_EQ(err, FS_OK);
+            spared++;
+        } else {
+            CHECK(err != FS_OK);                        // no room to flush: refused as a failure
+        }
+        ext4_cache_write_back("/", false);
+        fs_unmount();
+        mount_or_die();                                 // the journal replayed
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_USER, "/p0", &st), FS_OK);
+        CHECK(st.mtime >= 1600000000 + i - 1);          // what was committed is there
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+    printf("  %u budgets tried at the commit that flushes the log, %u of them committed\n",
+           tried, spared);
+    CHECK(spared > 10);
+}
+
+TEST(commits_that_checkpoint_under_a_tight_budget) {
+    static soak_t k;
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/home"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/home/a"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/home/a/soak"), FS_OK);
+    memset(&k, 0, sizeof k);
+    k.rnd = 7;
+    k.nd = 1;
+    strcpy(k.dirs[0], "/home/a/soak");
+    unsigned remounts = 0, ok = 0;
+    for (unsigned i = 0; i < 3000; i++) {
+        ext4_mem_set_budget(held() + 6u * 1024u + soak_rand(&k) % (40u * 1024u));
+        fs_err_t err = soak_call(&k, i);
+        ok += err == FS_OK;
+        if (i % 3 == 2)
+            (void)fs_sync_all();                // a commit of its own, often at the journal's end
+        if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+            ext4_mem_set_budget(0);
+            fs_unmount();
+            mount_or_die();                     // the journal replayed
+            remounts++;
+            k.nf = 0;                           // what the files are is the card's now
+            k.nd = 1;
+        }
+    }
+    ext4_mem_set_budget(0);
+    printf("  %u calls ok of 3000, %u remounts after a read-only\n", ok, remounts);
+    CHECK(ok > 1000);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // A call that reads fills the cache with blocks it can't keep: the budget leaves room for a few,
 // and each read that finds none gets the clean blocks given back instead of ENOMEM.
 TEST(a_read_in_a_call_finds_room_in_the_clean_cache) {
@@ -3144,6 +3265,8 @@ TEST_MAIN(
     RUN(soak_mix_under_the_boards_budget);
     RUN(commits_get_room_from_the_clean_cache);
     RUN(a_read_in_a_call_finds_room_in_the_clean_cache);
+    RUN(the_journals_walk_is_left_alone_by_the_give_back);
+    RUN(commits_that_checkpoint_under_a_tight_budget);
     RUN(budget_refuses_partway);
     RUN(long_removal_in_the_background);
     RUN(removal_directory_is_hidden);

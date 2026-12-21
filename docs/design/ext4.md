@@ -1764,12 +1764,15 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       reserve. The first transaction of a call refused that way is `FS_NOMEM` with the card
       still writable; a later one leaves the call's work part done, which is a failure inside
       the call (decision 32). #1267 measures the reserve.
-      What only saves a read is given back before anything is refused (`ext4_cache_trim()`): the
-      allocator makes a request the budget would refuse again once after it
-      (`ext4_mem_reclaim`), and the reserve is asked for after it. That is the cache's clean
-      blocks and the blocks committed groups left waiting for their checkpoint, which the trim
-      writes first. What stays is lwext4's idle floor (4 KB on the host) and what a call
-      changes. The reserve is 48 KB: a `mkdir` four directories deep dirties eight blocks and
+      What only saves a read is given back before anything is refused (`ext4_cache_trim()`):
+      the allocator makes a request the budget would refuse again once after dropping the
+      cache's clean blocks (`ext4_mem_reclaim`), and the start of a call asks for the reserve
+      after the same and after the blocks committed groups left waiting for their checkpoint,
+      which the trim writes to their places first (`room_for()`). The allocator writes nothing:
+      it can be inside a commit or the journal's walk of a transaction's records, and a write
+      there ends buffers the walk holds. For the same reason no write-trim and no shake runs
+      while the journal walks (a flush of a transaction, the checkpoint's purge). What stays is lwext4's idle floor (4 KB on the host) and what a
+      call changes. The reserve is 48 KB: a `mkdir` four directories deep dirties eight blocks and
       its commit takes three more, 44 KB measured (`--reserve`), and the permissions soak on dev-1
       on 2026-12-20, at the old 24 KB, went read-only when a group's commit found no room for
       its journal block. Below 44 KB the soak mix still goes read-only on the host (7 of 20

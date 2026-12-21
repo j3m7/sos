@@ -177,14 +177,18 @@ void ext4_bcache_mark_drop(struct ext4_bcache *bc)
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_bcache.h. */
-size_t ext4_bcache_trim(struct ext4_bcache *bc)
+size_t ext4_bcache_trim(struct ext4_bcache *bc, bool write_home)
 {
 	size_t dropped = 0;
 	/* A flush or a shake in progress holds a buffer it will use again
-	 * (dont_shake): nothing is dropped from under it. */
-	if (bc->dont_shake)
+	 * (dont_shake): nothing is dropped from under it. A walk of the
+	 * journal's lists (journal_walk) holds none, but no block may be written
+	 * under it. */
+	bool dont_shake = bc->dont_shake;
+	if (dont_shake && !bc->journal_walk)
 		return 0;
 	bc->dont_shake = true;
+	write_home = write_home && !bc->journal_walk;
 	for (;;) {
 		struct ext4_buf *buf, *pick = NULL;
 		/* One buffer at a time, and the tree searched again after it:
@@ -195,7 +199,7 @@ size_t ext4_bcache_trim(struct ext4_bcache *bc)
 					pick = buf;
 					break;
 				}
-			} else if (buf->end_write && !bc->bdev->write_error &&
+			} else if (write_home && buf->end_write && !bc->bdev->write_error &&
 				   ext4_bcache_test_flag(buf, BC_UPTODATE)) {
 				/* Committed to the journal, its block waiting to
 				 * be written to its place (the checkpoint). */
@@ -214,7 +218,7 @@ size_t ext4_bcache_trim(struct ext4_bcache *bc)
 		ext4_bcache_drop_buf(bc, pick);
 		dropped++;
 	}
-	bc->dont_shake = false;
+	bc->dont_shake = dont_shake;
 	return dropped;
 }
 

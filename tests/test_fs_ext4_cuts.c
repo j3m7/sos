@@ -11,7 +11,7 @@
 // promise that what was synced is on the card. As there, the workload runs once with its writes
 // recorded, and each cut is the formatted image plus the first k writes.
 //
-//   test_fs_ext4_cuts [--appends | --rewrites] [--mode off|close|sync] [--kb N] [--blocks N]
+//   test_fs_ext4_cuts [--appends | --rewrites | --soak] [--mode off|close|sync] [--kb N] [--blocks N]
 //                     [--stride S --offset O]
 //
 // Without --appends, the staged workload: files written under a .part name in pieces, closed and
@@ -34,6 +34,17 @@
 // its own that commits the group first: the blocks it frees go to the new content at once.
 // Checked at each cut: a file holds the whole content a sync covered, or a prefix (empty too)
 // of a content written after that sync; never one content's size over another's bytes.
+//
+// With --soak: the 64 KB budget of a board without PSRAM (the allocator refuses past it, the
+// cache gives back its clean and its checkpoint-waiting blocks to make room; docs/design/ext4.md
+// decision 33), through a mix of calls: files written in pieces and closed, files rewritten in
+// place inside a write-back bracket (an emptying open: its blocks wait for the checkpoint, and
+// the trim writes them home), nested directories made, files removed, syncs. Every write is a
+// cut, so the ones between a trim's write of a block to its place and the journal's superblock
+// update are among them, and recovery runs under the budget too. Checked at each cut: a file
+// holds a prefix of its content (whole, if a sync covered it and its remove wasn't yet called),
+// the directories a sync covered are there, a rewritten file holds a prefix of one of its
+// contents; e2fsck finds nothing.
 //
 // --mode, --kb, --blocks: the group's settings (defaults: the firmware's). --stride/--offset:
 // only the cuts k with k % S == O. Exit 1 on any damage.
@@ -464,10 +475,126 @@ static void rewrites_check(size_t k) {
     }
 }
 
+// --- The soak workload -----------------------------------------------------------------------
+
+#define NS 40
+#define SOAK_BUDGET (64u * 1024u)
+static size_t so_closed[NS], so_sure[NS], so_del[NS], so_dir[NS / 4], so_dir_sure[NS / 4];
+static unsigned seen_whole, seen_prefix, seen_gone;
+
+static size_t so_size(int i) {
+    static const size_t z[7] = { 200, 5000, 13000, 700, 9000, 30000, 4096 };
+    return z[i % 7];
+}
+
+static size_t so_gen_size(int g) {
+    return 3000 + (size_t)g * 2500;
+}
+
+static bool soak_workload(void) {
+    static uint8_t buf[40000];
+    for (int i = 0; i < NS; i++) so_closed[i] = so_sure[i] = so_del[i] = NEVER;
+    for (int d = 0; d < NS / 4; d++) so_dir[d] = so_dir_sure[d] = NEVER;
+    int gens = 0;
+    for (int i = 0; i < NS; i++) {
+        char name[32];
+        fs_file_t h;
+        size_t put;
+        snprintf(name, sizeof name, "/s%d", i);
+        for (size_t k = 0; k < so_size(i); k++) buf[k] = pat(i, (uint32_t)k);
+        STEP(1, fs_open(&h, &FS_USER, name, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL) == FS_OK);
+        for (size_t o = 0; o < so_size(i);) {
+            size_t n = so_size(i) - o > 3000 ? 3000 : so_size(i) - o;
+            STEP(2, fs_write(&h, buf + o, n, &put) == FS_OK && put == n);
+            o += n;
+        }
+        STEP(3, fs_close(&h) == FS_OK);
+        so_closed[i] = writes;
+        if (i % 3 == 2) {                       // rewritten in place: an emptying open
+            size_t sz = so_gen_size(gens);
+            for (size_t k = 0; k < sz; k++) buf[k] = pat(100 + gens, (uint32_t)k);
+            STEP(4, fs_open(&h, &FS_USER, "/rw", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC) == FS_OK);
+            STEP(5, fs_write(&h, buf, sz, &put) == FS_OK && put == sz);
+            STEP(6, fs_close(&h) == FS_OK);
+            gens++;
+        }
+        if (i % 4 == 3) {                       // nested, as a deep tree: new blocks in each
+            char d[48];
+            int n = i / 4;
+            snprintf(d, sizeof d, "/dd%d", n);
+            STEP(7, fs_mkdir(&FS_USER, d) == FS_OK);
+            snprintf(d, sizeof d, "/dd%d/e%d", n, n);
+            STEP(8, fs_mkdir(&FS_USER, d) == FS_OK);
+            snprintf(d, sizeof d, "/dd%d/e%d/f%d", n, n, n);
+            STEP(9, fs_mkdir(&FS_USER, d) == FS_OK);
+            so_dir[n] = writes;
+        }
+        if (i % 5 == 4) {                       // an old file removed
+            snprintf(name, sizeof name, "/s%d", i - 4);
+            so_del[i - 4] = writes;
+            STEP(10, fs_remove(&FS_USER, name) == FS_OK);
+        }
+        if (i % 7 == 6) {                       // a sync now and then
+            STEP(11, fs_sync_all() == FS_OK);
+            for (int j = 0; j <= i; j++)
+                if (so_sure[j] == NEVER && so_closed[j] != NEVER && so_del[j] == NEVER)
+                    so_sure[j] = writes;
+            for (int d = 0; d < NS / 4; d++)
+                if (so_dir_sure[d] == NEVER && so_dir[d] != NEVER) so_dir_sure[d] = writes;
+        }
+    }
+    STEP(12, fs_sync_all() == FS_OK);
+    // The one reserved for the final state of /rw:
+    return gens > 0;
+}
+
+static unsigned so_gens(void) {
+    return NS / 3;
+}
+
+static void soak_check(size_t k) {
+    for (int i = 0; i < NS; i++) {
+        char name[32];
+        snprintf(name, sizeof name, "/s%d", i);
+        fs_stat_t st;
+        bool must = so_sure[i] <= k && so_del[i] > k;
+        if (fs_stat(&FS_USER, name, &st) != FS_OK) {
+            if (must) damage(k, "%s is missing, a sync covered it", name);
+            seen_gone++;
+            continue;
+        }
+        if (st.size > so_size(i) || !content_ok(name, i, (size_t)st.size))
+            damage(k, "%s has %llu bytes that are no prefix of its content", name,
+                   (unsigned long long)st.size);
+        else if (st.size == so_size(i))
+            seen_whole++;
+        else
+            seen_prefix++;
+        if (must && st.size != so_size(i))
+            damage(k, "%s has %llu bytes, a sync covered %zu", name, (unsigned long long)st.size,
+                   so_size(i));
+    }
+    for (int d = 0; d < NS / 4; d++) {
+        char name[48];
+        fs_stat_t st;
+        snprintf(name, sizeof name, "/dd%d/e%d/f%d", d, d, d);
+        if (so_dir_sure[d] <= k && fs_stat(&FS_USER, name, &st) != FS_OK)
+            damage(k, "%s is missing, a sync covered it", name);
+    }
+    fs_stat_t st;
+    if (fs_stat(&FS_USER, "/rw", &st) == FS_OK) {
+        bool fits = false;
+        for (int g = 0; !fits && g < (int)so_gens(); g++)
+            fits = st.size <= so_gen_size(g) && content_ok("/rw", 100 + g, (size_t)st.size);
+        if (!fits)
+            damage(k, "/rw has %llu bytes that are no content's", (unsigned long long)st.size);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 
 int main(int argc, char **argv) {
-    bool appends = false, rewrites = false;
+    bool appends = false, rewrites = false, soak = false;
     size_t stride = 1, offset = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -475,6 +602,8 @@ int main(int argc, char **argv) {
             appends = true;
         } else if (!strcmp(a, "--rewrites")) {
             rewrites = true;
+        } else if (!strcmp(a, "--soak")) {
+            soak = true;
         } else if (!strcmp(a, "--mode") && v) {
             i++;
             if (!strcmp(v, "off")) group.mode = FS_EXT4_GROUP_OFF;
@@ -493,7 +622,7 @@ int main(int argc, char **argv) {
             goto usage;
         }
     }
-    if (!stride || offset >= stride || (appends && rewrites)) goto usage;
+    if (!stride || offset >= stride || (appends + rewrites + soak > 1)) goto usage;
     if (!ramdisk_have_e2fsck()) {
         fprintf(stderr, "e2fsck not found (e2fsprogs)\n");
         return 1;
@@ -510,17 +639,21 @@ int main(int argc, char **argv) {
     rd.on_write = on_write;
     recording = true;                           // the mount's own writes are the card's too
     attach();
+    if (soak) ext4_mem_set_budget(SOAK_BUDGET);
     if (!mount_()) return 2;
-    if (!(appends ? appends_workload() : rewrites ? rewrites_workload() : staged_workload()))
+    if (!(appends ? appends_workload() : rewrites ? rewrites_workload() :
+          soak ? soak_workload() : staged_workload()))
         return 2;
     size_t before_unmount = writes;
     uint32_t commits = fs_ext4_group_stats().commits;
     fs_unmount();
     recording = false;
+    ext4_mem_set_budget(0);
     static const char *const modes[] = { "off", "closes commit", "closes don't commit" };
     printf("%s, grouping %s, %u KB, %u blocks: %zu block-device writes (%zu before the unmount), "
            "%u groups committed\n",
-           appends ? "appends" : rewrites ? "rewrites in place" : "staged files and deletes",
+           appends ? "appends" : rewrites ? "rewrites in place" : soak ? "soak mix under 64 KB" :
+           "staged files and deletes",
            modes[group.mode], (unsigned)group.kb, (unsigned)group.blocks, writes, before_unmount,
            (unsigned)commits);
 
@@ -532,14 +665,17 @@ int main(int argc, char **argv) {
             memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
         attach();
         cuts++;
+        if (soak) ext4_mem_set_budget(SOAK_BUDGET);     // the recovery under the budget too
         if (!mount_()) {
             damage(k, "no mount");
             continue;
         }
         if (appends) appends_check(k);
         else if (rewrites) rewrites_check(k);
+        else if (soak) soak_check(k);
         else staged_check(k);
         fs_unmount();
+        ext4_mem_set_budget(0);
         int e = ramdisk_e2fsck(&rd, out, sizeof out);
         if (e != 0) damage(k, "e2fsck %d\n%s", e, out);
     }
@@ -550,6 +686,9 @@ int main(int argc, char **argv) {
     ramdisk_close(&rd);
     if (appends)
         printf("%u cuts, %u bad (a file shorter than written: %u times)\n", cuts, bad, seen_short);
+    else if (soak)
+        printf("%u cuts, %u bad (file states seen: %u whole, %u prefix, %u absent)\n", cuts, bad,
+               seen_whole, seen_prefix, seen_gone);
     else if (rewrites)
         printf("%u cuts, %u bad (file states seen: %u synced content, %u empty, %u newer "
                "content)\n", cuts, bad, seen_old, seen_empty, seen_new);
@@ -559,7 +698,7 @@ int main(int argc, char **argv) {
     return bad != 0;
 
 usage:
-    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites] [--mode off|close|sync] "
+    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites | --soak] [--mode off|close|sync] "
                     "[--kb N] [--blocks N] [--stride S --offset O]\n");
     return 2;
 }

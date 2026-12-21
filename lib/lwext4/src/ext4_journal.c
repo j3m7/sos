@@ -1405,7 +1405,7 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
  * Changed by SOS (lib/lwext4/SOS-CHANGES.md): returns ENOMEM when its block
  * buffer can't be allocated, and the journal block's read error (ENOMEM from
  * the cache, or EIO), where it asserted; the journal keeps the error. */
-static int jbd_journal_flush_trans(struct jbd_trans *trans)
+static int __jbd_journal_flush_trans(struct jbd_trans *trans)
 {
 	struct jbd_buf *jbd_buf, *tmp;
 	struct jbd_journal *journal = trans->journal;
@@ -1449,6 +1449,25 @@ static int jbd_journal_flush_trans(struct jbd_trans *trans)
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the walk above and the purge's
+ * hold a transaction's records and the saved next one. No shake may run under
+ * them (dont_shake), and no trim may write a block to its place (journal_walk:
+ * that ends a buffer's write, which frees the records the walk holds).
+ * Dropping clean blocks is no danger to them, and is allowed. */
+static int jbd_journal_flush_trans(struct jbd_trans *trans)
+{
+	struct ext4_bcache *bc = trans->journal->jbd_fs->bdev->bc;
+	/* Not inside a shake's or a flush's callback: those hold a buffer
+	 * the walk would let go. There nothing is trimmed at all. */
+	bool outer = !bc->dont_shake;
+	if (outer)
+		bc->dont_shake = bc->journal_walk = true;
+	int r = __jbd_journal_flush_trans(trans);
+	if (outer)
+		bc->dont_shake = bc->journal_walk = false;
+	return r;
+}
+
 static void
 jbd_journal_skip_pure_revoke(struct jbd_journal *journal,
 			     struct jbd_trans *trans)
@@ -1464,10 +1483,10 @@ jbd_journal_skip_pure_revoke(struct jbd_journal *journal,
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): returns a flush's error, and
  * stops there. */
-int
-jbd_journal_purge_cp_trans(struct jbd_journal *journal,
-			   bool flush,
-			   bool once)
+static int
+__jbd_journal_purge_cp_trans(struct jbd_journal *journal,
+			     bool flush,
+			     bool once)
 {
 	struct jbd_trans *trans;
 	if (journal->error)
@@ -1514,6 +1533,23 @@ jbd_journal_purge_cp_trans(struct jbd_journal *journal,
 			break;
 	}
 	return EOK;
+}
+
+int
+jbd_journal_purge_cp_trans(struct jbd_journal *journal,
+			   bool flush,
+			   bool once)
+{
+	struct ext4_bcache *bc = journal->jbd_fs->bdev->bc;
+	/* Not inside a shake's or a flush's callback: those hold a buffer
+	 * the walk would let go. There nothing is trimmed at all. */
+	bool outer = !bc->dont_shake;
+	if (outer)
+		bc->dont_shake = bc->journal_walk = true;
+	int r = __jbd_journal_purge_cp_trans(journal, flush, once);
+	if (outer)
+		bc->dont_shake = bc->journal_walk = false;
+	return r;
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction's buffers and

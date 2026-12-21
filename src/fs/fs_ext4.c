@@ -274,24 +274,24 @@ uint32_t fs_ext4_group_wait_ms(void) {
     return age >= group.ms ? 0 : group.ms - age;
 }
 
-// The clean blocks of lwext4's cache given back: the allocator's reclaim (ext4_mem_reclaim), so
-// that a request the budget would refuse is made again once, whatever asks (a read in a call,
-// a journal block in a commit, a transaction's records), and room_for()'s.
+// The allocator's reclaim (ext4_mem_reclaim): the clean blocks of lwext4's cache given back, so
+// that a request the budget would refuse is made again once, whatever asks (a read in a call, a
+// journal block in a commit, a transaction's records). Nothing is written here: an allocation
+// can be inside a walk of the journal's lists, which a write would change under it.
 static void reclaim_cache(void) {
     if (mounted)
-        ext4_cache_trim(MP);
+        ext4_cache_trim(MP, false);
 }
 
-// The budget has `need` bytes of room: the bytes held plus `need` fit it (ext4_mem.h; 0: no
-// budget). The clean blocks of lwext4's cache are given back first when they would make it so:
-// they hold memory only to save a read, and a call that needs room for the blocks it changes
-// has a use for it that they don't (docs/design/ext4.md, decision 33).
 static bool room_for(size_t need) {
     ext4_mem_stats_t s;
     ext4_mem_stats(&s);
     if (!s.budget || (s.now <= s.budget && s.budget - s.now >= need))
         return true;
-    reclaim_cache();
+    // Also the blocks committed groups left waiting for their checkpoint, written to their place
+    // first: at a call's start or a transaction's, where no walk of the journal is going on.
+    if (mounted)
+        ext4_cache_trim(MP, true);
     ext4_mem_stats(&s);
     return s.now <= s.budget && s.budget - s.now >= need;
 }
