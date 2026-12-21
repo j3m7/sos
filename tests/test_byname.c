@@ -24,6 +24,7 @@ typedef struct {
 static entry_t card[16];
 static int cards;
 static const char *cwd = "/home/alice";
+static size_t read_cap;             // the size of the last read asked
 static int stats, heads;            // calls: a name that isn't one never touches the card
 static char heads_of[8][BYNAME_PATH_MAX];
 
@@ -65,6 +66,7 @@ static int head(void *ctx, const char *path, char *buf, size_t cap, const char *
     if (heads < 8)
         snprintf(heads_of[heads], sizeof(heads_of[0]), "%s", path);
     heads++;
+    read_cap = cap;
     entry_t *e = at(path);
     CHECK(e && !e->dir);
     if (e->deny) {
@@ -307,22 +309,39 @@ TEST(any_other_shebang_is_refused) {
     CHECK_EQ(first("#!/home/alice/mylua\n", 20, shown), BYNAME_REFUSED);
 }
 
-TEST(a_first_line_that_fills_the_read_is_refused) {
-    // BYNAME_HEAD_MAX bytes and no end of line in them: a line too long to read whole, or the
-    // end of a file exactly that long. Either way not Lua.
-    char text[BYNAME_HEAD_MAX + 1];
+// A first line may have BYNAME_HEAD_MAX (64) bytes before its end; 65 are read to see the end.
+// `line` bytes of "#!/sys/bin/lua" and blanks, then `end` ('\n', or 0 for the end of the file).
+static byname_kind_t of_length(size_t line, char end) {
+    char text[BYNAME_READ_MAX + 32];
     memset(text, ' ', sizeof(text));
     memcpy(text, "#!/sys/bin/lua", 14);
+    size_t n = line;
+    if (end)
+        text[n++] = end;
+    if (n > BYNAME_READ_MAX)
+        n = BYNAME_READ_MAX;                    // what the caller's read gives
     char shown[BYNAME_SHOW_MAX + 1];
-    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_REFUSED);
-    text[BYNAME_HEAD_MAX - 1] = '\n';
-    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_LUA);
-    text[BYNAME_HEAD_MAX - 2] = '\n';                  // the line ends one byte earlier
-    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX, shown, sizeof(shown)), BYNAME_LUA);
+    return byname_first_line(text, n, shown, sizeof(shown));
+}
+
+TEST(a_first_line_of_64_bytes_is_read_whole_and_65_is_refused) {
+    CHECK_EQ(of_length(63, '\n'), BYNAME_LUA);
+    CHECK_EQ(of_length(64, '\n'), BYNAME_LUA);          // LF is the 65th byte read
+    CHECK_EQ(of_length(64, 0), BYNAME_LUA);             // the file ends after 64
+    CHECK_EQ(of_length(63, 0), BYNAME_LUA);
+    CHECK_EQ(of_length(65, '\n'), BYNAME_REFUSED);      // no end among the 65 bytes read
+    CHECK_EQ(of_length(65, 0), BYNAME_REFUSED);         // the read is full: it may go on
+    CHECK_EQ(of_length(80, '\n'), BYNAME_REFUSED);
+    // With CR LF: the CR is part of the 64.
+    char text[BYNAME_READ_MAX];
+    memset(text, ' ', sizeof(text));
     memcpy(text, "#!/sys/bin/lua", 14);
-    CHECK_EQ(byname_first_line(text, BYNAME_HEAD_MAX - 1, shown, sizeof(shown)), BYNAME_LUA);
+    text[BYNAME_HEAD_MAX - 1] = '\r';
+    text[BYNAME_HEAD_MAX] = '\n';
+    char shown[BYNAME_SHOW_MAX + 1];
+    CHECK_EQ(byname_first_line(text, BYNAME_READ_MAX, shown, sizeof(shown)), BYNAME_LUA);
     // A long interpreter line shows its first 40 bytes after the "#!".
-    char longline[BYNAME_HEAD_MAX];
+    char longline[BYNAME_READ_MAX];
     memset(longline, 'a', sizeof(longline));
     memcpy(longline, "#!", 2);
     CHECK_EQ(byname_first_line(longline, sizeof(longline), shown, sizeof(shown)), BYNAME_REFUSED);
@@ -391,6 +410,25 @@ TEST(a_long_first_line_is_an_unknown_interpreter) {
     CHECK(strstr(msg, "long: unknown interpreter '/sys/bin/lua") != NULL);
 }
 
+TEST(find_reads_one_byte_past_the_longest_line) {
+    reset();
+    char line64[BYNAME_READ_MAX + 1], line65[BYNAME_READ_MAX + 2];
+    memset(line64, ' ', sizeof(line64));
+    memcpy(line64, "#!/sys/bin/lua", 14);
+    line64[BYNAME_HEAD_MAX] = '\n';
+    line64[BYNAME_HEAD_MAX + 1] = '\0';
+    memcpy(line65, line64, sizeof(line64));
+    line65[BYNAME_HEAD_MAX] = ' ';
+    line65[BYNAME_HEAD_MAX + 1] = '\n';
+    line65[BYNAME_HEAD_MAX + 2] = '\0';
+    file("/var/bin/ok", line64);
+    file("/var/bin/long", line65);
+    CHECK_EQ(find("ok", NULL, 0), BYNAME_LUA);
+    CHECK_EQ(read_cap, (size_t)BYNAME_READ_MAX);
+    CHECK_EQ(find("long", NULL, 0), BYNAME_REFUSED);
+    CHECK(strstr(msg, "long: unknown interpreter") != NULL);
+}
+
 TEST(a_name_in_a_message_is_cut) {
     reset();
     char name[BYNAME_NAME_MAX + 1];
@@ -417,6 +455,7 @@ TEST(the_first_line_is_read_once_and_only_that_much) {
     CHECK_EQ(find("plot", NULL, 0), BYNAME_LUA);
     CHECK_EQ(heads, 1);
     CHECK_EQ(BYNAME_HEAD_MAX, 64);
+    CHECK_EQ(BYNAME_READ_MAX, 65);
 }
 
 TEST_MAIN(
@@ -435,12 +474,13 @@ TEST_MAIN(
     RUN(a_lua_first_line);
     RUN(no_shebang_is_a_shell_script);
     RUN(any_other_shebang_is_refused);
-    RUN(a_first_line_that_fills_the_read_is_refused);
+    RUN(a_first_line_of_64_bytes_is_read_whole_and_65_is_refused);
     RUN(what_is_shown_is_printable);
     RUN(find_says_what_a_file_is);
     RUN(a_shell_script_takes_no_words);
     RUN(an_unknown_interpreter_is_refused_with_the_line);
     RUN(a_long_first_line_is_an_unknown_interpreter);
+    RUN(find_reads_one_byte_past_the_longest_line);
     RUN(a_name_in_a_message_is_cut);
     RUN(an_unreadable_file_is_refused_with_the_reason);
     RUN(the_first_line_is_read_once_and_only_that_much);

@@ -23,11 +23,16 @@
 
 // --- what byname_fs.c needs around it ---------------------------------------------------------
 
+// Is a card mounted now? The lookup asks this and never mounts one: sdcard_mount_retry() (which
+// would start the driver and the mount) is here to be counted, and must stay at 0.
 static bool mounted = true;
 static int mount_asks;
+bool sdcard_mounted(void) {
+    return mounted;
+}
 bool sdcard_mount_retry(void) {
     mount_asks++;
-    return mounted;
+    return true;
 }
 
 // files.c's rule, stood in for: root's record for root, alice's (1000) and bob's (1001) own,
@@ -204,7 +209,7 @@ TEST(no_card_or_a_card_that_is_not_adopted_is_no_place_to_look) {
     mounted = false;
     CHECK_EQ(look("plot", 0), BYNAME_NOT);
     CHECK_EQ(look("/var/bin/plot", 0), BYNAME_NOT);
-    CHECK(mount_asks == 2);
+    CHECK_EQ(mount_asks, 0);                            // a typo never mounts a card
     mounted = true;
     fs_set_card_owners(FS_OWNERS_NONE);                 // made before owners
     CHECK_EQ(look("plot", 0), BYNAME_NOT);
@@ -214,6 +219,37 @@ TEST(no_card_or_a_card_that_is_not_adopted_is_no_place_to_look) {
     CHECK_EQ(look("plot", 0), BYNAME_NOT);
     fs_set_card_owners(FS_OWNERS_OURS);
     CHECK_EQ(look("plot", 0), BYNAME_LUA);
+}
+
+TEST(a_users_bin_is_searched_only_while_the_home_is_theirs) {
+    card();
+    dir("/var", 0755, 0);
+    dir("/var/bin", 0755, 0);
+    dir("/home", 0755, 0);
+    dir("/home/alice", 0755, 999);                      // the old alice's, traversable: not 1000's
+    dir("/home/alice/bin", 0755, 999);
+    put("/home/alice/bin/plot", 0755, 999, LUA);
+    put("/var/bin/plot", 0755, 0, "echo system\n");
+    CHECK_EQ(look("plot", 0), BYNAME_SH);               // /var/bin's, not the old home's
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    CHECK_EQ(look("./plot", 0), BYNAME_NOT);            // a path still names a file: the cwd's
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);   // root hands it over
+    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/home/alice/bin/plot"));
+    // A file where the home should be, and no home at all: /var/bin alone.
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    fs_set_card_owners(FS_OWNERS_OURS);
+    dir("/var", 0755, 0);
+    dir("/var/bin", 0755, 0);
+    dir("/home", 0755, 0);
+    put("/home/alice", 0755, 1000, "not a directory\n");
+    put("/var/bin/plot", 0755, 0, LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/var/bin/plot"));
+    as(1001, "bob");                                    // bob has no home yet
+    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK(!strcmp(path, "/var/bin/plot"));
 }
 
 TEST(a_word_that_cannot_be_a_name_does_not_touch_the_card) {
@@ -236,5 +272,6 @@ TEST_MAIN(
     RUN(a_file_found_but_not_readable_stops_the_search_with_the_reason);
     RUN(a_word_with_a_slash_is_relative_to_the_working_directory);
     RUN(no_card_or_a_card_that_is_not_adopted_is_no_place_to_look);
+    RUN(a_users_bin_is_searched_only_while_the_home_is_theirs);
     RUN(a_word_that_cannot_be_a_name_does_not_touch_the_card);
 )

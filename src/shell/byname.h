@@ -17,7 +17,8 @@
 #include <stddef.h>
 
 #define BYNAME_NAME_MAX 32          // bytes in a name
-#define BYNAME_HEAD_MAX 64          // bytes of a file read to learn its first line
+#define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
+#define BYNAME_READ_MAX (BYNAME_HEAD_MAX + 1)   // bytes read to learn it: one more, to see its end
 #define BYNAME_SHOW_MAX 40          // bytes of an unknown interpreter's line shown
 #define BYNAME_PATH_MAX 256         // a resolved path (the most `lua` takes)
 #define BYNAME_MSG_MAX 160          // a refusal's words
@@ -42,11 +43,11 @@ typedef enum {
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.
 bool byname_name_ok(const char *word);
 
-// What the first `n` bytes of a file say (`n` <= BYNAME_HEAD_MAX; fewer than BYNAME_HEAD_MAX means
+// What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
 // the end of the file was read): BYNAME_LUA for a first line of `#!`, spaces or tabs,
 // "/sys/bin/lua", spaces or tabs, an optional CR, and then LF or the end of the file; BYNAME_SH
 // for a file that doesn't start with `#!`; BYNAME_REFUSED for any other `#!` line (options after
-// the path, another interpreter, a line too long to read whole), with `shown` (`size` bytes) the
+// the path, another interpreter, a line over BYNAME_HEAD_MAX bytes), with `shown` (`size` bytes) the
 // first BYNAME_SHOW_MAX bytes after the `#!` and its blanks, up to the end of the line, any byte
 // that isn't printable ASCII shown as '?'. `shown` is "" for the other two.
 byname_kind_t byname_first_line(const char *head, size_t n, char *shown, size_t size);

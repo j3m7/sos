@@ -6,6 +6,7 @@
 // are the questions it asks of the card, each as the shell's user (files_cred()), so a directory
 // or file the user may not reach is passed over or refused with the layer's own reason.
 
+#include <stdio.h>
 #include <string.h>
 
 #include "core/heaptag.h"
@@ -63,18 +64,36 @@ static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     return path_resolve(l->sh->cwd, word, path, size);
 }
 
+// Is /home/<name> a directory of the shell's user, as `cd` with no argument asks (files_home_dir())?
+// A home left to someone else (a user removed and added again has a new uid, permissions.md §5)
+// is root's to settle, and its `bin` is not searched. The fs_stat_t (288 bytes) is this frame's alone.
+static __attribute__((noinline)) bool home_is_theirs(const fs_cred_t *who, uint16_t uid,
+                                                     const char *name) {
+    char home[BYNAME_PATH_MAX];
+    int n = snprintf(home, sizeof(home), BYNAME_HOME_DIR "/%s", name);
+    if (n < 0 || (size_t)n >= sizeof(home))
+        return false;
+    fs_stat_t st;
+    return fs_stat(who, home, &st) == FS_OK && st.kind == FS_KIND_DIR && st.uid == uid;
+}
+
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
                            char *msg, size_t msize) {
     if (!sh || !word || (!strchr(word, '/') && !byname_name_ok(word)))
-        return BYNAME_NOT;                      // not a name: the card isn't touched
-    // Nothing to look in: no card, or one that isn't adopted (permissions.md §6), where root's
-    // credential would still get through. Quietly: a mistyped word logs nothing.
-    if (!sdcard_mount_retry() || fs_card_not_adopted())
+        return BYNAME_NOT;                      // not a name: the card isn't looked at
+    // Nothing to look in: no card mounted now, or one that isn't adopted (permissions.md §6),
+    // where root's credential would still get through. Never mounts one: a mistyped word must
+    // not start the driver or the mount (its repair and sweep); `sd mount` and the card's own
+    // detection do that.
+    if (!sdcard_mounted() || fs_card_not_adopted())
         return BYNAME_NOT;
     lookup_t l = {sh, files_cred(sh)};
     static const byname_card_t card = {is_file, head, resolve};
-    // The user whose `bin` comes first: root's shell and one with no user have none.
-    const char *user = !shell_user_is_root(sh->uid) && sh->uid != SHELL_UID_NOBODY && sh->user[0]
-                           ? sh->user : NULL;
+    // The user whose `bin` comes first: root's shell and one with no user have none, nor does a
+    // user whose home isn't theirs.
+    const char *user = NULL;
+    if (!shell_user_is_root(sh->uid) && sh->uid != SHELL_UID_NOBODY && sh->user[0] &&
+        home_is_theirs(l.who, sh->uid, sh->user))
+        user = sh->user;
     return byname_find(word, user, nwords, &card, &l, path, psize, msg, msize);
 }

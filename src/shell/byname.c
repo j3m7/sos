@@ -41,7 +41,7 @@ byname_kind_t byname_first_line(const char *head, size_t n, char *shown, size_t 
             j++;
         if (j < n && head[j] == '\n')
             return BYNAME_LUA;
-        if (j == n && n < BYNAME_HEAD_MAX)      // the end of the file; a full read may go on
+        if (j == n && n < BYNAME_READ_MAX)      // the end of the file; a full read may go on
             return BYNAME_LUA;
     }
     if (shown && size) {
@@ -61,7 +61,7 @@ byname_kind_t byname_first_line(const char *head, size_t n, char *shown, size_t 
 // `msg` (unreadable, another interpreter, words given to a shell script).
 static byname_kind_t classify(const char *word, int nwords, const byname_card_t *card, void *ctx,
                               const char *path, char *msg, size_t msize) {
-    char head[BYNAME_HEAD_MAX];
+    char head[BYNAME_READ_MAX];
     const char *why = "can't be read";
     int n = card->head(ctx, path, head, sizeof(head), &why);
     if (n < 0) {
