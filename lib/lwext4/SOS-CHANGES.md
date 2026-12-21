@@ -526,3 +526,18 @@ both made inside `ext4_fopen2()`'s write-back bracket (an emptying open with a g
 above). Found by the review's random workload with power cuts; the regression test is
 `grouped_emptying_open_leaves_no_checkpoint_waiting` in `tests/test_fs_ext4.c`. Now the
 question is asked where the answer is used, after the callback.
+
+### `src/ext4_bcache.c`, `src/ext4.c`, `include/ext4_bcache.h`, `include/ext4.h`: the clean cache given back (`ext4_cache_trim()`)
+
+docs/design/ext4.md §12, 33. SOS's addition; offer upstream as an option.
+
+lwext4 keeps up to `CONFIG_BLOCK_DEV_CACHE_SIZE` blocks of what it read and drops one only when
+the cache is full by count, never because an allocation was refused. With the board's 64 KB
+budget and 4 KB blocks, a cache full of clean blocks held half of it, and a call that changed
+eight blocks (a `mkdir` four directories deep) plus the commit of its group found the other half
+too small: the commit's journal block was refused (`ENOMEM`), which sets `write_error` and
+leaves the card read-only (found by the permissions soak on dev-1, 2026-12-20).
+`ext4_bcache_trim()` drops every buffer that nothing holds, is clean and has no write waited on;
+`ext4_cache_trim()` does it for a mount. Nothing is written. SOS's backend calls it when the
+budget's room is short, before it refuses a transaction or commits a group
+(`room_for()` in `src/fs/fs_ext4.c`).

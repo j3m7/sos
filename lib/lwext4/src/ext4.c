@@ -825,6 +825,14 @@ int ext4_trans_group_blocks(const char *mount_point)
 	return mp->fs.curr_trans->data_cnt;
 }
 
+size_t ext4_cache_trim(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp || !mp->mounted || !mp->fs.bdev)
+		return 0;
+	return ext4_bcache_trim(mp->fs.bdev->bc);
+}
+
 void ext4_trans_group_abort(const char *mount_point)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);

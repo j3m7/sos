@@ -176,6 +176,20 @@ void ext4_bcache_mark_drop(struct ext4_bcache *bc)
 			ext4_bcache_set_flag(buf, BC_DROP);
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_bcache.h. */
+size_t ext4_bcache_trim(struct ext4_bcache *bc)
+{
+	struct ext4_buf *buf, *tmp;
+	size_t dropped = 0;
+	RB_FOREACH_SAFE(buf, ext4_buf_lru, &bc->lru_root, tmp) {
+		if (ext4_bcache_test_flag(buf, BC_DIRTY) || buf->end_write)
+			continue;
+		ext4_bcache_drop_buf(bc, buf);
+		dropped++;
+	}
+	return dropped;
+}
+
 void ext4_bcache_drop_buf(struct ext4_bcache *bc, struct ext4_buf *buf)
 {
 	/* Warn on dropping any referenced buffers.*/

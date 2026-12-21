@@ -30,7 +30,8 @@
 //     FS_ROFS and stamps nothing, and the unmount writes nothing (ext4_umount_drop()), so the
 //     next mount replays the log. fs_ext4_read_only() says why.
 //   - The budget (decision 33): ext4_trans_start_hook refuses a transaction unless the bytes
-//     held plus FS_EXT4_RESERVE fit the allocator's budget (ext4_mem.h). The first transaction of
+//     held plus FS_EXT4_RESERVE fit the allocator's budget (ext4_mem.h), after the clean blocks
+//     of lwext4's cache are given back (room_for()). The first transaction of
 //     a call refused so is FS_NOMEM with the card still writable; a later one leaves the call's
 //     work part done, and the card read-only.
 //   - Errors (§4.2): lwext4's errno values mapped (map()); EIO is FS_IO when the card failed a
@@ -273,6 +274,21 @@ uint32_t fs_ext4_group_wait_ms(void) {
     return age >= group.ms ? 0 : group.ms - age;
 }
 
+// The budget has `need` bytes of room: the bytes held plus `need` fit it (ext4_mem.h; 0: no
+// budget). The clean blocks of lwext4's cache are given back first when they would make it so:
+// they hold memory only to save a read, and a call that needs room for the blocks it changes
+// has a use for it that they don't (docs/design/ext4.md, decision 33).
+static bool room_for(size_t need) {
+    ext4_mem_stats_t s;
+    ext4_mem_stats(&s);
+    if (!s.budget || (s.now <= s.budget && s.budget - s.now >= need))
+        return true;
+    if (mounted)
+        ext4_cache_trim(MP);
+    ext4_mem_stats(&s);
+    return s.now <= s.budget && s.budget - s.now >= need;
+}
+
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
 // fails sets the device's write_error, which call_end() reads: the caller is inside a call.
 static int group_commit(void) {
@@ -326,9 +342,7 @@ static void group_join(group_use_t use) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        ext4_mem_stats_t s;
-        ext4_mem_stats(&s);
-        bool short_of = s.budget && (s.now > s.budget || s.budget - s.now < FS_EXT4_RESERVE);
+        bool short_of = !room_for(FS_EXT4_RESERVE);
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of)
@@ -385,9 +399,7 @@ static uint32_t time_hook(void) {
 static int trans_hook(void) {
     if (call_trans && ext4_mount_fs(MP)->trans_changed)
         call_changed = true;
-    ext4_mem_stats_t s;
-    ext4_mem_stats(&s);
-    if (s.budget && (s.now > s.budget || s.budget - s.now < FS_EXT4_RESERVE)) {
+    if (!room_for(FS_EXT4_RESERVE)) {
         if (call_changed)
             call_refused_late = true;
         return ENOMEM;
