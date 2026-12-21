@@ -632,11 +632,31 @@ class Soak:
         os.replace(tmp, self.state_path)
 
     # the slot, and Ctrl-C
+    # Waits between asks when lock.sh gives no answer (a loaded host: 12-21, load average 79, ended
+    # a 12 h soak at 10.8 h): about 2 minutes in all. A definite "not ours" never waits.
+    SLOT_RETRY_S = (5, 15, 30, 60)
+    sleep = staticmethod(time.sleep)
+
     def slot_ok(self):
-        """Whether the run still holds the board's slot (lock.sh asked, with a limit on the wait)."""
-        why = boardio.slot_holder_check(self.args.who, self.board_name, timeout=20)
-        if why:
+        """Whether the run still holds the board's slot (lock.sh asked, with a limit on the wait).
+        A definite answer that it isn't ours is final. No answer is asked again after growing
+        waits (SLOT_RETRY_S), sending nothing to the board; ours once confirmed, else not."""
+        waits = iter(self.SLOT_RETRY_S)
+        while True:
+            why, answered = boardio.slot_holder_answer(self.args.who, self.board_name, timeout=20)
+            if why is None:
+                if self.slot_why:
+                    self.log("slot: confirmed ours again")
+                break
             self.log(f"slot: {why}")
+            wait = next(waits, None) if not answered else None
+            if wait is None:
+                break
+            self.log(f"slot: no answer, asking again in {wait} s")
+            self.slot_why = why
+            self.sleep(wait)
+            if self.stop:
+                raise Stopped()
         self.slot_why = why
         return why is None
 

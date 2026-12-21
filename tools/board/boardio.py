@@ -127,27 +127,41 @@ def console_port(board):
     return f"/dev/serial/by-id/usb-Raspberry_Pi_Pico_{board['serial']}-if00"
 
 
+def slot_holder_answer(who, board, lock=None, timeout=None):
+    """slot_holder_check() with the kind of answer: (None, True) if `who` holds `board`'s slot;
+    (why, True) for a definite answer that it doesn't (held by someone else, or free); (why,
+    False) for no answer at all (lock.sh timed out, couldn't run, or failed without naming a
+    holder), which a long run may ask again."""
+    lock = lock or os.path.join(_HERE, "lock.sh")
+    try:
+        st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True,
+                            timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"lock.sh holder --board {board} gave no answer in {timeout} s", False
+    except OSError as e:
+        return f"lock.sh holder --board {board} didn't run: {e}", False
+    if st.returncode == 3:
+        return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \
+               "--expect <time>", True
+    holder = st.stdout.strip()
+    if st.returncode != 0 and not holder:
+        return f"lock.sh holder --board {board} failed (status {st.returncode}): " \
+               f"{st.stderr.strip()[:200]!r}", False
+    if st.returncode != 0 or holder != who:
+        return f"{board} is held by {holder!r}, not {who!r}: wait for the slot, or pass " \
+               "--who as you hold it", True
+    return None, True
+
+
 def slot_holder_check(who, board, lock=None, timeout=None):
     """Whether `who` holds `board`'s slot: None if so, else why not (a line to print).
 
     Asks `lock.sh holder`, which prints the holder's name alone, and compares it exactly, as
     tools/board/boards.sh does for flash.sh: `--who Alice` doesn't pass while "Alice Smith" holds
     the slot (#550). `lock`: lock.sh's path (default: beside this file); `timeout`: seconds
-    to wait for lock.sh (a run that goes on for hours asks again and again; None: no limit)."""
-    lock = lock or os.path.join(_HERE, "lock.sh")
-    try:
-        st = subprocess.run([lock, "holder", "--board", board], capture_output=True, text=True,
-                            timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return f"lock.sh holder --board {board} gave no answer in {timeout} s"
-    if st.returncode == 3:
-        return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \
-               "--expect <time>"
-    holder = st.stdout.strip()
-    if st.returncode != 0 or holder != who:
-        return f"{board} is held by {holder!r}, not {who!r}: wait for the slot, or pass " \
-               "--who as you hold it"
-    return None
+    to wait for lock.sh (a run that goes on for hours asks again and again; None: no limit).
+    slot_holder_answer() says whether a "no" was a definite one."""
+    return slot_holder_answer(who, board, lock, timeout)[0]
 
 
 def private_file_check(path):
@@ -391,7 +405,7 @@ class Ssh(_Channel):
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
         self.drain(quiet=0.5, limit=3.0)
-        name = self._login_name()
+        name = self.name = self._login_name()
         self.top = "" if name == "root" else f"/home/{name}"
 
     def close(self):
