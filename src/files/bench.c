@@ -521,8 +521,9 @@ void bench_summary(const bench_t *b, void (*emit)(void *arg, const char *piece, 
     sink_put(&s, piece);
     const char *run = b->result == BENCH_RUN_OK ? "ok"
                     : b->result == BENCH_RUN_STOPPED ? "stopped" : "failed";
+    uint64_t region_at = b->region_first + b->card_offset;
     snprintf(piece, sizeof piece, "region_at=%llu erase=%u erase_ms=%llu cleanup=%s bad=%u run=%s ",
-             (unsigned long long)(b->region_first + b->card_offset), b->erased_first ? 1u : 0u,
+             (unsigned long long)region_at, b->erased_first ? 1u : 0u,
              (unsigned long long)(b->erase_us / 1000), clean_word(b->cleaned),
              (unsigned)b->bad_total, run);
     sink_put(&s, piece);
@@ -588,8 +589,9 @@ bool bench_whole_ok(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *b
     }
     for (unsigned i = 0; i < n; i++) {
         // The superblock is 1024 bytes in; its magic, 0xEF53, 56 bytes into it.
-        if (!read(ctx, start[i] + 2, 1, buf)) {
-            snprintf(why, why_len, "sector %llu can't be read", (unsigned long long)(start[i] + 2));
+        uint64_t sb = start[i] + 2;
+        if (!read(ctx, sb, 1, buf)) {
+            snprintf(why, why_len, "sector %llu can't be read", (unsigned long long)sb);
             return false;
         }
         if (buf[56] == 0x53 && buf[57] == 0xEF) {
