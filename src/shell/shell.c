@@ -2967,6 +2967,7 @@ static const shell_word_t sd_words[] = {
     {"mount", NULL, SHELL_ROOT},
     {"unmount", NULL, SHELL_ROOT},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
+    {"trim", (const shell_word_t[]){W("dry"), END}, SHELL_ROOT},
     {"group", sd_group_words, 0},
 #ifdef SOS_TEST_COMMANDS
     {"fault", (const shell_word_t[]){W("fail"), W("reboot"), W("read"), W("off"), END},

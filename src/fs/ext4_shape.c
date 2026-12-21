@@ -78,6 +78,7 @@
 #define JSB_BLOCKSIZE       0x0C
 #define JSB_MAXLEN          0x10
 #define JSB_FIRST           0x14
+#define JSB_START           0x1C
 #define JSB_FEATURE_INCOMPAT 0x28
 #define JSB_SIZE            0x400u
 #define JBD_MAGIC           0xC03B3998u
@@ -238,10 +239,12 @@ static ext4_shape_t journal_map(const geom_t *g, const uint8_t *ib, uint64_t cou
     return left ? EXT4_SHAPE_JOURNAL : EXT4_SHAPE_OK;
 }
 
-ext4_shape_t ext4_shape_check(const ext4_shape_want_t *want, ext4_shape_read_fn read, void *ctx,
-                              char *why, size_t why_len)
+ext4_shape_t ext4_shape_check_info(const ext4_shape_want_t *want, ext4_shape_read_fn read,
+                                   void *ctx, char *why, size_t why_len, ext4_shape_info_t *info)
 {
     uint8_t sb[SB_SIZE];
+    if (info)
+        *info = (ext4_shape_info_t){ 0 };
     char names[96];
 
     _Static_assert(SB_DESC_SIZE + 2 <= SB_SIZE, "the fields read lie in the bytes read");
@@ -260,6 +263,8 @@ ext4_shape_t ext4_shape_check(const ext4_shape_want_t *want, ext4_shape_read_fn 
     uint32_t compat = le32(sb + SB_FEATURE_COMPAT);
     uint32_t incompat = le32(sb + SB_FEATURE_INCOMPAT);
     uint32_t ro = le32(sb + SB_FEATURE_RO);
+    if (info)
+        info->needs_recovery = (incompat & INCOMPAT_RECOVER) != 0;
     if (incompat & ~(INCOMPAT_NEED | INCOMPAT_RECOVER)) {
         flag_names(names, sizeof names, incompat & ~(INCOMPAT_NEED | INCOMPAT_RECOVER),
                    incompat_names);
@@ -359,5 +364,13 @@ ext4_shape_t ext4_shape_check(const ext4_shape_want_t *want, ext4_shape_read_fn 
         return refuse(EXT4_SHAPE_JOURNAL, why, why_len, "the journal's superblock disagrees");
     if (jtype == JBD_SB_V2 && (be32(jsb + JSB_FEATURE_INCOMPAT) & ~JBD_INCOMPAT_KNOWN))
         return refuse(EXT4_SHAPE_JOURNAL, why, why_len, "journal features SOS doesn't know");
+    if (info)
+        info->journal_in_use = be32(jsb + JSB_START) != 0;
     return EXT4_SHAPE_OK;
+}
+
+ext4_shape_t ext4_shape_check(const ext4_shape_want_t *want, ext4_shape_read_fn read, void *ctx,
+                              char *why, size_t why_len)
+{
+    return ext4_shape_check_info(want, read, ctx, why, why_len, NULL);
 }

@@ -56,6 +56,7 @@
 #include "files/owners.h"
 #include "cron/cron.h"
 #include "files/sd_probe.h"
+#include "files/sd_trim.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
@@ -2112,6 +2113,19 @@ static void cmd_probe(shell_t *sh, const char *arg, bool extra) {
     sd_probe_command(sh, arg, extra);
 }
 
+// `sd trim [dry]` (experimental): root's, as `sd scan`; the rest is the frame's and the trim's
+// (files/sd_trim.c).
+static void cmd_trim(shell_t *sh, const char *arg, bool extra) {
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, "sd trim");
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    shell_log_change(sh, "sd: trim asked%s%s", arg ? " " : "", arg ? arg : "");
+    sd_trim_command(sh, arg, extra);
+}
+
 void sdcard_say_held(shell_t *sh) {
     say_card(sh, CARD_SAY_ASK, false);
 }
@@ -2239,6 +2253,8 @@ static sdcard_hold_mode_t hold_mode;
 static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
 static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
+// What the card said of its erase (sdcard_hold_erase_info()): the driver's wait comes from it.
+static sd_erase_info_t erase_cache;
 
 // "<job> running": the `card` health check's busy, and `poweroff`'s (card-jobs.md §5.6).
 // Core 0 only.
@@ -2277,6 +2293,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     hold_task = task;
     hold_who = who;
     hold_raw_sectors = hold_volume_sectors = 0;
+    memset(&erase_cache, 0, sizeof(erase_cache));
     fs_unmount();                               // nothing left for a path call to mount
     // Initialized again for real, so a card swapped since it was last up (no card detect, a
     // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
@@ -2347,6 +2364,55 @@ bool sdcard_hold_write(uint64_t lba, uint32_t count, const uint8_t *buf) {
 bool sdcard_hold_sync(void) {
     return holding && !(card.state.m_Status & STA_NOINIT) &&
            card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+// The driver's wait for an erase, from core 1: the heartbeat (the watchdog is core 0's).
+void sd_erase_busy_hook(void) {
+    if (get_core_num() == 1)
+        core1_task.beats++;
+    else
+        wdog_feed();
+}
+
+bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
+    *info = (sdcard_erase_info_t){0};
+    memset(&erase_cache, 0, sizeof(erase_cache));
+    if (!holding || hold_stop || hold_mode != SDCARD_HOLD_VOLUME || !card.erase_info)
+        return false;
+    bool has = card.erase_info(&card, &erase_cache);
+    info->has_erase = has;
+    info->ssr_ok = erase_cache.ssr_ok;
+    info->discard = erase_cache.ssr_ok && erase_cache.discard_support;
+    info->au_sectors = erase_cache.ssr_ok ? erase_cache.au_sectors : 0;
+    info->volume_offset = card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0;
+    return true;
+}
+
+bool sdcard_hold_erase(uint64_t lba, uint32_t count, bool *discarded) {
+    if (discarded)
+        *discarded = false;
+    if (hold_mode != SDCARD_HOLD_VOLUME || !card.erase ||
+        !hold_reaches(lba, count, hold_volume_sectors))
+        return false;
+    // The card's sectors: the volume's from the header's end, so the header (sectors 0 to
+    // SDCRYPT_OFFSET - 1, its backup at SDCRYPT_BACKUP among them) is out of reach of any `lba`.
+    uint64_t first = lba + (card_kind == KIND_ENCRYPTED ? SDCRYPT_OFFSET : 0);
+    if (first + count > hold_raw_sectors)
+        return false;
+    readahead_drop(&ra);                        // the card's sectors change under it
+    if (card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
+        return false;
+    block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache,
+                                   erase_cache.ssr_ok && erase_cache.discard_support, discarded);
+    if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
+        SDSTAT_COUNT(failed_writes, 1);
+        sdstat.last_error = (int)r;
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu failed (%d)",
+               (unsigned long)count, (unsigned long)first, (int)r);
+        note_failure(r);
+        return false;
+    }
+    return true;
 }
 
 bool sdcard_hold_stopped(void) {
@@ -2886,6 +2952,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_scan(sh, arg, arg2, strtok(NULL, " ") != NULL);
     else if (!strcmp(sub, "probe"))
         cmd_probe(sh, arg, arg2 != NULL);
+    else if (!strcmp(sub, "trim"))
+        cmd_trim(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "detect"))
         cmd_detect(sh, arg);
     else if (!strcmp(sub, "group"))
@@ -2921,7 +2989,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
+                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|trim [dry]|"
                           "detect|group"
                           SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);

@@ -18,6 +18,38 @@ To update from upstream, see docs/design/sd-vendor.md §4.
 
 Each change is marked in the code with `Changed by SOS` and this file's name.
 
+### `sd_driver/SPI/sd_card_spi.c`: erase (`sd trim`)
+
+Added, SOS's own (upstream has no erase): `sd_card_t` gains `erase_info()` and `erase()`, set in
+`sd_spi_ctor()` with the other methods, and `include/sd_erase.h` the `sd_erase_info_t` they fill
+(and `SD_ERASE_FALLBACK_MS`, 30 s). They are used by `sd trim` (docs/design/ext4.md §5.8).
+
+- **`erase_info()`** reads the CSD's command classes (class 5 is erase) and the SD Status
+  (ACMD13, 64 bytes): AU_SIZE (bits 431:428, in sectors by the specification's table),
+  ERASE_SIZE (423:408), ERASE_TIMEOUT (407:402), ERASE_OFFSET (401:400) and DISCARD_SUPPORT
+  (bit 313). A card without class 5 has no erase; a card whose status can't be read has the
+  class but no figures. Bit 313 is from the SD 5.0 specification's table as remembered, not
+  read from the text on dev-3's card: a card that doesn't take argument 1 is handled below.
+- **`erase()`** sends CMD32 (first sector), CMD33 (last) and CMD38 with argument 0 (erase) or 1
+  (discard, only when the caller was told the card supports it), then waits for the busy line and
+  asks CMD13. The card must be SDHC or SDXC (block addresses): the driver never inits an SDSC
+  card, and the call refuses one. An open multi-block write is stopped first. If a discard
+  fails, the same range is erased with argument 0 and the caller is told which was done.
+- **The wait** is the card's own figures, twice over, plus a second (ERASE_OFFSET + the units of
+  ERASE_SIZE AUs to cover the range, times ERASE_TIMEOUT), at least 3 s and at most 120 s;
+  `SD_ERASE_FALLBACK_MS` when the status gave none. `sd_cmd()`'s own 2 s wait for the busy line
+  is too short for CMD38 and is left as it is: `erase_wait()` polls the line itself.
+- **`sd_erase_busy_hook()`**, a weak function called about every 100 ms while waiting, which
+  `src/files/sdcard.c` overrides to feed core 1's heartbeat (or core 0's watchdog).
+
+`tests/test_sd_erase.c` runs the new functions against a card model, cut out of this file by
+`tests/CMakeLists.txt` as for the other tests here. The erase's range checks, wait and discard
+fallback are tested there; no real card's behaviour is: what an erased block reads as is the
+card's choice.
+
+The file's debug lines print `__LINE__`, so the insertion moves them (the `sd-bus` counter,
+CMakeLists.txt).
+
 ### `sd_driver/SPI/sd_card_spi.c`: a failed multi-block write resumes where the card stopped
 
 The same change as upstream PR #118 (issue #117), which upstream hasn't merged. Remove this entry

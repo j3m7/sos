@@ -36,6 +36,8 @@ typedef struct sd_card_t sd_card_t;
 #include "sd_status.h"
 #include "sd_card_constants.h"
 #include "sd_regs.h"
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase.
+#include "sd_erase.h"
 #include "util.h"
 
 #ifdef __cplusplus
@@ -102,6 +104,15 @@ struct sd_card_t {
                                    uint32_t ulSectorNumber, uint32_t ulSectorCount);
     block_dev_err_t (*sync)(sd_card_t *sd_card_p);
     uint32_t (*get_num_sectors)(sd_card_t *sd_card_p);
+
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase. erase_info() reads what the card
+    // says of its erase (CSD, SD Status): true when the card has an erase command class.
+    // erase() erases `count` sectors from `first` (CMD32, CMD33, CMD38), waits for the card, and
+    // checks its status; `info` (from erase_info(), or NULL) gives the wait; `discard` asks for
+    // CMD38's argument 1 (SD 5.0 discard), and *discarded says which was used.
+    bool (*erase_info)(sd_card_t *sd_card_p, sd_erase_info_t *info);
+    block_dev_err_t (*erase)(sd_card_t *sd_card_p, uint32_t first, uint32_t count,
+                             const sd_erase_info_t *info, bool discard, bool *discarded);
 
     // Useful when use_card_detect is false - call periodically to check for presence of SD card
     // Returns true if and only if SD card was sensed on the bus

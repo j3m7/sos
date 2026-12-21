@@ -677,6 +677,44 @@ figures (decision §12, 12):
 extended attributes; 6 KB), `CONFIG_EXT4_MOUNTPOINTS_COUNT` and `CONFIG_EXT4_BLOCKDEVS_COUNT` 1,
 `CONFIG_DEBUG_PRINTF` 0, asserts on and patched (§5.2).
 
+### 5.8 `sd trim` (experimental)
+
+`sd trim [dry]` erases the volume's free blocks on the card with the SD erase commands, as Linux's
+`fstrim` does; a card filled and emptied (dev-3's 2015 SDU1, filled to 7.5 GB) may write faster
+after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted file system:
+
+- **Only an unmounted card**, held for the job (`SDCARD_HOLD_VOLUME`: the volume's sectors,
+  decrypted on an encrypted card). A mounted or held card is refused by the frame.
+- **The log must be empty.** The job reads the superblock and the journal's superblock and
+  refuses if the volume needs recovery, the journal holds transactions or the error flag is
+  set, saying to mount the card once and unmount it. A clean `fs_unmount()` stops the journal
+  with a full checkpoint (§5.5), so on a card let go cleanly the on-card bitmaps are the truth;
+  no checkpoint or flush happens in the job, and nothing is written but erased.
+- **The free map** is read from the group descriptors and block bitmaps by `src/files/trim.c`,
+  which parses them itself (pure C, tested with the host file layer's images). Each group's
+  structures must lie inside it, clear of the superblock and descriptor copies, and be shown
+  used in the bitmap; the bitmap's free count must equal the descriptor's. A group with
+  BLOCK_UNINIT is skipped (lwext4 clears the flag at every mount, so an SOS volume rarely has
+  one). The journal's blocks are allocated in the bitmap, so they are never erased; the header,
+  its backup and the partition table lie outside the partition and are never in a range.
+- **Runs** of free blocks are made into sector ranges, aligned inward to the card's allocation
+  unit (from the SD Status; 4 MB when unknown) in card sectors (volume sector plus the
+  encryption header's 8192), and erased in chunks of 4 MB or one unit. Erased ranges are
+  discards when the card says it supports them, plain erases otherwise. Between chunks the job
+  checks for a stop (Ctrl-C, `kill`) and feeds core 1's heartbeat; after 3 failed chunks in a
+  row it gives up.
+- **What an erased block reads as** is the card's choice (0x00 or 0xFF, or anything). Nothing
+  reads a free block as data: lwext4 zeroes the blocks it takes without reading (directories,
+  extent blocks, the journal) and the file layer zero-fills a seek past the end of a file.
+  `tests/test_trim.c` erases with 0xFF, with zeros and with random bytes and checks e2fsck,
+  every file's content and new writes after each.
+- **Encrypted cards:** an erased block reads, through the key, as garbage rather than zeros, and
+  which blocks were erased shows the card's free map to someone holding the card; the job warns
+  and asks for `yes`.
+- **Not tested on a real card.** The erase commands are tested against a model of the card
+  (`tests/test_sd_erase.c`); the SD Status's bit positions, the timeout figures and whether a
+  cheap card honours the erase are what the first run on dev-3 shows.
+
 ## 6. What goes, and what stays
 
 Phase 4 deletes; each row was removed from this table as its step landed (§17), and the table

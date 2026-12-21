@@ -463,7 +463,8 @@ These are not planned. Each is a card job that would fit the frame:
 
 - **`sd test`** (the benchmark), which today makes everything else wait.
 - **Erasing the card** before a format (SD erase commands), if the driver can send them over
-  SPI.
+  SPI. The driver can now (`erase()`, lib/sdcard/SOS-CHANGES.md), and `sd trim` (ext4.md §5.8)
+  is the first user: a card job that erases the unmounted volume's free blocks.
 - **Repair** on the board (§8).
 
 ## 10. Size and cost
