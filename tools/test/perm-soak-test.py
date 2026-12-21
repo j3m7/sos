@@ -379,11 +379,14 @@ for gap, ok in ((0, True), (40, True), (10 ** 6, False)):
         soak, cmds = make_soak(tmp, "--fill")
         soak.board.shell = lambda user, g=gap: GapSh(user, cmds, g)
         soak.board.sftp = lambda user, lines, timeout=60: (1, "Failure") if "small2" in " ".join(lines) else (0, "")
+        why = ""
         try:
             soak.fill_steps("claude", "/home/claude/fill", tmp + "/big", 64, 8)
-            passed = True
-        except ps.SoakFailure:
-            passed = False
-        check(passed == ok, f"fill with a gap of {gap} small writes: {'passes' if ok else 'fails'}")
+        except ps.SoakFailure as e:
+            why = str(e)
+        check((not why) == ok, f"fill with a gap of {gap} small writes: {'passes' if ok else 'fails'}: {why}")
+        if not ok:
+            check("small writes went through on a full card" in why, f"the cap names the gap that never closed: {why}")
+ps.boardio.slot_holder_check = orig_holder
 
 sys.exit(failed)

@@ -957,14 +957,14 @@ class Soak:
                     self.checkpoint()
                 out = sh.run(f'echo "x" > {d}/s{j}')
                 kind = classify_shell(out)
-                if kind in ("full", "refused"):
+                if kind == "full":
                     break
                 if kind != "clean":
                     raise SoakFailure("fill", f"{user}: small write {j}: {out.strip()[:300]!r}")
             else:
                 raise SoakFailure("fill", f"{user}: {gap_files} small writes went through on a full card")
             out = sh.run(f'echo "x" > {d}/small')
-            if classify_shell(out) not in ("full", "refused"):
+            if classify_shell(out) != "full":
                 raise SoakFailure("fill", f"{user}: a small write on a full card: {out.strip()[:300]!r}")
             rc, err = self.board.sftp(user, [f"put {local}.small {d}/small2"])
             if rc == 0 and not err.strip():
