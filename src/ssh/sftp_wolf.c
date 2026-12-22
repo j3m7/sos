@@ -235,9 +235,9 @@ static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     return WS_SUCCESS;
 }
 
-// STAT, LSTAT, a listing's entries. As the FatFs port: a name whose next to last character is
-// ':', and "/" (any name under 3 characters that starts with '/', which takes in a one-letter
-// name at the root), are a directory with no size or time, unread.
+// STAT, LSTAT, a listing's entries. As the FatFs port: "/" (any name under 3 characters that
+// starts with '/', which takes in a one-letter name at the root) is a directory with no size or
+// time, unread. The port's drives ("0:/") went with FatFs: a ':' is a name's byte.
 static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *atr,
                               byte noFollow, void *heap) {
     int sz = (int)WSTRLEN(fileName);
@@ -245,7 +245,7 @@ static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *
     (void)noFollow;                     // the layer follows no link (ext4.md §4.7)
     (void)heap;
     WMEMSET(atr, 0, sizeof(WS_SFTP_FILEATRB));
-    if ((sz > 2 && fileName[sz - 2] == ':') || (sz < 3 && fileName[0] == WS_DELIM)) {
+    if (sz < 3 && fileName[0] == WS_DELIM) {
         atr->flags |= WOLFSSH_FILEATRB_PERM;
         atr->per |= 040000;
         return WS_SUCCESS;

@@ -91,7 +91,7 @@ const char *mail_folder_map(const char *name, size_t n, char delim, char *out, s
     if (b.full || b.len > MAIL_FOLDER_MAX)
         bad = "the name is too long for the card";
     else
-        bad = path_name_check(out);
+        bad = path_remote_name_check(out);
     if (bad && cap)
         out[0] = '\0';
     return bad;

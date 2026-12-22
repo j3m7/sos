@@ -13,20 +13,15 @@ static bool is_control(char c) {
 
 // --- names as printed --------------------------------------------------------------------------
 
-unsigned sums_name_flags(const char *name) {
-    unsigned flags = 0;
-    for (const char *p = name; *p; p++) {
-        if (*p == '\n' || *p == '\\')
-            flags |= SUMS_NAME_ESCAPED;
-        else if (is_control(*p))
-            flags |= SUMS_NAME_CONTROL;
-    }
-    return flags;
+bool sums_name_escaped(const char *name) {
+    return strpbrk(name, "\n\r\\") != NULL;
 }
 
 const char *sums_name_char(char c) {
     if (c == '\n')
         return "\\n";
+    if (c == '\r')
+        return "\\r";
     if (c == '\\')
         return "\\\\";
     return is_control(c) ? "?" : NULL;
@@ -128,6 +123,8 @@ static bool unescape(char *name) {
             *w++ = '\\';
         else if (*r == 'n')
             *w++ = '\n';
+        else if (*r == 'r')
+            *w++ = '\r';
         else
             return false;               // includes a '\' at the end
     }
@@ -199,8 +196,6 @@ bool sums_name_safe(const char *name) {
             if (*p == '\0')
                 return true;
             start = p + 1;
-        } else if (*p == ':' || is_control(*p)) {
-            return false;
         }
     }
 }

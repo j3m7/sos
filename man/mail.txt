@@ -139,8 +139,8 @@ DESCRIPTION
     (an attachment, by the part number 'mail read' lists) to
     /var/mail/<uid>/_saved/<name>/, decoded from the way it was sent: the file
     holds the attachment's own bytes. The file is named after the
-    attachment, made safe: no directories, none of the characters Windows
-    and FAT file names refuse, no hidden names; a part without a usable name
+    attachment, made safe: no directories, no control characters, no
+    hidden names; a part without a usable name
     is saved as part-<part>.<ext>. A forwarded message is saved whole, as
     .eml. When a file of that name exists, the new one is numbered
     (report-2.pdf, ...); -f replaces it instead. A file made at the chosen

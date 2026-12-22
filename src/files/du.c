@@ -85,7 +85,7 @@ static void line(shell_t *sh, const du_job_t *j, uint64_t bytes, uint64_t used, 
     int n = snprintf(head, sizeof(head), j->exact ? "%12s %12s  " : "%9s %9s  ", b, u);
     if (n > 0)
         shell_write(sh, head, (size_t)n < sizeof(head) ? (size_t)n : sizeof(head) - 1);
-    shell_write(sh, path, strlen(path));
+    files_put_name(sh, false, path);
     if (tail)
         shell_write(sh, tail, strlen(tail));
     shell_write(sh, "\n", 1);
@@ -93,10 +93,10 @@ static void line(shell_t *sh, const du_job_t *j, uint64_t bytes, uint64_t used, 
 
 static void say_error(shell_t *sh, const char *path, const char *name, const char *why) {
     shell_ewrite(sh, "du: ", 4);
-    shell_ewrite(sh, path, strlen(path));
+    files_put_name(sh, true, path);
     if (name) {
         shell_ewrite(sh, "/", 1);
-        shell_ewrite(sh, name, strlen(name));
+        files_put_name(sh, true, name);
     }
     shell_ewrite(sh, ": ", 2);
     shell_ewrite(sh, why, strlen(why));

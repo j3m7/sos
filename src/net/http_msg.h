@@ -94,7 +94,7 @@ const char *http_redirect_target(http_url_t *url, const char *location, bool all
 // The file name a URL's path suggests: its last segment (before any query), percent-decoded,
 // into out. Returns NULL, or what's wrong: no segment ("https://h/" or ".../dir/"), bad
 // percent-encoding, an encoded NUL, or a name that doesn't fit. The name isn't checked as a
-// file name here (files/path.h: path_name_check()).
+// file name here (files/path.h: path_remote_name_check()).
 const char *http_url_name(const char *path, char *out, size_t size);
 
 // --- requests ------------------------------------------------------------------------------------

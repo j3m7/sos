@@ -229,14 +229,16 @@ TEST(the_reader_opens_as_its_shell) {
     CHECK_EQ(cred_asks, LOST_FOUND(2u, 3u));        // / and /logs (and the twin's lost+found)
 }
 
-// A ':' or a control character in a directory to read refuses the line, in decision 25's words:
-// "invalid name".
-TEST(a_colon_or_a_control_character_refuses_the_line) {
+// ':' and control characters are a name's bytes (#1426): a directory so named is read, and one
+// that isn't there gives no match, as any other.
+TEST(a_colon_or_a_control_character_is_a_names_byte) {
     card();
-    CHECK_EXPANDS("cat a:b/*", "error: can't read /a:b: invalid name");
-    CHECK_EXPANDS("cat /logs:x/*.log", "error: can't read /logs:x: invalid name");
-    CHECK_EXPANDS("cat /lo\x01gs/*", "error: can't read /lo\x01gs: invalid name");
-    CHECK_EXPANDS("cat /none/*", "cat /none/*");    // any other missing directory: no match
+    CHECK_EXPANDS("cat a:b/*", "cat a:b/*");
+    CHECK_EXPANDS("cat /lo\x01gs/*", "cat /lo\x01gs/*");
+    CHECK_EXPANDS("cat /none/*", "cat /none/*");
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a:b"), FS_OK);
+    CHECK_EQ(fs_mem_put("/a:b/x\x01.log", "x", 1), FS_OK);
+    CHECK_EXPANDS("cat a:b/*", "cat a:b/x\x01.log");
 }
 
 TEST(no_card) {
@@ -255,7 +257,7 @@ int main(void) {
     RUN(a_slow_card_refuses_the_line);
     RUN(a_read_error_refuses_the_line);
     RUN(the_reader_opens_as_its_shell);
-    RUN(a_colon_or_a_control_character_refuses_the_line);
+    RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(no_card);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

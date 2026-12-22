@@ -91,8 +91,9 @@ DESCRIPTION
     'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as
     it is and the quote is left open for you to close: "cat 'my f" Tab gives
     "cat 'my file.txt". Case counts, as on the card itself (a name is its
-    bytes); names with control characters, with a space
-    at either end or two in a row, aren't offered, and Tab doesn't mount the
+    bytes); names with control characters or invalid UTF-8,
+    with a space at either end or two in a row, aren't offered (a wildcard
+    reaches them: 'rm bad?name'), and Tab doesn't mount the
     card. In a directory of more than 256 entries it lists what it read and
     says there is more.
 
@@ -242,7 +243,7 @@ PATTERNS
     escape one to keep it as it is: 'cat "*"'.
 
     A pattern that matches nothing is passed on as typed, and the command
-    refuses it: 'cat: *.log: invalid name'. A match that starts with '-' or
+    refuses it: 'cat: *.log: no such file'. A match that starts with '-' or
     is all digits gets './' in front, so it is never taken as an option or a
     count. The file of '>', '>>' and '| tee', tar's archive, tar's '-C'
     directory and the last path of cp and mv must match one name; several

@@ -31,23 +31,19 @@ static void check_line(const char *line, size_t len) {
         MUST(e.name > copy && e.name < copy + len);
         size_t n = strlen(e.name);
         MUST(n > 0 && e.name + n <= copy + len);
-        // Shown length: each byte as sums_name_char() has it; flags agree with what it shows.
+        // Shown length: each byte as sums_name_char() has it; escaped where it shows a '\\'.
         size_t shown = 0;
-        unsigned flags = 0;
+        bool escaped = false;
         for (const char *p = e.name; *p; p++) {
             const char *s = sums_name_char(*p);
             shown += s ? strlen(s) : 1;
-            if (s && s[0] == '\\')
-                flags |= SUMS_NAME_ESCAPED;
-            else if (s)
-                flags |= SUMS_NAME_CONTROL;
+            escaped |= s && s[0] == '\\';
         }
         MUST(shown == sums_name_len(e.name));
-        MUST(flags == sums_name_flags(e.name));
-        // A safe name is relative and has no "..", ':' or control character.
+        MUST(escaped == sums_name_escaped(e.name));
+        // A safe name is relative and has no "..".
         if (sums_name_safe(e.name)) {
             MUST(e.name[0] != '/');
-            MUST(!strchr(e.name, ':') && !(flags & SUMS_NAME_CONTROL) && !strchr(e.name, '\n'));
             MUST(strcmp(e.name, "..") && strncmp(e.name, "../", 3) && !strstr(e.name, "/../"));
         }
     }

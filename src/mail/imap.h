@@ -19,7 +19,7 @@
 // control characters and escape sequences included ("\x1b[2J" in a sender's name), and a file
 // name may be "../../boot.lua". The parser only keeps them in bounds. The caller filters them
 // before the terminal sees them (shell output goes through term_out(), docs/design/
-// terminal-sink.md) and checks a name with path_name_check() before it names anything on the
+// terminal-sink.md) and checks a name with path_remote_name_check() before it names anything on the
 // card (docs/design/email.md §6).
 
 #ifndef SOS_MAIL_IMAP_H

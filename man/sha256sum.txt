@@ -88,13 +88,12 @@ LIST FORMAT
     first and give relative names ('sha256sum f > f.sha256').
 
 NAMES
-    A name holding a newline or a backslash is printed the GNU way: the
-    line starts with '\' and the name has '\n' for the newline and '\\' for
-    the backslash. '-c' reads that form back. A name with another control
-    character isn't hashed ('<name>: name has control characters'), since
-    the line would go to the terminal; in '-c' output such characters are
-    shown as '?'. A file named like an option is given after '--':
-    'sha256sum -- -c'.
+    A name holding a newline, a carriage return or a backslash is printed
+    the GNU way: the line starts with '\' and the name has '\n', '\r' or
+    '\\' for it. '-c' reads that form back. Another control character is
+    written as it is, so a list saved to a file names the file; messages and
+    '-c' output show it as '?'. A file named like an option is given after
+    '--': 'sha256sum -- -c'.
 
 NOTES
     A job: one file at a time, 4 KB read and hashed per step, so other

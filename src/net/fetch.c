@@ -58,7 +58,7 @@
 #define ERROR_BODY    256           // body bytes shown after a status that isn't 2xx
 #if SOS_HAVE_FILES
 // The URL's name: sized for FatFs's 255 UTF-16 units as UTF-8. Kept: a name over ext4's 255
-// bytes but within this still gets path_name_check()'s "too long".
+// bytes but within this still gets path_remote_name_check()'s "too long".
 #define NAME_MAX_UTF8 (255 * 3 + 1)
 #endif
 #define PLAIN_WARNING "http: not encrypted; check its hash\n"
@@ -510,7 +510,7 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     const char *name = j->u.setup.name;
     const char *bad = http_url_name(j->u.setup.url.path, j->u.setup.name, NAME_MAX_UTF8);
     if (!bad)
-        bad = path_name_check(name);
+        bad = path_remote_name_check(name);
     if (!path_resolve(sh->cwd, file ? file : "", j->path, PATH_LEN)) {
         shell_eprintf(sh, "fetch: path too long\n");
         return false;

@@ -181,7 +181,8 @@ The render gives it up before the pager opens: the pager reads the view file, no
   used as given.** The part's filename (Content-Disposition `filename`, RFC 2231-decoded, else
   RFC 2047, else Content-Type `name`) is reduced to one path component by `mime_save_name()`:
   - everything up to the last `/` or `\` dropped;
-  - control characters, DEL, and FAT's invalid characters (`"*:<>?|`) replaced with `_`, and
+  - control characters and DEL replaced with `_` (`"*:<>?|`, which FAT refused, are kept since
+    #1426), and
     so is each character the terminal shows as `.` and the line editor won't take
     (`termtext_hidden()`: bidi and zero-width controls), one `_` for the whole character, so
     `invoice<U+202E>fdp.exe` can't pass for another name and the saved name can be typed
@@ -190,7 +191,7 @@ The render gives it up before the pager opens: the pager reads the view file, no
   - leading dots and spaces dropped (no `.`, `..` or hidden name), trailing dots and spaces
     dropped (FAT would);
   - cut to 100 bytes on a UTF-8 boundary, keeping the extension;
-  - the result checked with `path_name_check()` (files/path.h) again, for every candidate name
+  - the result checked with `path_remote_name_check()` (files/path.h) again, for every candidate name
     `mail save` tries. It is one component joined to a constant directory and an account name
     (`[a-z0-9-]`), so the destination sits directly in `/var/mail/<uid>/_saved/<account>/` by
     construction (at most 137 bytes, under the stage's 256).

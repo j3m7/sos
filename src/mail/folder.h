@@ -17,7 +17,7 @@
 // Within a component, '%' itself, '.', the bytes FAT refused (\ / : * ? " < > |), control bytes,
 // and a space at either end become %XX (upper-case hex), so the mapping is reversible and two
 // server names never map to one card name byte for byte. The result is checked with
-// path_name_check(): a server name can't name anything but one directory inside the Maildir.
+// path_remote_name_check(): a server name can't name anything but one directory inside the Maildir.
 
 #ifndef SOS_MAIL_FOLDER_H
 #define SOS_MAIL_FOLDER_H

@@ -241,9 +241,8 @@ TEST(failures_keep_their_results) {
     CHECK(!strcmp(why, "is a directory"));
     CHECK_EQ(read_at("/", 0, &id), -1);             // the root: as FatFs's f_stat() said
     CHECK(!strcmp(why, "invalid name"));
-    // A ':' was FatFs's drive prefix (FR_INVALID_DRIVE); "invalid name" now (decision 25).
-    CHECK_EQ(read_at("/a:b.sh", 0, &id), -1);
-    CHECK(!strcmp(why, "invalid name"));
+    CHECK_EQ(read_at("/a:b.sh", 0, &id), -1);       // a ':' is a name's byte (#1426)
+    CHECK(!strcmp(why, "no such file"));
     char longname[300] = "/";
     memset(longname + 1, 'x', 260);                 // over 255 (decision 16)
     CHECK_EQ(read_at(longname, 0, &id), -1);

@@ -8,14 +8,13 @@
 // loop has the shape path.c's resolve() has, so a misreading could be common to both: what
 // holds it to the card is tests/test_ext4_model.c, which runs it against the ext4 backend.
 //
-//   - a path that doesn't start with '/', or has a control character, DEL or ':' in it, stops at
-//     the layer, which lets nothing of it reach the card (FS_INVAL; a cred that may not write
-//     there is told FS_ACCES first);
+//   - a path that doesn't start with '/' stops at the layer, which lets nothing of it reach the
+//     card (FS_INVAL; a cred that may not write there is told FS_ACCES first);
 //   - '/' alone separates, and an empty name is skipped;
 //   - "." stays; ".." goes up by the text, and the root's is the root ("/var/log/../x" is
 //     /var/x, where FatFs on exFAT stayed);
-//   - a name is its bytes: no case folded, no dot or space dropped from its end, and '\' and
-//     "*<>?| are bytes of it;
+//   - a name is its bytes: no case folded, no dot or space dropped from its end, and '\',
+//     ':', "*<>?|, control characters and invalid UTF-8 are bytes of it;
 //   - a path may name a directory itself (its last name "." or "..", or a separator at its
 //     end): the calls that set a time, a mode or an owner act on that directory.
 //
@@ -51,9 +50,6 @@ static inline bool ext4_model_sep(char c) {
 static inline bool ext4_model_path(const char *p, char *out, size_t n) {
     if (n < 2 || !ext4_model_sep(*p))
         return false;
-    for (const unsigned char *c = (const unsigned char *)p; *c; c++)
-        if (*c < 0x20 || *c == 0x7f || *c == ':')
-            return false;
     size_t len = 0;                       // out holds "" for "/" while building
     for (;;) {
         while (ext4_model_sep(*p))
