@@ -1190,6 +1190,14 @@ static bool exists_on_card(const char *path) {
     return fs_stat(&FS_SYSTEM, path, &fi) == FS_OK;
 }
 
+TEST(drafts_shows_the_first_recipient_and_how_many) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    CHECK(MAIL("mail", "drafts", ACCOUNT));
+    CHECK(stub_said("to ana@example.com +2  Lunch\n"));
+    stub_done();
+}
+
 TEST(reply_reuses_an_empty_placeholder) {
     world(false);
     three_messages();
@@ -4156,6 +4164,7 @@ TEST_MAIN(
     FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
     FREED(RUN(sync_skips_an_oversized_message_and_goes_on));
     FREED(RUN(folders_lists_the_server));
+    FREED(RUN(drafts_shows_the_first_recipient_and_how_many));
     FREED(RUN(reply_reuses_an_empty_placeholder));
     FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
     FREED(RUN(folders_case_groups_and_a_cut_name));

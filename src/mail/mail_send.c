@@ -399,6 +399,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
 
 typedef struct {
     draft_t d;
+    draft_rcpt_t rcpt[2];               // the first, and the others in turn (draft_init())
     char buf[512];
     char path[OUTBOX_PATH_MAX];
 } drafts_work_t;
@@ -411,7 +412,7 @@ static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
     if (!draft_file(account, fi->name, w->path, sizeof(w->path)))
         return;
     fs_file_t f;
-    draft_init(&w->d, NULL, NULL);
+    draft_init(&w->d, w->rcpt, 2, NULL, NULL);
     bool ok = fs_open(&f, who, w->path, FS_O_READ) == FS_OK;
     if (ok) {
         size_t got = 0;

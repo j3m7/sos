@@ -24,6 +24,7 @@
 #include "fuzz.h"
 
 static draft_t d;
+static draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
 static char head[MAIL_REPLY_HEAD_MAX];
 static char qa[1 << 16], qb[1 << 16];
 static size_t qa_len, qb_len;
@@ -88,7 +89,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t n = mail_reply_head(&src, head, sizeof(head), &info);
     if (n == 0 || n != strlen(head))
         abort();
-    draft_init(&d, no_body, NULL);
+    draft_init(&d, rcpt, DRAFT_RCPT_MAX, no_body, NULL);
     bool ok = draft_feed(&d, head, n) && draft_end(&d);
     if (!ok && (info.taken > 0 || strcmp(d.error, "no recipient (To, Cc or Bcc)") != 0))
         abort();
@@ -129,10 +130,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         // Valid UTF-8 in, a valid draft out: the draft refuses bad UTF-8 itself, so only a
         // quote of text the render could have written (valid UTF-8) must pass.
         draft_t t;
-        draft_init(&t, no_body, NULL);
+        draft_rcpt_t to[2];
+        draft_init(&t, to, 2, no_body, NULL);
         bool utf8 = draft_feed(&t, "To: a@b.cd\n\n", 12) && draft_feed(&t, text, text_len) &&
                     draft_end(&t);
-        draft_init(&d, no_body, NULL);
+        draft_init(&d, rcpt, DRAFT_RCPT_MAX, no_body, NULL);
         if (utf8 && !(draft_feed(&d, head, n) && draft_feed(&d, qa, qa_len) && draft_end(&d)))
             abort();
     }
