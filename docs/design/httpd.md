@@ -141,8 +141,8 @@ For `/~<user>/<path>`:
    runs between the check and the open, so what was checked is what is opened;
    `fs_file_id()` is compared with the stat's all the same.
 
-Any failure of the file layer is a 404, but no card, no memory, a busy file and a full open-file table (503): `FS_INVAL`
-too, which a name with a `:` gets. The full path can be about 300 bytes
+Any failure of the file layer is a 404, but no card, no memory, a busy file and a full open-file
+table (503): `FS_INVAL` too, which a name with a `:` gets. The full path can be about 300 bytes
 (`/home/<16>/public_html/<255>/index.html`), more than the 256 the file commands' buffers hold.
 
 `files_untrusted_why()` ([src/files/untrusted.c](../../src/files/untrusted.c)) is close but not
