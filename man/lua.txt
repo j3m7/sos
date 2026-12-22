@@ -48,7 +48,8 @@ DESCRIPTION
     running script, 'lua stop' stops it wherever it runs. Every user sees that
     a script runs and who started it; its path and arguments are shown only
     to whoever started it, and to root, and so is 'lua stop': another user's
-    script is refused. If the card has
+    script is refused. A stopped script's last output has a second to reach
+    its shell; if that shell's client isn't reading, it is lost. If the card has
     /var/lua/autorun.lua it starts in the background a few seconds after boot,
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.

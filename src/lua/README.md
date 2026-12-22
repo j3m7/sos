@@ -250,6 +250,11 @@ entries (`lua_held_is_child()`).
 - **Nobody to ask** is answered at once with an error: from `serve()` for a background script
   and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
   either side or run as a line of a shell script (`shell_output_piped()`).
+- **A stopped script whose shell doesn't run:** the shell's job frees a script once its output is
+  out. After `lua stop` the main loop's `lua_host_poll()` does it a second after core 1 is done if
+  the job hasn't (`stop_release()`: the client stopped reading, or the job is paused), and that
+  output is lost. The job carries the script's number and ends when it finds it gone
+  (`job_gone()`), so it never touches the next script (#1046).
 - **The question going away:** `lua_host_poll()` watches it with `shell_question_pending()`.
   Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
   script is stopped. The script stopped from elsewhere (`lua stop`) while it waits: the question
