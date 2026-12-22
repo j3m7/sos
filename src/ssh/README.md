@@ -273,5 +273,6 @@ at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come bac
 
 `ssh_cmd.c` holds the `user`, `key`, `ssh` and `attach` commands (`user_command()`,
 `key_command()`, `ssh_command()`, `attach_command()`, and their Tab words; `attach` offers the
-caller's `d<n>` and session numbers). `setup` adds a key for root with `key_add_line()`. `shell/shell.c` lists them in its command
-table (docs/design/build-features.md §4.1).
+caller's `d<n>` and session numbers). `setup` adds a key for root with `key_add_line()`.
+`group_cmd.c` holds `group` and `id` (`group_command()`, `id_command()`: docs/design/groups.md §7).
+`shell/shell.c` lists them in its command table (docs/design/build-features.md §4.1).

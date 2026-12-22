@@ -1,0 +1,19 @@
+NAME
+    id - the uid, gid and groups of a user
+
+SYNOPSIS
+    id [<user>]
+
+DESCRIPTION
+    'id' prints who you are, or who the user is: their uid, their gid and
+    the groups they are in ('group'), each as a number with its name:
+
+    uid=1000(alice) gid=1000(alice) groups=1000(alice),1002(dev)
+
+    A user's own gid is their uid, and their own group comes first in the
+    list, then the groups they were added to, in the order the groups were
+    made. Root is 0 and is in no other group. A shell that has no user (a
+    script's) is shown as 65534 'nobody'. Any user may ask about any user.
+
+SEE ALSO
+    group, user, chown, ls

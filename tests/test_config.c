@@ -934,7 +934,7 @@ TEST(user_limits) {
     CHECK_EQ(uid, CONFIG_UID_LAST);
     CHECK_EQ(config_next_uid(&c), 0);
     err = config_user_add(&c, "later", NULL);
-    CHECK(err && strstr(err, "no user ids"));
+    CHECK(err && strstr(err, "no ids are left"));
     CHECK_EQ(c.user_count, 1);
 }
 
@@ -2520,6 +2520,12 @@ TEST(tlv_table_rules) {
     // user_count, and the padding before users[] and after next_uid.
     memset(covered + offsetof(sos_config_t, user_count), 1,
            offsetof(sos_config_t, users) - offsetof(sos_config_t, user_count));
+    // group_count, and the padding before groups[] and after it.
+    memset(covered + offsetof(sos_config_t, group_count), 1,
+           offsetof(sos_config_t, groups) - offsetof(sos_config_t, group_count));
+    // The padding the compiler may put between owner_secret and console_iterations (a u32).
+    size_t owner_end = offsetof(sos_config_t, owner_secret) + sizeof(((sos_config_t *)0)->owner_secret);
+    memset(covered + owner_end, 1, offsetof(sos_config_t, console_iterations) - owner_end);
     // The padding between the last field (sd_card_detect, one byte) and carry_schema.
     size_t last_end = offsetof(sos_config_t, sd_card_detect) + 1;
     memset(covered + last_end, 1, offsetof(sos_config_t, carry_schema) - last_end);
@@ -2560,6 +2566,15 @@ static void fill_everything(sos_config_t *c) {
         c->keys[i].uid_count = CONFIG_KEY_USERS_MAX;
         for (unsigned j = 0; j < CONFIG_KEY_USERS_MAX; j++)
             c->keys[i].uids[j] = j ? c->users[j - 1].uid : CONFIG_UID_ROOT;
+    }
+    // Eight groups with names of the longest length and every user in each.
+    for (unsigned i = 0; i < CONFIG_MAX_GROUPS; i++) {
+        char name[CONFIG_GROUP_NAME_MAX + 1];
+        memset(name, (int)('h' + i), CONFIG_GROUP_NAME_MAX);
+        name[CONFIG_GROUP_NAME_MAX] = 0;
+        CHECK(config_group_add(c, name, NULL) == NULL);
+        for (unsigned j = 0; j < CONFIG_GROUP_MEMBERS_MAX; j++)
+            c->groups[i].members[c->groups[i].member_count++] = c->users[j].uid;
     }
     c->ntp_sync_hours = CONFIG_NTP_SYNC_HOURS_MAX;
     memset(c->ntp_server, 'n', CONFIG_NTP_SERVER_MAX);
@@ -3535,6 +3550,8 @@ TEST(users_bad_entries_are_dropped_one_by_one) {
         {1005, "ssh1"}, {1005, "ssh12"}, {1005, "ssh-ed25519"}, {1005, "1abc"}, {1005, "a b"},
         {1005, "a.b"}, {1005, "x0123456789abcdef"},         // 17 characters
         {999, "low"}, {0, "zero"}, {65534, "nobody"}, {65535, "max"},
+        {1005, "nobody"},                                    // what `ls -l` shows for 65534
+        {1005, "Nobody"},
         {1005, ""},                                          // no name at all
     };
     static tlv_buf_t t;
@@ -3852,8 +3869,10 @@ TEST(users_worst_case_size) {
     CHECK_EQ(config_tlv_worst_case(), CONFIG_TLV_WORST_CASE);
     CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
     // docs/design/users.md §4.3 and config-format.md: 3,735 of the 4,032 a sealed slot holds
-    // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's length).
-    CHECK_EQ(config_tlv_worst_case(), 3735);
+    // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's
+    // length), and with 8 groups of 33 bytes 3,999: 33 are free (groups.md §4).
+    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33);
+    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 33);
     // The terms this step added, by themselves: 7 users (tag, length, uid, name), the next uid, and
     // 8 keys with 8 uids each.
     static sos_config_t a;
@@ -3875,6 +3894,10 @@ TEST(users_worst_case_size) {
     size_t smaller = config_tlv_encode(&full, true, enc, sizeof(enc));
     // The users (7 x 22), the next uid (6) and 7 more uids on each of 8 keys (7 x 2 x 8).
     CHECK_EQ(with_all - smaller, 7u * 22 + 6 + 8u * 7 * 2);
+    // Eight groups, every name and member list full, are 8 x 33 of the payload.
+    memset(full.groups, 0, sizeof(full.groups));
+    full.group_count = 0;
+    CHECK_EQ(config_tlv_encode(&full, true, enc, sizeof(enc)), smaller - 8u * 33);
     // The whole configuration at its fullest, sealed: saved, and it reads back.
     sealed_start();
     fill_everything(&full);
@@ -3886,6 +3909,482 @@ TEST(users_worst_case_size) {
     CHECK_EQ(back.key_count, CONFIG_MAX_KEYS);
     for (unsigned i = 0; i < CONFIG_MAX_KEYS; i++)
         CHECK_EQ(back.keys[i].uid_count, CONFIG_KEY_USERS_MAX);
+}
+
+// --- groups (docs/design/groups.md §3, §4) ------------------------------------------------------
+
+// A group entry (tag 37: gid, name length, name, the members' uids), built by hand so that a test
+// can break it.
+static void tlv_group(tlv_buf_t *t, uint16_t gid, const char *name, const uint16_t *members,
+                      unsigned n) {
+    uint8_t v[3 + 64 + 2 * 12];
+    size_t at = 0, nl = strlen(name);
+    CHECK(nl <= 64 && n <= 12);
+    v[at++] = (uint8_t)gid;
+    v[at++] = (uint8_t)(gid >> 8);
+    v[at++] = (uint8_t)nl;
+    memcpy(v + at, name, nl);
+    at += nl;
+    for (unsigned i = 0; i < n; i++) {
+        v[at++] = (uint8_t)members[i];
+        v[at++] = (uint8_t)(members[i] >> 8);
+    }
+    tlv_add(t, 37, v, at);
+}
+
+// Groups are made from the uid counter, in a space of names they share with the users, and the
+// limits are the record's room.
+TEST(groups_add_and_remove) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t alice, gid;
+    CHECK(config_user_add(&c, "alice", &alice) == NULL);
+    CHECK(config_group_add(&c, "dev", &gid) == NULL);
+    CHECK_EQ(gid, 1001);                                    // the counter's next id, after alice's
+    CHECK_EQ(alice, 1000);
+    CHECK_EQ(c.group_count, 1);
+    CHECK_EQ(c.next_uid, 1002);
+    CHECK_EQ(config_group_find(&c, "dev"), 1001);
+    CHECK_EQ(config_group_find(&c, "alice"), -1);           // a user's own group isn't listed
+    CHECK(!strcmp(config_group_name(&c, 1001), "dev"));
+    CHECK(config_group_name(&c, 1000) == NULL);
+    uint16_t bob;
+    CHECK(config_user_add(&c, "bob", &bob) == NULL);
+    CHECK_EQ(bob, 1002);                                    // a uid is never a gid
+    // Names: the user's rule, 12 characters, nothing that is a user's, a group's or "nobody".
+    static const char *const bad[] = {"Dev", "1dev", "a.b", "", "abcdefghijklm", "nobody",
+                                      "console", "cron", "lua", "ssh", "ssh2", "ssh-x",
+                                      "ecdsa-sha2-x"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(config_group_add(&c, bad[i], NULL) != NULL);
+    CHECK(config_group_add(&c, "abcdefghijkl", NULL) == NULL);      // 12 characters
+    CHECK(config_group_remove(&c, "abcdefghijkl") == NULL);         // (it took gid 1003)
+    const char *err = config_group_add(&c, "alice", NULL);
+    CHECK(err && strstr(err, "user"));
+    err = config_group_add(&c, "root", NULL);
+    CHECK(err && strstr(err, "user"));
+    err = config_group_add(&c, "dev", NULL);
+    CHECK(err && strstr(err, "group"));
+    err = config_user_add(&c, "dev", NULL);                 // and the reverse
+    CHECK(err && strstr(err, "group"));
+    CHECK(config_check_groupname("nobody") != NULL);
+    CHECK(config_check_username("nobody") != NULL);
+    CHECK(config_check_groupname("abcdefghijklm") != NULL);
+    CHECK(config_check_username("abcdefghijklm") == NULL);  // 13 characters: a user's, not a group's
+    CHECK_EQ(c.group_count, 1);
+    // A removed group's gid isn't given out again; the files that have it show the number.
+    CHECK(config_group_remove(&c, "dev") == NULL);
+    CHECK_EQ(c.group_count, 0);
+    CHECK(config_group_name(&c, 1001) == NULL);
+    err = config_group_remove(&c, "dev");
+    CHECK(err && strstr(err, "no such group"));
+    CHECK(config_group_add(&c, "dev", &gid) == NULL);
+    CHECK_EQ(gid, 1004);
+    // Eight groups, and no ninth.
+    for (unsigned i = 1; i < CONFIG_MAX_GROUPS; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "g%u", i);
+        CHECK(config_group_add(&c, name, NULL) == NULL);
+    }
+    CHECK_EQ(c.group_count, 8);
+    err = config_group_add(&c, "ninth", NULL);
+    CHECK(err && strstr(err, "full"));
+    CHECK_EQ(c.group_count, 8);
+    CHECK_EQ(config_next_uid(&c), 1012);                    // a refusal gives nothing out
+    // The ids run out for groups as for users.
+    config_defaults(&c);
+    c.next_uid = CONFIG_UID_LAST;
+    CHECK(config_group_add(&c, "late", &gid) == NULL);
+    CHECK_EQ(gid, CONFIG_UID_LAST);
+    err = config_group_add(&c, "later", NULL);
+    CHECK(err && strstr(err, "no ids are left"));
+    err = config_user_add(&c, "x", NULL);
+    CHECK(err && strstr(err, "no ids are left"));
+    CHECK_EQ(c.group_count, 1);
+    CHECK_EQ(c.user_count, 0);
+}
+
+// Joining and leaving: all or nothing, root in no group, and a user's removal takes them out of
+// every group. (There are as many members as there are users, 7: the limit can't be passed.)
+TEST(groups_join_and_leave) {
+    sos_config_t c;
+    config_defaults(&c);
+    uint16_t u[CONFIG_MAX_USERS];
+    for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "u%u", i);
+        CHECK(config_user_add(&c, name, &u[i]) == NULL);
+    }
+    CHECK(config_group_add(&c, "dev", NULL) == NULL);
+    CHECK(config_group_add(&c, "web", NULL) == NULL);
+    unsigned bad = 99;
+    const uint16_t two[] = {u[0], u[1]};
+    CHECK(config_group_join(&c, "dev", two, 2, &bad) == NULL);
+    CHECK_EQ(c.groups[0].member_count, 2);
+    CHECK_EQ(c.groups[0].members[0], u[0]);
+    CHECK_EQ(c.groups[0].members[1], u[1]);
+    CHECK(config_group_has(&c.groups[0], u[1]) && !config_group_has(&c.groups[0], u[2]));
+    uint16_t gids[CONFIG_MAX_GROUPS];
+    CHECK_EQ(config_user_groups(&c, u[0], gids), 1);
+    CHECK_EQ(gids[0], c.groups[0].gid);
+    CHECK_EQ(config_user_groups(&c, u[2], gids), 0);
+    // A refusal changes nothing, and says which user it is about.
+    const uint16_t again[] = {u[2], u[1]};
+    const char *err = config_group_join(&c, "dev", again, 2, &bad);
+    CHECK(err && strstr(err, "already") && bad == 1);
+    CHECK_EQ(c.groups[0].member_count, 2);
+    const uint16_t twice[] = {u[2], u[2]};
+    err = config_group_join(&c, "dev", twice, 2, &bad);
+    CHECK(err && strstr(err, "twice") && bad == 1);
+    const uint16_t ghost[] = {u[2], 4242};
+    err = config_group_join(&c, "dev", ghost, 2, &bad);
+    CHECK(err && strstr(err, "no such user") && bad == 1);
+    const uint16_t root[] = {CONFIG_UID_ROOT};
+    err = config_group_join(&c, "dev", root, 1, &bad);
+    CHECK(err && strstr(err, "root") && bad == 0);
+    err = config_group_join(&c, "nope", two, 2, &bad);
+    CHECK(err && strstr(err, "no such group") && bad == 2);
+    err = config_group_join(&c, "dev", two, 0, &bad);
+    CHECK(err != NULL);
+    err = config_group_join(&c, "dev", two, 2, NULL);       // no place for the answer: fine
+    CHECK(err && strstr(err, "already"));
+    CHECK_EQ(c.groups[0].member_count, 2);
+    // Seven members: every user.
+    const uint16_t five[] = {u[2], u[3], u[4], u[5], u[6]};
+    CHECK(config_group_join(&c, "dev", five, 5, &bad) == NULL);
+    CHECK_EQ(c.groups[0].member_count, CONFIG_GROUP_MEMBERS_MAX);
+    CHECK(config_group_leave(&c, "dev", &u[6], 1, &bad) == NULL);
+    const uint16_t both[] = {u[6], u[0]};
+    err = config_group_join(&c, "dev", both, 2, &bad);      // u0 is one: u6 isn't added either
+    CHECK(err && strstr(err, "already") && bad == 1);
+    CHECK_EQ(c.groups[0].member_count, 6);
+    CHECK(config_group_join(&c, "dev", both, 1, &bad) == NULL);
+    CHECK_EQ(c.groups[0].member_count, 7);
+    // Leaving: the others keep their order, all or nothing.
+    const uint16_t gone[] = {u[1], u[3]};
+    CHECK(config_group_leave(&c, "dev", gone, 2, &bad) == NULL);
+    CHECK_EQ(c.groups[0].member_count, 5);
+    const uint16_t order[] = {u[0], u[2], u[4], u[5], u[6]};
+    CHECK_MEM(c.groups[0].members, order, sizeof(order));
+    CHECK_EQ(c.groups[0].members[5], 0);                    // nothing stale after them
+    err = config_group_leave(&c, "dev", gone, 2, &bad);
+    CHECK(err && strstr(err, "not a member") && bad == 0);
+    const uint16_t mixed[] = {u[0], u[1]};
+    err = config_group_leave(&c, "dev", mixed, 2, &bad);
+    CHECK(err && bad == 1);
+    CHECK_EQ(c.groups[0].member_count, 5);
+    err = config_group_leave(&c, "dev", root, 1, &bad);
+    CHECK(err && strstr(err, "root"));
+    // A user's removal: out of every group.
+    CHECK(config_group_join(&c, "web", &u[2], 1, NULL) == NULL);
+    CHECK(config_group_join(&c, "web", &u[4], 1, NULL) == NULL);
+    CHECK(config_user_remove(&c, "u2", NULL) == NULL);
+    CHECK_EQ(c.groups[0].member_count, 4);
+    CHECK_EQ(c.groups[0].members[1], u[4]);
+    CHECK_EQ(c.groups[0].members[4], 0);
+    CHECK_EQ(c.groups[1].member_count, 1);
+    CHECK_EQ(c.groups[1].members[0], u[4]);
+    CHECK(config_user_remove(&c, "u4", NULL) == NULL);
+    CHECK_EQ(c.groups[1].member_count, 0);
+    // Removing the group keeps the users, and the groups after it move up.
+    CHECK(config_group_remove(&c, "dev") == NULL);
+    CHECK_EQ(c.user_count, 5);
+    CHECK(!strcmp(c.groups[0].name, "web"));
+    CHECK(fixture_zero(&c.groups[1], sizeof(c.groups) - sizeof(c.groups[0])));
+}
+
+// The record: groups round trip, sealed and plain, with the bytes of §4: tag 37, the gid, the
+// name's length, the name, the members.
+TEST(groups_round_trip) {
+    static sos_config_t a, b;
+    sealed_start();
+    sample(&a, "home");
+    uint16_t alice, bob, dev, web;
+    CHECK(config_user_add(&a, "alice", &alice) == NULL);
+    CHECK(config_user_add(&a, "bob", &bob) == NULL);
+    CHECK(config_group_add(&a, "dev", &dev) == NULL);
+    CHECK(config_group_add(&a, "web", &web) == NULL);       // no members
+    const uint16_t both[] = {bob, alice};
+    CHECK(config_group_join(&a, "dev", both, 2, NULL) == NULL);
+    CHECK(config_save(&sealed_store, &a));
+    CHECK_EQ(rd16(0, 12), 13);                              // no schema bump
+    CHECK_EQ(rd16(0, 14), 13);
+    CHECK(config_load(&sealed_store, &b, NULL));
+    CHECK_MEM(&b, &a, sizeof(a));
+    CHECK_EQ(b.groups[0].members[0], bob);                  // the order they joined
+    CHECK_EQ(config_next_uid(&b), 1004);
+    blank_flash();
+    CHECK(config_save(&store, &a));
+    CHECK(config_load(&store, &b, NULL));
+    CHECK_MEM(&b, &a, sizeof(a));
+    static uint8_t enc[CONFIG_SLOT_SIZE];
+    size_t len = config_tlv_encode(&a, false, enc, sizeof(enc));
+    static const uint8_t groups[] = {
+        37, 0, 3 + 3 + 4, 0, 0xea, 0x03, 3, 'd', 'e', 'v', 0xe9, 0x03, 0xe8, 0x03,
+        37, 0, 3 + 3, 0, 0xeb, 0x03, 3, 'w', 'e', 'b',
+    };
+    bool found = false;
+    for (size_t i = 0; i + sizeof(groups) <= len; i++)
+        found = found || !memcmp(enc + i, groups, sizeof(groups));
+    CHECK(found);
+    // No groups, no tag 37.
+    config_defaults(&a);
+    len = config_tlv_encode(&a, false, enc, sizeof(enc));
+    for (size_t i = 0; i + 4 <= len;) {
+        CHECK((uint16_t)(enc[i] | enc[i + 1] << 8) != 37);
+        i += 4 + (size_t)(enc[i + 2] | enc[i + 3] << 8);
+    }
+}
+
+// A group needs no schema 14: a firmware that doesn't know tag 37 carries it, and the room for
+// that is there for every group a record can hold.
+TEST(groups_fit_the_carry_room) {
+    CHECK(CONFIG_MAX_GROUPS * (4 + 2 + 1 + CONFIG_GROUP_NAME_MAX + 2 * CONFIG_GROUP_MEMBERS_MAX) <=
+          CONFIG_CARRY_MAX);
+    // The same bytes under a tag this firmware doesn't know are carried and written back as they
+    // came, as an older firmware does with tag 37.
+    static tlv_buf_t t;
+    static sos_config_t c;
+    static uint8_t enc[CONFIG_SLOT_SIZE];
+    config_dropped_t d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_next_uid(&t, 1002);
+    const uint16_t alice[] = {1000};
+    size_t from = t.n;
+    tlv_group(&t, 1001, "dev", alice, 1);
+    t.b[from] = 0xf0;                                       // tag 240: nobody knows it
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(c.group_count, 0);
+    CHECK_EQ(c.carry_len, 4 + 3 + 3 + 2);
+    size_t len = config_tlv_encode(&c, true, enc, sizeof(enc));
+    CHECK(len >= c.carry_len);
+    CHECK_MEM(enc + len - c.carry_len, t.b + from, c.carry_len);
+}
+
+// Each bad group entry is dropped by itself, with a flag and a count; the users and the other
+// groups stay as stored.
+TEST(groups_bad_entries_are_dropped_one_by_one) {
+    static const struct { uint16_t gid; const char *name; } bad[] = {
+        {1005, "Dev"}, {1005, "root"}, {1005, "console"}, {1005, "cron"}, {1005, "lua"},
+        {1005, "ssh1"}, {1005, "ssh-ed25519"}, {1005, "1abc"}, {1005, "a b"}, {1005, "a.b"},
+        {1005, "nobody"}, {1005, "abcdefghijklm"},         // 13 characters
+        {1005, "alice"},                                    // a user's name
+        {1005, "ops"},                                      // the name twice (the first stays)
+        {1001, "samegid"},                                  // the gid twice
+        {1000, "low"},                                      // alice's uid
+        {999, "low3"}, {0, "zero"}, {65534, "none"}, {65535, "max"},
+    };
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    const uint16_t alice[] = {1000};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        sealed_start();
+        tlv_base(&t);
+        tlv_user(&t, 1000, "alice");
+        tlv_group(&t, 1001, "ops", alice, 1);
+        tlv_group(&t, bad[i].gid, bad[i].name, alice, 1);
+        tlv_group(&t, 1002, "dev", alice, 1);
+        tlv_next_uid(&t, 1006);
+        CHECK(load13(&sealed_store, &t, &c, &d));
+        CHECK_EQ(d.bad_groups, 1);
+        CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+        CHECK_EQ(c.user_count, 1);
+        CHECK_EQ(c.group_count, 2);                         // the other two, in their order
+        CHECK(!strcmp(c.groups[0].name, "ops"));
+        CHECK_EQ(c.groups[0].gid, 1001);
+        CHECK(!strcmp(c.groups[1].name, "dev"));
+        CHECK_EQ(c.groups[1].gid, 1002);
+        CHECK(fixture_zero(&c.groups[2], sizeof(c.groups) - 2 * sizeof(c.groups[0])));
+        CHECK_EQ(c.groups[0].members[0], 1000);
+        CHECK(!strcmp(c.wifi[0].ssid, "HomeNet"));          // not the whole record
+    }
+    // The same gid twice, the same name twice: the second one goes.
+    sealed_start();
+    tlv_base(&t);
+    tlv_group(&t, 1000, "a", NULL, 0);
+    tlv_group(&t, 1000, "b", NULL, 0);
+    tlv_group(&t, 1001, "a", NULL, 0);
+    tlv_group(&t, 1002, "c", NULL, 0);
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_groups, 2);
+    CHECK_EQ(c.group_count, 2);
+    CHECK(!strcmp(c.groups[0].name, "a") && !strcmp(c.groups[1].name, "c"));
+    CHECK_EQ(c.groups[1].gid, 1002);
+    // Malformed entries (too short, no name, a NUL in the name, a name of 13, a member cut in
+    // two, a name that runs past the entry, eight members) go the same way.
+    tlv_base(&t);
+    tlv_add(&t, 37, "\xe8", 1);
+    tlv_add(&t, 37, "\xe8\x03", 2);
+    tlv_add(&t, 37, "\xe8\x03\x00", 3);
+    tlv_add(&t, 37, "\xe8\x03\x03" "a\0b", 6);
+    tlv_add(&t, 37, "\xe8\x03\x0d" "abcdefghijklm", 16);
+    tlv_add(&t, 37, "\xe8\x03\x02" "ab\x01", 6);
+    tlv_add(&t, 37, "\xe8\x03\x05" "abc", 6);
+    const uint16_t eight[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    tlv_group(&t, 1001, "full", eight, 8);
+    tlv_group(&t, 1002, "ok", NULL, 0);
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_groups, 8);
+    CHECK_EQ(c.group_count, 1);
+    CHECK(!strcmp(c.groups[0].name, "ok"));
+    CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+    // A dropped entry's gid isn't given out again: with the record's next uid lost, the next
+    // one goes above it all the same.
+    tlv_base(&t);
+    tlv_group(&t, 1004, "Bad", NULL, 0);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_groups, 1);
+    CHECK_EQ(c.group_count, 0);
+    CHECK_EQ(c.next_uid, 1005);
+    // What loaded is what a save accepts, and reads back the same.
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_group(&t, 1001, "ops", alice, 1);
+    tlv_group(&t, 1002, "Bad", alice, 1);
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK(config_save(&sealed_store, &c));
+    static sos_config_t back;
+    CHECK(config_load_dropped(&sealed_store, &back, NULL, &d));
+    CHECK_EQ(d.repaired, 0);
+    CHECK_MEM(&back, &c, sizeof(c));
+}
+
+// A member that is no user (root's 0 included, and a gid) goes from the group alone, and a member
+// listed twice once; the group stays.
+TEST(groups_bad_members_are_dropped_one_by_one) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_user(&t, 1000, "alice");
+    tlv_user(&t, 1001, "bob");
+    const uint16_t members[] = {1000, 4242, 0, 1001, 1000, 1002};
+    tlv_group(&t, 1002, "dev", members, 6);                 // 1002 is its own gid, no user
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_groups, 0);
+    CHECK_EQ(d.bad_group_members, 4);
+    CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+    CHECK_EQ(c.group_count, 1);
+    CHECK_EQ(c.groups[0].member_count, 2);
+    CHECK_EQ(c.groups[0].members[0], 1000);
+    CHECK_EQ(c.groups[0].members[1], 1001);
+    CHECK_EQ(c.groups[0].members[2], 0);                    // nothing stale after them
+    // A user dropped for a bad name leaves its groups too.
+    tlv_base(&t);
+    tlv_user(&t, 1000, "BAD");
+    tlv_user(&t, 1001, "bob");
+    const uint16_t pair[] = {1000, 1001};
+    tlv_group(&t, 1002, "dev", pair, 2);
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_users, 1);
+    CHECK_EQ(d.bad_group_members, 1);
+    CHECK_EQ(c.groups[0].member_count, 1);
+    CHECK_EQ(c.groups[0].members[0], 1001);
+}
+
+// The gid raises the next uid, as a user's uid does; a gid that is a user's uid goes, the user
+// stays; and a user an older firmware added with a group's name keeps the name, the group goes.
+TEST(groups_next_uid_and_names_meet_users) {
+    static tlv_buf_t t;
+    static sos_config_t c;
+    config_dropped_t d;
+    sealed_start();
+    tlv_base(&t);
+    tlv_group(&t, 1500, "dev", NULL, 0);
+    tlv_next_uid(&t, 1001);                                 // below the gid
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(c.group_count, 1);
+    CHECK_EQ(c.next_uid, 1501);
+    CHECK_EQ(d.repaired, CONFIG_REPAIRED_FIELDS);
+    uint16_t uid;
+    CHECK(config_user_add(&c, "alice", &uid) == NULL);
+    CHECK_EQ(uid, 1501);
+    tlv_base(&t);
+    tlv_group(&t, 1500, "dev", NULL, 0);
+    tlv_next_uid(&t, 1501);                                 // above it: nothing to repair
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.repaired, 0);
+    // A user (added by firmware that doesn't know groups) whose name is a group's, or whose uid is
+    // a group's gid: the group goes.
+    tlv_base(&t);
+    tlv_user(&t, 1000, "dev");
+    tlv_group(&t, 1001, "dev", NULL, 0);
+    tlv_group(&t, 1000, "ops", NULL, 0);
+    tlv_group(&t, 1002, "web", NULL, 0);
+    tlv_next_uid(&t, 1003);
+    CHECK(load13(&sealed_store, &t, &c, &d));
+    CHECK_EQ(d.bad_groups, 2);
+    CHECK_EQ(c.user_count, 1);
+    CHECK(!strcmp(c.users[0].name, "dev"));
+    CHECK_EQ(c.users[0].uid, 1000);
+    CHECK_EQ(c.group_count, 1);
+    CHECK(!strcmp(c.groups[0].name, "web"));
+    CHECK_EQ(config_group_find(&c, "dev"), -1);
+    // More than 8 groups in a record is a malformed list; a newer firmware's is kept.
+    tlv_base(&t);
+    for (unsigned i = 0; i <= CONFIG_MAX_GROUPS; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "g%u", i);
+        tlv_group(&t, (uint16_t)(1000 + i), name, NULL, 0);
+    }
+    tlv_next_uid(&t, 1010);
+    put_tlv(&sealed_store, 0, t.b, t.n, 13, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_INVALID);
+    put_tlv(&sealed_store, 0, t.b, t.n, 14, 13, 1);
+    CHECK_EQ(kind_of(&sealed_store, 0), CONFIG_SLOT_NEWER);
+}
+
+// A save refuses a configuration a load would repair: nothing is written.
+TEST(groups_save_refuses_what_a_load_would_drop) {
+    static sos_config_t a;
+    blank_flash();
+    sample(&a, "x");
+    uint16_t alice;
+    CHECK(config_user_add(&a, "alice", &alice) == NULL);
+    CHECK(config_group_add(&a, "dev", NULL) == NULL);
+    CHECK(config_group_join(&a, "dev", &alice, 1, NULL) == NULL);
+    CHECK(config_save(&store, &a));
+    static uint8_t before[2][CONFIG_SLOT_SIZE];
+    memcpy(before, flash.slot, sizeof(before));
+    static sos_config_t b;
+    for (int c = 0; c < 12; c++) {
+        b = a;
+        switch (c) {
+        case 0: strcpy(b.groups[0].name, "Dev"); break;
+        case 1: strcpy(b.groups[0].name, "alice"); break;       // a user's name
+        case 2: strcpy(b.groups[0].name, "nobody"); break;
+        case 3: b.groups[0].gid = alice; break;                 // a user's uid
+        case 4: b.groups[0].gid = 5; break;
+        case 5: b.next_uid = b.groups[0].gid; break;            // not above the gid
+        case 6: b.group_count = CONFIG_MAX_GROUPS + 1; break;
+        case 7: b.groups[0].members[0] = 4242; break;           // no such user
+        case 8: b.groups[0].members[0] = 0; break;              // root
+        case 9: b.groups[0].member_count = 8; break;
+        case 10: b.groups[0].members[1] = alice; b.groups[0].member_count = 2; break;  // twice
+        default: {                                              // two groups with a name
+            b.group_count = 2;
+            b.groups[1] = b.groups[0];
+            b.groups[1].gid++;
+            b.next_uid += 1;
+            break;
+        }
+        }
+        CHECK(!config_save(&store, &b));
+        CHECK_MEM(flash.slot, before, sizeof(before));
+    }
+    b = a;
+    memset(b.groups[0].name, 'a', sizeof(b.groups[0].name));    // unterminated
+    CHECK(!config_save(&store, &b));
+    CHECK(config_save(&store, &a));
 }
 
 // `config reset` starts the uids over (§4.1): the empty configuration has no users and no
@@ -4262,6 +4761,14 @@ TEST_MAIN(
     RUN(users_save_refuses_what_a_load_would_drop);
     RUN(old_keys_tag_is_counted_and_dropped);
     RUN(users_worst_case_size);
+    RUN(groups_add_and_remove);
+    RUN(groups_join_and_leave);
+    RUN(groups_round_trip);
+    RUN(groups_fit_the_carry_room);
+    RUN(groups_bad_entries_are_dropped_one_by_one);
+    RUN(groups_bad_members_are_dropped_one_by_one);
+    RUN(groups_next_uid_and_names_meet_users);
+    RUN(groups_save_refuses_what_a_load_would_drop);
     RUN(erase_starts_the_uids_again);
     RUN(newer_schema_with_users_loads);
     RUN(schema_13_is_not_newer);

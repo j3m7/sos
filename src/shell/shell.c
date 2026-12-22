@@ -356,6 +356,8 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "rootsecret        the root secret that stored keys are derived from\n");
     shell_printf(sh, "bootkey           would this firmware start with secure boot on? (its key vs OTP)\n");
     shell_printf(sh, "user [list]       the users and their uids\n");
+    shell_printf(sh, "group [list]      the groups and their members\n");
+    shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
@@ -429,6 +431,8 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "wifi keepalive on|off  testing: stop announcing the address (until reboot)\n");
         shell_printf(sh, "wifi iovar <name> [<value>]  debugging: read or set a Wi-Fi chip variable\n");
         shell_printf(sh, "user add|del <name>  add a user (uids from 1000) / remove it and its keys\n");
+        shell_printf(sh, "group add|del <name>  add a group / remove it (its files keep the gid)\n");
+        shell_printf(sh, "group join|leave <group> <user>...  add users to a group / take them out\n");
         shell_printf(sh, "key add <users> [line]  trust a public key for users (root,alice)\n");
         shell_printf(sh, "key del <n> [user]  stop trusting key n, or only for one user\n");
         shell_printf(sh, "hostname <name>   set the hostname\n");
@@ -3104,6 +3108,8 @@ static const shell_cmd_t commands[] = {
     {"rootsecret", run_rootsecret, NULL, rootsecret_words, 0},
     {"key", key_command, NULL, key_words, 0},
     {"user", user_command, NULL, user_words, 0},
+    {"group", group_command, NULL, group_words, 0},
+    {"id", id_command, NULL, SHELL_VALUES_OF(user_name_values), 0},
     {"wifi", wifi_command, NULL, wifi_words, 0},
     {"hostname", run_hostname, NULL, NULL, 0},
 #if SOS_HAVE_FILES

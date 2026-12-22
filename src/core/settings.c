@@ -318,6 +318,14 @@ void settings_init(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: stored users dropped: %u (a bad or repeated name or uid)",
                     dropped.bad_users);
+        if (dropped.bad_groups)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: stored groups dropped: %u (a bad or repeated name or gid, or a "
+                    "user's name)", dropped.bad_groups);
+        if (dropped.bad_group_members)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
+                    "config: stored group members dropped: %u (no such user)",
+                    dropped.bad_group_members);
         if (dropped.bad_keys)
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: stored keys dropped: %u (malformed, repeated, or listed for no "

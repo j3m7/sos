@@ -85,13 +85,39 @@ static const char *parse_users(const sos_config_t *c, const char *list, uint16_t
     return NULL;
 }
 
+// The names of a user's groups, comma-separated ("" for none): up to 8 of 13 bytes fit.
+#define GROUPS_TEXT_MAX (CONFIG_MAX_GROUPS * (CONFIG_GROUP_NAME_MAX + 1) + 1)
+
+static void groups_text(const sos_config_t *c, uint16_t uid, char *buf, size_t buflen) {
+    uint16_t gids[CONFIG_MAX_GROUPS];
+    unsigned count = config_user_groups(c, uid, gids);
+    size_t n = 0;
+    buf[0] = '\0';
+    for (unsigned i = 0; i < count && n + 1 < buflen; i++) {
+        const char *name = config_group_name(c, gids[i]);
+        n += (size_t)snprintf(buf + n, buflen - n, "%s%s", i ? "," : "", name ? name : "?");
+        if (n >= buflen)
+            n = buflen - 1;
+    }
+}
+
+// A user's line: their keys (a key lists at most 8 users, so one digit) and their groups.
+static void user_row(shell_t *sh, const sos_config_t *c, const char *name, uint16_t uid) {
+    char groups[GROUPS_TEXT_MAX];
+    groups_text(c, uid, groups, sizeof(groups));
+    if (groups[0])
+        shell_printf(sh, "%-16s %5u  %-4u  %s\n", name, (unsigned)uid, config_user_key_count(c, uid),
+                     groups);
+    else
+        shell_printf(sh, "%-16s %5u  %u\n", name, (unsigned)uid, config_user_key_count(c, uid));
+}
+
 static void user_list(shell_t *sh) {
     const sos_config_t *c = settings();
-    shell_printf(sh, "%-16s %5s  %s\n", "user", "uid", "keys");
-    shell_printf(sh, "%-16s %5u  %u\n", "root", CONFIG_UID_ROOT, config_user_key_count(c, 0));
+    shell_printf(sh, "%-16s %5s  %-4s  %s\n", "user", "uid", "keys", "groups");
+    user_row(sh, c, "root", CONFIG_UID_ROOT);
     for (unsigned i = 0; i < c->user_count; i++)
-        shell_printf(sh, "%-16s %5u  %u\n", c->users[i].name, (unsigned)c->users[i].uid,
-                     config_user_key_count(c, c->users[i].uid));
+        user_row(sh, c, c->users[i].name, c->users[i].uid);
 }
 
 unsigned user_reset_all(void) {
@@ -469,14 +495,14 @@ static void tab_other_users(shell_t *sh, shell_value_fn fn, void *arg) {
 }
 
 static const shell_values_t key_numbers = SHELL_VALUES_INIT(tab_key_numbers);
-static const shell_values_t user_names = SHELL_VALUES_INIT(tab_user_names);
+const shell_values_t user_name_values = SHELL_VALUES_INIT(tab_user_names);
 static const shell_values_t other_users = SHELL_VALUES_INIT(tab_other_users);
 
 // The words Tab offers (shell.h).
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t key_words[] = {
-    W("list"), {"add", SHELL_VALUES_OF(user_names), SHELL_ROOT},
+    W("list"), {"add", SHELL_VALUES_OF(user_name_values), SHELL_ROOT},
     {"del", SHELL_VALUES_OF(key_numbers), SHELL_ROOT}, END};
 const shell_word_t user_words[] = {
     W("list"), {"add", NULL, SHELL_ROOT}, {"del", SHELL_VALUES_OF(other_users), SHELL_ROOT}, END};

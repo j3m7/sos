@@ -441,12 +441,22 @@ __attribute__((weak)) int files_user_uid(const char *name) {
     return -1;
 }
 
+__attribute__((weak)) const char *files_group_name(uint16_t gid) {
+    (void)gid;
+    return NULL;
+}
+
+__attribute__((weak)) int files_group_gid(const char *name) {
+    (void)name;
+    return -1;
+}
+
 // `ls -l`'s columns before the size: "drwxr-xr-x  alice     alice     ". A uid that is no user's
-// shows as its number.
+// shows as its number, and a gid that is neither a user's nor a group's.
 static void ls_long_head(const fs_stat_t *st, char *buf, size_t n) {
     char mode[11], owner[8], group[8];
     modes_text(st->mode, st->kind, mode);
-    const char *on = files_user_name(st->uid), *gn = files_user_name(st->gid);
+    const char *on = files_user_name(st->uid), *gn = files_group_name(st->gid);
     if (!on)
         snprintf(owner, sizeof owner, "%u", (unsigned)st->uid);
     if (!gn)
@@ -1431,7 +1441,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "rm [-r] <path>... delete files or empty directories; -r whole trees\n");
     shell_printf(sh, "mkdir <dir>...    create directories\n");
     shell_printf(sh, "chmod [-R] <mode> <path>...  change modes (the owner, root)\n");
-    shell_printf(sh, "chown [-R] <user>[:<user>] <path>...  change owners (root)\n");
+    shell_printf(sh, "chown [-R] <user>[:<group>] <path>...  change owners (root)\n");
     shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
     shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");

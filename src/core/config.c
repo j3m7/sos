@@ -136,28 +136,36 @@ bool config_sd_card_detect_ok(unsigned stored) {
 
 #define USERNAME_ROOT "root"
 
-// Does name only hold what a user's name may: a lowercase letter, then lowercase letters,
-// digits, '_' or '-'?
-static const char *username_shape(const char *name) {
+// Does name only hold what a user's or a group's name may: a lowercase letter, then lowercase
+// letters, digits, '_' or '-', up to 16 characters for a user and 12 for a group?
+static const char *name_shape(const char *name, bool group) {
     size_t n = strlen(name);
-    if (n == 0 || n > CONFIG_USER_NAME_MAX)
-        return "a user name is 1 to 16 characters";
+    if (n == 0 || n > (group ? CONFIG_GROUP_NAME_MAX : CONFIG_USER_NAME_MAX))
+        return group ? "a group name is 1 to 12 characters" : "a user name is 1 to 16 characters";
     if (name[0] < 'a' || name[0] > 'z')
-        return "a user name starts with a lowercase letter";
+        return group ? "a group name starts with a lowercase letter"
+                     : "a user name starts with a lowercase letter";
     for (size_t i = 1; i < n; i++) {
         char ch = name[i];
         if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
-            return "a user name has only lowercase letters, digits, '_' and '-'";
+            return group ? "a group name has only lowercase letters, digits, '_' and '-'"
+                         : "a user name has only lowercase letters, digits, '_' and '-'";
     }
     return NULL;
 }
 
-const char *config_check_username(const char *name) {
-    const char *err = username_shape(name);
+// The rule of config_check_username() and config_check_groupname(): one space of names, the
+// same refused ones (docs/design/groups.md §3). A group named "root" is refused where a group is
+// made, as a user's name taken.
+static const char *name_check(const char *name, bool group) {
+    const char *err = name_shape(name, group);
     if (err)
         return err;
-    if (!strcmp(name, USERNAME_ROOT))
+    if (!group && !strcmp(name, USERNAME_ROOT))
         return "root is always there";
+    // `ls -l` shows uid and gid 65534 as "nobody" (files_user_name()).
+    if (!strcmp(name, "nobody"))
+        return "nobody is the name the system shows for the unprivileged identity";
     // The names the system shows for what isn't a user (who, the log, cron's lines): a session
     // is "ssh1", "ssh2", ...
     if (!strcmp(name, "console") || !strcmp(name, "cron") || !strcmp(name, "lua"))
@@ -173,6 +181,14 @@ const char *config_check_username(const char *name) {
     if (config_key_type_word(name))
         return "a name starting like a key type could be read as one";
     return NULL;
+}
+
+const char *config_check_username(const char *name) {
+    return name_check(name, false);
+}
+
+const char *config_check_groupname(const char *name) {
+    return name_check(name, true);
 }
 
 // The beginnings of the public key types OpenSSH writes: ssh-ed25519, ssh-rsa,
@@ -211,11 +227,13 @@ const char *config_user_add(sos_config_t *cfg, const char *name, uint16_t *uid) 
         return err;
     if (config_user_find(cfg, name) >= 0)
         return "there is a user with that name";
+    if (config_group_find(cfg, name) >= 0)
+        return "there is a group with that name";       // one space of names (groups.md §3)
     if (cfg->user_count >= CONFIG_MAX_USERS)
         return "the user list is full (7 users besides root)";
     unsigned next = config_next_uid(cfg);
     if (!next)
-        return "no user ids are left";
+        return "no ids are left";
     config_user_t *u = &cfg->users[cfg->user_count++];
     memset(u, 0, sizeof(*u));
     u->uid = (uint16_t)next;
@@ -224,6 +242,146 @@ const char *config_user_add(sos_config_t *cfg, const char *name, uint16_t *uid) 
     if (uid)
         *uid = u->uid;
     return NULL;
+}
+
+// --- groups (docs/design/groups.md §3, §4) ------------------------------------------------------
+
+int config_group_find(const sos_config_t *cfg, const char *name) {
+    for (unsigned i = 0; i < cfg->group_count && i < CONFIG_MAX_GROUPS; i++)
+        if (!strcmp(cfg->groups[i].name, name))
+            return cfg->groups[i].gid;
+    return -1;
+}
+
+const char *config_group_name(const sos_config_t *cfg, uint16_t gid) {
+    for (unsigned i = 0; i < cfg->group_count && i < CONFIG_MAX_GROUPS; i++)
+        if (cfg->groups[i].gid == gid)
+            return cfg->groups[i].name;
+    return NULL;
+}
+
+bool config_group_has(const config_group_t *g, uint16_t uid) {
+    for (unsigned i = 0; i < g->member_count && i < CONFIG_GROUP_MEMBERS_MAX; i++)
+        if (g->members[i] == uid)
+            return true;
+    return false;
+}
+
+unsigned config_user_groups(const sos_config_t *cfg, uint16_t uid, uint16_t *gids) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < cfg->group_count && i < CONFIG_MAX_GROUPS; i++)
+        if (config_group_has(&cfg->groups[i], uid))
+            gids[n++] = cfg->groups[i].gid;
+    return n;
+}
+
+const char *config_group_add(sos_config_t *cfg, const char *name, uint16_t *gid) {
+    const char *err = config_check_groupname(name);
+    if (err)
+        return err;
+    if (config_user_find(cfg, name) >= 0)               // root's name too
+        return "there is a user with that name";
+    if (config_group_find(cfg, name) >= 0)
+        return "there is a group with that name";
+    if (cfg->group_count >= CONFIG_MAX_GROUPS)
+        return "the group list is full (8 groups)";
+    unsigned next = config_next_uid(cfg);
+    if (!next)
+        return "no ids are left";
+    config_group_t *g = &cfg->groups[cfg->group_count++];
+    memset(g, 0, sizeof(*g));
+    g->gid = (uint16_t)next;
+    strcpy(g->name, name);
+    cfg->next_uid = (uint16_t)(next + 1);       // the one counter: a gid is never a uid, nor given twice
+    if (gid)
+        *gid = g->gid;
+    return NULL;
+}
+
+const char *config_group_remove(sos_config_t *cfg, const char *name) {
+    unsigned at = 0;
+    while (at < cfg->group_count && strcmp(cfg->groups[at].name, name))
+        at++;
+    if (at == cfg->group_count)
+        return "there is no such group";
+    memmove(&cfg->groups[at], &cfg->groups[at + 1],
+            (cfg->group_count - at - 1u) * sizeof(cfg->groups[0]));
+    cfg->group_count--;
+    memset(&cfg->groups[cfg->group_count], 0, sizeof(cfg->groups[0]));
+    return NULL;
+}
+
+static config_group_t *group_by_name(sos_config_t *cfg, const char *name) {
+    for (unsigned i = 0; i < cfg->group_count && i < CONFIG_MAX_GROUPS; i++)
+        if (!strcmp(cfg->groups[i].name, name))
+            return &cfg->groups[i];
+    return NULL;
+}
+
+// Take uid out of g's members, keeping the order of the rest. True if it was one.
+static bool group_drop_member(config_group_t *g, uint16_t uid) {
+    for (unsigned i = 0; i < g->member_count && i < CONFIG_GROUP_MEMBERS_MAX; i++) {
+        if (g->members[i] != uid)
+            continue;
+        for (unsigned j = i + 1; j < g->member_count; j++)
+            g->members[j - 1] = g->members[j];
+        g->member_count--;
+        g->members[g->member_count] = 0;
+        return true;
+    }
+    return false;
+}
+
+// Join and leave check every uid before changing any: *bad (if not NULL) is the index of the
+// one a refusal is about, or n when it is about none of them.
+static const char *group_change(sos_config_t *cfg, const char *name, const uint16_t *uids,
+                                unsigned n, bool join, unsigned *bad) {
+    unsigned none = 0;
+    if (!bad)
+        bad = &none;
+    *bad = n;
+    config_group_t *g = group_by_name(cfg, name);
+    if (!g)
+        return "there is no such group";
+    if (!n)
+        return "no users given";
+    if (n > CONFIG_MAX_USERS)
+        return "more users than there are";
+    for (unsigned i = 0; i < n; i++) {
+        *bad = i;
+        if (uids[i] == CONFIG_UID_ROOT)
+            return "root is in no group: it passes every check as root";
+        if (!config_user_name(cfg, uids[i]))
+            return "there is no such user";
+        for (unsigned j = 0; j < i; j++)
+            if (uids[j] == uids[i])
+                return "a user is named twice";
+        bool member = config_group_has(g, uids[i]);
+        if (join && member)
+            return "already a member";
+        if (!join && !member)
+            return "not a member";
+    }
+    *bad = n;
+    if (join && g->member_count + n > CONFIG_GROUP_MEMBERS_MAX)
+        return "a group has at most 7 members";
+    for (unsigned i = 0; i < n; i++) {
+        if (join)
+            g->members[g->member_count++] = uids[i];
+        else
+            group_drop_member(g, uids[i]);
+    }
+    return NULL;
+}
+
+const char *config_group_join(sos_config_t *cfg, const char *name, const uint16_t *uids,
+                              unsigned n, unsigned *bad) {
+    return group_change(cfg, name, uids, n, true, bad);
+}
+
+const char *config_group_leave(sos_config_t *cfg, const char *name, const uint16_t *uids,
+                               unsigned n, unsigned *bad) {
+    return group_change(cfg, name, uids, n, false, bad);
 }
 
 const char *config_user_remove(sos_config_t *cfg, const char *name, unsigned *keys_removed) {
@@ -246,6 +404,9 @@ const char *config_user_remove(sos_config_t *cfg, const char *name, unsigned *ke
             config_key_remove_user(cfg, k, uid, &removed);
         gone += removed;
     }
+    // And out of every group (docs/design/groups.md §3).
+    for (unsigned g = 0; g < cfg->group_count && g < CONFIG_MAX_GROUPS; g++)
+        group_drop_member(&cfg->groups[g], uid);
     memmove(&cfg->users[at], &cfg->users[at + 1],
             (cfg->user_count - at - 1u) * sizeof(cfg->users[0]));
     cfg->user_count--;
@@ -304,6 +465,33 @@ static bool users_valid_keys(const sos_config_t *c) {
 
 static bool users_valid(const sos_config_t *c) {
     return users_valid_table(c) && users_valid_keys(c);
+}
+
+// Is every group as a record may hold it (docs/design/groups.md §4): a valid name that no user or
+// other group has, a gid in range below next_uid that no user or other group has, and members
+// that are users, none twice?
+static bool groups_valid(const sos_config_t *c) {
+    if (c->group_count > CONFIG_MAX_GROUPS)
+        return false;
+    for (unsigned i = 0; i < c->group_count; i++) {
+        const config_group_t *g = &c->groups[i];
+        if (g->gid < CONFIG_UID_FIRST || g->gid > CONFIG_UID_LAST || c->next_uid <= g->gid ||
+            !terminated(g->name, sizeof(g->name)) || config_check_groupname(g->name) ||
+            config_user_find(c, g->name) >= 0 || config_user_name(c, g->gid) ||
+            g->member_count > CONFIG_GROUP_MEMBERS_MAX)
+            return false;
+        for (unsigned j = 0; j < i; j++)
+            if (c->groups[j].gid == g->gid || !strcmp(c->groups[j].name, g->name))
+                return false;
+        for (unsigned m = 0; m < g->member_count; m++) {
+            if (g->members[m] < CONFIG_UID_FIRST || !config_user_name(c, g->members[m]))
+                return false;
+            for (unsigned j = 0; j < m; j++)
+                if (g->members[j] == g->members[m])
+                    return false;
+        }
+    }
+    return true;
 }
 
 // A decoded configuration's users and keys, as far as they break the rules above: the bad entry
@@ -389,6 +577,59 @@ static unsigned users_repair(sos_config_t *c, config_dropped_t *d) {
     return r;
 }
 
+// A decoded configuration's groups, as far as they break the rules of groups_valid(): the bad
+// entry goes, not the record (docs/design/groups.md §4). Runs after users_repair(), which settles
+// the users the rules refer to. A group whose name is a user's or another group's, whose gid is
+// out of range or a user's or another group's; a member that is no user or is there twice (that
+// member only). And next_uid is brought above every gid the record names, a dropped group's too.
+static unsigned groups_repair(sos_config_t *c, config_dropped_t *d) {
+    unsigned r = 0, kept = 0, floor = 0;
+    for (unsigned i = 0; i < c->group_count; i++)
+        if (c->groups[i].gid >= CONFIG_UID_FIRST && c->groups[i].gid <= CONFIG_UID_LAST &&
+            c->groups[i].gid >= floor)
+            floor = c->groups[i].gid + 1u;
+    for (unsigned i = 0; i < c->group_count; i++) {
+        config_group_t *g = &c->groups[i];
+        bool ok = g->gid >= CONFIG_UID_FIRST && g->gid <= CONFIG_UID_LAST &&
+                  !config_check_groupname(g->name) && config_user_find(c, g->name) < 0 &&
+                  !config_user_name(c, g->gid);
+        for (unsigned j = 0; ok && j < kept; j++)
+            ok = c->groups[j].gid != g->gid && strcmp(c->groups[j].name, g->name);
+        if (!ok) {
+            d->bad_groups++;
+            r = CONFIG_REPAIRED_FIELDS;
+            continue;
+        }
+        unsigned n = 0;
+        for (unsigned m = 0; m < g->member_count; m++) {
+            uint16_t uid = g->members[m];
+            bool mok = uid >= CONFIG_UID_FIRST && config_user_name(c, uid) != NULL;
+            for (unsigned j = 0; mok && j < n; j++)
+                mok = g->members[j] != uid;
+            if (!mok) {
+                d->bad_group_members++;
+                r = CONFIG_REPAIRED_FIELDS;
+                continue;
+            }
+            g->members[n++] = uid;
+        }
+        for (unsigned m = n; m < CONFIG_GROUP_MEMBERS_MAX; m++)
+            g->members[m] = 0;
+        g->member_count = (uint8_t)n;
+        if (kept != i)
+            c->groups[kept] = *g;
+        kept++;
+    }
+    for (unsigned i = kept; i < c->group_count; i++)
+        memset(&c->groups[i], 0, sizeof(c->groups[i]));
+    c->group_count = (uint8_t)kept;
+    if (c->next_uid < floor) {
+        c->next_uid = (uint16_t)floor;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    return r;
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
@@ -433,7 +674,7 @@ bool config_contents_valid(const sos_config_t *c) {
         if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
             !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
             return false;
-    return users_valid(c);
+    return users_valid(c) && groups_valid(c);
 }
 
 
@@ -657,7 +898,7 @@ static config_slot_kind_t f3_inspect(const config_store_t *store, const uint8_t 
     if (rc == CONFIG_TLV_OK && !verifier_consistent(tmp))
         rc = CONFIG_TLV_BAD;
     if (rc == CONFIG_TLV_OK)
-        r |= repair_values(tmp) | users_repair(tmp, d);
+        r |= repair_values(tmp) | users_repair(tmp, d) | groups_repair(tmp, d);
     // A newer firmware's record this firmware can't take exactly as it is (its lists grew, a
     // field grew or holds a value only the newer firmware allows, its fields don't fit in
     // carry[]) is kept and not used: loading it repaired would write the change back under the

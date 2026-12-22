@@ -190,6 +190,8 @@ pasted are left out.
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |
 | `hostname`<br>`hostname <name>` *(root)* | any (marked forms: root) | show or set the board's hostname ([page](../man/hostname.txt)) |
 | `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
+| `group`<br>`group list`<br>`group add <name>` *(root)*<br>`group del <name>` *(root)*<br>`group join <group> <user>...` *(root)*<br>`group leave <group> <user>...` *(root)* | any (marked forms: root) | the groups of the board, and who is in them ([page](../man/group.txt)) |
+| `id [<user>]` | any | the uid, gid and groups of a user ([page](../man/id.txt)) |
 | `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 
 ## Wi-Fi
@@ -233,7 +235,7 @@ pasted are left out.
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |
-| `chown [-R] <user>[:<user>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
+| `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |

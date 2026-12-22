@@ -138,8 +138,10 @@ Unix's, cut down to what the board has.
 - **Who asks is one of three classes**, tested in this order: the owner (the credential's uid
   is the file's), the group (its gid is the file's), everyone else. Each class has its three
   bits.
-- **There are no groups** (users.md §4.1): a user's gid is their uid. The group bits therefore
-  mean nothing on a file its owner made. They mean one thing where root sets them:
+- **A user's gid is their uid** (users.md §4.1). Groups exist ([groups.md](groups.md): `group`,
+  `chown x:<group>`), but the test above doesn't use them yet (step 2 of that note makes it
+  match the credential's groups too). The group bits therefore mean nothing on a file its
+  owner made. They mean one thing where root sets them:
   `chown root:alice` with mode 0640 gives a file of root's to alice to read and to nobody
   else. That falls out of the test above and costs nothing.
 - **What the bits mean:**
@@ -654,7 +656,7 @@ New, and changed in what they show:
 ```text
 ls -l [<path>...]             the listing with mode, owner and group before size and date
 chmod [-R] <mode> <path>...   (the owner, root) 644, or u+w, go-r, a=r, +x
-chown [-R] <user>[:<user>] <path>...   (root) a new owner, and group
+chown [-R] <user>[:<group>] <path>...  (root) a new owner, and group
 sd adopt                      (root) take this card's owners as this configuration's (§6)
 mail add <name>               an account of the caller's (was root's)
 mail ... <user>/<name>        (root) any mail command, on that user's account

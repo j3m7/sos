@@ -185,6 +185,7 @@ static const count_t expected[] = {
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel
     // Other root gates: what changes the configuration or the card.
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
+    {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
     {"time/time_cmd.c", 8, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
@@ -251,6 +252,7 @@ static const flags_t expected_flags[] = {
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
+    {"ssh/group_cmd.c", 4, 0, 0},                  // group add, del, join and leave
     {"mail/mail_cmd.c", 1, 0, 0},                  // owner (add, remove and sent are their account owner's: permissions.md §9)
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
