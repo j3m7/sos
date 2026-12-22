@@ -39,15 +39,22 @@ typedef struct {
     bool eof;                           // the client has closed its side
     bool shut;                          // we have closed ours
     bool lost;                          // reset, or timed out in lwIP
+    bool fin;                           // our end took a segment of its own
+    uint16_t seg;                       // the segments' size
     uint32_t sent, acked;
 } slot_t;
 
 static slot_t slots[SLOTS];
 static struct tcp_pcb *listener;
 static uint32_t turned_away;
+// Has nothing on its way and found no room: the next room is this one's, or those who keep theirs
+// full could leave it none.
+static slot_t *next;
 
 // lwIP lock held. The pcb is lwIP's alone from here on.
 static void forget(slot_t *s) {
+    if (next == s)
+        next = NULL;
     tcp_arg(s->pcb, NULL);
     tcp_recv(s->pcb, NULL);
     tcp_sent(s->pcb, NULL);
@@ -117,6 +124,8 @@ static err_t on_sent(void *arg, struct tcp_pcb *pcb, u16_t len) {
 // acknowledged our side's end too.
 static void on_err(void *arg, err_t err) {
     slot_t *s = arg;
+    if (next == s)
+        next = NULL;
     s->pcb = NULL;
     s->lost = err != ERR_CLSD;
     loop_wake(WAKE_HTTPD);
@@ -300,46 +309,83 @@ static void io_discard(void *io) {
     heap_release(HEAP_HTTP, rx);
 }
 
-// lwIP lock held: what s has queued takes this much of lwIP's memory.
-static uint32_t queued(const slot_t *s) {
-    return s->pcb ? s->sent - s->acked + (uint32_t)tcp_sndqueuelen(s->pcb) * SEG_EXTRA : 0;
-}
-
-// lwIP lock held: may s have n more bytes on their way? One whose segments would be too small is
-// reset here (tcp_write() has the same sum).
-static bool has_room(slot_t *s, size_t n) {
+// lwIP lock held: the size of s's segments, as tcp_write() works it out. 0 when it has no pcb, or
+// they would be too small: then it is reset.
+static uint32_t segment_size(slot_t *s) {
     if (!s->pcb)
-        return false;
+        return 0;
     uint32_t seg = s->pcb->snd_wnd_max / 2;
     if (seg > s->pcb->mss)
         seg = s->pcb->mss;
     if (seg < SEG_MIN) {
         reset(s);
-        return false;
+        return 0;
     }
-    uint32_t all = 0, cost = (uint32_t)(n + (n + seg - 1) / seg * SEG_EXTRA);
+    s->seg = (uint16_t)seg;
+    return seg;
+}
+
+// lwIP lock held: what s has queued takes this much of lwIP's memory. Every segment with data has
+// a whole one's buffer, however little is in it (LWIP_NETIF_TX_SINGLE_PBUF).
+static uint32_t queued(const slot_t *s) {
+    if (!s->pcb || s->acked == s->sent)
+        return 0;
+    return (uint32_t)(tcp_sndqueuelen(s->pcb) - s->fin) * (s->seg + SEG_EXTRA);
+}
+
+// lwIP lock held: what the last segment, not sent yet, still has room for.
+static uint32_t space(const slot_t *s) {
+    return s->pcb->unsent ? s->pcb->unsent_oversize : 0;
+}
+
+// lwIP lock held: may s queue n more bytes, in segments of this size?
+static bool fits(const slot_t *s, size_t n, uint32_t seg) {
+    if ((next && next != s) || tcp_sndbuf(s->pcb) < n)
+        return false;
+    uint32_t in = space(s), all = 0;
+    uint32_t cost = n <= in ? 0 : (uint32_t)((n - in + seg - 1) / seg) * (seg + SEG_EXTRA);
     for (unsigned i = 0; i < SLOTS; i++)
         all += queued(&slots[i]);
-    // With nothing queued it may start whatever that takes, or small segments would never fit.
-    return all + cost <= SEND_ALL && tcp_sndbuf(s->pcb) >= n &&
-           (s->sent == s->acked || queued(s) + cost <= SEND_ONE);
+    // With nothing on its way it may start whatever that takes: a long head, say.
+    return all + cost <= SEND_ALL && (s->sent == s->acked || queued(s) + cost <= SEND_ONE);
 }
 
-static bool io_room(void *io, size_t n) {
+// Whole segments, two at most, or the end: a client acknowledges every second full segment at
+// once, but may take its time over a short one.
+static size_t io_room(void *io, size_t n) {
+    slot_t *s = io;
+    size_t give = 0;
     cyw43_arch_lwip_begin();
-    bool room = has_room(io, n);
+    uint32_t seg = segment_size(s);
+    for (int k = 2; seg && k >= 0 && !give; k--) {
+        size_t some = space(s) + (uint32_t)k * seg;
+        if (some > n)
+            some = n;
+        if (some && fits(s, some, seg))
+            give = some;
+    }
+    if (give) {
+        if (next == s)
+            next = NULL;
+    } else if (seg && !next && s->sent == s->acked) {
+        next = s;
+    }
     cyw43_arch_lwip_end();
-    return room;
+    return give;
 }
 
+// Less than a segment isn't sent yet: the start of the file fills the head's segment, and
+// io_finish() sends what is last.
 static bool io_write(void *io, const uint8_t *buf, size_t n) {
     slot_t *s = io;
     cyw43_arch_lwip_begin();
-    bool ok = has_room(s, n) &&
+    uint32_t seg = segment_size(s);
+    bool ok = seg && fits(s, n, seg) &&
               tcp_write(s->pcb, buf, (u16_t)n, TCP_WRITE_FLAG_COPY) == ERR_OK;
     if (ok) {
         s->sent += (uint32_t)n;
-        tcp_output(s->pcb);             // if it fails lwIP's timer sends it
+        if (n >= seg)
+            tcp_output(s->pcb);         // if it fails lwIP's timer sends it
     }
     cyw43_arch_lwip_end();
     return ok;
@@ -366,8 +412,11 @@ static uint32_t io_acked(void *io) {
 static bool io_finish(void *io) {
     slot_t *s = io;
     cyw43_arch_lwip_begin();
-    if (s->pcb && !s->shut)
+    if (s->pcb && !s->shut) {
+        u16_t was = tcp_sndqueuelen(s->pcb);
         s->shut = tcp_shutdown(s->pcb, 0, 1) == ERR_OK;
+        s->fin = tcp_sndqueuelen(s->pcb) > was;
+    }
     bool done = s->shut || !s->pcb;
     cyw43_arch_lwip_end();
     return done;

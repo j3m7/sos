@@ -80,7 +80,10 @@ typedef struct {
     uint32_t isn, sent;                 // what it has sent, after the SYN
     uint32_t next;                      // the board's next byte, by its own count
     bool open, fin, rst, quiet;         // quiet: it acknowledges nothing by itself
-    bool owes;                          // something came that isn't acknowledged
+    unsigned owes;                      // segments that came and aren't acknowledged
+    unsigned lag;                       // passes an acknowledgement takes to the board, more than 0
+    uint64_t ack_at;
+    uint64_t first_at, last_at;         // when the first and the last of the data came
     char data[70000];
     size_t len;
 } client_t;
@@ -116,13 +119,24 @@ static err_t nif_output(struct netif *n, struct pbuf *p, const ip4_addr_t *dst) 
         return ERR_OK;
     }
     u16_t n_data = (u16_t)(len - head);
-    if (n_data || (flags & TCP_FIN))
-        c->owes = true;
+    // A second full segment, or the end, is acknowledged at once; anything else 40 ms later.
+    if (n_data || (flags & TCP_FIN)) {
+        bool full = n_data >= (c->mss < c->wnd / 2 ? c->mss : c->wnd / 2);
+        c->owes += full ? 1 : 0;
+        uint64_t at = fake_now + (c->owes >= 2 || (flags & TCP_FIN) ? 0 : 40000) + c->lag * 5000;
+        if (!c->ack_at || at < c->ack_at)
+            c->ack_at = at;
+    }
     if (seq != c->next)
         return ERR_OK;                                  // sent again
     CHECK(c->len + n_data < sizeof(c->data));
     memcpy(c->data + c->len, f + head, n_data);
     c->len += n_data;
+    if (n_data) {
+        c->last_at = fake_now;
+        if (c->len > 1000 && !c->first_at)
+            c->first_at = fake_now;                     // the body, not only the head
+    }
     c->next += n_data;
     if (flags & TCP_FIN) {
         c->fin = true;
@@ -223,8 +237,9 @@ static void passes(unsigned n) {
         CHECK_EQ(fs_mem_open_files(), 0);
         measure();
         for (size_t i = 0; i < sizeof(cl) / sizeof(*cl); i++) {
-            if (cl[i].owes && !cl[i].quiet && !cl[i].rst) {
-                cl[i].owes = false;
+            if (cl[i].ack_at && cl[i].ack_at <= fake_now && !cl[i].quiet && !cl[i].rst) {
+                cl[i].owes = 0;
+                cl[i].ack_at = 0;
                 segment(&cl[i], 0, TCP_ACK, NULL, 0);
             }
         }
@@ -267,8 +282,9 @@ static bool got(const client_t *c, const char *start, const char *body) {
 #define GET_BIG "GET /~alice/big.txt HTTP/1.1\r\nHost: sos\r\n\r\n"
 #define GET_PAGE "GET /~alice/ HTTP/1.1\r\nHost: sos\r\n\r\n"
 
-// The 4 x 1,540 bytes config/lwipopts.h adds for the server's data, and each connection's FIN.
-#define SEND_MEM (6160 + 4 * 80)
+// The 4 x 1,540 bytes config/lwipopts.h adds for the server's data, and each connection's FIN. The
+// host's pbufs are 8 bytes larger.
+#define SEND_MEM (6160 + 4 * 80 + 14 * 8)
 
 static httpd_status_t now_is(void) {
     httpd_status_t s;
@@ -376,6 +392,7 @@ TEST(waiting_too_long) {
     seconds(3);
     CHECK(w->rst);
     CHECK_EQ(now_is().turned_away, 1);
+    CHECK(mem_most - mem_base <= SEND_MEM);
     end();
 }
 
@@ -429,6 +446,52 @@ TEST(small_segments) {
         }
         CHECK(seg_most <= 16);                          // of the board's 48
         CHECK(mem_most - mem_base <= SEND_MEM);
+        end();
+    }
+}
+
+// Clients of every kind at once, acknowledging at their own times: none waits for another's end.
+TEST(everybody_gets_a_turn) {
+    static const uint16_t mss[][4] = {{1460, 1460, 1440, 536}, {1460, 1460, 1380, 1460},
+                                      {536, 536, 536, 1460}, {1440, 1440, 1440, 1440}};
+    for (size_t k = 0; k < sizeof(mss) / sizeof(*mss); k++) {
+        begin();
+        for (int i = 0; i < 4; i++) {
+            if (i == 2)
+                passes(10);                             // two downloads are well on their way
+            dial(i, mss[k][i], 65535)->lag = 1 + (unsigned)i % 3;
+            passes(1);
+            say(&cl[i], GET_BIG);
+        }
+        uint64_t asked = fake_now;
+        seconds(10);
+        for (int i = 0; i < 4; i++)
+            CHECK(got(&cl[i], "HTTP/1.1 200 ", big));
+        for (int i = 2; i < 4; i++) {
+            CHECK(cl[i].first_at < asked + 300000);
+            CHECK(cl[i].first_at < cl[0].last_at && cl[i].first_at < cl[1].last_at);
+        }
+        CHECK(mem_most - mem_base <= SEND_MEM);
+        end();
+    }
+}
+
+// Alone, no client waits for its own delayed acknowledgement but at the end of the file: 60 KB in
+// passes of 5 ms, a chunk in each other pass at worst.
+TEST(no_waiting_for_late_acknowledgements) {
+    static const uint16_t mss[] = {1460, 1440, 1380, 1000, 536};
+    for (size_t k = 0; k < sizeof(mss) / sizeof(*mss); k++) {
+        begin();
+        dial(0, mss[k], 65535);
+        passes(1);
+        uint64_t t0 = fake_now;
+        say(&cl[0], GET_BIG);
+        seconds(5);
+        CHECK(got(&cl[0], "HTTP/1.1 200 ", big));
+        uint64_t chunks = sizeof(big) / (2u * mss[k]) + 1;
+        if (cl[0].last_at - t0 > chunks * 10000 + 150000)
+            fprintf(stderr, "mss %u: %u ms\n", mss[k], (unsigned)((cl[0].last_at - t0) / 1000));
+        CHECK(cl[0].last_at - t0 <= chunks * 10000 + 150000);
         end();
     }
 }
@@ -520,6 +583,8 @@ TEST_MAIN(
     RUN(waiting_too_long);
     RUN(waiting_with_many_buffers);
     RUN(small_segments);
+    RUN(everybody_gets_a_turn);
+    RUN(no_waiting_for_late_acknowledgements);
     RUN(one_gone_away);
     RUN(no_memory);
     RUN(stopping);

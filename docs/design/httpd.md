@@ -70,7 +70,7 @@ typedef struct {
     httpd_io_state_t (*poll)(void *io);                        // advances it; OPENING: a handshake
     int    (*read)(void *io, uint8_t *buf, size_t n);          // bytes; 0: none yet; -1: no more
     void   (*discard)(void *io);                               // from now on what comes is dropped
-    bool   (*room)(void *io, size_t n);                        // would write() take n bytes now?
+    size_t (*room)(void *io, size_t n);                        // of n bytes, how many now; 0: wait
     bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n, or nothing
     bool   (*drained)(void *io);                               // everything written is acknowledged
     uint32_t (*acked)(void *io);                               // bytes acknowledged so far
@@ -231,7 +231,9 @@ A segment refused that way may hold **one** packet buffer; a waiting connection 
 reset.
 
 **Segment size.** A client whose segments would be under 536 bytes, IPv4's least, is reset, and the
-send budget counts each segment's 80 bytes besides its data.
+send budget counts whole segments, as lwIP allocates them even for a few bytes
+(`LWIP_NETIF_TX_SINGLE_PBUF`). So the head isn't sent on its own: the start of the file fills its
+segment.
 
 **Closing.** lwIP answers `tcp_close()` with a reset if the application hasn't taken all the data, and
 again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So:
@@ -270,8 +272,10 @@ connections inherit and, unlike sshd's, keep, so if the pool does fill, an outgo
 **lwIP's send memory.** `MEM_SIZE` is 32,000 bytes and its comment accounts for 26,180. All of the
 server's connections together may have 4 segments queued (4 x 1,540 = 6,160 bytes), and
 `MEM_SIZE` grows by that much. The budget is shared, so four downloads take no more than one.
-One connection may have at most half of it, also when it is alone: a client that goes away holds its
-share for up to 15 s, and would otherwise stop all who come after it.
+A connection gets one or two of its own full segments at a time, since a client may take its time to
+acknowledge a short one, and at most half the budget, also when it is alone: a client that goes away holds its
+share for up to 15 s, and would otherwise stop all who come after it. One with nothing on its
+way that finds no room gets the next.
 
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|

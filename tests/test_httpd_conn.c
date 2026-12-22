@@ -22,6 +22,7 @@ static struct {
     size_t out_len, room, acked;        // room: bytes write() still takes
     bool ack_all;                       // everything is acknowledged at once
     int finish_fails;
+    size_t part;                        // room() gives this much when there isn't room for all
     bool write_fails;                   // though room() is true: lwIP is out of memory
 } io;
 
@@ -41,7 +42,10 @@ static int io_read(void *a, uint8_t *buf, size_t n) {
     return (int)n;
 }
 static void io_discard(void *a) { (void)a; io.discarded = true; }
-static bool io_room(void *a, size_t n) { (void)a; return n <= io.room; }
+static size_t io_room(void *a, size_t n) {
+    (void)a;
+    return n <= io.room ? n : io.part && io.part <= io.room ? io.part : 0;
+}
 static bool io_write(void *a, const uint8_t *buf, size_t n) {
     (void)a;
     CHECK(!io.finished && !io.aborted);
@@ -416,6 +420,35 @@ TEST(writes_that_never_work) {
     ends_well();
 }
 
+// Less room than a chunk: what fits is sent, and the rest after it.
+TEST(parts_of_a_chunk) {
+    start("GET /~alice/vlm.json HTTP/1.0\r\n\r\n");
+    CHECK(pass(MS));                                    // its head
+    io.part = io.room = 3;
+    CHECK(pass(MS));
+    CHECK_EQ(stats.bytes, 3);
+    io.room = 3;
+    CHECK(pass(MS));
+    io.room = 3;
+    run();
+    CHECK(!strcmp(body(), "{\"a\":1}"));
+    ends_well();
+}
+
+// A write failed once, then others had the room for long: not this client's stall.
+TEST(no_room_after_a_failure) {
+    start("GET / HTTP/1.0\r\n\r\n");
+    io.write_fails = true;
+    CHECK(pass(MS));
+    io.write_fails = false;
+    io.room = 0;
+    CHECK(pass(MS));
+    CHECK(pass(20 * SEC));
+    io.room = 1000;
+    run();
+    CHECK(!strcmp(body(), "system"));
+}
+
 // A large file has a second more for each 8 KB.
 TEST(large_files_have_longer) {
     static char big[40961];
@@ -517,6 +550,8 @@ TEST_MAIN(
     RUN(clients_that_take_nothing);
     RUN(room_comes_back);
     RUN(writes_that_never_work);
+    RUN(parts_of_a_chunk);
+    RUN(no_room_after_a_failure);
     RUN(large_files_have_longer);
     RUN(busy_between_chunks);
     RUN(clients_that_never_close);

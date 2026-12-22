@@ -226,7 +226,7 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
     return n + 2 + b;
 }
 
-// Write n bytes from the chunk, with room() asked before.
+// Write n bytes from the chunk, once room() has said it can be.
 static bool put(httpd_conn_t *c, httpd_env_t *env, size_t n, uint64_t now) {
     c->failing = !c->io->write(c->arg, env->chunk, n);
     if (c->failing)
@@ -241,6 +241,7 @@ static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
         n = build(c, env);
     }
     if (!c->io->room(c->arg, n)) {
+        c->failing = false;
         due(env, now + HTTPD_AGAIN_US);
         return false;
     }
@@ -254,7 +255,9 @@ static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
 static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gone) {
     uint64_t left = c->file->size - c->at;
     size_t want = left < env->chunk_size ? (size_t)left : env->chunk_size, got = 0;
-    if (!c->io->room(c->arg, want)) {   // before the card is read for nothing
+    want = c->io->room(c->arg, want);   // before the card is read for nothing
+    if (!want) {
+        c->failing = false;
         c->trying = false;              // the file's second starts when it is asked for again
         due(env, now + HTTPD_AGAIN_US);
         return false;
