@@ -1,6 +1,7 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-22): **a design; nothing is built.** The decisions in §2 are the user's, from
+Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
+their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 as recommended. Decision 11 is this note's
 own. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
@@ -91,9 +92,10 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
   segment, `.`, `..` and any segment starting with `.` (404). Decoding comes before the checks,
   so `%2e%2e` is `..`, and happens once, so `%252e` stays the name `%2e`.
 - **A directory** gets its `index.html` if the path ends in `/`; without the `/`, a 301 to the
-  same path with it, so that relative links in the page work. The `Location` is built from the
-  checked segments and encoded again, never copied from the request. With empty segments
-  refused it can't start with `//`, which a browser would take for another host.
+  same path with it, so that relative links in the page work. The path in `Location` is built from
+  the checked segments and encoded again; the query, printable ASCII, is kept, so
+  `/~alice?f=vlm.json` works. With empty segments refused it can't start with `//`, which a
+  browser would take for another host.
 - **Responses** carry `Content-Type` (by extension; `application/octet-stream` if unknown),
   `Content-Length`, `Connection: close` and `X-Content-Type-Options: nosniff`. `.json` files also
   get `Cache-Control: no-cache`, built in, so that a solver run again shows its new results.

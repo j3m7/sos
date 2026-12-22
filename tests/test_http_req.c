@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/httpd/http_req.c: the head of a request to the web server.
+
+#include <stdint.h>
+#include <string.h>
+
+#include "httpd/http_req.h"
+#include "test.h"
+
+static http_req_t r;
+
+// Feed n bytes in pieces of `piece`; returns how many were used.
+static size_t feed(const char *s, size_t n, size_t piece) {
+    http_req_init(&r);
+    size_t used = 0;
+    while (used < n && r.state == HTTP_REQ_MORE) {
+        size_t k = n - used < piece ? n - used : piece;
+        used += http_req_feed(&r, (const uint8_t *)s + used, k);
+    }
+    return used;
+}
+
+// The status a head gets (200: accepted, 0: not complete), the same whole and byte by byte.
+static int status_n(const char *s, size_t n) {
+    feed(s, n, 1);
+    int one = r.state == HTTP_REQ_DONE ? 200 : r.state == HTTP_REQ_MORE ? 0 : r.status;
+    feed(s, n, n);
+    int all = r.state == HTTP_REQ_DONE ? 200 : r.state == HTTP_REQ_MORE ? 0 : r.status;
+    CHECK_EQ(one, all);
+    return all;
+}
+
+static int status(const char *s) {
+    return status_n(s, strlen(s));
+}
+
+TEST(a_browsers_get) {
+    CHECK_EQ(status("GET /~alice/?f=vlm.json HTTP/1.1\r\nHost: sos\r\nUser-Agent: X/1 (a; b)\r\n"
+                    "Accept: */*\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n"), 200);
+    CHECK(!strcmp(r.target, "/~alice/?f=vlm.json"));
+    CHECK(!r.head);
+}
+
+TEST(head_and_versions) {
+    CHECK_EQ(status("HEAD / HTTP/1.0\r\n\r\n"), 200);
+    CHECK(r.head);
+    CHECK(!strcmp(r.target, "/"));
+    CHECK_EQ(status("GET / HTTP/1.0\n\n"), 200);        // bare LF, as the client takes it
+    CHECK_EQ(status("GET / HTTP/1.2\r\n\r\n"), 505);
+    CHECK_EQ(status("GET / HTTP/2.0\r\n\r\n"), 505);
+    CHECK_EQ(status("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), 505);
+    CHECK_EQ(status("GET /\r\n\r\n"), 400);             // HTTP/0.9
+    CHECK_EQ(status("GET / HTTP/1.1x\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/11\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / http/1.1\r\n\r\n"), 400);
+}
+
+TEST(other_methods) {
+    CHECK_EQ(status("POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello"), 405);
+    CHECK_EQ(status("OPTIONS * HTTP/1.1\r\n\r\n"), 405);
+    CHECK_EQ(status("get / HTTP/1.1\r\n\r\n"), 405);    // methods are case-sensitive
+    CHECK_EQ(status("GETS / HTTP/1.1\r\n\r\n"), 405);
+    CHECK_EQ(status("HEAD / HTTP/3.0\r\n\r\n"), 505);
+    CHECK(r.head);                                      // so the refusal has no body
+}
+
+TEST(bad_request_lines) {
+    CHECK_EQ(status(" GET / HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET  / HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET /  HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1 \r\n\r\n"), 400);
+    CHECK_EQ(status("GET\t/ HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET /a b HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET /\x7f HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET /caf\xc3\xa9 HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET /\rX HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("G(T / HTTP/1.1\r\n\r\n"), 400);
+    static const char nul[] = "GET /a\0b HTTP/1.1\r\n\r\n";
+    CHECK_EQ(status_n(nul, sizeof(nul) - 1), 400);
+    static const char nul_end[] = "GET / HTTP/1.1\0junk\r\n\r\n";
+    CHECK_EQ(status_n(nul_end, sizeof(nul_end) - 1), 400);
+    CHECK_EQ(status("\x16\x03\x01\x02\n"), 400);        // a TLS hello, at its first LF
+}
+
+TEST(blank_lines_first) {
+    CHECK_EQ(status("\r\nGET / HTTP/1.1\r\n\r\n"), 200);
+    CHECK_EQ(status("\r\n\r\nGET / HTTP/1.1\r\n\r\n"), 200);
+    CHECK_EQ(status("\n\n\n\nGET / HTTP/1.1\r\n\r\n"), 200);
+    CHECK_EQ(status("\n\n\n\n\nGET / HTTP/1.1\r\n\r\n"), 400);
+    CHECK_EQ(status("\r\n\r\n\r\n"), 400);
+}
+
+TEST(bad_headers) {
+    CHECK_EQ(status("GET / HTTP/1.1\r\nHost\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nHost : a\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\n: a\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nA: b\r\n folded\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nA: b\rC: d\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nA: \x01\r\n\r\n"), 400);
+    static const char nul[] = "GET / HTTP/1.1\r\nContent-Length: 0\0" "5\r\n\r\n";
+    CHECK_EQ(status_n(nul, sizeof(nul) - 1), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nA:\r\nB:\tx\ty \r\nC: caf\xc3\xa9\r\n\r\n"), 200);
+}
+
+TEST(no_bodies) {
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0\r\n\r\n"), 200);
+    CHECK_EQ(status("GET / HTTP/1.1\r\ncontent-length:00 \r\n\r\n"), 200);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 5\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 05\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0, 0\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: -1\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length:\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: 9\r\n\r\n"), 400);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nTRANSFER-ENCODING: chunked\r\n\r\n"), 400);
+}
+
+TEST(what_follows_is_left) {
+    static const char two[] = "GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
+    CHECK_EQ(feed(two, sizeof(two) - 1, sizeof(two) - 1), strlen("GET /a HTTP/1.1\r\n\r\n"));
+    CHECK_EQ(r.state, HTTP_REQ_DONE);
+    CHECK(!strcmp(r.target, "/a"));
+    CHECK_EQ(http_req_feed(&r, (const uint8_t *)"x", 1), 0);
+    CHECK_EQ(status("GET / HTTP/1.1\r\nA: b\r\n"), 0);  // not complete
+}
+
+TEST(limits) {
+    static char s[HTTP_REQ_HEAD_MAX + 64];
+    // A head of exactly the limit is taken; one byte more isn't.
+    for (int over = 0; over < 2; over++) {
+        int n = snprintf(s, sizeof(s), "GET / HTTP/1.1\r\nA: ");
+        memset(s + n, 'x', sizeof(s) - (size_t)n);
+        size_t end = HTTP_REQ_HEAD_MAX - 4 + (size_t)over;
+        memcpy(s + end, "\r\n\r\n", 4);
+        CHECK_EQ(status_n(s, end + 4), over ? 431 : 200);
+    }
+    // A request line that never ends is the target's fault.
+    int n = snprintf(s, sizeof(s), "GET /");
+    memset(s + n, 'x', sizeof(s) - (size_t)n);
+    CHECK_EQ(status_n(s, sizeof(s)), 414);
+}
+
+TEST_MAIN(
+    RUN(a_browsers_get);
+    RUN(head_and_versions);
+    RUN(other_methods);
+    RUN(bad_request_lines);
+    RUN(blank_lines_first);
+    RUN(bad_headers);
+    RUN(no_bodies);
+    RUN(what_follows_is_left);
+    RUN(limits);
+)
