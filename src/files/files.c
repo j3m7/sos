@@ -199,13 +199,6 @@ void files_cred_groups_changed(void) {
             cred_fill_groups(&cred_table[i]);
 }
 
-bool files_cred_known(uint16_t id) {
-    for (unsigned i = 0; i < cred_used; i++)
-        if (cred_uid[i] == id)
-            return true;
-    return false;
-}
-
 void files_cred_removed(uint16_t uid) {
     for (unsigned i = 0; i < cred_used; i++)
         if (cred_uid[i] == uid && !cred_gone[i]) {

@@ -29,8 +29,10 @@ DESCRIPTION
     of the names refused for a user ('man user'), 'nobody' too. A group can't
     be named as a user is, nor a user as a group is: 'chown x:alice' names
     alice's own group, and a name is one or the other.
-    After 'config reset' the ids start over: until the board restarts,
-    'group add' refuses an id a user had in this run, as 'user add' does.
+    'config reset' leaves the files with the gids they had, and the ids
+    start again at 1000 after a restart: 'group add' refuses until then,
+    and root should 'chown' or remove the old files of users and groups
+    after a reset.
 
     'group del <name>' removes a group. Its files stay and show the gid's
     number in 'ls -l' from then on; root decides what becomes of them

@@ -179,12 +179,11 @@ static unsigned groups_changed_count;
 void files_cred_groups_changed(void) {
     groups_changed_count++;
 }
+// Has `config reset` run in this run (core/settings.c): the ids start over until a restart.
+static bool config_was_reset;
+bool settings_was_reset(void) { return config_was_reset; }
 // A uid with no record in this run (a uid a removed user had).
 static int no_record_uid = -1;
-// files_cred_known(): whether the uid had a record in this run (the one `config reset` leaves).
-bool files_cred_known(uint16_t id) {
-    return (int)id == no_record_uid;
-}
 // files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static const fs_cred_t record;
@@ -970,30 +969,43 @@ TEST(group_add_makes_a_group_from_the_uid_counter) {
     CHECK_EQ(config.users[1].uid, 1002);                    // the next user takes the next id
 }
 
-// After `config reset` without a restart the ids start over: `group add` refuses an id a user had
-// in this run (as `user add` does), changing nothing; `group join` needs no such gate.
-TEST(group_add_refuses_an_id_a_user_had_before_a_reset) {
+// After `config reset` the ids start over, and until the board restarts `group add` gives none
+// (an id that had an owner may be on the card's files), changing nothing. It looks at nothing
+// else: a user add that failed leaves no mark on it. `group join` makes no id and needs no gate.
+TEST(group_add_waits_for_a_restart_after_a_reset) {
     fresh(true);
     run("user", "add alice");
     CHECK_EQ(user_reset_all(), 0);
     config_defaults(&config);                               // the uids start over at 1000
-    no_record_uid = 1000;
+    config_was_reset = true;
     unsigned refreshed = groups_changed_count;
     run("group", "add dev");
     CHECK_EQ(failed, 1);
-    CHECK(said("not added: id 1000 was a user's in this run"));
-    CHECK(said("restart the board first"));
+    CHECK(said("not added: the configuration was reset in this run: restart the board first"));
     CHECK_EQ(config.group_count, 0);
     CHECK_EQ(config.next_uid, 0);                           // the counter didn't move
     CHECK_EQ(saved, 0);
     CHECK_EQ(logged[0], 0);
     CHECK_EQ(groups_changed_count, refreshed);
-    no_record_uid = -1;                                     // after the restart, or an id never used
+    config_was_reset = false;                               // after the restart
     run("group", "add dev");
     CHECK_EQ(failed, 0);
     CHECK_EQ(config.group_count, 1);
     CHECK_EQ(config.groups[0].gid, 1000);
     CHECK_EQ(saved, 1);
+}
+
+// A `user add` that fails (a bad name, a taken one) is no reset: `group add` still works.
+TEST(a_failed_user_add_does_not_stop_group_add) {
+    fresh(true);
+    run("user", "add Bad_Name");
+    CHECK_EQ(failed, 1);
+    CHECK_EQ(config.user_count, 0);
+    forget();
+    run("group", "add dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.group_count, 1);
+    CHECK_EQ(config.groups[0].gid, 1000);
 }
 
 TEST(group_add_refuses_what_the_rule_refuses) {
@@ -1228,7 +1240,8 @@ TEST_MAIN(
     RUN(group_lists_the_groups_to_everyone);
     RUN(group_add_makes_a_group_from_the_uid_counter);
     RUN(group_add_refuses_what_the_rule_refuses);
-    RUN(group_add_refuses_an_id_a_user_had_before_a_reset);
+    RUN(group_add_waits_for_a_restart_after_a_reset);
+    RUN(a_failed_user_add_does_not_stop_group_add);
     RUN(group_usage);
     RUN(group_changes_are_root_only);
     RUN(group_join_and_leave);

@@ -56,6 +56,13 @@ same, with no rule beside owners, modes and the execute flag (permissions.md dec
   is never given out again. Files that had it show the number. The counter is 64,534 ids long,
   so adding and removing groups in a loop is no practical concern; when it is used up,
   `group add` says "no ids are left", and `user add` says the same (today "no user ids").
+  **`config reset` is the exception:** it starts the counter again at 1000 and leaves the card's
+  files with the gids they had, so a new group could take a gid some old file still names. Until
+  the board restarts `group add` refuses (`settings_was_reset()`, set by `settings_reset()` and
+  never cleared; "the configuration was reset in this run: restart the board first"), and after
+  the restart root should `chown` or remove the old files of users and groups, as for users'
+  (permissions.md §6 for a card from another configuration). `group join` makes no id and has
+  no such gate.
 - **Up to 8 groups.** The limit is the record's room (§4), not a need.
 - **`user del`** takes the user out of every group, as it takes them off every key.
 - **`group del`** removes the group and leaves the files, as `user del` does: they show the gid's
