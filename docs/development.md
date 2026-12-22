@@ -1335,7 +1335,8 @@ warns about a few things GCC doesn't.
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
-- **what the PR changes:** a few seconds; the two host jobs wait for it, the others don't. On a
+- **what the PR changes:** a few seconds; the host jobs and the clang-tidy parts wait for it, the features
+  shards don't. On a
   pull request whose every file is under `docs/`, the host job runs `just lint` but not
   `just test`, and the Fortify job is skipped (a skipped job satisfies a required check): such
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
@@ -1347,10 +1348,12 @@ fails here fails locally too. Its jobs, side by side:
   this job fails, the host tests run. The Fortify job is also skipped when the PR changes
   only documents, manual pages, the justfile and scripts in `tools/` (not `tools/host/`, which is
   C, nor `test-changed.py`, which that job runs): the scripts' tests run in the host job.
-  The features and clang-tidy shards aren't skipped: a matrix job skipped by `if:` reports
-  under its unexpanded name (`features ${{ matrix.shard }}/6`), so the required `features 1/6`
-  would never report. On a docs PR they take about a minute and a half each (ccache, and no
-  changed sources for clang-tidy).
+  The clang-tidy parts are skipped when nothing clang-tidy checks changed (documents, manual
+  pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
+  required check **clang-tidy** then passes; a part skipped for any other reason fails it.
+  The features shards aren't skipped: a matrix job skipped by `if:` reports under its unexpanded
+  name (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report. On
+  a docs PR they take about a minute and a half each (ccache).
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,

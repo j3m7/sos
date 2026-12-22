@@ -38,6 +38,8 @@ jobs:
   # Fortify is also skipped when every file is one the host job covers alone (`c`):
   # documents, man/, the justfile and the scripts in tools/ (not tools/host/, which is C, nor
   # test-changed.py, which that job runs). The scripts' own tests run in the host job.
+  # The clang-tidy parts are skipped when no file is one tools/tidy-changed.sh acts on (`tidy`):
+  # the same, and the host tests' own sources, but not the tidy scripts.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -45,6 +47,7 @@ jobs:
     outputs:
       code: ${{ steps.paths.outputs.code }}
       c: ${{ steps.paths.outputs.c }}
+      tidy: ${{ steps.paths.outputs.tidy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -54,12 +57,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true c=true
+          code=true c=true tidy=true
           if [[ $EVENT == pull_request ]]; then
             # --no-renames: a file moved from src/ into docs/ lists both paths.
             mapfile -t files < <(git diff --no-renames --name-only HEAD^1 HEAD)
-            code=false c=false
-            ((${#files[@]})) || code=true c=true
+            code=false c=false tidy=false
+            ((${#files[@]})) || code=true c=true tidy=true
             for f in "${files[@]}"; do
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
@@ -70,10 +73,15 @@ jobs:
                 docs/* | man/* | tools/* | *.md | justfile) ;;
                 *) c=true ;;
               esac
+              case $f in
+                tools/host/* | tools/tidy*) tidy=true ;;
+                docs/* | man/* | tools/* | *.md | justfile | tests/*.c) ;;
+                *) tidy=true ;;
+              esac
             done
             echo "${#files[@]} file(s) changed"
           fi
-          printf '%s\n' "code=$code" "c=$c" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "code=$code" "c=$c" "tidy=$tidy" | tee -a "$GITHUB_OUTPUT"
 
   host:
     name: host tests and lint
@@ -208,6 +216,8 @@ jobs:
   # protection names it, not the parts.
   tidy-shard:
     name: clang-tidy ${{ matrix.shard }}/6
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tidy != 'false' }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 45
@@ -260,7 +270,7 @@ jobs:
 
   tidy:
     name: clang-tidy
-    needs: tidy-shard
+    needs: [changes, tidy-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -270,8 +280,14 @@ jobs:
       - name: every part passed
         env:
           RESULT: ${{ needs.tidy-shard.result }}
+          TIDY: ${{ needs.changes.outputs.tidy }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Skipped passes only when the job "changes" asked for it, not after a cancel.
+          if [[ $RESULT == skipped && $TIDY == false ]]; then
+            echo "nothing clang-tidy checks changed: the parts were skipped"
+            exit 0
+          fi
           # Each part's result, so a red check says which part without opening six logs.
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           parts='.jobs[] | select(.name | test("^clang-tidy [0-9]+/[0-9]+$"))
