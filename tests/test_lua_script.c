@@ -33,7 +33,8 @@ static int handler(lua_State *L) {
 // the message handler at stack index 1, the chunk at 2, then lua_script_call(). The result is the
 // global `out` as a string, or "raised: <message>".
 static char result[1024];
-static const char *run_at(const char *path, int n, char *const *words, const char *code) {
+static const char *run_as(const char *path, const char *home, int n, char *const *words,
+                          const char *code) {
     char packed[1024];
     size_t len = lua_script_pack(NULL, n, words);
     CHECK(len <= sizeof(packed));
@@ -53,7 +54,7 @@ static const char *run_at(const char *path, int n, char *const *words, const cha
     lua_pushcfunction(L, handler);
     int r = luaL_loadstring(L, code);
     if (r == LUA_OK)
-        r = lua_script_call(L, path, len ? packed : NULL, len, 1);
+        r = lua_script_call(L, path, len ? packed : NULL, len, home, 1);
     if (r != LUA_OK) {
         CHECK(lua_gettop(L) == 2);              // the handler and the error
         snprintf(result, sizeof(result), "raised: %s", lua_tostring(L, -1));
@@ -65,6 +66,10 @@ static const char *run_at(const char *path, int n, char *const *words, const cha
     }
     lua_close(L);
     return result;
+}
+
+static const char *run_at(const char *path, int n, char *const *words, const char *code) {
+    return run_as(path, NULL, n, words, code);
 }
 
 static const char *run(int n, char *const *words, const char *code) {
@@ -174,9 +179,82 @@ TEST(a_path_at_the_limit) {
     CHECK(!strcmp(run_at(path, 0, NULL, "out = package.path"), want));
 }
 
+// A user's modules (docs/design/run-by-name.md §7): after the script's directory, before the
+// card's own. The `home` is what core 0 gives: "/home/<name>" of a user whose home it is.
+#define LIB(h) h "/lib/?.lua;" h "/lib/?/init.lua;"
+
+TEST(a_users_lib_is_between_the_script_directory_and_the_shared_modules) {
+    CHECK(!strcmp(run_as("/apps/plot/main.lua", "/home/alice", 0, NULL, "out = package.path"),
+                  "/apps/plot/?.lua;/apps/plot/?/init.lua;" LIB("/home/alice") DEFAULT_PATH));
+    // A script of the user's own, in their home's bin: its directory still first.
+    CHECK(!strcmp(run_as("/home/alice/bin/x", "/home/alice", 0, NULL, "out = package.path"),
+                  "/home/alice/bin/?.lua;/home/alice/bin/?/init.lua;" LIB("/home/alice")
+                  DEFAULT_PATH));
+    // The longest name: 16 characters.
+    CHECK(!strcmp(run_as("/a/b", "/home/abcdefghijklmnop", 0, NULL, "out = package.path"),
+                  "/a/?.lua;/a/?/init.lua;" LIB("/home/abcdefghijklmnop") DEFAULT_PATH));
+}
+
+TEST(no_home_leaves_the_path_as_it_was) {
+    // Root's scripts and "nobody"'s: core 0 gives no home.
+    CHECK(!strcmp(run_as("/apps/plot/main.lua", NULL, 0, NULL, "out = package.path"),
+                  "/apps/plot/?.lua;/apps/plot/?/init.lua;" DEFAULT_PATH));
+    CHECK(!strcmp(run_as("/apps/plot/main.lua", "", 0, NULL, "out = package.path"),
+                  "/apps/plot/?.lua;/apps/plot/?/init.lua;" DEFAULT_PATH));
+    // Not a home: not absolute, or "/" (what files_home_dir() says for none).
+    CHECK(!strcmp(run_as("/a/b", "home/alice", 0, NULL, "out = package.path"),
+                  "/a/?.lua;/a/?/init.lua;" DEFAULT_PATH));
+    CHECK(!strcmp(run_as("/a/b", "/", 0, NULL, "out = package.path"),
+                  "/a/?.lua;/a/?/init.lua;" DEFAULT_PATH));
+}
+
+TEST(a_home_a_template_cannot_name_is_left_out) {
+    CHECK(!strcmp(run_as("/a/b", "/home/a?b", 0, NULL, "out = package.path"),
+                  "/a/?.lua;/a/?/init.lua;" DEFAULT_PATH));
+    CHECK(!strcmp(run_as("/a/b", "/home/a;b", 0, NULL, "out = package.path"),
+                  "/a/?.lua;/a/?/init.lua;" DEFAULT_PATH));
+}
+
+TEST(the_users_lib_stays_when_the_script_directory_cannot_be_named) {
+    CHECK(!strcmp(run_as("/what?/main.lua", "/home/alice", 0, NULL, "out = package.path"),
+                  LIB("/home/alice") DEFAULT_PATH));
+}
+
+// `lua -e` and the prompt have no file: no directory, the user's lib alone.
+static int lib_only(lua_State *L) {
+    lua_script_path(L, NULL, "/home/alice");
+    lua_getglobal(L, LUA_LOADLIBNAME);
+    lua_getfield(L, -1, "path");
+    return 1;
+}
+
+TEST(no_script_file_gets_only_the_users_lib) {
+    lua_State *L = luaL_newstate();
+    lua_newtable(L);
+    lua_pushstring(L, DEFAULT_PATH);
+    lua_setfield(L, -2, "path");
+    lua_setglobal(L, LUA_LOADLIBNAME);
+    lua_pushcfunction(L, lib_only);
+    CHECK(lua_pcall(L, 0, 1, 0) == LUA_OK);
+    CHECK(!strcmp(lua_tostring(L, -1), LIB("/home/alice") DEFAULT_PATH));
+    lua_close(L);
+}
+
+TEST(an_empty_package_path_gets_no_trailing_separator) {
+    lua_State *L = luaL_newstate();
+    lua_newtable(L);
+    lua_pushstring(L, "");
+    lua_setfield(L, -2, "path");
+    lua_setglobal(L, LUA_LOADLIBNAME);
+    lua_pushcfunction(L, lib_only);
+    CHECK(lua_pcall(L, 0, 1, 0) == LUA_OK);
+    CHECK(!strcmp(lua_tostring(L, -1), "/home/alice/lib/?.lua;/home/alice/lib/?/init.lua"));
+    lua_close(L);
+}
+
 // package.path that the state doesn't have as a string: nothing is added, nothing raised.
 static int no_path(lua_State *L) {
-    lua_script_path(L, "/apps/main.lua");
+    lua_script_path(L, "/apps/main.lua", "/home/alice");
     return 0;
 }
 
@@ -281,6 +359,12 @@ TEST_MAIN(
     RUN(a_directory_a_template_cannot_name_is_left_out);
     RUN(a_path_at_the_limit);
     RUN(no_package_path_to_add_to);
+    RUN(a_users_lib_is_between_the_script_directory_and_the_shared_modules);
+    RUN(no_home_leaves_the_path_as_it_was);
+    RUN(a_home_a_template_cannot_name_is_left_out);
+    RUN(the_users_lib_stays_when_the_script_directory_cannot_be_named);
+    RUN(no_script_file_gets_only_the_users_lib);
+    RUN(an_empty_package_path_gets_no_trailing_separator);
     RUN(a_shebang_line_is_a_comment);
     RUN(a_shebang_keeps_the_line_numbers);
     RUN(only_a_shebang_is_skipped);

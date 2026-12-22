@@ -131,8 +131,42 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   name: give it the long form (`lua <file>`, `sh <file>`), as a schedule shouldn't change meaning
   when a file is added to a `bin`.
 - **`/var/bin`** is root's: `sd format` makes it, and only root puts files there. `/home/<name>/bin`
-  is made by its user. An app of several files and a user's own modules are not built yet;
-  `docs/design/run-by-name.md` has the plan.
+  is made by its user. An app of several files goes in a directory ([below](#apps-of-several-files)).
+
+### Apps of several files
+
+An app that is more than one file lives in a directory, with a short launcher in a `bin`. For root's
+apps, `sd format` makes `/var/apps` (root's, 0755); a user's own go in `~/apps`, which nothing makes:
+`mkdir apps` first.
+
+```text
+/var/apps/plot/main.lua      the app
+/var/apps/plot/axis.lua      its modules
+/var/bin/plot                the launcher:
+
+#!/sys/bin/lua
+package.path = "/var/apps/plot/?.lua;" .. package.path
+local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")), "@/var/apps/plot/main.lua", "t"))
+return main(...)
+```
+
+- The launcher puts the app's directory on `package.path`, so `require "axis"` in `main.lua`
+  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load(sos.read(path))` is
+  how a file is run. `load` keeps `...` as the launcher's arguments, and `sos.read` gives the whole
+  file, or `nil` and a reason, which the inner `assert` shows. `main.lua` needs to be readable, not
+  executable.
+- **Root's apps run as "nobody"** (a script root starts does), so everything a root-installed app reads
+  must be readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The
+  default mask of 022 gives that; a `chmod` that narrows them breaks the app for everyone.
+- **The launcher needs `chmod +x`**: a new file is 0644, and without it the first run says
+  `lua: /var/bin/plot: not marked to run: chmod +x` (or `sh:`).
+- To install by hand: `tar xf` the archive into `/var/apps`, write the launcher, `chmod +x` it.
+
+### A user's own modules
+
+A script a user starts also searches the user's `~/lib`, so modules shared by their apps need no
+root: put them in `/home/<name>/lib` (`mkdir lib`) and `require` them by name. See
+[Modules](#modules) for the order.
 
 ### Finding what is there
 
@@ -411,8 +445,16 @@ of those: `lua /apps/plot/main.lua` searches `/apps/plot/?.lua;/apps/plot/?/init
 wherever it is started from, so a program's modules can live beside it, and its own module wins
 over one of the same name in `/var/lua/lib`. (A directory with a `?` or a `;` in its name isn't
 added: a template can't name it. A template that gives a path over 255 bytes counts as no
-file there, and the search goes on.) `lua -e` and the prompt have the default alone. A script may
-change `package.path` before calling `require`.
+file there, and the search goes on.) A script that a user starts has the user's modules next,
+`/home/<name>/lib/?.lua;/home/<name>/lib/?/init.lua`, after its own directory and before the
+default, so a user keeps modules without root's help. That holds for any way the user starts Lua
+(their shell, `lua -b`, their scheduled entry, a script run by its name, a `lua` line in their
+`sh` script), and for `lua -e` and the prompt, which then have only these and the default. It
+holds only when `/home/<name>` is the user's own (as for `cd` and `~/bin`: a home left to someone
+else is root's to settle). Root's scripts, which run as "nobody", and the boot script have the
+default, with their own directory first: a root-installed app's modules go in its own directory
+or `/var/lua/lib`. Each module name tried in `~/lib` that isn't there is one more failed lookup on
+the card before `/var/lua/lib`. A script may change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
 

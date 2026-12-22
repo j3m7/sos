@@ -63,6 +63,20 @@ DESCRIPTION
     'which <name>' says whether a name runs a script and where it is; Tab
     and 'help' list the scripts you may run.
 
+    An app of several files lives in a directory, root's in /var/apps and
+    yours in /home/<you>/apps (make it), with a launcher in a bin: its
+    first line '#!/sys/bin/lua', then
+        package.path = "/var/apps/plot/?.lua;" .. package.path
+        local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")),
+            "@/var/apps/plot/main.lua", "t"))
+        return main(...)
+    ('chmod +x' the launcher). Root's scripts run as "nobody", so a root app's
+    launcher is 0755 and its directory 0755 and files 0644, the default.
+    Your own modules go in /home/<you>/lib (make it): any script you start
+    finds them after its own directory and before /var/lua/lib, when
+    /home/<you> is your own home. Root's scripts and the boot script don't
+    search a lib.
+
     WHO MAY START LUA. Starting Lua at all (a file, -e, the prompt, 'lua
     -b', a scheduled entry, the boot script, and a script run by its name)
     needs the execute right on the file /sys/bin/lua, tested with the
@@ -117,7 +131,8 @@ DESCRIPTION
 
     Scripts have the base, string, table, math, utf8 and coroutine libraries,
     'require' (modules from the directory of a script started from a
-    file, then /var/lua/lib, then the working directory; Lua source only),
+    file, then, for a script a user starts, /home/<user>/lib, then
+    /var/lua/lib, then the working directory; Lua source only),
     and the 'sos' library:
     sos.read/write/append/list/remove/mkdir, rename/copy/stat/exists,
     sos.dir (a directory's entries one at a time, any size, in constant

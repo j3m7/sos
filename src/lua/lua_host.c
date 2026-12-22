@@ -1789,6 +1789,25 @@ static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
 }
 #endif
 
+#if SOS_HAVE_FILES
+// The home whose lib directory is on the script's package.path (docs/design/run-by-name.md §7):
+// /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
+// search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
+// a shell with no channel), and for a user with no home of their own. A shell's start is its user's
+// (sh->user); a task's is the entry's (bg_name). Its own frame: the card's answer.
+static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
+    uint16_t uid = sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid);
+    const char *name = sh ? sh->user : bg_name;
+    char home[LUA_HOME_MAX];
+    out[0] = '\0';
+    if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
+        return;
+    files_home_dir(uid, name, home, sizeof(home));
+    if (home[1])                        // "/": none
+        snprintf(out, cap, "%s", home);
+}
+#endif
+
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
@@ -1866,6 +1885,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         snprintf(job_tag, sizeof(job_tag), "lua prompt");
     }
     snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
+#if SOS_HAVE_FILES
+    job_home(lua_job.home, sizeof(lua_job.home), sh);
+#endif
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
     // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM, 2 MB in PSRAM
