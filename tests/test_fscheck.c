@@ -82,7 +82,7 @@ static void put(const char *path, uint32_t size) {
     fs_close(&f);
 }
 
-static uint32_t plain, dir, sub, indexed, deep, fragged, holed, spare;
+static uint32_t plain, dir, sub, indexed, deep, fragged, holed, spare, late;
 
 static void make(void) {
     if (!ramdisk_open(&rd, BYTES))
@@ -130,6 +130,7 @@ static void make(void) {
     CHECK_EQ(fs_seek(&a, 500000), FS_OK);
     fs_write(&a, block, 10, &n);
     fs_close(&a);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/late"), FS_OK);   // its inode is far from the first ones
     plain = ino_of("/plain");
     dir = ino_of("/d");
     sub = ino_of("/d/sub");
@@ -138,6 +139,7 @@ static void make(void) {
     fragged = ino_of("/frag-a");
     holed = ino_of("/holed");
     spare = ino_of("/d/one");
+    late = ino_of("/late");
     fs_unmount();
 }
 
@@ -316,7 +318,16 @@ CASE(de_second_dot) { w8(leaf() + 6, 1); w8(leaf() + 8, '.'); }
 #define WRONG_DEPTH "a node of the wrong depth"
 #define NEVER_USED "its blocks were never used"
 static bool e2fsck_misses(const char *text) {
-    return strstr(text, WRONG_DEPTH) || strstr(text, NEVER_USED);
+    while (*text) {                             // every line of it: no other report hides behind one
+        const char *end = strchr(text, '\n');
+        size_t len = end ? (size_t)(end - text) : strlen(text);
+        char line[256];
+        snprintf(line, sizeof line, "%.*s", (int)len, text);
+        if (!strstr(line, WRONG_DEPTH) && !strstr(line, NEVER_USED))
+            return false;
+        text += len + (end != NULL);
+    }
+    return true;
 }
 
 static const struct {
@@ -473,7 +484,7 @@ TEST(counts_and_reads) {
     CHECK_EQ(check_card(&k), FSCHECK_DONE);
     CHECK_EQ(chk.problems, 0);
     CHECK_EQ(chk.groups, 2);
-    CHECK_EQ(chk.directories, 6);               // root, lost+found, d, sub, idx, deep
+    CHECK_EQ(chk.directories, 7);               // root, lost+found, d, sub, idx, deep, late
     CHECK(!chk.error_flag && !chk.unclean);
     // The reserved inodes other than the root's and the journal's are in use and not checked.
     CHECK_EQ(chk.inodes_used, chk.inodes_expected - 8);
@@ -511,7 +522,19 @@ TEST(unreadable) {
     CHECK_EQ(check_card(&k), FSCHECK_DONE);
     CHECK_EQ(chk.problems, 1);
     CHECK(strstr(said, "can't be read") != NULL);
-    CHECK_EQ(chk.directories, 6);
+    CHECK_EQ(chk.directories, 7);
+    // Blocks that many inodes need: each is said once, not read again, and doesn't pass for a card
+    // that stopped answering; and no count is judged that one of them goes into (a directory's).
+    const uint32_t files = r32(desc(0) + 8) + (indexed + 20) / 16;
+    const uint32_t dirs = (uint32_t)((ino(late) - img) / BLOCK);
+    CHECK(dirs != r32(desc(0) + 8));            // the journal's inode is there: refused without it
+    const uint32_t shared[] = { r32(desc(0)), r32(desc(0) + 4), files, dirs };
+    for (unsigned i = 0; i < 4; i++) {
+        card_t one = { .fail_from = shared[i] * 8ull, .fail_to = shared[i] * 8ull + 8 };
+        CHECK_EQ(check_card(&one), FSCHECK_DONE);
+        CHECK_EQ(chk.problems, 1);
+        CHECK(i == 1 || chk.inodes_used > 7000);    // 1: the inode bitmap, so not that group's
+    }
     // A card that has stopped answering ends it soon.
     card_t gone = { .gone_at = 200 };
     CHECK_EQ(check_card(&gone), FSCHECK_UNREADABLE);

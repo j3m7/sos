@@ -158,20 +158,42 @@ static bool read_sectors(fscheck_t *c, uint64_t at, uint32_t n, uint8_t *buf) {
     return false;
 }
 
-// A block into one of the buffers. A block that can't be read is a problem, said here.
-static bool read_block(fscheck_t *c, uint64_t block, uint8_t *buf, const char *what) {
-    if (block < c->blocks && read_sectors(c, block * SPB, SPB, buf))
-        return true;
-    if (c->end != FSCHECK_STOPPED)
-        problem(c, "block %llu (%s) can't be read", (unsigned long long)block, what);
+// A block (or, for the descriptors, the sector's block) that failed: a card takes seconds over each
+// try, and one bad block that many inodes need mustn't pass for a card that stopped answering.
+static bool failed_before(const fscheck_t *c, uint64_t block) {
+    for (uint32_t i = 0; i < c->nfailed; i++)
+        if (c->failed[i] == block)
+            return true;
     return false;
 }
 
-// The same for a read made to look something up while an inode is checked: without it that
-// inode wasn't judged whole.
-static void unread(fscheck_t *c, const char *what) {
-    if (c->end != FSCHECK_STOPPED)
-        problem(c, "inode %u: not checked whole: %s can't be read", (unsigned)c->in.ino, what);
+static void read_failed(fscheck_t *c, uint64_t block, const char *what) {
+    if (c->end == FSCHECK_STOPPED)
+        return;
+    problem(c, "block %llu (%s) can't be read", (unsigned long long)block, what);
+    if (c->nfailed < FSCHECK_FAILED_MAX)
+        c->failed[c->nfailed++] = block;
+}
+
+// A block into one of the buffers. A block that can't be read is a problem, said here, once.
+static bool read_block(fscheck_t *c, uint64_t block, uint8_t *buf, const char *what) {
+    if (failed_before(c, block))
+        return false;
+    if (block < c->blocks && read_sectors(c, block * SPB, SPB, buf))
+        return true;
+    read_failed(c, block, what);
+    return false;
+}
+
+// The same for a block kept between look-ups: `at` says which one `buf` holds.
+static bool keep_block(fscheck_t *c, uint64_t block, uint8_t *buf, uint64_t *at, const char *what) {
+    if (*at == block)
+        return true;
+    *at = NOWHERE;
+    if (!read_block(c, block, buf, what))
+        return false;
+    *at = block;
+    return true;
 }
 
 static bool shape_read(void *ctx, uint64_t off, void *out, size_t len) {
@@ -221,8 +243,12 @@ static bool group_get(fscheck_t *c, uint32_t g, group_t *gr) {
     uint64_t sector = SPB + g / (FSCHECK_SECTOR / BG_SIZE);       // from block 1
     if (c->at_desc != sector) {
         c->at_desc = NOWHERE;
-        if (!read_sectors(c, sector, 1, c->buf->desc))
+        if (failed_before(c, sector / SPB))
             return false;
+        if (!read_sectors(c, sector, 1, c->buf->desc)) {
+            read_failed(c, sector / SPB, "group descriptors");
+            return false;
+        }
         c->at_desc = sector;
     }
     const uint8_t *d = c->buf->desc + g % (FSCHECK_SECTOR / BG_SIZE) * BG_SIZE;
@@ -254,10 +280,8 @@ static bool hits_structures(fscheck_t *c, uint64_t start, uint64_t len) {
     uint32_t last = (uint32_t)((start + len - 1) / BLOCKS_PER_GROUP);
     for (uint32_t g = (uint32_t)(start / BLOCKS_PER_GROUP); g <= last; g++) {
         group_t gr;
-        if (!group_get(c, g, &gr)) {
-            unread(c, "a group's descriptor");
+        if (!group_get(c, g, &gr))
             return false;
-        }
         uint64_t end = start + len;
         if (start < gr.first + gr.prefix && end > gr.first)
             return true;
@@ -268,14 +292,8 @@ static bool hits_structures(fscheck_t *c, uint64_t start, uint64_t len) {
             return true;
         if (!gr.placed || said)
             continue;                           // its bitmap's place isn't known; said already
-        if (c->at_claimed != gr.block_bitmap) {
-            c->at_claimed = NOWHERE;
-            if (!read_sectors(c, (uint64_t)gr.block_bitmap * SPB, SPB, c->buf->claimed)) {
-                unread(c, "a block bitmap");
-                continue;
-            }
-            c->at_claimed = gr.block_bitmap;
-        }
+        if (!keep_block(c, gr.block_bitmap, c->buf->claimed, &c->at_claimed, "a block bitmap"))
+            continue;
         uint64_t from = start > gr.first ? start : gr.first;
         uint64_t to = end < gr.first + gr.blocks ? end : gr.first + gr.blocks;
         for (uint64_t b = from; b < to && !said; b++)
@@ -370,35 +388,19 @@ static const char *shown(char out[NAME_SHOWN + 4], const uint8_t *name, uint32_t
 typedef enum { NAMED_OK, NAMED_FREE, NAMED_UNKNOWN } named_t;
 
 // The mode of an inode that an entry names, and whether its group's bitmap has it in use.
-// UNKNOWN: its group is damaged, which is said where that is checked, or a read failed, said here.
+// UNKNOWN: its group is damaged, which is said where that is checked, or a read failed, said by it.
 static named_t named_inode(fscheck_t *c, uint32_t ino, uint16_t *mode) {
     uint32_t g = (ino - 1) / c->inodes_per_group, i = (ino - 1) % c->inodes_per_group;
     group_t gr;
-    if (!group_get(c, g, &gr)) {
-        unread(c, "a group's descriptor");
+    if (!group_get(c, g, &gr) || !gr.placed)
         return NAMED_UNKNOWN;
-    }
-    if (!gr.placed)
+    if (!keep_block(c, gr.inode_bitmap, c->buf->bitmap, &c->at_bitmap, "an inode bitmap"))
         return NAMED_UNKNOWN;
-    if (c->at_bitmap != gr.inode_bitmap) {
-        c->at_bitmap = NOWHERE;
-        if (!read_sectors(c, (uint64_t)gr.inode_bitmap * SPB, SPB, c->buf->bitmap)) {
-            unread(c, "an inode bitmap");
-            return NAMED_UNKNOWN;
-        }
-        c->at_bitmap = gr.inode_bitmap;
-    }
     if (!bit_set(c->buf->bitmap, i))
         return NAMED_FREE;
     uint64_t block = (uint64_t)gr.inode_table + i / INODES_PER_BLOCK;
-    if (c->at_named != block) {
-        c->at_named = NOWHERE;
-        if (!read_sectors(c, block * SPB, SPB, c->buf->named)) {
-            unread(c, "an inode table's block");
-            return NAMED_UNKNOWN;
-        }
-        c->at_named = block;
-    }
+    if (!keep_block(c, block, c->buf->named, &c->at_named, "an inode table's"))
+        return NAMED_UNKNOWN;
     *mode = le16(c->buf->named + i % INODES_PER_BLOCK * INODE_SIZE + I_MODE);
     return NAMED_OK;
 }
@@ -811,7 +813,7 @@ static void group_table(fscheck_t *c, uint32_t g, const group_t *gr) {
 static fscheck_result_t start(fscheck_t *c, uint8_t sb[SB_SIZE]) {
     c->why[0] = '\0';
     c->unclean = c->error_flag = false;
-    c->problems = c->listed = c->bad_reads = 0;
+    c->problems = c->listed = c->bad_reads = c->nfailed = 0;
     c->groups = c->inodes_total = c->inodes_expected = c->inodes_used = c->directories = 0;
     c->blocks = 0;
     c->end = FSCHECK_DONE;
@@ -871,11 +873,8 @@ fscheck_result_t fscheck_run(fscheck_t *c) {
     c->at_desc = NOWHERE;                       // the shape check read through its buffer
     for (uint32_t g = 0; g < c->groups && going(c); g++) {
         group_t gr;
-        if (!group_get(c, g, &gr)) {
-            if (going(c))
-                problem(c, "group %u: its descriptor can't be read", (unsigned)g);
-            continue;
-        }
+        if (!group_get(c, g, &gr))
+            continue;                           // its descriptor can't be read: said
         if (!gr.placed) {
             problem(c, "group %u: its descriptor puts its bitmaps or inode table in a wrong place; "
                        "its inodes aren't checked", (unsigned)g);

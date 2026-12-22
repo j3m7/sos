@@ -37,6 +37,7 @@
 #define FSCHECK_LINES_MAX 50          // problems shown; the rest only counted
 #define FSCHECK_LINE 150              // a problem's line, with its terminating zero
 #define FSCHECK_GIVE_UP 8             // failed reads in a row: the card stopped answering
+#define FSCHECK_FAILED_MAX 32           // blocks that failed to read, remembered
 #define FSCHECK_DX_MAX 508u           // entries in an index's root block
 
 typedef enum {
@@ -86,6 +87,8 @@ typedef struct {
     uint32_t inodes_per_group, table_blocks, gdt_blocks, reserved_gdt, first_ino;
     bool sparse;
     uint32_t bad_reads;                 // in a row
+    uint64_t failed[FSCHECK_FAILED_MAX];            // each said once, and not read again
+    uint32_t nfailed;
     fscheck_result_t end;             // DONE while it goes on
     uint64_t at_desc, at_named, at_bitmap, at_claimed;      // what those buffers hold
     struct {
