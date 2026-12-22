@@ -75,6 +75,17 @@ const fs_cred_t *files_cred_own(uint16_t uid);
 // "nobody" have no record here: nothing happens for them.
 void files_cred_removed(uint16_t uid);
 
+// A group changed, or a user left every group (`group add|del|join|leave`, `user del`,
+// docs/design/groups.md §3.1): every record's groups are read again, in place, so a shell's or a
+// session's credential tests the new groups at its next check. Root's, "nobody"'s and the
+// system's have none. A copy taken by value (a stage) keeps its own.
+void files_cred_groups_changed(void);
+
+// The gids of the groups `uid` is in (not its own gid), into `gids` (room for FS_CRED_GROUPS_MAX):
+// how many. modes.c's, from the configuration; files.c's own, weak, says none, for a build without
+// modes.c (the host tests that don't link it).
+unsigned files_user_groups(uint16_t uid, uint16_t *gids);
+
 // Where a user's shell and SFTP session start, and `cd` alone goes (docs/design/permissions.md
 // §5): /home/<name> when it is a directory of theirs the user's credential can reach, else "/"
 // (root, no card, a card that isn't adopted, no home yet). Into `out` (`cap` bytes).

@@ -106,6 +106,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | Path | Holds |
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). An ordinary user's shell and SFTP session start there; root's start at `/` |
+| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
@@ -115,6 +116,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
+| `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [Lua](lua.md#apps-of-several-files) |
 | `/var/man/` | manual pages root adds (`man man`) |
 | `/var/tmp/<uid>/` | a user's staging directory (0700): what a command writes before it has its name, and the mail reader's view |
 | `/var/inbox/` | the one shared place (1777): any user leaves a file there, and only its owner (or root) removes it |

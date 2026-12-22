@@ -60,4 +60,8 @@ void lua_host_forget(shell_t *sh);
 // and "nobody"'s scripts are never stopped this way.
 bool lua_host_stop_user(uint16_t uid);
 
+// Whether `uid` started the running script (`group leave` says so, groups.md §6: a change of groups
+// counts at a script's next start, and what runs keeps running). False for root and "nobody".
+bool lua_host_user_running(uint16_t uid);
+
 #endif

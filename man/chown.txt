@@ -12,9 +12,9 @@ DESCRIPTION
     alice. 'chown root:alice' with 'chmod 640' gives a file of root's to
     alice to read and to nobody else. 'nobody' is neither a user nor a
     group. -R changes everything below each directory too, the directory
-    first. 'ls -l' shows owners and groups. The file system doesn't test
-    groups yet: a group's members get no rights from the group bits until
-    the access test of docs/design/groups.md is built.
+    first. 'ls -l' shows owners and groups. A file's group bits apply to its
+    group's members ('group'), so 'chown root:dev' with 'chmod 640' gives
+    a file of root's to read to every member of dev and to nobody else.
 
     Root's alone: a user can't give a file away, so a file's owner is
     always whoever made it, or whom root gave it to. A file that is open
@@ -26,6 +26,10 @@ DESCRIPTION
     A job, a step at a time: Ctrl-C stops it between entries. A path that
     can't be changed is reported and the rest still are; the command then
     fails. Links and special files met by -R are passed over.
+
+    'config reset' leaves files with the owners and gids they had, and the
+    ids start again at 1000 after a restart: root should 'chown' or remove
+    the old files of users and groups after a reset.
 
 SEE ALSO
     chmod, ls, user, group

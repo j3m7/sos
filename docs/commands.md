@@ -141,6 +141,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
+| `which <name>...` | any | say what a name runs ([page](../man/which.txt)) |
 | `clear` | any | clear the screen and the terminal's scrollback ([page](../man/clear.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
@@ -246,7 +247,7 @@ pasted are left out.
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
-| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(root to change)*<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, speed, unmounting, check, scan, probe, trim, bench, ([page](../man/sd.txt)) |
+| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(root to change)*<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, speed, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
 
 ## Editor
 

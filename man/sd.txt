@@ -1,6 +1,6 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, bench,
-    test, format, adopt
+    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, health,
+    bench, test, format, adopt
 
 SYNOPSIS
     sd
@@ -13,6 +13,7 @@ SYNOPSIS
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
     sd trim [dry]                         (root)
+    sd health [<hex argument>]            (root)
     sd bench [<MB>] [erase] [whole]       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [inodes <KB>]       (root)
@@ -141,6 +142,32 @@ DESCRIPTION
     go on. Afterwards the card stays unmounted until 'sd mount'. Experimental:
     tried on few cards; a card that is slow to erase makes it long.
 
+    'sd health' (EXPERIMENTAL) reads a card's vendor health block: some
+    industrial and high-endurance cards answer CMD56 (GEN_CMD) with 512 bytes
+    of wear and spare-block counters, in a layout the maker chose. The card
+    must be unmounted ('sd unmount'); it is read only: the argument's bit 0
+    must be 1 (CMD56 reads with it set and writes with it clear), and an
+    argument with it clear is refused before anything is sent. The default
+    argument is 0x00000001 (SanDisk industrial cards, Longsys); others that
+    sdmon (github.com/Ognian/sdmon) uses are 0x110005FB (Micron), 0x110005F1
+    (ADATA), 0x110005F9 (Transcend), 0x110005FD (Innodisk) and 0x53420001
+    (Swissbit): 'sd health 110005fb'. It prints the card's id, the card's
+    answer (R1) and the 512 bytes as hex and ASCII, then, only when the
+    block's first bytes are a signature known, the fields decoded, each
+    labelled 'decoded per sdmon; unverified on this card': the SanDisk,
+    Longsys and Micron layouts of sdmon. Any other block says 'no recognised
+    health format' (a block of all 0x00 or 0xFF too: the card has nothing to
+    say); the dump is there to be read by hand. Most consumer cards don't have
+    the command: the card answers illegal command, nothing, or no data, or the
+    data fails its CRC, and 'sd health' says 'the card doesn't answer CMD56
+    reads', then whether the card still reads (it checks sector 0; if it
+    doesn't, the card is started again at the next 'sd mount'). None of this
+    counts as an error of the card. Like 'sd scan' it runs on core 1 (a card
+    that doesn't answer takes
+    seconds to give up), root only, and afterwards the card stays unmounted
+    until 'sd mount'. The vendors' layouts are not published by most makers;
+    nothing here has been checked against a card of ours.
+
     'sd bench' (EXPERIMENTAL) measures the card itself: no file system, Wi-Fi
     or SSH in the numbers, to compare cards and tune them. It writes and reads
     one region of <MB> megabytes (default 64, at most what is free) of the ext4
@@ -198,11 +225,11 @@ DESCRIPTION
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /home, /sys and /var (/sys/log,
     /sys/man, /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/bin,
-    /var/lua/lib, /var/man, /var/inbox and the staging directories), all
-    root's: /sys/log, the staging directories and /var/conf/mail 0700,
-    /var/inbox 1777, the rest 0755 ('ls -l /'); a home for each user,
-    /home/<name>, the user's at 0700; and /sys/owners, which names this
-    configuration.
+    /var/apps, /var/lua/lib, /var/man, /var/inbox and the staging
+    directories), all root's: /sys/log, the staging directories and
+    /var/conf/mail 0700, /var/inbox 1777, the rest 0755 ('ls -l /'); a home
+    for each user, /home/<name>, the user's at 0700; and /sys/owners, which
+    names this configuration.
 
     'inodes <KB>' sets how many files and directories the card can hold:
     one inode per <KB> of card, 4 to 16384, 256 by default (with at least
@@ -231,7 +258,8 @@ DESCRIPTION
     entry. For a card without the file root copies off what is to be kept
     (SFTP), runs 'sd format', and copies it back. At every mount of an
     adopted card SOS puts the layout right (each directory's owner and mode,
-    where they differ), makes each user's home and staging directory
+    where they differ), makes /sys/bin/lua if it is missing (and leaves one
+    that is there as root set it), makes each user's home and staging directory
     (/var/tmp/<uid>) if missing, and empties the staging directories; the
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
@@ -244,7 +272,10 @@ DESCRIPTION
     other entry of /home that isn't a directory; every scheduled entry is
     switched off, root's too ('cron' lists them: look at each before 'cron
     enable'; lines of the table that don't load are in the way: it refuses
-    until root has fixed or removed them); every staging directory is emptied
+    until root has fixed or removed them); every runtime's gate (/sys/bin/lua,
+    'man group') is put back to root:root and its default mode, since a gate
+    names its group by a number that may be a new group's after 'config
+    reset'; every staging directory is emptied
     whole, files and directories in it; and it lists what it kept and what
     it took, and names the top-level entries of the card that aren't root's.
     Last it writes this configuration's id to /sys/owners and mounts the

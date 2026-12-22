@@ -26,6 +26,8 @@
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_OWNERS         CARD_SYS "/owners"      // the configuration's id (files/owners.h)
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
+#define CARD_SYS_BIN        CARD_SYS "/bin"         // the runtimes' gates, one file each (files/stage.h)
+#define CARD_GATE_LUA       CARD_SYS_BIN "/lua"     // who may start Lua: by its mode (groups.md §5)
 
 // --- the top ----------------------------------------------------------------------------------
 #define CARD_HOME           "/home"                 // the users' homes: <this>/<name>
@@ -49,6 +51,7 @@
 // mail was per user. A card with one is refused, an empty one removed at mount (permissions.md §9).
 #define CARD_MAIL_OLD_STATE   CARD_MAIL "/" CARD_MAIL_STATE_NAME
 #define CARD_BIN            CARD_VAR "/bin"         // scripts run by name: root's (docs/design/run-by-name.md)
+#define CARD_APPS           CARD_VAR "/apps"        // apps of several files, one directory each (run-by-name.md §7)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (lua/lua_host.c)

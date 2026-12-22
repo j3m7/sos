@@ -524,6 +524,32 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
                            char *msg, size_t msize);
 
+// What `which` says of a word no command table knows (byname_which(): "/var/bin/plot (lua)",
+// "not found"...), for this shell, in `out` (`size` bytes, BYNAME_WHICH_MAX is enough); true when a
+// file was found. The same lookup as shell_byname(), and as it never mounts a card. Implemented by
+// files/byname_fs.c; shell_core.c has a weak default, always "not found".
+bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
+
+// Is `word` (a name, or a path) a Lua app that this shell would start by that name: Tab completes
+// file names after it, as after `lua`. Same implementation and default.
+bool shell_byname_lua_app(shell_t *sh, const char *word);
+
+// The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
+// (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the
+// most of a directory, BYNAME_TAB_MAX). *more: some limit cut the list short. Same implementation and
+// default (none).
+size_t shell_byname_names(shell_t *sh, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
+                          bool *more);
+
+// `which <name>...` and the apps `help` ends with (docs/design/run-by-name.md §8): files/byname_fs.c.
+void shell_which(shell_t *sh, int argc, char **argv);
+void shell_apps_help(shell_t *sh);
+
+// Is `name` a command of the tables, the first word that always runs a built-in whatever is on the
+// card (every table, whatever the console's lock or the shell's rights: they refuse, not the card's
+// file run in their place). shell_core.c.
+bool shell_is_builtin(const char *name);
+
 // Show `len` bytes of `text`, a HEAP_EDIT block that the callee owns from here on, in the pager
 // under `name` (`<command> | more`). Implemented by the command module (shell.c); shell_core.c
 // calls it with a command's captured output.

@@ -1490,6 +1490,45 @@ static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uin
 }
 // End of SOS's erase.
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): a vendor read with CMD56 (GEN_CMD), for `sd health`.
+// Everything from here to the next marker is SOS's.
+
+// One 512-byte block from CMD56 with argument `arg`, read as CMD17's is (R1, the start token,
+// the data, its CRC16 when the driver checks them). CMD56's bit 0 is its direction: 1 reads, 0
+// writes a block to the card, where a vendor's own command may change the card. Only reads are
+// sent: an `arg` with bit 0 clear is refused with SD_BLOCK_DEVICE_ERROR_REFUSED before
+// anything is sent (no command, not a byte clocked); so is a card that isn't initialized. Any
+// other error, PARAMETER included (a failed stop of a write, an R1 address error), is the
+// card's, after something was sent. `*r1`, when given, is the card's R1 byte
+// (0xFF when it gave none). Over SPI a card that doesn't have the command answers illegal
+// command (SD_BLOCK_DEVICE_ERROR_UNSUPPORTED), or nothing (_NO_RESPONSE): the card is as it was.
+// After the answer was taken and the data didn't come whole (no start token, a bad CRC) the
+// card is sent CMD12, as a failed read is, so that it isn't left sending.
+static block_dev_err_t sd_read_vendor(sd_card_t *sd_card_p, uint32_t arg, uint8_t *buffer,
+                                      uint32_t *r1) {
+    if (r1) *r1 = 0xFF;
+    if (!(arg & 1u)) return SD_BLOCK_DEVICE_ERROR_REFUSED;
+    if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
+        return SD_BLOCK_DEVICE_ERROR_REFUSED;
+    sd_acquire(sd_card_p);
+    // Stop any ongoing write transmission, as every other command does first.
+    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt)
+        status = stop_wr_tran(sd_card_p);
+    uint32_t resp = 0xFF;
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status)
+        status = sd_cmd(sd_card_p, CMD56_GEN_CMD, arg, false, &resp);
+    if (r1) *r1 = resp;
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status) {
+        status = read_bytes(sd_card_p, buffer, 512);
+        if (SD_BLOCK_DEVICE_ERROR_NONE != status)
+            (void)sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
+    }
+    sd_release(sd_card_p);
+    return status;
+}
+// End of SOS's vendor read.
+
 /*!< Number of retries for sending CMDO */
 #define SD_CMD0_GO_IDLE_STATE_RETRIES 10
 
@@ -1896,6 +1935,7 @@ void sd_spi_ctor(sd_card_t *sd_card_p) {
     sd_card_p->sync = sd_sync;
     sd_card_p->erase = sd_erase_blocks;         // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
     sd_card_p->erase_info = sd_erase_info_get;
+    sd_card_p->read_vendor = sd_read_vendor;    // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
     sd_card_p->init = sd_card_spi_init;
     sd_card_p->deinit = sd_deinit;
     sd_card_p->get_num_sectors = sd_spi_sectors;

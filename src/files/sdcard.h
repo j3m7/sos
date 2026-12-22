@@ -14,6 +14,7 @@
 
 #include "core/core1.h"
 #include "files/sdstat.h"
+#include "files/vendor_read.h"
 #include "shell/shell.h"
 
 // `sd [info|test [KB [keep]]|speed [MHz]|format [plain]|mount|unmount|check [fix]|group ...]`;
@@ -233,6 +234,19 @@ bool sdcard_hold_card(sdcard_hold_card_t *c);
 // each multi-block write that begins a transfer says the card it covers that many blocks first.
 // 0 turns it off, as every hold's begin and end do. From core 1, in a hold.
 void sdcard_hold_pre_erase(uint32_t blocks);
+
+// `sd health` (files/sd_health.h, the rest in files/vendor_read.h), in a Raw-mode hold, from core
+// 1: the card's CMD56 (GEN_CMD) read, 512 bytes into `buf` (SRAM) with `arg` (bit 0 must be 1: a
+// read; no CMD56 write is ever sent). Nothing is sent for an argument with bit 0 clear, a bus
+// with no such read, a stopped hold (`config reset`), a card left by an erase that never
+// finished, or a card that isn't up (each its own result). Over SPI a card that doesn't have the
+// command answers illegal command, nothing, no data or bad data; none of these counts as an
+// error of the card (no counter, no health warning, not marked lost): it was asked something it
+// may not answer. After a failure that was sent, `info->usable` says whether the card still
+// reads sector 0 (read through the library, uncounted); if not, it is marked not initialized (as
+// forget_card() leaves every hold's end, which also does it), so the next mount sends CMD0. Nothing
+// starts the card again here, on core 1.
+sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info);
 
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an

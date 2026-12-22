@@ -76,7 +76,7 @@ On decision 2:
 
 | # | Point | Decided |
 |---|---|---|
-| 1 | What needs the execute flag | Scripts only: `sh <file>`, `lua <file>`, a scheduled entry's script, the boot script. A module loaded by `require` and a file given to an install are read, not run (§3) |
+| 1 | What needs the execute flag | Scripts: `sh <file>`, `lua <file>`, a scheduled entry's script, the boot script. A module loaded by `require` and a file given to an install are read, not run (§3). And a runtime's gate: executing `/sys/bin/lua` is starting Lua, by the starter's credential and its groups (groups.md §5) |
 | 2 | Scripts that are there at the upgrade | Nothing runs until it is marked: no file on a card from before has an execute flag, and root marks what should run after looking at it. Since §2.2 no card from before is used: the files copied back onto a new card come without the flag, and their owners mark what should run |
 | 3 | Scheduled entries | At most 4 for an ordinary user, and 12 of the table's 16 for the ordinary users together, so root always has 4 |
 | 4 | How long a user's task runs | 10 minutes at most, today's default; root's up to a day, as today |
@@ -136,14 +136,16 @@ Unix's, cut down to what the board has.
   a file root copied from a user's would stay writable by that user (review, §17). There is
   no command to change the mask.
 - **Who asks is one of three classes**, tested in this order: the owner (the credential's uid
-  is the file's), the group (its gid is the file's), everyone else. Each class has its three
-  bits.
-- **A user's gid is their uid** (users.md §4.1). Groups exist ([groups.md](groups.md): `group`,
-  `chown x:<group>`), but the test above doesn't use them yet (step 2 of that note makes it
-  match the credential's groups too). The group bits therefore mean nothing on a file its
-  owner made. They mean one thing where root sets them:
+  is the file's), the group (the file's gid is the credential's own gid or one of its groups,
+  [groups.md](groups.md) §3.1), everyone else. Each class has its three bits.
+- **A user's gid is their uid** (users.md §4.1), and a user also belongs to the groups root
+  put them in (`group join`; [groups.md](groups.md)). The credential carries those gids, at most
+  8, and the group class matches them after the own gid. A change of membership counts at the next
+  check of a credential that is held (a shell, an SFTP session, a script), and a file that is
+  open stays open. The group bits of a file its owner made mean nothing until root puts someone
+  else in its group (`chown x:<group>`); on a file of root's they give it to a group:
   `chown root:alice` with mode 0640 gives a file of root's to alice to read and to nobody
-  else. That falls out of the test above and costs nothing.
+  else, and `chown root:dev` the same to every member of `dev`.
 - **What the bits mean:**
 
   | Bit | On a file | On a directory |
@@ -268,6 +270,8 @@ Unix's, cut down to what the board has.
 | `/home` | root | 0755 | New |
 | `/home/<name>` | the user | 0700 | New: made for each user |
 | `/sys`, `/sys/man`, `/sys/tz` | root | 0755 | |
+| `/sys/bin` | root | 0755 | New: the runtimes' gates (groups.md §5) |
+| `/sys/bin/lua` | root | 0755 | New: an empty file whose owner, group and mode say who may start Lua; open as made, root's to narrow (`chown root:<group>`, `chmod 0750`). A new runtime's gate is made 0700 |
 | `/sys/log` | root | 0700 | The log is root's (decision 7) |
 | `/sys/tmp`, `/var/conf/tmp` | root | 0700 | |
 | `/var`, `/var/conf`, `/var/conf/tls` | root | 0755 | |
@@ -276,6 +280,7 @@ Unix's, cut down to what the board has.
 | `/var/mail` | root | 0755 | |
 | `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
 | `/var/bin` | root | 0755 | New: the scripts run by their name for everyone, root's to put there (run-by-name.md §3); a user's own `/home/<name>/bin` is the user's to make |
+| `/var/apps` | root | 0755 | New: the apps of several files, one directory each, with a launcher in a `bin` (run-by-name.md §7); a user's own `/home/<name>/apps` is the user's to make |
 | `/var/lua`, `/var/lua/lib`, `/var/man` | root | 0755 | Root alone changes the boot script, the shared modules and the added manual pages |
 | `/var/inbox` | root | 1777 | Stays the shared place: anyone leaves a file there, only its owner removes it |
 | `/var/tmp` | root | 0755 | Was open to all |
@@ -290,7 +295,9 @@ Unix's, cut down to what the board has.
   mode if they differ: a few dozen lookups, and a write only where something is wrong. It is
   a repair, for a card changed on a computer or a mode root got wrong, not a conversion
   (§2.2): the card is made in this shape by `sd format`. On a card that isn't adopted (§6)
-  it does nothing.
+  it does nothing. **A gate is the exception**: a missing one is made, but an existing one's
+  owner and mode are not put right, since they are root's choice (groups.md §5.2); `sd adopt`
+  (§6) is what resets them.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
@@ -363,6 +370,9 @@ recovery key.
   - every scheduled entry is switched off, root's too, and those that aren't root's are
     removed (§8.1): root's now run as root, so root looks before it switches them on;
   - every staging directory is emptied;
+  - every runtime's gate (`/sys/bin/lua`, groups.md §5.2) is put back to root's owner and group
+    and its default mode, since a gate names its group by gid and a new group may have that
+    gid after `config reset`;
   - it lists what it kept and what it took, for root to hand out (`chown -R`, `mail owner`)
     or remove.
 
@@ -455,6 +465,9 @@ mount).
   `samepath.c`, which asks as "nobody" today, takes the caller's.
 - **Lua on the second core** already sends its file calls to the first with a credential in
   the call (ext4.md §4.6, rule 9); the script's replaces the fixed one.
+- **Who may start Lua at all** is the gate's (groups.md §5): `/sys/bin/lua` is tested with the
+  *starter's* credential, in the one place every start goes through, before the script's
+  own credential above is taken. Root starts a script that runs as "nobody" and passes.
 - **`lua stop`** is for who started the script, and root. **`lua ps`** tells everyone that a
   script is running and whose, since only one runs at a time on the board; its path and
   arguments are for its starter and root.
@@ -976,7 +989,7 @@ Then:
    `fs.c` that nothing else repeats (`fs_access_ok()`, `fs_sticky_ok()`, declared in
    `fs_backend.h`); every backend call takes the caller's credential (`who`, NULL for the
    firmware's own internal calls, which test nothing), the layer asks for the test before
-   `FS_BUSY`. Owner, group, others, with the gid equal to the uid and no supplementary groups;
+   `FS_BUSY`. Owner, group, others, with the gid equal to the uid (the group class also matches the groups the credential carries, groups.md §3.1);
    root (`FS_CRED_ROOT`, `FS_CRED_SYSTEM`; the flag, never the uid: an unflagged uid 0 matches
    nothing of root's) passes all but running a file with no execute bit at all. A sticky
    directory lets an entry go only for its owner, the directory's owner and root.

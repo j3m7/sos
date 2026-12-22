@@ -213,6 +213,8 @@ static void user_del(shell_t *sh, const char *name) {
                           entries == 1 ? "y" : "ies", name, stopped ? " and stopped its task" : "");
         files_cred_removed((uint16_t)uid);
     }
+    // Every other record's groups are read again: the user is in none now (groups.md §3.1).
+    files_cred_groups_changed();
 #endif
     // The files stay (docs/design/permissions.md §5), shown by the uid's number from now on.
     shell_eprintf(sh, "files kept: %s/%s and whatever %s owned, shown as uid %d ('chown -R' "

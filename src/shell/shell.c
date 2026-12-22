@@ -480,6 +480,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "poweroff          unmount the card: safe to cut power (--halt, console: "
                      "and stop) (root)\n");
     shell_printf(sh, "reboot            restart the device (root)\n");
+#if SOS_HAVE_FILES
+    shell_apps_help(sh);                // the scripts in the caller's bin and /var/bin it may run
+#endif
 }
 
 // `load: core 0 12 % 9 % 7 %, core 1 0 % 0 % 3 % (1, 5, 15 min)`: uptime's second line.
@@ -2972,6 +2975,7 @@ static const shell_word_t sd_words[] = {
     {"unmount", NULL, SHELL_ROOT},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
     {"trim", (const shell_word_t[]){W("dry"), END}, SHELL_ROOT},
+    {"health", NULL, SHELL_ROOT},
     {"bench", (const shell_word_t[]){
         {"erase", (const shell_word_t[]){W("whole"), END}, 0},
         {"whole", (const shell_word_t[]){W("erase"), END}, 0}, END}, SHELL_ROOT},
@@ -3110,6 +3114,9 @@ static const shell_cmd_t commands[] = {
     {"user", user_command, NULL, user_words, 0},
     {"group", group_command, NULL, group_words, 0},
     {"id", id_command, NULL, SHELL_VALUES_OF(user_name_values), 0},
+#if SOS_HAVE_FILES
+    {"which", NULL, shell_which, NULL, 0},      // what a name runs: a built-in or a script (run-by-name.md §8)
+#endif
     {"wifi", wifi_command, NULL, wifi_words, 0},
     {"hostname", run_hostname, NULL, NULL, 0},
 #if SOS_HAVE_FILES

@@ -534,6 +534,16 @@ removal directory, and runs `e2fsck -fn` on every cut image.
 - **The layout** (`stage_layout()`): each directory of permissions.md §5 with its mode, all root's.
   `stage_make_layout()` makes it for `sd format`, narrows the top and `lost+found`, and
   `stage_put_right()` sets a directory's owner and mode only where they differ.
+- **The gates** (`stage_gates()`, docs/design/groups.md §5): `/sys/bin/<runtime>`, an empty regular
+  file per runtime whose owner, group and mode say who may start it; `stage_gate_put()` makes a
+  missing one (root's, at its default mode: Lua's 0755, a new runtime's 0700; a failure removes
+  what it made) and leaves one that is there as it is, or with `reset` (`sd adopt`) puts its owner
+  and mode back. `stage_make_layout()` and the mount's repair (`repair_gates()`, owners.c) make
+  them, after the directory. `stage_gate_allows(starter, gate, &why)` is the test: the starter's
+  credential and groups against the file's owner, group and mode by `fs_access_ok()`, read as
+  the system and never mounting a card; with no card, one that isn't adopted or no such file it is
+  the default; one that can't be read (a read error, not a regular file) is closed to all but
+  root, `why` saying which. Lua's start asks it (`gate_refusal()`, lua_host.c).
 
 ## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
 
@@ -552,6 +562,8 @@ At every mount `sdcard.c` calls `owners_mount()` with the id and the configurati
 - the sweep: `stage_sweep()` as the system, then each `/var/tmp/<uid>` as its user's own record
   (`files_cred_own()`), as the system when the number is no user now, not at all for a user with
   no record this boot.
+The gates (`/sys/bin/<runtime>`) are made if missing (`repair_gates()`), never put right: their
+owner and mode are root's choice (groups.md §5.2). `sd adopt` resets them (`adopt_gates()`).
 `owners_user_add()` is `user add`'s part (`sdcard_owners_user_added()`), on a mounted adopted card.
 `owners_adopt()` is `sd adopt`'s part (docs/design/permissions.md §6; `cmd_adopt()` in `sdcard.c`
 asks root and calls it), on a mounted card whose file names another configuration: every home

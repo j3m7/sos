@@ -805,6 +805,7 @@ static const bn_file_t bn_files[] = {
     {"/home/alice/bn-here", "#!/sys/bin/lua\n", false},
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
     {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
+    {"/var/bin/bn-flat", "#!/sys/bin/lua\n", false},       // not marked to run (bn_may_exec())
     {NULL, NULL, false},
 };
 
@@ -848,21 +849,82 @@ static bool bn_resolve(void *ctx, const char *word, char *path, size_t size) {
     return path_resolve(((const shell_t *)ctx)->cwd, word, path, size);
 }
 
+// The names Tab offers (byname_names(), the lister and the checks over the same table of files):
+// off unless a test turns it on, so that the lists of the older tests stay lists of commands.
+static bool bn_tab;
+static bool bn_no_lua;                  // Lua's gate refuses the caller
+static int bn_lists;                    // directories listed
+static size_t bn_limit;                 // the `limit` Tab last asked with
+
+static size_t bn_list(void *ctx, const char *dir, const char *prefix, size_t plen,
+                      char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more) {
+    (void)ctx;
+    bn_lists++;
+    size_t dl = strlen(dir), n = 0;
+    for (const bn_file_t *f = bn_files; f->path; f++) {
+        const char *p = f->path;
+        if (f->dir || strncmp(p, dir, dl) || p[dl] != '/' || strchr(p + dl + 1, '/') ||
+            strncmp(p + dl + 1, prefix, plen) || !byname_name_ok(p + dl + 1))
+            continue;
+        if (n == max) {
+            *more = true;
+            break;
+        }
+        snprintf(names[n++], BYNAME_NAME_MAX + 1, "%s", p + dl + 1);
+    }
+    return n;
+}
+
+static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
+    (void)ctx, (void)kind;
+    return bn_at(path) && !strstr(path, "-flat");
+}
+
+static const char *bn_lua_gate(void *ctx) {
+    (void)ctx;
+    return bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
+}
+
+static const byname_card_t bn_card_ops = {bn_is_file, bn_head, bn_resolve, bn_list, bn_may_exec,
+                                          bn_lua_gate};
+
+static const char *bn_user(const shell_t *s) {
+    return !shell_user_is_root(s->uid) && s->uid != SHELL_UID_NOBODY && s->user[0] ? s->user : NULL;
+}
+
 byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
                            char *msg, size_t msize) {
-    static const byname_card_t card = {bn_is_file, bn_head, bn_resolve};
     bn_looks++;
     snprintf(bn_word, sizeof(bn_word), "%s", word);
     bn_nwords = nwords;
     if (!bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return BYNAME_NOT;
-    const char *user = !shell_user_is_root(s->uid) && s->uid != SHELL_UID_NOBODY && s->user[0]
-                           ? s->user : NULL;
-    return byname_find(word, user, nwords, &card, s, path, psize, msg, msize);
+    return byname_find(word, bn_user(s), nwords, &bn_card_ops, s, path, psize, msg, msize);
+}
+
+size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
+                          bool *more) {
+    static byname_scratch_t scratch;
+    if (more)
+        *more = false;
+    if (!bn_tab || !bn_card)
+        return 0;
+    bn_limit = limit;
+    return byname_names(prefix, limit, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
+}
+
+bool shell_byname_lua_app(shell_t *s, const char *word) {
+    char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+    if (!bn_tab || !bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
+        return false;
+    return byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), msg,
+                       sizeof(msg)) == BYNAME_LUA;
 }
 
 static void bn_reset(void) {
     bn_card = true;
+    bn_tab = bn_no_lua = false;
+    bn_lists = 0;
     bn_looks = bn_touched = bn_ran_n = 0;
     bn_word[0] = '\0';
     memset(bn_ran, 0, sizeof(bn_ran));
@@ -6269,7 +6331,7 @@ TEST(tab_in_a_directory_cut_short) {
     CHECK_OUT("cat big/z\a");                        // not even extended: they may not share it
     clear_out();
     type("\t");
-    CHECK_OUT("\nzz\n(more: the directory is too large to list here)\nsos> cat big/z");
+    CHECK_OUT("\nzz\n(more: too many names to list here)\nsos> cat big/z");
 }
 
 TEST(tab_no_card_or_no_such_directory) {
@@ -10463,6 +10525,121 @@ TEST(a_full_line_of_words_fits_the_rewrite) {
     CHECK_EQ(bn_ran_n, 1);
 }
 
+
+// --- Tab and the scripts by name (docs/design/run-by-name.md §8) ------------------------------------
+
+TEST(tab_completes_a_script_name_the_user_may_run) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    type("bn-s\t");
+    CHECK(line_is("bn-sh "));                           // /var/bin/bn-sh, a shell script
+    type("\x15" "bn-l\t");
+    CHECK(line_is("bn-lua "));
+    type("\x15" "bn-f\t");                              // bn-flat isn't marked to run: nothing
+    CHECK(line_is("bn-f"));
+    CHECK_HAS("\a");
+    type("\x15" "bn-e\t");                              // an interpreter that isn't Lua: nothing
+    CHECK(line_is("bn-e"));
+    type("\x15" "bn-o\t");
+    CHECK(line_is("bn-o"));
+    type("\x15" "bn-b\t");                              // bob's: not in alice's bin
+    CHECK(line_is("bn-b"));
+}
+
+TEST(tab_lists_the_scripts_users_bin_first_each_sorted_and_hides_the_second_of_a_name) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    type("bn-\t");
+    CHECK_OUT("bn-\a");                                 // no more in common: the bell
+    clear_out();
+    type("\t");
+    // alice's bin (hid, mine; dir is a directory there), then /var/bin's (dir, lua, sh); mine is
+    // hidden by her own, flat isn't marked, env and opts name another interpreter.
+    CHECK_OUT("\nbn-hid   bn-mine  bn-dir   bn-lua   bn-sh\nsos> bn-");
+    // Root's shell searches /var/bin alone.
+    bn_as("root", SHELL_UID_ROOT, "/");
+    bn_tab = true;
+    type("bn-\t\t");
+    CHECK_OUT("bn-\a\nbn-dir   bn-lua   bn-mine  bn-sh\nsos# bn-");
+}
+
+TEST(tab_scripts_follow_the_gate_of_lua) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    bn_no_lua = true;                                   // Lua's gate refuses alice
+    type("bn-\t");
+    CHECK(line_is("bn-sh "));                           // the one that isn't Lua
+    type("\x15" "bn-l\t");
+    CHECK(line_is("bn-l"));
+}
+
+TEST(a_command_hides_a_script_of_its_name_in_tab) {
+    bn_as("alice", 1000, "/");
+    start(&io_plain);
+    shell_set_user(&sh, 1000, "alice");
+    type("l\t\t");                                      // ls, lua, log
+    static char before[sizeof(fake.out)];
+    memcpy(before, fake.out, sizeof(before));
+    bn_as("alice", 1000, "/");
+    bn_tab = true;                                      // /var/bin/ls and alice's ls are Lua apps
+    type("l\t\t");
+    CHECK(!strcmp(fake.out, before));
+    CHECK(strstr(fake.out, "ls") != NULL);
+}
+
+TEST(tab_after_a_lua_app_completes_file_names_and_after_a_shell_script_nothing) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    type("bn-lua re\t");
+    CHECK(line_is("bn-lua readme.txt "));
+    type("\x15" "bn-lua do\t");
+    CHECK(line_is("bn-lua docs/"));
+    type("\x15" "bn-sh re\t");                          // takes no words
+    CHECK(line_is("bn-sh re"));
+    type("\x15" "bn-nope re\t");
+    CHECK(line_is("bn-nope re"));
+    type("\x15" "bn-flat re\t");                        // a Lua file: its words are file names
+    CHECK(line_is("bn-flat readme.txt "));
+    type("\x15" "time bn-lua re\t");
+    CHECK(line_is("time bn-lua readme.txt "));
+}
+
+TEST(tab_after_a_pipe_offers_lua_apps_and_their_files) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    type("say hi | bn-\t\t");
+    CHECK_HAS("\nbn-hid   bn-mine  bn-dir   bn-lua\n");   // Lua apps: not bn-sh
+    CHECK(!strstr(fake.out, "bn-sh"));
+    type("\x15" "say hi | bn-l\t");
+    CHECK(line_is("say hi | bn-lua "));
+    type("re\t");
+    CHECK(line_is("say hi | bn-lua readme.txt "));
+    type("\x15" "say hi | bn-s\t");                     // a shell script doesn't read a pipe
+    CHECK(line_is("say hi | bn-s"));
+    type("\x15" "say hi | gr\t");                       // stages as before
+    CHECK(line_is("say hi | grep "));
+}
+
+TEST(tab_scripts_cost_nothing_with_no_card_or_after_a_non_command_word) {
+    bn_as("alice", 1000, "/");
+    bn_tab = true;
+    bn_card = false;
+    type("bn-\t");
+    CHECK(line_is("bn-"));
+    bn_card = true;
+    bn_lists = 0;
+    type("\x15" "bn-s\t");                              // Tab looks at 16 names at most
+    CHECK_EQ(bn_limit, BYNAME_TAB_LIMIT);
+    CHECK(bn_lists > 0);
+    bn_lists = 0;
+    type("\x15" "-\t" "\x15" ".\t" "\x15" "a b\t");  // no name starts so: the card isn't asked
+    CHECK_EQ(bn_lists, 0);
+    type("\x15" "ls bn-\t");                            // an argument: files, not scripts
+    CHECK_EQ(bn_lists, 0);
+    type("\x15" "bn-l\r");                              // a line run is no Tab
+    CHECK_EQ(bn_lists, 0);
+}
+
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -10616,6 +10793,13 @@ TEST_MAIN(
     RUN(a_script_line_with_a_name_and_a_pipe_a_background_or_time);
     RUN(a_check_of_rights_alone_looks_nothing_up);
     RUN(watch_captures_a_by_name_line);
+    RUN(tab_completes_a_script_name_the_user_may_run);
+    RUN(tab_lists_the_scripts_users_bin_first_each_sorted_and_hides_the_second_of_a_name);
+    RUN(tab_scripts_follow_the_gate_of_lua);
+    RUN(a_command_hides_a_script_of_its_name_in_tab);
+    RUN(tab_after_a_lua_app_completes_file_names_and_after_a_shell_script_nothing);
+    RUN(tab_after_a_pipe_offers_lua_apps_and_their_files);
+    RUN(tab_scripts_cost_nothing_with_no_card_or_after_a_non_command_word);
     RUN(a_full_line_of_words_fits_the_rewrite);
     RUN(redirect_refused_runs_nothing);
     RUN(redirect_target_longer_than_a_typed_path_is_refused);

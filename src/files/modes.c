@@ -16,6 +16,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/config.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
@@ -166,6 +167,13 @@ int files_group_gid(const char *name) {
     return gid >= 0 ? gid : config_group_find(settings(), name);
 }
 
+// The groups a credential carries (files.h, groups.md §3.1): the configuration's.
+_Static_assert(FS_CRED_GROUPS_MAX >= CONFIG_MAX_GROUPS, "a credential has room for every group");
+
+unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
+    return config_user_groups(settings(), uid, gids);
+}
+
 // A user's uid by name, or -1.
 static int user_uid(const char *name) {
     return files_user_uid(name);
@@ -203,6 +211,13 @@ static const char *why_not(const modes_job_t *j, fs_err_t err) {
     return j->chown ? "only root changes owners" : "not the owner (or root)";
 }
 
+// Whether `path` (absolute, as path_resolve() leaves it) is /sys/bin or in it: the runtimes' gates
+// (groups.md §5), whose every change of mode or owner is recorded.
+static bool in_gates(const char *path) {
+    size_t n = sizeof(CARD_SYS_BIN) - 1;
+    return !strncmp(path, CARD_SYS_BIN, n) && (path[n] == '/' || path[n] == '\0');
+}
+
 // One entry changed; `st` its stat (kind and mode). Links and special files are passed over.
 static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_t *st) {
     if (st->kind != FS_KIND_FILE && st->kind != FS_KIND_DIR)
@@ -217,13 +232,14 @@ static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_
     if (err != FS_OK) {
         say(sh, j, path, why_not(j, err));
         j->failed = true;
-    } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0)) {
-        j->record = true;           // a change of owner, or root's of someone else's file
+    } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0) || in_gates(path)) {
+        j->record = true;           // a change of owner, root's of someone else's file, or a gate's
     }
 }
 
-// Root's changes are recorded (users.md §8.4): every chown, and a chmod by root that changed a
-// file that isn't root's; one line per argument, however many entries its walk changed.
+// Root's changes are recorded (users.md §8.4): every chown, a chmod by root that changed a file
+// that isn't root's, and any change of a gate's mode (groups.md §5: root opening its own gate is
+// the most sensitive one); one line per argument, however many entries its walk changed.
 static void record(shell_t *sh, modes_job_t *j) {
     if (!j->record)
         return;
