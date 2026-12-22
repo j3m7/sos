@@ -58,6 +58,7 @@
 #include "files/sd_probe.h"
 #include "files/sd_bench.h"
 #include "files/sd_trim.h"
+#include "files/sd_health.h"
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
@@ -2170,6 +2171,19 @@ static void cmd_trim(shell_t *sh, const char *arg, bool extra) {
     sd_trim_command(sh, arg, extra);
 }
 
+// `sd health [<hex arg>]` (experimental): root's, as `sd scan`; the rest is the frame's and the
+// health read's (files/sd_health.c).
+static void cmd_health(shell_t *sh, const char *arg, bool extra) {
+    if (!shell_is_root(sh)) {
+        shell_refuse_root(sh, "sd health");
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    shell_log_change(sh, "sd: health asked%s%s", arg ? " " : "", arg ? arg : "");
+    sd_health_command(sh, arg, extra);
+}
+
 // `sd bench [<MB>] [erase] [whole]` (experimental): root's, as `sd scan`; the rest is the frame's
 // and the bench's (files/sd_bench.c).
 static void cmd_bench(shell_t *sh, const char *const *words, unsigned n) {
@@ -2521,6 +2535,61 @@ bool sdcard_hold_card(sdcard_hold_card_t *c) {
 
 void sdcard_hold_pre_erase(uint32_t blocks) {
     card.pre_erase_blocks = holding ? blocks : 0;
+}
+
+// A sector read to see that the card still answers after a failed vendor read (sdcard.h).
+static uint8_t vendor_probe[512] __attribute__((aligned(4)));
+
+static bool vendor_card_reads(void) {
+    return !(card.state.m_Status & STA_NOINIT) && card.state.sectors &&
+           card.read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+}
+
+sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info) {
+    *info = (sdcard_vendor_info_t){.r1 = 0xFF};
+    if (!holding || hold_stop || hold_mode != SDCARD_HOLD_RAW ||
+        (card.state.m_Status & STA_NOINIT) || erase_stuck)
+        return SDCARD_VENDOR_NOT_HELD;
+    // The driver refuses it too (bit 0 is CMD56's direction: 1 reads, 0 writes); here first.
+    if (!(arg & 1u) || !card.read_vendor)
+        return SDCARD_VENDOR_REFUSED;
+    block_dev_err_t r = card.read_vendor(&card, arg, buf, &info->r1);
+    info->err = (int)r;
+    if (r == SD_BLOCK_DEVICE_ERROR_NONE)
+        return SDCARD_VENDOR_OK;
+    sdcard_vendor_t how;
+    switch (r) {
+    case SD_BLOCK_DEVICE_ERROR_UNSUPPORTED:
+        how = SDCARD_VENDOR_ILLEGAL;
+        break;
+    case SD_BLOCK_DEVICE_ERROR_NO_RESPONSE:
+        how = SDCARD_VENDOR_NO_ANSWER;
+        break;
+    case SD_BLOCK_DEVICE_ERROR_CRC:
+        how = SDCARD_VENDOR_CRC;
+        break;
+    case SD_BLOCK_DEVICE_ERROR_PARAMETER:
+        // The driver refused before sending (not the card's): nothing to recover from.
+        if (info->r1 == 0xFF)
+            return SDCARD_VENDOR_REFUSED;
+        how = SDCARD_VENDOR_REJECTED;
+        break;
+    default:
+        how = SDCARD_VENDOR_REJECTED;
+        break;
+    }
+    // The card was sent a command it may not know: it must still be the card it was. If it
+    // doesn't read sector 0, it is started again (as a hold's begin does), then read again.
+    info->usable = vendor_card_reads();
+    if (!info->usable) {
+        info->reinit = true;
+        card.state.m_Status |= STA_NOINIT;
+        if (!(card_initialize() & STA_NOINIT)) {
+            crypt_off();
+            info->usable = vendor_card_reads();
+        }
+    }
+    return how;
 }
 
 void sdcard_hold_end(void) {
@@ -3059,6 +3128,8 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_probe(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "trim"))
         cmd_trim(sh, arg, arg2 != NULL);
+    else if (!strcmp(sub, "health"))
+        cmd_health(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "bench")) {
         // [<MB>] [erase] [whole]: three words, and a fourth to refuse.
         const char *w[4] = { arg, arg2 };
@@ -3102,7 +3173,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|trim [dry]|"
+                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|trim [dry]|health [<hex>]|"
                           "bench [<MB>] [erase] [whole]|detect|group"
                           SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);

@@ -581,6 +581,40 @@ Written blocks the cleanup could not erase stay free to the file system and hold
 numbers are the driver's, not the bare card's: they include its per-block CRC, the CMD13 after
 every single-block write and its retries.
 
+### 9.2 `sd health` (experimental)
+
+`sd health [<hex argument>]` reads a card's vendor health block with CMD56 (GEN_CMD) on the
+unmounted card: the driver's `read_vendor()` (lib/sdcard/SOS-CHANGES.md), called through
+`sdcard_hold_vendor_read()` in a Raw-mode hold. **Read only:** CMD56's bit 0 is its direction (1
+reads, 0 writes a block to the card), and an argument with it clear is refused by the command, by
+the hold's call and by the driver, each before anything is sent. The default argument is 1
+(SanDisk industrial, Longsys); sdmon (github.com/Ognian/sdmon) uses `0x110005FB` for Micron and
+others for ADATA, Transcend, Innodisk and Swissbit, which the user may give.
+
+**Why a card job.** It is one 512-byte read, but a card that doesn't have the command makes the
+driver wait on its timeouts: 2 s for the card to be ready, 2 s for the start token, and a retry
+or a stop after them, which on a card that has stopped answering can add up to more than the
+watchdog's 8 s on core 0. On core 1 the frame holds the card from mounts and the other `sd`
+commands meanwhile and a cancel works. The job has no progress to show; it prints the card's line,
+the R1 and the block as hex and ASCII (32 lines through the report ring, which waits for room).
+
+**Decoding** (`files/cardhealth.c`): only when the block's first bytes are a signature known,
+and each decoding labelled "decoded per sdmon; unverified on this card": SanDisk (`D` then `S` or
+`W`: date made, health status in percent used, feature revision, generation, power-on count,
+product string), Longsys (`0x70 0x58`: bad blocks, spare blocks, wear, remaining life, TB
+written) and Micron (`M` `E`: percentage step, TLC and SLC utilization). The offsets and widths
+are sdmon's, which has them from cards and vendor notes; Micron's own TN-SD-02 could not be
+fetched when this was written, so nothing is decoded from it. Nothing is checked against a card
+of ours. The ADATA, Transcend, Innodisk and Swissbit layouts of sdmon, and its two-step method
+(a CMD56 write, then a read: Kingston, Apacer) are not done: the last needs a write, which this
+command never sends.
+
+**Failure.** An illegal command, no answer, no data or a bad CRC is said plainly ("the card
+doesn't answer CMD56 reads"), the command fails, and none of it counts as an error of the card
+(no `sd-bus` counter, no health warning). After a failure that was sent, the hold's call reads
+sector 0, and starts the card again (CMD0 and on) if that fails, and says which: the card must
+still work for what follows.
+
 ## 10. Size and cost
 
 Estimates, not measurements:

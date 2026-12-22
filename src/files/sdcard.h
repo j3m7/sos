@@ -234,6 +234,32 @@ bool sdcard_hold_card(sdcard_hold_card_t *c);
 // 0 turns it off, as every hold's begin and end do. From core 1, in a hold.
 void sdcard_hold_pre_erase(uint32_t blocks);
 
+// `sd health` (files/sd_health.h), in a Raw-mode hold, from core 1: the card's CMD56 (GEN_CMD)
+// read, 512 bytes into `buf` (SRAM) with `arg` (bit 0 must be 1: a read; no CMD56 write is ever
+// sent). An argument with bit 0 clear, a card or bus with no such read, or no card is refused
+// with nothing sent (SDCARD_VENDOR_REFUSED, _NOT_HELD). Over SPI a card that doesn't have it
+// answers illegal command (_ILLEGAL), nothing or no data (_NO_ANSWER) or bad data (_CRC); any
+// other R1 error is _REJECTED. None of these count as errors of the card (no counter, no
+// health warning): the card was asked something it may not answer. After any failure that was
+// sent, the call checks the card still reads its sector 0 and, if not, starts it again, and
+// says which in `info`.
+typedef enum {
+    SDCARD_VENDOR_OK,
+    SDCARD_VENDOR_REFUSED,              // nothing sent: bit 0 clear, or the bus has no such read
+    SDCARD_VENDOR_NOT_HELD,             // not in a Raw-mode hold, or the card isn't up
+    SDCARD_VENDOR_ILLEGAL,              // R1: illegal command
+    SDCARD_VENDOR_NO_ANSWER,            // no R1 (r1 0xFF), or an R1 and then no data block
+    SDCARD_VENDOR_CRC,                  // a CRC error, of the command or of the data
+    SDCARD_VENDOR_REJECTED,             // another R1 error (address, parameter, ...)
+} sdcard_vendor_t;
+typedef struct {
+    uint32_t r1;                        // the card's R1 byte; 0xFF: none
+    int err;                            // the driver's error code (0: none)
+    bool usable;                        // after a failure: the card reads sector 0 again
+    bool reinit;                        // ... after it was started again (CMD0 and on)
+} sdcard_vendor_info_t;
+sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info);
+
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
 // encrypted card), through `sd fault`'s hooks and the counters, by 512-byte sector. Core 0, while
