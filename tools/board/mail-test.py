@@ -25,7 +25,7 @@
 # and the leak checks say only whether a piece of it was found. Never give it to CI. A login
 # refused may mean the app password was revoked: it is reported, not retried.
 #
-# The slot must be yours (tools/board/lock.sh take --who NAME --expect T), and the board on an
+# The slot must be yours (tools/board/lock.sh take --who NAME --expect T --note TEST), and the board on an
 # image with `mail`. It changes the card (the account file while it runs; with --sync, the
 # account's mail in /var/mail/0/<account>, which `rm` can't remove and is left for the next run)
 # and nothing else: no settings, no flashing. Exits 0 when every step passes (or skipped), 1 when

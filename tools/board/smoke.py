@@ -28,7 +28,7 @@
 # It changes nothing but /smoke on the card (made, then removed) and the log: no settings, no
 # clock, no OTP, no flashing. The board is --board, or the one boards.conf lists as shared
 # (docs/development.md, "Boards and board slots"); its console is found by its serial. A shared
-# board's slot must be yours first (lock.sh take --who NAME --expect T);
+# board's slot must be yours first (lock.sh take --who NAME --expect T --note smoke);
 # the password comes only from the environment and is never printed. Exits 0 when every step
 # passes, 1 when one fails, 2 when it couldn't run.
 

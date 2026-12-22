@@ -38,7 +38,7 @@ echo "$bench" > "$tmp/usb-bench/1-4/serial"
 export SOS_FLASH_GIT=$repo SOS_BOARDS_CONF=$tmp/boards.conf SOS_BOARD_SLOTS=$tmp/slots
 export SOS_BOARD_WHO=tester SOS_USB_DEVICES=$tmp/usb-none
 unset SOS_FLASH_NO_LOCK SOS_FLASH_SERIAL
-"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 >/dev/null
+"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 --note t >/dev/null
 
 # run <expected status> <text expected in the output> <description> [VAR=value...] -- [args]
 run() {
@@ -131,7 +131,7 @@ run 3 "whose flash is 16777216 bytes" "a Plus 2 W, a 4 MB -f (build/'s ninja pro
 run 0 "at 0x103fd000" "another board without board =: pico2_w, 4 MB" "$T" -- -s $other
 run 0 "at 0x103fd000" "no boards.conf: the default 4 MB" SOS_BOARDS_CONF="$tmp/absent" --
 run 0 "at 0x10ffd000" "no boards.conf: -f as given" SOS_BOARDS_CONF="$tmp/absent" -- -f 16777216
-"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 >/dev/null
+"$root/tools/board/lock.sh" take --board bench --who tester --expect 5 --note t >/dev/null
 run 3 "this board is pico2_w" "the shared board (pico2_w), a 16 MB -f" "$T" \
     -- -s $bench -f 16777216
 "$root/tools/board/lock.sh" release --board bench --who tester >/dev/null

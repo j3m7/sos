@@ -10,14 +10,16 @@
 #   tools/board/lock.sh holder [--board B] [--times]
 #   tools/board/lock.sh queue [--board B]
 #   tools/board/lock.sh history [--board B] [-n N]
-#   tools/board/lock.sh take --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
+#   tools/board/lock.sh take --who NAME --expect TIME --note TEXT [--pr N] [--board B]
 #                           [--wait] [--force] [--refresh]
 #   tools/board/lock.sh release --who NAME [--board B] [--force]
 #   tools/board/lock.sh extend --who NAME --expect TIME [--note TEXT] [--board B]
-#   tools/board/lock.sh run --who NAME --expect TIME [--pr N] [--note TEXT] [--board B]
+#   tools/board/lock.sh run --who NAME --expect TIME --note TEXT [--pr N] [--board B]
 #                          [--wait] -- CMD...
 #
 # TIME: how long you expect to hold the slot: 40 (minutes), 40m, 2h or 1h30m.
+# --note: the test or task the slot is for. A slot is held only while that uses the board
+# (docs/testing.md, "Holding a board"). Refreshing your own slot keeps its note if none is given.
 #
 # take: exit 0 with the slot, 3 when it isn't free for you (status printed). A free slot goes
 # to the first in the queue: a take without --wait while others wait is refused, unless
@@ -279,6 +281,17 @@ need_expect() {
     fi
 }
 
+# take and run: what the slot is for. A refresh of your own slot keeps the note it has.
+need_note() {
+    if [[ -z ${note// /} ]] && $refresh && [[ -s $slot && $(holder) == "$who" ]]; then
+        note=$(field note)
+    fi
+    [[ -n ${note// /} ]] && return
+    echo "lock: $cmd needs --note TEXT: the test or task you hold $board for; release it when" >&2
+    echo "  that is done (docs/testing.md, \"Holding a board\")" >&2
+    exit 2
+}
+
 write_slot() {
     local since
     since=$(field since_s)
@@ -297,6 +310,7 @@ write_slot() {
 
 take() {
     need_expect
+    need_note
     local me=$$ queued=false
     while true; do
         prune
