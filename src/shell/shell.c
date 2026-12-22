@@ -536,6 +536,11 @@ static void cmd_load_polls(shell_t *sh) {
                      (unsigned long)(s10 / 10), (unsigned long)(s10 % 10),
                      (unsigned long)p->sleep_max_us, (unsigned long)p->sleeps);
     }
+    shell_printf(sh, "card: %lu calls, %lu ms, longest %lu us; in the longest pass %lu calls, "
+                     "%lu us, longest %lu us\n",
+                 (unsigned long)p->card.calls, (unsigned long)(p->card.total_us / 1000u),
+                 (unsigned long)p->card.max_us, (unsigned long)p->worst_card.calls,
+                 (unsigned long)p->worst_card.total_us, (unsigned long)p->worst_card.max_us);
     // What ended each sleep (core/loopwake.h): work ready, a wake, a due time, or the cap.
     const loopwake_stats_t *w = loop_stats();
     shell_printf(sh, "sleeps: %lu passes: %lu ready, %lu woken, %lu due, %lu cap; %lu waits; "

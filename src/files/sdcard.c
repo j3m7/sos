@@ -62,6 +62,7 @@
 #include "files/sd_scan.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
+#include "core/polltime.h"
 #include "core/fault.h"
 #include "files/sdfault.h"
 #endif
@@ -178,12 +179,25 @@ static uint32_t (*lib_get_num_sectors)(sd_card_t *);
 
 static readahead_t ra;                  // the layer's read-ahead (#1007), below
 
+// A call into the driver that began at `t0` ended: in test builds its time is counted for
+// `load polls` (core/polltime.h). Core 1's (a card job) is no main-loop time.
+static void card_timed(uint64_t t0) {
+#ifdef SOS_TEST_COMMANDS
+    if (get_core_num() == 0)
+        polltime_card(&sos_polltime, time_us_64() - t0);
+#else
+    (void)t0;
+#endif
+}
+
 // The driver's sync: closes a multi-block write it left open (CMD25) and waits for the card. A
 // write the layer was told worked may only be on the card once this succeeds (#247, #494), and
 // the read-ahead already holds its new sectors: if the sync fails, the card may still have the
 // old ones, so the held copies are dropped and the next read asks the card.
 static block_dev_err_t card_sync(sd_card_t *c) {
+    uint64_t t0 = time_us_64();
     block_dev_err_t r = c->sync(c);
+    card_timed(t0);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE)
         readahead_drop(&ra);
     return r;
@@ -272,7 +286,9 @@ static void note_failure(block_dev_err_t r) {
 
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
+    uint64_t t0 = time_us_64();
     block_dev_err_t r = lib_read_blocks(c, buf, sector, count);
+    card_timed(t0);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         SDSTAT_COUNT(sectors_read, count);
@@ -309,7 +325,9 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
         return f;
     }
 #endif
+    uint64_t t0 = time_us_64();
     block_dev_err_t r = lib_write_blocks(c, buf, sector, count);
+    card_timed(t0);
     io_stats.writes++;
     io_stats.sectors += count;
     io_stats.last_sector = sector;
