@@ -475,6 +475,25 @@ static bool room_step(shell_t *s, void *arg, bool cancel) {
     return room_lines < 3;
 }
 
+// "long <n> <size>": n messages of size bytes ("aaa...end<i>" and a newline), each after a wait for
+// room as cp's; between two, 20 dashes with no newline, so the next starts in a line begun.
+static int long_n, long_size, long_said;
+
+static bool long_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!shell_job_room(s, 768))
+        return true;
+    char text[600];
+    memset(text, 'a', sizeof(text));
+    snprintf(text + long_size - 6, 7, "end%02d\n", ++long_said);
+    shell_write(s, text, (size_t)long_size);
+    if (long_said < long_n)
+        shell_write(s, "--------------------", 20);
+    return long_said < long_n;
+}
+
 static void ask_answer(shell_t *s, char *answer, void *arg) {
     (void)s;
     (void)answer;
@@ -543,6 +562,13 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         shell_run_job(s, room_step, NULL);
         return true;
     }
+    if (!strcmp(argv[0], "long")) {
+        long_n = atoi(argv[1]);
+        long_size = atoi(argv[2]);
+        long_said = 0;
+        shell_run_job(s, long_step, NULL);
+        return true;
+    }
     if (!strcmp(argv[0], "flood")) {
         for (int i = 0; i < 50; i++)
             shell_printf(s, "line %d\n", i);
@@ -571,7 +597,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -1239,6 +1265,39 @@ TEST(a_command_that_wants_much_room_runs) {
     CHECK(in_log("ended: ok"));
     CHECK(!cron_task_running());
     cron_reset();
+}
+
+// Messages of several log lines, each after a wait for room, lose none of them to the rate limit:
+// there is room only while the second has the lines left that 480 bytes may take, one more when a
+// line is begun. Used up with nothing written since, the room comes back with the next second.
+TEST(paced_messages_of_several_lines_lose_none) {
+    static const struct {
+        const char *script;
+        int n;
+    } runs[] = {
+        {"long 8 250\n", 8},                            // 3 log lines each
+        {"say one\nsay two\nlong 4 480\n", 4},          // 4, and 5 after the dashes
+    };
+    for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+        fresh();
+        ff_put("/var/conf/long.sh", runs[i].script);
+        CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/long.sh", "added"));
+        log_clear();
+        CHECK(run_now(1));
+        for (int k = 0; k < 20; k++)
+            cron_poll();                // the same second: some of them, then it waits
+        CHECK(cron_task_running());
+        CHECK(!strstr(logged, "not logged"));
+        pass(10);
+        CHECK(in_log("ended: ok"));
+        CHECK(!strstr(logged, "not logged"));
+        for (int k = 1; k <= runs[i].n; k++) {
+            char end[16];
+            snprintf(end, sizeof(end), "end%02d\n", k);
+            CHECK(in_log(end));
+        }
+        cron_reset();
+    }
 }
 
 TEST(cron_off_persists_and_off_stop) {
@@ -2873,6 +2932,7 @@ TEST_MAIN(
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);
     RUN(a_command_that_wants_much_room_runs);
+    RUN(paced_messages_of_several_lines_lose_none);
     RUN(cron_off_persists_and_off_stop);
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);

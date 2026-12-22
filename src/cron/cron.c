@@ -459,8 +459,12 @@ static const char *table_save(void) {
 
 // --- the runner's channel: output into the log -------------------------------------------------
 
-static bool quota_full(const log_quota_t *q) {
-    return q->count >= CRON_LOG_PER_SEC && shell_now_us() - q->window_us < 1000000u;
+// The lines the rate limit still lets through this second; all of them once it is over, whether or
+// not anything was written since (log_quota_take() starts the next).
+static unsigned quota_left(const log_quota_t *q) {
+    if (shell_now_us() - q->window_us >= 1000000u)
+        return CRON_LOG_PER_SEC;
+    return q->count < CRON_LOG_PER_SEC ? CRON_LOG_PER_SEC - q->count : 0;
 }
 
 // A line of a user's task's output goes to the cron.log of their home, as them; the board's log
@@ -529,14 +533,18 @@ static int cron_read(void *ctx, char *buf, int len) {
     return 0;
 }
 
-// Room for a few lines while the rate limit lets them through; none once it doesn't, so that
-// commands that pace themselves wait (as for a slow terminal) instead of losing lines. No more
-// than a few: cat fills the room it is offered, and lines past the second's quota are lost.
-#define CRON_SPACE (4 * CRON_OUT_MAX)
+// Room for one message of up to CRON_SPACE bytes while the rate limit has the log lines it may
+// take, one more if a line is begun; else none, so that commands that pace themselves wait (as for
+// a slow terminal) instead of losing its end. No more than a few lines: cat fills the room it is
+// offered. Lines past the second's quota are still lost from a longer message, or from many short
+// lines written at once.
+#define CRON_SPACE_LINES 4
+#define CRON_SPACE (CRON_SPACE_LINES * CRON_OUT_MAX)
+_Static_assert(CRON_SPACE_LINES + 1 <= CRON_LOG_PER_SEC, "a new second must give room");
 
 static int cron_space(void *ctx) {
     runner_t *r = ctx;
-    if (quota_full(&r->quota))
+    if (quota_left(&r->quota) < CRON_SPACE_LINES + (r->out_len ? 1u : 0u))
         return 0;
     return CRON_SPACE;
 }
