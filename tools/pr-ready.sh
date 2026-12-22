@@ -58,15 +58,14 @@ step() {
     "$@" >"$log" 2>&1 || rc=$?
     verdict "$name" "$rc" "$log"
 }
-# no_warnings <command...>: the command, failing too when its output has a compiler warning.
+# no_warnings <command...>: the command, failing too when its output has a compiler or CMake warning.
 no_warnings() {
     local out rc=0
     out=$(newlog)
     "$@" >"$out" 2>&1 || rc=$?
     cat "$out"
-    if ((rc == 0)) && grep -q 'warning:' "$out"; then
-        grep 'warning:' "$out"
-        echo "$(grep -c 'warning:' "$out") compiler warning(s): CI fails on them"
+    if ((rc == 0)) && grep -E 'warning:|CMake Warning' "$out"; then
+        echo "$(grep -cE 'warning:|CMake Warning' "$out") warning(s): CI fails on them"
         rc=1
     fi
     rm -f "$out"
@@ -147,7 +146,7 @@ firmware=false tests=false csrc=false man=false
 for f in "${changed[@]}"; do
     case $f in
         src/* | config/* | CMakeLists.txt | cmake/* | lib/* | CMakePresets.json) firmware=true ;;&
-        src/* | tests/* | lib/* | cmake/*) tests=true ;;&
+        src/* | tests/* | config/* | lib/* | cmake/*) tests=true ;;&
         src/*.c | src/*.h | tools/host/*.c) csrc=true ;;&
         man/*) man=true ;;
     esac
@@ -158,7 +157,7 @@ echo "      $branch changes ${#changed[@]} path(s) since $(git rev-parse --short
 # The build first: clang-tidy reads build-tests/ (its compile database and configured headers),
 # and two cmake runs at once in one build directory would race.
 for f in "${changed[@]}"; do
-    [[ $f == @(src|tests)/*.[ch] && -f $f ]] && touch -c "$f"
+    [[ $f == @(src|tests|config)/*.[ch] && -f $f ]] && touch -c "$f"
 done
 step "host tests build" no_warnings just test-build
 if [[ ${results[-1]} == PASS* ]]; then

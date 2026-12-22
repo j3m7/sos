@@ -43,11 +43,11 @@ They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 
 - `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
   program is built from: `tools/test-changed.py` asks ninja, so no list needs keeping. A change to
-  mail's sync runs mail's sweeps; one to `src/fs/fs.c` runs those over the file layer; one to the
-  shell runs none. When it can't tell, all of them run.
+  mail's sync runs mail's sweeps; one to `src/fs/fs.c` runs those over the file layer; one to
+  `src/shell/shell.c` runs none. When it can't tell, all of them run.
 - **Every push to `main` and the nightly run do them all**, so a release's commit always has.
   What a pull request can miss is a sweep broken through a header outside `src/fs`,
-  `src/files`, `src/mail`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
+  `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
   merge. A red `main` is fixed or reverted before anything else merges.
 - One sweep, `fs_ext4_cuts_staged`, and every other ext4 test run on every change.
 - `just test` runs everything; `just test -LE sweep` leaves the sweeps out.

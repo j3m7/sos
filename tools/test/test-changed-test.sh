@@ -17,12 +17,13 @@ fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
-mkdir -p "$tmp"/{tools,tests,src/{fs,mail,core},docs}
+mkdir -p "$tmp"/{tools,tests,src/{fs,mail,core},config/lwext4,docs}
 cd "$tmp" || exit 1
 cp "$root/tools/test-changed.py" tools/
 echo 'int fs(void);' >src/fs/fs.h
 echo '#define SHELL 0' >src/core/shell.h
-printf '#include "fs.h"\n#include "../core/shell.h"\nint fs(void) { return SHELL; }\n' >src/fs/fs.c
+echo '#define JOURNAL 1' >config/lwext4/ext4_config.h
+printf '#include "fs.h"\n#include "../../config/lwext4/ext4_config.h"\n#include "../core/shell.h"\nint fs(void) { return SHELL; }\n' >src/fs/fs.c
 echo 'int sync(void) { return 0; }' >src/mail/sync.c
 printf '#include "../src/fs/fs.h"\nint main(void) { return fs(); }\n' >tests/cuts.c
 printf 'int sync(void);\nint main(void) { return sync(); }\n' >tests/mail.c
@@ -64,13 +65,25 @@ ran "no change" "plain"
 echo more >>docs/a.md;               ran "a document" "plain"
 echo >>src/fs/fs.c;                  ran "a source in a library" "cuts_0 cuts_1 plain"
 echo >>src/fs/fs.h;                  ran "a storage header" "cuts_0 cuts_1 plain"
+echo >>config/lwext4/ext4_config.h;   ran "lwext4's configuration" "cuts_0 cuts_1 plain"
 echo >>src/core/shell.h;             ran "a header from elsewhere" "plain"
 echo >>src/mail/sync.c;              ran "a mail source" "mail_cuts plain"
 echo >>tests/cuts.c;                 ran "a sweep's own test" "cuts_0 cuts_1 plain"
 echo >>tests/plain.c;                ran "another test" "plain"
 rm src/fs/gone.c;                    ran "a storage source removed" "$all"
 echo "# more" >>tests/CMakeLists.txt;        ran "CMakeLists.txt, elsewhere" "plain"
-echo "# the sweep" >>tests/CMakeLists.txt;   ran "CMakeLists.txt, about them" "$all"
+# Lines that can change the sweeps (as comments here: what they say is what counts), and one that
+# can't.
+for line in "the sweep" "target_compile_definitions(sos_ext4_host PUBLIC X=1)" \
+        "set(FS_EXT4_TEST_SOURCES x.c)" "add_compile_definitions(X=1)" \
+        "sos_ext4_twin(test_stage NO_TEST)" "two_failures_1=x"; do
+    echo "# $line" >>tests/CMakeLists.txt
+    ran "CMakeLists.txt: $line" "$all"
+done
+printf 'function(sos_ext4_twin)\nendfunction()\n' >>tests/CMakeLists.txt
+git -c user.name=t -c user.email=t@t commit -qam twin
+echo "sos_ext4_twin(test_tail)" >>tests/CMakeLists.txt
+ran "CMakeLists.txt: another suite's twin" "plain"
 echo "# more" >>tools/test-changed.py;       ran "the script" "$all"
 
 # What can't be worked out runs everything: no such base, and a program with no recorded headers.

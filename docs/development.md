@@ -95,7 +95,7 @@ pr-ready: ready
 - **clang-tidy** on the C sources the branch changes and those that include a header it changes
   (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file.
   Skipped when no C source or header changed.
-- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `lib/` or `cmake/` changed:
+- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/` or `cmake/` changed:
   what CI's Fortify job builds, not run here, each in a directory deleted after.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock.
