@@ -453,9 +453,36 @@ TEST(card_full) {
     CHECK_EQ(fs_seek(&f, room - 64 * 1024), FS_OK);    // 64 KB left: not enough
     CHECK_EQ(fs_close(&f), FS_OK);
     CHECK(!save(m, "1", false));
-    CHECK(strstr(said, "can't write on the card") != NULL);
+    CHECK(strstr(said, "mail save: can't write on the card: the card is full\n") != NULL);
     CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 0u);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/filler"), FS_OK);
+    free(m);
+}
+
+// A write or a rename the card refuses, with its reason (#1371), and nothing left.
+TEST(a_refused_write_says_the_cards_reason) {
+    size_t len;
+    char *m = big_message(8 * 1024, &len);
+    static const struct {
+        fs_err_t err;
+        const char *words;
+    } c[] = {
+        {FS_ROFS, "mail save: can't write on the card: the card is read-only after an error: "
+                  "sd unmount, then sd mount\n"},
+        {FS_NOMEM, "mail save: can't write on the card: not enough memory for the file system\n"},
+    };
+    for (size_t i = 0; i < 2 * sizeof(c) / sizeof(c[0]); i++) {
+        size_t k = i / 2;
+        card();
+        (void)save(m, "1", false);              // the directories made
+        clear_dir("/var/mail/1000/_saved/a");
+        fs_mem_fail(i % 2 ? FS_MEM_RENAME : FS_MEM_WRITE, i % 2 ? 1 : 2, c[k].err);
+        CHECK(!save(m, "1", false));            // (the 1st write is save()'s own, the message)
+        fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        CHECK(strstr(said, c[k].words) != NULL);
+        CHECK_EQ(count_dir("/var/mail/1000/_saved/a"), 0u);
+    }
     free(m);
 }
 
@@ -545,6 +572,7 @@ TEST_MAIN(
     RUN(ctrl_c_leaves_nothing);
     RUN(a_name_taken_during_the_save_is_kept);
     RUN(card_full);
+    RUN(a_refused_write_says_the_cards_reason);
     RUN(card_changed);
     RUN(opaque_and_unknown_encoding);
     RUN(a_save_goes_as_its_shell);

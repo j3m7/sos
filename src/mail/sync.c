@@ -172,24 +172,16 @@ static void fail(mail_sync_t *y, const char *what, const char *detail) {
     y->phase = PH_FAILED;
 }
 
-// A result's words: fs_strerror()'s for a missing name, a refusal or a full card; this file's
-// own for the rest.
+// A result's words: fs_strerror()'s, which say what to do about a read-only card or name the
+// memory (#1371), but for a few this file says shorter.
 static const char *err_text(fs_err_t err) {
     switch (err) {
-    case FS_NOSPC:
-    case FS_NOPATH:
-    case FS_NOTDIR:
-    case FS_NOENT:
-    case FS_ACCES:
-    case FS_ISDIR:
-    case FS_NOTEMPTY: return fs_strerror(err);
     case FS_EXIST: return "it exists";
     case FS_IO: return "card error";
     case FS_NOCARD: return "no card";
     case FS_INVAL:
     case FS_NAMETOOLONG: return "not a valid name";
-    case FS_BUSY: return "the file is open";
-    default: return "file system error";
+    default: return fs_strerror(err);
     }
 }
 
@@ -829,8 +821,9 @@ static void step_dirs(mail_sync_t *y) {
         fail(y, "the folder's directories can't be made", err_text(err));
         return;
     }
-    if (!path(p, y->o.maildir, "/tmp", NULL) || fs_opendir(&y->d, y->o.who, p) != FS_OK) {
-        fail(y, "the Maildir's tmp/ can't be read", NULL);
+    err = path(p, y->o.maildir, "/tmp", NULL) ? fs_opendir(&y->d, y->o.who, p) : FS_INVAL;
+    if (err != FS_OK) {
+        fail(y, "the Maildir's tmp/ can't be read", err_text(err));
         return;
     }
     dir_opened(y);

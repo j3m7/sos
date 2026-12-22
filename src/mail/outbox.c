@@ -54,20 +54,13 @@ size_t outbox_build_size(void) {
     return sizeof(outbox_build_t);
 }
 
-// A result's words: fs_strerror()'s for a missing name, a refusal or a full card; this file's
-// own for the card's failures and for the rest.
+// A result's words: fs_strerror()'s, but for the card's failures, which this file says shorter
+// (as sync.c's err_text()).
 static const char *err_text(fs_err_t err) {
     switch (err) {
-    case FS_NOSPC:
-    case FS_NOENT:
-    case FS_NOPATH:
-    case FS_NOTDIR:
-    case FS_ACCES:
-    case FS_ISDIR:
-    case FS_NOTEMPTY: return fs_strerror(err);
     case FS_IO: return "card error";
     case FS_NOCARD: return "no card";
-    default: return "file system error";
+    default: return fs_strerror(err);
     }
 }
 
@@ -312,8 +305,9 @@ static void begin_message(outbox_build_t *b) {
         fail(b, "the message can't be built", b->msg.error);
         return;
     }
-    if (fs_seek(&b->draft, 0) != FS_OK) {
-        fail(b, "the draft can't be read", NULL);
+    err = fs_seek(&b->draft, 0);
+    if (err != FS_OK) {
+        fail(b, "the draft can't be read", err_text(err));
         return;
     }
     draft_init(&b->d, on_body, b);
