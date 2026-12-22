@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// An archive's entries made into files and directories on the card (docs/design/archives.md §6.3
+// to §6.5), for `tar x`, and for `unzip` once it is there (#1505). See extract.h.
+//
+// The archive comes from elsewhere, so every name passes §6.3's rules before anything is created:
+// tar_name_clean() (leading '/' removed and said once; "..", names the card refuses and lengths
+// refused), the joined path checked to stay under the target, the file layer's test on every
+// create, never the archive itself. The paths this run created are kept as hashes. The same name
+// twice: the later one wins, as Unix tar; a name differing only in case is another file (a name
+// is its bytes on the card). An existing file not made by this run is not replaced without the
+// command's force flag, `tar`'s -f
+// (files_install_part() moves the old one aside).
+//
+// Lookups (#681): each costs a read of the directory (under FatFs, which had no directory index,
+// from its start, so a large directory's extraction grew with the square of its size). A new file
+// costs three: its .part's create, and the rename's two (the .part, then the free name). The rename
+// refuses a name that exists (FS_EXIST), so a file in a directory this run made isn't looked up
+// before it's written (anything in its way was made by this run, or turns up at the rename);
+// elsewhere it is, so that an existing file is skipped before its data is written. Directories this
+// run made aren't asked about again (make_parents()).
+//
+// Progress (#679): the summary has the size, time and rate, and xf writes one log line at its
+// end. On a terminal, without v, xf redraws a progress line (shell/progline.h) at the end of a
+// step when it's due: the counts, the archive's read position as a percentage (none from a
+// pipe), the rate and the current entry's directory. Every message clears it first.
+//
+// Dates: the card keeps UTC (time/README.md), as the header does, so the date is stored as it is.
+// A file gets it as its .part closes (fs_close_at(): no lookup). A directory is dated after the
+// last entry (fs_set_times()), as GNU tar does: every entry made in a directory stamps it (ext4.md
+// §4.4), so a date set as it is made would not last. A directory this run made gets the date of
+// its directory entry, also one that comes after the directory was made (by make_parents() for an
+// earlier name, find -depth's order), and the later one of an entry listed twice, as GNU tar does;
+// one that was there before the run keeps its own, as does one made on the way that has no entry
+// of its own. The run keeps the first EXTRACT_DIR_DATES of them (path and date) in the job; past
+// that one is dated as its entry comes and the log says so once, so the rest keep the extraction's
+// date. A stopped run sets the dates it kept too, unless the card changed (its paths are another
+// card's).
+//
+// Modes (permissions.md §3, §10): the archive's bits under the mask, never set-uid or set-gid,
+// sticky on a directory only. A directory this run makes is private until the end and gets its
+// entry's mode with its date (dir_finish()), so a 0500 one doesn't shut out its own entries once
+// modes are checked; one that was there before, and is the extractor's, is narrowed to its
+// entry's bits as the entry comes (narrow_existing()).
+//
+// The card through the file layer (src/fs/fs.h), as the shell (files_cred()): every name comes
+// from the archive or the command line, so root's paths are root's alone, by the
+// file layer's test of owner and mode. Results are worded by fs_strerror().
+
+#include "files/extract.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "pico/stdlib.h"
+
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/log.h"
+#include "core/memlimit.h"
+#include "files/partname.h"
+#include "files/path.h"
+#include "files/tar_parse.h"
+
+// Logged once when a run makes more directories than it can date at its end.
+#define DIR_DATES_PAST "%s: over %u directories: the rest may not keep the archive's dates or modes"
+
+// --- output ------------------------------------------------------------------------------------
+
+// Append `s` to x->line at *len, control characters shown as '?' (names come from the archive).
+void extract_add(extract_t *x, size_t *len, const char *s, bool name) {
+    for (; *s && *len < sizeof(x->line) - 2; s++) {
+        unsigned char c = (unsigned char)*s;
+        x->line[(*len)++] = name && (c < 0x20 || c == 0x7f) ? '?' : (char)c;
+    }
+    x->line[*len] = '\0';
+}
+
+// "<cmd>: <name>: [<other> ]<why>\n", the names in full (shell_printf() cuts at 255 bytes;
+// EXTRACT_LINE_MAX holds two). `other`, a second name (a .part's), may be NULL.
+static void say_with(shell_t *sh, extract_t *x, const char *name, const char *other,
+                     const char *why) {
+    size_t len = 0;
+    extract_add(x, &len, x->cmd, false);
+    extract_add(x, &len, ": ", false);
+    extract_add(x, &len, name, true);
+    extract_add(x, &len, ": ", false);
+    if (other) {
+        extract_add(x, &len, other, true);
+        extract_add(x, &len, " ", false);
+    }
+    extract_add(x, &len, why, false);
+    extract_add(x, &len, "\n", false);
+    progline_clear(&x->prog, sh);
+    shell_ewrite(sh, x->line, len);         // a message: never into a pipe or a > file
+}
+
+static void say(shell_t *sh, extract_t *x, const char *name, const char *why) {
+    say_with(sh, x, name, NULL, why);
+}
+
+void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
+    // A name the reader refused for its length (a pax path or GNU long name over TAR_NAME_MAX)
+    // never reaches us, so there is nothing to show.
+    say(sh, x, name[0] ? name : "(a name too long to show)", why);
+    x->skipped++;
+}
+
+// --- paths created in this run ---------------------------------------------------------------
+// 64-bit FNV-1a hashes. Two different paths with the same hash would make an existing file look
+// like one this run created, so it would be replaced without -f; with at most 4096 paths the
+// chance is about 2^-41 (5e-13), accepted (with the Plus 2 W's 16,384 about 2^-37, with a test
+// build's 65,536 about 2^-33).
+
+static uint64_t path_hash(const char *s) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (; *s; s++)
+        h = (h ^ (uint8_t)*s) * 0x100000001b3ull;
+    return h;
+}
+
+// The hashes are kept in 4 KB blocks of EXTRACT_SEEN_BLOCK, allocated as the run creates paths. A
+// block is never moved or grown, so the heap gets no holes from copies (a doubling realloc left
+// the old array behind as a hole each time, and pushed the heap's top up, #687), and each block is
+// asked for on its own: HEAP_BULK, so the PSRAM pool's when it has room, else SRAM's against
+// HEAP_KEEP (which a HEAP_BULK fallback keeps): on a busy heap the run remembers
+// what fits, 512 at a time. The first block refused ends it for the run, even if the heap frees up
+// later (as said). Each block is sorted, so a lookup is a binary search per block (9 steps each).
+
+// How many hashes block `b` holds.
+static size_t seen_in(const extract_t *x, size_t b) {
+    size_t before = b * EXTRACT_SEEN_BLOCK;
+    if (x->seen_n <= before)
+        return 0;
+    return x->seen_n - before < EXTRACT_SEEN_BLOCK ? x->seen_n - before : EXTRACT_SEEN_BLOCK;
+}
+
+// Where `h` is in the sorted block `p` of `n` hashes, or would go.
+static size_t seen_at(const uint64_t *p, size_t n, uint64_t h) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (p[mid] < h)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static bool seen_hash(const extract_t *x, uint64_t h) {
+    for (size_t b = 0; b < EXTRACT_SEEN_BLOCKS && seen_in(x, b); b++) {
+        size_t n = seen_in(x, b), i = seen_at(x->seen[b], n, h);
+        if (i < n && x->seen[b][i] == h)
+            return true;
+    }
+    return false;
+}
+
+static bool seen_has(const extract_t *x, const char *path) {
+    return seen_hash(x, path_hash(path));
+}
+
+static void seen_add(shell_t *sh, extract_t *x, const char *path) {
+    uint64_t h = path_hash(path);
+    if (seen_hash(x, h))
+        return;
+    size_t b = x->seen_n / EXTRACT_SEEN_BLOCK;
+    if (x->seen_n % EXTRACT_SEEN_BLOCK == 0) {      // the last block is full: a new one
+        if (x->said_seen)                   // once said, not again: "from here" stays true
+            return;
+        uint64_t *p = NULL;
+        if (b < x->seen_blocks)             // in SRAM only if it leaves heap_reserve()
+            p = heap_alloc_in(HEAP_FILES, HEAP_BULK, EXTRACT_SEEN_BLOCK * sizeof(*p));
+        if (!p) {
+            if (!x->said_seen) {
+                progline_clear(&x->prog, sh);
+                shell_eprintf(sh, "%s: too many names to remember (%u): from here an existing "
+                                  "file is replaced only with %s\n",
+                              x->cmd, (unsigned)x->seen_n, x->force_flag);
+            }
+            x->said_seen = true;
+            return;
+        }
+        x->seen[b] = p;
+    }
+    uint64_t *p = x->seen[b];
+    size_t n = x->seen_n % EXTRACT_SEEN_BLOCK, i = seen_at(p, n, h);
+    memmove(p + i + 1, p + i, (n - i) * sizeof(*p));
+    p[i] = h;
+    x->seen_n++;
+}
+
+// --- lookups -----------------------------------------------------------------------------------
+// Each in a frame of its own, so that the fs_stat_t (288 bytes) is on the stack only while the
+// layer is asked, not under the calls made after (ext4.md §10).
+
+// The kind of what is at `path`, asked as `who`: FS_OK and *kind, or why not.
+__attribute__((noinline)) fs_err_t extract_kind_at(const fs_cred_t *who, const char *path,
+                                                   uint8_t *kind) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    *kind = err == FS_OK ? st.kind : FS_KIND_OTHER;
+    return err;
+}
+
+// --- directories' dates ------------------------------------------------------------------------
+
+// What an entry is made with (permissions.md §3, §10): the archive's bits under the mask, never
+// set-uid or set-gid, sticky only on a directory. The owner is whoever extracts.
+static uint16_t made_mode(const extract_entry_t *e) {
+    unsigned keep = e->dir ? 01777u : 0777u;
+    return (uint16_t)(e->mode & keep & ~FS_UMASK);
+}
+
+// A directory's date and mode, now (past EXTRACT_DIR_DATES, or at the end). Its mode last: a
+// directory made private is the extractor's to fill until then, and an archive's 0500 or 0000
+// directory would otherwise shut its own entries out once modes are checked (permissions.md §15
+// step 7). A failure leaves it as it was: the result is not looked at.
+static void dir_finish(const fs_cred_t *who, const extract_dir_t *d) {
+    if (d->dated)
+        fs_set_times(who, d->path, d->mtime);
+    if (d->mode != FS_MODE_DIR_PRIVATE)
+        fs_set_mode(who, d->path, d->mode);
+}
+
+// An entry that was undated: it has the time of extraction, as anything else written to the
+// card has, not the 0 the parser gives, which over ext4 is 1970. Said once an archive (#1330).
+static void say_undated(shell_t *sh, extract_t *x) {
+    if (x->said_undated)
+        return;
+    progline_clear(&x->prog, sh);
+    shell_eprintf(sh, "%s: an entry's date can't be read: such entries get the time of "
+                      "extraction\n", x->cmd);
+    x->said_undated = true;
+}
+
+// The directory x->dest, made by this run (private, by its entry; or by make_parents(), as any new
+// directory, 0755: only an entry for it sets its mode), has the entry `e`: its date and mode kept
+// for the end (dir_finish()). One already kept takes the later entry's, as GNU tar gives it; with
+// no date in the entry the directory keeps the extraction's, the later entry deciding here too.
+// Past EXTRACT_DIR_DATES both are set now (the mode only if it keeps the owner's rwx; else the
+// directory stays private), and the log says so once. A date the card can't hold is refused
+// (FS_INVAL) and the directory keeps the extraction's.
+static void dir_from(shell_t *sh, extract_t *x, const fs_cred_t *who, const extract_entry_t *e) {
+    extract_dir_t now = { .mtime = e->mtime, .dated = e->dated, .mode = made_mode(e) };
+    if (!e->dated)
+        say_undated(sh, x);
+    for (size_t i = 0; i < x->dates_n; i++) {
+        if (!strcmp(x->dates[i].path, x->dest)) {
+            x->dates[i].mtime = now.mtime;
+            x->dates[i].dated = now.dated;
+            x->dates[i].mode = now.mode;
+            return;
+        }
+    }
+    if (x->dates_n < EXTRACT_DIR_DATES) {
+        extract_dir_t *d = &x->dates[x->dates_n++];
+        *d = now;
+        strcpy(d->path, x->dest);
+        return;
+    }
+    if (!x->said_dates)
+        log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_DATES_PAST, x->cmd, (unsigned)EXTRACT_DIR_DATES);
+    x->said_dates = true;
+    strcpy(now.path, x->dest);
+    // Its mode now only if it keeps the owner's rwx: a 0500 or 0000 directory would shut out its
+    // own entries still to come. Otherwise it stays private (0700), and the log line says so.
+    if ((now.mode & 0700u) != 0700u)
+        now.mode = FS_MODE_DIR_PRIVATE;
+    dir_finish(who, &now);
+}
+
+// After the last entry, or a stop: the kept directories dated and given their modes. Not on
+// another card.
+static void date_dirs(shell_t *sh, extract_t *x) {
+    if (!files_card_changed(x->hold))
+        for (size_t i = 0; i < x->dates_n; i++)
+            dir_finish(files_cred(sh), &x->dates[i]);
+    x->dates_n = 0;
+}
+
+// A directory that was there before the run, which an entry names: narrowed to the entry's mode
+// under the mask (only bits both have), if it is the extractor's. Never widened, never another's.
+// Not inlined: the fs_stat_t (288 bytes) is on the stack only while it runs (as kind_at()).
+static __attribute__((noinline)) void narrow_existing(extract_t *x, const fs_cred_t *who,
+                                                      const extract_entry_t *e) {
+    fs_stat_t st;
+    if (fs_stat(who, x->dest, &st) != FS_OK || st.kind != FS_KIND_DIR ||
+        st.uid != (fs_cred_is_root(who) ? 0 : who->uid))      // the uid it makes as
+        return;
+    unsigned was = st.mode & 07777u, want = was & made_mode(e);
+    if (want != was)
+        fs_set_mode(who, x->dest, want);
+}
+
+// --- extracting --------------------------------------------------------------------------------
+
+// The directories above x->dest, created where missing. False after saying why (skipped).
+static bool make_parents(shell_t *sh, extract_t *x, const char *name) {
+    const fs_cred_t *who = files_cred(sh);
+    char dir[EXTRACT_PATH_LEN];
+    strcpy(dir, x->dest);
+    char *slash = strrchr(dir, '/');
+    *slash = '\0';
+    if (!strcmp(dir, x->known_dir) || strlen(dir) <= strlen(x->target))
+        return true;
+    size_t base = strcmp(x->target, "/") ? strlen(x->target) : 0;
+    for (char *p = dir + base + 1;; p++) {
+        if (*p && *p != '/')
+            continue;
+        char save = *p;
+        *p = '\0';
+        if (seen_has(x, dir)) {             // made by this run: no need to ask the card
+            *p = save;
+            if (!save)
+                break;
+            continue;
+        }
+        uint8_t kind;
+        fs_err_t err = extract_kind_at(who, dir, &kind);
+        if (err == FS_OK && kind != FS_KIND_DIR) {
+            extract_skip(sh, x, name, "a file is in the way of its directory");
+            return false;
+        }
+        if (err != FS_OK) {
+            files_note_change(sh, dir);
+            err = fs_mkdir(who, dir);
+            if (err != FS_OK) {
+                extract_skip(sh, x, name, fs_strerror(err));
+                return false;
+            }
+            seen_add(sh, x, dir);
+            x->dirs++;
+        }
+        *p = save;
+        if (!save)
+            break;
+    }
+    strcpy(x->known_dir, dir);
+    return true;
+}
+
+typedef enum {
+    WAY_CLEAR,                      // nothing at x->dest
+    WAY_SKIP,                       // skipped and said why, or a directory merged into
+    WAY_OURS,                       // a directory entry for a directory this run made: merged
+    WAY_REPLACE,                    // a file this run made, or -f: replace it (x->replace set)
+} way_t;
+
+// What is at x->dest, and what to do about it.
+static way_t in_the_way(shell_t *sh, extract_t *x) {
+    const char *name = x->entry.name;
+    bool dir = x->entry.dir;
+    uint8_t kind;
+    fs_err_t err = extract_kind_at(files_cred(sh), x->dest, &kind);
+    if (err == FS_NOENT)
+        return WAY_CLEAR;
+    if (err != FS_OK) {
+        extract_skip(sh, x, name, fs_strerror(err));
+        return WAY_SKIP;
+    }
+    bool ours = seen_has(x, x->dest);       // made by this run (a name is its bytes)
+    bool is_dir = kind == FS_KIND_DIR;
+    if (dir) {
+        if (!is_dir)
+            extract_skip(sh, x, name, "a file is in the way");
+        else if (!ours)                     // there before the run: merged, narrowed
+            narrow_existing(x, files_cred(sh), &x->entry);
+        return is_dir && ours ? WAY_OURS : WAY_SKIP;   // an existing directory: merged
+    }
+    if (is_dir) {
+        extract_skip(sh, x, name, "is a directory");
+        return WAY_SKIP;
+    }
+    if (!ours && !x->force) {
+        char exists[32];
+        snprintf(exists, sizeof(exists), "exists (%s replaces it)", x->force_flag);
+        extract_skip(sh, x, name, exists);
+        return WAY_SKIP;
+    }
+    x->replace = true;
+    return WAY_REPLACE;
+}
+
+// Whether x->dest's directory was made by this run.
+static bool parent_made(extract_t *x) {
+    char *slash = strrchr(x->dest, '/');
+    if (!slash || slash == x->dest)
+        return false;
+    *slash = '\0';
+    bool made = seen_has(x, x->dest);
+    *slash = '/';
+    return made;
+}
+
+void extract_entry(shell_t *sh, extract_t *x) {
+    const extract_entry_t *e = &x->entry;
+    const char *name = e->name;
+    bool stripped = false;
+    const char *why = tar_name_clean(name, x->rel, sizeof(x->rel), &stripped);
+    if (stripped && !x->said_strip) {
+        progline_clear(&x->prog, sh);
+        shell_eprintf(sh, "%s: removing leading / from names\n", x->cmd);
+        x->said_strip = true;
+    }
+    if (why) {
+        extract_skip(sh, x, name, why);
+        return;
+    }
+    bool dir = e->dir;
+    if (!x->rel[0]) {
+        if (!dir)
+            extract_skip(sh, x, name, "empty name");
+        return;                             // "./": the target itself
+    }
+    // Joined to the target, the path must stay under it. With ".." refused and no link ever
+    // followed (the layer lists links and never follows one), that holds by construction;
+    // checked all the same.
+    char *norm = x->work;           // kept in the job, off core 0's stack (#306)
+    size_t tlen = strlen(x->target);
+    if (!path_join(x->target, x->rel, x->dest, sizeof(x->dest)) ||
+        !part_name(x->part, sizeof(x->part), x->dest)) {
+        extract_skip(sh, x, name, "name too long");
+        return;
+    }
+    if (!path_resolve("/", x->dest, norm, sizeof(x->work)) || strcmp(norm, x->dest) ||
+        (tlen > 1 && (strncmp(norm, x->target, tlen) || norm[tlen] != '/'))) {
+        extract_skip(sh, x, name, "unsafe path");
+        return;
+    }
+    if (!strcmp(x->dest, x->arc) || !strcmp(x->part, x->arc)) {
+        extract_skip(sh, x, name, "is the archive itself");
+        return;
+    }
+    files_note_change(sh, x->dest);
+    if (!dir)
+        files_note_change(sh, x->part);
+    if (!make_parents(sh, x, name))
+        return;
+
+    // A file in a directory this run made can only be in the way if this run put it there:
+    // then its name is among the paths created, and nothing needs looking up before writing.
+    // Elsewhere the card is asked first, so that an existing file is skipped before its data is
+    // written (#681). Either way the rename at the end refuses a name that exists (FS_EXIST)
+    // and the decision is made then (extract_file_end()).
+    const fs_cred_t *who = files_cred(sh);
+    x->replace = false;
+    if (dir) {
+        // Private, and the archive's bits at the end (dir_from()): never wider for a moment
+        // (permissions.md §3), and open to the extractor until its entries are in.
+        fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
+        way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
+        if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
+            dir_from(sh, x, who, e);        // earlier entry): this entry's, as GNU tar
+        if (way != WAY_CLEAR)
+            return;                         // merged, or skipped
+        if (err != FS_OK) {
+            extract_skip(sh, x, name, fs_strerror(err));
+            return;
+        }
+        seen_add(sh, x, x->dest);
+        dir_from(sh, x, who, e);            // the entry's date (UTC, as the card keeps it), mode
+        x->dirs++;
+        if (x->verbose)
+            say(sh, x, x->rel, "directory");
+        return;
+    }
+    if ((seen_has(x, x->dest) || !parent_made(x)) && in_the_way(sh, x) == WAY_SKIP)
+        return;
+    // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
+    fs_err_t err = fs_open(&x->out, who, x->part,
+                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err != FS_OK) {
+        if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
+            say_with(sh, x, name[0] ? name : "(a name too long to show)", path_basename(x->part),
+                     "exists (move or remove it)");
+            x->skipped++;
+        } else {
+            extract_skip(sh, x, name, fs_strerror(err));
+        }
+        return;
+    }
+    x->out_open = true;
+    x->mtime = e->mtime;
+    x->dated = e->dated;
+    x->mode = made_mode(e);
+    x->synced_at = time_us_64();
+}
+
+// The current file's data has all been written: close it, dated, and put it in place.
+void extract_file_end(shell_t *sh, extract_t *x) {
+    const char *entry = x->entry.name;
+    const fs_cred_t *who = files_cred(sh);
+    x->out_open = false;
+    // Closed with the entry's date, in the close's own write of the directory entry (#681): no
+    // lookup of the name afterwards. A date the card can't hold closes plainly, and the file keeps
+    // the extraction's; so does an entry with no date, closed plainly here.
+    fs_err_t err = x->dated ? fs_close_at(&x->out, x->mtime) : fs_close(&x->out);
+    if (err != FS_OK) {
+        fs_remove(who, x->part);
+        extract_skip(sh, x, entry, fs_strerror(err));
+        return;
+    }
+    const char *why = NULL;
+    files_install_t r = FILES_INSTALLED;
+    if (x->mode != FS_MODE_FILE_PRIVATE)    // the archive's bits, whatever was there before
+        fs_set_mode(who, x->part, x->mode);
+    if (!x->replace) {
+        // Nothing was in the way when the entry started (or it wasn't asked, see extract_entry()):
+        // the rename alone, which refuses a name that exists.
+        err = fs_rename(who, x->part, x->dest, 0);
+        way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
+        if (way == WAY_SKIP) {
+            fs_remove(who, x->part);
+            return;                         // skipped, and said why
+        }
+        if (err != FS_OK && way != WAY_REPLACE) {
+            r = FILES_NOT_INSTALLED;
+            why = fs_strerror(err);
+        }
+    }
+    if (x->replace)
+        r = files_install_part(sh, x->cmd, "file", x->part, x->dest, true, &why);
+    if (r != FILES_INSTALLED) {
+        if (r == FILES_NOT_INSTALLED)
+            fs_remove(who, x->part);
+        extract_skip(sh, x, entry, why);
+        return;
+    }
+    seen_add(sh, x, x->dest);
+    x->files++;
+    if (!x->dated)
+        say_undated(sh, x);
+    if (x->verbose) {
+        size_t len = 0;
+        extract_add(x, &len, x->rel, true);
+        extract_add(x, &len, "\n", false);
+        shell_write(sh, x->line, len);
+    }
+}
+
+// --- the run -----------------------------------------------------------------------------------
+
+void extract_init(extract_t *x, const char *cmd, const char *force_flag) {
+    x->cmd = cmd;
+    x->force_flag = force_flag;
+    x->seen_blocks = memlimit_get(MEMLIMIT_TAR_PATHS) / EXTRACT_SEEN_BLOCK;
+}
+
+const char *extract_write(extract_t *x, const void *data, size_t n) {
+    size_t bw;
+    fs_err_t err = fs_write(&x->out, data, n, &bw);
+    x->bytes += bw;
+    if (err == FS_NOSPC)                    // a short write
+        return "card full";
+    if (err == FS_OK)
+        err = files_sync_if_due(&x->out, &x->synced_at);
+    return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+void extract_end(shell_t *sh, extract_t *x) {
+    if (x->out_open) {
+        fs_close(&x->out);
+        if (!files_card_changed(x->hold))   // else the name is on another card now (#446)
+            fs_remove(files_cred(sh), x->part);
+        x->out_open = false;
+    }
+    date_dirs(sh, x);
+}
+
+void extract_free(extract_t *x) {
+    for (size_t b = 0; b < EXTRACT_SEEN_BLOCKS; b++)
+        heap_release(HEAP_FILES, x->seen[b]);
+}
+
+// The summary (#679): the counts, then the size, the time and the rate, with the archive's size
+// when it was gzipped; and for xf one log line, so that a long run can be checked afterwards.
+const char *extract_from(char *buf, size_t n, uint64_t packed) {
+    char arc[PROGLINE_FMT];
+    buf[0] = '\0';
+    if (packed)
+        snprintf(buf, n, " from %s", progline_size(arc, packed));
+    return buf;
+}
+
+void extract_summary(shell_t *sh, extract_t *x, uint64_t packed, const char *why) {
+    progline_clear(&x->prog, sh);
+    uint64_t us = time_us_64() - x->start_us;
+    char size[PROGLINE_FMT], from[PROGLINE_FMT + 8], took[PROGLINE_FMT];
+    progline_size(size, x->bytes);
+    progline_time(took, us);
+    extract_from(from, sizeof(from), packed);
+    unsigned rate = progline_rate_kbs(x->bytes, us);
+    char per_s[PROGLINE_FMT];
+    progline_per_s(per_s, x->files, us);
+    shell_eprintf(sh, "%u files, %u directories, %u skipped: %s%s in %s (%u KB/s, %s files/s)\n",
+                  x->files, x->dirs, x->skipped, size, from, took, rate, per_s);
+    // The counts first: LOG_LINE_MAX cuts the paths, which come last, not them.
+    log_msg(SOS_LOG_USER | SOS_LOG_INFO, "%s: %u files, %u directories, %u skipped, %s in %s%s%s: "
+            "%s into %s", x->cmd, x->files, x->dirs, x->skipped, size, took,
+            why ? ", stopped: " : "", why ? why : "", x->arc[0] ? x->arc : "a pipe", x->target);
+}
+
+// xf's progress line (#679): "9120 files, 98.0 MB, 31% of the archive, 118 KB/s: <directory>",
+// the directory of the entry being written; no percentage from a pipe (no size).
+void extract_draw(shell_t *sh, extract_t *x, uint64_t read, uint64_t size) {
+    if (!progline_due(&x->prog, sh))
+        return;
+    char head[96], done[PROGLINE_FMT], pct[32] = "";
+    if (size)
+        snprintf(pct, sizeof(pct), ", %u%% of the archive",
+                 (unsigned)(read * 100 / size));
+    char *slash = strrchr(x->rel, '/');     // the last entry's name, cleaned: its directory
+    snprintf(head, sizeof(head), "%u files, %s%s, %u KB/s%s", x->files,
+             progline_size(done, x->bytes), pct,
+             progline_rate_kbs(x->bytes, time_us_64() - x->start_us), slash ? ": " : "");
+    if (slash)
+        *slash = '\0';                      // put back below: x->rel is the entry's name
+    progline_draw(&x->prog, sh, head, slash ? x->rel : NULL);
+    if (slash)
+        *slash = '/';
+}
