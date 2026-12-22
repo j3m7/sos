@@ -118,7 +118,7 @@ With FILES off (carrier `none`), as build-features.md §4.7 listed:
 | TLS roots approved on the card (`certstore`) | the two built-in roots |
 | `time zone <name>`, `time zone list` and `time zone install` (the database is on the card) | a zone already saved, and local time (`tzrule.c` is core) |
 | cron (its table is on the card) | |
-| MAIL (accounts and mailboxes live on the card) | |
+| MAIL (accounts and mailboxes live on the card), HTTPD (so do the pages) | |
 | Lua scripts from files, `sos.sd`, the file functions | `lua -e`, the other `sos.*` tables |
 | the `card`, `sd-bus` and `sd-check` health checks, and the card line of the state dump (`statecheck_board.c`'s `card_check_dump()`) | every core check |
 | | the card key's derivation (`cardkey_init()`): cheap, and keeps the boot order the same |
@@ -144,9 +144,13 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
    the main loop, the health table and `heaptag.c`.
 3. **Nothing else needs it.** Code joining two options is built when both are (build-features.md
    decision 3), but no always-built part needs an option to be on. An option may itself need
-   the carrier (MAIL needs FILES): asking for it on a target without that is a configure error,
+   the carrier (MAIL and HTTPD need FILES): asking for it on a target without that is a configure error,
    and its default there is off, never an AUTO cached in a build directory.
 4. **A real target would leave it out.**
+
+**One exception to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
+smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
+shouldn't have to carry it.
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
@@ -183,7 +187,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | Builds | Count |
 |---|---|
 | each target, Debug and Release | 8 |
-| each option off on its own, on the default target | 2 (LUA, MAIL) |
+| each option off on its own, on the default target | 3 (LUA, MAIL, HTTPD) |
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |

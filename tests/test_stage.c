@@ -648,7 +648,7 @@ TEST(layout_made_on_a_new_card) {
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {
         "/sys/bin", "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
-        "/var/conf/tmp", "/var/mail", "/var/bin", "/var/apps", "/var/lua/lib", "/var/inbox",
+        "/var/conf/tmp", "/var/mail", "/var/bin", "/var/apps", "/var/www", "/var/lua/lib", "/var/inbox",
         "/var/tmp",
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
