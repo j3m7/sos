@@ -154,6 +154,10 @@ def parse_info(text):
     m = re.search(r"^card: +.*?, (\d+) MB, SPI clock (\d+) kHz", text, re.M)
     if m:
         info.update(size_mb=int(m[1]), clock_khz=int(m[2]))
+    else:  # a card with no volume: "card:   SDHC/SDXC, 127.9 GB (249999360 sectors) (not opened)"
+        m = re.search(r"^card: +.*?\((\d+) sectors\)", text, re.M)
+        if m:
+            info.update(size_mb=int(m[1]) // 2048)
     m = re.search(r"^errors: since init (\d+) failed, (\d+) retried, (\d+) timeouts; since boot "
                   r"(\d+) failed, (\d+) retried, (\d+) timeouts", text, re.M)
     if m:
@@ -602,6 +606,10 @@ class CardBench:
             line = [l for l in out.splitlines() if l.startswith("sd bench: ")][-1]
             with open(os.path.join(self.card_dir, "results.txt"), "a") as f:
                 f.write(line + "\n")
+        if res and khz is not None and res.get("khz") and int(res["khz"]) != khz:
+            # the divider gives 150 MHz / even numbers only: `sd speed` rounds down
+            run["label"] = f"{khz} kHz (ran at {res['khz']})"
+            self.say(f"asked for {khz} kHz; the card ran at {res['khz']} kHz")
         why = result_problem(res)
         if res is None:
             why = f"no result line: {scrub(out.strip()[-150:])!r}"
@@ -664,6 +672,12 @@ class CardBench:
         info = parse_info(out)
         ok, why = card_clean(info)
         self.final = (ok, why, info)
+        if self.a.swap:
+            out, _ = self.cmd("sd unmount", honor_stop=False)
+            if "safe to remove" in out:
+                self.say("unmounted: safe to swap the card")
+            else:
+                self.problems.append(f"the card wasn't unmounted for the swap: {scrub(out.strip()[:150])!r}")
         if not ok:
             self.problems.append(f"the card at the end: {why}")
 
@@ -685,7 +699,8 @@ class CardBench:
             out, _ = self.cmd("sd unmount")
             if "unmounted" not in out:
                 raise Failed(f"sd unmount: {scrub(out.strip()[:150])!r}")
-            self.bench_run(None)
+            if not self.a.no_default:
+                self.bench_run(None)
             for khz in self.a.clock_list:
                 if khz != self.default_khz:
                     self.bench_run(khz)
@@ -787,6 +802,10 @@ def parse_args(argv=None):
                     help="format the card first (erases all of it)")
     ap.add_argument("--clocks", default="", help="more SPI clocks in kHz to bench at, comma "
                     "separated (1000 to 75000); each gets its own run after the default clock's")
+    ap.add_argument("--no-default", action="store_true",
+                    help="skip the bench at the board's own clock (only --clocks are run)")
+    ap.add_argument("--swap", action="store_true",
+                    help="at the end, after the mount check, unmount the card so it can be swapped")
     ap.add_argument("--mb", type=int, default=64, help="MB the bench writes (default 64)")
     ap.add_argument("--out", default="~/slop/card-bench", help="where the results go "
                     "(default ~/slop/card-bench)")
@@ -811,6 +830,8 @@ def main(argv=None):
         print("card-bench: --mb is 1 to 4096", file=sys.stderr)
         return 2
     a.clock_list, why = parse_clocks(a.clocks)
+    if not why and a.no_default and not a.clock_list:
+        why = "--no-default needs --clocks: there would be nothing to bench"
     if why:
         print(f"card-bench: {why}", file=sys.stderr)
         return 2

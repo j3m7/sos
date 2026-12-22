@@ -221,6 +221,7 @@ plan = {
     "wrong-kind": dict(env={"FAKE_FORMAT_CRYPT": "plain"}, args=["--format", "encrypted"]),
     "unmounted": dict(env={"FAKE_UNMOUNTED": "1"}),
     "bench-psn": dict(env={"FAKE_BENCH_PSN": "0x00007777"}),
+    "no-default": dict(args=["--no-default", "--clocks", "10000", "--swap"]),
 }
 # Each holds the slot as Alice (lock.sh take, below); the runs are independent: side by side.
 lock = os.path.join(root, "tools/board/lock.sh")
@@ -324,6 +325,14 @@ check(all(x["status"] == "ok" for x in rows(r)), f"plain rows ok: {rows(r)}")
 # a result line from another card than --card fails the run
 r = R["bench-psn"]
 check(r.status != 0 and "the bench ran on card 0x00007777" in r.output, f"bench-psn: {r.status} {r.output[-400:]}")
+
+# --no-default runs only the --clocks; --swap ends with the card unmounted, after the mount check
+r = R["no-default"]
+c = commands(r)
+check(r.status == 0 and c.count("sd bench 64") == 1 and c[-4:] == ["sd speed 25", "sd mount", "sd info", "sd unmount"]
+      and "safe to swap" in r.output, f"no-default + swap: {r.status} {c} {r.output[-300:]}")
+r = scenario("no-default-alone", who="Alice", args=["--no-default"])
+check(r.status == 2 and "--no-default needs --clocks" in r.output and not r.sent, f"--no-default alone: {r.status} {r.output}")
 
 subprocess.run(["rm", "-rf", tmp])
 if failed == 0:
