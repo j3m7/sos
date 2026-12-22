@@ -23,9 +23,11 @@ typedef struct {
 typedef struct {
     uint32_t epoch;                     // the table's reset count at open: a reset outdates it
     uint32_t aside;                     // the entry's aside generation at open
-    uint32_t revoke;                    // the entry's revoke generation at open
+    uint32_t revoke;                    // the entry's revoke generation at open (a yielding
+                                        //   reader's: its yielding generation)
     uint8_t slot;                       // the entry
     bool write;                         // the file's writer, else one of its readers
+    bool yields;                        // a reader that gives way to anyone
     bool held;                          // opened and not yet closed
 } fs_ticket_t;
 

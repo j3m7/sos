@@ -23,7 +23,7 @@ function(sos_feature name doc default)
     set(SOS_FEATURES ${SOS_FEATURES} ${name} PARENT_SCOPE)
 endfunction()
 
-# MAIL keeps its data on the card: on by default with one (SOS_HAVE_FILES, from the carrier in
+# MAIL keeps its data on the card, and HTTPD serves files from it: on by default with one (SOS_HAVE_FILES, from the carrier in
 # cmake/board.cmake), off without, and refused on there.
 if (SOS_HAVE_FILES)
     set(sos_files_default ON)
@@ -32,7 +32,8 @@ else()
 endif()
 sos_feature(LUA      "Lua scripts on core 1: lua" ON)
 sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
-foreach(f MAIL)
+sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
+foreach(f MAIL HTTPD)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")

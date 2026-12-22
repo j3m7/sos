@@ -13,6 +13,8 @@
 //     renames or cuts a file, the file's readers stand aside (they read on but no longer block
 //     a writer), and are revoked as well when what they read is freed or rewritten.
 //   - A remove or rename over a file is refused while fs_table_busy() says so.
+//   - A reader may open to yield (fs_table_open_yielding()): it blocks nobody, and is revoked when a
+//     writer opens the file, or the layer says the file is about to go (fs_table_give_way()).
 //
 // The table knows files only by the key the backend gives (fs_key_t) and handles only by the
 // ticket it gave each at open (fs_ticket_t). Both types are in fs_types.h, so that fs.h's
@@ -53,6 +55,9 @@ fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t);
 fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
                                        unsigned within);
 
+// The same for a reader that yields: refused as any reader is, but it blocks no one afterwards.
+fs_table_result_t fs_table_open_yielding(fs_key_t key, fs_ticket_t *t, unsigned within);
+
 // The handle closes: its entry counts one handle less (freed when nothing holds it), and *t is
 // no longer held. A ticket not held, or from before fs_table_reset(), changes nothing.
 void fs_table_close(fs_ticket_t *t);
@@ -65,9 +70,13 @@ void fs_table_close(fs_ticket_t *t);
 // newly revoked); 0 for a key not in the table.
 unsigned fs_table_yield(fs_key_t key, bool revoke);
 
+// A remove or rename over `key` goes ahead: its yielding readers are revoked. A writer's open does
+// it itself, once it isn't refused.
+void fs_table_give_way(fs_key_t key);
+
 // Whether a remove or rename over `key` must be refused: a writer or any reader that isn't
 // revoked holds it. Readers that stood aside without being revoked still read the file, so they
-// count; revoked ones never read it again.
+// count; revoked ones never read it again, and yielding ones don't count.
 bool fs_table_busy(fs_key_t key);
 
 // About one handle: whether it has stood aside (fs_table_yield() since its open, revoked or

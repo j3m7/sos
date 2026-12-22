@@ -42,6 +42,7 @@ combos=(
     "full:"
     "no-lua:-DSOS_FEATURE_LUA=OFF"
     "no-mail:-DSOS_FEATURE_MAIL=OFF"
+    "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
@@ -54,7 +55,7 @@ combos=(
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
-    # code, MAIL off. Then the joints of no card with Lua off and with the test
+    # code, MAIL and HTTPD off. Then the joints of no card with Lua off and with the test
     # commands.
     "pico2w-none:--features-of pico2w-none"
     "pico2w-none-release:--preset release --features-of pico2w-none"
@@ -163,7 +164,7 @@ failed=0
 tools/build-dir.sh build-features
 
 # The refusal check: a board or carrier cmake/board.cmake doesn't list is refused at configure
-# time, and so is MAIL with no carrier (no card to keep its data on). Only configures. Runs
+# time, and so are MAIL and HTTPD with no carrier (no card for their files). Only configures. Runs
 # with every full run, or alone as `tools/features.sh cache`.
 cache_check() {
     local dir=build-features/cache log=build-features/cache.log
@@ -195,19 +196,23 @@ cache_check() {
         return 1
     fi
     rm -rf "$dir"
-    # shellcheck disable=SC2086
-    if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
-            -DSOS_FEATURE_MAIL=ON >>"$log" 2>&1; then
-        printf '%-20s SOS_FEATURE_MAIL=ON with no carrier configured instead of failing: %s\n' \
-            cache "$log"
-        return 1
-    fi
-    if ! grep -q "SOS_FEATURE_MAIL=ON needs a card" "$log"; then
-        printf '%-20s MAIL=ON with no carrier failed, but not at the check: %s\n' cache "$log"
-        return 1
-    fi
-    rm -rf "$dir"
-    printf '%-20s ok: unknown boards and carriers, and MAIL with none, are refused\n' \
+    local f
+    for f in MAIL HTTPD; do
+        # shellcheck disable=SC2086
+        if cmake --preset debug -B "$dir" ${SOS_CMAKE_ARGS:-} -DSOS_CARRIER=none \
+                "-DSOS_FEATURE_$f=ON" >>"$log" 2>&1; then
+            printf '%-20s SOS_FEATURE_%s=ON with no carrier configured instead of failing: %s\n' \
+                cache "$f" "$log"
+            return 1
+        fi
+        if ! grep -q "SOS_FEATURE_$f=ON needs a card" "$log"; then
+            printf '%-20s %s=ON with no carrier failed, but not at the check: %s\n' \
+                cache "$f" "$log"
+            return 1
+        fi
+        rm -rf "$dir"
+    done
+    printf '%-20s ok: unknown boards and carriers, and MAIL or HTTPD with none, are refused\n' \
         cache
 }
 

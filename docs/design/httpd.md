@@ -2,8 +2,8 @@
 
 Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
 their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
-#1441 and the discussion of 2026-12-22, 8 to 10 and 12 as recommended. Decision 11 is this note's
-own. **Two questions are open (§15)**, for step 2. One independent review of step 1 and of this text
+#1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
+own. One independent review of step 1 and of this text
 against the code is folded in. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
@@ -31,8 +31,10 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
 | 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
-| 11 | Open files | **This note's:** no file stays open between chunks (§6) |
+| 11 | Open files | **This note's:** the file being sent stays open but gives way to anyone (§6) |
 | 12 | Names starting with `.` | **Taken:** never served |
+| 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
+| 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
 
 ## 3. Shape
 
@@ -42,9 +44,11 @@ New directory `src/httpd/`:
 |---|---|---|
 | `http_req.c` | the request head: an incremental parser. Pure C, no heap | host tests, a fuzzer |
 | `httpd_path.c` | the request's path to a user and a path below their directory. Pure C | host tests, a fuzzer |
+| `httpd_host.c` | the names it answers to (decision 14). Pure C | host tests |
 | `httpd_file.c` | the ownership check, opening, reading a chunk | host tests over the in-memory and ext4 backends |
 | `httpd_conn.c` | one connection's states and time limits, over `httpd_io_t` | host tests with a fake transport and clock |
 | `httpd_tcp.c` | `httpd_io_t` over lwIP: the listener, accept, windows | the board |
+| `httpd.c` | the server: its connections, their memory, start and stop, `httpd_poll()` | the board |
 | `httpd_conf.c` | the rules file (step 4) | host tests, a fuzzer |
 | `httpd_cmd.c` | the `httpd` command | host tests |
 
@@ -65,11 +69,13 @@ typedef enum { HTTPD_IO_OPENING, HTTPD_IO_READY, HTTPD_IO_CLOSED, HTTPD_IO_FAILE
 typedef struct {
     httpd_io_state_t (*poll)(void *io);                        // advances it; OPENING: a handshake
     int    (*read)(void *io, uint8_t *buf, size_t n);          // bytes; 0: none yet; -1: no more
-    size_t (*room)(void *io);                                  // what write() would take now
-    bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n (n <= room()), or nothing
+    void   (*discard)(void *io);                               // from now on what comes is dropped
+    size_t (*room)(void *io, size_t n);                        // of n bytes, how many now; 0: wait
+    bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n, or nothing
     bool   (*drained)(void *io);                               // everything written is acknowledged
-    void   (*close)(void *io);                                 // orderly
-    void   (*abort)(void *io);                                 // at once: the client sees a reset
+    uint32_t (*acked)(void *io);                               // bytes acknowledged so far
+    bool   (*finish)(void *io);                                // our side ends (§7, Closing)
+    void   (*abort)(void *io);                                 // at once, and its memory back
 } httpd_io_t;
 ```
 
@@ -91,7 +97,10 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 - **Methods:** `GET` and `HEAD`; any other gets 405 with `Allow: GET, HEAD`. A request with a
   body (`Content-Length` above 0, or `Transfer-Encoding`) gets 400. So does a whole URL as the
   target (`GET http://sos/ ...`): RFC 9112 has servers take it, but only proxies are sent it.
-- **Versions:** HTTP/1.0 and 1.1; any other gets 505. `Host` is not used.
+- **Versions:** HTTP/1.0 and 1.1; any other gets 505.
+- **`Host`** (decision 14): any case, a port after it ignored. Two of them, or none in an HTTP/1.1
+  request, get 400 (RFC 9112 §3.2); none in an HTTP/1.0 request is let through, as no browser sends
+  that. The 421 page says which names work.
 - **The path**, in this order: cut at the first `?`; percent-decode once; refuse a NUL, a
   decoded `/`, a control character or a bad escape (400); split at `/`; refuse an empty
   segment, `.`, `..` and any segment starting with `.` (404). Decoding comes before the checks,
@@ -114,6 +123,7 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 |---|---|
 | 200, 301 | above |
 | 400, 405, 414, 431, 505 | a request it can't or won't read |
+| 421 | a `Host` that isn't the board's |
 | 404 | no such file; no such user; no `public_html`; refused by §5; not readable |
 | 408 | the head didn't arrive in time (§7) |
 | 503 | no card; no memory; too many files open; the file is being written (`Retry-After: 1`) |
@@ -133,8 +143,7 @@ For `/~<user>/<path>`:
 3. The home is `/home/<user>`, built here. **Not `files_home_dir()`**: without a usable home that
    returns `/`, and the server would look for `/public_html`.
 4. `fs_stat()` with the user's credential on the home, on `public_html`, on each directory below
-   it and on the file. Each must be the user's (`st.uid == uid`). From `public_html` down, none
-   may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
+   it and on the file. Each must be the user's (`st.uid == uid`), and none may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
    a regular one with the read bit for others (decision 10). A target that is a directory
    passes the walk as one, then its `index.html` as a file, or gets the 301.
 5. `fs_open()` with the user's credential, in the same step of the main loop. Nothing on core 0
@@ -149,7 +158,8 @@ table (503): `FS_INVAL` too, which a name with a `:` gets. The full path can be 
 this test: it looks at the file and one directory only, accepts root's files and allows a sticky
 directory. #1441 wants the user's own files only, so that a stray copy isn't published.
 
-**The home's own mode isn't tested.** Homes are 0700, and the user's credential enters them.
+**The home is tested for its owner and for writers** (decision 13), not for who may read it: homes
+are 0700, and the user's credential enters them.
 
 **For every other path**, the same walk from `/var/www`: each part must be root's, with no
 write bit for group or others, and `FS_USER` does the reading (decision 9).
@@ -164,14 +174,15 @@ manual page says so.
 
 ## 6. Sending a file
 
-**No file stays open between chunks.** A replace or a remove is refused (`FS_BUSY`) while any
-handle has the file open (`fs_table_busy()`, [src/fs/fs_table.h](../../src/fs/fs_table.h)), and
-so is an open to write. If the server held a file for a whole transfer, one slow browser would
-make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So for each chunk:
+**The file stays open while it is sent, and gives way.** A replace or a remove is refused
+(`FS_BUSY`) while an ordinary handle has the file open, and so is an open to write: one slow browser
+would make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So the server opens it with
+`FS_O_YIELD` ([src/fs/fs.h](../../src/fs/fs.h)): such a handle refuses nobody, and is revoked when
+someone takes the file. For each chunk:
 
 1. wait until the transport has room for a chunk;
-2. open, compare the card (`fs_card_id()`), identity, size and time with the first open's, seek,
-   read, close;
+2. read. If the handle was revoked, or isn't open yet: open the name, and compare the card
+   (`fs_card_id()`), identity, size and time with what was found (§5);
 3. write the chunk to the transport.
 
 - **If the file changed**, the connection is aborted. The browser then reports a failed load,
@@ -182,8 +193,17 @@ make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So for each chunk:
   counts from the next request.
 - **If a writer has it** at the first open, it is tried again for up to 1 s, then 503. In the
   middle of a transfer, the same wait, then an abort.
-- **The cost** is one path lookup per chunk. If step 2 shows it to be too slow on the Pico 2 W
-  (whose ext4 cache is 8 blocks), the first remedy is a larger chunk, before holding a handle.
+- **Why not open it for each chunk**, as this note first had it: on the Pico 2 W, whose ext4 cache
+  is 8 blocks, the lookup cost 85 ms a chunk, so a download crawled at 18 KB/s. Counted on the host
+  with that cache, a chunk took 21 reads of the card, and 3.4 from an open file. A larger chunk would
+  have shared the 21 among more bytes, for memory a connection.
+- **What an open file costs others:** a place in the open-file table, 4 at most of the 12 ordinary
+  users have. A client that stops reading gives it back after 15 s; one that keeps taking a little
+  holds it until the whole response's limit (§7), about 21 minutes for 10 MB. And while any file is
+  open, everyone's opens, removes and renames look their path up once more, to ask the table (not
+  measured).
+- **A directory above the file** renamed or closed off doesn't stop a transfer that is running: like
+  the `chmod`, it counts from the next request, or from when the file is opened again.
 
 **One buffer serves every connection.** lwIP copies what it sends (`LWIP_NETIF_TX_SINGLE_PBUF`),
 so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), of class
@@ -204,16 +224,26 @@ their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whos
 **Connections:** 4 are served at once, enough for a page and its data. lwIP's backlog counts only
 half-open connections: a fifth is handed to the accept callback as soon as it is open. So the
 callback holds up to 2 with `tcp_backlog_delayed()`, which keeps them counted in the listener's
-backlog of 2, and the loop takes the oldest when a slot is free. While one waits its bytes are
+backlog of 2, and the loop takes the oldest when a slot is free. One that finds a slot free isn't
+held, so it doesn't stand in the way of a browser's next connection. While others wait, an open
+connection that has asked nothing for 1 s gives up its slot: browsers open some ahead of need. While one waits its bytes are
 refused and lwIP keeps them; its 10 s for the head start when it gets a slot, and it is reset if it
 has waited 30 s. With 2 waiting or half-open, lwIP drops further SYNs and the client tries again,
-about 1 s later. That also holds while slots are free, so a browser's third and fourth connection
-opened at the same moment may come late: step 2 looks at that.
+about 1 s later. That also holds while slots are free, for connections half-open at the same moment: step 2 looks at
+that.
 
 **Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
 [src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
 the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
 it again at its next tick, within 50 ms, as sshd does.
+
+A segment refused that way may hold **one** packet buffer; a waiting connection that offers more is
+reset.
+
+**Segment size.** A client whose segments would be under 536 bytes, IPv4's least, is reset, and the
+send budget counts whole segments, as lwIP allocates them even for a few bytes
+(`LWIP_NETIF_TX_SINGLE_PBUF`). So the head isn't sent on its own: the start of the file fills its
+segment.
 
 **Closing.** lwIP answers `tcp_close()` with a reset if the application hasn't taken all the data, and
 again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So:
@@ -252,14 +282,18 @@ connections inherit and, unlike sshd's, keep, so if the pool does fill, an outgo
 **lwIP's send memory.** `MEM_SIZE` is 32,000 bytes and its comment accounts for 26,180. All of the
 server's connections together may have 4 segments queued (4 x 1,540 = 6,160 bytes), and
 `MEM_SIZE` grows by that much. The budget is shared, so four downloads take no more than one.
+A connection gets one or two of its own full segments at a time, since a client may take its time to
+acknowledge a short one, and at most half the budget, also when it is alone: a client that goes away holds its
+share for up to 15 s, and would otherwise stop all who come after it. The turn at the card goes round,
+so whoever waits for room comes before the one that had it last.
 
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|
-| Static, when built | about 7.5 KB: `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots |
+| Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
 | Heap, started and idle | the rules (step 4), under 1 KB |
-| Heap, per connection | about 2.5 KB: the head's buffer, then the path and the file's identity (*estimate*) |
+| Heap, per connection | 2.5 KB: the head's buffer, the path and the file's identity; and 2.9 KB more to receive with, until the head is in |
 | Heap, while any is open | the chunk buffer, 2.9 KB |
-| **Heap, 4 connections** | **about 13 KB** (*estimate*) |
+| **Heap, 4 connections** | **13 KB sending, 24 KB at most** (all 4 heads still coming in) |
 
 So it fits both boards. A connection is taken only while the heap's 64 KB reserve stays free;
 otherwise it gets a 503 from static text.
@@ -270,7 +304,7 @@ this mistake:
 | Limit | First figure |
 |---|---|
 | the head, from getting a slot to its last byte | 10 s, then 408 |
-| no byte acknowledged while sending | 15 s, then abort |
+| no byte acknowledged while sending, or lwIP takes none | 15 s, then abort |
 | the whole response | 30 s plus 1 s for each 8 KB, then abort |
 | all acknowledged, until the client closes | 5 s, then abort |
 
@@ -310,6 +344,7 @@ gzip    on
 - `header` refuses a name or value with a control character, and the names the server sets
   itself (`Content-Length`, `Connection`, `Transfer-Encoding`, `Location`).
 - `userdir` is one name: no `/`, not starting with `.`.
+- `host sos.lan` (repeated) adds a name to those the server answers to.
 - `connections` is 2 to 4.
 - `gzip on`: when the client accepts gzip and `<file>.gz` passes §5 as well, it is sent with
   `Content-Encoding: gzip` and the plain file's type. This is how `plotly.min.js` (3.5 MB, about
@@ -380,7 +415,8 @@ HTTPS. They would also need the users' pages kept apart from any page with right
   refusals one by one (owner, group's and others' write bit on each part of the path, the read
   bit, a link in the middle and at the end, `user del` and `user add` with the same name); a file
   replaced, cut and removed between chunks; a replace that succeeds during a transfer; every time
-  limit with a fake clock; no memory at each allocation.
+  limit with a fake clock; no memory at each allocation; and the whole server over the SDK's own lwIP
+  with a simulated client (`test_httpd_tcp`): waiting, closing, the send budget and the packet buffers.
 - **Fuzzers:** `fuzz_http_req`, `fuzz_httpd_path` (whatever comes out has no `..`, no empty
   segment and no NUL) and, in step 4, `fuzz_httpd_conf`.
 - **Board (step 2),** since timing and the network are the risk: the solver's page in a real
@@ -406,18 +442,3 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
 - **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).
-
-## 15. Open questions
-
-Both came out of the review and wait for the user. Step 1 doesn't depend on them.
-
-1. **A home that group or others can write.** §5 doesn't test the home's mode. If alice opens her
-   home to a group (`chmod 0770`), a member can rename her `private` to `public_html`; every file
-   in it is hers, so all of §5 passes and it is published. *Recommended:* the home gets the same
-   test as `public_html`: hers, with no write bit for group or others, as sshd's StrictModes has it.
-2. **The `Host` header.** With `Host` unused, a website anywhere can point its own name at the
-   board's address (DNS rebinding), and its script, in the browser of someone on this network, can
-   read what is published here. So "anyone who can reach the board" takes in websites those people
-   visit. *Recommended:* serve only when `Host` is an IP address, the hostname or
-   `<hostname>.local`, or a name the rules file adds; otherwise 421. A router that gives the
-   board another name (`sos.lan`) needs that name in the rules file, or the address.
