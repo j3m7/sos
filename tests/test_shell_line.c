@@ -854,6 +854,7 @@ static bool bn_resolve(void *ctx, const char *word, char *path, size_t size) {
 static bool bn_tab;
 static bool bn_no_lua;                  // Lua's gate refuses the caller
 static int bn_lists;                    // directories listed
+static size_t bn_limit;                 // the `limit` Tab last asked with
 
 static size_t bn_list(void *ctx, const char *dir, const char *prefix, size_t plen,
                       char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more) {
@@ -874,8 +875,8 @@ static size_t bn_list(void *ctx, const char *dir, const char *prefix, size_t ple
     return n;
 }
 
-static bool bn_may_exec(void *ctx, const char *path) {
-    (void)ctx;
+static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
+    (void)ctx, (void)kind;
     return bn_at(path) && !strstr(path, "-flat");
 }
 
@@ -901,13 +902,15 @@ byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path,
     return byname_find(word, bn_user(s), nwords, &bn_card_ops, s, path, psize, msg, msize);
 }
 
-size_t shell_byname_names(shell_t *s, const char *prefix, byname_name_fn fn, void *arg, bool *more) {
+size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
+                          bool *more) {
     static byname_scratch_t scratch;
     if (more)
         *more = false;
     if (!bn_tab || !bn_card)
         return 0;
-    return byname_names(prefix, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
+    bn_limit = limit;
+    return byname_names(prefix, limit, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
 }
 
 bool shell_byname_lua_app(shell_t *s, const char *word) {
@@ -6328,7 +6331,7 @@ TEST(tab_in_a_directory_cut_short) {
     CHECK_OUT("cat big/z\a");                        // not even extended: they may not share it
     clear_out();
     type("\t");
-    CHECK_OUT("\nzz\n(more: the directory is too large to list here)\nsos> cat big/z");
+    CHECK_OUT("\nzz\n(more: too many names to list here)\nsos> cat big/z");
 }
 
 TEST(tab_no_card_or_no_such_directory) {
@@ -10624,6 +10627,12 @@ TEST(tab_scripts_cost_nothing_with_no_card_or_after_a_non_command_word) {
     CHECK(line_is("bn-"));
     bn_card = true;
     bn_lists = 0;
+    type("\x15" "bn-s\t");                              // Tab looks at 16 names at most
+    CHECK_EQ(bn_limit, BYNAME_TAB_LIMIT);
+    CHECK(bn_lists > 0);
+    bn_lists = 0;
+    type("\x15" "-\t" "\x15" ".\t" "\x15" "a b\t");  // no name starts so: the card isn't asked
+    CHECK_EQ(bn_lists, 0);
     type("\x15" "ls bn-\t");                            // an argument: files, not scripts
     CHECK_EQ(bn_lists, 0);
     type("\x15" "bn-l\r");                              // a line run is no Tab

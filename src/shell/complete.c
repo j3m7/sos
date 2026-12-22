@@ -176,7 +176,10 @@ static __attribute__((noinline)) size_t complete_apps(const complete_src_t *src,
                                                       bool *partial) {
     apps_t a = {src, piped, fn, arg, 0};
     bool more = false;
-    src->list_apps(src->sh, prefix, take_app, &a, &more);
+    // Tab blocks the main loop: at most BYNAME_TAB_LIMIT names are looked at (a first line read and
+    // an open each, after up to BYNAME_SCAN_MAX entries read of each directory), and a Tab on an
+    // empty word that finds more says so (partial). A double Tab pays it twice.
+    src->list_apps(src->sh, prefix, BYNAME_TAB_LIMIT, take_app, &a, &more);
     if (more)
         *partial = true;
     return a.count;

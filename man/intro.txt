@@ -193,7 +193,9 @@ RUNNING A SCRIPT BY ITS NAME
     names of the scripts you may run (marked to run for you; a Lua script
     only if Lua's gate lets you start it), and after a Lua script's name,
     file names, as after 'lua'; after a '|' it offers the Lua scripts. It
-    reads at most 64 names of each directory and never mounts a card. 'help'
+    reads at most 64 matching names out of the first 256 entries of each
+    directory (Tab: 16 names in all, and it lists "more" when there are
+    others) and never mounts a card. 'help'
     ends with the same names under "apps:".
 
 QUOTING

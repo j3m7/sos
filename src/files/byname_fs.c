@@ -14,6 +14,7 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#include "lua/lua_rights.h"
 #include "fs/fs.h"
 #include "shell/byname.h"
 #include "shell/shell.h"
@@ -80,7 +81,12 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
     fs_stat_t st;
     size_t n = 0;
     for (unsigned seen = 0;; seen++) {
-        if (fs_readdir(&d, &st) != FS_OK || !st.name[0])
+        fs_err_t err = fs_readdir(&d, &st);
+        if (err != FS_OK) {                     // a read that failed midway: there may be more
+            *more = true;
+            break;
+        }
+        if (!st.name[0])
             break;
         if (seen == BYNAME_SCAN_MAX) {
             *more = true;
@@ -99,14 +105,19 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
     return n;
 }
 
-// May the caller execute (and read) the file: the test `lua` and `sh` make (may_run() in
-// lua_host.c, script_fs.c). A small handle, in SRAM as head()'s.
-static bool may_exec(void *ctx, const char *path) {
+// May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
+// lua_host.c, script_fs.c). A Lua script's is the one it runs as, "nobody" for root's shell
+// (lua_script_uid()), so what root can run by name is what its Lua can read and execute; a shell
+// script's is the caller's. A small handle, in SRAM as head()'s.
+static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
+    const fs_cred_t *who = kind == BYNAME_LUA ? files_cred_own(lua_script_uid(l->sh)) : l->who;
+    if (!who)
+        return false;
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f)
         return false;
-    bool ok = fs_open(f, l->who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
+    bool ok = fs_open(f, who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
     if (ok)
         fs_close(f);
     heap_release(HEAP_FILES, f);
@@ -205,7 +216,7 @@ __attribute__((noinline)) bool shell_byname_lua_app(shell_t *sh, const char *wor
 
 // The names the caller may run that start with `prefix` (Tab, `help`): byname_names() over the
 // card. The block of names and a path is the heap's.
-__attribute__((noinline)) size_t shell_byname_names(shell_t *sh, const char *prefix,
+__attribute__((noinline)) size_t shell_byname_names(shell_t *sh, const char *prefix, size_t limit,
                                                     byname_name_fn fn, void *arg, bool *more) {
     if (more)
         *more = false;
@@ -215,21 +226,21 @@ __attribute__((noinline)) size_t shell_byname_names(shell_t *sh, const char *pre
     if (!s)
         return 0;
     lookup_t l = {.sh = sh, .who = files_cred(sh)};
-    size_t n = byname_names(prefix, search_user(&l), &card, &l, s, fn, arg, more);
+    size_t n = byname_names(prefix, limit, search_user(&l), &card, &l, s, fn, arg, more);
     heap_release(HEAP_FILES, s);
     return n;
 }
 
 // --- `which` and `help`'s list of apps (docs/design/run-by-name.md §8) ------------------------
 
-// One word of `which`: a built-in, or what the lookup says. Its own frame: the lookup's buffers.
-static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word) {
+// One word of `which`: a built-in, or what the lookup says. `out` is BYNAME_WHICH_MAX bytes, the
+// heap's (a path and its verdict don't fit the stack of a command).
+static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word, char *out) {
     if (shell_is_builtin(word)) {
         shell_printf(sh, "%s: built-in\n", word);
         return true;
     }
-    char out[BYNAME_MSG_MAX];
-    bool found = shell_byname_which(sh, word, out, sizeof(out));
+    bool found = shell_byname_which(sh, word, out, BYNAME_WHICH_MAX);
     shell_printf(sh, "%s: %s\n", word, out);
     return found;
 }
@@ -240,10 +251,17 @@ void shell_which(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
+    char *out = fs_files_alloc(HEAP_FILES, BYNAME_WHICH_MAX);
+    if (!out) {
+        shell_eprintf(sh, "which: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
     bool missing = false;
     for (int i = 1; i < argc; i++)
-        if (!which_one(sh, argv[i]))
+        if (!which_one(sh, argv[i], out))
             missing = true;
+    heap_release(HEAP_FILES, out);
     if (missing)
         shell_job_failed(sh);
 }
@@ -271,7 +289,7 @@ void shell_apps_help(shell_t *sh) {
         return;
     a->n = 0;
     bool more = false;
-    shell_byname_names(sh, "", take_app, a, &more);
+    shell_byname_names(sh, "", 0, take_app, a, &more);
     if (a->n) {
         for (size_t i = 1; i < a->n; i++) {         // by name; the two bins are two sorted runs
             char tmp[BYNAME_NAME_MAX + 1];

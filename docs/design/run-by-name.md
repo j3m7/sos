@@ -245,6 +245,10 @@ return main(...)
   that is found but may not run says why, in the short forms of the lookup's refusals: `(not marked
   to run)`, `(unknown interpreter '/usr/bin/env lua')`, `(can't be read: <reason>)`, `(lua, not
   allowed: ls -l /sys/bin/lua)`. The status is failed when a name is not found.
+  Reasons come in a run's order (the gate, then the execute mark), and a Lua app's mark is tested for
+  the credential it runs as ("nobody" for root's shell), as Tab and `help` do. Tab looks at 16 names
+  in all (`BYNAME_TAB_LIMIT`) and says "more" past them; `help`, an explicit command, looks at 64 a
+  directory.
 
 ## 9. What this doesn't do
 

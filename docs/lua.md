@@ -154,8 +154,9 @@ which plot ls nox y
 - **Tab** on the first word completes the built-ins and the names in the caller's `bin`
   directories that the caller may run: marked to run for them, and for a Lua app, passing Lua's
   gate. After a Lua app's name, Tab completes file names, as after `lua`; after a `|`, it offers
-  the Lua apps. It reads at most 64 names of each directory, only those that start with what
-  is typed, and never mounts a card.
+  the Lua apps. It reads at most 64 matching names out of the first 256 entries of each directory (Tab: 16
+  names in all, then it says there are more), only those that start with what is typed, and
+  never mounts a card.
 - **`help`** ends with `apps:` and the same names, sorted, a built-in's name left out. With no
   card or no app, there is no such line.
 

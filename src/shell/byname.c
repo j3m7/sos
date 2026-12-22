@@ -22,6 +22,21 @@ bool byname_name_ok(const char *word) {
     return n <= BYNAME_NAME_MAX;
 }
 
+bool byname_prefix_ok(const char *prefix) {
+    if (!prefix || !*prefix)
+        return prefix != NULL;
+    if (*prefix == '-' || *prefix == '.')
+        return false;
+    size_t n = 0;
+    for (const char *p = prefix; *p; p++, n++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return n <= BYNAME_NAME_MAX;
+}
+
 static size_t blanks(const char *s, size_t i, size_t n) {
     while (i < n && (s[i] == ' ' || s[i] == '\t'))
         i++;
@@ -162,12 +177,14 @@ bool byname_which(const char *word, const char *user, const byname_card_t *card,
         snprintf(out, size, "%s (can't be read: %s)", path, why);
     else if (kind == BYNAME_REFUSED)
         snprintf(out, size, "%s (unknown interpreter '%s')", path, shown);
-    else if (card->may_exec && !card->may_exec(ctx, path))
-        snprintf(out, size, "%s (not marked to run)", path);
     else {
+        // A run's order: Lua's gate first (start_job()), then the execute mark, for the credential
+        // the script runs as.
         const char *no = kind == BYNAME_LUA && card->lua_gate ? card->lua_gate(ctx) : NULL;
         if (no)
             snprintf(out, size, "%s (lua, not allowed: %s)", path, no);
+        else if (card->may_exec && !card->may_exec(ctx, path, kind))
+            snprintf(out, size, "%s (not marked to run)", path);
         else
             snprintf(out, size, "%s (%s)", path, kind == BYNAME_LUA ? "lua" : "sh");
     }
@@ -196,8 +213,8 @@ static void sort_names(char (*names)[BYNAME_NAME_MAX + 1], size_t n) {
     }
 }
 
-size_t byname_names(const char *prefix, const char *user, const byname_card_t *card, void *ctx,
-                    byname_scratch_t *s, byname_name_fn fn, void *arg, bool *more) {
+size_t byname_names(const char *prefix, size_t limit, const char *user, const byname_card_t *card,
+                    void *ctx, byname_scratch_t *s, byname_name_fn fn, void *arg, bool *more) {
     bool dummy;
     if (!more)
         more = &dummy;
@@ -206,8 +223,11 @@ size_t byname_names(const char *prefix, const char *user, const byname_card_t *c
         return 0;
     if (!prefix)
         prefix = "";
+    if (!byname_prefix_ok(prefix))
+        return 0;
     size_t plen = strlen(prefix);
     bool home = user && *user;
+    size_t budget = limit ? limit : (size_t)-1;     // names still to look at, both directories
     size_t given = 0;
     bool gate_known = false;
     const char *gate = NULL;
@@ -215,9 +235,11 @@ size_t byname_names(const char *prefix, const char *user, const byname_card_t *c
         if (!dir_path(dir, user, NULL, s->path, sizeof(s->path)))
             continue;
         bool cut = false;
-        size_t n = card->list(ctx, s->path, prefix, plen, s->name, BYNAME_TAB_MAX, &cut);
-        if (n > BYNAME_TAB_MAX)
-            n = BYNAME_TAB_MAX;
+        size_t room = budget < BYNAME_TAB_MAX ? budget : BYNAME_TAB_MAX;
+        size_t n = card->list(ctx, s->path, prefix, plen, s->name, room, &cut);
+        if (n > room)
+            n = room;
+        budget -= n;
         *more |= cut;
         sort_names(s->name, n);
         for (size_t i = 0; i < n; i++) {
@@ -232,8 +254,6 @@ size_t byname_names(const char *prefix, const char *user, const byname_card_t *c
             }
             if (!dir_path(dir, user, name, s->path, sizeof(s->path)))
                 continue;
-            if (card->may_exec && !card->may_exec(ctx, s->path))
-                continue;
             char shown[1];
             const char *why;
             byname_kind_t kind = kind_of(card, ctx, s->path, shown, sizeof(shown), &why);
@@ -247,6 +267,10 @@ size_t byname_names(const char *prefix, const char *user, const byname_card_t *c
                 if (gate)
                     continue;
             }
+            // Execute is asked for the credential the run will use: a Lua script's is not the
+            // starter's (root's Lua runs as "nobody").
+            if (card->may_exec && !card->may_exec(ctx, s->path, kind))
+                continue;
             fn(name, kind, arg);
             given++;
         }

@@ -42,8 +42,8 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 // The scripts a first word can name (docs/design/run-by-name.md §8), for the caller `sh`: the
 // names that start with `prefix` that it may run (shell_byname_names(), byname.h), and whether a
 // word names a Lua app, whose words complete as file names as `lua`'s do (shell_byname_lua_app()).
-typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, byname_name_fn fn, void *arg,
-                                   bool *more);
+typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, size_t limit,
+                                   byname_name_fn fn, void *arg, bool *more);
 typedef bool (*complete_lua_app_fn)(shell_t *sh, const char *word);
 
 typedef struct {

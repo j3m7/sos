@@ -31,6 +31,7 @@ static size_t read_cap;             // the size of the last read asked
 static int stats, heads;            // calls: a name that isn't one never touches the card
 static char heads_of[8][BYNAME_PATH_MAX];
 static const char *gate_no;         // why Lua may not be started, or NULL
+static bool lua_noexec;             // a Lua script may not run, though the caller's own could
 
 static void reset(void) {
     memset(card, 0, sizeof(card));
@@ -38,6 +39,7 @@ static void reset(void) {
     stats = heads = 0;
     cwd = "/home/alice";
     gate_no = NULL;
+    lua_noexec = false;
 }
 
 static void file(const char *path, const char *text) {
@@ -126,10 +128,12 @@ static size_t list(void *ctx, const char *dir_path, const char *prefix, size_t p
     return n;
 }
 
-static bool may_exec(void *ctx, const char *path_) {
+static byname_kind_t exec_asked;            // the kind the last may_exec() was asked for
+static bool may_exec(void *ctx, const char *path_, byname_kind_t kind) {
     (void)ctx;
+    exec_asked = kind;
     entry_t *e = at(path_);
-    return e && !e->noexec && !e->deny;
+    return e && !e->noexec && !e->deny && !(kind == BYNAME_LUA && lua_noexec);
 }
 
 static const char *lua_gate(void *ctx) {
@@ -547,7 +551,7 @@ TEST(which_shows_why_a_file_that_is_found_may_not_run) {
     CHECK(which("plot", NULL) &&
           !strcmp(out, "/var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)"));
     CHECK(which("back", NULL) && !strcmp(out, "/var/bin/back (sh)"));    // no gate on `sh`
-    CHECK(which("nox", NULL) && !strcmp(out, "/var/bin/nox (not marked to run)"));
+    CHECK(which("nosh", NULL) && !strcmp(out, "/var/bin/nosh (not marked to run)"));
 }
 
 TEST(which_follows_the_first_regular_file_as_the_command_line_does) {
@@ -604,7 +608,7 @@ static bool more;
 
 static size_t names(const char *prefix, const char *user) {
     ngot = 0;
-    return byname_names(prefix, user, &fake, NULL, &scratch, take, NULL, &more);
+    return byname_names(prefix, 0, user, &fake, NULL, &scratch, take, NULL, &more);
 }
 
 static bool has(const char *name) {
@@ -696,16 +700,86 @@ TEST(a_directory_of_many_names_gives_the_first_64_and_says_more) {
     CHECK(!strcmp(got[0], "u000") && !strcmp(got[BYNAME_TAB_MAX], "s000"));
 }
 
+TEST(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_credential) {
+    reset();
+    plain("/var/bin/nox", LUA_FILE);
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/back", SH_FILE);
+    gate_no = "ls -l /sys/bin/lua";
+    CHECK(which("nox", NULL) && !strcmp(out, "/var/bin/nox (lua, not allowed: ls -l /sys/bin/lua)"));
+    gate_no = NULL;
+    CHECK(which("nox", NULL) && !strcmp(out, "/var/bin/nox (not marked to run)"));
+    lua_noexec = true;                              // the credential the script runs as may not
+    CHECK(which("plot", NULL) && !strcmp(out, "/var/bin/plot (not marked to run)"));
+    CHECK_EQ(exec_asked, BYNAME_LUA);
+    CHECK(which("back", NULL) && !strcmp(out, "/var/bin/back (sh)"));
+    CHECK_EQ(exec_asked, BYNAME_SH);
+}
+
+TEST(names_ask_the_execute_mark_for_the_kind_and_leave_out_a_lua_app_its_credential_may_not_run) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/back", SH_FILE);
+    lua_noexec = true;
+    CHECK_EQ(names("", NULL), 1);
+    CHECK(has("back") && !has("plot"));
+    lua_noexec = false;
+    CHECK_EQ(names("", NULL), 2);
+}
+
+TEST(a_prefix_that_cannot_start_a_name_asks_nothing_of_the_card) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    CHECK(byname_prefix_ok("") && byname_prefix_ok("pl") && byname_prefix_ok("a-b_c.d"));
+    CHECK(!byname_prefix_ok(NULL) && !byname_prefix_ok("-") && !byname_prefix_ok(".x") &&
+          !byname_prefix_ok("a/b") && !byname_prefix_ok("a b") && !byname_prefix_ok("caf\xc3\xa9"));
+    char longp[BYNAME_NAME_MAX + 2];
+    memset(longp, 'a', sizeof(longp));
+    longp[BYNAME_NAME_MAX] = '\0';
+    CHECK(byname_prefix_ok(longp));
+    longp[BYNAME_NAME_MAX] = 'a';
+    longp[BYNAME_NAME_MAX + 1] = '\0';
+    CHECK(!byname_prefix_ok(longp));
+    int before = heads + stats;
+    CHECK_EQ(names("-x", "alice"), 0);
+    CHECK_EQ(names(".", "alice"), 0);
+    CHECK_EQ(names("a/b", "alice"), 0);
+    CHECK_EQ(names("pl ", "alice"), 0);
+    CHECK_EQ(heads + stats, before);
+    CHECK_EQ(names("pl", "alice"), 1);
+}
+
+TEST(a_limit_bounds_the_names_looked_at_in_all_both_directories) {
+    reset();
+    for (int i = 0; i < 10; i++) {
+        filef(SH_FILE, "/home/alice/bin/h%02d", i);
+        filef(SH_FILE, "/var/bin/s%02d", i);
+    }
+    heads = 0;
+    ngot = 0;
+    CHECK_EQ(byname_names("", 16, "alice", &fake, NULL, &scratch, take, NULL, &more), 16);
+    CHECK(more);
+    CHECK_EQ(heads, 16);                            // ten of the user's, six of the system's
+    CHECK(has("h09") && has("s05") && !has("s06"));
+    ngot = 0;
+    CHECK_EQ(byname_names("", 20, "alice", &fake, NULL, &scratch, take, NULL, &more), 20);
+    CHECK(!more);                                   // exactly all of them
+    CHECK_EQ(byname_names("", 10, "alice", &fake, NULL, &scratch, take, NULL, &more), 10);
+    CHECK(more);                                    // the user's alone, and /var/bin has some
+    CHECK_EQ(byname_names("zz", 4, "alice", &fake, NULL, &scratch, take, NULL, &more), 0);
+    CHECK(!more);
+}
+
 TEST(names_with_no_lister_or_scratch_give_nothing) {
     reset();
     file("/var/bin/plot", LUA_FILE);
     byname_card_t bare = {.is_file = is_file, .head = head, .resolve = resolve};
     ngot = 0;
-    CHECK_EQ(byname_names("", NULL, &bare, NULL, &scratch, take, NULL, &more), 0);
-    CHECK_EQ(byname_names("", NULL, &fake, NULL, NULL, take, NULL, &more), 0);
-    CHECK_EQ(byname_names("", NULL, NULL, NULL, &scratch, take, NULL, &more), 0);
-    CHECK_EQ(byname_names("", NULL, &fake, NULL, &scratch, NULL, NULL, NULL), 0);
-    CHECK_EQ(byname_names("", NULL, &fake, NULL, &scratch, take, NULL, NULL), 1);   // `more` may be NULL
+    CHECK_EQ(byname_names("", 0, NULL, &bare, NULL, &scratch, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", 0, NULL, &fake, NULL, NULL, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", 0, NULL, NULL, NULL, &scratch, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", 0, NULL, &fake, NULL, &scratch, NULL, NULL, NULL), 0);
+    CHECK_EQ(byname_names("", 0, NULL, &fake, NULL, &scratch, take, NULL, NULL), 1);   // `more` may be NULL
 }
 
 TEST_MAIN(
@@ -744,5 +818,9 @@ TEST_MAIN(
     RUN(a_name_in_the_users_bin_hides_the_systems_even_when_it_may_not_run);
     RUN(names_start_with_the_prefix_and_only_those_are_read);
     RUN(a_directory_of_many_names_gives_the_first_64_and_says_more);
+    RUN(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_credential);
+    RUN(names_ask_the_execute_mark_for_the_kind_and_leave_out_a_lua_app_its_credential_may_not_run);
+    RUN(a_prefix_that_cannot_start_a_name_asks_nothing_of_the_card);
+    RUN(a_limit_bounds_the_names_looked_at_in_all_both_directories);
     RUN(names_with_no_lister_or_scratch_give_nothing);
 )

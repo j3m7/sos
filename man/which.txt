@@ -29,6 +29,11 @@ DESCRIPTION
     marked to run (chmod +x) hides one in /var/bin. A word with a '/' is a
     file, relative to the working directory: 'which ./plot'.
 
+    The reasons come in the order a run gives them: Lua's gate, then the mark.
+    A Lua script's mark is tested for the user it runs as, which for root's
+    shell is "nobody" ('man lua'), so a root-only 0750 app is "not marked to
+    run" for root too.
+
     Anyone may run 'which'; it answers for whoever types it. Root's shell
     looks in /var/bin only, so it never shows what is in someone's home.
     Without a name it says how it is used. The status is failed if any name

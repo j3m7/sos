@@ -525,7 +525,7 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
                            char *msg, size_t msize);
 
 // What `which` says of a word no command table knows (byname_which(): "/var/bin/plot (lua)",
-// "not found"...), for this shell, in `out` (`size` bytes, BYNAME_MSG_MAX is enough); true when a
+// "not found"...), for this shell, in `out` (`size` bytes, BYNAME_WHICH_MAX is enough); true when a
 // file was found. The same lookup as shell_byname(), and as it never mounts a card. Implemented by
 // files/byname_fs.c; shell_core.c has a weak default, always "not found".
 bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
@@ -535,9 +535,11 @@ bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
 bool shell_byname_lua_app(shell_t *sh, const char *word);
 
 // The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
-// (byname_names(): Tab and `help`); `fn` gets each. *more: some limit cut a directory short. Same
-// implementation and default (none).
-size_t shell_byname_names(shell_t *sh, const char *prefix, byname_name_fn fn, void *arg, bool *more);
+// (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the
+// most of a directory, BYNAME_TAB_MAX). *more: some limit cut the list short. Same implementation and
+// default (none).
+size_t shell_byname_names(shell_t *sh, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
+                          bool *more);
 
 // `which <name>...` and the apps `help` ends with (docs/design/run-by-name.md §8): files/byname_fs.c.
 void shell_which(shell_t *sh, int argc, char **argv);

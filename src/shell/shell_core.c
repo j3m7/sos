@@ -1082,9 +1082,9 @@ __attribute__((weak)) bool shell_byname_lua_app(shell_t *sh, const char *word) {
     return false;
 }
 
-__attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix, byname_name_fn fn,
-                                                void *arg, bool *more) {
-    (void)sh, (void)prefix, (void)fn, (void)arg;
+__attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix, size_t limit,
+                                                byname_name_fn fn, void *arg, bool *more) {
+    (void)sh, (void)prefix, (void)limit, (void)fn, (void)arg;
     if (more)
         *more = false;
     return 0;
@@ -4302,7 +4302,7 @@ static void line_tab(shell_t *sh, bool again) {
     tab_source(sh, &at, &n, tab_print, &l, &partial);
     if (partial)
         shell_printf(sh, sh->ask.fn ? "\n(more may come: Tab again in a moment)"
-                                    : "\n(more: the directory is too large to list here)");
+                                    : "\n(more: too many names to list here)");
     write_out(sh, "\n", 1);
     prompt(sh);
     lineedit_set_cursor(&sh->le, cursor);

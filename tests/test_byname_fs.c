@@ -20,6 +20,7 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
+#include "lua/lua_rights.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -41,9 +42,17 @@ bool sdcard_mount_retry(void) {
 // nobody's for the rest.
 static const fs_cred_t ALICE = {.uid = 1000, .gid = 1000};
 static const fs_cred_t BOB = {.uid = 1001, .gid = 1001};
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    return uid == SHELL_UID_ROOT ? &FS_ROOT : uid == 1000 ? &ALICE
+           : uid == 1001 ? &BOB : uid == SHELL_UID_NOBODY ? &FS_USER : NULL;
+}
 const fs_cred_t *files_cred(const shell_t *s) {
-    return s->uid == SHELL_UID_ROOT ? &FS_ROOT : s->uid == 1000 ? &ALICE
-           : s->uid == 1001 ? &BOB : &FS_USER;
+    const fs_cred_t *c = files_cred_own(s->uid);
+    return c ? c : &FS_USER;
+}
+// lua_rights.c's rule: a script runs as its starter's user, root's as "nobody".
+uint16_t lua_script_uid(const shell_t *s) {
+    return s->uid == SHELL_UID_ROOT ? SHELL_UID_NOBODY : s->uid;
 }
 
 // Lua's gate (files/stage.c, groups.md §5), stood in for: the one gate, and the answer for the
@@ -332,7 +341,7 @@ static void bins(void) {
 }
 
 static void which_(const char *w1, const char *w2) {
-    char cmd[] = "which", a1[64] = "", a2[64] = "";
+    char cmd[] = "which", a1[320] = "", a2[320] = "";
     snprintf(a1, sizeof(a1), "%s", w1 ? w1 : "");
     snprintf(a2, sizeof(a2), "%s", w2 ? w2 : "");
     char *argv[4] = {cmd, a1, a2, NULL};
@@ -446,7 +455,7 @@ static bool more;
 static size_t names(const char *prefix) {
     found.n = 0;
     more = false;
-    return shell_byname_names(&sh, prefix, collect, &found, &more);
+    return shell_byname_names(&sh, prefix, 0, collect, &found, &more);
 }
 
 static bool has(const char *name) {
@@ -502,7 +511,7 @@ TEST(names_never_mount_a_card_and_need_one_adopted) {
     CHECK_EQ(names(""), 0);
     fs_set_card_owners(FS_OWNERS_OURS);
     CHECK_EQ(names(""), 1);
-    CHECK_EQ(shell_byname_names(NULL, "", collect, &found, NULL), 0);
+    CHECK_EQ(shell_byname_names(NULL, "", 0, collect, &found, NULL), 0);
 }
 
 TEST(a_big_directory_gives_64_names_and_says_more) {
@@ -604,6 +613,63 @@ TEST(help_says_nothing_with_no_card_or_no_apps) {
     CHECK(!strcmp(said, ""));
 }
 
+TEST(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody) {
+    bins();
+    put("/var/bin/closed", 0750, 0, LUA);               // root's group only: nobody can't run it
+    put("/var/bin/open", 0755, 0, LUA);
+    put("/var/bin/shell", 0750, 0, "echo\n");           // `sh` runs as root's shell does
+    as(SHELL_UID_ROOT, "root");
+    which_("closed", "open");
+    CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\nopen: /var/bin/open (lua)\n"));
+    which_("shell", NULL);
+    CHECK(!strcmp(said, "shell: /var/bin/shell (sh)\n"));
+    CHECK_EQ(names(""), 2);
+    CHECK(has("open") && has("shell") && !has("closed"));
+    said[0] = '\0';
+    shell_apps_help(&sh);
+    CHECK(!strcmp(said, "apps:\n  open  shell\n"));
+}
+
+TEST(which_gives_the_gate_before_the_mark_as_a_run_does) {
+    bins();
+    put("/var/bin/nox", 0644, 0, LUA);
+    gate_open = false;
+    which_("nox", NULL);
+    CHECK(!strcmp(said, "nox: /var/bin/nox (lua, not allowed: ls -l /sys/bin/lua)\n"));
+    gate_open = true;
+    which_("nox", NULL);
+    CHECK(!strcmp(said, "nox: /var/bin/nox (not marked to run)\n"));
+}
+
+TEST(which_shows_a_long_path_whole) {
+    bins();
+    char name[220], full[300];
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    snprintf(full, sizeof(full), "/home/alice/%s", name);
+    put(full, 0644, 1000, LUA);
+    which_(full, NULL);
+    char want[BYNAME_WHICH_MAX + 320];
+    snprintf(want, sizeof(want), "%s: %s (not marked to run)\n", full, full);
+    CHECK(!strcmp(said, want));
+}
+
+TEST(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing) {
+    bins();
+    char p[64];
+    for (int i = 0; i < 40; i++) {
+        snprintf(p, sizeof(p), "/var/bin/n%03d", i);
+        put(p, 0755, 0, "echo\n");
+    }
+    found.n = 0;
+    CHECK_EQ(shell_byname_names(&sh, "n", BYNAME_TAB_LIMIT, collect, &found, &more), BYNAME_TAB_LIMIT);
+    CHECK(more);
+    CHECK_EQ(names("-"), 0);
+    CHECK(!more);
+    CHECK_EQ(names("a/b"), 0);
+    CHECK_EQ(names(".x"), 0);
+}
+
 TEST_MAIN(
     RUN(a_file_in_var_bin_is_found_and_read_by_its_first_line);
     RUN(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in);
@@ -622,6 +688,10 @@ TEST_MAIN(
     RUN(names_never_mount_a_card_and_need_one_adopted);
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
+    RUN(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody);
+    RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
+    RUN(which_shows_a_long_path_whole);
+    RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
     RUN(a_lua_app_is_told_by_its_first_line_for_the_words_after_it);
     RUN(help_lists_the_apps_sorted_without_built_ins);
     RUN(help_wraps_its_rows_and_marks_a_cut_list);
