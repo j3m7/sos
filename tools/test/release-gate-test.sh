@@ -26,6 +26,14 @@ q() { "$@" >/dev/null 2>&1; }
 repo=$tmp/repo
 mkdir -p "$repo/tools/release" "$tmp/bin"
 cp "$root/tools/release/gate.sh" "$repo/tools/release/"
+# The pages' check, stood in for: it refuses a commit that has man/stale.
+mkdir -p "$repo/man" "$repo/docs"
+touch "$repo/man/a.txt" "$repo/docs/commands.md" "$repo/tools/man-docs.py"
+cat >"$repo/tools/man-bundle.sh" <<'BUNDLE'
+[[ $1 == --check-archive ]] || exit 2
+[[ ! -e $(dirname "$0")/../man/stale ]] || { echo "man/pages.tar.gz is out of date"; exit 1; }
+echo "man: 1 pages, archive current"
+BUNDLE
 q git init -q "$repo"
 command -v ssh-keygen >/dev/null || { echo "FAIL: release gate test needs ssh-keygen"; exit 1; }
 # Two signing keys: "release", named in main's keys/allowed_signers, and "other", not.
@@ -273,6 +281,18 @@ touch "$tmp/runs.error"
 check "the checks can't be read" 1 --dry-run v0.2.0 "$c2"
 says "the checks can't be read" "can't read the checks"
 rm "$tmp/runs.error"
+
+# The manual pages' archive, as the tagged commit has it; a dry run doesn't ask.
+green
+touch "$repo/man/stale"
+cm=$(commit stale-pages)
+g update-ref refs/remotes/origin/main "$cm"
+signed_tag v0.7.0 "$cm" "SOS v0.7.0" "" "Upgrade notes: none."
+check "a page archive out of date" 1 v0.7.0 "$cm"
+says "a page archive out of date" "man/pages.tar.gz is out of date (docs/releasing.md, step 0)"
+check "the same, a dry run" 0 --dry-run v0.7.0 "$cm"
+rm "$repo/man/stale"
+check "the working tree's pages don't count" 1 v0.7.0 "$cm"
 
 check "no arguments" 2
 check "one argument" 2 v0.1.0

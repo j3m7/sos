@@ -432,14 +432,17 @@ done
 fake=$(mktemp -d)
 mkdir -p "$fake/tree/tools/board" "$fake/tree/man" "$fake/tree/tz" "$fake/bin"
 cp "$root/tools/man-install.sh" "$root/tools/tz-install.sh" "$fake/tree/tools/"
-printf '#!/bin/sh\nexit 0\n' >"$fake/tree/tools/man-bundle.sh"
+cat >"$fake/tree/tools/man-bundle.sh" <<'FAKE'
+#!/bin/sh
+[ "$1" = --out ] && echo data >"$2"
+FAKE
 printf '#!/bin/sh\nexit 0\n' >"$fake/tree/tools/tz-bundle.sh"
 cat >"$fake/tree/tools/board/rootrun.py" <<'FAKE'
 #!/bin/sh
 exit "${FAKE_ROOTRUN:-0}"
 FAKE
 chmod +x "$fake/tree/tools/"*.sh "$fake/tree/tools/board/rootrun.py"
-echo data >"$fake/tree/man/pages.tar.gz"; echo data >"$fake/tree/tz/zones.bundle"; echo 2026f >"$fake/tree/tz/VERSION"
+echo data >"$fake/tree/tz/zones.bundle"; echo 2026f >"$fake/tree/tz/VERSION"
 cat >"$fake/bin/ssh" <<'FAKE'
 #!/bin/sh
 [ -n "$FAKE_SSH_FAIL" ] && { echo "ssh: fake failure" >&2; exit 255; }
@@ -449,7 +452,11 @@ cat >"$fake/bin/sftp" <<'FAKE'
 #!/bin/sh
 batch=$(cat)
 printf '%s\n--\n' "$batch" >>"$FAKE_LOG"
-case $batch in *put*) [ -n "$FAKE_PUT_FAIL" ] && exit 1 ;; esac
+case $batch in *put*)
+    [ -n "$FAKE_PUT_FAIL" ] && exit 1
+    src=$(printf '%s\n' "$batch" | sed -n 's/^put "*\([^" ]*\)"* .*/\1/p')
+    [ -s "$src" ] || exit 1 ;;
+esac
 exit 0
 FAKE
 chmod +x "$fake/bin/ssh" "$fake/bin/sftp"

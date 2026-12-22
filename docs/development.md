@@ -1243,9 +1243,8 @@ compile database exists.
 
 ## Git hooks
 
-`.githooks/pre-commit` refuses a commit whose generated files are stale: the manual pages
-(`man/pages.tar.gz` and `docs/commands.md`, built from `man/*.txt` by `tools/man-bundle.sh`; `man
-install` downloads the archive from GitHub as committed) and the time zone bundle (see "Time zone
+`.githooks/pre-commit` refuses a commit whose generated files are stale: `docs/commands.md`
+(built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle (see "Time zone
 bundle" below). Turn it on once per clone (every worktree of the clone shares the setting):
 
 ```sh
@@ -1254,10 +1253,16 @@ git config core.hooksPath .githooks
 
 It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
 the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
-`tools/man-bundle.sh` and stage `man/pages.tar.gz` and `docs/commands.md`. After merging a branch
-that also changed the pages, regenerate the two files instead of resolving their conflicts by
-hand (git can't merge the archive: it is binary). `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
+`tools/man-bundle.sh` and stage `docs/commands.md`. If merging a branch that also changed the
+pages conflicts there, regenerate it instead of resolving the conflict by hand. `git commit --no-verify` skips the hook. Nothing checks this on GitHub; the host test
 `man-bundle` (`ctest`) runs the same check.
+
+**`man/pages.tar.gz`**, the archive `man install` downloads, is not rebuilt with the pages: it is
+binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
+changes a page. [Step 0 of a release](releasing.md) rebuilds it, and the release gate refuses a
+stale one. Until then `man install` on an image of `main` gives the pages as last rebuilt; for a
+board with this checkout's pages, run `tools/man-install.sh root@<host>`. A branch that already
+rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the staged shell scripts when
 the commit touches one (or `.shellcheckrc`), and refuses the commit if it reports anything. Fix
@@ -1406,8 +1411,8 @@ fails here fails locally too. Its jobs, side by side:
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
   The features shards build nothing when no changed file goes into the firmware or its build
-  (documents, `tests/`, the justfile, scripts the build doesn't run; `man/` counts, as the image
-  holds the page archive's hash). They still start, and pass in seconds: each is a required
+  (documents, the manual's pages, `tests/`, the justfile, scripts the build doesn't run;
+  `man/pages.tar.gz` counts, as the image holds its hash). They still start, and pass in seconds: each is a required
   check, and a matrix job skipped by `if:` reports under its unexpanded name
   (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 

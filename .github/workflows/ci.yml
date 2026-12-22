@@ -41,8 +41,8 @@ jobs:
   # The clang-tidy parts are skipped when no file is one tools/tidy-changed.sh acts on (`tidy`):
   # the same, and the host tests' own sources, but not the tidy scripts.
   # The features jobs build nothing when no file goes into the firmware or its build
-  # (`firmware`): not documents, tests/, the justfile or scripts, but man/ (the image holds the
-  # page archive's hash) and the scripts the build runs.
+  # (`firmware`): not documents, the manual's pages, tests/, the justfile or scripts, but
+  # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
               case $f in
                 tools/features.sh | tools/build-dir.sh | tools/preset-dir.py | \
                 tools/seal-check.sh) firmware=true ;;
-                docs/* | tests/* | tools/* | *.md | justfile) ;;
+                docs/* | man/*.txt | tests/* | tools/* | *.md | justfile) ;;
                 *) firmware=true ;;
               esac
             done

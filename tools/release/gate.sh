@@ -17,11 +17,13 @@
 #      branch.
 #   4. COMMIT's CI passed: each of the required checks (REQUIRED below, the same 9 contexts
 #      main's branch protection requires) has a run on that commit whose conclusion is success.
+#   5. (a real tag) COMMIT's man/pages.tar.gz is current: it is rebuilt for a release only, and a
+#      released image's `man install` gets the archive of its own commit.
 #
 #   tools/release/gate.sh [--dry-run] TAG COMMIT
 #
-# --dry-run: TAG is a stand-in (a pull request or workflow_dispatch trying the workflow), so 2 is
-# skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
+# --dry-run: TAG is a stand-in (a pull request or workflow_dispatch trying the workflow), so 2 and 5
+# are skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
 # COMMIT, and a check still running there (queued, in progress) is not judged.
 #
 # Needs git with origin/main and any origin/release/* fetched (full history), ssh-keygen (to
@@ -51,7 +53,8 @@ fi
 tag=$1 commit=$2
 failed=0
 signers=$(mktemp)
-trap 'rm -f "$signers"' EXIT
+pages=$(mktemp -d)
+trap 'rm -rf "$signers" "$pages"' EXIT
 fail() { echo "gate: FAIL: $*"; failed=1; }
 # on_line <commit> <ref>: the commit was the ref's tip once (its first-parent line, #892). grep
 # reads the whole list: with -q it would stop at the match, and rev-list's SIGPIPE would fail the
@@ -161,6 +164,18 @@ else
             fail "CI check \"$name\" on ${full:0:12}: $(cut -f2,3 <<<"$line" | tr '\t' ' ')"
         fi
     done
+fi
+
+# 5. The manual pages' archive, as the commit has it (not the working tree).
+if ! $dry; then
+    if ! git archive "$full" man docs/commands.md tools/man-bundle.sh tools/man-docs.py |
+            tar -x -C "$pages"; then
+        fail "can't read the manual pages of ${full:0:12}"
+    elif out=$(bash "$pages/tools/man-bundle.sh" --check-archive 2>&1); then
+        ok "$(tail -1 <<<"$out")"
+    else
+        fail "the manual pages of ${full:0:12}: $(tail -1 <<<"$out") (docs/releasing.md, step 0)"
+    fi
 fi
 
 if ((failed)); then
