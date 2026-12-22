@@ -746,6 +746,11 @@ target_include_directories(test_hwtest PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_hwtest PRIVATE m)
 add_test(NAME hwtest COMMAND test_hwtest)
 
+# src/core/clocks.c: `clocks`, its lines and arithmetic (docs/design/clocks.md).
+add_executable(test_clocks test_clocks.c ${SOS_ROOT}/src/core/clocks.c)
+target_include_directories(test_clocks PRIVATE ${SOS_ROOT}/src)
+add_test(NAME clocks COMMAND test_clocks)
+
 # src/core/trng_dump.c: `health trng-dump`'s line format and accounting (#936), which
 # tools/board/trng-dump.py reads back.
 add_executable(test_trng_dump test_trng_dump.c ${SOS_ROOT}/src/core/trng_dump.c)

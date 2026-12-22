@@ -468,7 +468,7 @@ tools/board/lock.sh release --who NAME
 checks the same, and refuses a test-account file others can read (chmod 600).
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
-  `net`, `temp`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
+  `net`, `temp`, `clocks`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
   `sos.http`).
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
@@ -1531,8 +1531,9 @@ docs/releasing.md has the whole process). It runs in five jobs:
 4. **package:** `tools/release/package.sh` adds the man and time zone bundles,
    `provision.conf.example` and `SHA256SUMS` to the deps job's files, then refuses the lot if
    `tools/release/no-image-check.py --release` finds an image (by name, or by content: an ELF's
-   or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip and tar opened by
-   their magic and nested ones too, a tar read to its end, other compressed formats refused; but
+   or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip, tar and zip opened
+   by their magic and nested ones too, a tar read to its end, a zip only if every byte of it is
+   accounted for, other compressed formats refused; but
    for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
    `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
    config schema against the previous release's, how to build each target (with the Pico SDK's
