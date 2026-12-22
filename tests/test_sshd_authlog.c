@@ -109,6 +109,7 @@ TEST(bad_signature_logs_failure_only) {
     setup(trusted_key, sizeof(trusted_key));
     CHECK_EQ(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess), WOLFSSH_USERAUTH_SUCCESS);
     CHECK_EQ(lines, 0);                         // trusted, but nothing checked yet
+    CHECK(sess.key_offered);                    // more time when slots are short (#1448)
     user_auth_result_cb(WOLFSSH_USERAUTH_FAILURE, &req, &sess);
     CHECK(strstr(logged, "accepted") == NULL);
     CHECK(strstr(logged, "SSH publickey signature failed for alice (SHA256:") != NULL);
@@ -224,6 +225,7 @@ TEST(untrusted_key_logged_at_the_offer) {
     static const byte other[] = "someone-else";
     setup(other, sizeof(other));
     CHECK(user_auth_cb(WOLFSSH_USERAUTH_PUBLICKEY, &req, &sess) != WOLFSSH_USERAUTH_SUCCESS);
+    CHECK(!sess.key_offered);
     CHECK(strstr(logged, "SSH failed publickey authentication for user alice") != NULL);
     CHECK(strstr(logged, "accepted") == NULL);
     CHECK_EQ(lines, 1);
