@@ -1,0 +1,22 @@
+benchmarking the card
+region: 64.0 MB at card sector 811008 (free blocks of the volume)
+erase unit 4.0 MB; written blocks are erased at the end; memory 40 KB (job and buffer)
+pattern                   cmds     rate         IOPS  latency per command (1 MB = 32 calls of 32 KB)
+seq write 512 B          16384x    0.18 MB/s    370 IOPS  p50 3.3ms  p99 6.1ms  p99.9 10.2ms  max 18.0ms
+seq read 512 B           16384x    0.92 MB/s   1896 IOPS  p50 575us  p99 767us  p99.9 959us  max 1.9ms
+seq write 4 KB           16384x    2.18 MB/s    560 IOPS  p50 1.7ms  p99 2.3ms  p99.9 6.6ms  max 108ms
+seq read 4 KB            16384x    1.99 MB/s    509 IOPS  p50 2.0ms  p99 2.5ms  p99.9 2.8ms  max 3.7ms
+seq write 4 KB +ACMD23   16384x    2.20 MB/s    565 IOPS  p50 1.7ms  p99 2.3ms  p99.9 4.0ms  max 9.1ms
+seq write 32 KB           2048x    2.21 MB/s     70 IOPS  p50 14.3ms  p99 20.4ms  p99.9 53.2ms  max 53.3ms
+seq read 32 KB            2048x    2.29 MB/s     73 IOPS  p50 14.3ms  p99 14.3ms  p99.9 15.3ms  max 16.1ms
+seq write 32 KB +ACMD23   2048x    2.21 MB/s     70 IOPS  p50 14.3ms  p99 20.4ms  p99.9 53.2ms  max 55.1ms
+seq write 1 MB              64x    2.24 MB/s      2 IOPS  p50 453ms  p99 453ms  p99.9 453ms  max 453ms
+seq read 1 MB               64x    2.29 MB/s      2 IOPS  p50 437ms  p99 437ms  p99.9 437ms  max 437ms
+seq write 1 MB +ACMD23      64x    2.24 MB/s      2 IOPS  p50 456ms  p99 456ms  p99.9 456ms  max 456ms
+rand write 4 KB          16384x    0.45 MB/s    115 IOPS  p50 6.1ms  p99 40.9ms  p99.9 45.0ms  max 67.2ms
+rand read 4 KB           16384x    1.79 MB/s    460 IOPS  p50 2.3ms  p99 2.5ms  p99.9 3.0ms  max 4.0ms
+rand write 4 KB +ACMD23  16384x    0.44 MB/s    114 IOPS  p50 6.1ms  p99 40.9ms  p99.9 45.0ms  max 109ms
+erased what was written: 0.0 s
+sd bench: v=1 cid_mid=0x74 cid_oem=JE cid_name=SDU1 cid_rev=0.2 cid_psn=0x00005948 cid_date=2015-01 size_mb=7712 bus=spi khz=25000 fw=c156ec6d4f5f enc=encrypted mode=free region_mb=64 region_at=811008 erase=0 erase_ms=0 cleanup=ok bad=0 run=ok seq_w_512_mbps=0.18 seq_w_512_iops=370 seq_w_512_p50=3327 seq_w_512_p99=6143 seq_w_512_p999=10239 seq_w_512_max=18092 seq_r_512_mbps=0.92 seq_r_512_iops=1896 seq_r_512_p50=575 seq_r_512_p99=767 seq_r_512_p999=959 seq_r_512_max=1986 seq_w_4k_mbps=2.18 seq_w_4k_iops=560 seq_w_4k_p50=1791 seq_w_4k_p99=2303 seq_w_4k_p999=6655 seq_w_4k_max=108286 seq_r_4k_mbps=1.99 seq_r_4k_iops=509 seq_r_4k_p50=2047 seq_r_4k_p99=2559 seq_r_4k_p999=2815 seq_r_4k_max=3763 seq_w_4k_a23_mbps=2.20 seq_w_4k_a23_iops=565 seq_w_4k_a23_p50=1791 seq_w_4k_a23_p99=2303 seq_w_4k_a23_p999=4095 seq_w_4k_a23_max=9145 seq_w_32k_mbps=2.21 seq_w_32k_iops=70 seq_w_32k_p50=14335 seq_w_32k_p99=20479 seq_w_32k_p999=53247 seq_w_32k_max=53390 seq_r_32k_mbps=2.29 seq_r_32k_iops=73 seq_r_32k_p50=14335 seq_r_32k_p99=14335 seq_r_32k_p999=15359 seq_r_32k_max=16167 seq_w_32k_a23_mbps=2.21 seq_w_32k_a23_iops=70 seq_w_32k_a23_p50=14335 seq_w_32k_a23_p99=20479 seq_w_32k_a23_p999=53247 seq_w_32k_a23_max=55115 seq_w_1m_mbps=2.24 seq_w_1m_iops=2 seq_w_1m_p50=453127 seq_w_1m_p99=453127 seq_w_1m_p999=453127 seq_w_1m_max=453127 seq_r_1m_mbps=2.29 seq_r_1m_iops=2 seq_r_1m_p50=437839 seq_r_1m_p99=437839 seq_r_1m_p999=437839 seq_r_1m_max=437839 seq_w_1m_a23_mbps=2.24 seq_w_1m_a23_iops=2 seq_w_1m_a23_p50=456207 seq_w_1m_a23_p99=456207 seq_w_1m_a23_p999=456207 seq_w_1m_a23_max=456207 rnd_w_4k_mbps=0.45 rnd_w_4k_iops=115 rnd_w_4k_p50=6143 rnd_w_4k_p99=40959 rnd_w_4k_p999=45055 rnd_w_4k_max=67239 rnd_r_4k_mbps=1.79 rnd_r_4k_iops=460 rnd_r_4k_p50=2303 rnd_r_4k_p99=2559 rnd_r_4k_p999=3071 rnd_r_4k_max=4064 rnd_w_4k_a23_mbps=0.44 rnd_w_4k_a23_iops=114 rnd_w_4k_a23_p50=6143 rnd_w_4k_a23_p99=40959 rnd_w_4k_a23_p999=45055 rnd_w_4k_a23_max=109025
+benchmarked 64.0 MB in 13:13 (erased what it wrote)
+the card stays unmounted: 'sd mount' mounts it again

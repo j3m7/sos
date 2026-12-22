@@ -1,0 +1,10 @@
+card:   SDHC/SDXC, 7712 MB, SPI clock 25000 kHz
+id:     SDU1 (maker 0x74, OEM JE, rev 0.2), serial 0x00005948, made 2015-01
+errors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts (health state-dump: by kind)
+erase:  unit 4096 KB; the card advertises discard no, FULE no (SPI: plain erase only)
+crypt:  XTS-AES-128, card id 00112233445566778899aabbccddeeff
+owners: this configuration's (adopted)
+volume: ext4, 7704 MB, 7683 MB free, block 4096 bytes
+state:  writable
+writes: grouped, committed every 256 KB, 1000 ms or 16 blocks, at a sync ('sd group')
+memory: 197 KB held of a 512 KB budget (small blocks 5 KB, at most 6 KB since boot); may still take 12 KB of SRAM

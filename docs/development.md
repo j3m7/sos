@@ -340,7 +340,7 @@ or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from
 `boards.sh` refuse the `board` field: add it to a section only once every
 checkout that flashes that board has it.
 
-**The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`) take
+**The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`, `card-bench.py`) take
 the board as `--board` (default: the one shared board) and reach it over SSH at its `host`. A
 `--host` that differs from the board's own `host` is refused, so a run whose slot was checked on
 one board can't go to another. With no `host` the address is `sos`, but only when the file
@@ -716,6 +716,51 @@ compares with was decision 27's, retired 2026-12-14 ([ext4.md §9.4](design/ext4
 the figure, don't hold it to that line.
 With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
 goes on from it.
+## Card benchmark run
+
+`tools/board/card-bench.py` benchmarks one SD card on a board for each run, to calibrate several
+cards one after another: it prints what it did and keeps what the board said. It needs the slot
+(`--who` as for `smoke.py`), the card in the board, and root's key on the board (it drives the
+root shell over `ssh -T` and answers the questions the commands ask):
+
+```sh
+tools/board/lock.sh take --who NAME --expect 45m --note "card bench"
+tools/board/card-bench.py --who NAME --board dev-3 --card 0x00005948 --format encrypted \
+    --clocks 10000,50000
+tools/board/lock.sh release --who NAME
+```
+
+- `--card` is the card's serial as `sd info` prints it. The run reads `sd info` first and stops
+  unless the card in the board has that serial, before it formats or writes anything. Each
+  `yes` it types goes to the one question the command is expected to ask, about that card
+  (`sd bench` and, with `--format`, `sd format` or `sd format plain`); any other question is
+  answered `no` and the run ends. It never gives `sd bench` `whole` or `erase`: the bench writes
+  only the free blocks of the volume and erases them again. `--format` erases the whole card.
+- Steps: `sd info`, the serial check, `sd format` (timed; its `sd info` must show the card
+  mounted, writable and of the asked kind), `sd unmount`, `sd bench <MB>` at the board's own SPI
+  clock (`sd speed` says it), and for each of `--clocks` (kHz, 1000 to 75000: `sd speed` takes 1 to
+  75 MHz, and the real rate is 150 MHz over an even divider, which the result's `khz=` shows) an
+  `sd speed` and an `sd bench`. The card stays unmounted for all of them, so `sd speed` only sets
+  the rate the next card initialization uses, which the bench does. A clock that is refused or a
+  run that is not whole (`run`, `bad` or `cleanup` of the result line) is written down as
+  failed, and the next clock goes on. At the end, also after a failure, a timeout or Ctrl-C: the
+  board's own clock again, `sd mount` and `sd info`; the summary says whether the card is mounted,
+  writable and without an error since its init. A bench takes about 13 minutes (64 MB, SPI
+  25 MHz) and each long command may take 45; a Ctrl-C asks the running command to stop and puts
+  the card back, a second one ends the script at once.
+- Output, under `--out` (default `~/slop/card-bench`): `<cid_name>-<serial>/<UTC stamp>.log`, the
+  board's raw output (the data key an encrypted format shows is replaced by `<redacted>`: use a
+  card that holds nothing); `<cid_name>-<serial>/results.txt`, each `sd bench:` line as printed;
+  and `all.csv`, one row for each bench run of every card (cid, size, clock asked and real,
+  firmware, encrypted, region, format and its time, status, and each pattern's MB/s, p99 and max
+  latency in microseconds, from the table).
+- Exits 0 when everything ran and the card is back clean, 1 when a step failed or the card is not
+  clean, 2 when it could not start (no slot, another card, unmounted by hand, bad arguments).
+
+`tools/test/card-bench-test.sh` tests it on a fake board (a fake `ssh` that answers with lines
+of a real transcript): the serial refusal, a question answered `no`, a clock that fails, a bench
+that never ends, Ctrl-C, and the clock and mount put back after each.
+
 ## Glitch detector resets
 
 SOS arms the RP2350's glitch detector by software at boot, at the highest sensitivity, on every

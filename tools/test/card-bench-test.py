@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# Test of tools/board/card-bench.py without a board: its readers on the lines of a real board's
+# transcript (tools/test/card-bench-fixtures/), and whole runs against a fake board
+# (tools/test/card-bench-fake-ssh.py, put first in PATH as `ssh`). The runs cover the serial
+# refusal, the questions answered 'no', a clock that fails, a command that never ends and Ctrl-C:
+# the default clock and the mount come back after each, and 'yes' is only ever given to the
+# question that was expected. Run by tools/test/card-bench-test.sh, which sets the board slot
+# files; prints one FAIL line for each failed check and exits with their number.
+
+import concurrent.futures
+import csv
+import importlib.util
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+tool = os.path.join(root, "tools/board/card-bench.py")
+fake = os.path.join(root, "tools/test/card-bench-fake-ssh.py")
+fix = os.path.join(root, "tools/test/card-bench-fixtures")
+sys.path.insert(0, os.path.join(root, "tools", "board"))
+spec = importlib.util.spec_from_file_location("card_bench", tool)
+cb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cb)
+
+failed = 0
+
+
+def check(cond, what):
+    global failed
+    if not cond:
+        failed += 1
+        print(f"FAIL: {what}")
+
+
+def read(name):
+    with open(os.path.join(fix, name)) as f:
+        return f.read()
+
+
+# --- the readers, on a real transcript's lines -------------------------------------------------
+info = cb.parse_info(read("info.txt"))
+check(info["name"] == "SDU1" and info["serial"] == 0x5948 and info["mid"] == "0x74"
+      and info["oem"] == "JE" and info["rev"] == "0.2" and info["made"] == "2015-01", f"id line: {info}")
+check(info["size_mb"] == 7712 and info["clock_khz"] == 25000, f"card line: {info}")
+check(info["init_failed"] == info["boot_timeouts"] == 0 and info["state"] == "writable"
+      and info["volume"] == "ext4" and info["crypt"] == "encrypted", f"the other lines: {info}")
+check(cb.card_clean(info) == (True, ""), "a clean card")
+check(not cb.card_clean({**info, "state": "read-only"})[0], "read-only is not clean")
+check(not cb.card_clean({**info, "init_retried": 2})[0], "a retry is not clean")
+check(cb.parse_info("card:   unmounted by hand ('sd mount' mounts it again)\n")["unmounted"], "unmounted by hand")
+check(cb.parse_serial("0x00005948") == 0x5948 and cb.parse_serial("0X5948") == 0x5948
+      and cb.parse_serial("5948") is None and cb.parse_serial("0xzz") is None, "serials")
+
+run = read("bench-run.txt")
+res = cb.parse_result_line(run)
+table = cb.parse_table(run)
+check(res and res["v"] == "1" and res["cid_name"] == "SDU1" and res["khz"] == "25000"
+      and res["enc"] == "encrypted" and res["mode"] == "free" and res["region_mb"] == "64"
+      and res["region_at"] == "811008" and res["fw"] == "c156ec6d4f5f", f"result line: {res}")
+check(cb.result_problem(res) is None, "a whole run has no problem")
+check("run=failed" in cb.result_problem({**res, "run": "failed"}), "a failed run")
+check("bad=3" in cb.result_problem({**res, "bad": "3"}), "bad sectors")
+check(cb.result_problem(None) == "no result line", "no result line")
+check(set(table) == {k for k, _ in cb.PATTERNS}, f"table rows: {sorted(table)}")
+# The table's figures agree with the result line's (the table rounds the latencies down).
+for key, t in table.items():
+    check(t["mbps"] == res[f"{key}_mbps"], f"{key} MB/s: table {t['mbps']}, line {res[key + '_mbps']}")
+    for what, field in (("p99_us", "p99"), ("max_us", "max")):
+        exact = int(res[f"{key}_{field}"])
+        slack = 0 if exact < 1000 else 100 if exact < 100000 else 1000 if exact < 1000000 else 100000
+        check(0 <= exact - t[what] <= slack, f"{key} {field}: table {t[what]}, line {exact}")
+check(table["seq_w_1m"]["mbps"] == "2.24" and table["seq_w_1m"]["max_us"] == 453000
+      and table["seq_r_512"]["p99_us"] == 767 and table["seq_w_512"]["max_us"] == 18000, f"{table['seq_w_1m']}")
+check(cb.parse_us("1.9ms") == 1900 and cb.parse_us("575us") == 575 and cb.parse_us("2.5s") == 2500000
+      and cb.parse_us("x") is None, "latency words")
+
+# The questions: the card and the kind of question have to be the expected ones.
+ask_card = read("bench-question.txt").replace("serial 0x00005948", "serial 0x00005948")
+bench_q = ask_card + "Benchmark the card? Type 'yes': "
+check(cb.bench_question_ok(bench_q, 0x5948), "sd bench's own question")
+check(not cb.bench_question_ok(bench_q, 0x1111), "the question of another card")
+check(not cb.bench_question_ok(bench_q.replace("Benchmark the card?", "Erase the card?"), 0x5948),
+      "another question for the card")
+check(not cb.bench_question_ok(bench_q + "yes\n", 0x5948), "an answered question isn't one waiting")
+check(not cb.bench_question_ok(bench_q.replace("The card: SDU1", "The card: SDU1 (a), serial 0x1, x\nThe card: SDU1"), 0x5948),
+      "two cards named")
+fmt_head = ("The card: SDU1 (maker 0x74, OEM JE, rev 0.2), serial 0x00005948, made 2015-01, 8.0 GB (1 sectors).\n")
+enc_q = ("This erases the whole card (all partitions) and formats it as ext4,\n"
+         "encrypted with a new key that this device keeps. A PC can't read it.\n" + fmt_head +
+         "Erase the card? Type 'yes': ")
+plain_q = ("This erases the whole card (all partitions) and formats it as ext4, not\n"
+           "encrypted: anyone with the card can read it.\n" + fmt_head + "Erase the card? Type 'yes': ")
+check(cb.format_question_ok(enc_q, 0x5948, True) and not cb.format_question_ok(enc_q, 0x5948, False),
+      "the encrypted format's question is not the plain one's")
+check(cb.format_question_ok(plain_q, 0x5948, False) and not cb.format_question_ok(plain_q, 0x5948, True),
+      "the plain format's question is not the encrypted one's")
+check(not cb.format_question_ok(enc_q, 0x7, True), "a format question for another card")
+
+check([cb.mhz_arg(k) for k in (25000, 1000, 75000, 12500, 1001, 10050)] ==
+      ["25", "1", "75", "12.5", "1.001", "10.05"], "sd speed's MHz word")
+check(cb.parse_clocks("10000, 50000,10000") == ([10000, 50000], None), "clocks")
+check(cb.parse_clocks("")[0] == [] and cb.parse_clocks("999")[0] is None
+      and cb.parse_clocks("75001")[0] is None and cb.parse_clocks("fast")[0] is None, "clock limits")
+
+r = cb.Redactor()
+key = "data key: " + "ab" * 32 + "\n"
+got = "".join(r.feed(key[i:i + 7]) for i in range(0, len(key), 7)) + r.flush()
+check(got == "data key: <redacted>\n", f"a key in pieces: {got!r}")
+check(r.feed("card id:  00ff\nsos# ") == "card id:  00ff\nsos# " and r.flush() == "", "other lines pass at once")
+check("ab" * 8 not in cb.scrub("data key: " + "ab" * 32), "scrub")
+
+# all.csv: one header, rows appended, another header refused
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "all.csv")
+    check(cb.check_csv_header(p) is None, "no csv yet")
+    row = cb.csv_row("dev-9", info, res, table, "", "plain", 12.3, "ok")
+    cb.append_csv(p, row)
+    cb.append_csv(p, cb.csv_row("dev-9", info, None, None, 10000, None, None, "FAILED: x"))
+    rows = list(csv.DictReader(open(p)))
+    check(len(rows) == 2 and open(p).read().count("utc,board") == 1, "csv header once")
+    check(rows[0]["cid_name"] == "SDU1" and rows[0]["seq_w_1m_mbps"] == "2.24"
+          and rows[0]["rnd_w_4k_p99_us"] == "40900" and rows[0]["region_at"] == "811008"
+          and rows[0]["enc"] == "encrypted" and rows[0]["fw"] == "c156ec6d4f5f"
+          and rows[0]["format"] == "plain" and rows[0]["format_s"] == "12.3", f"row 1: {rows[0]}")
+    check(rows[1]["status"] == "FAILED: x" and rows[1]["khz_asked"] == "10000"
+          and rows[1]["cid_psn"] == "0x00005948" and rows[1]["seq_w_1m_mbps"] == "", f"row 2: {rows[1]}")
+    check(cb.check_csv_header(p) is None, "this tool's csv can be appended to")
+    with open(p, "w") as f:
+        f.write("a,b\n")
+    check(cb.check_csv_header(p) is not None, "another csv is refused")
+
+
+# --- whole runs against the fake board ---------------------------------------------------------
+tmp = tempfile.mkdtemp(prefix="card-bench-test-")
+bindir = os.path.join(tmp, "bin")
+os.makedirs(bindir)
+with open(os.path.join(bindir, "ssh"), "w") as f:
+    f.write(f'#!/bin/sh\nexec python3 -I "{fake}" "$@"\n')
+os.chmod(os.path.join(bindir, "ssh"), 0o755)
+base_env = {**os.environ, "PATH": bindir + os.pathsep + os.environ["PATH"]}
+for k in ("SOS_BOARD_LOCK_NOW", "SOS_CONSOLE_PASSWORD"):
+    base_env.pop(k, None)
+if "SOS_BOARD_SLOTS" not in base_env or "SOS_BOARDS_CONF" not in base_env:
+    print("FAIL: run through tools/test/card-bench-test.sh (it sets the board slot files)")
+    sys.exit(1)
+
+
+class Result:
+    pass
+
+
+def scenario(name, env=None, args=(), interrupt=False, who="Alice", card="0x00005948"):
+    """Runs the tool on the fake board; returns what it left: status, output, the lines the board
+    was sent, and the out directory."""
+    d = os.path.join(tmp, name)
+    os.makedirs(d)
+    r = Result()
+    r.out_dir, r.fake_log = os.path.join(d, "out"), os.path.join(d, "fake.log")
+    e = {**base_env, "FAKE_STATE": os.path.join(d, "state.json"), "FAKE_LOG": r.fake_log, **(env or {})}
+    cmd = ["python3", "-I", tool, "--who", who, "--board", "bench", "--card", card,
+           "--out", r.out_dir, "--idle-question", "1", "--restore-wait", "8", "--restore-poll", "0.5",
+           "--timeout", "60", *args]
+    p = subprocess.Popen(cmd, env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if interrupt:
+        end = time.monotonic() + 40
+        while time.monotonic() < end and "ANSWER yes" not in (open(r.fake_log).read() if os.path.exists(r.fake_log) else ""):
+            time.sleep(0.2)
+        time.sleep(1)
+        p.send_signal(signal.SIGINT)
+    try:
+        r.output, _ = p.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        r.output, _ = p.communicate()
+        r.output += "\n(killed by the test)"
+    r.status = p.returncode
+    r.sent = open(r.fake_log).read().splitlines() if os.path.exists(r.fake_log) else []
+    return r
+
+
+def commands(r):
+    """What the board was sent, without the answers."""
+    return [l for l in r.sent if not l.startswith(("ANSWER", "CTRL-C")) and l != "logout"]
+
+
+def ends_restored(r, clock="sd speed 25"):
+    c = commands(r)
+    return c[-3:] == [clock, "sd mount", "sd info"]
+
+
+def card_dir(r):
+    ds = [x for x in os.listdir(r.out_dir)] if os.path.isdir(r.out_dir) else []
+    ds = [x for x in ds if x != "all.csv"]
+    return os.path.join(r.out_dir, ds[0]) if len(ds) == 1 else None
+
+
+def rows(r):
+    p = os.path.join(r.out_dir, "all.csv")
+    return list(csv.DictReader(open(p))) if os.path.exists(p) else []
+
+
+plan = {
+    "good": dict(args=["--format", "encrypted", "--clocks", "10000,12500,25000"]),
+    "plain": dict(args=["--format", "plain", "--mb", "16"]),
+    "serial": dict(env={"FAKE_SERIAL": "0x00001111"}, args=["--format", "encrypted"]),
+    "ask-serial": dict(env={"FAKE_ASK_SERIAL": "0x00009999"}),
+    "ask-format": dict(env={"FAKE_ASK_SERIAL": "0x00009999"}, args=["--format", "plain"]),
+    "other-question": dict(env={"FAKE_BENCH_QUESTION": "Wipe the whole card? Type 'yes': "}),
+    "idle-question": dict(env={"FAKE_IDLE_QUESTION": "1"}),
+    "bad-clock": dict(env={"FAKE_FAIL_CLOCK": "10000"}, args=["--clocks", "10000,50000"]),
+    "hang": dict(env={"FAKE_HANG": "1"}, args=["--timeout", "4", "--clocks", "10000"]),
+    "ctrl-c": dict(env={"FAKE_HANG": "1"}, interrupt=True, args=["--clocks", "10000"]),
+    "busy": dict(env={"FAKE_BUSY_MOUNTS": "2"}),
+    "wrong-kind": dict(env={"FAKE_FORMAT_CRYPT": "plain"}, args=["--format", "encrypted"]),
+    "unmounted": dict(env={"FAKE_UNMOUNTED": "1"}),
+}
+# Each holds the slot as Alice (lock.sh take, below); the runs are independent: side by side.
+lock = os.path.join(root, "tools/board/lock.sh")
+subprocess.run([lock, "take", "--who", "Alice", "--expect", "10", "--board", "bench"], env=base_env,
+               capture_output=True, check=True)
+with concurrent.futures.ThreadPoolExecutor(max_workers=len(plan)) as ex:
+    futs = {n: ex.submit(scenario, n, **kw) for n, kw in plan.items()}
+    R = {n: f.result() for n, f in futs.items()}
+
+# the whole run: format, three clocks (the default's among them: run once), results kept
+r = R["good"]
+check(r.status == 0, f"good run: status {r.status}: {r.output[-600:]}")
+c = commands(r)
+check(c[:3] == ["sd info", "sd speed", "sd format"] and "sd format plain" not in c, f"good run's start: {c[:5]}")
+check(c[3:6] == ["sd info", "sd unmount", "sd bench 64"], f"good run's middle: {c[3:8]}")
+check(c[6:] == ["sd speed 10", "sd bench 64", "sd speed 12.5", "sd bench 64", "sd speed 25", "sd mount", "sd info"],
+      f"good run's clocks (25000 is the default: no run of its own), then back: {c[6:]}")
+check(r.sent.count("ANSWER yes") == 4 and "ANSWER no" not in r.sent, f"answers: {r.sent}")
+d = card_dir(r)
+check(d and os.path.basename(d) == "SDU1-0x00005948", f"card dir: {d}")
+logs = [x for x in os.listdir(d) if x.endswith(".log")] if d else []
+check(len(logs) == 1 and logs[0].endswith("Z.log") and len(logs[0]) == len("20261221T000000Z.log"), f"log name: {logs}")
+text = open(os.path.join(d, logs[0])).read() if logs else ""
+for want in ("data key: <redacted>", "Benchmark the card? Type 'yes': yes", "seq write 1 MB", "sd bench: v=1",
+             "Erase the card? Type 'yes': yes"):
+    check(want in text, f"the transcript has {want!r}")
+check("abab" not in text, "the transcript has no key")
+lines = open(os.path.join(d, "results.txt")).read().splitlines() if d else []
+check(len(lines) == 3 and all(l.startswith("sd bench: v=1 ") for l in lines), f"results.txt: {len(lines)} lines")
+rs = rows(r)
+check([x["khz_asked"] for x in rs] == ["", "10000", "12500"] and [x["khz"] for x in rs] == ["25000", "10000", "12500"]
+      and all(x["status"] == "ok" and x["format"] == "encrypted" and x["format_s"] == "12.3" for x in rs)
+      and rs[0]["seq_w_1m_mbps"] == "2.24" and rs[0]["rnd_w_4k_max_us"] == "67200", f"csv: {rs}")
+check("format encrypted: 12.3 s" in r.output and "mounted, writable, 0 errors since init" in r.output
+      and "SDU1 0x00005948" in r.output, f"summary: {r.output[-700:]}")
+
+r = R["plain"]
+check(r.status == 0 and commands(r)[:3] == ["sd info", "sd speed", "sd format plain"]
+      and "sd bench 16" in commands(r) and ends_restored(r), f"plain format: {r.status} {commands(r)}")
+
+# a different card in the board: refused after `sd info`, nothing sent, nothing written
+r = R["serial"]
+check(r.status == 2 and "not 0x00005948" in r.output and "0x00001111" in r.output, f"serial mismatch: {r.status} {r.output[-300:]}")
+check(commands(r) == ["sd info"], f"serial mismatch: only sd info was sent: {commands(r)}")
+check(not os.path.exists(r.out_dir), "serial mismatch: nothing written")
+
+# a question about another card, or another question: 'no', stop, put the card back
+for name in ("ask-serial", "other-question", "idle-question"):
+    r = R[name]
+    check(r.status == 1 and "ANSWER no" in r.sent and "ANSWER yes" not in r.sent,
+          f"{name}: status {r.status}, sent {r.sent}: {r.output[-300:]}")
+    check(ends_restored(r) and commands(r).count("sd bench 64") == 1, f"{name}: stopped, clock and mount back: {commands(r)}")
+    check([x["status"].startswith("FAILED") for x in rows(r)] == [True], f"{name}: the run is on record as failed")
+r = R["ask-format"]
+check(r.status == 1 and "ANSWER yes" not in r.sent and "ANSWER no" in r.sent and "sd unmount" not in r.sent
+      and ends_restored(r), f"a format question about another card: {r.status} {r.sent}")
+
+r = R["bad-clock"]
+rs = rows(r)
+check(r.status == 1 and [x["khz_asked"] for x in rs] == ["", "10000", "50000"]
+      and rs[1]["status"].startswith("FAILED") and "run=failed" in rs[1]["status"] and rs[2]["status"] == "ok"
+      and rs[0]["status"] == "ok" and ends_restored(r), f"a clock that fails: {r.status} {[x['status'] for x in rs]} {commands(r)}")
+check("PROBLEM: 10000 kHz" in r.output, "the failed clock is in the summary")
+
+r = R["hang"]
+check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+      and [x["status"].startswith("FAILED") for x in rows(r)] == [True], f"a bench that never ends: {r.status} {r.sent} {r.output[-300:]}")
+
+r = R["ctrl-c"]
+check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+      and r.sent.count("ANSWER yes") == 1 and "interrupted" in r.output, f"Ctrl-C: {r.status} {r.sent} {r.output[-400:]}")
+
+r = R["busy"]
+check(r.status == 0 and commands(r)[-5:] == ["sd speed 25", "sd mount", "sd mount", "sd mount", "sd info"],
+      f"a card still in use at the end: tried again until it mounted: {r.status} {commands(r)}")
+r = R["wrong-kind"]
+check(r.status == 1 and "crypt: none" in r.output.replace("crypt: plain", "crypt: none") or "asked encrypted" in r.output,
+      f"a format of the other kind: {r.output[-300:]}")
+check(r.status == 1 and ends_restored(r), f"a format of the other kind: restored: {commands(r)}")
+r = R["unmounted"]
+check(r.status == 2 and commands(r) == ["sd info"] and "unmounted by hand" in r.output, f"unmounted at the start: {r.status} {commands(r)}")
+
+# the slot: not held, or held by someone else; nothing is sent
+r = scenario("other-who", who="Bob")
+check(r.status == 2 and "held by 'Alice'" in r.output and not r.sent, f"another holder: {r.status} {r.output}")
+subprocess.run([lock, "release", "--who", "Alice", "--board", "bench"], env=base_env, capture_output=True)
+r = scenario("free", who="Alice")
+check(r.status == 2 and "is free" in r.output and not r.sent and not os.path.exists(r.out_dir), f"free slot: {r.status} {r.output}")
+r = scenario("no-who", who="")
+check(r.status == 2 and "--who" in r.output and not r.sent, f"no --who: {r.status} {r.output}")
+r = scenario("bad-card", who="Alice", card="5948")
+check(r.status == 2 and "--card" in r.output and not r.sent, f"a card without 0x: {r.status} {r.output}")
+r = scenario("bad-clocks", who="Alice", args=["--clocks", "500"])
+check(r.status == 2 and "--clocks" in r.output and not r.sent, f"a clock under 1 MHz: {r.status} {r.output}")
+
+subprocess.run(["rm", "-rf", tmp])
+if failed == 0:
+    print("card-bench: all passed")
+sys.exit(min(failed, 100))

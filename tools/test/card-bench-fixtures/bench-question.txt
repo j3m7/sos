@@ -1,0 +1,5 @@
+The card: SDU1 (maker 0x74, OEM JE, rev 0.2), serial 0x00005948, made 2015-01, 8.0 GB (15794176 sectors).
+EXPERIMENTAL. This writes test data in the volume's free blocks and erases them again.
+Files and the file system are not touched: only blocks no file uses.
+The card is encrypted. The test data is plain, and an erased block reads as garbage:
+anyone with the card can tell which blocks were used.
