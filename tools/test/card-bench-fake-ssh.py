@@ -19,6 +19,8 @@
 #   FAKE_UNMOUNTED=1           the card starts unmounted by hand
 #   FAKE_BUSY_MOUNTS=<n>       the first n `sd mount` say the card is in use
 #   FAKE_FORMAT_CRYPT=plain    `sd format` makes this kind whatever it was asked
+#   FAKE_SPLIT_QUESTION=1      every question's ": " comes 0.4 s after the rest (a split read)
+#   FAKE_SPEED_WRONG=<MHz>:<kHz>  `sd speed <MHz>` says it set <kHz> instead (and sets it)
 
 import json
 import os
@@ -104,7 +106,12 @@ def log(line):
 
 def ask(inp, question):
     """Prints a question and returns the answer line (echoed)."""
-    out(question)
+    if ENV.get("FAKE_SPLIT_QUESTION") and question.endswith(": "):
+        out(question[:-2])
+        time.sleep(0.4)
+        out(": ")
+    else:
+        out(question)
     kind, text = inp.get()
     if kind != "line":
         return None
@@ -210,6 +217,9 @@ def main():
             if not 1000 <= khz <= 75000:
                 out("usage: sd speed [MHz], 1 to 75\n")
             else:
+                wrong = ENV.get("FAKE_SPEED_WRONG", ":").split(":")
+                if words[2] == wrong[0]:
+                    khz = int(wrong[1])
                 st["khz"] = khz
                 if st["by_hand"]:
                     out(f"SPI clock: {khz} kHz from the next mount ('sd mount')\n")

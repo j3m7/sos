@@ -109,6 +109,31 @@ check(cb.parse_clocks("10000, 50000,10000") == ([10000, 50000], None), "clocks")
 check(cb.parse_clocks("")[0] == [] and cb.parse_clocks("999")[0] is None
       and cb.parse_clocks("75001")[0] is None and cb.parse_clocks("fast")[0] is None, "clock limits")
 
+# the restore's clock check: what the reply says is the clock asked, not just some clock
+check(cb.clock_set_ok("SPI clock: 18750 kHz (asked for 20000)\n", 20000), "asked-for form: the asked rate counts")
+check(not cb.clock_set_ok("SPI clock: 25000 kHz (asked for 10000)\n", 25000), "asked-for form: another asked rate")
+check(not cb.clock_set_ok("SPI clock: 25000 kHz (asked for 125000)\n", 25000), "asked-for form: no prefix match")
+check(cb.clock_set_ok("SPI clock: 25000 kHz from the next mount ('sd mount')\n", 25000), "next-mount form")
+check(not cb.clock_set_ok("SPI clock: 12000 kHz from the next mount ('sd mount')\n", 25000), "next-mount form: another rate")
+check(not cb.clock_set_ok("SPI clock: 125000 kHz from the next mount\n", 25000), "next-mount form: no suffix match")
+check(not cb.clock_set_ok("sd: the card is in use by sd format\n", 25000), "no clock line")
+
+# the question is the whole prompt: a read that ends inside it isn't one
+check(cb.QUESTION_RE.search("x\nErase the card? Type 'yes': ") and cb.QUESTION_RE.search("Go on? [y/N] ")
+      and cb.QUESTION_RE.search("Go on? (yes/no)"), "whole prompts are questions")
+check(not cb.QUESTION_RE.search("Erase the card? Type 'yes'") and not cb.QUESTION_RE.search("Erase the card? Type 'yes':")
+      and not cb.QUESTION_RE.search("Erase the card? Type 'yes': yes\n") and not cb.QUESTION_RE.search("Go on? [y/"),
+      "a prompt cut short, or answered, isn't a question yet")
+
+# the CSV's latencies are the result line's exact ones; the table's when the line lacks them
+exact = cb.csv_row("dev-9", info, res, table, "", None, None, "ok")
+check(exact["seq_w_1m_p99_us"] == 453127 and exact["seq_w_1m_max_us"] == 453127
+      and exact["seq_w_512_max_us"] == 18092 and exact["seq_r_512_p99_us"] == 767, f"exact latencies: {exact['seq_w_1m_p99_us']}")
+short = {k: v for k, v in res.items() if k != "seq_w_1m_p99"}
+check(cb.csv_row("dev-9", info, short, table, "", None, None, "ok")["seq_w_1m_p99_us"] == 453000
+      and cb.csv_row("dev-9", info, None, table, "", None, None, "FAILED")["seq_w_1m_max_us"] == 453000,
+      "the table's latency when the line has none")
+
 r = cb.Redactor()
 key = "data key: " + "ab" * 32 + "\n"
 got = "".join(r.feed(key[i:i + 7]) for i in range(0, len(key), 7)) + r.flush()
@@ -126,7 +151,7 @@ with tempfile.TemporaryDirectory() as d:
     rows = list(csv.DictReader(open(p)))
     check(len(rows) == 2 and open(p).read().count("utc,board") == 1, "csv header once")
     check(rows[0]["cid_name"] == "SDU1" and rows[0]["seq_w_1m_mbps"] == "2.24"
-          and rows[0]["rnd_w_4k_p99_us"] == "40900" and rows[0]["region_at"] == "811008"
+          and rows[0]["rnd_w_4k_p99_us"] == "40959" and rows[0]["region_at"] == "811008"
           and rows[0]["enc"] == "encrypted" and rows[0]["fw"] == "c156ec6d4f5f"
           and rows[0]["format"] == "plain" and rows[0]["format_s"] == "12.3", f"row 1: {rows[0]}")
     check(rows[1]["status"] == "FAILED: x" and rows[1]["khz_asked"] == "10000"
@@ -156,7 +181,7 @@ class Result:
     pass
 
 
-def scenario(name, env=None, args=(), interrupt=False, who="Alice", card="0x00005948"):
+def scenario(name, env=None, args=(), interrupt=False, who="Alice", card="0x00005948", broken_stdout=False):
     """Runs the tool on the fake board; returns what it left: status, output, the lines the board
     was sent, and the out directory."""
     d = os.path.join(tmp, name)
@@ -173,13 +198,20 @@ def scenario(name, env=None, args=(), interrupt=False, who="Alice", card="0x0000
         while time.monotonic() < end and "ANSWER yes" not in (open(r.fake_log).read() if os.path.exists(r.fake_log) else ""):
             time.sleep(0.2)
         time.sleep(1)
-        p.send_signal(signal.SIGINT)
+        if broken_stdout:       # the terminal is gone: the reader of stdout and stderr closes first
+            p.stdout.close()
+            time.sleep(0.5)
+        p.send_signal(interrupt if isinstance(interrupt, signal.Signals) else signal.SIGINT)
     try:
-        r.output, _ = p.communicate(timeout=120)
+        if broken_stdout:
+            p.wait(timeout=120)
+            r.output = ""
+        else:
+            r.output, _ = p.communicate(timeout=120)
     except subprocess.TimeoutExpired:
         p.kill()
-        r.output, _ = p.communicate()
-        r.output += "\n(killed by the test)"
+        p.wait()
+        r.output = getattr(r, "output", "") + "\n(killed by the test)"
     r.status = p.returncode
     r.sent = open(r.fake_log).read().splitlines() if os.path.exists(r.fake_log) else []
     return r
@@ -222,6 +254,13 @@ plan = {
     "unmounted": dict(env={"FAKE_UNMOUNTED": "1"}),
     "bench-psn": dict(env={"FAKE_BENCH_PSN": "0x00007777"}),
     "no-default": dict(args=["--no-default", "--clocks", "10000", "--swap"]),
+    "no-default-own": dict(args=["--no-default", "--clocks", "25000"]),
+    "no-default-both": dict(args=["--no-default", "--clocks", "25000,10000"]),
+    "clock-back": dict(env={"FAKE_SPEED_WRONG": "25:12000"}),
+    "split-question": dict(env={"FAKE_SPLIT_QUESTION": "1"}, args=["--format", "plain", "--mb", "16"]),
+    "hup": dict(env={"FAKE_HANG": "1"}, interrupt=signal.SIGHUP, broken_stdout=True, args=["--clocks", "10000"]),
+    "term": dict(env={"FAKE_HANG": "1"}, interrupt=signal.SIGTERM, broken_stdout=True, args=["--clocks", "10000"]),
+    "term-ok": dict(env={"FAKE_HANG": "1"}, interrupt=signal.SIGTERM, args=["--clocks", "10000"]),
 }
 # Each holds the slot as Alice (lock.sh take, below); the runs are independent: side by side.
 lock = os.path.join(root, "tools/board/lock.sh")
@@ -254,7 +293,7 @@ check(len(lines) == 3 and all(l.startswith("sd bench: v=1 ") for l in lines), f"
 rs = rows(r)
 check([x["khz_asked"] for x in rs] == ["", "10000", "12500"] and [x["khz"] for x in rs] == ["25000", "10000", "12500"]
       and all(x["status"] == "ok" and x["format"] == "encrypted" and x["format_s"] == "12.3" for x in rs)
-      and rs[0]["seq_w_1m_mbps"] == "2.24" and rs[0]["rnd_w_4k_max_us"] == "67200", f"csv: {rs}")
+      and rs[0]["seq_w_1m_mbps"] == "2.24" and rs[0]["rnd_w_4k_max_us"] == "67239", f"csv: {rs}")
 check("format encrypted: 12.3 s" in r.output and "mounted, writable, 0 errors since init" in r.output
       and "SDU1 0x00005948" in r.output, f"summary: {r.output[-700:]}")
 
@@ -333,6 +372,37 @@ check(r.status == 0 and c.count("sd bench 64") == 1 and c[-4:] == ["sd speed 25"
       and "safe to swap" in r.output, f"no-default + swap: {r.status} {c} {r.output[-300:]}")
 r = scenario("no-default-alone", who="Alice", args=["--no-default"])
 check(r.status == 2 and "--no-default needs --clocks" in r.output and not r.sent, f"--no-default alone: {r.status} {r.output}")
+
+# --no-default never skips a clock; its own clock alone is the default run: refused, nothing changed
+r = R["no-default-own"]
+check(r.status == 2 and "drop --no-default" in r.output and commands(r) == ["sd info", "sd speed"]
+      and not rows(r), f"--no-default with the board's own clock only: {r.status} {commands(r)} {r.output[-300:]}")
+r = R["no-default-both"]
+c = commands(r)
+check(r.status == 0 and c.count("sd bench 64") == 2 and "sd speed 25" in c[:8] and "sd speed 10" in c
+      and [x["khz"] for x in rows(r)] == ["25000", "10000"] and [x["khz_asked"] for x in rows(r)] == ["25000", "10000"]
+      and ends_restored(r), f"--no-default with the board's own clock and another: {r.status} {c}")
+
+# a board that says another clock than the one asked at the end: said, and exit 1
+r = R["clock-back"]
+check(r.status == 1 and "PROBLEM: the clock wasn't put back to 25000 kHz" in r.output
+      and commands(r)[-3:] == ["sd speed 25", "sd mount", "sd info"], f"clock not put back: {r.status} {r.output[-400:]}")
+
+# a question that arrives in two reads waits for its end: one 'yes' for the format, none 'no'
+r = R["split-question"]
+check(r.status == 0 and "ANSWER no" not in r.sent and r.sent.count("ANSWER yes") == 1 and ends_restored(r),
+      f"a split question: {r.status} {r.sent} {r.output[-300:]}")
+
+# SIGHUP and SIGTERM with stdout and stderr gone: the command stops, the clock and mount come back,
+# the exit is 1 (not Python's 120 for a stdout that can't be flushed)
+for name in ("hup", "term"):
+    r = R[name]
+    check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+          and [x["status"].startswith("FAILED") for x in rows(r)] == [True],
+          f"{name} with a broken stdout: {r.status} {r.sent}")
+r = R["term-ok"]
+check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "interrupted" in r.output,
+      f"SIGTERM: {r.status} {r.sent} {r.output[-300:]}")
 
 subprocess.run(["rm", "-rf", tmp])
 if failed == 0:

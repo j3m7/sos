@@ -68,8 +68,25 @@ CSV_COLUMNS = (["utc", "board", "cid_name", "cid_mid", "cid_oem", "cid_rev", "ci
                [f"{key}_{what}" for key, _ in PATTERNS for what in ("mbps", "p99_us", "max_us")])
 
 # A question the board asks and waits for (the shell's `Type 'yes'` and its kin).
-QUESTION_RE = re.compile(r"(?:Type 'yes'|\(yes/no\)|\[y/N\]|\[Y/n\]|\(y/n\))[^\n]*\Z")
+# The whole prompt, up to the end of what has arrived: a read that ends inside "Type 'yes': " is not
+# a question yet, so the tail's own arrival is waited for, not answered 'no'.
+QUESTION_RE = re.compile(r"(?:Type 'yes': |\(yes/no\)\s*|\[y/N\]\s*|\[Y/n\]\s*|\(y/n\)\s*)\Z")
 IDLE_QUESTION_RE = re.compile(r"[?:] \Z")
+
+
+def out_line(text="", err=False, end="\n"):
+    """print() that never raises: a hung-up terminal or a closed pipe (EIO, EPIPE) must not stop
+    the card from being put back."""
+    stream = sys.stderr if err else sys.stdout
+    try:
+        print(text, file=stream, flush=True, end=end)
+    except (OSError, ValueError):
+        try:    # what the stream still holds would fail again at exit (status 120): point it nowhere
+            fd = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(fd, stream.fileno())
+            os.close(fd)
+        except (OSError, ValueError):
+            pass
 
 
 class Refused(Exception):
@@ -249,6 +266,14 @@ def mhz_arg(khz):
     return str(whole) if not frac else f"{whole}.{frac:03d}".rstrip("0")
 
 
+def clock_set_ok(out, khz):
+    """True when `sd speed <MHz>`'s reply says the clock now asked for is `khz`: "(asked for N)"
+    after a mount (the first number is the rate the divider gives), "N kHz from the next mount"
+    when the card is unmounted by hand."""
+    return re.search(rf"SPI clock: \d+ kHz \(asked for {khz}\)|SPI clock: {khz} kHz from the next "
+                     r"mount", out) is not None
+
+
 def bench_question_ok(text, serial):
     """True when `text` (a command's output up to a waiting question) is `sd bench`'s own question
     for the card with this serial."""
@@ -292,8 +317,12 @@ def csv_row(board, info, res, table, asked_khz, fmt, fmt_s, status):
     for key, _ in PATTERNS:
         t = (table or {}).get(key, {})
         row[f"{key}_mbps"] = t.get("mbps", "")
-        row[f"{key}_p99_us"] = "" if t.get("p99_us") is None else t["p99_us"]
-        row[f"{key}_max_us"] = "" if t.get("max_us") is None else t["max_us"]
+        for what, field in (("p99_us", "p99"), ("max_us", "max")):
+            exact = res.get(f"{key}_{field}", "")       # the result line's exact microseconds
+            if exact.isdigit():
+                row[f"{key}_{what}"] = int(exact)
+            else:                                       # else the table's (rounded down)
+                row[f"{key}_{what}"] = "" if t.get(what) is None else t[what]
     return row
 
 
@@ -493,7 +522,7 @@ class CardBench:
         self.hard_stop = False
 
     def say(self, text):
-        print(f"[{time.strftime('%H:%M:%S')}] {text}", flush=True)
+        out_line(f"[{time.strftime('%H:%M:%S')}] {text}")
 
     def cmd(self, line, timeout=SHORT_S, allow=None, honor_stop=True):
         self.say(f"> {line}")
@@ -663,8 +692,9 @@ class CardBench:
         if self.default_khz:
             try:
                 out = retry(f"sd speed {mhz_arg(self.default_khz)}")
-                if not re.search(rf"SPI clock: {self.default_khz} kHz|SPI clock: \d+ kHz", out):
-                    self.problems.append(f"the clock wasn't put back: {scrub(out.strip()[:150])!r}")
+                if not clock_set_ok(out, self.default_khz):
+                    self.problems.append(f"the clock wasn't put back to {self.default_khz} kHz: "
+                                         f"{scrub(out.strip()[:150])!r}")
             except Exception as e:  # still mount: an unmounted card is worse than a slow one
                 self.problems.append(f"the clock wasn't put back: {e}")
         retry("sd mount")
@@ -692,6 +722,9 @@ class CardBench:
             self.default_khz = self.read_default_clock(self.info)
             self.say(f"card {self.info.get('name')} {serial_text(self.serial)}, "
                      f"{self.info.get('size_mb')} MB, SPI clock {self.default_khz} kHz")
+            if self.a.no_default and self.a.clock_list == [self.default_khz]:
+                raise Refused(f"--no-default with --clocks {self.default_khz} only: that is the "
+                              "board's own clock, the default run: drop --no-default")
             if self.a.format:
                 self.do_format()
             self.slot_ok()
@@ -702,8 +735,11 @@ class CardBench:
             if not self.a.no_default:
                 self.bench_run(None)
             for khz in self.a.clock_list:
-                if khz != self.default_khz:
+                # the default's own run was the first; under --no-default there was none
+                if self.a.no_default or khz != self.default_khz:
                     self.bench_run(khz)
+            if not self.runs:
+                self.problems.append("no bench was run")
             status = 1 if self.problems else 0
         except Refused as e:
             self.say(f"refused: {e}")
@@ -753,30 +789,30 @@ class CardBench:
 
     def summary(self):
         i = self.info
-        print(f"\ncard {i.get('name', '?')} {serial_text(self.serial)}, {i.get('size_mb', '?')} MB, "
+        out_line(f"\ncard {i.get('name', '?')} {serial_text(self.serial)}, {i.get('size_mb', '?')} MB, "
               f"on {self.board_name}; default SPI clock {self.default_khz} kHz")
         if self.a.format:
             fs = "not finished" if self.fmt_s is None else f"{self.fmt_s} s on the board"
-            print(f"  format {self.a.format}: {fs}")
+            out_line(f"  format {self.a.format}: {fs}")
         for run in self.runs:
             res, table = run["res"] or {}, run["table"] or {}
             if run["status"] != "ok":
-                print(f"  {run['label']:>14}: {run['status']}")
+                out_line(f"  {run['label']:>14}: {run['status']}")
                 continue
 
             def v(key, what="mbps"):
                 return table.get(key, {}).get(what, "?")
-            print(f"  {run['label']:>14} (khz={res.get('khz')}): seq write 1 MB {v('seq_w_1m')}, "
-                  f"seq read 1 MB {v('seq_r_1m')}, rand write 4 KB {v('rnd_w_4k')} "
-                  f"(p99 {v('rnd_w_4k', 'p99_us')} us), rand read 4 KB {v('rnd_r_4k')} MB/s")
+            out_line(f"  {run['label']:>14} (khz={res.get('khz')}): seq write 1 MB {v('seq_w_1m')}, "
+                     f"seq read 1 MB {v('seq_r_1m')}, rand write 4 KB {v('rnd_w_4k')} "
+                     f"(p99 {v('rnd_w_4k', 'p99_us')} us), rand read 4 KB {v('rnd_r_4k')} MB/s")
         if self.final:
             ok, why, info = self.final
-            print(f"  card at the end: {'mounted, writable, 0 errors since init' if ok else why}"
-                  f" (since boot: {info.get('boot_failed')} failed, {info.get('boot_retried')} "
-                  f"retried, {info.get('boot_timeouts')} timeouts)")
+            out_line(f"  card at the end: {'mounted, writable, 0 errors since init' if ok else why}"
+                     f" (since boot: {info.get('boot_failed')} failed, {info.get('boot_retried')} "
+                     f"retried, {info.get('boot_timeouts')} timeouts)")
         for p in self.problems:
-            print(f"  PROBLEM: {p}")
-        print(f"  log {self.log_path}\n  csv {os.path.join(self.a.out, 'all.csv')}")
+            out_line(f"  PROBLEM: {p}")
+        out_line(f"  log {self.log_path}\n  csv {os.path.join(self.a.out, 'all.csv')}")
 
 
 def parse_clocks(text):
@@ -854,8 +890,8 @@ def main(argv=None):
         if run.stop:
             raise KeyboardInterrupt
         run.stop = True
-        print("card-bench: Ctrl-C: asking the running command to stop, then putting the card "
-              "back (again: at once)", file=sys.stderr, flush=True)
+        out_line("card-bench: Ctrl-C: asking the running command to stop, then putting the card "
+                 "back (again: at once)", err=True)
     signal.signal(signal.SIGINT, on_sigint)
     signal.signal(signal.SIGTERM, on_sigint)  # TaskStop / kill: put the card back too
     signal.signal(signal.SIGHUP, on_sigint)

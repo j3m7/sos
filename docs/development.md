@@ -736,6 +736,10 @@ tools/board/lock.sh release --who NAME
   (`sd bench` and, with `--format`, `sd format` or `sd format plain`); any other question is
   answered `no` and the run ends. It never gives `sd bench` `whole` or `erase`: the bench writes
   only the free blocks of the volume and erases them again. `--format` erases the whole card.
+- Options: `--no-default` skips the bench at the board's own clock and runs only the `--clocks`
+  (it needs `--clocks`, and a list of the board's own clock alone is refused: that is the default
+  run; with another clock beside it, it runs too). `--swap` unmounts the card at the end, after the
+  mount check, so it can be taken out for the next one. The run exits 1 if no bench ran.
 - Steps: `sd info`, the serial check, `sd format` (timed; its `sd info` must show the card
   mounted, writable and of the asked kind), `sd unmount`, `sd bench <MB>` at the board's own SPI
   clock (`sd speed` says it), and for each of `--clocks` (kHz, 1000 to 75000: `sd speed` takes 1 to
@@ -747,13 +751,15 @@ tools/board/lock.sh release --who NAME
   board's own clock again, `sd mount` and `sd info`; the summary says whether the card is mounted,
   writable and without an error since its init. A bench takes about 13 minutes (64 MB, SPI
   25 MHz) and each long command may take 45; a Ctrl-C asks the running command to stop and puts
-  the card back, a second one ends the script at once.
+  the card back, a second one ends the script at once. SIGTERM and SIGHUP do what the first Ctrl-C
+  does, also when the terminal is gone (output that can't be written is dropped, and the card is
+  still put back). The restore checks that the board's reply names the clock it put back.
 - Output, under `--out` (default `~/slop/card-bench`): `<cid_name>-<serial>/<UTC stamp>.log`, the
   board's raw output (the data key an encrypted format shows is replaced by `<redacted>`: use a
   card that holds nothing); `<cid_name>-<serial>/results.txt`, each `sd bench:` line as printed;
   and `all.csv`, one row for each bench run of every card (cid, size, clock asked and real,
   firmware, encrypted, region, format and its time, status, and each pattern's MB/s, p99 and max
-  latency in microseconds, from the table).
+  latency in microseconds: the result line's exact ones).
 - Exits 0 when everything ran and the card is back clean, 1 when a step failed or the card is not
   clean, 2 when it could not start (no slot, another card, unmounted by hand, bad arguments).
 
