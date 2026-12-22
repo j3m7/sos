@@ -106,6 +106,8 @@ struct fshost {
 // comes later, with the terminal's size, after the views have taken theirs: only from what the
 // heap has above its reserve (heap_alloc_or_reclaim_in()).
 fshost_t *fshost_new(void);
+// What fshost_new() takes, all of it SRAM.
+size_t fshost_size(void);
 // Start the job with `self` as its first view, on the shell's terminal.
 // `prompt`: the view's bottom line, where the host's messages go (an open refused, what a view
 // above said as it closed); NULL for a view without one, which drops them.

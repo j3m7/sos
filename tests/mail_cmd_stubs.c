@@ -20,6 +20,7 @@
 #include "core/random.h"
 #include "core/settings.h"
 #include "edit/edit.h"
+#include "edit/pager.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -762,11 +763,29 @@ void bigjob_end(const void *owner) {
 
 // --- the pager and the editor -----------------------------------------------------------------
 
+// The pager takes what the real one does for a text of 16 KB or more (edit/view.c, #1373), given
+// back at once: its state and its host's, then its window, which keeps the reserve in SRAM.
+#define PAGER_STATE (6 * 1024)
+
+void edit_view_file_need(size_t *state, size_t *window) {
+    *state = PAGER_STATE;
+    *window = heap_bulk_sram(PAGER_WINDOW);
+}
+
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
-    (void)sh;
-    (void)name;
-    W.views++;
-    snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+    W.short_from_call = 0;                  // that shortness is the command's, over by now
+    void *state = heap_alloc(HEAP_EDIT, PAGER_STATE);
+    void *window = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, PAGER_WINDOW);
+    if (window) {
+        W.views++;
+        snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+    } else {
+        shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
+                          "may help)\n", name);
+        shell_job_failed(sh);
+    }
+    heap_release(HEAP_EDIT, window);
+    heap_release(HEAP_EDIT, state);
 }
 
 // The mail reader (mail/reader.c, tested in test_mail_reader.c): what the `mail` command passed.

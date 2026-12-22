@@ -262,14 +262,14 @@ may help)`, N including the 64 KB reserve (the wording of mail_cmd.c's sync chec
 | Action | Said | Need *est.* |
 |---|---|---|
 | open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 81 KB) |
-| read | "to read this message" | render 27.5 + pager 19 = 46.5 KB + reserve (Plus 2 W: the pager's) |
+| read | "to read this message" | the larger of the render, 27.5 KB, and the pager after it, 22 KB, + reserve (Plus 2 W: the pager's state, 6 KB, no reserve) |
 | reply | "to reply" | 60.5 KB + reserve (Plus 2 W: the account's 0.6 KB) |
 | send | "to send" | the build 28.5 KB + reserve (Plus 2 W: 12 KB); the answer, the command's own sum (`answer_yes()`) |
 | sync | the sync's own (`sync_need()`, mail_cmd.c) | 96 KB (Plus 2 W), 142-203 KB (Pico 2 W), and the file system's part |
 | editor | `fsedit_why_text()`: "too big to edit (140 KB, 128 KB at most)" | its own |
 
-The commands typed by hand make the same checks (#1373): the reader's differ only in counting the
-pager it opens after a render. The sync's
+The commands typed by hand make the same checks (#1373): the reader's are the
+commands' own. The render's block is given back before the pager takes its window. The sync's
 admission asks for its largest block in one piece too (#1369); a reader's sync refused for that, or
 after LIST, says the sync's own line; the reader adds nothing. #1370
 (the commands held the state twice; fixed) did not apply: the reader calls `mail_change_*` with no

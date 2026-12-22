@@ -43,6 +43,10 @@ void view_command(shell_t *sh, int argc, char **argv);
 // with a PSRAM pool the pager's window is the pool's, but for a file in /sys or /var/conf (or a
 // `path` path_is_protected() doubts, or one not absolute): SRAM then (docs/design/psram.md §3.3).
 void edit_view_file(shell_t *sh, const char *path, const char *name);
+// The SRAM edit_view_file() takes on a file that isn't protected, for an admission before it:
+// *state, its own and its host's, with no reserve kept, then *window, the most the window takes,
+// over the reserve (0 when it will be in the PSRAM pool).
+void edit_view_file_need(size_t *state, size_t *window);
 // The pager on `len` bytes of text in RAM (copied), shown under `name`: for any command with
 // more text to show than a screen. The copy and the window go to the PSRAM pool on a board with
 // one, whatever the text: not for protected text (a /sys or /var/conf file's, a secret).

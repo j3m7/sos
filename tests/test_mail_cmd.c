@@ -2574,7 +2574,7 @@ TEST(every_admitted_command_runs_through) {
             emptied();
             W.budget = mid;
             CHECK(stub_mail(100000, c->argc, c->argv));
-            if (stub_said("not enough free memory"))
+            if (stub_said(refused))
                 lo = mid;
             else
                 hi = mid;
@@ -2622,6 +2622,8 @@ static bool answered_pushed(void) {
     return strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL;
 }
 
+        char refused[96];                   // the admission's words, not the pager's
+        snprintf(refused, sizeof(refused), "not enough free memory %s (", c->what);
 // A reply sent at its admission's edge: its original is marked. Before #915 the mark was applied
 // with the SMTP connection still open, short of the reserve, and then deleted: \Answered lost.
 TEST(reply_marked_at_the_send_edge) {
@@ -3179,14 +3181,15 @@ static void run_reply(void) {
 
 // With the pool full, each request for it falls back once. On the Plus 2 W: `mail list` loads the
 // folder's state (1); `mail read` loads it, marks the message seen (the change loads it too)
-// and opens the viewer (3); `mail flag` loads it and changes it (2); a send's build
+// and opens the render and the pager (4); `mail flag` loads it and changes it (2); a send's build
 // (1); a reply: its job, the state, the header's fields, the head's strings and the viewer for
-// the quote (5). On the Pico 2 W only the head's strings ask for the pool (phase 3, #1161).
+// the quote (5). On the Pico 2 W only the pager's window and the head's strings ask
+// for the pool (phase 3, #1161).
 TEST(file_blocks_take_the_pool_on_the_plus2_only) {
 #if SOS_BOARD_PLUS2
-    const size_t list = 1, read = 3, flag = 2, build = 1, reply = 5;
+    const size_t list = 1, read = 4, flag = 2, build = 1, reply = 5;
 #else
-    const size_t list = 0, read = 0, flag = 0, build = 0, reply = 1;
+    const size_t list = 0, read = 1, flag = 0, build = 0, reply = 1;
 #endif
     CHECK_EQ(fallbacks_of(true, synced, run_list), list);
     CHECK_EQ(fallbacks_of(true, synced, run_read), read);
@@ -3568,6 +3571,7 @@ TEST(entry_reply_hands_over_and_calls_done) {
     CHECK(strstr(W.cap_text, "draft draft-1") != NULL);     // what the command prints, captured
     CHECK_EQ(W.out_len, 0u);
     CHECK_EQ(W.views, 0u);                  // no pager, no editor: the reader opens its own
+    SRAM_EDGE_BEGIN;
     host_intact();
     lock_is_free();
     // The draft is the command's: addressed, subject, quoted, and its mark names the message.
@@ -3575,6 +3579,7 @@ TEST(entry_reply_hands_over_and_calls_done) {
     size_t got = 0;
     CHECK_EQ(fs_mem_get(DRAFTS "/draft-1", raw, sizeof(raw) - 1, &got), FS_OK);
     raw[got] = '\0';
+    SRAM_EDGE_END;
     CHECK(strstr(raw, "Subject: Re: Third of three") != NULL);
     CHECK(exists_on_card(DRAFTS "/draft-1.re"));
     // Reply to all, by the folder's shown name, another message.

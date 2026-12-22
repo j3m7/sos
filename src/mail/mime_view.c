@@ -431,7 +431,8 @@ static bool out_close(view_t *v) {
     return err == FS_OK;
 }
 
-// Close, release the lock, call done, free. *replaced: done started another job in this shell.
+// Close, release the lock, free, call done: what `done` starts (the pager and its window) finds the
+// render's memory given back (#1373). *replaced: done started another job in this shell.
 static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     shell_t *sh = v->sh;
     in_close(v);
@@ -451,15 +452,18 @@ static void finish(view_t *v, mime_view_status_t st, bool *replaced) {
     char out[PATH_MAX_];
     memcpy(out, v->out, sizeof(out));
     // Did `done` start a job? What runs this step now (view_step, or a line's chain_step) against
-    // what runs after `done`: never (view_step, v), which a chain never has.
+    // what runs after `done`: never (view_step, v), which a chain never has. The new job's block may
+    // lie where v was, so its function tells them apart: `done` starts no render.
     shell_job_fn job = sh->job.fn;
     void *job_arg = sh->job.arg;
-    if (v->done)
-        v->done(sh, st, out, v->arg);
+    mime_view_done_fn done = v->done;
+    void *arg = v->arg;
+    heap_release(HEAP_MAIL, v);
+    if (done)
+        done(sh, st, out, arg);
     // In a line (a chain), the command's step must end when it says so, whatever `done` did.
     if (replaced)
         *replaced = !in_line(sh) && (sh->job.fn != job || sh->job.arg != job_arg);
-    heap_release(HEAP_MAIL, v);
 }
 
 static bool open_out(view_t *v, bool *replaced) {
