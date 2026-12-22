@@ -48,11 +48,16 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
 - **Segment size:** a connection whose segments would be under 536 bytes (`SSH_SEG_MIN`: the
   least of the client's MSS and half the largest window it has offered) is reset at accept, and
   so is one that lowers its MSS later, when the server next sends.
-- **Before the login** a connection has at most 4 segments unacknowledged
-  (`SSH_PRELOGIN_SEGS`); further output waits for the client's ACK. One that ends without a
-  login with output unacknowledged isn't closed but kept like a refused one: closed once the
-  client has it all (the reason, say), reset after 2 s. When both such entries are taken
-  (`SSH_BUSY_MAX_PENDING`) it is reset at once.
+- **Before the login** wolfSSH is given more input only once what it has sent is acknowledged
+  (`prelogin_may_go_on()`), so each reply is sent whole and only one waits at a time. Those
+  connections together, the ones below included, are held to `max_sessions` times three full
+  segments of lwIP's heap (13,860 of 32,000 bytes): one that would pass it waits, and a refused
+  one gets no message. The version line is read a byte at a time, so wolfSSH takes nothing
+  behind it in with it.
+- **Ending without a login:** our side is shut down and the connection is kept like a refused
+  one: closed once the client has closed too and taken everything, reset after 2 s. When both
+  such entries are taken (`SSH_BUSY_MAX_PENDING`) it is reset at once; a client to be refused
+  takes the place of one.
 - **Penalty:** each connection that ends without a login counts against its address
   (`ssh_penalty_t`, 4 addresses tracked), and twice (`SSH_PENALTY_FULL`) if every slot was in use
   then: at `SSH_PENALTY_FAILS` (30) within `SSH_PENALTY_WINDOW_US` (60 s), new connections from it

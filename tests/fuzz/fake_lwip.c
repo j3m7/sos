@@ -97,6 +97,9 @@ struct fake_conn {
     size_t wnd_max;                     // the most it may be: TCP_WND, or what accept held it to
     bool closed_with_rst;               // tcp_close() with less than TCP_WND open: lwIP resets
     bool aborted;                       // the server called tcp_abort(): a reset, pcb freed
+    bool shut;                          // tcp_shutdown() of our side: a FIN queued
+    bool fin_seen;                      // the client's FIN has been given to the server
+    bool left_closing;                  // tcp_close() before it
     size_t unacked, ack_pending;
     size_t seg[TCP_SND_QUEUELEN + 1];   // the send queue's writes, oldest first
     unsigned nseg, segs;                // writes queued; segments they take
@@ -119,6 +122,17 @@ uint64_t time_us_64(void) {
 
 bool fake_lwip_locked(void) {
     return lock_depth > 0;
+}
+
+// The size of the segments tcp_write() cuts into (lwIP's: the MSS, or half the largest window
+// offered where that is less and not 0).
+static size_t seg_size(const struct fake_conn *c) {
+    size_t half = c->pcb->snd_wnd_max / 2, mss = c->pcb->mss;
+    return half && half < mss ? half : mss ? mss : TCP_MSS;
+}
+
+static unsigned segs_for(const struct fake_conn *c, size_t len) {
+    return (unsigned)((len + seg_size(c) - 1) / seg_size(c));
 }
 
 static void need_lock(void) {
@@ -286,7 +300,7 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     (void)flags;
     need_lock();
     struct fake_conn *c = conn_of(pcb);
-    if (c->closed)
+    if (c->closed || c->shut)
         die("tcp_write after tcp_close");
     if (c->fail[FAKE_FAIL_WRITE]) {
         c->fail[FAKE_FAIL_WRITE]--;
@@ -294,7 +308,7 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags) {
     }
     if (!len)
         return ERR_OK;
-    unsigned need = ((unsigned)len + TCP_MSS - 1) / TCP_MSS;
+    unsigned need = segs_for(c, len);
     if (len > TCP_SND_BUF - c->unacked || c->segs + need > TCP_SND_QUEUELEN)
         return ERR_MEM;                 // lwIP tcp_write_checks()
     if (c->out_len < FAKE_OUT_MAX) {
@@ -356,7 +370,9 @@ err_t tcp_close(struct tcp_pcb *pcb) {
     // lwIP tcp_close_shutdown(): an open connection whose window isn't all open (TCP_WND) is
     // reset, as one with data the application never took. pcb->rcv_wnd is the fake's count
     // plus whatever the caller gave back before closing.
-    if (!c->listener)
+    if (!c->listener && !c->fin_seen)
+        c->left_closing = true;
+    if (!c->listener && !c->shut)
         c->closed_with_rst = pcb->rcv_wnd != TCP_WND;
     if (c->listener || !c->close_later) {
         if (c->listener)
@@ -366,6 +382,26 @@ err_t tcp_close(struct tcp_pcb *pcb) {
         c->closed = true;
         c->free_at_irq = true;
     }
+    return ERR_OK;
+}
+
+// lwIP tcp_shutdown(pcb, 0, 1): a FIN behind what is queued (one byte of the sequence space, a
+// segment of its own here); the receive side stays open.
+err_t tcp_shutdown(struct tcp_pcb *pcb, int shut_rx, int shut_tx) {
+    need_lock();
+    struct fake_conn *c = conn_of(pcb);
+    if (shut_rx || !shut_tx)
+        die("tcp_shutdown: only our side is modelled");
+    if (c->closed || c->shut)
+        die("tcp_shutdown after tcp_close");
+    if (c->fail[FAKE_FAIL_CLOSE]) {
+        c->fail[FAKE_FAIL_CLOSE]--;
+        return ERR_MEM;
+    }
+    c->shut = true;
+    c->unacked++;
+    c->seg[c->nseg++] = 1;
+    c->segs++;
     return ERR_OK;
 }
 
@@ -490,11 +526,21 @@ void fake_irq(void) {
             }
             c->segs = 0;
             for (unsigned k = 0; k < c->nseg; k++)
-                c->segs += (unsigned)((c->seg[k] + TCP_MSS - 1) / TCP_MSS);
+                c->segs += segs_for(c, c->seg[k]);
             if (c->sent)
                 c->sent(c->arg, c->pcb, (u16_t)n);
             if (!c->pcb || c->closed)
                 continue;
+        }
+        // Both FINs in and ours acknowledged, the client's first (LAST_ACK): lwIP frees the pcb
+        // and, its receive side not closed, says so with ERR_CLSD.
+        if (c->shut && c->fin_seen && !c->unacked) {
+            tcp_err_fn errf = c->err;
+            void *arg = c->arg;
+            free_pcb(c);
+            if (errf)
+                errf(arg, -15 /* ERR_CLSD */);
+            continue;
         }
         if (c->held) {
             struct pbuf *p = c->held;
@@ -516,6 +562,7 @@ void fake_irq(void) {
         }
         if (c->fin_pending && !c->held && !c->rx_len) {
             c->fin_pending = false;
+            c->fin_seen = true;
             if (c->recv)
                 c->recv(c->arg, c->pcb, NULL, ERR_OK);
         }
@@ -631,6 +678,14 @@ void fake_time(uint64_t us) {
 
 bool fake_conn_closed_with_rst(const fake_conn_t *c) {
     return c->closed_with_rst;
+}
+
+bool fake_conn_shut(const fake_conn_t *c) {
+    return fake_conn_open(c) && c->shut;
+}
+
+bool fake_conn_left_closing(const fake_conn_t *c) {
+    return c->left_closing;
 }
 
 bool fake_conn_aborted(const fake_conn_t *c) {

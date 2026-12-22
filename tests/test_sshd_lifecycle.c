@@ -475,7 +475,7 @@ static bool open_after_announcing(uint32_t len, uint8_t net) {
         fake_all_ack();
         sh_pass();
     }
-    bool open = fake_conn_open(c);
+    bool open = fake_conn_open(c) && !fake_conn_shut(c);   // neither closed nor being closed
     sh_destroy();
     fake_all_hang_up();
     fake_irq();
@@ -654,71 +654,125 @@ static fake_conn_t *grace_over_unacked(uint8_t net) {
     return c;
 }
 
-// It is reset after the time a refused one has; one that takes what it was sent is closed, and
-// one that hangs up without doing so is reset.
-TEST(never_logged_in_is_reset_unless_all_is_taken) {
-    fake_conn_t *c = grace_over_unacked(63);
-    CHECK(fake_conn_open(c) && sh_server()->busy_pending == 1);
+// Shut down and kept: not closed while the client's side is still open.
+static void kept(const fake_conn_t *c) {
+    CHECK(fake_conn_open(c) && fake_conn_shut(c));
+    CHECK(!fake_conn_left_closing(c));
+}
+
+static void reset_after_the_time(const fake_conn_t *c) {
     fake_time(3 * 1000 * 1000);
     fake_irq();
     CHECK(!fake_conn_open(c) && fake_conn_aborted(c));
+    CHECK(!fake_conn_left_closing(c));
     CHECK_EQ(sh_server()->busy_pending, 0);
-    take_down();
+}
 
-    c = grace_over_unacked(64);
+// A connection that ends without a login is closed only once the client has closed too and
+// taken everything; otherwise it is reset after the time a refused one has.
+TEST(ends_without_a_login_through_an_entry) {
+    // Everything acknowledged, but not our FIN.
+    fake_conn_t *c = grace_over_unacked(63);
+    kept(c);
     fake_ack(c, fake_conn_unacked(c) - 1);
     fake_irq();
-    CHECK(fake_conn_open(c));                           // not all of it yet
-    fake_ack(c, 1);
+    kept(c);
+    reset_after_the_time(c);
+    take_down();
+
+    // All of it acknowledged, the client's side still open.
+    c = grace_over_unacked(64);
+    fake_ack(c, fake_conn_unacked(c));
+    fake_irq();
+    kept(c);
+    reset_after_the_time(c);
+    take_down();
+
+    // And its FIN then: closed.
+    c = grace_over_unacked(65);
+    fake_ack(c, fake_conn_unacked(c));
+    fake_fin(c);
     fake_irq();
     CHECK(!fake_conn_open(c) && !fake_conn_aborted(c) && !fake_conn_closed_with_rst(c));
+    CHECK(!fake_conn_left_closing(c));
     CHECK_EQ(sh_server()->busy_pending, 0);
     take_down();
 
-    c = grace_over_unacked(65);
+    // Its FIN with ours not taken: reset.
+    c = grace_over_unacked(66);
     fake_fin(c);
     fake_irq();
     CHECK(!fake_conn_open(c) && fake_conn_aborted(c));
     CHECK_EQ(sh_server()->busy_pending, 0);
     take_down();
 
-    // With everything acknowledged by then it is closed, as before.
-    sh_begin(SH_FRESH);
-    c = fake_connect(IP4(10, 0, 66, 1), 58400);
-    fake_data(c, version_line, sizeof(version_line) - 1, 1);
-    run_for(31);
-    CHECK(!fake_conn_open(c) && !fake_conn_aborted(c));
-    take_down();
+    // The client closing first, while it is the session's.
+    for (unsigned acks = 0; acks < 2; acks++) {
+        sh_begin(SH_FRESH);
+        c = fake_connect(IP4(10, 0, 67, 1), 58400);
+        fake_data(c, version_line, sizeof(version_line) - 1, 1);
+        sh_pass();
+        fake_fin(c);
+        for (int p = 0; p < 3; p++)
+            sh_pass();
+        CHECK_EQ(cstate(0), CS_NONE);
+        CHECK(!fake_conn_left_closing(c));
+        if (acks) {
+            fake_ack(c, fake_conn_unacked(c));
+            fake_irq();
+            CHECK(!fake_conn_open(c) && !fake_conn_aborted(c));
+            CHECK_EQ(sh_server()->busy_pending, 0);
+        } else {
+            kept(c);
+            reset_after_the_time(c);
+        }
+        take_down();
+    }
 }
 
-// Only so many are kept that way: the next is reset at once. Taking the server down leaves none.
+// Only so many are kept that way: the next is reset at once. A client to be refused takes the
+// place of one. Taking the server down leaves none.
 TEST(no_room_to_keep_it_resets_at_once) {
     fake_conn_t *c[3];
-    fill_slots(67, 58500, c);
+    fill_slots(68, 58500, c);
     for (int p = 0; p < 4; p++)
         sh_pass();
     fake_time(31 * 1000 * 1000);
     sh_pass();
-    unsigned kept = 0, reset = 0;
+    unsigned n = 0, reset = 0;
     for (unsigned i = 0; i < 3; i++) {
         CHECK_EQ(cstate(i), CS_NONE);
+        CHECK(!fake_conn_left_closing(c[i]));
         if (fake_conn_open(c[i]))
-            kept++;
+            n++;
         else if (fake_conn_aborted(c[i]))
             reset++;
     }
-    CHECK_EQ(kept, (unsigned)SSH_BUSY_MAX_PENDING);
+    CHECK_EQ(n, (unsigned)SSH_BUSY_MAX_PENDING);
     CHECK_EQ(reset, 3u - SSH_BUSY_MAX_PENDING);
+
+    // With the slots taken again, the next is told so.
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(fake_connect(IP4(10, 0, 69, 1 + i), (uint16_t)(58550 + i)) != NULL);
+        sh_pass();
+    }
+    CHECK_EQ(sh_server()->busy_pending, (unsigned)SSH_BUSY_MAX_PENDING);
+    fake_conn_t *r = fake_connect(IP4(10, 0, 69, 9), 58559);
+    fake_irq();
+    for (unsigned i = 0; i < 3; i++)
+        slot(i)->auth_key_len = 51;
+    sh_pass();
+    CHECK(r != NULL && sent_to(r) > 0);
     sh_destroy();
     for (unsigned i = 0; i < 3; i++)
         CHECK(!fake_conn_open(c[i]));
-    fake_lwip_reset(false);
+    fake_lwip_reset(true);
 }
 
 // A refused client that hangs up without having taken the message is reset.
 TEST(refused_client_that_takes_nothing_is_reset) {
     sh_begin(SH_FRESH);
-    fake_conn_t *r = refused_one(68, 58600);
+    fake_conn_t *r = refused_one(70, 58600);
     fake_fin(r);
     fake_irq();
     CHECK(!fake_conn_open(r) && fake_conn_aborted(r));
@@ -726,9 +780,9 @@ TEST(refused_client_that_takes_nothing_is_reset) {
     take_down();
 }
 
-// Before the login at most 4 segments wait for an ACK, whatever the client sends: here forty
+// Before the login more input is taken only once what was sent is acknowledged: here forty
 // messages the server answers one by one.
-TEST(output_before_login_waits_for_acks) {
+TEST(input_before_login_waits_for_acks) {
     static uint8_t in[sizeof(version_line) - 1 + 40 * 16];
     memcpy(in, version_line, sizeof(version_line) - 1);
     for (unsigned i = 0; i < 40; i++) {
@@ -738,25 +792,120 @@ TEST(output_before_login_waits_for_acks) {
         p[4] = 10;                                      // padding
         p[5] = 8;                                       // the message
     }
+    for (unsigned logged_in = 0; logged_in < 2; logged_in++) {
+        sh_begin(SH_FRESH);
+        fake_conn_t *c = fake_connect(IP4(10, 0, 71, 1), 58700);
+        fake_data(c, in, sizeof in, 1);
+        if (logged_in)
+            slot(0)->auth_key_len = 51;                 // a key has been verified
+        for (int p = 0; p < 100; p++)
+            sh_pass();
+        CHECK(fake_conn_open(c));
+        if (logged_in) {                                // no such wait
+            CHECK(tcp_sndqueuelen(slot(0)->client) > 8);
+        } else {                                        // our version line and KEXINIT
+            CHECK_EQ(tcp_sndqueuelen(slot(0)->client), 2);
+            for (unsigned k = 0; k < 3; k++) {          // then one answer for each ACK
+                size_t before = sent_to(c);
+                fake_ack(c, fake_conn_unacked(c));
+                for (int p = 0; p < 10; p++)
+                    sh_pass();
+                CHECK(sent_to(c) > before);
+                CHECK_EQ(tcp_sndqueuelen(slot(0)->client), 1);
+            }
+        }
+        take_down();
+    }
+}
+
+// All connections before their login together are held to a share of lwIP's heap: with it
+// used up, the next waits; with only two others stalled it doesn't.
+TEST(connections_before_login_share_a_bound) {
     sh_begin(SH_FRESH);
-    fake_conn_t *c = fake_connect(IP4(10, 0, 69, 1), 58700);
-    fake_data(c, in, sizeof in, 1);
-    for (int p = 0; p < 100; p++)
+    fake_conn_t *c[4];
+    for (unsigned i = 0; i < 4; i++) {
+        if (i == 2) {                                   // the first two end, and are kept
+            fake_time(31 * 1000 * 1000);
+            sh_pass();
+            CHECK_EQ(sh_server()->busy_pending, 2);
+        }
+        c[i] = fake_connect(IP4(10, 0, 72, 1 + i), (uint16_t)(58800 + i));
+        fake_data(c[i], version_line, sizeof(version_line) - 1, 1);
+        for (int p = 0; p < 4; p++)
+            sh_pass();
+    }
+    // c[2] has had our KEXINIT; c[3] only the version line, its own not read.
+    CHECK(fake_conn_unacked(c[2]) > fake_conn_unacked(c[3]));
+    size_t before = sent_to(c[3]);
+    fake_ack(c[3], fake_conn_unacked(c[3]));
+    for (int p = 0; p < 4; p++)
         sh_pass();
-    CHECK(fake_conn_open(c));
-    CHECK_EQ(tcp_sndqueuelen(slot(0)->client), 4);
-    size_t before = sent_to(c);
-    fake_all_ack();                                     // and the rest follows
-    for (int p = 0; p < 10; p++)
+    CHECK_EQ(sent_to(c[3]), before);
+    fake_time(3 * 1000 * 1000);                         // the two kept ones are reset
+    fake_irq();
+    CHECK_EQ(sh_server()->busy_pending, 0);
+    for (int p = 0; p < 4; p++)
         sh_pass();
-    CHECK(sent_to(c) > before);
-    CHECK(tcp_sndqueuelen(slot(0)->client) <= 4);
+    CHECK(sent_to(c[3]) > before);
     take_down();
 }
 
+// The reply to the client's NEWKEYS carries the server's extensions, with small segments and
+// the first messages acknowledged late.
+TEST(extensions_are_sent_with_small_segments) {
+    static uint8_t in[16384];
+    char path[512];
+    snprintf(path, sizeof path, "%s/seed-login-kex-mlkem768x25519-sha256", SSH_SEEDS);
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    size_t n = fread(in, 1, sizeof in, f);
+    fclose(f);
+    const uint8_t *nl = memchr(in, '\n', n);
+    CHECK(nl != NULL);
+    if (!nl)
+        return;
+    size_t a = (size_t)(nl - in) + 1;                   // the version line, then KEXINIT
+    size_t first = a + 4 + ((size_t)in[a + 2] << 8 | in[a + 3]);
+    static const uint16_t sizes[] = {536, 700, 1460};
+    for (unsigned k = 0; k < 3; k++) {
+        sh_begin(SH_FRESH);
+        fake_client_segments(sizes[k], 65535);
+        fake_conn_t *c = fake_connect(IP4(10, 0, 73, 1), 58900);
+        fake_data(c, in, first, 1);
+        for (int p = 0; p < 20; p++)
+            sh_pass();                                  // nothing acknowledged
+        fake_data(c, in + first, n - first, 1);
+        for (int p = 0; p < 600 && sh_reached() < SH_LOGIN; p++) {
+            sh_pass();
+            if (p % 5 == 4)
+                fake_ack(c, fake_conn_unacked(c));
+        }
+        CHECK_EQ(sh_reached(), SH_LOGIN);
+        // The first encrypted message follows our NEWKEYS (21): EXT_INFO, 132 bytes of it.
+        size_t len = 0;
+        const uint8_t *out = fake_conn_output(c, &len);
+        const uint8_t *p = memchr(out, '\n', len);
+        CHECK(p != NULL);
+        size_t at = p ? (size_t)(p - out) + 1 : len, plen = 0;
+        while (at + 6 < len) {
+            plen = (size_t)out[at + 2] << 8 | out[at + 3];
+            bool newkeys = out[at + 5] == 21;
+            at += 4 + plen;
+            if (newkeys)
+                break;
+        }
+        CHECK(at + 4 < len);
+        if (at + 4 < len)
+            CHECK_EQ(4 + ((size_t)out[at + 2] << 8 | out[at + 3]) + 16, (size_t)132);
+        take_down();
+    }
+}
+
 // A recorded OpenSSH login (tests/fuzz/corpus/ssh) whose client acknowledges a little at a
-// time: it gets there, and never with more than 4 segments waiting before the login. The
-// logged-in session, ending with output unacknowledged, is closed, not reset.
+// time: it gets there. The logged-in session takes the rest of the recording with output
+// unacknowledged, and ending so is closed, not reset.
 TEST(slow_acks_still_log_in_and_a_session_is_closed) {
     static const char *const seeds[] = {"seed-login-shell", "seed-login-kex-mlkem768x25519-sha256"};
     for (unsigned k = 0; k < 2; k++) {
@@ -773,18 +922,12 @@ TEST(slow_acks_still_log_in_and_a_session_is_closed) {
         fake_client_segments(536, 65535);
         fake_conn_t *c = fake_connect(IP4(10, 0, 70, 1), 58800);
         fake_data(c, in, n, 1);
-        unsigned most = 0;
         for (int p = 0; p < 400 && sh_reached() < SH_LOGIN; p++) {
             sh_pass();
-            if (slot(0)->cstate == CS_ACCEPT && slot(0)->client) {
-                unsigned q = tcp_sndqueuelen(slot(0)->client);
-                most = q > most ? q : most;
-            }
             if (p % 4 == 3)
                 fake_ack(c, 100);
         }
         CHECK_EQ(sh_reached(), SH_LOGIN);
-        CHECK_EQ(most, 4u);
         // (the recording goes on to end the session)
         for (int p = 0; p < 4 && fake_conn_open(c); p++)
             sh_pass();
@@ -817,10 +960,12 @@ int main(void) {
     RUN(refusal_carries_reason_12);
     RUN(small_segments_are_refused);
     RUN(segments_lowered_after_accept_are_reset);
-    RUN(never_logged_in_is_reset_unless_all_is_taken);
+    RUN(ends_without_a_login_through_an_entry);
     RUN(no_room_to_keep_it_resets_at_once);
     RUN(refused_client_that_takes_nothing_is_reset);
-    RUN(output_before_login_waits_for_acks);
+    RUN(input_before_login_waits_for_acks);
+    RUN(connections_before_login_share_a_bound);
+    RUN(extensions_are_sent_with_small_segments);
     RUN(slow_acks_still_log_in_and_a_session_is_closed);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

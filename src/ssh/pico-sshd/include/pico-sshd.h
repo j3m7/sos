@@ -166,6 +166,7 @@ typedef struct ssh_session_t {
 	volatile bool send_blocked;        /* the last send was refused with nothing of the session
 	                                      queued in TCP (lwIP's heap short): no sent callback
 	                                      will come, so the poll retries it (#1225) */
+	bool held_back;                    /* before the login, waiting to take more input */
 	volatile bool peer_closed;         /* (irq) client closed or connection failed */
 	volatile bool setup_pending;       /* (irq) accepted; wolfSSH session not created yet */
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
@@ -204,11 +205,12 @@ typedef struct ssh_session_t {
 
 
 /* A connection with no session still open (busy_pcb_t.pcb): a refused one, or one that ended
-   before its login with output unacknowledged. And its server: the lwIP callbacks' arg, so
+   before its login. And its server: the lwIP callbacks' arg, so
    ssh_server_close() can find and abort it before the server is freed (#485). */
 typedef struct {
 	struct ssh_server_t *st;
 	struct tcp_pcb *pcb;               /* NULL: slot free */
+	bool ended;                        /* not a refused one: makes room for one */
 } busy_pcb_t;
 
 /* SSH Server Instance */

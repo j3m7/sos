@@ -95,6 +95,7 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *dataptr, u16_t len, u8_t apifla
 err_t tcp_output(struct tcp_pcb *pcb);
 void tcp_recved(struct tcp_pcb *pcb, u16_t len);
 err_t tcp_close(struct tcp_pcb *pcb);
+err_t tcp_shutdown(struct tcp_pcb *pcb, int shut_rx, int shut_tx);
 void tcp_abort(struct tcp_pcb *pcb);
 void tcp_nagle_disable(struct tcp_pcb *pcb);
 #define TF_ACK_NOW 0x02U
