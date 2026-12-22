@@ -461,6 +461,39 @@ static bool slow_step(shell_t *s, void *arg, bool cancel) {
     return true;
 }
 
+// "room <n>": waits for n bytes of output room before each of its three lines, as cp, mv, mkdir
+// and rm wait before each name.
+static int room_need, room_lines;
+
+static bool room_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!shell_job_room(s, room_need))
+        return true;
+    shell_printf(s, "room line %d\n", ++room_lines);
+    return room_lines < 3;
+}
+
+// "long <n> <size>": n messages of size bytes ("aaa...end<i>" and a newline), each after a wait for
+// room as cp's; between two, 20 dashes with no newline, so the next starts in a line begun.
+static int long_n, long_size, long_said;
+
+static bool long_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!shell_job_room(s, 768))
+        return true;
+    char text[600];
+    memset(text, 'a', sizeof(text));
+    snprintf(text + long_size - 6, 7, "end%02u\n", (unsigned)++long_said % 100u);
+    shell_write(s, text, (size_t)long_size);
+    if (long_said < long_n)
+        shell_write(s, "--------------------", 20);
+    return long_said < long_n;
+}
+
 static void ask_answer(shell_t *s, char *answer, void *arg) {
     (void)s;
     (void)answer;
@@ -523,6 +556,19 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         shell_ask(s, "sure? ", false, ask_answer, NULL);
         return true;
     }
+    if (!strcmp(argv[0], "room")) {
+        room_need = atoi(argv[1]);
+        room_lines = 0;
+        shell_run_job(s, room_step, NULL);
+        return true;
+    }
+    if (!strcmp(argv[0], "long")) {
+        long_n = atoi(argv[1]);
+        long_size = atoi(argv[2]);
+        long_said = 0;
+        shell_run_job(s, long_step, NULL);
+        return true;
+    }
     if (!strcmp(argv[0], "flood")) {
         for (int i = 0; i < 50; i++)
             shell_printf(s, "line %d\n", i);
@@ -551,7 +597,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -1185,6 +1231,73 @@ TEST(output_rate_limit_and_long_lines) {
     CHECK(in_log("0000007\n"));
     CHECK(log_lines == 5);          // the record of the run asked, started, two parts, ended
     cron_reset();
+}
+
+// A command that waits for more output room than cron's channel ever offers still runs (#1377):
+// cp and mv ask for 768 bytes, sha256sum for 1024, longer paths would ask for more.
+// In a script too. While the second's lines are used up it waits, and loses none.
+TEST(a_command_that_wants_much_room_runs) {
+    static const int needs[] = {480, 481, 512, 576, 768, 1024, 1536, 4096};
+    for (size_t i = 0; i < sizeof(needs) / sizeof(needs[0]); i++) {
+        fresh();
+        char line[64];
+        snprintf(line, sizeof(line), "cron add every 1h -- room %d", needs[i]);
+        CHECK(says(&con, &con_chan, line, "added"));
+        log_clear();
+        CHECK(run_now(1));
+        pass(5);
+        CHECK(in_log("cron 1: room line 3\n"));
+        CHECK(in_log("ended: ok"));
+        CHECK(!cron_task_running());
+    }
+    fresh();
+    ff_put("/var/conf/room.sh", "flood\nroom 768\n");
+    CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/room.sh", "added"));
+    log_clear();
+    CHECK(run_now(1));
+    for (int i = 0; i < 10; i++)
+        cron_poll();                    // the same second: flood has used its lines
+    CHECK(!strstr(logged, "room line"));
+    CHECK(cron_task_running());
+    pass(5);
+    CHECK(in_log("cron 1: ... (40 lines not logged)"));
+    CHECK(in_log("cron 1: room line 1\ncron 1: room line 2\ncron 1: room line 3\n"));
+    CHECK(in_log("ended: ok"));
+    CHECK(!cron_task_running());
+    cron_reset();
+}
+
+// Messages of several log lines, each after a wait for room, lose none of them to the rate limit:
+// there is room only while the second has the lines left that 480 bytes may take, one more when a
+// line is begun. Used up with nothing written since, the room comes back with the next second.
+TEST(paced_messages_of_several_lines_lose_none) {
+    static const struct {
+        const char *script;
+        int n;
+    } runs[] = {
+        {"long 8 250\n", 8},                            // 3 log lines each
+        {"say one\nsay two\nlong 4 480\n", 4},          // 4, and 5 after the dashes
+    };
+    for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+        fresh();
+        ff_put("/var/conf/long.sh", runs[i].script);
+        CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/long.sh", "added"));
+        log_clear();
+        CHECK(run_now(1));
+        for (int k = 0; k < 20; k++)
+            cron_poll();                // the same second: some of them, then it waits
+        CHECK(cron_task_running());
+        CHECK(!strstr(logged, "not logged"));
+        pass(10);
+        CHECK(in_log("ended: ok"));
+        CHECK(!strstr(logged, "not logged"));
+        for (int k = 1; k <= runs[i].n; k++) {
+            char end[16];
+            snprintf(end, sizeof(end), "end%02d\n", k);
+            CHECK(in_log(end));
+        }
+        cron_reset();
+    }
 }
 
 TEST(cron_off_persists_and_off_stop) {
@@ -2818,6 +2931,8 @@ TEST_MAIN(
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);
+    RUN(a_command_that_wants_much_room_runs);
+    RUN(paced_messages_of_several_lines_lose_none);
     RUN(cron_off_persists_and_off_stop);
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);

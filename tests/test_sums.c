@@ -132,6 +132,13 @@ int shell_write_space(shell_t *sh) {
     return space;
 }
 
+// As shell_core.c's: no more is asked for than the output offers when empty (space_max).
+static int space_max = 1024;
+
+bool shell_has_room(shell_t *s, int need) {
+    return shell_write_space(s) >= (need < space_max ? need : space_max);
+}
+
 // Messages reach the terminal too (out, in order with the output), and are also kept apart in
 // err, so a test can tell them from output.
 static char err[4096];
@@ -272,7 +279,7 @@ static void setup(void) {
     cred_calls = 0;
     cred_shell = NULL;
     holders = 0;
-    space = 1024;
+    space = space_max = 1024;
     cancel_at = cd_at = 0;
     swap_at = 0;
     tick = 1000;
@@ -476,6 +483,19 @@ TEST(output_waits_for_room) {
     cancel_at = 0;
     run("sha256sum abc");
     CHECK_OUT(ABC256 "  abc\n");
+}
+
+// An output that never offers a line's OUT_ROOM (cron's log: 480) is enough (#1377), printing and
+// checking.
+TEST(an_output_with_little_room_is_enough) {
+    setup();
+    space = space_max = 480;
+    run("sha256sum abc nope");
+    CHECK(!strncmp(out, ABC256 "  abc\n", strlen(ABC256 "  abc\n")));
+    CHECK(strstr(err, "sha256sum: nope: ") != NULL);
+    card_add("/list", ABC256 "  abc\n");
+    run("sha256sum -c list");
+    CHECK(strstr(out, "abc: OK\n") != NULL);
 }
 
 TEST(ctrl_c_stops_a_hash) {
@@ -830,6 +850,7 @@ TEST_MAIN(
     RUN(a_name_with_a_colon_is_an_invalid_name);
     RUN(setup_refusals_fail_the_command);
     RUN(output_waits_for_room);
+    RUN(an_output_with_little_room_is_enough);
     RUN(ctrl_c_stops_a_hash);
     RUN(usage_and_options);
     RUN(check_says_each_result_and_sums_them_up);
