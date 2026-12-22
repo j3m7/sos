@@ -356,6 +356,7 @@ CASE(de_inode_outside) { w32(leaf(), 0x00FFFFFF); }
 CASE(de_inode_reserved) { w32(leaf(), 5); }
 CASE(de_inode_free) { w32(leaf(), 16000); }
 CASE(de_no_type) { w8(entry_of(2, dir) + 7, 0); }
+CASE(ib_journal_free) { bit(blk(r32(desc(0) + 4)), 7, false); }
 CASE(ib_root_free) { bit(blk(r32(desc(0) + 4)), 1, false); }
 CASE(de_second_dot) { w8(leaf() + 6, 1); w8(leaf() + 8, '.'); }
 
@@ -447,6 +448,7 @@ static const struct {
     C(de_slash, "has a '/' or a zero"),
     C(de_type, "has type 1"),
     C(de_no_type, NO_TYPE),
+    C(ib_journal_free, "the journal (inode 8) is free"),
     C(ib_root_free, "the root directory (inode 2) is free"),
     C(de_inode_outside, "which no file can have"),
     C(de_inode_reserved, "which no file can have"),
@@ -679,6 +681,12 @@ TEST(room_and_doubt) {
         CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
         mend();
     }
+    bit(blk(r32(desc(0) + 4)), 7, false);       // the journal
+    w16(desc(0) + 0x0E, r16(desc(0) + 0x0E) + 1u);
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
     w8(entry_of(2, plain) + 7, 0);              // a file's entry of type 0 is sound
     CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
     CHECK_EQ(chk.problems, 0);

@@ -438,6 +438,10 @@ static bool group_inodes(fscheck_t *c, uint32_t g, const group_t *gr) {
         problem(c, "the root directory (inode 2) is free by the inode bitmap: it isn't checked");
         doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
     }
+    if (g == 0 && !bit_set(bm, JOURNAL_INO - 1)) {      // no directory names it, to show it
+        problem(c, "the journal (inode 8) is free by the inode bitmap: it isn't checked");
+        doubt(c, FSCHECK_UNSURE_BLOCKS);
+    }
     for (uint32_t i = c->inodes_per_group; i < 8 * BLOCK; i++)
         if (!bit_set(bm, i)) {
             problem(c, "group %u: its inode bitmap shows inodes past its last one free",
@@ -592,6 +596,8 @@ static void entry(fscheck_t *c, uint64_t lblk, uint32_t at, const uint8_t *e) {
         break;
     }
     named(c, ino, (mode & MODE_TYPE) == MODE_DIR, first, second);
+    if (e[DE_TYPE] == 2 && (mode & MODE_TYPE) != MODE_DIR)
+        doubt(c, FSCHECK_UNSURE_NAMES);         // a directory, maybe, whose names weren't read
     // A mode that is no type at all is the inode's own problem, said there.
     // Type 0 is ext4's "unknown", which e2fsck passes; lwext4 takes it for a file, right or not.
     if (e[DE_TYPE] == 0 && type_of(mode) > 1)

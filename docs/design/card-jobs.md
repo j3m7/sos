@@ -453,8 +453,8 @@ block, a named inode's table block) and an index's node list: about 31 KB of SRA
   slots for two directories. The tables are measured on core 0 before the job starts (the reads a
   mount makes) and taken from the PSRAM pool in one piece, or the light check runs and says so.
 - **Type 0 in a directory's entry** is ext4's "unknown", which `e2fsck` passes. For a file that is
-  no problem. lwext4 takes such an entry for a file whatever it is, so for a directory it is
-  reported: the third kind of damage beyond `e2fsck` (§8.3).
+  no problem. lwext4 takes such an entry for a file whatever it is, so for anything else (a
+  directory, a link, a device) it is reported: the third kind of damage beyond `e2fsck` (§8.3).
 - **Nothing is guessed past damage.** With a file's blocks not all seen, lost space isn't judged;
   with a directory's names not all seen, neither are link counts and cut-off directories. The report
   says which.
