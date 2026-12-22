@@ -37,6 +37,7 @@
 #include "core/flashop.h"
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
+#include "core/clocks.h"
 #include "core/health.h"
 #include "core/rngkeys.h"
 #include "core/load.h"
@@ -334,6 +335,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
+    shell_printf(sh, "clocks            what the chip, its memories, the card and Wi-Fi run at\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
     shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
@@ -3095,6 +3097,7 @@ static const shell_cmd_t commands[] = {
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
+    {"clocks", clocks_command, NULL, NULL, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
