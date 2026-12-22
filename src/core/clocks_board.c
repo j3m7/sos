@@ -95,6 +95,9 @@ static void switch_sys(unsigned mhz) {
     if (psram_is_available())
         psram_go_slow();
 #endif
+    // The SDK runs this one, for video output, from clk_sys at boot: it would go up too, over its
+    // own rating, and the SDK's record of it would stay at 150 MHz. Nothing here uses it.
+    clock_stop(clk_hstx);
     set_sys_clock_pll(vco, div1, div2);         // and clk_peri with it
 #if SOS_BOARD_PLUS2
     if (psram_is_available())
