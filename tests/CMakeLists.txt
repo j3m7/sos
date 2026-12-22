@@ -1051,9 +1051,12 @@ add_test(NAME certbundle COMMAND test_certbundle)
 # tools/host/mkconfig.c: the provisioning file and the config image written by tools/provision.sh.
 add_executable(test_mkconfig test_mkconfig.c ${SOS_ROOT}/tools/host/mkconfig.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
-    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c
+    ${SOS_ROOT}/tools/host/hostsha256.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c)
+file(SHA256 ${CMAKE_CURRENT_SOURCE_DIR}/data/certs/root_a.pem SOS_ROOT_A_SHA256)
 target_compile_definitions(test_mkconfig PRIVATE MKCONFIG_NO_MAIN
-    TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle")
+    TZ_BUNDLE="${SOS_ROOT}/tz/zones.bundle"
+    CERTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/certs" ROOT_A_SHA256="${SOS_ROOT_A_SHA256}")
 target_include_directories(test_mkconfig PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/tools/host)
 add_test(NAME mkconfig COMMAND test_mkconfig)
 

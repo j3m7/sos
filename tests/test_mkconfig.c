@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+#include "hostsha256.h"
 #include "test.h"
 
 #define KEY "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDj0pL9cW2vAC8YN5tBpXkS1x0rG0jB1q6VZ8kq2m3Yd me@host"
@@ -439,7 +440,92 @@ TEST(ssh_key_limits) {
     CHECK(parse(text, &cfg) != NULL);
 }
 
+static const char *hex(const uint8_t h[32]) {
+    static char s[65];
+    for (unsigned i = 0; i < 32; i++)
+        snprintf(s + 2 * i, 3, "%02x", h[i]);
+    return s;
+}
+
+TEST(sha256_vectors) {
+    static const struct { const char *text, *want; } v[] = {
+        {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+        {"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"},
+    };
+    uint8_t h[32];
+    for (unsigned i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        hostsha256((const uint8_t *)v[i].text, strlen(v[i].text), h);
+        CHECK(!strcmp(hex(h), v[i].want));
+    }
+    static uint8_t a[1000000];
+    memset(a, 'a', sizeof(a));
+    hostsha256(a, sizeof(a), h);
+    CHECK(!strcmp(hex(h), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+}
+
+// The hash of the file's bytes, in the record as the device loads it.
+TEST(roots_file_pins_the_files_hash) {
+    sos_config_t cfg, back;
+    CHECK(!parse("roots_file = " CERTS_DIR "/root_a.pem\n", &cfg));
+    static uint8_t image[MKCONFIG_IMAGE_SIZE];
+    CHECK(mkconfig_image(&cfg, image));
+    const config_store_t store = {rd, wr, image, NULL, false, NULL, NULL };
+    CHECK(config_load(&store, &back, NULL));
+    CHECK(!strcmp(hex(back.certs_hash), ROOT_A_SHA256));
+    // A relative path is looked up beside the provisioning file.
+    mkconfig_set_dir(CERTS_DIR);
+    CHECK(!parse("roots_file = root_a.pem\n", &cfg));
+    CHECK(!strcmp(hex(cfg.certs_hash), ROOT_A_SHA256));
+    CHECK(!parse("roots_file = " CERTS_DIR "/root_a.pem\n", &cfg));
+    mkconfig_set_dir(NULL);
+    // Without the line: nothing approved.
+    static const uint8_t none[CONFIG_CERTS_HASH_LEN];
+    CHECK(!parse("hostname = a\n", &cfg));
+    CHECK(!memcmp(cfg.certs_hash, none, sizeof(none)));
+}
+
+static const char *roots_of(const void *data, size_t len) {
+    sos_config_t cfg;
+    FILE *f = fopen("mkconfig-roots.tmp", "wb");
+    CHECK(f && fwrite(data, 1, len, f) == len);
+    if (f)
+        fclose(f);
+    const char *e = parse("roots_file = mkconfig-roots.tmp\n", &cfg);
+    remove("mkconfig-roots.tmp");
+    return e;
+}
+
+TEST(roots_file_refuses_what_the_board_would) {
+    sos_config_t cfg;
+    const char *e = parse("hostname = a\nroots_file = /nonexistent/roots.pem\n", &cfg);
+    CHECK(e && strstr(e, "line 2: roots_file") && strstr(e, "/nonexistent/roots.pem"));
+    CHECK(parse("roots_file =\n", &cfg) != NULL);
+    CHECK(parse("roots_file = " CERTS_DIR "\n", &cfg) != NULL);      // a directory
+    e = parse("roots_file = " CERTS_DIR "/root_a.pem\nroots_file = " CERTS_DIR "/root_b.pem\n",
+              &cfg);
+    CHECK(e && strstr(e, "line 2") && strstr(e, "twice"));
+    CHECK(roots_of("", 0) != NULL);
+    CHECK(roots_of("no certificate here\n", 20) != NULL);
+    static const char key[] = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+    CHECK(roots_of(key, sizeof(key) - 1) != NULL);
+    // One certificate, then text up to the board's limit, and one byte past it.
+    static char big[MKCONFIG_ROOTS_MAX + 1];
+    memset(big, '\n', sizeof(big));
+    FILE *f = fopen(CERTS_DIR "/root_a.pem", "rb");
+    CHECK(f && fread(big, 1, sizeof(big), f) > 0);
+    if (f)
+        fclose(f);
+    CHECK(!roots_of(big, sizeof(big) - 1));
+    e = roots_of(big, sizeof(big));
+    CHECK(e && strstr(e, "64 KB"));
+}
+
 TEST_MAIN(
+    RUN(sha256_vectors);
+    RUN(roots_file_pins_the_files_hash);
+    RUN(roots_file_refuses_what_the_board_would);
     RUN(sd_card_detect_line);
     RUN(time_zone_line);
     RUN(several_wifi_networks_in_order);

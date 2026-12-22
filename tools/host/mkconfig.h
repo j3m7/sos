@@ -14,6 +14,8 @@
 
 #define MKCONFIG_IMAGE_SIZE (2 * CONFIG_SLOT_SIZE)     // both config slots, as they sit in flash
 
+#define MKCONFIG_ROOTS_MAX (64 * 1024)      // the largest roots_file: CERTSTORE_FILE_MAX
+
 // Parse a provisioning file (`text`, NUL-terminated; it is modified) into *cfg, starting from
 // the defaults. Lines are "name = value"; '#' starts a comment line. Names: wifi_ssid and
 // wifi_password (may repeat: up to 5 networks, in the order preferred; each wifi_ssid starts a
@@ -22,12 +24,17 @@
 // an authorized_keys line: `root,alice ssh-ed25519 AAAA... laptop`; may repeat. A name other
 // than root makes that user, in the order the file names them; the same key on two lines is one
 // key for both lines' users; a line with no users is refused), nts_server, nts_sync_hours, tz (a zone's IANA name, looked up in the bundle given to
-// mkconfig_set_bundle(); "utc" for none).
+// mkconfig_set_bundle(); "utc" for none), roots_file (a PEM or DER bundle of trusted roots: only its
+// SHA-256 goes into the record, as `tls roots approve` saves it; at most once).
 // Returns NULL, or a message (in errbuf) naming the line.
 const char *mkconfig_parse(char *text, sos_config_t *cfg, char *errbuf, size_t errlen);
 
 // Where `tz` lines look zones up: tz/zones.bundle (NULL: a tz line is an error).
 void mkconfig_set_bundle(const char *path);
+
+// The directory a relative `roots_file` is looked up in: the provisioning file's (NULL: the current
+// one).
+void mkconfig_set_dir(const char *dir);
 
 // The flash image for the two config slots: cfg saved in the first, the second erased (0xff), so
 // whatever the board had saved before is gone. False if the record doesn't read back.

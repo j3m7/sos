@@ -207,6 +207,14 @@ if yes_no "More settings (Wi-Fi country, power saving, NTS server, DNS, a static
     done
     [[ -z $v ]] || add glitch_detector "$v"
     while :; do
+        ask v "File of trusted TLS roots to approve (\`just bundle-root-certs\` makes one; blank: none)"
+        [[ -n $v ]] || break
+        [[ $v == /* ]] || v=$PWD/$v         # not beside the file, where a bare name would mean
+        [[ -f $v && -r $v ]] && break
+        say "No such file: $v"
+    done
+    [[ -z $v ]] || add roots_file "$v"
+    while :; do
         ask v "RTC calibration in ppm, -64 to 63, negative for slow (blank: 0)"
         [[ -z $v || ($v =~ ^-?[0-9]+$ && v -ge -64 && v -le 63) ]] && break
     done
