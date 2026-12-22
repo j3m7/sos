@@ -63,8 +63,8 @@ static void group_add(shell_t *sh, const char *name) {
     uint16_t gid;
     // After `config reset` the ids start over, and one that had a user or a group may still be on
     // the card's files: a new group with that gid would open them, with group bits, to its
-    // members. Until the board restarts no id is given out (`user add` waits too). `group join`
-    // makes no id and needs no gate.
+    // members. Until the board restarts no gid is given out (`user add` has its own gate, by its
+    // credential record). `group join` makes no id and needs no gate.
     if (settings_was_reset()) {
         shell_eprintf(sh, "not added: the configuration was reset in this run: restart the board "
                           "first\n");
