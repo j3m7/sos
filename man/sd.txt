@@ -13,7 +13,7 @@ SYNOPSIS
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
     sd trim [dry]                         (root)
-    sd health [<hex argument>]            (root)
+    sd health [--unstick] [<hex argument>]   (root)
     sd bench [<MB>] [erase] [whole]       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [inodes <KB>]       (root)
@@ -167,6 +167,15 @@ DESCRIPTION
     all the same ('card not ready' at
     every 'sd mount'), and only taking the card out and putting it in gets
     them back, so try 'sd health' only on a card whose maker documents it.
+    'sd health --unstick' is a RISKY last resort for such a card: when the
+    card answered and sent no data, it may be waiting for the data of a
+    write, so the card is sent one block of 0x00 with a deliberately wrong
+    CRC16. A card that checks CRCs rejects it (data response 0x0B) and
+    writes nothing; a card that takes it (0x05) has written the block to
+    whatever CMD56 does with it. It is refused when the card didn't accept
+    CRC checking (CMD59) at its start. 'sd health' then prints the data
+    response and what it means, the answer of CMD13 and whether CMD0 then
+    answered idle. Never use it on a card that holds anything you need.
     None of this counts as an error of the card. Like 'sd scan' it runs on
     core 1 (a card that doesn't answer takes seconds to give up), root only,
     and afterwards the card stays unmounted until 'sd mount'. The vendors'

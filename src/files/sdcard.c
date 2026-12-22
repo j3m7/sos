@@ -2172,17 +2172,18 @@ static void cmd_trim(shell_t *sh, const char *arg, bool extra) {
     sd_trim_command(sh, arg, extra);
 }
 
-// `sd health [<hex arg>]` (experimental): root's, as `sd scan`; the rest is the frame's and the
-// health read's (files/sd_health.c).
-static void cmd_health(shell_t *sh, const char *arg, bool extra) {
+// `sd health [--unstick] [<hex arg>]` (experimental): root's, as `sd scan`; the rest is the frame's
+// and the health read's (files/sd_health.c).
+static void cmd_health(shell_t *sh, const char *const *words, unsigned n) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd health");
         return;
     }
     if (files_in_use(sh))
         return;
-    shell_log_change(sh, "sd: health asked%s%s", arg ? " " : "", arg ? arg : "");
-    sd_health_command(sh, arg, extra);
+    shell_log_change(sh, "sd: health asked%s%s%s%s", n > 0 ? " " : "", n > 0 ? words[0] : "",
+                     n > 1 ? " " : "", n > 1 ? words[1] : "");
+    sd_health_command(sh, words, n);
 }
 
 // `sd bench [<MB>] [erase] [whole]` (experimental): root's, as `sd scan`; the rest is the frame's
@@ -2541,9 +2542,17 @@ void sdcard_hold_pre_erase(uint32_t blocks) {
 // `sd health`'s read (sdcard.h, files/vendor_read.h): the card's state and calls handed to it.
 static uint8_t vendor_probe[512] __attribute__((aligned(4)));
 
-static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1) {
+static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
+                              sdcard_unstick_t *unstick) {
     (void)ctx;
-    return (int)card.read_vendor(&card, arg, buf, r1);
+    sd_vendor_unstick_t u;
+    memset(&u, 0, sizeof u);
+    int r = (int)card.read_vendor(&card, arg, buf, r1, unstick ? &u : NULL);
+    if (unstick)
+        *unstick = (sdcard_unstick_t){.refused_no_crc = u.refused_no_crc, .sent = u.sent,
+            .response = u.response, .busy_timeout = u.busy_timeout, .r2_valid = u.r2_valid,
+            .r2 = u.r2, .cmd0_tried = u.cmd0_tried, .cmd0_r1 = u.cmd0_r1};
+    return r;
 }
 
 // Sector 0 through the library's own read: not read_blocks_logged(), so a card that was asked
@@ -2561,13 +2570,15 @@ static bool vendor_card_reads(void *ctx) {
     return lib_read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
-sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info) {
+sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, bool unstick,
+                                        sdcard_vendor_info_t *info) {
     sdvendor_card_t c = {
         .holding = holding,
         .raw = hold_mode == SDCARD_HOLD_RAW,
         .stopped = hold_stop,
         .stuck = erase_stuck,
         .up = !(card.state.m_Status & STA_NOINIT),
+        .unstick = unstick,
         .read = card.read_vendor ? vendor_driver_read : NULL,
         .probe = vendor_card_reads,
         .mark_not_init = vendor_not_init,
@@ -3111,8 +3122,14 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_probe(sh, arg, arg2 != NULL);
     else if (!strcmp(sub, "trim"))
         cmd_trim(sh, arg, arg2 != NULL);
-    else if (!strcmp(sub, "health"))
-        cmd_health(sh, arg, arg2 != NULL);
+    else if (!strcmp(sub, "health")) {
+        // [--unstick] [<hex>]: two words, and a third to refuse.
+        const char *w[3] = { arg, arg2 };
+        unsigned n = !arg ? 0 : !arg2 ? 1 : 2;
+        if (n == 2 && (w[2] = strtok(NULL, " ")) != NULL)
+            n = 3;
+        cmd_health(sh, w, n);
+    }
     else if (!strcmp(sub, "bench")) {
         // [<MB>] [erase] [whole]: three words, and a fourth to refuse.
         const char *w[4] = { arg, arg2 };
@@ -3156,9 +3173,10 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|trim [dry]|health [<hex>]|"
-                          "bench [<MB>] [erase] [whole]|detect|group"
-                          SD_USAGE_FAULT "]\n");
+                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
+                          "trim [dry]|\n");
+        shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
+                          "detect|group" SD_USAGE_FAULT "]\n");
         shell_job_failed(sh);
     }
 }

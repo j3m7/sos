@@ -80,6 +80,17 @@ after it is taken off the bus (CS high, 80 clocks, selected again); one that sti
 reset with CMD0 and marked not initialized, so that the next mount runs the init (which returns
 early for a card the driver thinks is up). It sends nothing more, in no loop, and takes no
 memory (core 1). An open multi-block write is stopped first.
+
+`read_vendor()` takes a last argument, `sd_vendor_unstick_t *unstick` (in `sd_card_constants.h`),
+NULL by default and given only by `sd health --unstick` (#1489). After a CMD56 that answered and
+sent no start token, the call then sends the card one block of 0x00 with a CRC16 that is the
+correct one XOR 0xFFFF (`sd_vendor_unstick()`: a card that may be waiting for the data of a
+write rejects it, data response 0x0B), waits for its busy (bounded by `sd_command`), asks CMD13,
+ends the data phase as above and sends CMD0 (up to 3 times, until idle); `*unstick` records the
+raw data response, the R2 and CMD0's R1. A card that takes the block (0x05) has written it.
+Unless `crc_on` is set and the card accepted CMD59 at its init (`crc_card_on`, cleared by every
+CMD0 of the init) the call is refused (`_REFUSED`, `refused_no_crc`) before anything is sent,
+since the wrong CRC would not be noticed. Not for a bad CRC, illegal command or no answer.
 A driver for another bus (SD mode, #1471) sets its own `read_vendor()`; one that has none leaves
 it NULL, and `sdcard_hold_vendor_read()` (`src/files/sdcard.c`) refuses then, nothing sent. That
 call (its logic is `src/files/vendor_read.c`, host-tested) also checks, after a failure that

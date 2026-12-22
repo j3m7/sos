@@ -1688,7 +1688,8 @@ add_test(NAME sd_erase COMMAND test_sd_erase)
 # The library's vendor read (SOS's addition for `sd health`: CMD56 read, bit 0 set only), cut out
 # the same way and run by tests/test_sd_vendor.c against a card model.
 set(sd_vendor_fns "")
-foreach(sig "static void sd_vendor_recover(" "static block_dev_err_t sd_read_vendor(")
+foreach(sig "static void sd_vendor_recover(" "static void sd_vendor_unstick("
+        "static block_dev_err_t sd_read_vendor(")
     string(FIND "${sd_spi_src}" "\n${sig}" at)
     if (at LESS 0)
         message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines '${sig}': "

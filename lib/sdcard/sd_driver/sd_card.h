@@ -123,9 +123,10 @@ struct sd_card_t {
     // does; `*r1` (or NULL) is the card's R1. `arg`'s bit 0 must be 1 (a read): with it clear
     // the call is refused with SD_BLOCK_DEVICE_ERROR_REFUSED and nothing is sent, so no CMD56
     // write can be sent through it. NULL in a driver that has no such read (an SD-mode driver
-    // sets its own).
+    // sets its own). `unstick`, when not NULL, asks for the last resort for a card that answered
+    // and sent no data (sd_vendor_unstick_t); it is refused when the driver doesn't check CRCs.
     block_dev_err_t (*read_vendor)(sd_card_t *sd_card_p, uint32_t arg, uint8_t *buffer,
-                                   uint32_t *r1);
+                                   uint32_t *r1, sd_vendor_unstick_t *unstick);
 
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the pre-erase hint. Not 0: every multi-block
     // write that begins a new CMD25 is preceded by ACMD23 (SET_WR_BLK_ERASE_COUNT) with this many

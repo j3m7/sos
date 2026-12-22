@@ -23,11 +23,32 @@ static struct {
     uint32_t last_arg;
     bool card_reads;            // the probe's answer
     unsigned marked;            // times the card was marked not initialized
+    unsigned unsticks;          // reads that were given the last resort's record
+    bool refuse_no_crc;         // the driver refuses the last resort: CRC checking is off
+    uint8_t response;           // the data response it records when it sent the block
 } m;
 
-static int fake_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1) {
+static int fake_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
+                     sdcard_unstick_t *u) {
     (void)ctx;
     m.reads++;
+    if (u) {
+        m.unsticks++;
+        memset(u, 0, sizeof *u);
+        if (m.refuse_no_crc) {
+            u->refused_no_crc = true;
+            *r1 = 0xFF;
+            return SD_BLOCK_DEVICE_ERROR_REFUSED;
+        }
+        if (m.err == SD_BLOCK_DEVICE_ERROR_NO_RESPONSE) {
+            u->sent = true;
+            u->response = m.response;
+            u->r2_valid = true;
+            u->r2 = 0;
+            u->cmd0_tried = true;
+            u->cmd0_r1 = 0x01;
+        }
+    }
     m.last_arg = arg;
     *r1 = m.r1;
     if (m.err == SD_BLOCK_DEVICE_ERROR_NONE)
@@ -284,6 +305,96 @@ TEST(the_cases_that_sent_nothing_each_have_their_own_words_and_no_verdict) {
     CHECK_EQ(strlen(small), 15);
 }
 
+TEST(the_last_resort_is_asked_for_only_when_the_card_says_so) {
+    sdcard_vendor_info_t info;
+    sdvendor_card_t c = held();
+    m.err = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    m.r1 = 0x00;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_NO_ANSWER);
+    CHECK_EQ(m.unsticks, 0);                    // the default: never
+    CHECK(!info.unstick_asked);
+    CHECK(!info.unstick.sent);
+    c = held();
+    c.unstick = true;
+    m.err = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    m.r1 = 0x00;
+    m.response = 0x0B;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_NO_ANSWER);
+    CHECK_EQ(m.unsticks, 1);
+    CHECK(info.unstick_asked);
+    CHECK(info.unstick.sent);
+    CHECK_EQ(info.unstick.response, 0x0B);
+    // A good read with it asked for sends nothing more, and says nothing.
+    c = held();
+    c.unstick = true;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_OK);
+    CHECK(!info.unstick.sent);
+    char line[128];
+    CHECK(!sdvendor_unstick_line(&info, 0, line, sizeof line));
+}
+
+TEST(a_card_with_crc_checking_off_refuses_the_last_resort_and_says_why) {
+    sdcard_vendor_info_t info;
+    sdvendor_card_t c = held();
+    c.unstick = true;
+    m.refuse_no_crc = true;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_REFUSED);
+    CHECK(info.unstick.refused_no_crc);
+    CHECK_EQ(m.probes, 0);                      // nothing was sent: nothing to check
+    char summary[160], verdict[160];
+    sdvendor_text(SDCARD_VENDOR_REFUSED, &info, 1, summary, sizeof summary, verdict,
+                  sizeof verdict);
+    CHECK(strstr(summary, "--unstick"));
+    CHECK(strstr(summary, "CRC checking"));
+    CHECK(!sdvendor_unstick_line(&info, 0, summary, sizeof summary));
+}
+
+TEST(the_last_resorts_lines_give_the_response_r2_and_cmd0) {
+    sdcard_vendor_info_t info;
+    memset(&info, 0, sizeof info);
+    char line[128];
+    CHECK(!sdvendor_unstick_line(&info, 0, line, sizeof line));     // not asked
+    info.unstick_asked = true;
+    CHECK(!sdvendor_unstick_line(&info, 0, line, sizeof line));     // not sent
+    info.unstick = (sdcard_unstick_t){.sent = true, .response = 0x0B, .r2_valid = true,
+                                         .r2 = 0x0000, .cmd0_tried = true, .cmd0_r1 = 0x01};
+    char all[4][128];
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(sdvendor_unstick_line(&info, n, all[n], sizeof all[n]));
+    CHECK(!sdvendor_unstick_line(&info, 4, line, sizeof line));
+    CHECK(strstr(all[0], "wrong CRC16"));
+    CHECK(strstr(all[1], "0x0b"));
+    CHECK(strstr(all[1], "rejected, CRC error"));
+    CHECK(strstr(all[2], "R2 0x0000"));
+    CHECK(strstr(all[3], "answered idle"));
+    // The bad outcomes say so: accepted, write error, nothing, busy, no R2, CMD0 not idle.
+    info.unstick.response = 0x05;
+    info.unstick.busy_timeout = true;
+    CHECK(sdvendor_unstick_line(&info, 1, line, sizeof line));
+    CHECK(strstr(line, "0x05"));
+    CHECK(strstr(line, "ACCEPTED"));
+    CHECK(strstr(line, "still busy"));
+    info.unstick.response = 0x0D;
+    CHECK(sdvendor_unstick_line(&info, 1, line, sizeof line));
+    CHECK(strstr(line, "write error"));
+    info.unstick.response = 0xFF;
+    CHECK(sdvendor_unstick_line(&info, 1, line, sizeof line));
+    CHECK(strstr(line, "no data response"));
+    info.unstick.r2_valid = false;
+    CHECK(sdvendor_unstick_line(&info, 2, line, sizeof line));
+    CHECK(strstr(line, "no usable answer"));
+    info.unstick.cmd0_r1 = 0x00;
+    CHECK(sdvendor_unstick_line(&info, 3, line, sizeof line));
+    CHECK(strstr(line, "not idle"));
+    info.unstick.cmd0_r1 = 0xFF;
+    CHECK(sdvendor_unstick_line(&info, 3, line, sizeof line));
+    CHECK(strstr(line, "no answer"));
+    // Cut, never overrun.
+    char small[12];
+    CHECK(sdvendor_unstick_line(&info, 3, small, sizeof small));
+    CHECK_EQ(strlen(small), 11);
+}
+
 TEST_MAIN(
     RUN(a_good_read_is_ok_and_needs_no_probe);
     RUN(each_state_that_cant_read_sends_nothing_and_says_which);
@@ -294,4 +405,7 @@ TEST_MAIN(
     RUN(only_a_failed_probe_marks_the_card);
     RUN(the_words_say_each_outcome_plainly);
     RUN(the_cases_that_sent_nothing_each_have_their_own_words_and_no_verdict);
+    RUN(the_last_resort_is_asked_for_only_when_the_card_says_so);
+    RUN(a_card_with_crc_checking_off_refuses_the_last_resort_and_says_why);
+    RUN(the_last_resorts_lines_give_the_response_r2_and_cmd0);
 )
