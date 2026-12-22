@@ -97,9 +97,13 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
 - **Lua skips the line.** A file whose first line starts with `#!` is loaded with that line as
   a comment, so error messages keep the file's line numbers. This holds for `lua <file>` too.
   Only `#!`: a first line such as `#[[` is no comment to Lua.
-- **A name works at the start of a line**, also after `time` or `watch` and with `&` or `>`. It
-  doesn't yet after a `|`, in a shell script's lines or in `cron add`: give those the long form
-  (`lua <file>`, `sh <file>`).
+- **A name works at the start of a line**, also after `time` or `watch` and with `&` or `>`. After
+  a `|` a Lua app reads the pipe as `lua` does (`dmesg | plot`), and a shell script is refused as
+  `sh` is (`backup: doesn't read a pipe`). A line of an `sh` script may name one as well, looked up
+  as the shell that runs the script when the script is checked, before it runs: a Lua app may take
+  words and follow a `|`, a shell script takes no words and can't follow a `|`. `cron add` takes no
+  name: give it the long form (`lua <file>`, `sh <file>`), as a schedule shouldn't change meaning
+  when a file is added to a `bin`.
 - **`/var/bin`** is root's: `sd format` makes it, and only root puts files there. `/home/<name>/bin`
   is made by its user. An app of several files, a user's own modules and Tab completion of
   names are not built yet; `docs/design/run-by-name.md` has the plan.

@@ -180,9 +180,13 @@ RUNNING A SCRIPT BY ITS NAME
     file isn't), as 'lua <file>' and 'sh <file>' need.
 
     A name is looked for at the start of a line, also after 'time' or 'watch'
-    and with a '&' or a '>'; not after a '|', in a script file or in 'cron
-    add', which take the long form ('lua <file>', 'sh <file>'). 'man lua' and
-    'man sh' have the rest.
+    and with a '&' or a '>'; after a '|' too, where a Lua script reads the
+    pipe as 'lua' does ('dmesg | plot') and a shell script is refused, as
+    'sh' is; and in the lines of an 'sh' script, as the shell that runs it
+    (a Lua script may take words and follow a '|', a shell script neither).
+    A script's name is looked up when it is checked, before it runs. 'cron
+    add' takes no name: it wants the long form ('lua <file>', 'sh <file>').
+    'man lua' and 'man sh' have the rest.
 
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the

@@ -879,6 +879,31 @@ bool pipe_is_stage(const char *name) {
     return find_filter(name) || !strcmp(name, sink_more);
 }
 
+// The stage at w->v[at] is no filter and no built-in: is it a script by that name (byname.h)? 1 for
+// a Lua app, which reads the pipe as `lua` does; 0 when there is none (check_stages() says it
+// isn't a filter); -1, after saying why, for a shell script, which doesn't read one (as `sh`
+// doesn't), and for any other refusal of the lookup. Its own frame, for the path and the refusal's
+// words: pipe_find_commands() is on the stack of every line with a `|`.
+static __attribute__((noinline)) int stage_script(shell_t *sh, const words_t *w, int at) {
+    const char *name = w->v[at];
+    int nwords = 0;
+    while (at + 1 + nwords < w->n && w->v[at + 1 + nwords])
+        nwords++;
+    char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+    switch (shell_byname(sh, name, nwords, path, sizeof(path), msg, sizeof(msg))) {
+    case BYNAME_LUA:
+        return 1;
+    case BYNAME_SH:
+        shell_printf(sh, "%s: doesn't read a pipe\n", name);
+        return -1;
+    case BYNAME_REFUSED:
+        shell_printf(sh, "%s\n", msg);
+        return -1;
+    default:
+        return 0;
+    }
+}
+
 int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
     int n = 0;
     for (int i = start; i < w->n; i++) {
@@ -888,9 +913,13 @@ int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
         if (find_filter(name) || !strcmp(name, sink_more))
             continue;
         const shell_cmd_t *c = find_command(name);
-        if (!c)
-            continue;                       // check_stages() says it isn't a filter
-        if (!(c->flags & SHELL_STDIN)) {
+        if (!c) {
+            int s = stage_script(sh, w, i + 1);
+            if (s < 0)
+                return -1;
+            if (!s)
+                continue;                   // check_stages() says it isn't a filter
+        } else if (!(c->flags & SHELL_STDIN)) {
             shell_printf(sh, "%s: doesn't read a pipe\n", name);
             return -1;
         }

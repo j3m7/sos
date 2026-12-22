@@ -220,6 +220,13 @@ static void term_out(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+// pipe.c looks a stage up as a script by its name: this build has none.
+byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
+                           char *msg, size_t msize) {
+    (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)msg, (void)msize;
+    return BYNAME_NOT;
+}
+
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     char buf[512];
     va_list ap;

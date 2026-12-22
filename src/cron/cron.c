@@ -16,6 +16,7 @@
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
+#include "shell/byname.h"
 #include "shell/words.h"
 
 #define CRON_TAB_MAX (CRON_MAX * (SHELL_LINE_MAX + 48))     // the file's longest
@@ -1436,6 +1437,14 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%s", LUA_TASK_USE);
                 return why;
             }
+    }
+    // A name, or a word with a '/', where no command is: a script run by its name. A schedule
+    // doesn't change meaning when a file is added to a `bin` (run-by-name.md §5, decision C).
+    char unknown[SHELL_LINE_MAX + 1];
+    if (shell_line_unknown_word(what, unknown, sizeof(unknown)) &&
+        (strchr(unknown, '/') || byname_name_ok(unknown))) {
+        snprintf(why, size, "give the path to the script (lua <file> or sh <file>)");
+        return why;
     }
     // Root's line may be anything root may type over SSH: not the console's own (users.md §8.2);
     // a user's what they may.

@@ -117,6 +117,31 @@ const shell_cmd_t *const *shell_all_tables(void) {
     return t_tables;
 }
 
+// The scripts a name stands for (run-by-name.md): `app` is Lua, `tool` a shell script, `odd` is
+// refused. Every word it is asked about is noted.
+static char byname_asked[64];
+static int byname_nwords;
+byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
+                           char *msg, size_t msize) {
+    (void)s;
+    snprintf(byname_asked, sizeof(byname_asked), "%s", word);
+    byname_nwords = nwords;
+    const char *base = strrchr(word, '/');
+    base = base ? base + 1 : word;
+    snprintf(path, psize, "/var/bin/%s", base);
+    if (!strcmp(base, "app"))
+        return BYNAME_LUA;
+    if (!strcmp(base, "tool"))
+        return nwords ? (snprintf(msg, msize, "%s: a shell script takes no words", base),
+                         BYNAME_REFUSED)
+                      : BYNAME_SH;
+    if (!strcmp(base, "odd")) {
+        snprintf(msg, msize, "odd: unknown interpreter '/x' (#!/sys/bin/lua runs Lua)");
+        return BYNAME_REFUSED;
+    }
+    return BYNAME_NOT;
+}
+
 // The card behind tee: one file, in memory. `card_fail_at` makes the write that would pass that
 // many bytes fail; `card_refuse` makes the open fail (as a protected path does).
 static char card[1024];
@@ -658,6 +683,60 @@ TEST(the_line_after_the_command_follows_the_grammar) {
     CHECK_STR(out, "1 1 2\n");
 }
 
+// pipe_find_commands() (run-by-name.md §5): a stage that is no filter and no built-in is looked
+// up as a script. A Lua app is a command that reads the pipe; a shell script is refused as `sh`
+// is; a refusal of the lookup is said; a name nothing knows is left to the stage parser.
+static int find_stages(const char *line, int *at, const char **said_out) {
+    static char copy[256];
+    static words_t w;
+    snprintf(copy, sizeof(copy), "%s", line);
+    said[0] = '\0';
+    byname_asked[0] = '\0';
+    CHECK(words_split(copy, &w) == NULL);
+    int argc = 0;
+    while (argc < w.n && w.v[argc])
+        argc++;
+    int n = pipe_find_commands(&sh, &w, argc, at);
+    *said_out = said;
+    return n;
+}
+
+TEST(a_stage_that_is_a_script_is_looked_up_after_a_pipe) {
+    int at[PIPE_CMDS_MAX];
+    const char *says;
+    CHECK_EQ(find_stages("ls | app", at, &says), 1);   // a Lua app reads the pipe
+    CHECK(at[0] == 1);
+    CHECK_STR(byname_asked, "app");
+    CHECK_EQ(byname_nwords, 0);
+    CHECK_EQ(find_stages("ls | app 1 \"b c\" | rd", at, &says), 2);
+    CHECK(at[0] == 1 && at[1] == 5);
+    CHECK_EQ(find_stages("ls | app x y | grep z", at, &says), 1);     // a filter after it
+    CHECK(at[0] == 1);
+    CHECK_STR(said, "");
+    // A word with a '/' is looked up as a name is, for the file it names.
+    CHECK_EQ(find_stages("ls | ./app a", at, &says), 1);
+    CHECK_STR(byname_asked, "./app");
+    CHECK_EQ(byname_nwords, 1);
+    CHECK_EQ(find_stages("ls | /var/bin/app", at, &says), 1);
+    // A shell script doesn't read a pipe, as `sh` doesn't; given words it is refused the lookup's way.
+    CHECK_EQ(find_stages("ls | tool", at, &says), -1);
+    CHECK_STR(said, "tool: doesn't read a pipe\n");
+    CHECK_EQ(find_stages("ls | tool x", at, &says), -1);
+    CHECK_STR(said, "tool: a shell script takes no words\n");
+    CHECK_EQ(find_stages("ls | odd", at, &says), -1);
+    CHECK(!strncmp(said, "odd: unknown interpreter", 24));
+    // Nothing there: no stage of ours, and no word said (check_stages() says it isn't a filter).
+    CHECK_EQ(find_stages("ls | nosuch", at, &says), 0);
+    CHECK_STR(said, "");
+    CHECK_STR(byname_asked, "nosuch");
+    // Built-ins and filters first: never looked up.
+    CHECK_EQ(find_stages("ls | rd | grep x | wc | more", at, &says), 1);
+    CHECK_STR(byname_asked, "");
+    CHECK_EQ(find_stages("ls | ls", at, &says), -1);          // a command that reads no pipe
+    CHECK_STR(said, "ls: doesn't read a pipe\n");
+    CHECK_STR(byname_asked, "");
+}
+
 // A chain's ring, and its growth, leave HEAP_RESERVE free for TLS (#541).
 TEST(a_ring_leaves_the_heap_reserve) {
     pipe_ring_t r;
@@ -784,6 +863,7 @@ TEST_MAIN(
     RUN(tee_takes_a_quoted_path_with_spaces);
     RUN(redirect_is_a_quiet_tee);
     RUN(the_line_after_the_command_follows_the_grammar);
+    RUN(a_stage_that_is_a_script_is_looked_up_after_a_pipe);
     RUN(a_ring_leaves_the_heap_reserve);
     POOL_CASES
 )
