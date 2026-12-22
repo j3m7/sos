@@ -800,22 +800,26 @@ TEST(the_gate_test_is_the_access_test_of_the_starters_credential) {
     CHECK(may_start(&BOB) && may_start(&FS_USER));
 }
 
-// A gate that is missing on an adopted card is its default (a mount makes it again): Lua open.
-// A directory or an unreadable gate is closed to everyone but root, with the failure said.
+// A gate that is missing on an adopted card, a directory, or an unreadable gate is closed to
+// everyone but root, with the failure said (a mount makes a missing one again).
 TEST(a_gate_that_is_missing_or_cant_be_read) {
     formatted(OURS);
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
     CHECK(!may_start(&ALICE));
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
-    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
+    fs_err_t why = FS_OK;
+    const stage_gate_t *g = stage_gate_find("lua");
+    CHECK(!stage_gate_allows(&ALICE, g, &why));
+    CHECK_EQ(why, FS_NOENT);
+    CHECK(!may_start(&FS_USER) && may_start(&FS_ROOT));
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
-    CHECK(may_start(&ALICE) && may_start(&FS_ROOT));
+    CHECK(!stage_gate_allows(&ALICE, g, &why));
+    CHECK(why == FS_NOPATH || why == FS_NOENT);
+    CHECK(may_start(&FS_ROOT));
     // Not a regular file: FS_EXIST, root passes.
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, GATE), FS_OK);
-    fs_err_t why = FS_OK;
-    const stage_gate_t *g = stage_gate_find("lua");
     CHECK(!stage_gate_allows(&ALICE, g, &why));
     CHECK_EQ(why, FS_EXIST);
     CHECK(!stage_gate_allows(&FS_USER, g, &why));
@@ -836,28 +840,29 @@ TEST(a_gate_that_is_missing_or_cant_be_read) {
     CHECK(may_start(&ALICE));
 }
 
-// No card, a card that isn't adopted, or none at all: there is no gate to read, and Lua is open
-// (its default), even when the file there says otherwise; nothing is mounted by asking.
+// No card, or a card that isn't adopted: there is no gate to read, and Lua is root's alone, even
+// when the file there says it is open; nothing is mounted by asking.
 TEST(without_an_adopted_card_the_default_holds) {
     formatted(OURS);
     CHECK_EQ(mount(), FS_OWNERS_OURS);
-    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
-    CHECK(!may_start(&ALICE));
+    CHECK(may_start(&ALICE));                       // 0755 on the card: open
     fs_unmount();                                   // no card mounted
     CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
     unsigned reads = fs_mem_calls(FS_MEM_STAT);
-    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
+    fs_err_t why = FS_OK;
+    CHECK(!stage_gate_allows(&ALICE, stage_gate_find("lua"), &why));
+    CHECK_EQ(why, FS_NOCARD);
+    CHECK(!may_start(&FS_USER) && may_start(&FS_ROOT));
     CHECK_EQ(fs_mem_calls(FS_MEM_STAT), reads);     // nothing read, nothing mounted
     CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
     CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);   // mounted, not yet judged: not adopted
     CHECK(fs_card_not_adopted());
-    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
-    // Another configuration's card, its gate closed: still the default until `sd adopt`.
+    CHECK(!may_start(&ALICE) && !may_start(&FS_USER) && may_start(&FS_ROOT));
+    // Another configuration's card, its gate open: still closed until `sd adopt`.
     formatted(THEIRS);
-    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
-    CHECK(may_start(&ALICE) && may_start(&member) && may_start(&FS_ROOT));
-    // A default a new runtime would have (0700) is closed to users there: the table's default.
+    CHECK(!may_start(&ALICE) && !may_start(&member) && may_start(&FS_ROOT));
+    // A new runtime's gate (0700) the same.
     const stage_gate_t closed = { "wasm", "/sys/bin/wasm", 0700 };
     CHECK(!stage_gate_allows(&ALICE, &closed, NULL));
     CHECK(stage_gate_allows(&FS_ROOT, &closed, NULL));
@@ -873,7 +878,7 @@ TEST(adopt_resets_the_gates) {
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);   // the old configuration's group
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
-    CHECK(may_start(&ALICE));                       // not adopted: the default, whatever it says
+    CHECK(!may_start(&ALICE) && may_start(&FS_ROOT));    // not adopted: root alone, whatever it says
     owners_adopt_report_t rep;
     CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
              OWNERS_ADOPT_DONE);

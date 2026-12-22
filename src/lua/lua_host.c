@@ -1842,8 +1842,7 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 // gate is the file /sys/bin/lua, tested with the STARTER's credential, never the script's (root's
 // script runs as "nobody", and root starts it): the shell's, a user's task's, or root's for a start
 // that has no shell and no user (root's schedule, the boot script). Where there is no gate to read
-// (no card, one not adopted, the file missing) Lua is open; a gate that can't be read is closed to
-// all but root. Kept out of start_job()'s frame: the shell's stack is tight.
+// (no card, one not adopted, the file missing, a read error) Lua is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
 static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
     static char why[96];
     const fs_cred_t *starter = files_cred_of(lua_gate_uid(sh, bg_uid));
@@ -1855,6 +1854,8 @@ static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
         return "not allowed (ls -l " CARD_GATE_LUA ")";
     if (err == FS_EXIST)
         return CARD_GATE_LUA " is not a regular file: only root may start Lua";
+    if (err == FS_NOCARD)
+        return "no adopted card to read " CARD_GATE_LUA " from: only root may start Lua";
     snprintf(why, sizeof(why), "can't read " CARD_GATE_LUA " (%s): only root may start Lua",
              fs_strerror(err));
     return why;
