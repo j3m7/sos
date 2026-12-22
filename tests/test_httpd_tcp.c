@@ -235,7 +235,9 @@ static void passes(unsigned n) {
         (void)loop_pass_begin();
         httpd_poll();
         CHECK_EQ(lwip_locked, 0);
-        CHECK_EQ(fs_mem_open_files(), 0);
+        httpd_status_t now;
+        httpd_status(&now);
+        CHECK(fs_mem_open_files() <= now.open);         // each the file it sends
         measure();
         for (size_t i = 0; i < sizeof(cl) / sizeof(*cl); i++) {
             if (cl[i].ack_at && cl[i].ack_at <= fake_now && !cl[i].quiet && !cl[i].rst) {
@@ -266,6 +268,7 @@ static void begin(void) {
 // Nothing is left behind: no memory, no connection but lwIP's own remains of closed ones.
 static void end(void) {
     httpd_stop();
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(blocks, 0);
     CHECK_EQ(lwip_locked, 0);
     CHECK_EQ(memp_pools[MEMP_PBUF_POOL]->stats->used, 0);

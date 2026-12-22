@@ -51,12 +51,16 @@ void httpd_conn_start(httpd_conn_t *c, const httpd_io_t *io, void *arg, http_req
     c->state = S_OPEN;
     if (req)
         http_req_init(req);
+    if (file)
+        file->open = false;
 }
 
 static bool over(httpd_conn_t *c, httpd_env_t *env, bool cut) {
     // A browser that closes a connection it never used isn't one cut short.
     if (cut && (c->state > S_HEAD || (c->req && c->req->len)))
         env->stats->cut++;
+    if (c->file)
+        httpd_file_close(c->file);
     memset(c, 0, sizeof(*c));
     return false;
 }

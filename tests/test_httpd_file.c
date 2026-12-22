@@ -170,7 +170,7 @@ static httpd_file_result_t read_at(uint64_t at, size_t n, const char *want) {
     char buf[32];
     size_t got = 99;
     httpd_file_result_t r = httpd_file_read(&f, at, buf, n, &got);
-    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(f.open, r == HTTPD_FILE_OK && at + got < f.size);  // until its last byte or a failure
     if (r == HTTPD_FILE_OK) {
         CHECK_EQ(got, strlen(want));
         CHECK_MEM(buf, want, strlen(want));
@@ -189,11 +189,34 @@ TEST(reading) {
     CHECK_EQ(read_at(0, 4, "plot"), HTTPD_FILE_OK);
     CHECK_EQ(read_at(4, 32, " a"), HTTPD_FILE_OK);
     CHECK_EQ(read_at(6, 32, ""), HTTPD_FILE_OK);
+    CHECK_EQ(read_at(0, 4, "plot"), HTTPD_FILE_OK);
+    CHECK_EQ(fs_mem_open_files(), 1);
     // Between two chunks it can be replaced, as a solver does; then it isn't the same file.
     card_file("/home/alice/public_html/plots/new", "plot b", ALICE_UID, 0644);
     CHECK_EQ(fs_rename(&card_creds[0], "/home/alice/public_html/plots/new", path,
                        FS_RENAME_REPLACE), FS_OK);
     CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
+    // Taken by a writer while it is open: busy, then the same file again, or not.
+    CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+    CHECK_EQ(read_at(0, 4, "plot"), HTTPD_FILE_OK);
+    fs_file_t w;
+    CHECK_EQ(fs_open(&w, &card_creds[0], path, FS_O_WRITE), FS_OK);
+    CHECK_EQ(read_at(4, 1, ""), HTTPD_FILE_BUSY);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK_EQ(read_at(4, 1, " "), HTTPD_FILE_OK);
+    fs_mem_set_time(1001);
+    size_t put;
+    CHECK_EQ(fs_open(&w, &card_creds[0], path, FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_write(&w, "PLOT", 4, &put), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(read_at(5, 1, ""), HTTPD_FILE_CHANGED);
+    // Closed early, by a client that goes.
+    CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+    CHECK_EQ(read_at(0, 4, "PLOT"), HTTPD_FILE_OK);
+    httpd_file_close(&f);
+    httpd_file_close(&f);
+    CHECK_EQ(fs_mem_open_files(), 0);
     // Changed in place: another time, and removed.
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
     CHECK_EQ(fs_set_times(&FS_SYSTEM, path, 2000), FS_OK);

@@ -70,6 +70,8 @@ void httpd_stop(void) {
     for (unsigned i = 0; i < HTTPD_CONNS; i++) {
         if (conns[i].io)
             conns[i].io->abort(conns[i].arg);
+        if (mem[i].file)
+            httpd_file_close(mem[i].file);
         memset(&conns[i], 0, sizeof(conns[i]));
         release(i);
     }

@@ -303,6 +303,10 @@ FatFs would allow. Over lwext4 the table is all there is.
   first time one forgot it. Over FatFs the link-time wraps go on doing the work for every
   reader, moved or not, until phase 4 deletes them with FatFs (§6); over lwext4 the rule is the
   table's alone.
+- **A reader may offer to give way** (`FS_O_YIELD`, for the web server: httpd.md §6). It never makes
+  anyone else's call `FS_BUSY`. A writer's open, a remove or a rename that goes ahead revokes it, as
+  a log's rotation does, and it can open the name again. This is a courtesy, asked for by the
+  reader, and the log's rule doesn't rest on it.
 - **The card changing** (taken out, formatted, `sd unmount`): every handle goes stale and its
   next call returns `FS_STALE`. The layer keeps the mount count (`sdcard_generation()` today,
   which every mount moves on, the same card's too), records it in each handle at open, and

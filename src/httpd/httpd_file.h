@@ -4,12 +4,13 @@
 // From what a request names to a file on the card that may be served (docs/design/httpd.md §5),
 // and its bytes a chunk at a time (§6). Every question is asked with the user's own credential, or
 // "nobody"'s for the system's directory; what isn't theirs, or what others could have changed, is
-// refused. No file stays open between two calls, so that the server never stops a program
-// replacing the file it is sending.
+// refused. The file stays open while it is sent, but gives way (FS_O_YIELD), so that the server never
+// stops a program replacing it.
 
 #ifndef SOS_HTTPD_FILE_H
 #define SOS_HTTPD_FILE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,14 +43,19 @@ typedef struct {
     // then the part of the way that was refused. NULL when all is well.
     const char *why;
     char path[HTTPD_CARD_PATH_MAX];
+    bool open;
+    fs_file_t file;                     // where it is stays the same while it is open
 } httpd_file_t;
 
-// Find what p names and see that it may be served and can be opened now.
+// Find what p names and see that it may be served and can be opened now. *f isn't open before or
+// after.
 httpd_file_result_t httpd_file_find(const httpd_path_t *p, httpd_file_t *f);
 
-// Up to n bytes from `at`, into buf: HTTPD_FILE_OK with *got, 0 of them only at the end.
+// Up to n bytes from `at`, into buf: HTTPD_FILE_OK with *got, 0 of them only at the end. Leaves
+// the file open until its end, or a failure; httpd_file_close() before *f goes.
 httpd_file_result_t httpd_file_read(httpd_file_t *f, uint64_t at, void *buf, size_t n,
                                     size_t *got);
+void httpd_file_close(httpd_file_t *f);
 
 // The Content-Type for a path, by its extension.
 const char *httpd_file_type(const char *path);

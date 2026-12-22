@@ -31,7 +31,7 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
 | 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
-| 11 | Open files | **This note's:** no file stays open between chunks (§6) |
+| 11 | Open files | **This note's:** the file being sent stays open but gives way to anyone (§6) |
 | 12 | Names starting with `.` | **Taken:** never served |
 | 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
 | 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
@@ -174,14 +174,15 @@ manual page says so.
 
 ## 6. Sending a file
 
-**No file stays open between chunks.** A replace or a remove is refused (`FS_BUSY`) while any
-handle has the file open (`fs_table_busy()`, [src/fs/fs_table.h](../../src/fs/fs_table.h)), and
-so is an open to write. If the server held a file for a whole transfer, one slow browser would
-make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So for each chunk:
+**The file stays open while it is sent, and gives way.** A replace or a remove is refused
+(`FS_BUSY`) while an ordinary handle has the file open, and so is an open to write: one slow browser
+would make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So the server opens it with
+`FS_O_YIELD` ([src/fs/fs.h](../../src/fs/fs.h)): such a handle refuses nobody, and is revoked when
+someone takes the file. For each chunk:
 
 1. wait until the transport has room for a chunk;
-2. open, compare the card (`fs_card_id()`), identity, size and time with the first open's, seek,
-   read, close;
+2. read. If the handle was revoked, or isn't open yet: open the name, and compare the card
+   (`fs_card_id()`), identity, size and time with what was found (§5);
 3. write the chunk to the transport.
 
 - **If the file changed**, the connection is aborted. The browser then reports a failed load,
@@ -192,8 +193,12 @@ make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So for each chunk:
   counts from the next request.
 - **If a writer has it** at the first open, it is tried again for up to 1 s, then 503. In the
   middle of a transfer, the same wait, then an abort.
-- **The cost** is one path lookup per chunk. If step 2 shows it to be too slow on the Pico 2 W
-  (whose ext4 cache is 8 blocks), the first remedy is a larger chunk, before holding a handle.
+- **Why not open it for each chunk**, as this note first had it: on the Pico 2 W, whose ext4 cache
+  is 8 blocks, the lookup cost 85 ms a chunk, so a download crawled at 18 KB/s. Counted on the host
+  with that cache, a chunk took 21 reads of the card, and 3.4 from an open file. A larger chunk would
+  have shared the 21 among more bytes, for memory a connection.
+- **What an open file costs others:** a place in the open-file table, 4 at most of the 12 ordinary
+  users have. A client that stops reading gives it back after 15 s (§7).
 
 **One buffer serves every connection.** lwIP copies what it sends (`LWIP_NETIF_TX_SINGLE_PBUF`),
 so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), of class

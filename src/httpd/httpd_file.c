@@ -53,29 +53,33 @@ static httpd_file_result_t check_dir(httpd_file_t *f, uint16_t owner, fs_stat_t 
     return r == HTTPD_FILE_OK && st->kind != FS_KIND_DIR ? refuse(f, "isn't a directory") : r;
 }
 
-// Open f->path, which must be the file `id` names, and read from `at` unless n is 0.
-static httpd_file_result_t open_read(httpd_file_t *f, uint64_t at, void *buf, size_t n,
-                                     size_t *got) {
-    fs_file_t file;
-    fs_err_t err = fs_open(&file, f->who, f->path, FS_O_READ);
-    if (err != FS_OK) {
-        f->why = fs_strerror(err);
-        return outside(err);
-    }
+void httpd_file_close(httpd_file_t *f) {
+    if (f->open)
+        fs_close(&f->file);
+    f->open = false;
+}
+
+// Open f->path, which must be the file `id` names.
+static httpd_file_result_t open_file(httpd_file_t *f) {
     fs_id_t id;
-    err = fs_file_id(&file, &id);
-    bool same = err == FS_OK && id.ino == f->id.ino && id.gen == f->id.gen;
-    if (same && n) {
-        err = fs_seek(&file, at);
-        if (err == FS_OK)
-            err = fs_read(&file, buf, n, got);
-    }
-    fs_close(&file);
+    fs_err_t err = fs_open(&f->file, f->who, f->path, FS_O_READ | FS_O_YIELD);
+    f->open = err == FS_OK;
+    if (f->open)
+        err = fs_file_id(&f->file, &id);
     if (err != FS_OK) {
+        httpd_file_close(f);
         f->why = fs_strerror(err);
         return outside(err);
     }
-    return same ? HTTPD_FILE_OK : HTTPD_FILE_CHANGED;
+    if (id.ino == f->id.ino && id.gen == f->id.gen)
+        return HTTPD_FILE_OK;
+    httpd_file_close(f);
+    return HTTPD_FILE_CHANGED;
+}
+
+static fs_err_t read_open(httpd_file_t *f, uint64_t at, void *buf, size_t n, size_t *got) {
+    fs_err_t err = fs_seek(&f->file, at);
+    return err == FS_OK ? fs_read(&f->file, buf, n, got) : err;
 }
 
 // The fs_stat_t (288 bytes) is this frame's alone.
@@ -142,16 +146,15 @@ __attribute__((noinline)) httpd_file_result_t httpd_file_find(const httpd_path_t
     f->id = st.id;
     f->size = st.size;
     f->mtime = st.mtime;
-    r = open_read(f, 0, NULL, 0, NULL);
+    r = open_file(f);
+    httpd_file_close(f);
     // Nothing else ran since the stat, so another file here is a fault, not a change.
     return r == HTTPD_FILE_CHANGED ? HTTPD_FILE_NONE : r;
 }
 
-__attribute__((noinline)) httpd_file_result_t httpd_file_read(httpd_file_t *f, uint64_t at,
-                                                              void *buf, size_t n, size_t *got) {
-    *got = 0;
-    if (fs_card_id() != f->card)
-        return HTTPD_FILE_CHANGED;
+// The file by its name again, if it is still the one that was found. The fs_stat_t is this frame's
+// alone.
+static __attribute__((noinline)) httpd_file_result_t open_again(httpd_file_t *f) {
     fs_stat_t st;
     fs_err_t err = fs_stat(f->who, f->path, &st);
     if (err != FS_OK)
@@ -159,7 +162,27 @@ __attribute__((noinline)) httpd_file_result_t httpd_file_read(httpd_file_t *f, u
     if (st.id.ino != f->id.ino || st.id.gen != f->id.gen || st.size != f->size ||
         st.mtime != f->mtime)
         return HTTPD_FILE_CHANGED;
-    return open_read(f, at, buf, n, got);
+    return open_file(f);
+}
+
+httpd_file_result_t httpd_file_read(httpd_file_t *f, uint64_t at, void *buf, size_t n,
+                                    size_t *got) {
+    *got = 0;
+    if (fs_card_id() != f->card) {
+        httpd_file_close(f);
+        return HTTPD_FILE_CHANGED;
+    }
+    fs_err_t err = f->open ? read_open(f, at, buf, n, got) : FS_REVOKED;
+    if (err == FS_REVOKED) {            // someone took the file, or it isn't open yet
+        httpd_file_close(f);
+        httpd_file_result_t r = open_again(f);
+        if (r != HTTPD_FILE_OK)
+            return r;
+        err = read_open(f, at, buf, n, got);
+    }
+    if (err != FS_OK || at + *got >= f->size)
+        httpd_file_close(f);
+    return outside(err);
 }
 
 const char *httpd_file_type(const char *path) {

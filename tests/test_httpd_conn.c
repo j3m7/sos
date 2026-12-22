@@ -103,7 +103,7 @@ static bool pass(uint64_t us) {
     env.due = UINT64_MAX;
     memset(chunk, 0xA5, sizeof(chunk));                 // nothing may live in it between steps
     bool on = httpd_conn_step(&c, &env, now);
-    CHECK_EQ(fs_mem_open_files(), 0);
+    CHECK(fs_mem_open_files() <= on);                   // the file it sends, and none once over
     CHECK(on == (c.io != NULL));
     if (on)
         CHECK(env.again || env.due > now);              // never a connection nobody comes back to
