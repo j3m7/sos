@@ -20,6 +20,9 @@ void polltime_reset(polltime_t *p, uint64_t now_us) {
     p->max_pass_us = 0;
     memset(p->worst_us, 0, sizeof(p->worst_us));
     p->worst_at_us = 0;
+    memset(&p->card, 0, sizeof(p->card));
+    memset(&p->worst_card, 0, sizeof(p->worst_card));
+    memset(&p->pass_card, 0, sizeof(p->pass_card));
     p->sleeps = 0;
     p->sleep_us = 0;
     p->sleep_max_us = 0;
@@ -75,6 +78,7 @@ void polltime_pass_begin(polltime_t *p, uint64_t now_us) {
             p->sleep_max_us = s;
     }
     memset(p->pass_us, 0, sizeof(p->pass_us));
+    memset(&p->pass_card, 0, sizeof(p->pass_card));
     p->marked = 0;
     p->in_pass = true;
     p->cur = -1;
@@ -89,6 +93,20 @@ void polltime_mark(polltime_t *p, const char *name, uint64_t now_us) {
     p->cur = section(p, name);
     p->marked |= 1u << p->cur;
     p->mark_us = now_us;
+}
+
+static void card_add(polltime_card_t *c, uint32_t us) {
+    c->calls++;
+    c->total_us += us;
+    if (us > c->max_us)
+        c->max_us = us;
+}
+
+void polltime_card(polltime_t *p, uint64_t us) {
+    if (!p->in_pass)
+        return;
+    card_add(&p->card, clamp32(us));
+    card_add(&p->pass_card, clamp32(us));
 }
 
 void polltime_pass_end(polltime_t *p, uint64_t now_us) {
@@ -115,6 +133,7 @@ void polltime_pass_end(polltime_t *p, uint64_t now_us) {
         p->max_pass_us = pass;
         memcpy(p->worst_us, p->pass_us, sizeof(p->worst_us));
         p->worst_at_us = now_us;
+        p->worst_card = p->pass_card;
     }
     p->prev_end_us = now_us;
 }

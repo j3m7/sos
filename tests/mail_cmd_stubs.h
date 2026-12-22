@@ -83,6 +83,9 @@ typedef struct {
     // command opens a connection (after its admission) one more is opening elsewhere:
     // heap_reserve() grows by 64 KB until stub_reset().
     size_t budget, tls_session;
+    // heap_largest_free()'s answer (0: all of heap_free()), for a heap in pieces: what an
+    // admission asks. The host's allocator doesn't follow it.
+    size_t largest;
     unsigned tls_up;
     bool opening_after_open;
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.

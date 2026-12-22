@@ -713,8 +713,8 @@ repository. Without the file the run is skipped. Only this script reads it. The 
 the board only as console input typed at the hidden prompt: never printed, logged, put on a
 command line or given to CI. The leak checks say only whether a piece of it was found. A
 `login refused` may mean the app password was revoked; the script reports it and doesn't retry.
-A command the board refuses up front for want of memory (`not enough free memory for a sync (146
-KB needed, 142 KB free)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
+A command the board refuses up front for want of memory (`not enough free memory for a sync (142
+KB needed, 130 KB free; ...)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
 the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
 exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
 `--sync-stack` with `--sync`, on a `SOS_TEST_COMMANDS` image, gives the run's `mail sync` a
@@ -867,6 +867,7 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 |---|---|
 | first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
 | `between passes` | the time from one pass's end to the next one's start: the sleep (100 ms at most, shorter when a wake or a due time ends it), or almost nothing after a hurried pass |
+| `card` | calls into the card's driver (reads, writes, syncs; an SD card's own waits are inside them), their time together and the longest one; then the same for the longest pass, which shows whether one call waited or many added up |
 | `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console, SSH, the network or the loop's own work), `due` (a time a poll or job asked for), `cap` (the 100 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
 | `wakes` | the passes that took the console's wake, a logged-in SSH shell session's input (all slots) and output room (`ssh room`), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; the network's (TLS, NTS, SNTP, DNS, `ping`, Wi-Fi) and the loop's own (`loop`: a ring drained, held output shown, a chat post, a log message); and the batch steps that `loop_step_more()` ended because someone typed |
 | `runs` | passes the section ran in |

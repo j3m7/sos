@@ -26,6 +26,7 @@ typedef enum {
 
 struct outbox_build {
     draft_t d;                          // the first parse, then the second
+    draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
     phase_t phase;
     const fs_cred_t *who;               // every file call of the build (outbox_build_start())
     fs_file_t draft;
@@ -245,7 +246,7 @@ bool outbox_build_start(outbox_build_t *b, const fs_cred_t *who, const char *dra
     b->draft_open = true;
     b->draft_hold = files_hold();
     stamp(who, draft_path, env);            // what it is now, to tell an edit at the settle
-    draft_init(&b->d, NULL, NULL);
+    draft_init(&b->d, b->rcpt, DRAFT_RCPT_MAX, NULL, NULL);
     return true;
 }
 
@@ -310,7 +311,7 @@ static void begin_message(outbox_build_t *b) {
         fail(b, "the draft can't be read", err_text(err));
         return;
     }
-    draft_init(&b->d, on_body, b);
+    draft_init(&b->d, b->rcpt, DRAFT_RCPT_MAX, on_body, b);
     b->phase = P_PARSE2;
 }
 

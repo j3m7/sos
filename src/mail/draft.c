@@ -139,7 +139,7 @@ static bool one_address(draft_t *d, unsigned line, const char *s, size_t n, draf
         return fail(d, line, "an empty address (two commas, or one at the end)");
     if (d->nrcpt >= DRAFT_RCPT_MAX)
         return fail(d, line, "more than 20 recipients");
-    draft_rcpt_t *r = &d->rcpt[d->nrcpt];
+    draft_rcpt_t *r = &d->rcpt[d->nrcpt < d->slots ? d->nrcpt : d->slots - 1];
     const char *lt = memchr(s, '<', n);
     const char *addr = s;
     size_t alen = n;
@@ -284,8 +284,10 @@ static bool field(draft_t *d) {
 
 // --- feeding -------------------------------------------------------------------------------------
 
-void draft_init(draft_t *d, draft_body_fn fn, void *ctx) {
+void draft_init(draft_t *d, draft_rcpt_t *rcpt, unsigned slots, draft_body_fn fn, void *ctx) {
     memset(d, 0, sizeof(*d));
+    d->rcpt = rcpt;
+    d->slots = slots;
     d->body_fn = fn;
     d->body_ctx = ctx;
     d->line_no = 1;

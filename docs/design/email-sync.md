@@ -115,19 +115,25 @@ and responses read with `imap_feed()`. A `TLS_USER` slot is held while it runs. 
 connection and keeps everything already stored. Every step is bounded: the 8 s watchdog never sees
 a blocking call. Heap, as built in 2c: the session (parser and buffers, about 5 KB); the sync's
 own block, sized by the cap: 44 bytes a message (its record, the server's listing, the state
-file's bytes) plus about 5.5 KB (a 4 KB write buffer among it, #433), so about 27 KB at the
-default cap of 500 and about 93 KB at the 2000 maximum; the LIST table (about 30 KB) only while
-the folders are chosen, freed before the first one syncs; and the TLS connection (17-28 KB at
-its peak in phase 0): about 64 KB at 500 and 129 KB at 2000, against the ~340 KB free phase 0
-saw. A sync **doesn't take the big-job slot** (#320): that slot is for jobs
+file's bytes) plus about 7 KB (a 4 KB write buffer among it, #433), so about 29 KB at the
+default cap of 500 and about 93 KB at the 2000 maximum; the LIST table (about 30 KB) and the
+targets' choice (3 KB) only while the folders are chosen, freed before the sync's own block is
+taken (#1374); its work state (13 KB); and the TLS connection (17-28 KB at its peak in phase 0).
+A sync **doesn't take the big-job slot** (#320): that slot is for jobs
 whose heap swings by tens of KB, and a first sync takes minutes, which would keep `fetch`, `gzip`
 and `tar` waiting in every shell. Instead it checks, before starting, that its blocks plus
-`TLS_HEAP_NEEDED` and 32 KB more for everything else are free, and refuses with a message
-otherwise. The LIST table and the targets' choice are `HEAP_BULK` (psram.md §5, #1161): on a
-board with PSRAM they go to the pool while its largest free block holds both, and the check then
-asks SRAM only for the rest (its work state, which its targets file is read into, the folder's
-state, the connection and the 32 KB); on a Pico 2 W they fall back to SRAM and the check is the
-whole sum, as before.
+`TLS_HEAP_NEEDED`, 32 KB more for everything else and what the file system may still take
+(#1372) are free, and that its largest block fits in one free piece (#1369), and refuses with a
+message otherwise: 142 KB at a cap up to about 600 and 203 KB at 2000, before the file system's
+part. Its blocks are `HEAP_BULK` on a board with PSRAM (psram.md §5, #1161, #1166): they go to the
+pool while its largest free block holds them all, and the check then asks SRAM only for the
+connection, the 32 KB and the file system's small blocks; on a Pico 2 W they are SRAM's.
+
+The sync's own block comes after LIST, so it can be refused late, when other work took the memory
+or left it in pieces since the check. That is before any folder is opened, downloaded to or pushed:
+the sync ends with the same message and its figures. What it may have changed by then is the card's
+only: replies' kept `\Answered` marks (email-send.md §5.3) are applied before the login, and wait in
+their folders' pending changes for the next sync's push.
 
 ## 4. Maildir++ on the card
 

@@ -154,7 +154,7 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     uint32_t n = size >= MAIL_STATE_HEADER ? (uint32_t)((size - MAIL_STATE_HEADER) / 16) : 0;
     if (n > MAIL_STATE_MAX)
         n = MAIL_STATE_MAX;
-    // Up to ~64 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
+    // Up to 67 KB at the largest cap, held while the listing drains: it leaves HEAP_RESERVE
     // free for SSH logins and TLS (#764).
     size_t need = sizeof(list_job_t) + n * sizeof(mail_rec_t) + (size_t)size;
     // Embeds a file handle, and the state file is read into it: FS_HEAP_FILES (#1166)
@@ -501,6 +501,33 @@ bool mail_msg_uid(shell_t *sh, const char *cmd, const char *account, const char 
     return r != NULL;
 }
 
+// Room to read a message, before the lock and the seen mark: the render's block, given back before
+// the pager takes its own (mime_view.c), so the larger of the two. Each large block that is SRAM's
+// keeps the reserve; with both in the PSRAM pool only the pager's state is asked for.
+static const char *read_admission(bool render, bool pager, char *why, size_t cap) {
+    size_t view = render ? mail_files_sram(mime_view_size()) : 0, state = 0, window = 0;
+    if (pager)
+        edit_view_file_need(&state, &window);
+    size_t need = view ? view + heap_reserve() : 0;
+    size_t after = state + (window ? window + heap_reserve() : 0);
+    if (after > need)
+        need = after;
+    return need ? mail_admission(need, view > window ? view : window, "to read this message", why,
+                                 cap) : NULL;
+}
+
+const char *mail_read_admission(char *why, size_t cap) {
+    return read_admission(true, true, why, cap);
+}
+
+// The command's: with -r no render, in a line with stages no pager. The words on their own frame
+// (noinline), off the command's.
+static __attribute__((noinline)) bool read_admitted(shell_t *sh, bool raw) {
+    bool line = shell_output_piped(sh) || sh->job.chain;
+    char why[128];
+    return said(sh, "mail read", read_admission(!raw, !line, why, sizeof(why)));
+}
+
 void mail_read_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                    bool raw) {
     // It shows the message in the pager, and its view file is the shell's (mime_view.c): not
@@ -510,7 +537,7 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
         shell_job_failed(sh);
         return;
     }
-    if (!take_lock(sh, "mail read"))
+    if (!read_admitted(sh, raw) || !take_lock(sh, "mail read"))
         return;
     list_job_t *j = load(sh, "mail read", account, folder);
     mail_rec_t *r = j ? message(sh, "mail read", j, number) : NULL;
@@ -661,15 +688,6 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
 
 void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const char *folder) {
     delete_now(sh, account, number, folder);
-}
-
-// The pager's share of reading a message (mail-reader.md §6: its state, 16 KB window and handle),
-// next to the render's own.
-#define READ_PAGER_BYTES (19u << 10)
-
-const char *mail_read_admission(char *why, size_t cap) {
-    return mail_admission(mime_view_size() + READ_PAGER_BYTES + heap_reserve(),
-                          "read this message", why, cap);
 }
 
 bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,

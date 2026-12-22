@@ -62,9 +62,12 @@ DRAFTS = MAILROOT + "/_drafts/" + ACCOUNT       # email-send.md §2
 OUTS = MAILROOT + "/_out/" + ACCOUNT
 PROMPT = boardio.PROMPT_RE + r"$"
 # The board refusing a mail command up front for want of memory: the sync's admission (mail_cmd.c,
-# "not enough free memory for a sync (146 KB needed, 142 KB free)"), mail send's ("... for a
-# connection (not sent)") and TLS's ("... for a TLS connection"). Not a failure of the run (#712).
-REFUSED = re.compile(r"not enough free memory for [^\n(]*(?:\([^)\n]*\))?")
+# "not enough free memory for a sync (142 KB needed, 130 KB free; closing an SSH session may help)"),
+# mail send's ("... to send (...)") and TLS's ("... for a TLS connection"). Not a failure of the
+# run (#712).
+REFUSED = re.compile(r"not enough free memory (?:for|to) [^\n(]*(?:\([^)\n]*\))?")
+# An admission's figures (mail_admission(), mail_cmd.c): in all, or in one piece.
+FIGURES = re.compile(r"\((\d+) KB needed(?: in one piece)?, (\d+) KB (?:the largest )?free[;)]")
 EXIT_FAILED, EXIT_REFUSED = 1, 3
 
 
@@ -497,7 +500,7 @@ def edge_sync(ch, run, a):
                 run.check("mem hold (a SOS_TEST_COMMANDS image)", "usage" not in held.lower())
             out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=120)
             cmd(ch, run, "mem release", timeout=60)
-            m = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+            m = FIGURES.search(out)
             if m or "out of memory" not in out:
                 break
         run.check("mail sync refused short of memory says what it needs", m is not None)
@@ -509,7 +512,7 @@ def edge_sync(ch, run, a):
         for _ in range(4):
             cmd(ch, run, f"mem hold leave {leave}", timeout=60)
             out = cmd(ch, run, f"mail sync {ACCOUNT}", timeout=a.sync_timeout)
-            r = re.search(r"\((\d+) KB needed, (\d+) KB free\)", out)
+            r = FIGURES.search(out)
             if not r:
                 break
             cmd(ch, run, "mem release", timeout=60)
