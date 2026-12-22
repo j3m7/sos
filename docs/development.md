@@ -353,9 +353,9 @@ one board can't go to another. With no `host` the address is `sos`, but only whe
 lists one board or the board is its one shared board; any other board needs its `host` (or a
 `--host` each time), since guessing `sos` could send one board's run to another.
 
-**The slot.** A shared board is used by one person or session at a time, for a slot: from
-flashing a branch's image to putting current main's image back, held only while a specific test
-or task uses the board ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
+**The slot.** A shared board is used by one person or session at a time, for a slot, held
+only while a specific test or task uses the board, and released on whatever image that left: the
+next holder flashes the one it needs ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
 slot, the queue of those waiting for it, and the history of past slots, so that nobody tracks
 them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a shared board:
 
@@ -363,7 +363,7 @@ them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a 
   takes it under your login name (`$USER`), flashes, and gives it back, whether the flash
   worked or not. If someone else holds it, it stops before anything is sent to the board and says
   who, and for how long: `bench is held by Worker 4 (12 of 30 min): try later, or
-  SOS_BOARD_WHO=<that name>` (exit 3). For longer work (flash, test, flash main back), take
+  SOS_BOARD_WHO=<that name>` (exit 3). For longer work (flash, then test), take
   the slot yourself with `lock.sh take` first; a flash then uses it and leaves it yours.
 - **Scripts and agents** (no terminal) must hold the slot and say under which name:
   `SOS_BOARD_WHO=<name> tools/flash.sh build/sos.bin`. If nobody holds it, or someone else
@@ -520,10 +520,8 @@ change both in the same PR.
 
 It prints PASS or FAIL per step, then the image's commit and how it compares with current main
 (`main is <x>: the image is <n> commit(s) behind it`, after a `git fetch`), the glitch
-detector's reset count, any health WARN, and the total. Hand the board back on current main:
-fetch main again at the end of a slot, since it moves. It exits 0 when every step passes and 1
-when one fails. It changes
-no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
+detector's reset count, any health WARN, and the total. It exits 0 when every step
+passes and 1 when one fails. It changes no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
 `--who`. The console password comes only from `SOS_CONSOLE_PASSWORD`; `--no-console` runs the
 SSH steps alone. `--list` shows the steps, the modules' included. `--host`, `--port` and `--board` are for another
 board.
