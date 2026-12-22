@@ -68,6 +68,8 @@ struct tcp_pcb {
     u32_t keep_idle, keep_intvl, keep_cnt;
     u8_t so_options;
     u8_t prio;                  // tcp_setprio()
+    u16_t mss;                  // the client's MSS, and the largest window it has offered
+    tcpwnd_size_t snd_wnd_max;  // (fake_client_segments(), fake_set_segments())
     // The receive window as lwIP keeps it: the fake mirrors its own count here, takes what the
     // accept callback sets, and checks it at tcp_close() (less than TCP_WND open: a reset).
     tcpwnd_size_t rcv_wnd, rcv_ann_wnd;

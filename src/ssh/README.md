@@ -45,6 +45,14 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   (`st->waiting`, one at a time) and `ssh_wait_service()` makes the swap at the start of the next
   pass; the old connection is reset, so that it leaves no pcb in FIN_WAIT. With no such session
   the new connection is refused as above.
+- **Segment size:** a connection whose segments would be under 536 bytes (`SSH_SEG_MIN`: the
+  least of the client's MSS and half the largest window it has offered) is reset at accept, and
+  so is one that lowers its MSS later, when the server next sends.
+- **Before the login** a connection has at most 4 segments unacknowledged
+  (`SSH_PRELOGIN_SEGS`); further output waits for the client's ACK. One that ends without a
+  login with output unacknowledged isn't closed but kept like a refused one: closed once the
+  client has it all (the reason, say), reset after 2 s. When both such entries are taken
+  (`SSH_BUSY_MAX_PENDING`) it is reset at once.
 - **Penalty:** each connection that ends without a login counts against its address
   (`ssh_penalty_t`, 4 addresses tracked), and twice (`SSH_PENALTY_FULL`) if every slot was in use
   then: at `SSH_PENALTY_FAILS` (30) within `SSH_PENALTY_WINDOW_US` (60 s), new connections from it

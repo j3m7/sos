@@ -39,6 +39,11 @@ void fake_lwip_reset(bool force);
 // which the server may have refused (fake_conn_open() is then false).
 fake_conn_t *fake_connect(uint32_t ip, uint16_t port);
 
+// The MSS and window the clients that connect from now on offer (fake_lwip_reset(): TCP_MSS and
+// 65535), and a change of them on one connection after accept.
+void fake_client_segments(uint16_t mss, uint16_t window);
+void fake_set_segments(fake_conn_t *c, uint16_t mss, uint16_t window);
+
 // What the client does; delivered at the next interrupt point. Data is split into a chain of
 // `pieces` pbufs (1..4).
 void fake_data(fake_conn_t *c, const uint8_t *data, size_t len, unsigned pieces);

@@ -108,6 +108,7 @@ struct fake_conn {
 static struct fake_conn conns[MAX_CONNS];
 static struct fake_conn *listener;
 static uint64_t now_us;
+static uint16_t client_mss = TCP_MSS, client_wnd = 65535;
 static int lock_depth;
 static unsigned sleeps;
 static unsigned live_pcbs, live_pbufs;
@@ -544,6 +545,8 @@ fake_conn_t *fake_connect(uint32_t ip, uint16_t port) {
     struct tcp_pcb *pcb = new_pcb(c);
     pcb->remote_ip.addr = ip;
     pcb->remote_port = port;
+    pcb->mss = client_mss;
+    pcb->snd_wnd_max = client_wnd;
     in_irq = true;
     err_t r = listener->accept(listener->arg, pcb, ERR_OK);
     // A window the accept callback held lower, before any data (lwIP takes the handshake's
@@ -560,6 +563,18 @@ fake_conn_t *fake_connect(uint32_t ip, uint16_t port) {
     }
     in_irq = false;
     return c;
+}
+
+void fake_client_segments(uint16_t mss, uint16_t window) {
+    client_mss = mss;
+    client_wnd = window;
+}
+
+void fake_set_segments(fake_conn_t *c, uint16_t mss, uint16_t window) {
+    if (c && c->pcb) {
+        c->pcb->mss = mss;
+        c->pcb->snd_wnd_max = window;
+    }
 }
 
 void fake_data(fake_conn_t *c, const uint8_t *data, size_t len, unsigned pieces) {
@@ -677,6 +692,8 @@ void fake_lwip_reset(bool force) {
         memset(c, 0, sizeof(*c));
     }
     listener = NULL;
+    client_mss = TCP_MSS;
+    client_wnd = 65535;
     now_us = 0;
     lock_depth = 0;
     sleeps = 0;

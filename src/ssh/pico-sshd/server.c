@@ -77,6 +77,10 @@
      connection takes the place of one that has had its time to log in (SSH_LOGIN_KEEP_US;
      swap_victim(), ssh_wait_service()), and an address with SSH_PENALTY_FAILS connections
      without a login within SSH_PENALTY_WINDOW_US is refused until it has been quiet that long.
+   - Connections whose segments would be under SSH_SEG_MIN bytes are refused at accept, and reset
+     if they ask for smaller ones later (segments_too_small()). Before the login a connection has
+     at most SSH_PRELOGIN_SEGS segments unacknowledged, and one that ends without a login with
+     output unacknowledged is reset, after the time a refused one has (connection_linger()).
    - The public key a login was signed with is kept in ssh_session_t (auth_key), recorded by a
      user-auth result callback (after wolfSSH has verified the signature), so the application
      can tell which of its trusted keys a session uses.
@@ -192,6 +196,11 @@
 #define SSH_PENALTY_FAILS 30
 #define SSH_PENALTY_FULL 2
 #define SSH_PENALTY_WINDOW_US (60 * 1000 * 1000)
+/* No connection is served in segments smaller than this, the least every IPv4 host takes. */
+#define SSH_SEG_MIN 536
+/* Before the login a connection has at most this many segments unacknowledged; further output
+   waits. Every reply of a login fits, and the client's next message acknowledges it. */
+#define SSH_PRELOGIN_SEGS 4
 /* TCP keepalive: probe after this much idle time, give up after COUNT unanswered probes. */
 #define SSH_KEEPALIVE_IDLE_MS  60000
 #define SSH_KEEPALIVE_INTVL_MS 10000
@@ -322,6 +331,25 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index)
 	if (!st || index >= st->max_sessions)
 		return NULL;
 	return &st->sessions[index];
+}
+
+
+/* True if what tcp_write() would cut pcb's output into is under SSH_SEG_MIN: the least of the
+   client's MSS, as it last announced it, and half the largest window it has offered. */
+static bool segments_too_small(const struct tcp_pcb *pcb)
+{
+	return pcb->mss < SSH_SEG_MIN || pcb->snd_wnd_max / 2 < SSH_SEG_MIN;
+}
+
+/* Reset a connection; its callbacks don't run. Under the lwIP lock. */
+static void connection_abort(struct tcp_pcb *pcb)
+{
+	tcp_arg(pcb, NULL);
+	tcp_sent(pcb, NULL);
+	tcp_recv(pcb, NULL);
+	tcp_err(pcb, NULL);
+	tcp_poll(pcb, NULL, 0);
+	tcp_abort(pcb);
 }
 
 
@@ -586,6 +614,8 @@ static bool all_slots_in_use(const ssh_server_t *st)
 	return true;
 }
 
+static void connection_linger(ssh_server_t *st, struct tcp_pcb *pcb, uint32_t wnd);
+
 /* Tear down a session and free its slot. Thread context only; takes the lwIP lock (recursive),
    so callers may already hold it. The wolfSSH state is only detached here (ssh_dead) and freed
    by free_dead() once the lock is free. */
@@ -596,7 +626,8 @@ static err_t ssh_close_session(ssh_session_t *ss)
 
 	cyw43_arch_lwip_begin();
 	/* Never logged in: counts against its address. */
-	bool penalized = ss->cstate == CS_ACCEPT &&
+	bool never_logged_in = ss->cstate == CS_ACCEPT;
+	bool penalized = never_logged_in &&
 		penalty_note_failure(st, &ss->remote_ip, all_slots_in_use(st) ? SSH_PENALTY_FULL : 1);
 	ss->cstate = CS_NONE;
 	ss->login[0] = 0;
@@ -610,7 +641,11 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ss->output_stalled = false;
 	ss->send_blocked = false;
 	if (ss->client) {
-		err = close_client_connection(ss->client, ss->tcp_wnd);
+		/* One that never logged in is only closed once it has taken everything. */
+		if (never_logged_in && tcp_sndqueuelen(ss->client) > 0)
+			connection_linger(st, ss->client, ss->tcp_wnd);
+		else
+			err = close_client_connection(ss->client, ss->tcp_wnd);
 		ss->client = NULL;
 	}
 	if (ss->ssh) {
@@ -727,6 +762,15 @@ static size_t build_disconnect_packet(uint8_t *buf, size_t size, uint32_t reason
 	return (size_t)(p - buf);
 }
 
+/* A free entry for a connection with no session, or NULL. */
+static busy_pcb_t *busy_find(ssh_server_t *st)
+{
+	for (unsigned i = 0; i < SSH_BUSY_MAX_PENDING; i++)
+		if (!st->busy[i].pcb)
+			return &st->busy[i];
+	return NULL;
+}
+
 /* Free a refused connection's slot (its pcb closed, or freed by lwIP). */
 static void busy_slot_free(busy_pcb_t *b)
 {
@@ -742,10 +786,12 @@ static err_t busy_release(busy_pcb_t *b, struct tcp_pcb *pcb)
 	err_t res = ERR_OK;
 
 	tcp_arg(pcb, NULL);
+	tcp_sent(pcb, NULL);
 	tcp_recv(pcb, NULL);
 	tcp_err(pcb, NULL);
 	tcp_poll(pcb, NULL, 0);
-	if (tcp_close(pcb) != ERR_OK) {
+	/* A client that hangs up without having taken the message is reset. */
+	if (tcp_sndqueuelen(pcb) > 0 || tcp_close(pcb) != ERR_OK) {
 		tcp_abort(pcb);
 		res = ERR_ABRT;
 	}
@@ -788,6 +834,42 @@ static void busy_err(void *arg, err_t err)
 	busy_slot_free((busy_pcb_t*)arg);	/* pcb already freed by lwIP */
 }
 
+/* Keep a connection with no session until the client hangs up (busy_recv()), or reset it
+   (busy_poll()). */
+static void busy_hold(ssh_server_t *st, busy_pcb_t *b, struct tcp_pcb *pcb)
+{
+	b->st = st;
+	b->pcb = pcb;
+	tcp_arg(pcb, b);
+	tcp_recv(pcb, busy_recv);
+	tcp_err(pcb, busy_err);
+	tcp_poll(pcb, busy_poll, SSH_BUSY_POLL_TIME);
+	st->busy_pending++;
+}
+
+static err_t linger_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
+{
+	(void)len;
+	return tcp_sndqueuelen(pcb) > 0 ? ERR_OK : busy_release((busy_pcb_t*)arg, pcb);
+}
+
+/* A connection that ends before its login with output the client hasn't acknowledged, such as
+   the reason: closed once it has it all, reset after the time a refused one has, or at once if
+   no entry is free. Under the lwIP lock. */
+static void connection_linger(ssh_server_t *st, struct tcp_pcb *pcb, uint32_t wnd)
+{
+	busy_pcb_t *b = busy_find(st);
+
+	if (!b) {
+		connection_abort(pcb);
+		return;
+	}
+	if (wnd < TCP_WND)	/* for the close, as close_client_connection() */
+		tcp_recved(pcb, (u16_t)(TCP_WND - wnd));
+	tcp_sent(pcb, linger_sent);
+	busy_hold(st, b, pcb);
+}
+
 /* The reply to a client when all sessions are in use: our version string and an SSH disconnect
    message. Built once, in thread context (ssh_server_open), into st->busy_msg. */
 static void build_busy_msg(ssh_server_t *st)
@@ -818,29 +900,20 @@ static void build_busy_msg(ssh_server_t *st)
    reports it). Returns ERR_OK if handled; anything else makes lwIP reset the connection. */
 static err_t ssh_server_reject_busy(ssh_server_t *st, struct tcp_pcb *pcb)
 {
-	busy_pcb_t *b = NULL;
+	busy_pcb_t *b = busy_find(st);
 
 	st->rejected_busy++;
 	ip_addr_set(&st->busy_last_ip, &pcb->remote_ip);
 	st->busy_last_port = pcb->remote_port;
 
-	for (unsigned i = 0; i < SSH_BUSY_MAX_PENDING && !b; i++)
-		if (!st->busy[i].pcb)
-			b = &st->busy[i];
-	if (!b || !st->busy_msg_len)
+	if (!b || !st->busy_msg_len || segments_too_small(pcb))
 		return ERR_MEM;
 
 	if (tcp_write(pcb, st->busy_msg, st->busy_msg_len, TCP_WRITE_FLAG_COPY) != ERR_OK)
 		return ERR_MEM;
 
-	b->st = st;
-	b->pcb = pcb;
-	tcp_arg(pcb, b);
-	tcp_recv(pcb, busy_recv);
-	tcp_err(pcb, busy_err);
-	tcp_poll(pcb, busy_poll, SSH_BUSY_POLL_TIME);
+	busy_hold(st, b, pcb);
 	tcp_output(pcb);
-	st->busy_pending++;
 	return ERR_OK;
 }
 
@@ -980,17 +1053,6 @@ static void connection_wait(ssh_server_t *st, struct tcp_pcb *pcb)
 	loop_wake(WAKE_SSH_PRE);
 }
 
-/* Reset a connection; its callbacks don't run. Under the lwIP lock. */
-static void connection_abort(struct tcp_pcb *pcb)
-{
-	tcp_arg(pcb, NULL);
-	tcp_sent(pcb, NULL);
-	tcp_recv(pcb, NULL);
-	tcp_err(pcb, NULL);
-	tcp_poll(pcb, NULL, 0);
-	tcp_abort(pcb);
-}
-
 /* Give the waiting connection its slot: a free one, or that of a session that has had its time
    to log in. Thread context, before the sessions' service: none of them is being worked on. */
 static void ssh_wait_service(ssh_server_t *st)
@@ -1049,6 +1111,9 @@ static err_t ssh_server_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 		LOG_MSG(LOG_ERR, "ssh_server_accept: failure: %d", err);
 		return ERR_VAL;
 	}
+
+	if (segments_too_small(pcb))
+		return ERR_MEM;		/* lwIP resets the connection */
 
 	if (st->allow_connect_cb) {
 		if (st->allow_connect_cb(&pcb->remote_ip) <= 0) {
@@ -1149,10 +1214,29 @@ static int send_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 		cyw43_arch_lwip_end();
 		return WS_CBIO_ERR_CONN_CLOSE;
 	}
+	if (segments_too_small(ss->client)) {	/* its MSS was lowered since accept */
+		ssh_server_t *st = ss->server;
+		connection_abort(ss->client);
+		ss->client = NULL;
+		ss->peer_closed = true;
+		cyw43_arch_lwip_end();
+		session_wake(ss);
+		LOG_MSG(LOG_AUTH | LOG_NOTICE, "SSH session %u reset: segments under %u bytes",
+			ss->index + 1, (unsigned)SSH_SEG_MIN);
+		return WS_CBIO_ERR_CONN_CLOSE;
+	}
 	/* Queue what fits; wolfSSH calls again with the rest (it handles partial sends). */
 	word32 len = tcp_sndbuf(ss->client);
 	if (len > buf_len)
 		len = buf_len;
+	if (ss->cstate == CS_ACCEPT) {
+		/* And before the login, no more than fills SSH_PRELOGIN_SEGS segments. */
+		unsigned queued = tcp_sndqueuelen(ss->client);
+		word32 room = queued < SSH_PRELOGIN_SEGS ?
+			(SSH_PRELOGIN_SEGS - queued) * (word32)SSH_SEG_MIN : 0;
+		if (len > room)
+			len = room;
+	}
 	err = len > 0 ? tcp_write(ss->client, buf, (u16_t)len, TCP_WRITE_FLAG_COPY) : ERR_MEM;
 	/* Read by the poll callback, in interrupt context: set and cleared under the lock. Only
 	   with nothing queued: then no ACK, and so no sent callback, will restart the send. */
@@ -2285,19 +2369,15 @@ static err_t ssh_server_close(ssh_server_t *st) {
 		wait_forget(st);
 	}
 
-	/* Refused connections still delivering their message: their callbacks point into st,
-	   which ssh_server_destroy() frees next (#485). Callbacks off first: tcp_abort() calls
-	   the err callback. */
+	/* Refused and lingering connections still delivering their message: their callbacks
+	   point into st, which ssh_server_destroy() frees next (#485). Callbacks off first:
+	   tcp_abort() calls the err callback. */
 	for (unsigned i = 0; i < SSH_BUSY_MAX_PENDING; i++) {
 		struct tcp_pcb *pcb = st->busy[i].pcb;
 
 		if (!pcb)
 			continue;
-		tcp_arg(pcb, NULL);
-		tcp_recv(pcb, NULL);
-		tcp_err(pcb, NULL);
-		tcp_poll(pcb, NULL, 0);
-		tcp_abort(pcb);
+		connection_abort(pcb);
 		st->busy[i].pcb = NULL;
 	}
 	st->busy_pending = 0;
