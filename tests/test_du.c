@@ -453,7 +453,10 @@ static void odd_names(void) {
     CHECK(strstr(out, "a:b") != NULL);
     run("du d\x01");
     CHECK_EQ(failed_calls, 1);
-    CHECK(strstr(out, "invalid name") == NULL);
+    CHECK(strstr(out, "d?: ") != NULL && strstr(out, "invalid name") == NULL);
+    dir("/x\n4 KB\tetc");                    // can't pass for a line of its own
+    run("du /");
+    CHECK(strstr(out, "/x?4 KB?etc\n") != NULL);
     card_end();
 }
 

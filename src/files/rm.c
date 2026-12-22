@@ -55,13 +55,13 @@
 #define USAGE     "rm [-r [-v]] <path>..."
 #define RM_STEP   8             // paths started in one step at most
 
-// A line of pieces (NULL-terminated), written as they are: shell_printf() cuts its lines at 256
+// A line of pieces (NULL-terminated), control characters shown as '?': shell_printf() cuts its lines at 256
 // bytes, and a path and a name can be longer together than that.
 static void say(shell_t *sh, bool err, ...) {
     va_list ap;
     va_start(ap, err);
     for (const char *p; (p = va_arg(ap, const char *));)
-        (err ? shell_ewrite : shell_write)(sh, p, strlen(p));
+        files_put_name(sh, err, p);
     va_end(ap);
     (err ? shell_ewrite : shell_write)(sh, "\n", 1);
 }

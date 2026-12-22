@@ -147,8 +147,16 @@ const char *path_name_check(const char *name) {
 }
 
 const char *path_remote_name_check(const char *name) {
-    for (const unsigned char *p = (const unsigned char *)name; *p; p++)
-        if (*p < 0x20 || *p == 0x7f || (*p == 0xc2 && p[1] >= 0x80 && p[1] < 0xa0))
-            return "has control characters";    // C0, DEL; C1, UTF-8-encoded
+    unsigned more = 0;                          // bytes a UTF-8 sequence still wants
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        bool c1 = *p >= 0x80 && *p < 0xa0;
+        // C0 and DEL; C1 as UTF-8 (C2 80 to C2 9F) or as a byte in no sequence.
+        if (*p < 0x20 || *p == 0x7f || (c1 && (!more || p[-1] == 0xc2)))
+            return "has control characters";
+        if ((*p & 0xc0) == 0x80)
+            more -= more > 0;
+        else
+            more = *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc2 ? 1 : 0;
+    }
     return path_name_check(name);
 }

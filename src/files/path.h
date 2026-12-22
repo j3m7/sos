@@ -28,8 +28,8 @@ bool path_join(const char *dir, const char *name, char *out, size_t n);
 const char *path_name_check(const char *name);
 
 // The same for a name a remote server or a sender suggests (a download's URL, a mail attachment,
-// an IMAP folder), which nobody here chose: control characters (C0, DEL, C1 as UTF-8) are refused
-// too, as wget and mail clients keep them out.
+// an IMAP folder), which nobody here chose: control characters (C0, DEL, C1 as UTF-8 or as a
+// byte alone) are refused too, as wget and mail clients keep them out.
 const char *path_remote_name_check(const char *name);
 
 // The protected paths (docs/design/fs-layout.md §3, core/cardpaths.h), whose changes by root are

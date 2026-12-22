@@ -497,6 +497,22 @@ TEST(entries_say_what_the_fatfs_port_said) {
     sh_end();
 }
 
+// A relative path starts in the default one (the user's home), whatever its bytes: wolfSSH's own
+// settings took "a:x" for a Windows path from "/", and split at '\\' (config/user_settings.h).
+TEST(a_relative_name_starts_in_the_home) {
+    static const struct { const char *in, *want; } rows[] = {
+        {"a:x", "/home/alice/a:x"}, {"1:", "/home/alice/1:"}, {"ab:x", "/home/alice/ab:x"},
+        {"a\\b", "/home/alice/a\\b"}, {"\\b", "/home/alice/\\b"}, {"../a:x", "/home/a:x"},
+        {"/a:x", "/a:x"}, {"/c/..\\d", "/c/..\\d"}, {".", "/home/alice"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        char in[64], out[128];
+        snprintf(in, sizeof(in), "%s", rows[i].in);
+        CHECK(wolfSSH_RealPath("/home/alice", in, out, sizeof(out)) >= 0);
+        CHECK_STR_EQ(out, rows[i].want);
+    }
+}
+
 TEST(a_failed_allocation_in_readdir_keeps_nothing) {
     CHECK_EQ(wolfSSL_SetAllocators(fail_malloc, fail_free, fail_realloc), 0);
     unsigned n;
@@ -590,6 +606,7 @@ TEST(a_login_gone_invalid_is_served_nothing_more) {
 TEST_MAIN(
     RUN(a_large_directory_takes_several_replies);
     RUN(entries_say_what_the_fatfs_port_said);
+    RUN(a_relative_name_starts_in_the_home);
     RUN(a_failed_allocation_in_readdir_keeps_nothing);
     RUN(a_session_is_named_around_every_step_and_served_as_its_user);
     RUN(a_login_gone_invalid_is_served_nothing_more);

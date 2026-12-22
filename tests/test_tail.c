@@ -297,7 +297,7 @@ static void odd_names(void) {
     while (step(0)) {}
     CHECK_OUT("two\n");
     run("tail a.txt\x01");
-    CHECK_OUT("tail: a.txt\x01: no such file\n");
+    CHECK_OUT("tail: a.txt?: no such file\n");
     CHECK(failed_calls == 1 && !job);
     card_end();
 }
