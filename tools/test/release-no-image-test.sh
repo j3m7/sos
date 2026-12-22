@@ -256,6 +256,8 @@ bad = {                                     # and what the refusal must say
     "encrypted": (edit(edit(flat, 6, b"\1"), cd + 8, b"\1"), "encrypted"),
     "two-methods": (edit(flat, 8, b"\10"), "two compression methods"),
     "bzip2": (make(("a", b"x" * 99, zipfile.ZIP_BZIP2)), "compression method 12"),
+    "end-record-wrong": (b"xxxxPK\5\6" + struct.pack("<4H2IH", 0, 0, 1, 1, 255, 0, 0),
+                         "can account for"),
     "directory-with-data": (make(("d/", b"data", S)), "a directory that holds data"),
 }
 files = {

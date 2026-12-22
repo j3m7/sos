@@ -116,7 +116,10 @@ def is_zip(data, low):
     looks for one (a zip behind other bytes, which zip_members() then refuses)."""
     if data[:4] in ZIP_MAGIC or low.endswith(".zip"):
         return True
-    return not is_tar(data, low) and zipfile.is_zipfile(io.BytesIO(data))
+    try:
+        return not is_tar(data, low) and zipfile.is_zipfile(io.BytesIO(data))
+    except ValueError:                      # an end record that points before the file
+        return True
 
 
 def zip_members(data):
