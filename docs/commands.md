@@ -154,7 +154,7 @@ pasted are left out.
 | `cron`<br>`cron status`<br>`cron stop`<br>`cron add [-u <user>] <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
-| `clocks`<br>`clocks sd <MHz>` *(root)*<br>`clocks sd default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at ([page](../man/clocks.txt)) |
+| `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |

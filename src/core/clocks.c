@@ -42,6 +42,81 @@ bool clocks_over(const clocks_row_t *row) {
     return row->limit_khz && row->khz > row->limit_khz + row->limit_khz / 1000u;
 }
 
+static const struct {
+    uint8_t mhz;
+    uint16_t vco_mhz;
+    uint8_t div1, div2;
+} sys_list[] = {                        // the order is the setting's: only ever added to
+    {150, 1500, 5, 2},                  // what the SDK starts with
+    {200, 1200, 6, 1},
+    {218, 1308, 6, 1},                  // the PSRAM's 109 MHz, twice
+};
+#define SYS_COUNT (sizeof(sys_list) / sizeof(sys_list[0]))
+
+bool clocks_sys_ok(uint8_t stored) {
+    return stored == 0 || ((stored & 0x0fu) > 0 && (stored & 0x0fu) < SYS_COUNT &&
+                           (stored >> 4) <= CLOCKS_GOOD);
+}
+
+uint8_t clocks_sys_store(unsigned mhz, clocks_proof_t proof) {
+    if (mhz == sys_list[0].mhz)
+        return 0;
+    for (unsigned i = 1; i < SYS_COUNT; i++)
+        if (sys_list[i].mhz == mhz)
+            return (uint8_t)(i | (unsigned)proof << 4);
+    return CLOCKS_SYS_NONE;
+}
+
+unsigned clocks_sys_mhz(uint8_t stored) {
+    return sys_list[clocks_sys_ok(stored) ? stored & 0x0fu : 0].mhz;
+}
+
+clocks_proof_t clocks_sys_proof(uint8_t stored) {
+    return clocks_sys_ok(stored) ? (clocks_proof_t)(stored >> 4) : CLOCKS_NEW;
+}
+
+bool clocks_sys_pll(unsigned mhz, uint32_t *vco_hz, unsigned *div1, unsigned *div2) {
+    for (unsigned i = 0; i < SYS_COUNT; i++) {
+        if (sys_list[i].mhz != mhz)
+            continue;
+        *vco_hz = sys_list[i].vco_mhz * 1000000u;
+        *div1 = sys_list[i].div1;
+        *div2 = sys_list[i].div2;
+        return true;
+    }
+    return false;
+}
+
+clocks_boot_t clocks_boot_decide(uint8_t stored, unsigned marker_mhz, bool crashed) {
+    clocks_boot_t b = {CLOCKS_DEFAULT_SYS_MHZ, stored, false, false};
+    unsigned mhz = clocks_sys_mhz(stored);
+    if (mhz == CLOCKS_DEFAULT_SYS_MHZ)
+        return b;
+    switch (clocks_sys_proof(stored)) {
+    case CLOCKS_NEW:
+        b.mhz = mhz;
+        b.trial = true;
+        b.store = clocks_sys_store(mhz, CLOCKS_TRIED);
+        break;
+    case CLOCKS_TRIED:
+        break;
+    case CLOCKS_GOOD:
+        if (marker_mhz == mhz && crashed) {
+            b.failed_now = true;
+            b.store = clocks_sys_store(mhz, CLOCKS_TRIED);
+        } else {
+            b.mhz = mhz;
+        }
+        break;
+    }
+    return b;
+}
+
+unsigned clocks_wifi_divider(unsigned sys_mhz, unsigned max_mhz) {
+    unsigned d = (sys_mhz + 2u * max_mhz - 1u) / (2u * max_mhz);
+    return d ? d : 1u;
+}
+
 const char *clocks_heading(char *out, size_t cap) {
     snprintf(out, cap, "%-6s %11s %11s %11s  %s", "clock", "asked", "now", "limit", "from");
     return out;

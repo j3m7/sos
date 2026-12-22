@@ -554,15 +554,24 @@ the Wi-Fi chip's VBUS sense pin. Nothing else uses the ADC; each reading selects
 
 ## Clocks (`clocks.c`, `clocks_board.c`)
 `clocks` shows what every clock runs at, the most its chip is rated for, and what it is divided
-from; `clocks sd` sets the SD card's, saved (docs/design/clocks.md; the system clock is step 3 of
-its §9).
+from, and sets four of them, saved: `sys`, `psram` and `wifi` at the next boot, `sd` at once
+(docs/design/clocks.md).
 
-- `clocks.c` is the text and the arithmetic, tested on the host (`tests/test_clocks.c`), with the
-  limits in `clocks.h`.
+- `clocks.c` is the text, the arithmetic and what a boot does with the saved system clock
+  (`clocks_boot_decide()`), tested on the host (`tests/test_clocks.c`), with the limits in `clocks.h`.
+- **A new system clock is on trial for its first 3 minutes.** The setting says `tried` in flash
+  before the switch, so any end of that run leaves it so and the next boot stays at 150 MHz.
+  `clocks_poll()` marks it `good`; a crash soon after a later boot, seen by the marker in POWMAN
+  scratch 6, takes that back.
+- `clocks_boot()` switches right after `settings_init()`: before Wi-Fi, the card, core 1 and the
+  glitch detector, with interrupts off and the PSRAM slowed first. What was set up at 150 MHz is set
+  again: the UART's baud rate, the RTC's bus, the PSRAM's timing. Then `clocks`, `psram` and `trng`
+  are checked again at the new clock. The TRNG samples at the same time apart as at 150 MHz, in more
+  cycles (`trng_raw.c`): its entropy was measured there.
 - `clocks_board.c` reads the hardware: `sys`, `peri`, `usb` and `adc` through the frequency counter;
   the flash's and the PSRAM's dividers from the QMI's timing registers, which the boot ROM and
-  `hardware_psram` set; the card's from `sdcard_counters()`; Wi-Fi's from the driver's build-time
-  divider, so a build that makes it dynamic or fractional stops here with an `#error`.
+  `hardware_psram` set; the card's from `sdcard_counters()`; Wi-Fi's divider is
+  given to the driver before it starts (`CYW43_PIO_CLOCK_DIV_DYNAMIC`).
 - The card's clock is set, and slowed after an error over 25 MHz, in `files/sdcard.c`
   (`sdcard_clock_set()`, `clock_judge()`): it has the bus.
 - `ref` can't be measured: the counter counts against it.

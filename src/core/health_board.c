@@ -19,6 +19,7 @@
 // counters (§9.9: `wifi`, `sd-bus`, `net-pools`) judge what the Wi-Fi driver's hooks, wifi.c,
 // sdcard.c and lwIP counted, in countcheck_board.c, judged in countcheck.c; none holds a gate.
 
+#include "core/clocks.h"
 #include "core/health.h"
 
 #include <stdio.h>
@@ -151,6 +152,11 @@ static health_step_t check_clocks(void **state, bool cancel, health_result_t *ou
     }
     uint32_t lposc = frequency_count_khz(CLOCKS_FC0_SRC_VALUE_LPOSC_CLKSRC);
     hwtest_judge_clocks(c, sizeof(c) / sizeof(c[0]), lposc, out);
+    if (out->status == HEALTH_PASS && clocks_failed_mhz()) {
+        out->status = HEALTH_WARN;
+        snprintf(out->text, sizeof(out->text), "sys at 150: %u MHz didn't pass its trial (clocks)",
+                 clocks_failed_mhz());
+    }
     return HEALTH_DONE;
 }
 

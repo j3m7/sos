@@ -17,6 +17,7 @@
 #include "chat/chat.h"
 #include "core/board.h"
 #include "core/fault.h"
+#include "core/clocks.h"
 #include "core/glitchdet.h"
 #include "core/keysector.h"
 #include "core/ledpat.h"
@@ -351,6 +352,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    clocks_boot();                      // the system clock it says, before anything else is started
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
     sensors_init();                     // a temperature, kept from before the detector is armed
@@ -382,6 +384,7 @@ int main(void) {
     bool radio = cyw43_arch_init_with_country(wifi_country_code()) == 0;
 #endif
     board_radio_set(radio);
+    clocks_radio(radio);                // resets, back to 150 MHz, if it failed at a faster clock
     if (radio)
         wifi_start();                   // connects in the background; the console works meanwhile
     else
@@ -465,6 +468,7 @@ int main(void) {
         POLL_MARK("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
         POLL_MARK("glitchdet");
+        clocks_poll();                  // a new system clock's trial
         glitchdet_poll();
         POLL_MARK("timesync");
         timesync_poll();

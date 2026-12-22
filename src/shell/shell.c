@@ -333,9 +333,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
     shell_printf(sh, "clocks            what the chip, its memories, the card and Wi-Fi run at\n");
-#if SOS_HAVE_FILES
-    shell_printf(sh, "clocks sd <MHz>   the SD card's clock, saved (default: 25)\n");
-#endif
+    shell_printf(sh, "clocks <name> <MHz>|default  set one, saved (man clocks)\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
     shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
@@ -2948,10 +2946,15 @@ static const shell_word_t temp_words[] = {
     {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     END};
 static const shell_word_t clocks_words[] = {
+#if SOS_BOARD_PLUS2
+    {"sys", (const shell_word_t[]){W("150"), W("200"), W("218"), W("default"), END}, SHELL_ROOT},
+    {"psram", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+#endif
+    {"wifi", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
 #if SOS_HAVE_FILES
     {"sd", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
-    {"default", NULL, SHELL_ROOT},
 #endif
+    {"default", NULL, SHELL_ROOT},
     END};
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};

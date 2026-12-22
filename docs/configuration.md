@@ -63,6 +63,8 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `timectl cal <ppm>` / `timectl cal off` | RTC calibration: how fast the RTC runs, in ppm (default off; see [RTC calibration](time.md#rtc-calibration)) |
 | `temp cal <degrees>` / `temp cal off` | chip temperature calibration: what a thermometer beside the board reads (default off; see [Chip temperature calibration](system.md#chip-temperature-calibration)) |
 | `timectl server <name>` / `timectl server default` | NTS server: host name or IPv4 address / back to `SOS_NTS_SERVER` |
+| `clocks sys 150\|200\|218` / `clocks sys default` | the system clock, from the next boot (default: 150; a Pico Plus 2 W only; the first boot at a new one is a trial, and a failed one goes back to 150: `man clocks`) |
+| `clocks psram <MHz>`, `clocks wifi <MHz>` | the most the PSRAM's bus (32 to 109, default 109) and the Wi-Fi chip's (5 to 50, default 40) may run at, from the next boot |
 | `clocks sd <MHz>` / `clocks sd default` | the most the SD card's SPI clock may be, 1 to 75 MHz (default: 25; in force at once; over 25 the first error puts the card back to 25 until the next boot; `man clocks`) |
 | `sd group mode\|size\|age\|blocks <value>` / `sd group default` | on an ext4 card, how calls that write share a commit of the journal (default: closes don't commit, 256 KB, 1 s, 16 blocks on the Plus 2 W and 8 on the Pico 2 W; in force at once; `man sd`, WRITE GROUPING) |
 | `passwd` | set or change the console password |

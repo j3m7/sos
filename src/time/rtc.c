@@ -88,6 +88,10 @@ bool rtc_bus_pulled_up(void) {
     return bus_pulled_up;
 }
 
+void rtc_clock_changed(void) {
+    i2c_set_baudrate(RTC_I2C, RTC_BAUD);
+}
+
 bool rtc_init(void) {
     bus_pulled_up = check_pull_ups();
     i2c_init(RTC_I2C, RTC_BAUD);
