@@ -158,6 +158,46 @@ TEST(yield_revoke) {
     CHECK_EQ(fs_table_in_use(), 0);
 }
 
+// A reader that yields blocks no one: a writer's open revokes it, and so does a remove that goes
+// ahead. The file's other readers are untouched, and still block.
+TEST(yielding_readers) {
+    fs_table_reset();
+    fs_ticket_t y, y2, r, w;
+    CHECK_EQ(fs_table_open_yielding(LOG, &y, FS_TABLE_ENTRIES), FS_TABLE_OK);
+    CHECK(!fs_table_busy(LOG));
+    CHECK_EQ(fs_table_in_use(), 1);
+    CHECK_EQ(fs_table_open(LOG, false, &r), FS_TABLE_OK);
+    CHECK_EQ(y.slot, r.slot);
+    CHECK_EQ(fs_table_open(LOG, true, &w), FS_TABLE_BUSY);
+    CHECK(!fs_table_revoked(&y));                       // a refused writer revokes no one
+    CHECK_EQ(fs_table_yield(LOG, false), 1);            // an append to a log: r alone
+    CHECK(!fs_table_aside(&y) && !fs_table_revoked(&y));
+    CHECK_EQ(fs_table_open(LOG, true, &w), FS_TABLE_OK);
+    CHECK(fs_table_revoked(&y) && !fs_table_revoked(&r));
+    CHECK_EQ(fs_table_open_yielding(LOG, &y2, FS_TABLE_ENTRIES), FS_TABLE_BUSY);
+    CHECK(!y2.held);
+    fs_table_close(&w);
+    fs_table_close(&r);
+    CHECK_EQ(fs_table_open_yielding(LOG, &y2, FS_TABLE_ENTRIES), FS_TABLE_OK);
+    CHECK(!fs_table_revoked(&y2) && fs_table_revoked(&y));
+    fs_table_give_way(LOG);
+    CHECK(fs_table_revoked(&y2));
+    fs_table_close(&y);
+    CHECK_EQ(fs_table_in_use(), 1);                     // its entry stays until the last closes
+    fs_table_close(&y2);
+    CHECK_EQ(fs_table_in_use(), 0);
+    // A rotation takes them with the others, and a new file finds the entry clean.
+    CHECK_EQ(fs_table_open_yielding(LOG, &y, FS_TABLE_ENTRIES), FS_TABLE_OK);
+    CHECK_EQ(fs_table_open(LOG, false, &r), FS_TABLE_OK);
+    CHECK_EQ(fs_table_yield(LOG, true), 2);
+    CHECK(fs_table_revoked(&y) && fs_table_revoked(&r));
+    fs_table_close(&r);
+    fs_table_close(&y);
+    CHECK_EQ(fs_table_in_use(), 0);
+    CHECK_EQ(fs_table_open_yielding(LOG, &y, 0), FS_TABLE_FULL);
+    fs_table_give_way(key(3));                          // not in the table
+}
+
 // An append, then a rotation: the readers that stood aside are revoked as well.
 TEST(yield_aside_then_revoke) {
     fs_table_reset();
@@ -356,6 +396,7 @@ TEST_MAIN(
     RUN(full_at_17_files);
     RUN(yield_append);
     RUN(yield_revoke);
+    RUN(yielding_readers);
     RUN(yield_aside_then_revoke);
     RUN(yield_leaves_writer);
     RUN(yield_unknown_key);

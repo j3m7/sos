@@ -443,7 +443,7 @@ static fs_err_t file_access(const fs_cred_t *who, int i, unsigned flags) {
 
 static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *path,
                        unsigned flags, fs_key_t *key) {
-    if (flags & ~(FS_O_READ | FS_O_EXEC))
+    if (flags & ~(FS_O_READ | FS_O_EXEC | FS_O_YIELD))
         write_opens++;
     CALL(FS_MEM_OPEN);
     walk_t w;
