@@ -237,7 +237,7 @@ accepted and the keys silently never fire); Home and End stay, as does the pager
 | | `fslist_t` | 2.1 KB | internal |
 | | `reader_t`: paths, a 4 KB read piece, one file handle | about 6 KB *est.* | `FS_HEAP_FILES` (it embeds a handle) |
 | | records 2000 x 16 B, row map 2000 x 2 B, summary cache 264 x 181 B with PSRAM and 64 x 181 B without, `.idx.new` UID map 2000 x 8 B | 32 + 4 + 48 + 16 = 100 KB with PSRAM; 32 + 4 + 12 + 16 = 64 KB without | `HEAP_BULK` |
-| Reading | render (`view_t` + `mime_parse_t`), until the file is written | 28.5 KB | internal, plain |
+| Reading | render (`view_t` + `mime_parse_t`), until the file is written | 27.5 KB | internal, plain |
 | | pager (state, 16 KB window, handle) | 2.4 + 16 + 0.7 KB | internal |
 | Syncing | capture block | 4 KB | `HEAP_BULK` |
 | | the sync's own | 96 KB admission at any cap and the file system's small blocks (Plus 2 W); 142 KB at cap 500, 203 KB at 2000 and the file system's part (Pico 2 W) | as `mail sync` |

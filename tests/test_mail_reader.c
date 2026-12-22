@@ -335,7 +335,8 @@ static const shell_io_t io_ssh = {
 };
 
 // The `mail` command, as run_mail() hands over to the reader (mail_cmd.c; test_mail_cmd.c tests
-// that dispatch): `mail` and `mail open <account> [<folder>]`.
+// that dispatch): `mail`, `mail open <account> [<folder>]` and `mail send <account> <draft>`.
+#include "mail/mail_send.h"
 #include "mail/reader.h"
 static bool mail_cmd_called;
 bool shell_execute(shell_t *s, int argc, char **argv) {
@@ -346,6 +347,8 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         mail_reader_run(s, NULL, NULL);
     else if (argc >= 3 && !strcmp(argv[1], "open"))
         mail_reader_run(s, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (argc == 4 && !strcmp(argv[1], "send"))
+        mail_send_cmd(s, argv[2], argv[3]);
     return true;
 }
 static const shell_cmd_t t_mail[] = {{"mail", NULL, NULL, NULL, 0}, {0}};
@@ -2634,6 +2637,45 @@ static void question_open(void) {
     CHECK(says("(y)es, (e)dit, (l)ater"));
 }
 
+// `mail send` at the prompt whose question is never answered (#1374): the message waiting for it
+// (8 KB) and its .eml go when the session ends or its line is given up, once, and another shell's
+// message waits on.
+TEST(a_send_question_goes_with_its_session) {
+    static const char body[] = "To: ana@example.com\nSubject: Hi\n\nhi\n";
+    fresh();
+    folder(1);
+    mkdirs(DRAFTS);
+    CHECK_EQ(fs_mem_put(DRAFTS "/hello", body, strlen(body)), FS_OK);
+    own_mine(DRAFTS);
+    for (int by_key = 0; by_key < 2; by_key++) {
+        run_mail("mail send work hello");
+        job_ends();
+        CHECK(sh.ask.fn != NULL);
+        CHECK(heap_tag_used(HEAP_MAIL) >= 8 * 1024);
+        CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+        CHECK(!lock_held());                            // the question holds no lock
+        if (by_key)
+            keys("\x03");
+        else
+            shell_end(&sh);
+        CHECK(sh.ask.fn == NULL);
+        CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+        CHECK_EQ(dir_count(DRAFTS, NULL), 1u);
+        nothing_left();
+    }
+    run_mail("mail send work hello");
+    job_ends();
+    static shell_t other;                               // another session ends: this one's waits
+    shell_init(&other, &io_ssh, &fake);
+    shell_end(&other);
+    CHECK(sh.ask.fn != NULL);
+    CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+    shell_end(&sh);
+    shell_end(&sh);                                     // a second end finds nothing to give back
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    nothing_left();
+}
+
 TEST(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft) {
     fresh();                                            // no network
     folder(3);
@@ -3281,6 +3323,7 @@ TEST_MAIN(
     RUN(m_writes_a_new_message_in_an_empty_folder_and_sends_it);
     RUN(later_keeps_the_draft_and_edit_opens_the_editor_again);
     RUN(an_editor_closed_without_saving_keeps_the_draft_and_sends_nothing);
+    RUN(a_send_question_goes_with_its_session);
     RUN(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft);
     RUN(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft);
     RUN(a_marked_row_is_not_answered_and_the_card_out_stops_a_send);
