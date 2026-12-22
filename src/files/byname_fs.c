@@ -14,7 +14,9 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
+#if SOS_HAVE_LUA
 #include "lua/lua_rights.h"
+#endif
 #include "fs/fs.h"
 #include "shell/byname.h"
 #include "shell/shell.h"
@@ -111,7 +113,13 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
 // script's is the caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
+#if SOS_HAVE_LUA
     const fs_cred_t *who = kind == BYNAME_LUA ? files_cred_own(lua_script_uid(l->sh)) : l->who;
+#else
+    if (kind == BYNAME_LUA)                 // no Lua in this build: a Lua app can't run at all
+        return false;
+    const fs_cred_t *who = l->who;
+#endif
     if (!who)
         return false;
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
