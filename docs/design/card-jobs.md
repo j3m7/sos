@@ -6,7 +6,7 @@ Status (2026-12-16): phases 1, 2 and 4 of §11 are built and merged, tracked in 
 (#1281, PR #1282), the card hold and core 1's counters (#1286, #1287), the frame and `sd scan`
 (#1292, PR #1294), and `sd probe` (#1296, PR #1301). `sd format` as a card job (phase 3; #1303,
 "stage 6") is built for the ext4 build, its board run on dev-3 to come. The ext4 check
-(phase 5; #1304, "stage 7"): the light check is built (2026-12-22, §8); the full check is open.
+(phase 5; #1304, "stage 7"): the light and the full check are built (2026-12-22, §8).
 
 As built for phase 3 (§9), decided by the user on 2026-12-16: the encryption header and its new
 key are written on core 0 before the task, and the key is shown then, before the long part. Only
@@ -441,6 +441,21 @@ block, a named inode's table block) and an index's node list: about 31 KB of SRA
 
 ### 8.2 On the Plus 2 W: the full check (§13, 2)
 
+**As built** (2026-12-22), where it differs from the plan below:
+
+- **One walk, not five.** Ownership, the names found and the directories' parents are gathered in the
+  light check's own walk of the inodes. After it come the bitmaps against ownership, the
+  directories' way to the root, and the link counts; those read only the block bitmaps and the
+  inodes whose count is off. A block held twice costs a second walk, to name its first holder.
+- **The link table holds the difference**: names found less the inode's own count, so nothing is
+  read again for an inode that is right.
+- **The directories' table is a hash**, sized from the group descriptors' counts: 16 bytes a slot, three
+  slots for two directories. The tables are measured on core 0 before the job starts (the reads a
+  mount makes) and taken from the PSRAM pool in one piece, or the light check runs and says so.
+- **Nothing is guessed past damage.** With a file's blocks not all seen, lost space isn't judged;
+  with a directory's names not all seen, neither are link counts and cut-off directories. The report
+  says which.
+
 The light check, plus the cross-references, with their tables in PSRAM:
 
 | Table | Size on a 64 GB card | Finds |
@@ -450,8 +465,7 @@ The light check, plus the cross-references, with their tables in PSRAM:
 | Directory parents: inode to parent, for directories | 8 bytes per directory | Directories not reached from the root, loops |
 
 The tables grow with the card and with `sd format inodes`: at 256 GB the ownership bits alone are
-8 MB, all of the PSRAM. When they don't fit, the light check runs and the summary says what wasn't
-checked.
+8 MB, all of the PSRAM. When they don't fit, the light check runs, and the command says so first.
 
 A block claimed twice is found in the first pass. Naming the second claimant takes a second
 pass over the inodes, made only when there is one.

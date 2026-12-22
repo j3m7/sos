@@ -244,6 +244,51 @@ CASE(bb_file_free) {                    // the count agrees: only the file's own
 }
 CASE(d_inodes_unused) { w8(desc(0) + 0x12, 1); }
 CASE(d_blocks_unused) { w8(desc(0) + 0x12, 2); }
+// Seen only by the full check.
+CASE(f_shared) { w32(EXT(plain) + 12 + 8, phys(holed, 0)); }
+CASE(f_lost) {                          // the counts agree
+    bit(blk(r32(desc(1))), 4000, true);
+    w16(desc(1) + 0x0C, r16(desc(1) + 0x0C) - 1u);
+}
+CASE(f_shared_itself) {                 // its last data block is its own tree's
+    uint8_t *n = blk(r32(EXT(fragged) + 12 + 4));
+    if (r16(n + 6))
+        n = blk(r32(n + 12 + 4));
+    w32(n + 12 + 8, r32(EXT(fragged) + 12 + 4));
+}
+CASE(f_links) { w16(ino(plain) + 0x1A, 3); }
+CASE(f_dir_links) { w16(ino(dir) + 0x1A, 9); }
+static uint8_t *entry_of(uint32_t in, uint32_t of) {
+    for (uint32_t b = 0; b < r32(ino(in) + 4) / BLOCK; b++)
+        for (uint32_t at = b ? 0 : 24; at < BLOCK;) {
+            uint8_t *e = dirblk(in, b) + at;
+            if (r32(e) == of)
+                return e;
+            uint32_t rec = r16(e + 4);
+            if (rec < 12)
+                break;
+            at += rec;
+        }
+    die("no such entry");
+    return NULL;
+}
+CASE(f_unnamed) { w32(entry_of(2, plain), 0); }
+CASE(f_dir_unnamed) { w32(entry_of(2, dir), 0); }
+CASE(f_dir_twice) {
+    uint8_t *e = entry_of(2, plain);
+    w32(e, dir);
+    w8(e + 7, 2);
+}
+CASE(f_dotdot) { w32(dirblk(sub, 0) + 12, indexed); }
+CASE(f_loop) {                          // /d is named only by its own /d/sub, whose parent it is
+    w32(entry_of(2, dir), 0);
+    uint8_t *leaf = dirblk(sub, 1);     // empty but for one unused entry over the block
+    w32(leaf, dir);
+    w8(leaf + 6, 1);
+    w8(leaf + 7, 2);
+    w8(leaf + 8, 'x');
+    w32(dirblk(dir, 0) + 12, sub);
+}
 CASE(bb_padding) { bit(blk(r32(desc(1))), 32767, false); }
 CASE(ib_padding) { bit(blk(r32(desc(0) + 4)), 32767, false); }
 CASE(ib_unused_set) { bit(blk(r32(desc(1) + 4)), 8000, true); }
@@ -412,6 +457,44 @@ TEST(sound) {
     CHECK(!(r32(ino(8) + 0x20) & 0x80000));     // the journal by a block map
 }
 
+static const struct {
+    const char *name;
+    void (*damage)(void);
+    const char *expect;
+} full_cases[] = {
+    C(f_shared, "both hold them"),
+    C(f_shared_itself, "both hold them"),
+    C(f_lost, "that nothing holds"),
+    C(f_links, "a link count of 3, and 1 names found"),
+    C(f_dir_links, "a link count of 9, and "),
+    C(f_unnamed, "in use, and no directory names it"),
+    C(f_dir_unnamed, "it is cut off from the root"),
+    C(f_dir_twice, "both name it"),
+    C(f_dotdot, "its '..' is directory"),
+    C(f_loop, "in a loop cut off from the root"),
+};
+
+// What the full check adds: the light one passes over each, and e2fsck doesn't.
+TEST(damaged_across) {
+    for (unsigned i = 0; i < sizeof full_cases / sizeof full_cases[0]; i++) {
+        test_checks++;
+        full_cases[i].damage();
+        ramdisk_check_light = true;
+        int light = ramdisk_check(&rd, false, said, sizeof said);
+        ramdisk_check_light = false;
+        int n = ramdisk_check(&rd, false, said, sizeof said);
+        int e = ramdisk_e2fsck(&rd, judged, sizeof judged);
+        mend();
+        if (light != 0 || n <= 0 || !strstr(said, full_cases[i].expect) || e == 0 ||
+            e == RAMDISK_CHECK_DISAGREES) {
+            test_failures++;
+            fprintf(stderr, "%s: light %d, full %d, wanted '%s':\n%se2fsck: %d\n",
+                    full_cases[i].name, light, n, full_cases[i].expect, said, e);
+        }
+    }
+    CHECK_EQ(ramdisk_check(&rd, false, said, sizeof said), 0);
+}
+
 TEST(damaged) {
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         test_checks++;
@@ -544,6 +627,51 @@ TEST(unreadable) {
     CHECK_EQ(check_card(&none), FSCHECK_REFUSED);
 }
 
+// The full check in the room it asks for, in less (the light one then), and where damage hides part
+// of the volume: what needs that part isn't judged.
+TEST(room_and_doubt) {
+    card_t k = { 0 };
+    static uint32_t room[1u << 18];
+    CHECK_EQ(check_card(&k), FSCHECK_DONE);
+    CHECK(!chk.full);
+    size_t need = fscheck_tables_bytes(&chk);
+    CHECK(need > 0 && need < sizeof room);
+    CHECK_EQ(k.lines, 0);
+    chk.tables = room;
+    chk.tables_len = need;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(chk.full && chk.unsure == 0 && chk.problems == 0);
+    chk.tables_len = 4096;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(!chk.full && chk.problems == 0);
+    chk.tables_len = need;
+
+    e_magic();                                  // a file's blocks unseen: not called lost
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
+    w16(dirblk(deep, 3) + 4, 7);                // a directory's names unseen: their files not
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);  // called nameless
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_NAMES);
+    mend();
+    w32(ino(1) + 0x1C, 8);                      // e2fsck -c's list of bad blocks, not followed
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 0);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
+    // More directories than the descriptors count: no room for them all, and nothing guessed.
+    chk.tables_len = need - sizeof(fscheck_dir_t) * 62;
+    w16(desc(0) + 0x10, 0);
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(!chk.full || chk.unsure == 0 || chk.unsure == FSCHECK_UNSURE_NAMES);
+    mend();
+    k.stop_at = k.reads + 100;
+    chk.tables_len = need;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_STOPPED);
+}
+
 TEST(many_problems) {
     uint8_t *leaves = blk(r32(desc(0) + 8));
     for (uint32_t n = spare; n < spare + 200; n++)
@@ -665,11 +793,13 @@ int main(int argc, char **argv) {
         return bad;
     RUN(sound);
     RUN(damaged);
+    RUN(damaged_across);
     RUN(refused);
     RUN(counts_and_reads);
     RUN(stale_totals);
     RUN(error_flag);
     RUN(unreadable);
+    RUN(room_and_doubt);
     RUN(many_problems);
     RUN(from_a_computer);
     RUN(random_places);

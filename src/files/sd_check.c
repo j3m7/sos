@@ -3,7 +3,8 @@
 //
 // `sd check [force]` on an unmounted card (sd_check.h): the ext4 volume checked on core 1, as a
 // card job (files/card_job.h), through the Volume-mode hold (files/sdcard.h): the volume as the
-// file system sees it, decrypted on an encrypted card.
+// file system sees it, decrypted on an encrypted card. The full check on a board whose PSRAM has
+// room for its tables, else the light one.
 
 #include "files/sd_check.h"
 
@@ -13,6 +14,7 @@
 #include "pico/stdlib.h"
 
 #include "core/fullcheck_board.h"
+#include "core/heaptag.h"
 #include "files/card_job.h"
 #include "files/fscheck.h"
 #include "files/sdcard.h"
@@ -26,6 +28,10 @@ typedef struct {
 // Core 1 sets it before the task ends, core 0 reads it after (check_after()): the job's memory is
 // gone by then.
 static fullcheck_sd_t result;
+
+// The full check's tables, in PSRAM; core 0 takes them before the task starts and gives them back
+// after it has ended.
+static void *tables;
 
 // --- core 1 ------------------------------------------------------------------------------------
 
@@ -75,6 +81,12 @@ static void run(card_job_t *job) {
                           "those");
     if (c->problems > c->listed)
         card_job_say(job, "... and %u more", (unsigned)(c->problems - c->listed));
+    if (c->full && r == FSCHECK_DONE && c->unsure)
+        card_job_say(job, "the damage hides part of the volume: %s not judged",
+                     c->unsure == FSCHECK_UNSURE_BLOCKS  ? "lost space was"
+                     : c->unsure == FSCHECK_UNSURE_NAMES ? "link counts and cut-off directories were"
+                                                         : "lost space, link counts and cut-off "
+                                                           "directories were");
     char took[PROGLINE_FMT], found[40];
     progline_time(took, time_us_64() - t0);
     if (c->problems)
@@ -85,8 +97,8 @@ static void run(card_job_t *job) {
     const char *how = r == FSCHECK_STOPPED      ? "stopped: "
                       : r == FSCHECK_UNREADABLE ? "the card stopped answering: "
                                                   : "";
-    snprintf(job->summary, sizeof(job->summary), "light check: %s%s; %u inodes in use checked, %u "
-             "of them directories, in %s", how, found, (unsigned)c->inodes_used,
+    snprintf(job->summary, sizeof(job->summary), "%s check: %s%s; %u inodes in use checked, %u "
+             "of them directories, in %s", c->full ? "full" : "light", how, found, (unsigned)c->inodes_used,
              (unsigned)c->directories, took);
     if (c->problems)
         snprintf(job->verdict, sizeof(job->verdict),
@@ -104,6 +116,8 @@ static void run(card_job_t *job) {
 // The result for the health row, and the last line the frame would have said.
 static void check_after(shell_t *sh, bool failed) {
     (void)failed;
+    heap_release(HEAP_FILES, tables);
+    tables = NULL;
     if (result.state != FULLCHECK_SD_NONE)      // a check that didn't finish leaves the last one's
         fullcheck_sd_set(&result);
     if (sh)
@@ -137,5 +151,19 @@ void sd_check_command(shell_t *sh, bool force) {
     c->volume_sectors = job->sectors;
     c->force = force;
     shell_printf(sh, "checking the card's file system; nothing is written\n");
+    if (heap_pool_ready(HEAP_POOL_PSRAM)) {
+        size_t need = fscheck_tables_bytes(c);          // 0: refused, which the task says
+        tables = need ? heap_alloc_from(HEAP_FILES, HEAP_POOL_PSRAM, need) : NULL;
+        c->tables = tables;
+        c->tables_len = tables ? need : 0;
+        if (need && !tables)
+            shell_printf(sh, "only the light check: the full one needs %u KB of PSRAM in one piece, "
+                             "and %u KB are free ('man sd')\n", (unsigned)((need + 1023) / 1024),
+                         (unsigned)(heap_pool_largest_free(HEAP_POOL_PSRAM) / 1024));
+    }
     card_job_run(sh, job);
+    if (!card_job_name() && tables) {           // refused at the last moment: no check_after()
+        heap_release(HEAP_FILES, tables);
+        tables = NULL;
+    }
 }
