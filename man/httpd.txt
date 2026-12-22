@@ -1,0 +1,65 @@
+NAME
+    httpd - the web server: files from the card, for browsers
+
+SYNOPSIS
+    httpd
+    httpd check <url path>
+    httpd start | stop                          (root)
+
+DESCRIPTION
+    Serves files over plain HTTP on port 80 to anyone on the network, with
+    no login. It is off until root starts it, and off again after a reboot.
+
+        http://sos.local/~alice/plot.html   /home/alice/public_html/plot.html
+        http://sos.local/plot.html          /var/www/plot.html
+
+    ('sos' is the board's name, see 'hostname'.) /var/www is root's. A
+    directory shows its index.html; there are no listings. To publish a
+    page:
+
+        sos$ mkdir ~/public_html
+        sos$ cp plot.html ~/public_html
+        sos$ httpd check /~alice/plot.html
+        served: /home/alice/public_html/plot.html (5120 bytes, ...)
+
+    'httpd' alone says whether it runs and what it has served since it was
+    started. Requests aren't logged. 'httpd check' says why a page is or
+    isn't served: a browser only ever sees 404. You can check your own
+    pages, root anybody's.
+
+WHAT IS SERVED
+    Everything from your home down to the file must be yours (root's, for
+    /var/www), and neither the group nor others may be able to write it,
+    or somebody else could put a page under your name: 'chmod 755' for a
+    directory, 'chmod 644' for a file. Your home may stay closed to others
+    (700).
+
+    The file must be readable by others. 'chmod 600 <file>' takes a page
+    off the web and leaves it where it is.
+
+    Names that start with '.' are never served, and neither are files
+    outside those two directories.
+
+    A page's scripts can read the other files the server sends:
+    fetch('data.json') works. Scripts of all users' pages count as one site
+    for the browser, so don't type a secret into a page here.
+
+    A program that updates a file while people look at it should write a
+    new file and rename it over the old one. A browser that was in the
+    middle of the old one sees a failed load, never half of each.
+
+WHAT IT ANSWERS TO
+    The board's address, its name, and its name with '.local'. Any other
+    name gets 421: it stops a web site from pointing its own name at the
+    board to read it through a visitor's browser.
+
+LIMITS
+    GET and HEAD only. 4 connections at once, and 2 more may wait. A
+    request must arrive within 10 seconds, and a client that takes nothing
+    for 15 is cut off. Plain HTTP: anyone on the network can read what is
+    sent.
+
+    'config reset' stops it.
+
+SEE ALSO
+    hostname, chmod, net, fetch

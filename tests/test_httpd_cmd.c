@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/httpd/httpd_cmd.c: who may start and stop the web server, and what `httpd
+// check` says to whom, with the server itself stood in for.
+
+#include <stdarg.h>
+
+#include "test.h"
+
+#include "httpd/httpd.h"
+#include "httpd/httpd_cmd.h"
+#include "httpd_card.h"
+
+static char out[2048];
+static bool failed;
+static int changes;
+
+static void say(const char *fmt, va_list ap) {
+    size_t n = strlen(out);
+    vsnprintf(out + n, sizeof(out) - n, fmt, ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_log_change(const shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    (void)fmt;
+    changes++;
+}
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed = true;
+}
+
+static bool running;
+static const char *start_why;
+static httpd_status_t st;
+const char *httpd_start(void) {
+    if (!start_why)
+        running = true;
+    return start_why;
+}
+void httpd_stop(void) { running = false; }
+bool httpd_running(void) { return running; }
+void httpd_status(httpd_status_t *o) { *o = st; }
+
+static const shell_io_t io = {.name = "ssh0"};
+static shell_t root = {.io = &io, .uid = 0, .user = "root"};
+static shell_t alice = {.io = &io, .uid = ALICE_UID, .user = "alice"};
+static shell_t nobody = {.io = &io, .uid = SHELL_UID_NOBODY, .user = ""};
+
+static const char *type(shell_t *sh, const char *a, const char *b) {
+    char w[3][64] = {"httpd"};
+    char *argv[4] = {w[0], w[1], w[2], NULL};
+    int argc = 1;
+    if (a)
+        snprintf(w[argc++], sizeof(w[0]), "%s", a);
+    if (b)
+        snprintf(w[argc++], sizeof(w[0]), "%s", b);
+    out[0] = '\0';
+    failed = false;
+    httpd_commands[0].runv(sh, argc, argv);
+    return out;
+}
+
+TEST(start_and_stop) {
+    CHECK(!strcmp(type(&alice, NULL, NULL), "not running\n"));
+    CHECK(strstr(type(&alice, "start", NULL), "needs root") != NULL);
+    CHECK(failed && !running);
+    start_why = "the port is in use";
+    CHECK(!strcmp(type(&root, "start", NULL), "httpd: not started: the port is in use\n"));
+    CHECK(failed);
+    CHECK_EQ(changes, 0);
+    start_why = NULL;
+    CHECK(!strcmp(type(&root, "start", NULL), "httpd: started, on port 80\n"));
+    CHECK(running && !failed);
+    CHECK_EQ(changes, 1);
+    CHECK(!strcmp(type(&root, "start", NULL), "httpd: already running\n"));
+    CHECK_EQ(changes, 1);
+    CHECK(strstr(type(&alice, "stop", NULL), "needs root") != NULL);
+    CHECK(running);
+    CHECK(!strcmp(type(&root, "stop", NULL), "httpd: stopped\n"));
+    CHECK(!running);
+    CHECK_EQ(changes, 2);
+    CHECK(strstr(type(&root, "restart", NULL), "usage:") != NULL);
+    CHECK(failed);
+    CHECK(strstr(type(&root, "start", "now"), "usage:") != NULL);
+    CHECK(!running);
+    CHECK(strstr(type(&root, "check", NULL), "usage:") != NULL);
+}
+
+TEST(status) {
+    running = true;
+    st = (httpd_status_t){.open = 1, .waiting = 2, .turned_away = 3,
+                          .since = {.requests = 10, .ok = 4, .redirected = 1, .refused = 3,
+                                    .unavailable = 2, .cut = 5, .bytes = 5000000000u}};
+    CHECK(!strcmp(type(&alice, NULL, NULL),
+                  "running on port 80, 1 connection open, 2 waiting\n"
+                  "requests: 10 (4 sent, 1 redirected, 3 refused, 2 unavailable)\n"
+                  "sent: 5000000000 bytes of files\n"
+                  "connections cut short: 5, turned away: 3\n"));
+    running = false;
+}
+
+TEST(check) {
+    card_new();
+    CHECK(!strcmp(type(&alice, "check", "/~alice/vlm.json"),
+                  "served: /home/alice/public_html/vlm.json (7 bytes, application/json)\n"));
+    CHECK(!failed);
+    CHECK(strstr(type(&alice, "check", "/~alice"), "redirected: ") == out);
+    card_own("/home/alice/public_html/plots", ALICE_UID, 0775);
+    CHECK(!strcmp(type(&alice, "check", "/~alice/plots/a.txt"),
+                  "not served: /home/alice/public_html/plots: group or others can write it\n"));
+    CHECK(failed);
+    card_own("/home/alice/public_html/vlm.json", ALICE_UID, 0600);
+    CHECK(strstr(type(&alice, "check", "/~alice/vlm.json"), "isn't published") != NULL);
+    CHECK(strstr(type(&alice, "check", "/~alice/.ssh"), "leading '.'") != NULL);
+    CHECK(strstr(type(&alice, "check", "vlm.json"), "first '/'") != NULL);
+    // Another user's pages, the system's, and a shell with no user: refused before any look.
+    CHECK(strstr(type(&alice, "check", "/~bob/"), "your own pages") != NULL);
+    CHECK(strstr(type(&alice, "check", "/~root/"), "your own pages") != NULL);
+    CHECK(strstr(type(&alice, "check", "/"), "your own pages") != NULL);
+    CHECK(strstr(type(&nobody, "check", "/"), "your own pages") != NULL);
+    CHECK(strstr(type(&root, "check", "/"), "served: /var/www/index.html") == out);
+    CHECK(strstr(type(&root, "check", "/~carol/"), "not served: no such user") == out);
+    fs_unmount();
+    CHECK(strstr(type(&root, "check", "/"), "not served: ") == out);
+}
+
+TEST_MAIN(
+    RUN(start_and_stop);
+    RUN(status);
+    RUN(check);
+)

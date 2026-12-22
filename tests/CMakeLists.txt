@@ -1107,6 +1107,14 @@ add_test(NAME httpd_path COMMAND test_httpd_path)
 add_executable(test_httpd_host test_httpd_host.c ${SOS_ROOT}/src/httpd/httpd_host.c)
 target_include_directories(test_httpd_host PRIVATE ${SOS_ROOT}/src)
 add_test(NAME httpd_host COMMAND test_httpd_host)
+# The command, over the real file code and rights.
+add_executable(test_httpd_cmd test_httpd_cmd.c ${SOS_ROOT}/src/httpd/httpd_cmd.c
+    ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_httpd_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME httpd_cmd COMMAND test_httpd_cmd)
 # What may be served (§5), over the file layer's card in memory, and over ext4 as its twin; and one
 # connection's life (§4, §6, §7) over a transport and a clock of the test's.
 foreach(t httpd_file httpd_conn)

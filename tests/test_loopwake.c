@@ -210,6 +210,19 @@ TEST(a_wake_before_login_is_held_to_the_gap) {
     CHECK_EQ(loop_stats()->gap_holds, 1);
 }
 
+// The web server's clients are strangers too: theirs, alone or with those, keep the same gap.
+TEST(the_web_servers_wakes_are_held_too) {
+    start(1500000);
+    loop_wake(WAKE_HTTPD);
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(now_us, 1500000);                          // the first at once
+    (void)loop_pass_begin();
+    loop_wake(WAKE_HTTPD | WAKE_SSH_PRE);
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(now_us, 1500000 + LOOP_GAP_US);
+    CHECK_EQ(loop_pass_begin(), WAKE_HTTPD | WAKE_SSH_PRE);
+}
+
 // Any other class ends the sleep at once, gap or not.
 TEST(another_wake_isnt_held_by_the_gap) {
     start(2000000);
@@ -390,6 +403,7 @@ TEST_MAIN(
     RUN(a_sleep_ended_by_a_wake_ends_the_awake_run);
     RUN(a_reset_clears_the_counters_not_the_bits);
     RUN(a_wake_before_login_is_held_to_the_gap);
+    RUN(the_web_servers_wakes_are_held_too);
     RUN(another_wake_isnt_held_by_the_gap);
     RUN(a_due_time_before_the_gap_ends_the_sleep);
     RUN(a_step_does_one_round_whatever_happens);

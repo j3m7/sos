@@ -40,6 +40,7 @@ static int io_read(void *a, uint8_t *buf, size_t n) {
     return (int)n;
 }
 static void io_discard(void *a) { (void)a; io.discarded = true; }
+static bool io_room(void *a, size_t n) { (void)a; return n <= io.room; }
 static bool io_write(void *a, const uint8_t *buf, size_t n) {
     (void)a;
     CHECK(!io.finished && !io.aborted);
@@ -63,7 +64,7 @@ static bool io_finish(void *a) {
     return true;
 }
 static void io_abort(void *a) { (void)a; io.aborted = true; }
-static const httpd_io_t IO = {io_poll, io_read, io_discard, io_write, io_drained, io_acked,
+static const httpd_io_t IO = {io_poll, io_read, io_discard, io_room, io_write, io_drained, io_acked,
                               io_finish, io_abort};
 
 static httpd_conn_t c;
@@ -386,6 +387,7 @@ TEST(room_comes_back) {
     CHECK(pass(MS));
     io.room = 0;
     CHECK(pass(MS));
+    CHECK(env.card);                                    // the card isn't read for nothing
     io.room = 100;
     io.finish_fails = 2;
     run();

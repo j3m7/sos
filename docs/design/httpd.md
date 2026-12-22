@@ -44,9 +44,11 @@ New directory `src/httpd/`:
 |---|---|---|
 | `http_req.c` | the request head: an incremental parser. Pure C, no heap | host tests, a fuzzer |
 | `httpd_path.c` | the request's path to a user and a path below their directory. Pure C | host tests, a fuzzer |
+| `httpd_host.c` | the names it answers to (decision 14). Pure C | host tests |
 | `httpd_file.c` | the ownership check, opening, reading a chunk | host tests over the in-memory and ext4 backends |
 | `httpd_conn.c` | one connection's states and time limits, over `httpd_io_t` | host tests with a fake transport and clock |
 | `httpd_tcp.c` | `httpd_io_t` over lwIP: the listener, accept, windows | the board |
+| `httpd.c` | the server: its connections, their memory, start and stop, `httpd_poll()` | the board |
 | `httpd_conf.c` | the rules file (step 4) | host tests, a fuzzer |
 | `httpd_cmd.c` | the `httpd` command | host tests |
 
@@ -67,11 +69,13 @@ typedef enum { HTTPD_IO_OPENING, HTTPD_IO_READY, HTTPD_IO_CLOSED, HTTPD_IO_FAILE
 typedef struct {
     httpd_io_state_t (*poll)(void *io);                        // advances it; OPENING: a handshake
     int    (*read)(void *io, uint8_t *buf, size_t n);          // bytes; 0: none yet; -1: no more
-    size_t (*room)(void *io);                                  // what write() would take now
-    bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n (n <= room()), or nothing
+    void   (*discard)(void *io);                               // from now on what comes is dropped
+    bool   (*room)(void *io, size_t n);                        // would write() take n bytes now?
+    bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n, or nothing
     bool   (*drained)(void *io);                               // everything written is acknowledged
-    void   (*close)(void *io);                                 // orderly
-    void   (*abort)(void *io);                                 // at once: the client sees a reset
+    uint32_t (*acked)(void *io);                               // bytes acknowledged so far
+    bool   (*finish)(void *io);                                // our side ends (§7, Closing)
+    void   (*abort)(void *io);                                 // at once, and its memory back
 } httpd_io_t;
 ```
 
@@ -210,11 +214,13 @@ their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whos
 **Connections:** 4 are served at once, enough for a page and its data. lwIP's backlog counts only
 half-open connections: a fifth is handed to the accept callback as soon as it is open. So the
 callback holds up to 2 with `tcp_backlog_delayed()`, which keeps them counted in the listener's
-backlog of 2, and the loop takes the oldest when a slot is free. While one waits its bytes are
+backlog of 2, and the loop takes the oldest when a slot is free. One that finds a slot free isn't
+held, so it doesn't stand in the way of a browser's next connection. While others wait, an open
+connection that has asked nothing for 1 s gives up its slot: browsers open some ahead of need. While one waits its bytes are
 refused and lwIP keeps them; its 10 s for the head start when it gets a slot, and it is reset if it
 has waited 30 s. With 2 waiting or half-open, lwIP drops further SYNs and the client tries again,
-about 1 s later. That also holds while slots are free, so a browser's third and fourth connection
-opened at the same moment may come late: step 2 looks at that.
+about 1 s later. That also holds while slots are free, for connections half-open at the same moment: step 2 looks at
+that.
 
 **Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
 [src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
@@ -258,10 +264,12 @@ connections inherit and, unlike sshd's, keep, so if the pool does fill, an outgo
 **lwIP's send memory.** `MEM_SIZE` is 32,000 bytes and its comment accounts for 26,180. All of the
 server's connections together may have 4 segments queued (4 x 1,540 = 6,160 bytes), and
 `MEM_SIZE` grows by that much. The budget is shared, so four downloads take no more than one.
+While others have slots, one connection may have at most half of it: a client that has gone away holds
+its share for up to 15 s, and would otherwise stop them all.
 
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|
-| Static, when built | about 7.5 KB: `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots |
+| Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
 | Heap, started and idle | the rules (step 4), under 1 KB |
 | Heap, per connection | about 2.5 KB: the head's buffer, then the path and the file's identity (*estimate*) |
 | Heap, while any is open | the chunk buffer, 2.9 KB |

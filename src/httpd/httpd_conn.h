@@ -26,6 +26,7 @@ typedef struct {
     httpd_io_state_t (*poll)(void *io);
     int (*read)(void *io, uint8_t *buf, size_t n);          // bytes; 0: none yet; -1: no more
     void (*discard)(void *io);                              // from now on what comes is dropped
+    bool (*room)(void *io, size_t n);                       // would write() take n bytes now?
     bool (*write)(void *io, const uint8_t *buf, size_t n);  // all of n, or nothing: no room now
     bool (*drained)(void *io);                              // all written is acknowledged
     uint32_t (*acked)(void *io);                            // bytes acknowledged so far

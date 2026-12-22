@@ -241,10 +241,14 @@ static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
 
 // The next chunk of the file. False: nothing more now, or *gone.
 static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gone) {
-    if (!take_card(env))
-        return false;
     uint64_t left = c->file->size - c->at;
     size_t want = left < env->chunk_size ? (size_t)left : env->chunk_size, got = 0;
+    if (!c->io->room(c->arg, want)) {   // before the card is read for nothing
+        due(env, now + HTTPD_AGAIN_US);
+        return false;
+    }
+    if (!take_card(env))
+        return false;
     httpd_file_result_t r = httpd_file_read(c->file, c->at, env->chunk, want, &got);
     if (r == HTTPD_FILE_BUSY) {
         *gone = busy_too_long(c, env, now);

@@ -92,6 +92,7 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
 │   ├── man/                 the added manual pages, <topic>.txt (#979)
+│   ├── www/                 root's pages for the web server (httpd.md); a user's are in ~/public_html
 │   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle) [1777]
 │   └── tmp/                 [0755]
 │       └── <uid>/           a user's staging for /var/mail and /var/lua, theirs [0700]; root's 0
