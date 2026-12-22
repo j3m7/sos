@@ -31,11 +31,6 @@ this one, this one holds.
    Push only if the checks passed: read their own exit status, not a pipe's.
 4. Open the PR, wait for CI, merge.
 
-**One full suite at a time on a machine.** `just test` and `just pr-ready` take every core, and
-the ext4 tests about 600 MB each: four at once ran a 31 GB machine out of memory, and an overlap
-slowed the machine enough to end a soak. An agent working for another runs its own tests
-only. Cap a test's output and time (`timeout 300 ... 2>&1 | tail -c 4000`).
-
 ## The slow ext4 sweeps
 
 37 host tests cut the power after every write of a workload, or fail every allocation in it.
@@ -63,8 +58,6 @@ it, and say in the PR that it was skipped and why.
 When there is one:
 
 - on the reviewed commit.
-- on the Release image, `build-release/sos.bin` (`just build release`), from a committed tree. The
-  Debug image only when the PR says why.
 - holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
 - smoke plus the feature's own checks for a feature; for a fix, only the targeted run below. Either
   from a checkout with current `main`'s `tools/board/`.
