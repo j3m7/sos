@@ -266,8 +266,10 @@ increase, or a card change, mean the index is abandoned for the run. A message w
 has its file's header scanned in 2 KB pieces by `summary.c`, so a line is the same either way
 (`test_mail_cmd` compares both paths with a copy of the old algorithm). A record is trusted
 without its file: a file removed by hand keeps its line until sync fetches it again. `mail read` reads the file through `header.c` (a field unfolded, NULs dropped; RFC 5322
-dates to UTC, shown in the board's zone). `fuzz_mail_header` checks the fields stay bounded and
-single-line.
+dates to UTC, shown in the board's zone). A refused `\Seen` mark is said and the message shown.
+The commands that change a message look it up in their own copy of the state and give its records
+back (`change_of()`) before `change.c` loads the state, so one copy is held at a time (#1370).
+`fuzz_mail_header` checks the fields stay bounded and single-line.
 
 ## `summary.c`, `index.c`: a folder's summary index (#961; pure C, host tested, fuzzed)
 

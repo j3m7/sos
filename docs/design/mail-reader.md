@@ -272,8 +272,8 @@ Until #1373 (commands with no admission) puts the same check inside the commands
 in the new entries only; `mail reply` run by hand still says "out of memory". #1369 (the sync
 admission checks the total, not the largest block) is separate: a reader sync that passes the
 admission and fails on a block says the sync's "out of memory" line; the reader adds nothing. #1370
-(the state loaded twice) does not apply: the reader calls `mail_change_*` with no copy of its own
-loaded in the same call.
+(the commands held the state twice; fixed) did not apply: the reader calls `mail_change_*` with no
+copy of its own loaded in the same call.
 
 ## 7. Failure and edge behaviour (decision 6)
 
