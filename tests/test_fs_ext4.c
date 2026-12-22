@@ -3224,6 +3224,55 @@ TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
     large_card_done(small);
 }
 
+// `flag` set on or cleared from directory `ino`, as another system could.
+static void dir_flag(uint32_t ino, uint32_t flag, bool on) {
+    struct ext4_inode_ref ref;                  // outside the journal, then written at once
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), ino, &ref), EOK);
+    if (on)
+        ext4_inode_set_flag(ref.inode, flag);
+    else
+        ext4_inode_clear_flag(ref.inode, flag);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+}
+
+// A directory its flags keep from being changed isn't removed or queued, small or large; one that
+// got such a flag in the removal directory stays there and holds nothing up, whatever the mount.
+TEST(a_directory_whose_flags_forbid_it_is_not_removed) {
+    ramdisk_t small = card_of(GROUPS8_BYTES);
+    fs_stat_t st;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/small"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/small", &st), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, true);
+    CHECK_EQ(fs_remove(&FS_USER, "/small"), FS_ACCES);
+    CHECK(exists("/small"));
+    scatter_rand = 1;
+    empty_scattered_dir(1500);
+    CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_APPEND, true);
+    CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_ACCES);
+    CHECK(exists("/dir"));
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_APPEND, false);
+    CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, true);
+    for (int mounts = 0; mounts < 2; mounts++) {
+        write_scattered("/file", 40);
+        CHECK_EQ(fs_remove(&FS_USER, "/file"), FS_OK);
+        CHECK(run_background() > 0);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+        mount_or_die();
+    }
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, false);
+    CHECK(run_background() > 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
 // Blocks `from` to `to` of `path`, one extent, freed and its size kept: a sparse file, as other
 // systems make. A range inside an extent lwext4 only unmaps, so its blocks are freed here.
 static void punch(const char *path, uint32_t from, uint32_t to) {
@@ -4425,6 +4474,7 @@ TEST_MAIN(
     RUN(a_spread_file_is_removed_under_the_boards_budget);
     RUN(scattered_blocks_are_freed_under_the_boards_budget);
     RUN(a_large_scattered_directory_is_removed_under_the_boards_budget);
+    RUN(a_directory_whose_flags_forbid_it_is_not_removed);
     RUN(sparse_files_are_removed_whole);
     RUN(a_scattered_write_fits_under_the_boards_budget);
     RUN(grouped_rmdir_frees_wait_for_their_commit);

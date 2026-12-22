@@ -172,6 +172,7 @@ static char path_a[FS_EXT4_PATH_MAX], path_b[FS_EXT4_PATH_MAX];
 
 // The background removal (decision 29).
 static bool rm_pending;                 // the removal directory may hold a file; set at mount
+static uint32_t rm_empty;               // the directory there last found empty (rm_first()), or 0
 static uint32_t rm_seq;                 // the next name tried in it
 static uint32_t rm_refused;             // steps refused in a row
 static uint32_t rm_wait;                // fs_background() calls to let pass before the next try
@@ -1542,7 +1543,7 @@ static fs_err_t swap_empty(uint32_t old) {
 // Whether directory `ino`'s removal takes more than one step: lwext4 removes one in a single
 // transaction, so such a one is moved to the removal directory first, whole, and shortened there,
 // where no name can be looked up in it (ext4_dir_cut()). On a full card the move is FS_NOSPC, and
-// so is the removal.
+// so is the removal. One whose flags keep it from being cut is FS_ACCES, before anything changes.
 static fs_err_t dir_far(uint32_t ino, bool *far) {
     uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
@@ -1550,7 +1551,7 @@ static fs_err_t dir_far(uint32_t ino, bool *far) {
     call_start();
     fs_err_t err = call_end(inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step), true);
     *far = err == FS_OK && step > 0;
-    return err;
+    return err == FS_OK && fixed ? FS_ACCES : err;
 }
 
 static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
@@ -1704,8 +1705,9 @@ static fs_err_t e_replace(const fs_cred_t *who, const char *from, const char *to
 
 // The first file in the removal directory: its inode, into `ino`, and its path, into `path_a`;
 // *ino 0 when there is none; `dir`, an empty directory. Left there, so that one entry can't hold up
-// the rest: directories with entries (the backend puts none there) and files whose flags keep
-// them from being cut (set since they were queued, by another system).
+// the rest: directories with entries (the backend puts none there) and what its flags keep
+// from being cut (set since it was queued, by another system). A directory is read whole to see
+// that it is empty, once: nothing can be made in it there (rm_empty).
 static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
     *ino = 0;
     *is_dir = false;
@@ -1728,18 +1730,16 @@ static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
         if (err != FS_OK || !strcmp(name, ".") || !strcmp(name, "..") ||
             !fs_name_listable(name))             // a name with '/' is no file of /.rm's
             continue;
-        if (type == EXT4_DE_DIR) {
+        bool dir_entry = type == EXT4_DE_DIR;
+        if (dir_entry && e != rm_empty) {
             err = dir_empty(e);
             if (err == FS_NOTEMPTY) {
                 err = FS_OK;
                 continue;
             }
-            if (err == FS_OK) {
-                memcpy(path_a, head, sizeof head - 1);
-                *ino = e;
-                *is_dir = true;
-            }
-            return err;
+            if (err != FS_OK)
+                return err;
+            rm_empty = e;
         }
         uint64_t mapped = 0, size = 0, step = 0;
         uint32_t links = 0;
@@ -1749,6 +1749,7 @@ static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
         if (err == FS_OK && !fixed) {
             memcpy(path_a, head, sizeof head - 1);
             *ino = e;
+            *is_dir = dir_entry;
             return FS_OK;
         }
     }
@@ -1847,8 +1848,10 @@ static fs_err_t rm_step(uint32_t ino, bool is_dir) {
         if (err != FS_OK)
             return err;
         call_start();
-        if (size <= 2 * (uint64_t)block_size)   // what ext4_dir_cut() leaves
+        if (size <= 2 * (uint64_t)block_size) { // what ext4_dir_cut() leaves
+            rm_empty = 0;
             return call_end(ext4_dir_rm(path_a), true);
+        }
         call_reserve = FS_EXT4_RESERVE_JOIN;
         return call_end(ext4_dir_cut(MP, ino, &more), true);
     }
@@ -2132,6 +2135,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     group_held = false;
     group_late = false;
     rm_pending = true;                          // the first fs_background() looks
+    rm_empty = 0;
     rm_refused = rm_wait = 0;
     if (++card_gen == 0)
         card_gen = 1;
