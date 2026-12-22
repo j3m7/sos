@@ -154,6 +154,7 @@ pasted are left out.
 | `cron`<br>`cron status`<br>`cron stop`<br>`cron add [-u <user>] <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
 | `temp`<br>`temp cal [<degrees> \| off]` *(root to change)* | any (marked forms: root) | the chip's temperature, and the lowest and highest since boot ([page](../man/temp.txt)) |
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
+| `clocks` | any | what the chip, its memories, the card and Wi-Fi run at ([page](../man/clocks.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
@@ -217,6 +218,7 @@ pasted are left out.
 |---|---|---|
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
+| `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
 
 ## Mail
 

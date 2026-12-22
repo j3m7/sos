@@ -178,7 +178,7 @@ static void ledger(uint64_t before, uint64_t after) {
 static fs_err_t w_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
                        fs_key_t *key) {
     fs_err_t err;
-    if (flags & ~FS_O_READ)
+    if (flags & ~(FS_O_READ | FS_O_EXEC | FS_O_YIELD))
         write_opens++;
     if (hit(FS_MEM_OPEN, &err))
         return err;

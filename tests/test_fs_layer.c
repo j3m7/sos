@@ -191,7 +191,7 @@ TEST(open_flags_invalid) {
         0, FS_O_CREATE, FS_O_APPEND,
         FS_O_WRITE | FS_O_EXCL, FS_O_WRITE | FS_O_TRUNC,
         FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC,
-        FS_O_READ | 0x100,
+        FS_O_READ | 0x200,
         FS_O_EXEC, FS_O_READ | FS_O_EXEC | FS_O_WRITE, FS_O_READ | FS_O_EXEC | FS_O_APPEND,
         FS_O_READ | FS_O_EXEC | FS_O_CREATE, FS_O_READ | FS_O_EXEC | FS_O_PRIVATE,
     };
@@ -1594,6 +1594,47 @@ static void check_revoked(fs_file_t *r) {
     CHECK_EQ(fs_close(r), FS_OK);
 }
 
+// A reader that yields (FS_O_YIELD) stands in nobody's way: whoever takes its file revokes it.
+TEST(yielding_reader_gives_way) {
+    setup();
+    fs_file_t r, w;
+    const unsigned flags = FS_O_READ | FS_O_YIELD;
+    for (int how = 0; how < 5; how++) {
+        put("/f", "abc");
+        put("/new", "def");
+        CHECK_EQ(fs_open(&r, &FS_USER, "/f", flags), FS_OK);
+        CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_READ), FS_OK);        // beside another reader
+        CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_BUSY);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        CHECK(!strcmp(read_rest(&r), "abc"));
+        switch (how) {
+        case 0:
+            CHECK_EQ(fs_remove(&FS_USER, "/f"), FS_OK);
+            break;
+        case 1:
+            CHECK_EQ(fs_rename(&FS_USER, "/f", "/g", 0), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/g"), FS_OK);
+            break;
+        case 2:
+            CHECK_EQ(fs_rename(&FS_USER, "/new", "/f", FS_RENAME_REPLACE), FS_OK);
+            CHECK(!strcmp(got("/f"), "def"));
+            break;
+        case 3:
+            CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+            CHECK_EQ(fs_close(&w), FS_OK);
+            break;
+        default:
+            CHECK_EQ(fs_open(&w, &FS_USER, "/f", FS_O_WRITE), FS_OK);
+            CHECK_EQ(fs_close(&w), FS_OK);
+            break;
+        }
+        check_revoked(&r);
+    }
+    CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ | FS_O_WRITE | FS_O_YIELD), FS_INVAL);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_READ | FS_O_EXEC | FS_O_YIELD), FS_INVAL);
+    CHECK_EQ(fs_open(&r, &FS_USER, "/f", FS_O_YIELD), FS_INVAL);
+}
+
 TEST(log_rename_revokes) {
     setup();
     put(LOG, "old\n");
@@ -2555,6 +2596,7 @@ TEST_MAIN(
 #endif
     RUN(table_empty_skips_lookup);
     RUN(log_append_reads_on);
+    RUN(yielding_reader_gives_way);
     RUN(log_rename_revokes);
     RUN(log_rename_onto_log_revokes_none);
     RUN(log_remove_revokes);

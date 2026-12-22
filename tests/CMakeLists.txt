@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL)
+foreach(f LUA MAIL HTTPD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -741,6 +741,11 @@ target_include_directories(test_hwtest PRIVATE ${SOS_ROOT}/src)
 target_link_libraries(test_hwtest PRIVATE m)
 add_test(NAME hwtest COMMAND test_hwtest)
 
+# src/core/clocks.c: `clocks`, its lines and arithmetic (docs/design/clocks.md).
+add_executable(test_clocks test_clocks.c ${SOS_ROOT}/src/core/clocks.c)
+target_include_directories(test_clocks PRIVATE ${SOS_ROOT}/src)
+add_test(NAME clocks COMMAND test_clocks)
+
 # src/core/trng_dump.c: `health trng-dump`'s line format and accounting (#936), which
 # tools/board/trng-dump.py reads back.
 add_executable(test_trng_dump test_trng_dump.c ${SOS_ROOT}/src/core/trng_dump.c)
@@ -1106,6 +1111,28 @@ add_test(NAME http_req COMMAND test_http_req)
 add_executable(test_httpd_path test_httpd_path.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 target_include_directories(test_httpd_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME httpd_path COMMAND test_httpd_path)
+add_executable(test_httpd_host test_httpd_host.c ${SOS_ROOT}/src/httpd/httpd_host.c)
+target_include_directories(test_httpd_host PRIVATE ${SOS_ROOT}/src)
+add_test(NAME httpd_host COMMAND test_httpd_host)
+# The command, over the real file code and rights.
+add_executable(test_httpd_cmd test_httpd_cmd.c ${SOS_ROOT}/src/httpd/httpd_cmd.c
+    ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_httpd_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME httpd_cmd COMMAND test_httpd_cmd)
+# What may be served (§5), over the file layer's card in memory, and over ext4 as its twin; and one
+# connection's life (§4, §6, §7) over a transport and a clock of the test's.
+foreach(t httpd_file httpd_conn)
+    add_executable(test_${t} test_${t}.c ${SOS_ROOT}/src/httpd/httpd_file.c
+        ${SOS_ROOT}/src/httpd/httpd_conn.c ${SOS_ROOT}/src/httpd/httpd_path.c
+        ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
+        ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+    target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    add_test(NAME ${t} COMMAND test_${t})
+endforeach()
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat ${SOS_ROOT}/src/shell/rights.c test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
@@ -2873,6 +2900,20 @@ sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
+sos_ext4_twin(test_httpd_file)
+sos_ext4_twin(test_httpd_conn)
+# The web server whole, over the real lwIP above.
+if (TARGET lwip_host)
+    add_executable(test_httpd_tcp test_httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd.c
+        ${SOS_ROOT}/src/httpd/httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd_conn.c
+        ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
+        ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+    target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_httpd_tcp PRIVATE lwip_host)
+    add_test(NAME httpd_tcp COMMAND test_httpd_tcp)
+endif()
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
     sos_ext4_twin(test_man_install)

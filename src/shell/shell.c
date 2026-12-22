@@ -37,6 +37,7 @@
 #include "core/flashop.h"
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
+#include "core/clocks.h"
 #include "core/health.h"
 #include "core/rngkeys.h"
 #include "core/load.h"
@@ -118,6 +119,9 @@
 #include "tls/tls_cmd.h"
 #if SOS_HAVE_MAIL
 #include "mail/mail_cmd.h"
+#endif
+#if SOS_HAVE_HTTPD
+#include "httpd/httpd_cmd.h"
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -332,6 +336,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp              chip temperature, lowest and highest since boot\n");
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
+    shell_printf(sh, "clocks            what the chip, its memories, the card and Wi-Fi run at\n");
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
     shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
@@ -372,6 +377,9 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_MAIL
     mail_help(sh);
+#endif
+#if SOS_HAVE_HTTPD
+    httpd_help(sh);
 #endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -559,12 +567,13 @@ static void cmd_load_polls(shell_t *sh) {
         ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
     }
     shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
-                     "(%lu held to the gap), net %lu, loop %lu; steps that gave way to typing "
+                     "(%lu held to the gap), web %lu, net %lu, loop %lu; steps that gave way to typing "
                      "%lu\n",
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
                  (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
-                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
+                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_HTTPD)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_LOOP)], (unsigned long)w->gave_way);
     shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
                  "slow", "share", "longest");
@@ -3089,6 +3098,7 @@ static const shell_cmd_t commands[] = {
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
+    {"clocks", clocks_command, NULL, NULL, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
@@ -3183,6 +3193,9 @@ static const shell_cmd_t *const command_tables[] = {commands,
 #endif
 #if SOS_HAVE_MAIL
                                                       mail_commands,
+#endif
+#if SOS_HAVE_HTTPD
+                                                      httpd_commands,
 #endif
                                                       NULL};
 
