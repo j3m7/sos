@@ -245,6 +245,8 @@ entries (`lua_held_is_child()`).
   (`input_answer()`) fills the request and starts `lua_step()` again with `shell_run_job()`,
   the way the prompt alternates between its question and a line's job. Ctrl-D is `SHELL_EOF`
   (`result` 0); Ctrl-C is a NULL answer, which stops the script as Ctrl-C does in `lua_step()`.
+  The end of an SSH client's input is `SHELL_EOF` too (`shell_input_ended()`), but only once a
+  script: asking again after it stops the script.
 - **Nobody to ask** is answered at once with an error: from `serve()` for a background script
   and at the prompt (`input_nobody()`), from `serve_input()` for a script with a pipe on
   either side or run as a line of a shell script (`shell_output_piped()`).

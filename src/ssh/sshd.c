@@ -876,7 +876,12 @@ void sshd_poll(void) {
             continue;
         }
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
-        ss->busy = shell_fg_busy(&s->sh);   // a client's EOF waits for the foreground command
+        // The client's input is over (`ssh -T` with a script) and a question is open: nobody will
+        // answer it, so it hears the end of input (#1155). The next pass goes on from there.
+        if (ssh_session_input_ended(ss) && shell_input_ended(&s->sh))
+            loop_due_now();
+        // A client's EOF waits for the foreground command, and for an open question to hear it.
+        ss->busy = shell_fg_busy(&s->sh) || s->sh.ask.fn != NULL;
         ssh_session_send_output(ss);        // everything the shell wrote, in as few packets as fit
         if (session_ready(ss, i))           // not a job's: the session's, after its poll; the
             loop_wake(WAKE_SSH_ROOM(i));    // room is back next pass, for a job that waits for it

@@ -31,6 +31,10 @@ DESCRIPTION
     while detached: at the prompt, each one's held output follows, in job
     order ("[1] done: ...", "[2] running: ...").
 
+    With piped input ('echo attach d1 | ssh -T <host>') the end of the input
+    answers an open question as Ctrl-D does, or cancels it: to only look at
+    a shell that waits for an answer, attach from a terminal.
+
     Your current shell's own background jobs end with it: with any, 'attach
     d<n>' and 'attach <n>' say how many and do nothing. An attach on the
     next line, to the same shell or another, ends them and goes on. Drop the

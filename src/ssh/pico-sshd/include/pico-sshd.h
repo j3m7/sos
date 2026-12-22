@@ -314,6 +314,9 @@ bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only);
    or still in TCP's buffer. Once its shell has read some (`taken` moved), the next pass's service
    moves it on, and nothing else wakes the loop for it. Thread context. */
 bool ssh_session_input_ready(const ssh_session_t *ss);
+/* The client has sent its last input (channel EOF) and the shell has read all of it. The session
+   ends on the next pass's service unless `busy` is set. Thread context. */
+bool ssh_session_input_ended(const ssh_session_t *ss);
 /* Send what ssh_session_write() queued. Call after the session's shell has run. */
 void ssh_session_send_output(ssh_session_t *ss);
 

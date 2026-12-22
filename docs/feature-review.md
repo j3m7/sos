@@ -1058,6 +1058,12 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `lua ps` says no script is
    running. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
    value (local 's')` (no screen in a pipe: `open` returned nil and why).
+29. **[host]** `echo "lua -e 'print(sos.input(\"name? \"))'" | ssh -T $B`, then
+   `echo "lua -e 'while true do sos.input(\"again? \") end'" | ssh -T $B`, then
+   `printf 'lua\nprint(1)\n' | ssh -T $B`, and after each `echo 'lua ps' | ssh -T $B`.
+   You should see: `nil`; then `lua: the script was stopped (it asked again after the input
+   ended)`; then `1`. `lua ps` says no script is running each time, and `attach` lists no
+   detached shell: the end of piped input answers an open question (#1155).
 
 ## 16. SD card
 

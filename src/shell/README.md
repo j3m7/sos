@@ -124,6 +124,8 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   passwords). Ctrl-C cancels. `setup`, `wifi set` and `tls roots approve` use it, and the loop
   keeps running while the question waits. `shell_ask_eof()` is the same for a stream of lines
   (the Lua prompt): there, Ctrl-D on an empty line answers `SHELL_EOF` instead of logging out.
+  When an SSH client's input ends with a question open, `shell_input_ended()` answers it the same
+  way, or cancels it as Ctrl-C does if it isn't one of these.
 - **Jobs:** a long command (`cat`, `cp`, `ls`, a Lua script) runs as a job,
   `shell_run_job(sh, step, arg)`. `step()` is called once per main-loop pass, does a bounded
   amount of work, and returns false when it has finished. Ctrl-C, or the session ending, calls
