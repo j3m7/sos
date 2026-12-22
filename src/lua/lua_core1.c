@@ -2036,8 +2036,8 @@ static int load_script(lua_State *L) {
     const char *src = lua_tolstring(L, -1, &len);
     char name[LUA_PATH_MAX + 1];
     snprintf(name, sizeof(name), "@%s", lua_job.path);
-    int r = luaL_loadbufferx(L, src, len, name, "t");   // text only: no precompiled chunks
-    lua_remove(L, -2);
+    int r = lua_script_load(L, src, len, name);         // text only: no precompiled chunks; a
+    lua_remove(L, -2);                                  // first line "#!..." is a comment
     return r;
 }
 

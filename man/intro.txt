@@ -155,6 +155,35 @@ DESCRIPTION
     characters that show as themselves: invisible and bidi characters typed
     or pasted are left out.
 
+RUNNING A SCRIPT BY ITS NAME
+    A first word that is no command is looked for as a script: in
+    /home/<you>/bin, then in /var/bin (root's shell, and one with no user,
+    look in /var/bin only), never in the working directory. The first
+    regular file of that name is the one run, even if it may not run: it
+    says why, and the search stops. A command of the shell always comes
+    first, so a script can't take the name of one. A name is letters,
+    digits, '-', '_' and '.', not starting with '-' or '.', up to 32 bytes;
+    a word with a '/' is a file, relative to the working directory
+    ('./plot', '/var/bin/plot'). With no card, or one that isn't adopted
+    ('man sd'), nothing is looked for and the word is an unknown command.
+
+    The file's first line says what it is. '#!/sys/bin/lua' (spaces or tabs
+    may follow the '#!' and the path, and the line may end in CR LF) is a
+    Lua script: 'plot data.csv 10' runs 'lua /var/bin/plot data.csv 10', so
+    '&', 'time', 'watch' and '>' work as they do for 'lua'. A file with no
+    '#!' line is a shell script, run as 'sh <file>', and takes no words after
+    its name. Any other '#!' line ('#!/usr/bin/env lua', options after the
+    path, a line over 64 bytes) is refused: "plot: unknown interpreter
+    '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)". A Lua file without the
+    line is a shell script, whatever its name ends in. The file must be
+    readable and marked to run for whoever runs it ('chmod +x <file>': a new
+    file isn't), as 'lua <file>' and 'sh <file>' need.
+
+    A name is looked for at the start of a line, also after 'time' or 'watch'
+    and with a '&' or a '>'; not after a '|', in a script file or in 'cron
+    add', which take the long form ('lua <file>', 'sh <file>'). 'man lua' and
+    'man sh' have the rest.
+
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the
     words go to the command with single spaces between them: 'echo a   b'
@@ -206,4 +235,4 @@ PATTERNS
     and 8 KB of names: past that it is refused, never cut short.
 
 SEE ALSO
-    help, man, logout, passwd, setup, edit, more, grep
+    help, man, logout, passwd, setup, edit, more, grep, lua, sh

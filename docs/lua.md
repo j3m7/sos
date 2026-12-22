@@ -55,6 +55,55 @@ as long as the prompt does, a detach and attach included, and is wiped when the 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
 session. One script runs at a time.
 
+## Running by name
+
+A script can be started by its name, as a command, instead of `lua /path/to/app.lua`. A first
+word that is no built-in command is looked for in `/home/<you>/bin`, then in `/var/bin` (root's
+shell, and one with no user, look in `/var/bin` only), never in the working directory. The first
+regular file of that name is the one run, even if it may not run: it says why, and the search
+stops. A built-in command always comes first, so an app can't take the name `ls` or `sd`. A name
+is ASCII letters, digits, `-`, `_` and `.`, not starting with `-` or `.`, at most 32 bytes. A
+word with a `/` names a file, relative to the working directory (`./plot`, `/var/bin/plot`).
+
+What the file is, its first line says. A Lua app starts with `#!/sys/bin/lua`, and the shell runs
+the line as `lua <file> <words>`:
+
+```lua
+#!/sys/bin/lua
+-- /home/alice/bin/plot
+local file, n = ...
+print(arg[0], file, n)
+```
+
+```sh
+mkdir bin
+edit bin/plot                    # the lines above
+chmod +x bin/plot                # a new file isn't marked to run
+plot data.csv 10                 # runs: lua /home/alice/bin/plot data.csv 10
+plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' work
+```
+
+- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, spaces or tabs, an optional CR,
+  and the end of the line. `#!/sys/bin/lua -m 512K` and `#!/usr/bin/env lua` are refused
+  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)`), as is a line over
+  64 bytes. A file with no `#!` is a shell script, run as `sh <file>`: it takes no words
+  (`backup: a shell script takes no words`). So a Lua file without the line stops at its first
+  line as a shell script does; the line, not `.lua` in the name, makes it Lua. Call the app
+  `plot`, not `plot.lua`.
+- **The file** must be readable and marked to run for whoever runs it (`chmod +x`), as `lua
+  <file>` needs (`man lua`; a new file is 0644). It runs as `lua <file>` does, with everything
+  that means: `arg`, Ctrl-C, one script at a time, the script's own directory first in
+  `package.path`.
+- **Lua skips the line.** A file whose first line starts with `#!` is loaded with that line as
+  a comment, so error messages keep the file's line numbers. This holds for `lua <file>` too.
+  Only `#!`: a first line such as `#[[` is no comment to Lua.
+- **A name works at the start of a line**, also after `time` or `watch` and with `&` or `>`. It
+  doesn't yet after a `|`, in a shell script's lines or in `cron add`: give those the long form
+  (`lua <file>`, `sh <file>`).
+- **`/var/bin`** is root's: `sd format` makes it, and only root puts files there. `/home/<name>/bin`
+  is made by its user. An app of several files, a user's own modules and Tab completion of
+  names are not built yet; `docs/design/run-by-name.md` has the plan.
+
 ## Background scripts and autorun
 
 `lua -b <file>` runs a script with no shell: its output goes to

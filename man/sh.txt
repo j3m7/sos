@@ -29,6 +29,12 @@ DESCRIPTION
     more, man, chat, the job commands, logout); and, on a shell that isn't
     root, commands and words that only root may run.
 
+    A script can be run by its name: a file with no '#!' line in
+    /home/<you>/bin or /var/bin, marked to run ('chmod +x'), is run as
+    'sh <file>' by typing its name. It takes no words after the name (as 'sh'
+    takes none), and a '#!' line other than '#!/sys/bin/lua' (which makes the
+    file a Lua script) is refused. 'man intro' has how a name is looked for.
+
     Blank lines are skipped, and so are lines whose first character other
     than spaces is '#' (a first line '#!...' too). Tabs count as spaces,
     and lines may end in CR LF.

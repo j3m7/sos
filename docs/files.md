@@ -114,6 +114,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
 | `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
+| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
 | `/var/man/` | manual pages root adds (`man man`) |
 | `/var/tmp/<uid>/` | a user's staging directory (0700): what a command writes before it has its name, and the mail reader's view |
 | `/var/inbox/` | the one shared place (1777): any user leaves a file there, and only its owner (or root) removes it |

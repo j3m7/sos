@@ -164,8 +164,9 @@ Unix's, cut down to what the board has.
   can't enter alice's home, where root's `sh` of the same file works. What runs as "nobody"
   is readable by everyone and holds no secret.
 - **This is stricter than Unix in one place**: Unix's `sh file` needs read only, and the
-  flag is for running a file by its name. SOS has no running by name, so the flag is asked
-  where the file is named to `sh` and `lua` (`lua -b` and `lua -p` are `lua <file>`).
+  flag is for running a file by its name. SOS asks the flag where the file is named to `sh`
+  and `lua` (`lua -b` and `lua -p` are `lua <file>`), and of a file found by its name
+  ([run-by-name.md](run-by-name.md)), which the shell turns into `lua <file>` or `sh <file>`.
 - **The flag marks, it doesn't wall.** Whoever can read a file can still feed it to an
   interpreter another way (`lua -e` with the file's text, or `require`). The flag says what
   its owner meant to be run; rights come from who runs, never from the file.
@@ -272,6 +273,7 @@ Unix's, cut down to what the board has.
 | `/var/conf/mail`, `/var/conf/mail/<uid>` | root | 0700 | An account's file names its server and login; the firmware writes it for the account's owner (§9) |
 | `/var/mail` | root | 0755 | |
 | `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
+| `/var/bin` | root | 0755 | New: the scripts run by their name for everyone, root's to put there (run-by-name.md §3); a user's own `/home/<name>/bin` is the user's to make |
 | `/var/lua`, `/var/lua/lib`, `/var/man` | root | 0755 | Root alone changes the boot script, the shared modules and the added manual pages |
 | `/var/inbox` | root | 1777 | Stays the shared place: anyone leaves a file there, only its owner removes it |
 | `/var/tmp` | root | 0755 | Was open to all |
@@ -304,8 +306,9 @@ Unix's, cut down to what the board has.
   before `/var/lua/lib` (`src/lua/lua_script.c`), so they lie beside the script, in the home.
   The other side of that: a script kept in a directory where others may make files
   (`/var/inbox`) loads whatever module someone puts beside it, with the rights of whoever
-  runs it. It is Unix's "." in the `PATH`. Scripts belong in a home or in root's trees, and
-  `cron add` says so when a script's directory is writable by someone else.
+  runs it. It is Unix's "." in the `PATH`. Scripts belong in a home or in root's trees (a
+  user's `bin` and root's `/var/bin`, where a name finds them), and `cron add` says so when a
+  script's directory is writable by someone else.
 - **Staging is per user.** Mail writes each file in a staging directory and moves it into
   place by one rename, and at every mount the firmware empties the staging directories of what
   a power cut left (`stage_sweep()`). Today `/var/tmp` serves every user and the sweep runs
@@ -401,9 +404,10 @@ mount).
   matters in two places, where a file's lines get root's rights: `sh <file>` in a root
   shell, and a command line or `sh` script in root's schedule (§8.1). A Lua script root
   starts or schedules runs as "nobody" (decision 3).
-- **No search path.** Nothing here finds a command by its name in a directory. That is
-  what the `user-commands` branch does (users.md decision 13), and where a `PATH` and its
-  practice (root's has only root's directories) would belong.
+- **No `PATH`, a fixed search.** There is no variable to set: a first word no command table
+  knows is looked for in the user's `bin`, then `/var/bin`, and in root's shell in `/var/bin`
+  alone ([run-by-name.md](run-by-name.md) §3), so root doesn't run what a user can put in a
+  home of their own, as a root `PATH` with only root's directories would have it.
 - **The commands' own checks go with the rule.** About a dozen commands ask
   `files_write_allowed()` before they start (the editor, `fetch`, `tar`, `gzip`, `rm`,
   Lua's file calls, SFTP's `may_change`), to refuse early and in their own words ("needs

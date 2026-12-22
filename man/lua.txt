@@ -53,6 +53,14 @@ DESCRIPTION
     except after a crash or watchdog reset (then start it by hand). Use
     'lua ./ps' to run a file called ps, or one whose name starts with '-'.
 
+    A script runs by its name ('man intro'): a file in /home/<you>/bin or
+    /var/bin, marked to run ('chmod +x'), whose first line is
+    '#!/sys/bin/lua', is run by typing its name and the words, as
+    'lua <file> <arg>...' ('plot data.csv 10'). A first line that starts
+    with '#!' is taken as a comment, in a script started by 'lua <file>'
+    too, and the line numbers in messages stay the file's; only '#!': a
+    first line '#[[' or '# note' is a syntax error, as in any Lua chunk.
+
     A root shell that starts a script file that isn't root's, or that group
     or others can write, prints one warning line first and runs it as
     usual (see 'man sh').
@@ -161,4 +169,4 @@ DESCRIPTION
     Full details: docs/lua.md in the repository.
 
 SEE ALSO
-    dmesg, logger, http, mem, health
+    intro, sh, dmesg, logger, http, mem, health

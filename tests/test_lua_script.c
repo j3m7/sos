@@ -196,6 +196,79 @@ TEST(no_package_path_to_add_to) {
     lua_close(L);
 }
 
+
+// --- a first line "#!..." (lua_script_load(), docs/design/run-by-name.md §4) --------------------
+
+// Load `text` as the file "/apps/x", run it, and give `out` or the error message.
+static const char *load_run(const char *text, size_t len) {
+    lua_State *L = luaL_newstate();
+    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
+    lua_pop(L, 1);
+    int r = lua_script_load(L, text, len, "@/apps/x");
+    if (r == LUA_OK)
+        r = lua_pcall(L, 0, 0, 0);
+    if (r != LUA_OK) {
+        snprintf(result, sizeof(result), "raised: %s", lua_tostring(L, -1));
+    } else {
+        lua_getglobal(L, "out");
+        const char *out = lua_tostring(L, -1);
+        snprintf(result, sizeof(result), "%s", out ? out : "(nil)");
+    }
+    CHECK(r != LUA_OK || lua_gettop(L) == 1);
+    lua_close(L);
+    return result;
+}
+
+#define LOAD(text) load_run((text), sizeof(text) - 1)
+
+TEST(a_shebang_line_is_a_comment) {
+    CHECK(!strcmp(LOAD("#!/sys/bin/lua\nout = 'ran'\n"), "ran"));
+    CHECK(!strcmp(LOAD("#!/sys/bin/lua\r\nout = 'ran'\r\n"), "ran"));
+    CHECK(!strcmp(LOAD("#!/sys/bin/lua"), "(nil)"));               // only the line: an empty script
+    CHECK(!strcmp(LOAD("#!"), "(nil)"));
+    CHECK(!strcmp(LOAD("#!/usr/bin/env lua\nout = 'ran'"), "ran"));    // the loader doesn't judge it
+    CHECK(!strcmp(LOAD("#!\nout = 1"), "1"));
+}
+
+TEST(a_shebang_keeps_the_line_numbers) {
+    // The error is on the third line of the file, with the line there or not.
+    CHECK(!strcmp(LOAD("#!/sys/bin/lua\nlocal a = 1\nerror('boom')\n"),
+                  "raised: /apps/x:3: boom"));
+    CHECK(!strcmp(LOAD("-- comment\nlocal a = 1\nerror('boom')\n"), "raised: /apps/x:3: boom"));
+    CHECK(!strcmp(LOAD("#!/sys/bin/lua\n\n\nerror('boom')\n"), "raised: /apps/x:4: boom"));
+    // A syntax error too.
+    CHECK(strstr(LOAD("#!/sys/bin/lua\nlocal a = 1\nlocal = \n"), "/apps/x:3:") != NULL);
+}
+
+TEST(only_a_shebang_is_skipped) {
+    // "#[[" is not a comment: loading it is the error plain Lua gives, and it doesn't become
+    // "--[[", a long comment that swallows the code.
+    CHECK(strstr(LOAD("#[[\nout = 'ran'\n]]\n"), "raised:") != NULL);
+    CHECK(strstr(LOAD("# a line\nout = 'ran'\n"), "raised:") != NULL);
+    CHECK(strstr(LOAD("#\nout = 'ran'\n"), "raised:") != NULL);
+    CHECK(!strcmp(LOAD("out = '#!'\n"), "#!"));                   // inside the text, nothing
+    CHECK(!strcmp(LOAD(""), "(nil)"));
+    CHECK(strstr(LOAD("#"), "raised:") != NULL);
+}
+
+TEST(a_shebang_text_may_not_be_a_precompiled_chunk) {
+    // Text only, with or without the line: a binary chunk's signature is refused either way.
+    CHECK(strstr(LOAD("\x1bLua"), "raised:") != NULL);
+    CHECK(strstr(LOAD("#!/sys/bin/lua\n\x1bLua"), "raised:") != NULL);
+}
+
+TEST(a_long_script_with_a_shebang) {
+    // The text is given whole after the first byte: nothing cut, whatever its length.
+    enum { LINES = 10000 };
+    char *text = malloc(64 + (size_t)LINES * 16);
+    CHECK(text != NULL);
+    size_t n = (size_t)snprintf(text, 64, "#!/sys/bin/lua\nout = 0\n");
+    for (int i = 0; i < LINES; i++)
+        n += (size_t)sprintf(text + n, "out = out + 1\n");
+    CHECK(!strcmp(load_run(text, n), "10000"));
+    free(text);
+}
+
 TEST_MAIN(
     RUN(packing);
     RUN(no_arguments);
@@ -208,4 +281,9 @@ TEST_MAIN(
     RUN(a_directory_a_template_cannot_name_is_left_out);
     RUN(a_path_at_the_limit);
     RUN(no_package_path_to_add_to);
+    RUN(a_shebang_line_is_a_comment);
+    RUN(a_shebang_keeps_the_line_numbers);
+    RUN(only_a_shebang_is_skipped);
+    RUN(a_shebang_text_may_not_be_a_precompiled_chunk);
+    RUN(a_long_script_with_a_shebang);
 )

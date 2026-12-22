@@ -430,6 +430,7 @@ set(SOS_SOURCES_FILES
     src/core/logfile_board.c
     src/core/logfile_fat.c
     src/shell/script.c
+    src/shell/byname.c
     src/files/sd_stubs.c
     src/files/sdcard.c
     src/files/card_job.c            # the card-job frame on core 1 (card-jobs.md §5)
@@ -449,6 +450,7 @@ set(SOS_SOURCES_FILES
     src/files/files.c
     src/files/readahead.c
     src/files/script_fs.c
+    src/files/byname_fs.c
     src/cron/cron.c
     src/cron/cron_sched.c
     src/cron/cron_board.c

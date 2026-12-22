@@ -5,6 +5,7 @@
 
 #include "lua/lua_script.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "lauxlib.h"
@@ -82,4 +83,33 @@ int lua_script_call(lua_State *L, const char *path, const char *args, size_t len
     if (r != LUA_OK)
         return r;
     return lua_pcall(L, lua_gettop(L) - chunk, 0, msgh);
+}
+
+// The text of a script that starts with "#!", for lua_load(): "--" first, then the text from its
+// second byte.
+typedef struct {
+    const char *text;                   // the second byte on
+    size_t len;
+    bool dashes;                        // "--" has been given
+} shebang_t;
+
+static const char *shebang_read(lua_State *L, void *ud, size_t *size) {
+    (void)L;
+    shebang_t *s = ud;
+    if (!s->dashes) {
+        s->dashes = true;
+        *size = 2;
+        return "--";
+    }
+    *size = s->len;
+    const char *text = s->text;
+    s->len = 0;                         // once: then the end
+    return text;
+}
+
+int lua_script_load(lua_State *L, const char *src, size_t len, const char *chunk) {
+    if (len < 2 || src[0] != '#' || src[1] != '!')
+        return luaL_loadbufferx(L, src, len, chunk, "t");
+    shebang_t s = {src + 1, len - 1, false};
+    return lua_load(L, shebang_read, &s, chunk, "t");
 }

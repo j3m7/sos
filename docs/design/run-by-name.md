@@ -1,7 +1,10 @@
 # Running a script by its name: design note
 
-Status (2026-12-21): **a design, nothing built.** It lets a Lua app or a shell script be started
-by its name, as a command, instead of `lua /path/to/app.lua`. It builds on
+Status (2026-12-21): **a design; step 1 of §12 is built** (the lookup, the first line and the
+rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
+`src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
+`lua_script_load()`); steps 2 to 4 are not. It lets a Lua app or a shell script be started by
+its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
 gate. The user took three decisions on 2026-12-21 (§2); the rest are recommendations. One
@@ -64,7 +67,7 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
   | One with no user (not bound, or detached before `shell_set_user()`) | `/var/bin` |
 
   The first **regular file** of that name wins, whether or not it may run: one that is there but
-  not marked to run says so (`plot: not marked to run: chmod +x`) rather than the search going
+  not marked to run says so (`lua: /var/bin/plot: not marked to run: chmod +x`) rather than the search going
   on to a file further down that the user didn't mean. A directory or anything else of that
   name is passed over, so `~/bin/plot/` doesn't hide `/var/bin/plot`.
 - **Never the working directory**, and **never a home for root**: root doesn't run what a user
@@ -74,8 +77,13 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
   enter a home.
 - **`/var/bin`** joins the layout (permissions.md §5) as root 0755: what's there, root put there.
   `/home/<name>/bin` isn't made: a user makes it, and a missing one is passed over.
+  A user's `bin` is searched only while `/home/<name>` is a directory of that user's uid (what `cd`
+  with no argument asks): a user removed and added again has a new uid, and the old home's `bin`
+  isn't theirs to run by name.
 - **No card, or a card that isn't adopted** (permissions.md §6): there is nothing to look in, and
-  the word is "unknown command" as today.
+  the word is "unknown command" as today. The lookup never mounts a card (a mistyped word must not
+  start the driver or the mount): a card not mounted now is no card, until `sd mount` or its own
+  detection mounts it.
 - **The gate files aren't apps.** `/sys/bin` isn't searched, and `/sys/bin/lua` typed by its path
   is an empty file with no `#!` line: an empty shell script, which does nothing.
 - **Rights:** a channel's rights (console, SSH) apply to the `lua` or `sh` the line becomes (§4),
@@ -83,7 +91,8 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
 
 ## 4. The first line chooses
 
-The shell reads the file's first line, at most 64 bytes, as the shell's user (a file it may not
+The shell reads the file's first line, at most 64 bytes (65 are read, to see its end), as the
+shell's user (a file it may not
 read fails here, with the file system's reason):
 
 | First line | Runs as |
@@ -95,6 +104,8 @@ read fails here, with the file system's reason):
 - **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, any spaces or tabs, an optional CR,
   then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
   first line longer than 64 bytes is an unknown interpreter (the message shows the first 40).
+  The read takes 65 bytes, so as to see the end of a line of exactly 64: that one is accepted,
+  and only a longer one refused.
   Options after the path (`#!/sys/bin/lua -m 512K`) are refused for now; a later step may allow
   `-m` and `-p`. There is no `env`.
 - **Only known interpreters.** `#!` names an interpreter of the firmware's by the path of its gate
@@ -210,7 +221,7 @@ return main(...)
 - An `app install` command (unpack an archive into `/var/apps/<name>` and write the launcher) is
   left for later; `tar xf`, a four-line file and `chmod +x` on it do it by hand. A new file is
   0644 (permissions.md §3), so the launcher needs the `chmod +x`; without it the first run says
-  "not marked to run: chmod +x".
+  "lua: /var/bin/plot: not marked to run: chmod +x" (or `sh:`).
 
 ## 8. Finding what's there
 
@@ -264,7 +275,7 @@ return main(...)
 ## 12. Build plan
 
 1. **The lookup, the first line and the rewrite** (§3, §4) at the four "unknown command" places,
-   with `/var/bin` in the layout and Lua's line blanking.
+   with `/var/bin` in the layout and Lua's line blanking. **Built.**
 2. **The pipe and the script check** (§5), and `cron add`'s refusal.
 3. **`which`, Tab and `help`** (§8).
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's
