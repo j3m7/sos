@@ -1,0 +1,43 @@
+NAME
+    which - say what a name runs
+
+SYNOPSIS
+    which <name>...
+
+DESCRIPTION
+    For each name, says what typing it as a command would run, for you: the
+    same lookup the command line makes (built-ins first, then a script found
+    in /home/<you>/bin and /var/bin; 'man intro', "RUNNING A SCRIPT BY ITS
+    NAME"). It runs nothing and never looks in a card that isn't mounted:
+    with no card, a name that isn't a built-in is "not found".
+
+    ls: built-in
+    plot: /var/bin/plot (lua)
+    x: /home/alice/bin/x (sh)
+    y: not found
+
+    A script that is found but may not run says why, in words:
+
+    nox: /home/alice/bin/nox (not marked to run)
+    p: /var/bin/p (unknown interpreter '/usr/bin/env lua')
+    p: /var/bin/p (can't be read: permission denied)
+    plot: /var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)
+
+    The last is Lua's gate ('man sd'): you may not start Lua, so you can't run
+    the app, though you can read it. Like the command line, 'which' stops at
+    the first regular file of a name, so a file in your own bin that isn't
+    marked to run (chmod +x) hides one in /var/bin. A word with a '/' is a
+    file, relative to the working directory: 'which ./plot'.
+
+    The reasons come in the order a run gives them: Lua's gate, then the mark.
+    A Lua script's mark is tested for the user it runs as, which for root's
+    shell is "nobody" ('man lua'), so a root-only 0750 app is "not marked to
+    run" for root too.
+
+    Anyone may run 'which'; it answers for whoever types it. Root's shell
+    looks in /var/bin only, so it never shows what is in someone's home.
+    Without a name it says how it is used. The status is failed if any name
+    is not found, so 'which plot' can end a script that needs 'plot'.
+
+SEE ALSO
+    intro, help, lua, sh, chmod

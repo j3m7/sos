@@ -60,6 +60,8 @@ DESCRIPTION
     with '#!' is taken as a comment, in a script started by 'lua <file>'
     too, and the line numbers in messages stay the file's; only '#!': a
     first line '#[[' or '# note' is a syntax error, as in any Lua chunk.
+    'which <name>' says whether a name runs a script and where it is; Tab
+    and 'help' list the scripts you may run.
 
     WHO MAY START LUA. Starting Lua at all (a file, -e, the prompt, 'lua
     -b', a scheduled entry, the boot script, and a script run by its name)

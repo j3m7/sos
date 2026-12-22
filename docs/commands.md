@@ -141,6 +141,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
+| `which <name>...` | any | say what a name runs ([page](../man/which.txt)) |
 | `clear` | any | clear the screen and the terminal's scrollback ([page](../man/clear.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
