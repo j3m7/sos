@@ -12,9 +12,10 @@ this one, this one holds.
 | The review has passed, narrow change | the affected tests and `just lint`, then one push | `just pr-ready` |
 | The review has passed, broad or risky change | `just pr-ready`, once, then one push | a push per fix |
 | On the pull request | CI's required checks | the same checks again by hand |
-| Only hardware can show it | one [board run](#board-runs) | a rerun after small fixes |
+| Only hardware can show it | a [board run](#board-runs) | one for every PR |
+| An issue was fixed | a targeted board run that shows it is gone | the whole board run again |
 | `main` moved under the PR | [nothing, if unrelated](#merging) | a new CI round for every commit |
-| A large feature is finished | one soak, at the end | a soak per step |
+| Long-term stability is at risk | a [soak](#soaks) | a soak for any other change |
 
 ## The order
 
@@ -61,13 +62,19 @@ it, and say in the PR that it was skipped and why.
 
 When there is one:
 
-- once per change, on the reviewed commit. Rerun only if a later fix touches what the run was for.
+- on the reviewed commit.
 - on the Release image, `build-release/sos.bin` (`just build release`), from a committed tree. The
   Debug image only when the PR says why.
 - holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
 - smoke plus the feature's own checks, from a checkout with current `main`'s `tools/board/`.
 
-A soak comes once, at the end of a large feature, not after each step.
+**After fixing an issue** that shows on a board, a targeted run verifies the fix: reproduce what
+failed, and see that it no longer does. It checks that issue, not everything again.
+
+## Soaks
+
+A soak is for a change that might risk long-term stability: large file system changes, the
+scheduler, clocks and the like. Other changes don't get one.
 
 ## Merging
 
