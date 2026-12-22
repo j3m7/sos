@@ -186,8 +186,9 @@ starter's credential. Once the gates are built:
 - **The gate is per runtime, not per app.** Root can't let a user run one Lua app without
   letting them run Lua: there is no set-gid (groups.md §8). An app can be narrower than Lua by
   its own file mode (`chmod 0750`, group `plotters`).
-- **Before the gates are built**, `#!/sys/bin/lua` is just the name that means Lua; nothing reads
-  the file, and the note works on its own.
+- **The gates are built** (groups.md §10, step 3): `BYNAME_LUA_PATH` is `CARD_GATE_LUA`, and the
+  refusal comes from `start_job()` for a by-name start as for any other. Before them,
+  `#!/sys/bin/lua` was just the name that means Lua; nothing read the file.
 
 ## 7. Apps of more than one file
 

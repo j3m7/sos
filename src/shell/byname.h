@@ -16,6 +16,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "core/cardpaths.h"
+
 #define BYNAME_NAME_MAX 32          // bytes in a name
 #define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
 #define BYNAME_READ_MAX (BYNAME_HEAD_MAX + 1)   // bytes read to learn it: one more, to see its end
@@ -36,8 +38,10 @@ typedef enum {
 #define BYNAME_HOME_DIR "/home"
 #define BYNAME_USER_BIN "bin"
 
-// The interpreter a first line names, for the gate and for Tab.
-#define BYNAME_LUA_PATH "/sys/bin/lua"
+// The interpreter a first line names, for the gate and for Tab: Lua's gate file itself, so
+// `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
+// (lua_host.c, docs/design/groups.md §5).
+#define BYNAME_LUA_PATH CARD_GATE_LUA
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.

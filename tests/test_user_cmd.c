@@ -159,6 +159,10 @@ bool lua_host_stop_user(uint16_t uid) {
     lua_stopped_uid = uid;
     return true;
 }
+// `group leave`'s word about a script that runs on (lua_host.h, groups.md §6).
+bool lua_host_user_running(uint16_t uid) {
+    return lua_running_uid && uid == lua_running_uid;
+}
 // What `user del` asks cron to remove (cron.h): the uids asked about, and what is "removed".
 static int cron_asked_uid = -1;
 static unsigned cron_asked_n, cron_entries = 0;
@@ -1075,6 +1079,36 @@ TEST(group_changes_are_root_only) {
     CHECK(strstr(out, "dev"));
 }
 
+// A change of groups counts at a runtime's next start; what runs keeps running (§6): `group leave`
+// tells root when a user it takes out has a script running, and a join or another user's script
+// says nothing.
+TEST(group_leave_says_a_script_runs_on) {
+    group_state();
+    run("group", "join dev bob");
+    forget();
+    lua_running_uid = 1001;                                 // bob's script runs
+    run("group", "leave dev alice");
+    CHECK(said("alice left dev") && !said("still has a script running"));
+    run("group", "leave dev bob");
+    CHECK_EQ(failed, 0);
+    CHECK(said("bob left dev"));
+    CHECK(said("bob still has a script running (lua stop)"));
+    forget();
+    run("group", "join dev bob");                           // a join: nothing to say
+    CHECK(said("bob joined dev") && !said("still has a script running"));
+    run("group", "join dev alice");
+    forget();
+    run("group", "leave dev alice bob");                    // several: the ones with a script
+    CHECK(said("alice,bob left dev"));
+    CHECK(said("bob still has a script running (lua stop)"));
+    CHECK(!said("alice still has"));
+    forget();
+    lua_running_uid = 0;                                    // none: nothing
+    run("group", "join dev alice bob");
+    run("group", "leave dev alice bob");
+    CHECK(!said("still has a script running"));
+}
+
 TEST(group_join_and_leave) {
     group_state();
     run("user", "add carol");
@@ -1245,6 +1279,7 @@ TEST_MAIN(
     RUN(group_usage);
     RUN(group_changes_are_root_only);
     RUN(group_join_and_leave);
+    RUN(group_leave_says_a_script_runs_on);
     RUN(group_del_removes_the_group_and_keeps_the_files);
     RUN(user_del_takes_the_user_out_of_every_group);
     RUN(user_shows_each_users_groups);

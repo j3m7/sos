@@ -632,6 +632,306 @@ TEST(adopt_is_root_alone) {
     CHECK_EQ(changes(), before);
 }
 
+// --- the runtimes' gates (docs/design/groups.md §5) -----------------------------------------------
+
+#define GATE "/sys/bin/lua"
+
+// A member of group 2000 (alice, who joined it), and the same user after `group leave`.
+static fs_cred_t member = { .uid = 1000, .gid = 1000, .ngroups = 1, .groups = { 2000 } };
+
+// The gate as it is: a regular file, owner uid:gid, `mode`.
+static bool gate_is(unsigned uid, unsigned gid, unsigned mode) {
+    fs_stat_t st = at(GATE);
+    bool ok = st.kind == FS_KIND_FILE && (st.mode & 07777u) == mode && st.uid == uid &&
+              st.gid == gid && st.size == 0;
+    if (!ok)
+        fprintf(stderr, "  %s: kind %u mode %04o uid %u gid %u size %u, wanted %04o %u:%u\n", GATE,
+                st.kind, st.mode & 07777u, st.uid, st.gid, (unsigned)st.size, mode, uid, gid);
+    return ok;
+}
+
+static bool may_start(const fs_cred_t *who) {
+    return stage_gate_allows(who, stage_gate_find("lua"), NULL);
+}
+
+// A format makes /sys/bin and the gate, root's, Lua's open (decision 4); a second format leaves a
+// gate that root narrowed as it is.
+TEST(the_layout_makes_the_gate) {
+    formatted(OURS);
+    CHECK(is_dir("/sys/bin", 0755, 0));
+    CHECK(gate_is(0, 0, 0755));
+    size_t n;
+    const stage_gate_t *g = stage_gates(&n);
+    CHECK_EQ(n, 1);
+    CHECK(!strcmp(g[0].name, "lua") && !strcmp(g[0].path, GATE) && g[0].mode == 0755);
+    CHECK(stage_gate_find("lua") == &g[0]);
+    CHECK(stage_gate_find("wasm") == NULL && stage_gate_find(NULL) == NULL);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, NULL, 0), FS_OK);
+    CHECK(gate_is(0, 2000, 0750));
+}
+
+// A file where the gate goes (a directory) fails the format, with the gate's path.
+TEST(a_directory_in_the_gates_way_fails_the_layout) {
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, GATE), FS_OK);
+    char where[STAGE_WHERE_MAX] = "";
+    CHECK_EQ(stage_make_layout(&FS_SYSTEM, where, sizeof(where)), FS_EXIST);
+    CHECK(!strcmp(where, GATE));
+}
+
+// The repair at mount makes a missing gate (and its directory) and says so; it leaves an existing
+// one as root set it, whatever its owner and mode: root narrowed or opened it on purpose.
+TEST(the_repair_makes_a_missing_gate_and_keeps_one_root_changed) {
+    formatted(OURS);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);              // the users' directories are made here
+    said[0] = '\0';
+    unsigned before = changes();
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(changes(), before);
+    CHECK(gate_is(0, 2000, 0750));
+    CHECK(strstr(said, "lua") == NULL);
+    // A gate given to a user and opened to everyone stays so too.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0777), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(gate_is(1000, 1000, 0777));
+    // Missing: made, root's, at the default. Its directory too.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(gate_is(0, 0, 0755));
+    CHECK(strstr(said, "owners: /sys/bin/lua was missing: made, root's, 0755\n") != NULL);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/sys/bin", 0755, 0));
+    CHECK(gate_is(0, 0, 0755));
+    CHECK(strstr(said, "owners: /sys/bin was missing: made, root's, 0755\n") != NULL);
+    CHECK(strstr(said, "owners: /sys/bin/lua was missing: made, root's, 0755\n") != NULL);
+    said[0] = '\0';
+    before = changes();
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(changes(), before);
+    CHECK(!said[0]);
+    // A directory where the gate goes: said and left (it closes Lua to all but root).
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(strstr(said, "owners: /sys/bin/lua is not a regular file: left (lua closed to all but "
+                       "root)\n") != NULL);
+    CHECK(is_dir(GATE, 0755, 0));
+}
+
+// A gate that isn't made as `who` can't be: an ordinary credential's refusal leaves nothing of
+// it behind (and /sys/bin's own failure is the caller's).
+TEST(a_gate_that_cant_be_made_leaves_nothing) {
+    formatted(OURS);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    stage_gate_done_t done = STAGE_GATE_RESET;
+    CHECK_EQ(stage_gate_put(&ALICE, stage_gate_find("lua"), false, &done), FS_ACCES);
+    CHECK(!there(GATE));
+    CHECK_EQ(done, STAGE_GATE_KEPT);
+    // The file is made but its mode can't be set: removed again.
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(stage_gate_put(&FS_SYSTEM, stage_gate_find("lua"), false, &done), FS_IO);
+    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+    CHECK(!there(GATE));
+    CHECK_EQ(stage_gate_put(&FS_SYSTEM, stage_gate_find("lua"), false, &done), FS_OK);
+    CHECK_EQ(done, STAGE_GATE_MADE);
+    CHECK_EQ(stage_gate_put(&FS_SYSTEM, stage_gate_find("lua"), false, &done), FS_OK);
+    CHECK_EQ(done, STAGE_GATE_KEPT);
+}
+
+// The test of §5: the starter's credential executes the file, by the access test with its groups;
+// root passes when an execute bit is set; a card without a gate to read is the default.
+TEST(the_gate_test_is_the_access_test_of_the_starters_credential) {
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    // Open: everyone, "nobody" and root.
+    CHECK(may_start(&ALICE) && may_start(&BOB) && may_start(&member) && may_start(&FS_USER));
+    CHECK(may_start(&FS_ROOT) && may_start(&FS_SYSTEM));
+    // root:g 0750: members and root, not another user, not "nobody", not a user whose group it isn't.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
+    CHECK(!may_start(&ALICE) && !may_start(&BOB) && !may_start(&FS_USER));
+    CHECK(may_start(&member) && may_start(&FS_ROOT));
+    // After `group leave` (the credential refreshed in place): the next start is refused.
+    fs_cred_t left = member;
+    left.ngroups = 0;
+    memset(left.groups, 0, sizeof(left.groups));
+    CHECK(!may_start(&left));
+    // Only the execute bit counts: read and write of the group are not enough.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0760), FS_OK);
+    CHECK(!may_start(&member));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0710), FS_OK);
+    CHECK(may_start(&member) && !may_start(&ALICE));
+    // The gate's group a member's own gid: alice, with gid 1000.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 1000), FS_OK);
+    CHECK(may_start(&ALICE) && !may_start(&BOB));
+    // root:root 0700 (a new runtime's default): root alone.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
+    CHECK(!may_start(&ALICE) && !may_start(&member) && !may_start(&FS_USER));
+    CHECK(may_start(&FS_ROOT) && may_start(&FS_SYSTEM));
+    // A gate with no execute bit at all keeps root out too: Unix's rule for root (§5).
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0600), FS_OK);
+    CHECK(!may_start(&FS_ROOT) && !may_start(&FS_SYSTEM) && !may_start(&ALICE));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0100), FS_OK);
+    CHECK(may_start(&FS_ROOT) && !may_start(&ALICE));
+    // A gate given to a user: the owner's bits are that user's.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
+    CHECK(may_start(&ALICE) && !may_start(&BOB));
+    // Opened again: everyone.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0755), FS_OK);
+    CHECK(may_start(&BOB) && may_start(&FS_USER));
+}
+
+// A gate that is missing on an adopted card is its default (a mount makes it again): Lua open.
+// A directory or an unreadable gate is closed to everyone but root, with the failure said.
+TEST(a_gate_that_is_missing_or_cant_be_read) {
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
+    CHECK(!may_start(&ALICE));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    CHECK(may_start(&ALICE) && may_start(&FS_ROOT));
+    // Not a regular file: FS_EXIST, root passes.
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, GATE), FS_OK);
+    fs_err_t why = FS_OK;
+    const stage_gate_t *g = stage_gate_find("lua");
+    CHECK(!stage_gate_allows(&ALICE, g, &why));
+    CHECK_EQ(why, FS_EXIST);
+    CHECK(!stage_gate_allows(&FS_USER, g, &why));
+    CHECK(stage_gate_allows(&FS_ROOT, g, &why));
+    CHECK_EQ(why, FS_EXIST);
+    CHECK(stage_gate_allows(&ALICE, g, NULL) == false);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(stage_gate_put(&FS_SYSTEM, g, false, NULL), FS_OK);
+    CHECK(may_start(&ALICE));
+    // A read error: closed to all but root, whatever the mode says.
+    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
+    CHECK(!stage_gate_allows(&ALICE, g, &why));
+    CHECK_EQ(why, FS_IO);
+    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
+    CHECK(stage_gate_allows(&FS_ROOT, g, &why));
+    CHECK_EQ(why, FS_IO);
+    fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+    CHECK(may_start(&ALICE));
+}
+
+// No card, a card that isn't adopted, or none at all: there is no gate to read, and Lua is open
+// (its default), even when the file there says otherwise; nothing is mounted by asking.
+TEST(without_an_adopted_card_the_default_holds) {
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
+    CHECK(!may_start(&ALICE));
+    fs_unmount();                                   // no card mounted
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
+    unsigned reads = fs_mem_calls(FS_MEM_STAT);
+    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
+    CHECK_EQ(fs_mem_calls(FS_MEM_STAT), reads);     // nothing read, nothing mounted
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_UNSET);
+    CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);   // mounted, not yet judged: not adopted
+    CHECK(fs_card_not_adopted());
+    CHECK(may_start(&ALICE) && may_start(&FS_USER) && may_start(&FS_ROOT));
+    // Another configuration's card, its gate closed: still the default until `sd adopt`.
+    formatted(THEIRS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0700), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK(may_start(&ALICE) && may_start(&member) && may_start(&FS_ROOT));
+    // A default a new runtime would have (0700) is closed to users there: the table's default.
+    const stage_gate_t closed = { "wasm", "/sys/bin/wasm", 0700 };
+    CHECK(!stage_gate_allows(&ALICE, &closed, NULL));
+    CHECK(stage_gate_allows(&FS_ROOT, &closed, NULL));
+    fs_unmount();
+    CHECK(!stage_gate_allows(&ALICE, &closed, NULL));
+    CHECK(stage_gate_allows(&FS_ROOT, &closed, NULL));
+}
+
+// `sd adopt` puts every gate back to root's and its default: a gid it names may be a new group's
+// after `config reset`. A missing one is the mount's to make; one that isn't a file is said.
+TEST(adopt_resets_the_gates) {
+    former_card();
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);   // the old configuration's group
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK(may_start(&ALICE));                       // not adopted: the default, whatever it says
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.gates_reset, 1);
+    CHECK(gate_is(0, 0, 0755));
+    CHECK(strstr(said, "adopt: /sys/bin/lua reset: root's, 0755\n") != NULL);
+    CHECK(strstr(said, "1 gate reset") != NULL);
+    CHECK(may_start(&ALICE) && may_start(&BOB));
+    // A gate that was default already is no reset; another owner alone is one.
+    former_card();
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0777), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.gates_reset, 1);
+    CHECK(gate_is(0, 0, 0755));
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.gates_reset, 0);
+    CHECK(strstr(said, "gate reset") == NULL || strstr(said, "0 gates reset") != NULL);
+    // Missing, with its directory: the mount's repair, run by the adopt, makes them.
+    former_card();
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(rep.gates_reset, 0);
+    CHECK(gate_is(0, 0, 0755));
+    // A directory in the gate's place: said, left, and the adopt goes on.
+    former_card();
+    CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, GATE), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
+             OWNERS_ADOPT_DONE);
+    CHECK(strstr(said, "adopt: /sys/bin/lua is not a regular file: left (lua closed to all but "
+                       "root)\n") != NULL);
+    CHECK(!may_start(&ALICE) && may_start(&FS_ROOT));
+}
+
+// A gate that can't be reset stops the adopt before the id is written; run again it goes on.
+TEST(a_gate_that_cant_be_reset_leaves_the_card_not_adopted) {
+    formatted(THEIRS);                              // no homes: the gate's is the first mode set
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, GATE, 0750), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    said[0] = '\0';
+    cron_why = NULL;
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+    CHECK(strstr(said, "adopt: /sys/bin/lua can't be reset: ") != NULL);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_read(OURS), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_DONE);
+    CHECK(gate_is(0, 0, 0755));
+}
+
 TEST_MAIN(
     RUN(the_layout_after_a_format);
     RUN(a_card_without_the_file_is_root_alone);
@@ -650,4 +950,13 @@ TEST_MAIN(
     RUN(adopt_writes_the_id_last);
     RUN(adopt_refuses_a_card_without_the_file);
     RUN(adopt_is_root_alone);
+    RUN(the_layout_makes_the_gate);
+    RUN(a_directory_in_the_gates_way_fails_the_layout);
+    RUN(the_repair_makes_a_missing_gate_and_keeps_one_root_changed);
+    RUN(a_gate_that_cant_be_made_leaves_nothing);
+    RUN(the_gate_test_is_the_access_test_of_the_starters_credential);
+    RUN(a_gate_that_is_missing_or_cant_be_read);
+    RUN(without_an_adopted_card_the_default_holds);
+    RUN(adopt_resets_the_gates);
+    RUN(a_gate_that_cant_be_reset_leaves_the_card_not_adopted);
 )

@@ -1144,6 +1144,43 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     CHECK_OUT("chmod: /sys/m: not the owner (or root)\n");
 }
 
+// A change of a gate's mode or owner is recorded, though the gate is root's own (groups.md §5):
+// root opening /sys/bin/native is the most sensitive change there is. One line per argument.
+TEST(a_change_of_a_gate_is_recorded) {
+    setup();
+    card_add("/sys", true, NULL);
+    card_add("/sys/bin", true, NULL);
+    card_add("/sys/bin/lua", false, "");
+    card_add("/sys/other", false, "x");
+    card_add("/sys/binx", false, "x");
+    logged_all[0] = '\0';
+    run("chmod 0750 /sys/bin/lua");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at("/sys/bin/lua").mode, 0750);
+    CHECK(strstr(logged_all, "files: chmod 0750 /sys/bin/lua, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chown :alice /sys/bin/lua");
+    CHECK(strstr(logged_all, "files: chown :1000 /sys/bin/lua, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chmod 0755 /sys/bin");                 // the directory counts as under /sys/bin too
+    CHECK(strstr(logged_all, "files: chmod 0755 /sys/bin, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chmod -R o-x /sys/bin");               // a walk of it: one line
+    CHECK(strstr(logged_all, "files: chmod -R o-x /sys/bin, by root on the console\n"));
+    CHECK(!strstr(strstr(logged_all, "chmod -R") + 1, "files: chmod"));
+    // Other root files under /sys, and a name that only starts like /sys/bin: not recorded.
+    logged_all[0] = '\0';
+    run("chmod 0600 /sys/other /sys/binx");
+    CHECK(!strstr(logged_all, "files: chmod 0600"));
+    // A user's refusal is no change, so none is recorded.
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    logged_all[0] = '\0';
+    run("chmod 0777 /sys/bin/lua");
+    CHECK(strstr(out, "chmod: /sys/bin/lua: "));
+    CHECK(!strstr(logged_all, "files: chmod 0777"));
+}
+
 TEST(chown_is_roots_and_refuses_an_open_file) {
     setup();
     card_add("/d", true, NULL);
@@ -1872,6 +1909,7 @@ TEST_MAIN(
     RUN(chmod_parses_octal_and_symbolic_modes);
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);
+    RUN(a_change_of_a_gate_is_recorded);
     RUN(chown_is_roots_and_refuses_an_open_file);
     RUN(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones);
     RUN(ls_lists_several_paths);

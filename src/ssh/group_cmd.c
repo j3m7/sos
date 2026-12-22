@@ -14,6 +14,9 @@
 #if SOS_HAVE_FILES
 #include "files/files.h"
 #endif
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
 
@@ -158,6 +161,13 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
     }
     shell_log_change(sh, "config: group %s: %s %s", group, join ? "joined by" : "left by", list);
     shell_eprintf(sh, "%s %s %s\n", list, verb, group);
+#if SOS_HAVE_LUA
+    // A change counts at a runtime's next start; what runs keeps running (§6).
+    if (!join)
+        for (unsigned i = 0; i < n; i++)
+            if (lua_host_user_running(uids[i]))
+                shell_eprintf(sh, "%s still has a script running (lua stop)\n", names[i]);
+#endif
 }
 
 void group_command(shell_t *sh, char *args) {

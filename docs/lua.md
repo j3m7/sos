@@ -55,6 +55,32 @@ as long as the prompt does, a detach and attach included, and is wiped when the 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
 session. One script runs at a time.
 
+## Who may start Lua
+
+`lua` may be refused by its gate: the file `/sys/bin/lua`, which `sd format` makes (and a mount
+makes again if it is missing), root's and 0755. Whoever may execute it may start Lua, by the file's
+owner, group and mode as for any file, and the user's groups count (`man group`). It is open as
+made, so every user starts Lua as before; root narrows it:
+
+```text
+sos> chown root:dev /sys/bin/lua
+sos> chmod 0750 /sys/bin/lua
+sos> group join dev alice
+```
+
+and anyone else is refused (`lua: not allowed (ls -l /sys/bin/lua)`). Every way of starting Lua
+asks, the same: `lua <file>`, `-e`, `-b` and the prompt, a script run by its name (its first
+line names this very file), a scheduled entry (tested as the entry's user, at each run) and the
+boot script. The test uses the credential of whoever *starts* the script, not the one it runs
+as: a script root starts runs as "nobody", but root passes, as long as the gate has an
+execute bit set (`chmod 0600 /sys/bin/lua` keeps root out too). A change of membership counts
+at the next start; a script that is running goes on until it ends or `lua stop`. Where there is no
+gate to read (no card, a card that isn't adopted, no such file) Lua is open, as `lua -e` always was
+on a board without a card; a gate that can't be read on an adopted card is closed to everyone but
+root. `sd adopt` puts the gate back to root:root 0755, since the group number it names may belong to
+another group after `config reset`; root's `chmod` and `chown` of it are recorded in the log of
+changes. The design is in `docs/design/groups.md` §5.
+
 ## Running by name
 
 A script can be started by its name, as a command, instead of `lua /path/to/app.lua`. A first
