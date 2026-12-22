@@ -1830,10 +1830,12 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       need, found on the host: a `mkdir` in a full directory five deep (53 KB), a create that
       splits the index of a directory of 5,400 long names (53 to 57), the delete of a file
       spread over five block groups (48.5). A call that joins now asks for 58 KB, but an `rmdir` for 48
-      (it holds two blocks before it asks), a write of up to 8 KB for 44 (39 measured, on a
-      full card with its free blocks scattered) and a mode, owner or time for 24 (13 measured), so a
+      (it holds two blocks before it asks), a write of up to 8 KB for 44 (43 to 44
+      measured, on a full card with its free blocks scattered) and a mode, owner or time for 24 (13 measured), so a
       file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
-      from the group before it.
+      from the group before it. These figures are from cards of one group-descriptor block (up to
+      16 GB): on a larger one a call that takes or frees blocks far apart changes more of them,
+      and can need more than any reserve here.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.

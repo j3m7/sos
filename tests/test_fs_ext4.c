@@ -2994,8 +2994,8 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
 }
 
 // A write of two blocks to a full card whose free blocks are one in each block group, into a file
-// of so many extents that their tree is two deep, joining a group of five changed blocks: 39 KB.
-// At 36 KB the card went read-only.
+// of so many extents that their tree is two deep, joining a group of five changed blocks: 39
+// KB, and other extent counts take up to 44. At 36 KB the card went read-only.
 TEST(a_scattered_write_fits_under_the_boards_budget) {
     ramdisk_t small = large_card();
     char path[32];

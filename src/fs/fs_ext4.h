@@ -89,8 +89,8 @@ uint32_t fs_ext4_removal_refused(void);
 // What a call that joins a group (below) asks for before it starts. Most ask for nearly all the
 // Pico 2 W's 64 KB, so there a group is committed before them: a mkdir in a full directory five
 // deep takes 53 KB, a create that splits a large directory's index between 53 and 57, and the
-// delete of a file spread over five block groups 48.5. Two kinds change few blocks whatever the
-// card holds, and may join a group that has left them less: a short write (39 KB on a full card
+// delete of a file spread over five block groups 48.5. Two kinds change fewer blocks,
+// and may join a group that has left them less: a short write (43 to 44 KB on a full card
 // whose free blocks are scattered, into a file whose extent tree is two deep; 26 into a fragmented
 // file otherwise) and one inode's mode, owner or time (13 KB). An rmdir takes 44 KB but holds two
 // blocks before it asks, which with the largest reserve is past the 64 KB: it asks for
