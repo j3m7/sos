@@ -35,12 +35,15 @@ jobs:
   # exception is docs/commands.md, generated from man/ and checked by the host test man-bundle.
   # A skipped job satisfies a required check; any event but a pull request tests everything.
   # If this job fails, its output is empty and the host tests run (they skip only on "false").
+  # Fortify is also skipped when nothing its build compiles changes (`c`): tools/, man/, the
+  # README. The scripts' own tests run in the host job.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.paths.outputs.code }}
+      c: ${{ steps.paths.outputs.c }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -50,23 +53,27 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true
+          code=true c=true
           if [[ $EVENT == pull_request ]]; then
             # --no-renames: a file moved from src/ into docs/ lists both paths.
             mapfile -t files < <(git diff --no-renames --name-only HEAD^1 HEAD)
-            code=false
-            ((${#files[@]})) || code=true
+            code=false c=false
+            ((${#files[@]})) || code=true c=true
             for f in "${files[@]}"; do
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
                 code=true
-                break
               fi
+              case $f in
+                src/* | tests/* | config/* | lib/* | cmake/* | CMakeLists.txt | CMakePresets.json | \
+                .gitmodules | .github/*)
+                  echo "compiled, or CI itself: $f"
+                  c=true ;;
+              esac
             done
             echo "${#files[@]} file(s) changed"
           fi
-          echo "code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "code=$code" "c=$c" | tee -a "$GITHUB_OUTPUT"
 
   host:
     name: host tests and lint
@@ -126,7 +133,7 @@ jobs:
   fortify:
     name: host tests (Fortify)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.c != 'false' }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 30
