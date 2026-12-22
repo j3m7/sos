@@ -26,10 +26,24 @@ typedef enum {
     SDCARD_VENDOR_REJECTED,             // any other error after something was sent
 } sdcard_vendor_t;
 
+// What the driver's last resort did (the driver's sd_vendor_unstick_t, which sdcard.c copies in).
+typedef struct {
+    bool refused_no_crc;                // the driver doesn't check CRCs: refused, nothing sent
+    bool sent;                          // the block was sent
+    uint8_t response;                   // the raw data response byte (0xFF: none came)
+    bool busy_timeout;                  // the card was still busy when the wait for it ended
+    bool r2_valid;                      // CMD13 was answered
+    uint32_t r2;                        // its R2
+    bool cmd0_tried;                    // CMD0 was sent at the end
+    uint32_t cmd0_r1;                   // its R1 (0xFF: none)
+} sdcard_unstick_t;
+
 typedef struct {
     uint32_t r1;                        // the card's R1 byte; 0xFF: none
     int err;                            // the driver's error code (0: none)
     bool usable;                        // after a failure that was sent: the card reads sector 0
+    bool unstick_asked;                 // the last resort was asked for (`sd health --unstick`)
+    sdcard_unstick_t unstick;        // ... and what it did (all zero when it wasn't asked for)
 } sdcard_vendor_info_t;
 
 // The card as the read sees it: its state, and the two calls on it.
@@ -39,9 +53,11 @@ typedef struct {
     bool stopped;                       // sdcard_owner_gone() ran during it
     bool stuck;                         // an erase never finished (nothing may be sent)
     bool up;                            // the card is initialized
+    bool unstick;                       // ask the driver for its last resort (opt-in, never default)
     // The driver's read_vendor(), NULL when the bus has none: returns a block_dev_err_t (as an
-    // int) and gives R1.
-    int (*read)(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1);
+    // int) and gives R1. `unstick` is NULL unless the last resort is asked for.
+    int (*read)(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
+                sdcard_unstick_t *unstick);
     // One sector read through the library itself, not counted as the card's failure and not
     // marking it lost: does the card still answer?
     bool (*probe)(void *ctx);
@@ -52,13 +68,22 @@ typedef struct {
     void *ctx;
 } sdvendor_card_t;
 
-// The read. Nothing is sent for a refused argument (bit 0 clear), a bus with no read, a hold
+// The read. `card->unstick` asks the driver, after a CMD56 that answered and sent no data, to send
+// the card one block with a wrong CRC16 (see sdcard_unstick_t); what it did is in
+// `info->unstick`. The driver refuses it when it doesn't check CRCs (SDCARD_VENDOR_REFUSED,
+// `info->unstick.refused_no_crc`, nothing sent). Nothing is sent for a refused argument (bit 0 clear), a bus with no read, a hold
 // that isn't a Raw one, a stopped hold, a stuck card or a card that isn't up. After a failure
 // that was sent, `info->usable` says whether the card still reads; when it doesn't, the card is
 // marked not initialized (mark_not_init), so the next mount starts it afresh. It is never started
 // again here (that is not for core 1).
 sdcard_vendor_t sdvendor_read(const sdvendor_card_t *card, uint32_t arg, uint8_t *buf,
                               sdcard_vendor_info_t *info);
+
+// The lines that say what the last resort did, for `info->unstick_asked` and a block sent: n = 0, 1,
+// ...; false when there is no line n. The data response byte, what it means (0x0B: rejected for
+// its CRC, which is what is hoped; 0x05: ACCEPTED, the card took the block; 0x0D: a write error),
+// the busy wait, CMD13's R2 and whether CMD0 then answered idle.
+bool sdvendor_unstick_line(const sdcard_vendor_info_t *info, unsigned n, char *out, size_t len);
 
 // What to say of a result other than _OK: the job's summary and its verdict line ("" for none).
 void sdvendor_text(sdcard_vendor_t r, const sdcard_vendor_info_t *info, uint32_t arg,

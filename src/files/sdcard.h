@@ -246,7 +246,10 @@ void sdcard_hold_pre_erase(uint32_t blocks);
 // reads sector 0 (read through the library, uncounted); if not, it is marked not initialized (as
 // forget_card() leaves every hold's end, which also does it), so the next mount sends CMD0. Nothing
 // starts the card again here, on core 1.
-sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info);
+// `unstick` (`sd health --unstick`, opt-in) asks for the driver's last resort for a card that
+// answered and sent no data: one block with a wrong CRC16 (vendor_read.h); never the default.
+sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, bool unstick,
+                                        sdcard_vendor_info_t *info);
 
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the
 // layer's sectors, as the file system sees them (past the header, decrypted and encrypted on an
