@@ -79,8 +79,8 @@ session has today.
   the card records, for one).
 - A user's gid is their uid. Groups exist since [groups.md](groups.md) (up to 8, named, kept in
   tag 37 of the record, their gids from the same counter); a user's name can't be a group's,
-  and `nobody` is refused as the name of a user or a group. A group is tested by the file system
-  from step 2 of that note.
+  and `nobody` is refused as the name of a user or a group. The file system tests them: a credential
+  carries its user's groups (groups.md §3.1).
 
 ### 4.2 Keys
 

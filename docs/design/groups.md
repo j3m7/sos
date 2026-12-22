@@ -1,7 +1,8 @@
 # Groups, and who may start a runtime: design note
 
-Status (2026-12-21): **step 1 of §10 is built** (the record and the commands); steps 2 and 3 are
-not. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
+Status (2026-12-22): **all three steps of §10 are built** (the record and the commands; the access
+test; the gates). Left for later: the WebAssembly and native runtimes, which test their own gates
+when they are built. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
 [permissions.md](permissions.md),
 whose eight steps are built, and lifts the one thing that note and [users.md](users.md) §4.1 left
 out on purpose: groups. Its use is the runtimes: Lua today, and the WebAssembly runtime and native
@@ -56,6 +57,13 @@ same, with no rule beside owners, modes and the execute flag (permissions.md dec
   is never given out again. Files that had it show the number. The counter is 64,534 ids long,
   so adding and removing groups in a loop is no practical concern; when it is used up,
   `group add` says "no ids are left", and `user add` says the same (today "no user ids").
+  **`config reset` is the exception:** it starts the counter again at 1000 and leaves the card's
+  files with the gids they had, so a new group could take a gid some old file still names. Until
+  the board restarts `group add` refuses (`settings_was_reset()`, set by `settings_reset()` and
+  never cleared; "the configuration was reset in this run: restart the board first"), and after
+  the restart root should `chown` or remove the old files of users and groups, as for users'
+  (permissions.md §6 for a card from another configuration). `group join` makes no id and has
+  no such gate.
 - **Up to 8 groups.** The limit is the record's room (§4), not a need.
 - **`user del`** takes the user out of every group, as it takes them off every key.
 - **`group del`** removes the group and leaves the files, as `user del` does: they show the gid's
@@ -151,9 +159,18 @@ lowest store in `flashlayout.h` and double `config.c`'s two slot-sized buffers.
   unrecorded. `record()` also records any `chmod` or `chown` under `/sys/bin`. Removing,
   renaming or overwriting a gate (which a mount then makes again with its default) is a change
   under `/sys`, and is recorded only as far as `files_note_change()` records such changes today.
-- **A gate that can't be read** on an adopted card (a read error, the card going) refuses
-  everyone but root, for every runtime, Lua included, and says why; only a card that isn't
-  there or isn't adopted gets the defaults below.
+- **A gate that can't be read** on an adopted card (a read error, no memory to read it)
+  refuses everyone but root, for every runtime, Lua included, and says why; only a card that
+  isn't there or isn't adopted gets the defaults below. A card that goes between the two
+  questions counts as not there: the defaults. So while there is no card to read (before the
+  mount at boot, a card fault until the retry mounts it again, a mount that failed), Lua's
+  default holds, open, even where root narrowed the gate on the card; with no card, `lua
+  <file>` has no file to read, and `lua -e` and the prompt are what is left. A user can't bring
+  any of those about (`sd unmount` is root's). As built, the same holds for a gate that is
+  not a regular file (a directory put in its place): it is closed to all but root, and the
+  repair says so and leaves it. A gate that is *missing* on an adopted card (root removed it
+  after the mount, or `/sys/bin` is gone) is its default, as a card with no gate to read is;
+  the next mount makes it again.
 
 ### 5.1 Whose credential is tested
 
@@ -174,10 +191,11 @@ but it is root who starts it:
 - **Not with the script's credential.** `start_job()`'s `cred` is already the script's, root's
   turned into "nobody"; testing the gate with it would refuse root's own boot script and Lua
   tasks as soon as a gate is narrowed. The starter's is its own: the shell's credential
-  (`files_cred(sh)`) when there is a shell, otherwise root's for a start whose `bg_uid` is
-  "nobody" (root's schedule and the boot script, the same sign `sched_started` reads) and
-  `files_cred_own(bg_uid)` for a user's.
-- **A shell with no channel** (`files_cred(sh)` with no `sh->io`) is tested as "nobody", as
+  when there is a shell, otherwise root's for a start whose `bg_uid` is "nobody" (root's
+  schedule and the boot script, the same sign `sched_started` reads) and the user's for a
+  user's: `lua_gate_uid()` ([src/lua/lua_rights.c](../../src/lua/lua_rights.c)) picks the uid
+  and `files_cred_of()` gives its credential, with its groups as they are now.
+- **A shell with no channel** (no `sh->io`) is tested as "nobody", as
   `lua_script_uid()` already treats it.
 - **A script never gets root's.** A runtime started from inside a script (if one ever may) is
   tested as the script runs: "nobody" for root's.
@@ -272,17 +290,40 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
 ## 10. Build plan
 
 1. **The record and the commands** (§4, §7): groups stored and listed, `id`, `chown` by group
-   name, `ls -l` names, `nobody` refused. Nothing tested by the file system yet. **Built.**
+   name, `ls -l` names, `nobody` refused. Nothing tested by the file system in this step. **Built.**
    (`config.c`'s `config_group_*()`, `ssh/group_cmd.c`; `config_group_join()` and `leave` take
    the users together and name the one a refusal is about. A group's members are users, and a
    record holds 7 users, so the limit of 7 members can't be reached; the check stays, for a
    later raise of the user limit. `group leave`'s word about a running script (§6) comes with
    the runtime gates, step 3.)
-2. **The access test** (§3.1): credentials carry their groups, refreshed in place.
+2. **The access test** (§3.1): credentials carry their groups, refreshed in place. **Built.**
+   (`fs_cred_t` has `ngroups` and `groups[8]`, 24 bytes; `in_group()` in
+   [src/fs/fs.c](../../src/fs/fs.c) counts only the first `ngroups` slots and never matches gid
+   0; `files_cred_own()` fills a record from `files_user_groups()` (modes.c, the configuration)
+   and `files_cred_groups_changed()` reads every record's groups again, called by every `group`
+   change and by `user del`. `config reset` empties them through `files_cred_removed()`. No other
+   code tests a group by hand: `untrusted.c`'s group-writable test looks at mode bits only, and
+   chown, SFTP's and Lua's checks go through the layer.)
 3. **The gates** (§5, §6): `/sys/bin` in the layout, the gate step in `stage_make_layout()` and
    `repair_layout()`, the reset in `sd adopt`, the test in `start_job()`, and gate changes
    recorded in `record()`. The WebAssembly
-   and native runtimes test their own gates when they are built.
+   and native runtimes test their own gates when they are built. **Built.**
+   (`CARD_SYS_BIN`, `CARD_GATE_LUA` in `core/cardpaths.h`; `stage_gates()`, `stage_gate_put()`
+   and `stage_gate_allows()` in [src/files/stage.c](../../src/files/stage.c), the table of
+   gates and the one test: the starter's credential against the file's owner, group and mode by
+   `fs_access_ok()`, read as the system, never mounting a card. `stage_make_layout()` makes the
+   gate after the directories, `repair_gates()` in owners.c at each mount (missing: made, there:
+   left), and `adopt_gates()` resets it in `sd adopt`, before the staging step and so before the
+   id is written; a failure leaves the card not adopted. `start_job()` calls `gate_refusal()`
+   first, before even "a script is already running", for every route (the `lua` command in all
+   its forms, `lua_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
+   `#!/sys/bin/lua` line is the same path as `BYNAME_LUA_PATH = CARD_GATE_LUA` and runs as a
+   `lua <file>` line). The starter is `lua_gate_uid()` (lua_rights.c): the shell's user, or
+   "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
+   schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
+   on `/sys/bin` or below. `group leave` says `<user> still has a script running (lua stop)`
+   through `lua_host_user_running()`; `group del` says nothing of the kind, as §6 asks only of
+   leave.)
 
 ## 11. What this changes in other notes
 

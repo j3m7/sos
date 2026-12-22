@@ -3,13 +3,20 @@
 
 // The `group` and `id` commands (docs/design/groups.md §7). Groups are kept in the configuration
 // like users (config.c), and root alone changes them: the list and `id` are open to everyone.
-// Nothing tests a group yet: the file system's access test is step 2 of the design (§10).
+// The file system's access test counts a user's groups (§3.1): every change refreshes the
+// credentials in place (files_cred_groups_changed()), so it counts at the next check (§6).
 
 #include <stdio.h>
 #include <string.h>
 
 #include "core/config.h"
 #include "core/settings.h"
+#if SOS_HAVE_FILES
+#include "files/files.h"
+#endif
+#if SOS_HAVE_LUA
+#include "lua/lua_host.h"
+#endif
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
 
@@ -28,6 +35,13 @@ static void members_text(const sos_config_t *c, const config_group_t *g, char *b
         if (n >= buflen)
             n = buflen - 1;
     }
+}
+
+// A change of groups counts at once for every new check (§6): the credentials are read again.
+static void groups_changed(void) {
+#if SOS_HAVE_FILES
+    files_cred_groups_changed();
+#endif
 }
 
 static void group_list(shell_t *sh) {
@@ -50,12 +64,23 @@ static void group_list(shell_t *sh) {
 
 static void group_add(shell_t *sh, const char *name) {
     uint16_t gid;
+    // After `config reset` the ids start over, and one that had a user or a group may still be on
+    // the card's files: a new group with that gid would open them, with group bits, to its
+    // members. Until the board restarts no gid is given out (`user add` has its own gate, by its
+    // credential record). `group join` makes no id and needs no gate.
+    if (settings_was_reset()) {
+        shell_eprintf(sh, "not added: the configuration was reset in this run: restart the board "
+                          "first\n");
+        shell_job_failed(sh);
+        return;
+    }
     const char *err = config_group_add(settings(), name, &gid);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     shell_log_change(sh, "config: group added (%s, gid %u)", name, (unsigned)gid);
     shell_eprintf(sh, "added group %s (gid %u); 'group join %s <user>' adds members\n", name,
@@ -74,6 +99,7 @@ static void group_del(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     shell_log_change(sh, "config: group removed (%s, gid %d), %u member%s", name, gid, members,
                      members == 1 ? "" : "s");
@@ -123,6 +149,7 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     char list[MEMBERS_TEXT_MAX];
     size_t at = 0;
@@ -134,6 +161,13 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
     }
     shell_log_change(sh, "config: group %s: %s %s", group, join ? "joined by" : "left by", list);
     shell_eprintf(sh, "%s %s %s\n", list, verb, group);
+#if SOS_HAVE_LUA
+    // A change counts at a runtime's next start; what runs keeps running (§6).
+    if (!join)
+        for (unsigned i = 0; i < n; i++)
+            if (lua_host_user_running(uids[i]))
+                shell_eprintf(sh, "%s still has a script running (lua stop)\n", names[i]);
+#endif
 }
 
 void group_command(shell_t *sh, char *args) {

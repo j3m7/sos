@@ -24,12 +24,18 @@ size_t lua_script_pack(char *buf, int n, char *const *words);
 // "not enough memory": call it under lua_pcall.
 int lua_script_args(lua_State *L, const char *path, const char *args, size_t len);
 
-// Put the directory of the script at `path` (absolute) first in package.path, as
-// "<dir>/?.lua;<dir>/?/init.lua": a program finds the modules beside it wherever it was started
-// from, and its own module wins over a shared one of the same name. Left alone when the
-// directory's name holds a '?' or a ';', which a package.path template can't express, and when
-// package.path isn't a string. Allocates: call it under lua_pcall.
-void lua_script_path(lua_State *L, const char *path);
+// Put the script's places first in package.path, in this order, before what it had (the
+// card's /var/lua/lib and "./"):
+//   - the directory of the script at `path` (absolute): "<dir>/?.lua;<dir>/?/init.lua", so a
+//     program finds the modules beside it wherever it was started from, and its own module wins
+//     over a shared one of the same name. Left out when the directory's name holds a '?' or a
+//     ';', which a package.path template can't express, and when `path` is NULL (`lua -e`, the
+//     prompt);
+//   - a user's modules, when `home` is their home directory ("/home/<name>", NULL or "" for
+//     none: root's scripts, "nobody"'s, a home that isn't the user's): "<home>/lib/?.lua;
+//     <home>/lib/?/init.lua" (docs/design/run-by-name.md §7). Left out for a '?' or ';' in it.
+// Nothing is changed when package.path isn't a string. Allocates: call it under lua_pcall.
+void lua_script_path(lua_State *L, const char *path, const char *home);
 
 // Load the text of a script file (`len` bytes at `src`, named `chunk` in messages: "@<path>") as
 // text, never precompiled, as luaL_loadbufferx() does, and the same results. Unlike
@@ -40,11 +46,12 @@ void lua_script_path(lua_State *L, const char *path);
 // the code. Allocates: call it under lua_pcall.
 int lua_script_load(lua_State *L, const char *src, size_t len, const char *chunk);
 
-// Run the script whose chunk is on top of the stack, loaded from `path`: lua_script_path(), then
-// lua_script_args(), then the chunk with the words as its `...` and no results, under lua_pcall
-// with the message handler at stack index `msgh` (0: none). Returns lua_pcall's status: LUA_OK
-// with the chunk and the words gone, else the error on top (the chunk never ran when giving it
-// its words failed).
-int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, int msgh);
+// Run the script whose chunk is on top of the stack, loaded from `path`: lua_script_path() (with
+// `home`), then lua_script_args(), then the chunk with the words as its `...` and no results,
+// under lua_pcall with the message handler at stack index `msgh` (0: none). Returns lua_pcall's
+// status: LUA_OK with the chunk and the words gone, else the error on top (the chunk never ran
+// when giving it its words failed).
+int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, const char *home,
+                    int msgh);
 
 #endif

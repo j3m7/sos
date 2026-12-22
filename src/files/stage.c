@@ -13,6 +13,7 @@
 #include "core/heaptag.h"
 #include "files/holds.h"
 #include "files/sdcard.h"
+#include "fs/fs_backend.h"
 
 // The sweep's work per directory and mount is bounded, so a directory full of leftovers (/var/tmp
 // is writable from SSH) can't hold a mount near the watchdog; the rest waits for the next mount.
@@ -280,6 +281,7 @@ static const stage_layout_t layout[] = {
     { "/", 0755, false },
     { CARD_HOME, 0755, true },
     { CARD_SYS, 0755, true },
+    { CARD_SYS_BIN, 0755, true },
     { CARD_LOG_DIR, 0700, true },
     { CARD_MAN_DIR, 0755, true },
     { CARD_TZ_DIR, 0755, true },
@@ -291,6 +293,7 @@ static const stage_layout_t layout[] = {
     { CARD_CONF_TMP, 0700, true },
     { CARD_MAIL, 0755, true },
     { CARD_BIN, 0755, true },
+    { CARD_APPS, 0755, true },
     { CARD_LUA, 0755, true },
     { CARD_LUA_LIB, 0755, true },
     { CARD_USER_MAN, 0755, true },
@@ -299,9 +302,9 @@ static const stage_layout_t layout[] = {
     { CARD_LOST_FOUND, 0700, false },
 };
 #define FITS(d) _Static_assert(sizeof(d) <= STAGE_WHERE_MAX, d " is longer than STAGE_WHERE_MAX")
-FITS(CARD_HOME); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
+FITS(CARD_HOME); FITS(CARD_SYS_BIN); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
 FITS(CARD_TLS_DIR); FITS(CARD_MAIL_ACCOUNTS); FITS(CARD_CONF_TMP);
-FITS(CARD_BIN); FITS(CARD_LUA_LIB); FITS(CARD_USER_MAN); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
+FITS(CARD_BIN); FITS(CARD_APPS); FITS(CARD_LUA_LIB); FITS(CARD_USER_MAN); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
 FITS(CARD_LOST_FOUND);
 #undef FITS
 
@@ -334,6 +337,109 @@ fs_err_t stage_put_right(const fs_cred_t *who, const char *path, unsigned mode, 
     return err;
 }
 
+// --- the runtimes' gates (groups.md §5) -------------------------------------------------------
+
+static const stage_gate_t gates[] = {
+    { "lua", CARD_GATE_LUA, 0755 },
+};
+_Static_assert(sizeof(CARD_GATE_LUA) <= STAGE_WHERE_MAX, "STAGE_WHERE_MAX holds every gate");
+
+const stage_gate_t *stage_gates(size_t *n) {
+    *n = sizeof(gates) / sizeof(gates[0]);
+    return gates;
+}
+
+const stage_gate_t *stage_gate_find(const char *name) {
+    for (size_t i = 0; name && i < sizeof(gates) / sizeof(gates[0]); i++)
+        if (!strcmp(gates[i].name, name))
+            return &gates[i];
+    return NULL;
+}
+
+static bool absent(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH;
+}
+
+// A gate that isn't there: an empty file, private while it is made and given its mode at the end.
+// Whatever fails after the file exists removes it again.
+static fs_err_t gate_make(const fs_cred_t *who, const stage_gate_t *g) {
+    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
+    if (!f)
+        return FS_NOMEM;
+    fs_err_t err = fs_open(f, who, g->path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err == FS_OK) {
+        fs_err_t closed = fs_close(f);
+        err = fs_set_owner(who, g->path, 0, 0);
+        if (err == FS_OK)
+            err = fs_set_mode(who, g->path, g->mode);
+        if (err == FS_OK)
+            err = closed;
+        if (err != FS_OK)
+            fs_remove(who, g->path);
+    }
+    heap_release(HEAP_FILES, f);
+    return err;
+}
+
+fs_err_t stage_gate_put(const fs_cred_t *who, const stage_gate_t *g, bool reset,
+                        stage_gate_done_t *done) {
+    if (done)
+        *done = STAGE_GATE_KEPT;
+    fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
+    if (!st)
+        return FS_NOMEM;
+    fs_err_t err = fs_stat(who, g->path, st);
+    if (absent(err)) {
+        err = gate_make(who, g);
+        if (err == FS_OK && done)
+            *done = STAGE_GATE_MADE;
+    } else if (err == FS_OK && st->kind != FS_KIND_FILE) {
+        err = FS_EXIST;
+    } else if (err == FS_OK && reset) {
+        bool changed = false;
+        if (st->uid != 0 || st->gid != 0) {
+            err = fs_set_owner(who, g->path, 0, 0);
+            changed = true;
+        }
+        if (err == FS_OK && (st->mode & 07777u) != g->mode) {
+            err = fs_set_mode(who, g->path, g->mode);
+            changed = true;
+        }
+        if (err == FS_OK && changed && done)
+            *done = STAGE_GATE_RESET;
+    }
+    heap_release(HEAP_FILES, st);
+    return err;
+}
+
+bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why) {
+    if (why)
+        *why = FS_OK;
+    uint16_t uid = 0, gid = 0;
+    unsigned mode = g->mode;
+    if (fs_card_owners() == FS_OWNERS_OURS) {
+        fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
+        fs_err_t err = st ? fs_stat(&FS_SYSTEM, g->path, st) : FS_NOMEM;
+        if (err == FS_OK && st->kind != FS_KIND_FILE)
+            err = FS_EXIST;
+        if (err == FS_OK) {
+            uid = st->uid;
+            gid = st->gid;
+            mode = st->mode & 07777u;
+        }
+        if (st)
+            heap_release(HEAP_FILES, st);
+        // No such file, or the card went between the two questions: the default (§5.2). Any other
+        // failure leaves root alone.
+        if (err != FS_OK && !absent(err) && err != FS_NOCARD) {
+            if (why)
+                *why = err;
+            return fs_cred_is_root(starter);
+        }
+    }
+    return fs_access_ok(starter, uid, gid, mode, false, FS_ACC_X);
+}
+
 fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap) {
     if (where && cap)
         where[0] = '\0';
@@ -348,6 +454,15 @@ fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap) {
         if (r != FS_OK) {
             if (where && cap && !where[0])
                 snprintf(where, cap, "%s", l->path);
+            return r;
+        }
+    }
+    // The gates, in the directories just made: new ones at their defaults, those there as they are.
+    for (size_t i = 0; i < sizeof(gates) / sizeof(gates[0]); i++) {
+        fs_err_t r = stage_gate_put(who, &gates[i], false, NULL);
+        if (r != FS_OK) {
+            if (where && cap)
+                snprintf(where, cap, "%s", gates[i].path);
             return r;
         }
     }

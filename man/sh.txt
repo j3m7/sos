@@ -33,7 +33,8 @@ DESCRIPTION
     /home/<you>/bin or /var/bin, marked to run ('chmod +x'), is run as
     'sh <file>' by typing its name. It takes no words after the name (as 'sh'
     takes none), and a '#!' line other than '#!/sys/bin/lua' (which makes the
-    file a Lua script) is refused. 'man intro' has how a name is looked for.
+    file a Lua script) is refused. 'man intro' has how a name is looked for;
+    'which <name>' says what a name runs.
     A line of a script may name a script too, as the shell that runs the
     script does: a Lua script may take words and follow a '|', a shell
     script takes no words and can't follow a '|'. The check before the
@@ -129,4 +130,4 @@ NOTES
     any running command.
 
 SEE ALSO
-    cron, jobs, kill, lua, more
+    cron, jobs, kill, lua, more, which

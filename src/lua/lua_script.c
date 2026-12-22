@@ -43,39 +43,63 @@ int lua_script_args(lua_State *L, const char *path, const char *args, size_t len
     return n;
 }
 
-void lua_script_path(lua_State *L, const char *path) {
-    const char *slash = strrchr(path, '/');
-    if (!slash)
-        return;
-    size_t n = (size_t)(slash - path);          // 0: the script is in "/"
-    if (memchr(path, '?', n) || memchr(path, ';', n))
+void lua_script_path(lua_State *L, const char *path, const char *home) {
+    size_t n = 0;                               // the script's directory (0: in "/")
+    bool dir = false;
+    const char *slash = path ? strrchr(path, '/') : NULL;
+    if (slash) {
+        n = (size_t)(slash - path);
+        dir = !memchr(path, '?', n) && !memchr(path, ';', n);
+    }
+    bool lib = home && home[0] == '/' && home[1] && !strpbrk(home, "?;");
+    if (!dir && !lib)
         return;
     int top = lua_gettop(L);
     lua_getglobal(L, LUA_LOADLIBNAME);
     if (lua_istable(L, -1) && lua_getfield(L, -1, "path") == LUA_TSTRING) {
-        const char *old = lua_tostring(L, -1);
-        lua_pushlstring(L, path, n);
-        const char *dir = lua_tostring(L, -1);
-        lua_pushfstring(L, "%s/?.lua;%s/?/init.lua%s%s", dir, dir, *old ? ";" : "", old);
+        int old = lua_gettop(L);                // package.path, kept for its text
+        int parts = 0;
+        if (dir) {
+            lua_pushlstring(L, path, n);
+            const char *d = lua_tostring(L, -1);
+            lua_pushfstring(L, "%s/?.lua;%s/?/init.lua", d, d);
+            lua_remove(L, -2);
+            parts++;
+        }
+        if (lib) {
+            if (parts) {
+                lua_pushliteral(L, ";");
+                parts++;
+            }
+            lua_pushfstring(L, "%s/lib/?.lua;%s/lib/?/init.lua", home, home);
+            parts++;
+        }
+        if (*lua_tostring(L, old)) {
+            lua_pushliteral(L, ";");
+            lua_pushvalue(L, old);
+            parts += 2;
+        }
+        lua_concat(L, parts);
         lua_setfield(L, top + 1, "path");
     }
     lua_settop(L, top);
 }
 
 typedef struct {
-    const char *path, *args;
+    const char *path, *args, *home;
     size_t len;
 } script_env_t;
 
 // lua_script_call()'s first half, under its lua_pcall: the words are the results.
 static int l_env(lua_State *L) {
     const script_env_t *e = lua_touserdata(L, 1);
-    lua_script_path(L, e->path);
+    lua_script_path(L, e->path, e->home);
     return lua_script_args(L, e->path, e->args, e->len);
 }
 
-int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, int msgh) {
-    script_env_t env = {path, args, len};
+int lua_script_call(lua_State *L, const char *path, const char *args, size_t len, const char *home,
+                    int msgh) {
+    script_env_t env = {path, args, home, len};
     int chunk = lua_gettop(L);
     lua_pushcfunction(L, l_env);
     lua_pushlightuserdata(L, &env);

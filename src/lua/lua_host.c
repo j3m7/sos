@@ -37,6 +37,7 @@
 #include "files/files.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fs/fs.h"
 #include "lua/lua_held.h"
 #endif
@@ -1764,6 +1765,47 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
     snprintf(why, sizeof(why), "%s: %s", path, fs_strerror(err));
     return why;
 }
+
+// Whether Lua may be started by this start (docs/design/groups.md §5): NULL, or why not. The
+// gate is the file /sys/bin/lua, tested with the STARTER's credential, never the script's (root's
+// script runs as "nobody", and root starts it): the shell's, a user's task's, or root's for a start
+// that has no shell and no user (root's schedule, the boot script). Where there is no gate to read
+// (no card, one not adopted, the file missing) Lua is open; a gate that can't be read is closed to
+// all but root. Kept out of start_job()'s frame: the shell's stack is tight.
+static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
+    static char why[96];
+    const fs_cred_t *starter = files_cred_of(lua_gate_uid(sh, bg_uid));
+    const stage_gate_t *g = stage_gate_find("lua");
+    fs_err_t err = FS_OK;
+    if (!g || stage_gate_allows(starter, g, &err))
+        return NULL;
+    if (err == FS_OK)
+        return "not allowed (ls -l " CARD_GATE_LUA ")";
+    if (err == FS_EXIST)
+        return CARD_GATE_LUA " is not a regular file: only root may start Lua";
+    snprintf(why, sizeof(why), "can't read " CARD_GATE_LUA " (%s): only root may start Lua",
+             fs_strerror(err));
+    return why;
+}
+#endif
+
+#if SOS_HAVE_FILES
+// The home whose lib directory is on the script's package.path (docs/design/run-by-name.md §7):
+// /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
+// search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
+// a shell with no channel), and for a user with no home of their own. A shell's start is its user's
+// (sh->user); a task's is the entry's (bg_name). Its own frame: the card's answer.
+static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
+    uint16_t uid = sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid);
+    const char *name = sh ? sh->user : bg_name;
+    char home[LUA_HOME_MAX];
+    out[0] = '\0';
+    if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
+        return;
+    files_home_dir(uid, name, home, sizeof(home));
+    if (home[1])                        // "/": none
+        snprintf(out, cap, "%s", home);
+}
 #endif
 
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
@@ -1775,6 +1817,13 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
                              bool psram, uint32_t limit) {
+#if SOS_HAVE_FILES
+    // First, for every form (-e, a file, the prompt, a task, the boot's script): the one place
+    // every start goes through.
+    const char *no_gate = gate_refusal(sh);
+    if (no_gate)
+        return no_gate;
+#endif
     if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
@@ -1836,6 +1885,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         snprintf(job_tag, sizeof(job_tag), "lua prompt");
     }
     snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
+#if SOS_HAVE_FILES
+    job_home(lua_job.home, sizeof(lua_job.home), sh);
+#endif
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
     // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM, 2 MB in PSRAM
@@ -2091,9 +2143,13 @@ static void lua_stop(shell_t *sh) {
     job_stop();
 }
 
+bool lua_host_user_running(uint16_t uid) {
+    return job_state() != CORE1_IDLE && starter_uid == uid && !shell_user_is_root(uid) &&
+           uid != SHELL_UID_NOBODY;
+}
+
 bool lua_host_stop_user(uint16_t uid) {
-    if (job_state() == CORE1_IDLE || starter_uid != uid || shell_user_is_root(uid) ||
-        uid == SHELL_UID_NOBODY)
+    if (!lua_host_user_running(uid))
         return false;
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line

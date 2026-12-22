@@ -15,10 +15,11 @@ DESCRIPTION
     members, users of this board ('user'). The configuration holds up to 8
     groups. Root is a member of nothing: it passes every check as root.
 
-    A group is not yet tested by the file system: a user's rights over a file
-    still count their own gid only (the access test of groups, a later step
-    of docs/design/groups.md). 'chown' already takes a group's name, and
-    'ls -l' shows it.
+    The file system tests groups: a user has the group bits of a file whose
+    group is one of theirs, as well as of a file whose group is their own
+    (their uid). 'chown' takes a group's name, and 'ls -l' shows it.
+    A change counts at once for the next file a command, an SFTP session or
+    a script opens; a file already open stays open.
 
     'group add <name>' makes a group with no members and the next id, from
     1000 up. Users and groups take their ids from one counter, so a gid is
@@ -28,6 +29,10 @@ DESCRIPTION
     of the names refused for a user ('man user'), 'nobody' too. A group can't
     be named as a user is, nor a user as a group is: 'chown x:alice' names
     alice's own group, and a name is one or the other.
+    'config reset' leaves the files with the gids they had, and the ids
+    start again at 1000 after a restart: 'group add' refuses until then,
+    and root should 'chown' or remove the old files of users and groups
+    after a reset.
 
     'group del <name>' removes a group. Its files stay and show the gid's
     number in 'ls -l' from then on; root decides what becomes of them
@@ -36,10 +41,34 @@ DESCRIPTION
     'group join <group> <user>...' adds users to a group, and 'group leave'
     takes them out. Each user is given by name; all are checked before any
     is changed, so a refused command changes nothing. Removing a user
-    ('user del') takes them out of every group.
+    ('user del') takes them out of every group. 'group leave' and 'group
+    del' take the group's rights away from the next check on, too: a file
+    the user already has open, or a transfer or mail sync that is writing
+    one, finishes; the next file they open is refused.
+
+    THE GATES. A group's use is who may start a runtime. Each runtime has a
+    gate, a file in /sys/bin ('ls -l /sys/bin'), and a user may start the
+    runtime when they may execute its gate: the owner's, the group's (the
+    file's group is theirs, or one of their groups) or everyone's execute bit,
+    by 'chown' and 'chmod' as for any file. Lua's gate, /sys/bin/lua, is made
+    root:root 0755, open to all, until root narrows it:
+
+      chown root:dev /sys/bin/lua
+      chmod 0750 /sys/bin/lua
+      group join dev alice
+
+    Only 'dev' and root start Lua then; 'man lua' has the rest. A new
+    runtime's gate is made 0700, root's alone, until root gives it to a
+    group. A change of membership counts at the next start: 'group leave'
+    says when a user it takes out has a script running ('alice still has a
+    script running (lua stop)'), which goes on until it ends or 'lua stop'.
+    'group del' leaves a gate that names the group as it is (it shows the
+    gid's number): only root reopens or narrows it. 'sd adopt' puts every
+    gate back to root:root and its default, since after 'config reset' a gid
+    may be a new group's.
 
     Groups are kept in the saved configuration. Every change root makes is
     recorded in the auth log, as with 'user'.
 
 SEE ALSO
-    id, user, chown, ls
+    id, user, chown, chmod, ls, lua

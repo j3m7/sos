@@ -42,6 +42,9 @@ src/tls/certstore.c:"#define READER (&FS_SYSTEM)" | CERTSTORE_FILE, the trust an
 src/files/owners.c:owners_write | CARD_OWNERS, /sys/owners
 src/files/owners.c:owners_read | CARD_OWNERS, /sys/owners
 src/files/owners.c:repair_layout | the layout's fixed directories (stage_layout())
+src/files/owners.c:repair_gates | the runtimes' gates (stage_gates(): /sys/bin/<runtime>), made at the mount
+src/files/owners.c:adopt_gates | the runtimes' gates, put back to root's and their defaults by `sd adopt` (root's, owners_adopt() asks)
+src/files/stage.c:stage_gate_allows | a runtime's gate (stage_gates(): /sys/bin/<runtime>) read as the system, so a narrowed /sys/bin hides nothing; the starter's own credential is what is tested against it
 src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
 src/files/owners.c:sweep | /var/tmp's directories, each swept as its user, root's and no user's as the system
 src/files/owners.c:next_entry | /home, /var/tmp and the top, read by `sd adopt` (root's, owners_adopt() asks) as the system: the card is not adopted yet

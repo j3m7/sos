@@ -952,6 +952,15 @@ int config_group_find(const sos_config_t *cfg, const char *name) {
     return !strcmp(name, "dev") ? 1002 : -1;
 }
 
+// A user's groups, for a credential (files_user_groups() in modes.c): bob is in dev.
+unsigned config_user_groups(const sos_config_t *cfg, uint16_t uid, uint16_t *gids) {
+    (void)cfg;
+    if (uid != 1001)
+        return 0;
+    gids[0] = 1002;
+    return 1;
+}
+
 static fs_stat_t stat_at(const char *path) {
     fs_stat_t st = { 0 };
     CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
@@ -1133,6 +1142,43 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     card_add("/sys/m", false, "x");
     run("chmod 600 /sys/m");
     CHECK_OUT("chmod: /sys/m: not the owner (or root)\n");
+}
+
+// A change of a gate's mode or owner is recorded, though the gate is root's own (groups.md §5):
+// root opening /sys/bin/native is the most sensitive change there is. One line per argument.
+TEST(a_change_of_a_gate_is_recorded) {
+    setup();
+    card_add("/sys", true, NULL);
+    card_add("/sys/bin", true, NULL);
+    card_add("/sys/bin/lua", false, "");
+    card_add("/sys/other", false, "x");
+    card_add("/sys/binx", false, "x");
+    logged_all[0] = '\0';
+    run("chmod 0750 /sys/bin/lua");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at("/sys/bin/lua").mode, 0750);
+    CHECK(strstr(logged_all, "files: chmod 0750 /sys/bin/lua, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chown :alice /sys/bin/lua");
+    CHECK(strstr(logged_all, "files: chown :1000 /sys/bin/lua, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chmod 0755 /sys/bin");                 // the directory counts as under /sys/bin too
+    CHECK(strstr(logged_all, "files: chmod 0755 /sys/bin, by root on the console\n"));
+    logged_all[0] = '\0';
+    run("chmod -R o-x /sys/bin");               // a walk of it: one line
+    CHECK(strstr(logged_all, "files: chmod -R o-x /sys/bin, by root on the console\n"));
+    CHECK(!strstr(strstr(logged_all, "chmod -R") + 1, "files: chmod"));
+    // Other root files under /sys, and a name that only starts like /sys/bin: not recorded.
+    logged_all[0] = '\0';
+    run("chmod 0600 /sys/other /sys/binx");
+    CHECK(!strstr(logged_all, "files: chmod 0600"));
+    // A user's refusal is no change, so none is recorded.
+    sh.uid = 1000;
+    sh.io = &io_ssh_files;
+    logged_all[0] = '\0';
+    run("chmod 0777 /sys/bin/lua");
+    CHECK(strstr(out, "chmod: /sys/bin/lua: "));
+    CHECK(!strstr(logged_all, "files: chmod 0777"));
 }
 
 TEST(chown_is_roots_and_refuses_an_open_file) {
@@ -1611,6 +1657,28 @@ TEST(files_cred_follows_the_write_rule) {
     CHECK(files_cred(NULL) == &FS_USER);
 }
 
+// A user's credential carries the groups modes.c reads from the configuration, and the file layer
+// tests them (docs/design/groups.md §3.1): bob is in dev (1002), alice is not.
+TEST(a_credential_carries_the_users_groups) {
+    setup();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0755), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/d/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d/f", 0, 1002), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/f", 0640), FS_OK);
+    files_cred_groups_changed();
+    const fs_cred_t *bob = files_cred_own(1001), *alice = files_cred_own(1000);
+    CHECK(bob && bob->ngroups == 1 && bob->groups[0] == 1002);
+    CHECK(alice && alice->ngroups == 0);
+    CHECK_EQ(fs_open(&f, bob, "/d/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, bob, "/d/f", FS_O_WRITE), FS_ACCES);       // 0640: read only
+    CHECK_EQ(fs_open(&f, alice, "/d/f", FS_O_READ), FS_ACCES);
+}
+
 // files_make_dirs() as `who` (#1196): the layer's access test refuses what `who` may not make,
 // and nothing is made; a directory that is there already passes, whoever's it is, so a user may
 // make a directory below /var/inbox (open to all) as before.
@@ -1841,6 +1909,7 @@ TEST_MAIN(
     RUN(chmod_parses_octal_and_symbolic_modes);
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);
+    RUN(a_change_of_a_gate_is_recorded);
     RUN(chown_is_roots_and_refuses_an_open_file);
     RUN(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones);
     RUN(ls_lists_several_paths);
@@ -1867,6 +1936,7 @@ TEST_MAIN(
     RUN(install_says_when_the_old_file_cant_be_removed);
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
     RUN(files_cred_follows_the_write_rule);
+    RUN(a_credential_carries_the_users_groups);
     RUN(make_dirs_makes_as_its_cred);
     RUN(sync_if_due_syncs_a_layer_handle_once_a_second);
 )

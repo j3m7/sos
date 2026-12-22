@@ -159,6 +159,10 @@ bool lua_host_stop_user(uint16_t uid) {
     lua_stopped_uid = uid;
     return true;
 }
+// `group leave`'s word about a script that runs on (lua_host.h, groups.md §6).
+bool lua_host_user_running(uint16_t uid) {
+    return lua_running_uid && uid == lua_running_uid;
+}
 // What `user del` asks cron to remove (cron.h): the uids asked about, and what is "removed".
 static int cron_asked_uid = -1;
 static unsigned cron_asked_n, cron_entries = 0;
@@ -174,8 +178,17 @@ void files_cred_removed(uint16_t uid) {
     cred_removed_uid = uid;
     cred_removed_count++;
 }
-// files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
+// Every change of groups has the credentials read their groups again (groups.md §3.1).
+static unsigned groups_changed_count;
+void files_cred_groups_changed(void) {
+    groups_changed_count++;
+}
+// Has `config reset` run in this run (core/settings.c): the ids start over until a restart.
+static bool config_was_reset;
+bool settings_was_reset(void) { return config_was_reset; }
+// A uid with no record in this run (a uid a removed user had).
 static int no_record_uid = -1;
+// files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static const fs_cred_t record;
     return (int)uid == no_record_uid ? NULL : &record;
@@ -945,9 +958,11 @@ TEST(group_lists_the_groups_to_everyone) {
 TEST(group_add_makes_a_group_from_the_uid_counter) {
     fresh(true);
     run("user", "add alice");
+    unsigned refreshed = groups_changed_count;
     run("group", "add dev");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "dev"));
     CHECK_EQ(config.groups[0].gid, 1001);
@@ -956,6 +971,45 @@ TEST(group_add_makes_a_group_from_the_uid_counter) {
     CHECK(strstr(logged, "config: group added (dev, gid 1001), by root on the console\n"));
     run("user", "add bob");
     CHECK_EQ(config.users[1].uid, 1002);                    // the next user takes the next id
+}
+
+// After `config reset` the ids start over, and until the board restarts `group add` gives none
+// (an id that had an owner may be on the card's files), changing nothing. It looks at nothing
+// else: a user add that failed leaves no mark on it. `group join` makes no id and needs no gate.
+TEST(group_add_waits_for_a_restart_after_a_reset) {
+    fresh(true);
+    run("user", "add alice");
+    CHECK_EQ(user_reset_all(), 0);
+    config_defaults(&config);                               // the uids start over at 1000
+    config_was_reset = true;
+    unsigned refreshed = groups_changed_count;
+    run("group", "add dev");
+    CHECK_EQ(failed, 1);
+    CHECK(said("not added: the configuration was reset in this run: restart the board first"));
+    CHECK_EQ(config.group_count, 0);
+    CHECK_EQ(config.next_uid, 0);                           // the counter didn't move
+    CHECK_EQ(saved, 0);
+    CHECK_EQ(logged[0], 0);
+    CHECK_EQ(groups_changed_count, refreshed);
+    config_was_reset = false;                               // after the restart
+    run("group", "add dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.group_count, 1);
+    CHECK_EQ(config.groups[0].gid, 1000);
+    CHECK_EQ(saved, 1);
+}
+
+// A `user add` that fails (a bad name, a taken one) is no reset: `group add` still works.
+TEST(a_failed_user_add_does_not_stop_group_add) {
+    fresh(true);
+    run("user", "add Bad_Name");
+    CHECK_EQ(failed, 1);
+    CHECK_EQ(config.user_count, 0);
+    forget();
+    run("group", "add dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.group_count, 1);
+    CHECK_EQ(config.groups[0].gid, 1000);
 }
 
 TEST(group_add_refuses_what_the_rule_refuses) {
@@ -1025,18 +1079,51 @@ TEST(group_changes_are_root_only) {
     CHECK(strstr(out, "dev"));
 }
 
+// A change of groups counts at a runtime's next start; what runs keeps running (§6): `group leave`
+// tells root when a user it takes out has a script running, and a join or another user's script
+// says nothing.
+TEST(group_leave_says_a_script_runs_on) {
+    group_state();
+    run("group", "join dev bob");
+    forget();
+    lua_running_uid = 1001;                                 // bob's script runs
+    run("group", "leave dev alice");
+    CHECK(said("alice left dev") && !said("still has a script running"));
+    run("group", "leave dev bob");
+    CHECK_EQ(failed, 0);
+    CHECK(said("bob left dev"));
+    CHECK(said("bob still has a script running (lua stop)"));
+    forget();
+    run("group", "join dev bob");                           // a join: nothing to say
+    CHECK(said("bob joined dev") && !said("still has a script running"));
+    run("group", "join dev alice");
+    forget();
+    run("group", "leave dev alice bob");                    // several: the ones with a script
+    CHECK(said("alice,bob left dev"));
+    CHECK(said("bob still has a script running (lua stop)"));
+    CHECK(!said("alice still has"));
+    forget();
+    lua_running_uid = 0;                                    // none: nothing
+    run("group", "join dev alice bob");
+    run("group", "leave dev alice bob");
+    CHECK(!said("still has a script running"));
+}
+
 TEST(group_join_and_leave) {
     group_state();
     run("user", "add carol");
+    unsigned refreshed = groups_changed_count;
     run("group", "join dev bob carol");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.groups[0].member_count, 3);
     CHECK(said("bob,carol joined dev"));
     CHECK(strstr(logged, "config: group dev: joined by bob,carol, by root on the console\n"));
     run("group", "leave dev alice bob");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 2);
     CHECK_EQ(config.groups[0].member_count, 1);
     CHECK_EQ(config.groups[0].members[0], 1004);            // carol
     CHECK(said("alice,bob left dev"));
@@ -1057,6 +1144,7 @@ TEST(group_join_and_leave) {
         {"leave dev zed", "no user zed"},
         {"leave dev root", "root: root is in no group"},
     };
+    refreshed = groups_changed_count;
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         run("group", bad[i].args);
         CHECK(said("not changed: "));
@@ -1066,6 +1154,7 @@ TEST(group_join_and_leave) {
         CHECK_EQ(logged[0], 0);
         CHECK_EQ(config.groups[0].member_count, 1);
         CHECK_EQ(config.groups[0].members[0], 1004);
+        CHECK_EQ(groups_changed_count, refreshed);          // nothing changed, nothing refreshed
     }
     // A user in two groups: their own gid, then the groups in the order they were made.
     run("group", "join ops carol");
@@ -1076,9 +1165,11 @@ TEST(group_join_and_leave) {
 TEST(group_del_removes_the_group_and_keeps_the_files) {
     group_state();
     run("group", "join dev bob");
+    unsigned refreshed = groups_changed_count;
     run("group", "del dev");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "ops"));
     CHECK(said("removed group dev"));
@@ -1095,8 +1186,10 @@ TEST(user_del_takes_the_user_out_of_every_group) {
     group_state();
     run("group", "join dev bob");
     run("group", "join ops alice bob");
+    unsigned refreshed = groups_changed_count;
     run("user", "del alice");
     CHECK_EQ(failed, 0);
+    CHECK_EQ(groups_changed_count, refreshed + 1);          // the credentials lose the gid at once
     CHECK_EQ(config.groups[0].member_count, 1);
     CHECK_EQ(config.groups[0].members[0], 1001);
     CHECK_EQ(config.groups[1].member_count, 1);
@@ -1181,9 +1274,12 @@ TEST_MAIN(
     RUN(group_lists_the_groups_to_everyone);
     RUN(group_add_makes_a_group_from_the_uid_counter);
     RUN(group_add_refuses_what_the_rule_refuses);
+    RUN(group_add_waits_for_a_restart_after_a_reset);
+    RUN(a_failed_user_add_does_not_stop_group_add);
     RUN(group_usage);
     RUN(group_changes_are_root_only);
     RUN(group_join_and_leave);
+    RUN(group_leave_says_a_script_runs_on);
     RUN(group_del_removes_the_group_and_keeps_the_files);
     RUN(user_del_takes_the_user_out_of_every_group);
     RUN(user_shows_each_users_groups);
