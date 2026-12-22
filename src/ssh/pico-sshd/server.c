@@ -209,6 +209,12 @@
    segments of TCP_MSS at most (the key exchange's). All such connections together are held to
    max_sessions times this, the share the heap's sizing gives the sessions. */
 #define SSH_PRELOGIN_CONN_HEAP (3 * (TCP_MSS + SSH_SEG_OVERHEAD))
+/* The priority of a connection logged in on, above those of the others: it may hold more receive
+   buffers (the application's lwIP settings), and lwIP doesn't take its pcb for a new one. */
+#define SSH_PRIO_LOGGED_IN (TCP_PRIO_NORMAL + 1)
+/* Packet buffers a connection may leave here before its session takes its input; more stays
+   with lwIP (ERR_MEM) until then. */
+#define SSH_HELD_PBUFS 2
 /* TCP keepalive: probe after this much idle time, give up after COUNT unanswered probes. */
 #define SSH_KEEPALIVE_IDLE_MS  60000
 #define SSH_KEEPALIVE_INTVL_MS 10000
@@ -482,6 +488,9 @@ static err_t ssh_server_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err
 	   window (ss->tcp_wnd, PICO_SSHD_TCP_WND_INITIAL until an SFTP session grows it), which
 	   rb_tcp_in holds. */
 	if (!ss->rb_tcp_in.buf) {
+		if (ss->rx_held &&
+		    pbuf_clen(ss->rx_held) + pbuf_clen(p) > SSH_HELD_PBUFS)
+			return ERR_MEM;
 		ss->rx_bytes += p->tot_len;
 		if (ss->rx_held)
 			pbuf_cat(ss->rx_held, p);
@@ -1094,6 +1103,8 @@ static err_t wait_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
 		wait_forget(st);
 		return close_client_connection(pcb, PICO_SSHD_TCP_WND_INITIAL);
 	}
+	if (st->waiting_held && pbuf_clen(st->waiting_held) + pbuf_clen(p) > SSH_HELD_PBUFS)
+		return ERR_MEM;
 	if (st->waiting_held)
 		pbuf_cat(st->waiting_held, p);
 	else
@@ -2145,6 +2156,10 @@ static void ssh_session_service(ssh_session_t *ss)
 				return;
 			}
 			ss->cstate = CS_CONNECT;
+			cyw43_arch_lwip_begin();
+			if (ss->client)
+				tcp_setprio(ss->client, SSH_PRIO_LOGGED_IN);
+			cyw43_arch_lwip_end();
 			ss->session_id = ++st->logins;
 			ss->handshake_us = (uint32_t)(time_us_64() - ss->accept_start_us);
 			st->last_handshake_us = ss->handshake_us;

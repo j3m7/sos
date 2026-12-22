@@ -24,27 +24,26 @@
 #      rb_tcp_in, at least the session's window (PICO_SSHD_TCP_WND); busy_recv() (:619-628)
 #      discards. The one case that holds pbufs: frames that arrive before ssh_session_setup()
 #      has allocated the session's buffers (rx_held, :314-325) are kept until the next pass of
-#      the main loop; bounded by the 8-segment session window, in practice the client's first
-#      one to three frames.
+#      the main loop, as are those of a connection waiting for a slot; two buffers each
+#      (SSH_HELD_PBUFS), the rest stays with lwIP as refused data.
 #    - UDP and raw: q_udp_recv() (src/time/nts.c:309, frees at :322) and ping's recv_cb()
 #      (src/net/ping.c:105, frees at :124); lwIP's own DNS and SNTP free what they read.
 #    So in-order data never waits in the pool.
 #
 # 3. What can still pin pool buffers
-#    - Out-of-order segments after a loss: at most TCP_OOSEQ_MAX_PBUFS (6, config/lwipopts.h)
-#      per connection.
+#    - Out-of-order segments after a loss: bounded for each connection and for all together
+#      (TCP_OOSEQ_PBUFS_LIMIT, config/lwipopts.h; src/net/rxpool.h).
 #    - refused_data: at most one chain per connection, only after an ERR_MEM above.
 #    - rx_held above, for a new SSH session, until the next main-loop pass.
 #
 # 4. Several connections at once
-#    Fetch plus three SSH sessions could, all losing packets at the same moment, want more
-#    out-of-order buffers between them (4 x 6 = 24) than the pool holds. The removed check never
-#    covered this either: it compares ONE window with the whole pool. What happens then: lwIP's
-#    PBUF_POOL_FREE_OOSEQ (default 1 in lwip/pbuf.h, not overridden in config/lwipopts.h) marks
-#    the pool empty, and PBUF_CHECK_FREE_OOSEQ() in sys_check_timeouts() (pico-sdk
-#    pico_lwip/lwip_nosys.c) frees a connection's out-of-order queue. The cost is drops and
-#    resends, never corruption or deadlock. `wifi stats` shows it: "packets n/12 in use (most m,
-#    k failures)", where failures counts every time the pool was found empty.
+#    The removed check compares ONE window with the whole pool. Out-of-order queues are bounded
+#    for all connections together (src/net/rxpool.h: 8 of the 12 buffers), so they can't use up
+#    the pool between them. Should it still run out, lwIP's PBUF_POOL_FREE_OOSEQ (default 1 in
+#    lwip/pbuf.h) has PBUF_CHECK_FREE_OOSEQ() in sys_check_timeouts() (pico-sdk
+#    pico_lwip/lwip_nosys.c) free a connection's out-of-order queue. `wifi stats` shows it:
+#    "packets n/12 in use (most m, k failures)", where failures counts every time the pool was
+#    found empty.
 #
 # 5. Evidence (dev-1, 2026-12-03; PR #837)
 #    - Before (#789): after a 2 MB sftp put and get plus an 89 KB https fetch, the pool's peak

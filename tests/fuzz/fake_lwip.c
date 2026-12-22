@@ -193,6 +193,13 @@ u8_t pbuf_free(struct pbuf *p) {        // lwIP pbuf_free()
     return freed;
 }
 
+u16_t pbuf_clen(const struct pbuf *p) {
+    u16_t n = 0;
+    for (; p; p = p->next)
+        n++;
+    return n;
+}
+
 void pbuf_cat(struct pbuf *h, struct pbuf *t) {   // lwIP pbuf_cat()
     if (!h || !t)
         die("pbuf_cat with NULL");
