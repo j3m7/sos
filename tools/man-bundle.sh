@@ -64,17 +64,35 @@ names=()
 for f in man/*.txt; do
     [[ -e $f ]] || { fail "no pages in man/"; break; }
     [[ $f == man/index.txt ]] && continue       # the sections of docs/commands.md, not a page
-    t=$(basename "$f" .txt)
-    [[ $t =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || fail "$f: the topic must be a command name"
-    [[ $(sed -n 1p "$f") == NAME ]] || fail "$f: line 1 must be NAME"
-    [[ $(sed -n 2p "$f") == "    $t - "?* ]] || fail "$f: line 2 must be '    $t - <description>'"
-    [[ $(tail -c 1 "$f" | od -An -c | tr -d ' ') == '\n' ]] || fail "$f: must end with a newline"
-    LC_ALL=C.UTF-8 awk -v f="$f" '
-        length($0) > 80 { print f ": line " NR " is longer than 80 columns" > "/dev/stderr"; bad = 1 }
-        /\t/            { print f ": line " NR " has a tab" > "/dev/stderr"; bad = 1 }
-        END { exit bad }' "$f" || status=1
-    names+=("$t.txt")
+    names+=("${f#man/}")
 done
+# Every page in one process: a few for each of 80-odd pages took seconds.
+((${#names[@]} == 0)) || python3 -I -c '
+import re, sys
+bad = False
+def fail(text):
+    global bad
+    bad = True
+    print(text, file=sys.stderr)
+for name in sys.argv[1:]:
+    f, t = "man/" + name, name[:-4]
+    if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", t):
+        fail(f"{f}: the topic must be a command name")
+    text = open(f, encoding="utf-8", errors="replace", newline="").read()
+    lines = text.split("\n")
+    if lines[0] != "NAME":
+        fail(f"{f}: line 1 must be NAME")
+    if len(lines) < 2 or not re.match(f"    {re.escape(t)} - .", lines[1]):
+        fail(f"{f}: line 2 must be \x27    {t} - <description>\x27")
+    if not text.endswith("\n"):
+        fail(f"{f}: must end with a newline")
+    for i, line in enumerate(lines, 1):
+        if len(line) > 80:
+            fail(f"{f}: line {i} is longer than 80 columns")
+        if "\t" in line:
+            fail(f"{f}: line {i} has a tab")
+sys.exit(bad)
+' "${names[@]}" || status=1
 n=${#names[@]}
 
 # `man install` tells pages apart by a 32-bit FNV-1a hash of the topic (topic_hash() in
