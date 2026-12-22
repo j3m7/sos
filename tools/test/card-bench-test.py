@@ -264,7 +264,7 @@ plan = {
 }
 # Each holds the slot as Alice (lock.sh take, below); the runs are independent: side by side.
 lock = os.path.join(root, "tools/board/lock.sh")
-subprocess.run([lock, "take", "--who", "Alice", "--expect", "10", "--board", "bench"], env=base_env,
+subprocess.run([lock, "take", "--who", "Alice", "--expect", "10", "--note", "t", "--board", "bench"], env=base_env,
                capture_output=True, check=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=len(plan)) as ex:
     futs = {n: ex.submit(scenario, n, **kw) for n, kw in plan.items()}

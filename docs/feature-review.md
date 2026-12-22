@@ -19,7 +19,7 @@ last ones change or erase things and are marked.
 ## Before you start
 
 - [ ] Take dev-1's slot for about three hours:
-  `tools/board/lock.sh take --who "<your name>" --expect 3h --wait`. It waits for the sessions
+  `tools/board/lock.sh take --who "<your name>" --expect 3h --note "feature review" --wait`. It waits for the sessions
   ahead of you; when it returns, the board is yours. **Stop** if it fails:
   `tools/board/lock.sh status` shows who holds the board.
 - [ ] The board runs current main: `version` on its console names a commit that contains

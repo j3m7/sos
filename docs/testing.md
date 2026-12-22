@@ -13,6 +13,7 @@ this one, this one holds.
 | The review has passed, broad or risky change | `just pr-ready`, once, then one push | a push per fix |
 | On the pull request | CI's required checks | the same checks again by hand |
 | Only hardware can show it | a [board run](#board-runs) | one for every PR |
+| Using a board | hold it [for that test only](#holding-a-board) | keeping it while you code or wait |
 | An issue was fixed | a targeted board run that shows it is gone | the whole board run again |
 | `main` moved under the PR | [nothing, if unrelated](#merging) | a new CI round for every commit |
 | Long-term stability is at risk | a [soak](#soaks) | a soak for any other change |
@@ -60,12 +61,23 @@ it, and say in the PR that it was skipped and why.
 When there is one:
 
 - on the reviewed commit.
-- holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
+- holding the board's slot ([Holding a board](#holding-a-board)).
 - smoke plus the feature's own checks for a feature; for a fix, only the targeted run below. Either
   from a checkout with current `main`'s `tools/board/`.
 
 **After fixing an issue** that shows on a board, a targeted run verifies the fix: reproduce what
 failed, and see that it no longer does. It checks that issue, not everything again.
+
+## Holding a board
+
+Hold a board only while a specific test or task is using it, and name that test in the slot's
+note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-and-board-slots)).
+
+- Before taking it, have the image built and the test ready.
+- Release it before you edit code, wait for a review or CI, or stop for the user. Take it again
+  for the retest.
+- If you run over, extend once, with the reason in the note, or release.
+- Soaks and long measurements are fine when the note says so.
 
 ## Soaks
 
