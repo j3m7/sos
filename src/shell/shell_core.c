@@ -1629,8 +1629,13 @@ void shell_job_wait_room(shell_t *sh, uint64_t until_us) {
     wait_for(sh, until_us, on);
 }
 
+bool shell_has_room(shell_t *sh, int need) {
+    int most = sh->io->space_max ? sh->io->space_max : SHELL_ROOM_MAX;
+    return shell_write_space(sh) >= (need < most ? need : most);
+}
+
 bool shell_job_room(shell_t *sh, int need) {
-    if (shell_write_space(sh) >= need)
+    if (shell_has_room(sh, need))
         return true;
     shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
     return false;
@@ -2310,7 +2315,7 @@ static int write_space(shell_t *sh) {
     // between the producer's steps, and waits for it.
     pipe_sink_t sink = sh->job.pipe.sink;
     if ((sink == PIPE_SINK_PAGER || sink == PIPE_SINK_CAPTURE) && to_pipe(sh))
-        return 1024;
+        return SHELL_ROOM_MAX;
     // A script's line, unless into a file of its own: the room where the script's output goes.
     if (sh->job.route && !(sh->job.pipe.to_file && to_pipe(sh)))
         return route_space(sh);
@@ -2325,7 +2330,7 @@ static int write_space(shell_t *sh) {
         return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
     }
     if (!sh->io->write_space)
-        return 1024;
+        return SHELL_ROOM_MAX;
     // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.
     if (sh->job.pipe.to_file && to_pipe(sh))
         return SHELL_FILE_SPACE;

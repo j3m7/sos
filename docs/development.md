@@ -87,7 +87,9 @@ PASS  features-fast (full no-lua no-mail plus2w full-test release minsize plus2w
 pr-ready: ready
 ```
 
-- **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
+- **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
+  warning, or a failure if both changed the same file ([testing.md](testing.md#merging)). It isn't
+  merged for you.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow

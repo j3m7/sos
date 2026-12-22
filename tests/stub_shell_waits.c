@@ -9,6 +9,10 @@
 
 #include "shell/shell.h"
 
+__attribute__((weak)) bool shell_has_room(shell_t *sh, int need) {
+    return shell_write_space(sh) >= need;
+}
+
 __attribute__((weak)) bool shell_job_room(shell_t *sh, int need) {
     return shell_write_space(sh) >= need;
 }

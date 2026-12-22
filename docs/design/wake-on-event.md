@@ -651,12 +651,14 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
 sleeps longer. Its time goes to `loop_due()` after each step, in the foreground, in the
 background (every running job's, each pass) and for cron's task (`shell_job_due()`). Converted:
 
-- **Room:** `shell_job_room(sh, need)`, at every "no room: return true" in the commands, and
+- **Room:** `shell_job_room(sh, need)` (at most what the output offers when empty, `space_max`),
+  at every "no room: return true" in the commands, and
   `shell_job_wait_room()` where they size their writes (`cat`, `zcat`, `tar`, `tail`, `fetch`,
   `http`, the mail view). The wait is the channel's room class (`shell_io_t.room_wake`): an SSH
   session's `WAKE_SSH_ROOM(slot)`, which sshd also wakes when the budget cut the room (it is back
   next pass); a detached shell's `WAKE_LOOP`; a background job's ring `WAKE_LOOP`. A channel
-  without one (none ever runs short: the console has no `write_space`) waits 1 ms.
+  without one waits 1 ms: cron's log, short while its second's lines are used up, and the locked
+  console's held output (the console itself has no `write_space` and never runs short).
 - **The network:** `fetch` and `http` wait for `WAKE_NET` when nothing came, at most 0.5 s
   (`fetch`'s progress line) or 1 s; when their step's budget ran out they say they are ready.
   `ping` waits for its DNS answer and its reply. `dmesg -w` waits for a log message.

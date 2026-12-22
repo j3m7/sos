@@ -542,14 +542,14 @@ static void nap_reset(int steps) {
     nap_event = nap_ready = false;
 }
 
-// "roomjob": prints a line once its output has room for 64 bytes (shell_job_room()).
-static int room_steps;
+// "roomjob": prints a line once its output has room for room_need bytes (shell_job_room()).
+static int room_steps, room_need = 64;
 static bool fake_roomjob(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
         return false;
     room_steps++;
-    if (!shell_job_room(s, 64))
+    if (!shell_job_room(s, room_need))
         return true;
     shell_write(s, "room\n", 5);
     return false;
@@ -5289,6 +5289,40 @@ TEST(write_space) {
     CHECK_EQ(shell_write_space(&sh), 300);
     fake_space = -5;
     CHECK_EQ(shell_write_space(&sh), 0);
+}
+
+// More room than the output has when empty is never there: a job that asks for it goes on at what
+// there is (#1377), and at less it still waits.
+TEST(a_need_above_what_the_output_offers_is_met) {
+    static const shell_io_t io_small = {
+        .name = "cron", .read = fake_read, .write = fake_write, .write_space = fake_write_space,
+        .space_max = 480,
+    };
+    room_need = 4096;
+    start(&io_plain);                           // no write_space: SHELL_ROOM_MAX
+    type("roomjob\r");
+    type("");
+    CHECK(!sh.job.fn);
+    CHECK(strstr(fake.out, "room\n") != NULL);
+    start(&io_plain);
+    type("roomjob | more\r");                   // the pager's capture
+    type("");
+    type("");
+    CHECK(!sh.job.fn);
+    start(&io_space);
+    fake_space = SHELL_ROOM_MAX - 1;
+    CHECK(!shell_has_room(&sh, 4096));
+    CHECK(shell_has_room(&sh, SHELL_ROOM_MAX - 1));
+    fake_space = SHELL_ROOM_MAX;
+    CHECK(shell_has_room(&sh, 4096));
+    start(&io_small);
+    fake_space = 479;
+    CHECK(!shell_has_room(&sh, 768));
+    CHECK(shell_has_room(&sh, 479));
+    fake_space = 480;
+    CHECK(shell_has_room(&sh, 768));
+    fake_space = -1;
+    room_need = 64;
 }
 
 // `> path`: the output goes to the card, so the channel's room doesn't pace it; a tee still sends
@@ -10861,6 +10895,7 @@ TEST_MAIN(
     RUN(init_resets_job_and_cwd);
     RUN(redraw_during_job_keeps_output);
     RUN(write_space);
+    RUN(a_need_above_what_the_output_offers_is_met);
     RUN(chain_passes_the_bytes_exactly_and_paces_the_writer);
     RUN(chain_with_room_to_spare_sleeps_between_passes);
     RUN(chain_reader_draining_a_short_ring_hurries);

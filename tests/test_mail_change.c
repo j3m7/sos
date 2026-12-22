@@ -437,10 +437,39 @@ TEST(an_unreadable_target_map_refuses_the_move) {
     fs_file_t held;
     CHECK_EQ(fs_open(&held, &FS_SYSTEM, TARGETS, FS_O_WRITE), FS_OK);
     const char *why = mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL);
-    CHECK(why && strstr(why, "can't be read"));
+    CHECK(why && !strcmp(why, "in use by another command"));
     fs_close(&held);
     CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
     CHECK(mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+}
+
+// A map the card won't open or read is refused with the card's reason (#1371); only contents that
+// break the rules are "isn't valid".
+TEST(a_target_map_the_card_refuses_says_why) {
+    fresh();
+    three();
+    int index = -1;
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    static const fs_mem_op_t at[] = {FS_MEM_OPEN, FS_MEM_READ};
+    for (size_t k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+        index = -1;
+        fs_mem_fail(at[k], 1, FS_NOMEM);
+        const char *why = mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL);
+        fs_mem_fail(at[k], 0, FS_OK);
+        CHECK(why && !strcmp(why, "not enough memory for the file system") && index == -1);
+    }
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+    static char big[MAIL_TARGETS_FILE_MAX + 1];         // too large: refused unread
+    memset(big, 'a', sizeof(big));
+    const struct {
+        const char *text;
+        size_t n;
+    } bad[] = {{"no newline", 10}, {big, sizeof(big)}};
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        CHECK_EQ(fs_mem_put(TARGETS, bad[k].text, bad[k].n), FS_OK);
+        const char *why = mail_targets_add(&FS_ROOT, TARGETS, "Work", &index, NULL, NULL);
+        CHECK(why && !strcmp(why, "the move targets file isn't valid"));
+    }
 }
 
 TEST(a_move_with_an_awkward_name) {
@@ -716,6 +745,32 @@ TEST(a_reset_folder_refuses_every_change_from_a_chosen_message) {
     CHECK(mail_change_move(&c, 2, 0) == NULL);
 }
 
+// A change the card refuses says its reason in the words of fs_strerror() (#1371), from the state's
+// read and from its save alike, and none is final (a kept \Answered mark waits, #915).
+TEST(a_refused_change_says_the_cards_reason) {
+    static const struct {
+        fs_err_t err;
+        const char *words;
+    } c[] = {
+        {FS_ROFS, "the card is read-only after an error: sd unmount, then sd mount"},
+        {FS_NOMEM, "not enough memory for the file system"},
+        {FS_BUSY, "in use by another command"},
+        {FS_STALE, "The file/directory object is invalid"},
+    };
+    static const fs_mem_op_t at[] = {FS_MEM_OPEN, FS_MEM_READ, FS_MEM_WRITE, FS_MEM_RENAME};
+    fresh();
+    three();
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++)
+        for (size_t k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+            fs_mem_fail(at[k], 1, c[i].err);
+            const char *why = mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true);
+            fs_mem_fail(at[k], 0, FS_OK);
+            CHECK(why && !strcmp(why, c[i].words) && !mail_change_final(why));
+            CHECK(on_card(1, 0) && load() && st.r[0].pending == 0);
+        }
+    CHECK(mail_change_flag(&change, 1, IMAP_FLAG_SEEN, true) == NULL);
+}
+
 // --- the cred (docs/design/ext4.md §4.6 rule 9) --------------------------------------------------
 
 // A copy of `from` at `to`, beside the layer, for a folder placed where the sync doesn't write.
@@ -744,12 +799,12 @@ TEST(a_change_goes_as_its_cred) {
     mail_change_t c = {.who = &FS_USER, .maildir = "/var/conf/box",
                        .state_file = "/var/conf/box/INBOX.state"};
     const char *why = mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true);
-    CHECK(why && strstr(why, "can't be written"));
+    CHECK(why && !strcmp(why, "permission denied"));
     fs_stat_t fi;
     CHECK(fs_stat(&FS_SYSTEM, to, &fi) == FS_OK);                                // not renamed
     int index = -1;
     why = mail_targets_add(&FS_USER, "/var/conf/box/folders", "Archive", &index, NULL, NULL);
-    CHECK(why && strstr(why, "can't be written") && index == -1);
+    CHECK(why && !strcmp(why, "permission denied") && index == -1);
     CHECK(fs_stat(&FS_SYSTEM, "/var/conf/box/folders", &fi) == FS_NOENT);
     c.who = &FS_ROOT;
     CHECK(mail_change_flag(&c, 1, IMAP_FLAG_SEEN, true) == NULL);
@@ -780,6 +835,7 @@ int main(void) {
     RUN(a_long_awkward_target_and_many_moves);
     RUN(no_trash_leaves_deletes_pending);
     RUN(an_unreadable_target_map_refuses_the_move);
+    RUN(a_target_map_the_card_refuses_says_why);
     RUN(a_move_with_an_awkward_name);
     RUN(self_targets_come_back);
     RUN(a_move_into_the_trash_being_synced);
@@ -793,6 +849,7 @@ int main(void) {
     RUN(an_undelete_refuses_what_is_not_a_delete);
     RUN(an_undelete_cut_before_its_save_changes_nothing);
     RUN(a_reset_folder_refuses_every_change_from_a_chosen_message);
+    RUN(a_refused_change_says_the_cards_reason);
     RUN(a_change_goes_as_its_cred);
     fake_imap_free(&srv);
     free(y);

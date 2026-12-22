@@ -146,7 +146,8 @@ DESCRIPTION
     the saved files can be fetched over SFTP.
 
     Changes made here are sent at the next sync. 'mail read' marks the
-    message read (not one kept as its header only). 'mail flag' marks it
+    message read (not one kept as its header only); if it can't, it shows
+    the message and says why it is 'not marked seen'. 'mail flag' marks it
     seen or unseen, flagged or unflagged. 'mail delete' takes it off the
     list and the card; the next sync moves it to the account's Trash (the
     folder the server marks as Trash, or one named Trash). In the Trash

@@ -412,7 +412,13 @@ TEST(the_folder_state_leaves_the_reserve) {
     W.out_len = 0;
     W.out[0] = '\0';
     CHECK(MAIL("mail", "list", ACCOUNT));
-    CHECK(stub_said("mail list: not enough free memory for the folder's state ("));
+    const char *no = "mail list: not enough free memory for the folder's state (";
+    CHECK(stub_said(no));
+    unsigned needed = 0, free_kb = 0;       // the reserve counted, as the allocation counts it
+    const char *at = strstr(W.out, no);
+    CHECK(at && sscanf(at + strlen(no), "%u KB needed, %u KB free)", &needed, &free_kb) == 2);
+    CHECK(needed > HEAP_RESERVE / 1024 && needed < HEAP_RESERVE / 1024 + 16);
+    CHECK_EQ(free_kb, HEAP_RESERVE / 1024);
     CHECK(!stub_said("First of three"));
     CHECK(MAIL("mail", "read", ACCOUNT, "2"));
     CHECK(stub_said("mail read: not enough free memory"));
@@ -2526,12 +2532,9 @@ TEST(compose_logs_an_orphan_mark) {
     stub_done();
 }
 
-// A kept mark on a folder of MAIL_STATE_MAX records, at the sync's admission edge: applied. It
-// runs before the sync's own blocks are taken, so loading that state has their room (#915
-// review: after them, a folder over ~800 records kept its mark for ever).
-TEST(kept_mark_on_a_full_folder_at_the_edge) {
-    size_t edge = sync_edge();
-    synced();
+// INBOX's state filled up to MAIL_STATE_MAX records (their messages have no files), and marked as
+// the Trash with `trash`. Its UIDVALIDITY.
+static uint32_t fill_state(bool trash) {
     const char *sp = STATEDIR "/INBOX.state";
     static uint8_t buf[MAIL_STATE_FILE_MAX];
     static mail_rec_t recs[MAIL_STATE_MAX];
@@ -2548,11 +2551,22 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
     CHECK_EQ(st.n, (unsigned)MAIL_STATE_MAX);
     if (st.uidnext < 1000 + MAIL_STATE_MAX)
         st.uidnext = 1000 + MAIL_STATE_MAX;
+    st.trash = trash;
     size_t n = mail_fstate_write(&st, buf, sizeof(buf));
     CHECK(n > 0);
     CHECK_EQ(fs_mem_put(sp, buf, n), FS_OK);
     own_mine(sp);
-    kept_mark("0000004d-11-811c9dc5.re", "", 11, st.uidvalidity);
+    return st.uidvalidity;
+}
+
+// A kept mark on a folder of MAIL_STATE_MAX records, at the sync's admission edge: applied. It
+// runs before the sync's own blocks are taken, so loading that state has their room (#915
+// review: after them, a folder over ~800 records kept its mark for ever).
+TEST(kept_mark_on_a_full_folder_at_the_edge) {
+    size_t edge = sync_edge();
+    synced();
+    uint32_t uidvalidity = fill_state(false);
+    kept_mark("0000004d-11-811c9dc5.re", "", 11, uidvalidity);
     W.out_len = 0;
     W.out[0] = '\0';
     W.budget = edge;
@@ -2560,6 +2574,115 @@ TEST(kept_mark_on_a_full_folder_at_the_edge) {
     CHECK(stub_said("replies sent earlier: 1 marked \\Answered\n"));
     CHECK_EQ(files_in(KEPT_DIR), 0u);
     stub_done();
+}
+
+// SRAM for one copy of a full folder's state over the reserve, and not for two.
+static void room_for_one_state(void) {
+    W.out_len = 0;
+    W.out[0] = '\0';
+    W.budget = HEAP_RESERVE + 100 * 1024;       // a copy is some 68 KB
+    for (unsigned t = 0; t < HEAP_TAGS; t++)
+        W.budget += heap_tag_used_in((heap_tag_t)t, HEAP_POOL_SRAM);
+}
+
+// `mail read`, `flag`, `delete` and `move` hold one copy of the folder's state at a time (#1370):
+// each goes through on a full folder with room for one.
+TEST(a_change_holds_one_copy_of_the_state) {
+    synced();
+    uint32_t uidvalidity = fill_state(false);
+    SRAM_EDGE_BEGIN;
+    room_for_one_state();
+    CHECK(MAIL("mail", "flag", ACCOUNT, "3", "flagged"));
+    CHECK(stub_said("mail: message 3 flagged; sent at the next sync"));
+    CHECK(MAIL("mail", "delete", ACCOUNT, "2"));
+    CHECK(stub_said("mail: message 2 deleted here"));
+    CHECK(mail_move_local(&W.sh, ACCOUNT, NULL, 1000, uidvalidity, 0));
+    CHECK_EQ(W.failed, 0u);
+    if (W.failed)
+        show_output();
+    fill_state(true);                           // in Trash: after the question
+    room_for_one_state();
+    static const char *const yes[] = {"y"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "delete", ACCOUNT, "1"));
+    CHECK(stub_said("mail: deleted here; deleted for good on the server"));
+    CHECK_EQ(W.failed, 0u);
+    SRAM_EDGE_END;
+    stub_done();
+    synced();
+    uidvalidity = fill_state(false);
+    SRAM_EDGE_BEGIN;
+    room_for_one_state();
+    char oldest[8];                             // UID 11, the one with a file: not seen yet
+    snprintf(oldest, sizeof(oldest), "%u", (unsigned)MAIL_STATE_MAX);
+    CHECK(MAIL("mail", "read", ACCOUNT, oldest));
+    CHECK(!stub_said("not marked seen"));
+    char seen[MAIL_SYNC_PATH_MAX];
+    CHECK(mail_maildir_path(MAILDIR, 11, uidvalidity, IMAP_FLAG_SEEN, seen, sizeof(seen)));
+    CHECK(exists_file(seen));                   // marked: renamed
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// A folder's state the card won't give: the lookup says the card's reason (#1371), and doesn't
+// call the state invalid.
+TEST(a_state_that_cannot_be_read_says_the_cards_reason) {
+    synced();
+    fs_mem_fail(FS_MEM_READ, 1, FS_NOMEM);
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("mail list: the folder's state can't be read: "
+                    "not enough memory for the file system\n"));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_NOMEM);
+    CHECK(MAIL("mail", "flag", ACCOUNT, "3", "seen"));
+    CHECK(stub_said("mail flag: the folder's state can't be read: "
+                    "not enough memory for the file system\n"));
+    CHECK_EQ(W.failed, 2u);
+    stub_done();
+}
+
+// UID 11's flags as `mail list` shows them: whether it is new.
+static bool first_is_new(void) {
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    return stub_said("   3 N");
+}
+
+// `mail read` whose \Seen mark is refused shows the message and says why it isn't marked (#1370),
+// before the pager and as no failure; the next read marks it.
+TEST(read_says_why_the_seen_mark_was_refused) {
+    synced();
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_ROFS);      // the change's first save
+    CHECK(MAIL("mail", "read", ACCOUNT, "3"));
+    CHECK(strstr(W.err, "mail read: not marked seen: the card is read-only after an error: "
+                        "sd unmount, then sd mount\n") != NULL);
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    CHECK(first_is_new());
+    CHECK(MAIL("mail", "read", ACCOUNT, "3"));
+    CHECK(!stub_said("not marked seen"));
+    CHECK_EQ(W.views, 2u);
+    CHECK(!first_is_new());
+    stub_done();
+    // Refused after the rename (the save of the new name): shown from the file's new name.
+    synced();
+    fs_mem_fail(FS_MEM_WRITE, 2, FS_NOSPC);
+    CHECK(MAIL("mail", "read", ACCOUNT, "3"));
+    CHECK(strstr(W.err, "mail read: not marked seen: ") != NULL);
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+#ifndef SOS_MAIL_PSRAM                          // (a pool takes the state: no reserve to run into)
+    synced();
+    W.short_from_call = 3;                      // room for the lookup's two, none for the change
+    CHECK(MAIL("mail", "read", ACCOUNT, "3"));
+    CHECK(strstr(W.err, "mail read: not marked seen: not enough free memory") != NULL);
+    CHECK_EQ(W.views, 1u);
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+#endif
 }
 
 // Marks left in place for a reason that may pass (here their folder's state is open elsewhere:
@@ -2832,7 +2955,7 @@ static void run_list(void) {
 }
 
 static void run_read(void) {
-    CHECK(MAIL("mail", "read", ACCOUNT, "2"));
+    CHECK(MAIL("mail", "read", ACCOUNT, "1"));  // a new one: marked
     CHECK_EQ(W.views, 1u);
     CHECK_EQ(W.failed, 0u);
 }
@@ -2855,13 +2978,13 @@ static void run_reply(void) {
 }
 
 // With the pool full, each request for it falls back once. On the Plus 2 W: `mail list` loads the
-// folder's state (1); `mail read` loads it, marks the message seen (the change loads it too),
-// loads it again and opens the viewer (4); `mail flag` loads it and changes it (2); a send's build
+// folder's state (1); `mail read` loads it, marks the message seen (the change loads it too)
+// and opens the viewer (3); `mail flag` loads it and changes it (2); a send's build
 // (1); a reply: its job, the state, the header's fields, the head's strings and the viewer for
 // the quote (5). On the Pico 2 W only the head's strings ask for the pool (phase 3, #1161).
 TEST(file_blocks_take_the_pool_on_the_plus2_only) {
 #if SOS_BOARD_PLUS2
-    const size_t list = 1, read = 4, flag = 2, build = 1, reply = 5;
+    const size_t list = 1, read = 3, flag = 2, build = 1, reply = 5;
 #else
     const size_t list = 0, read = 0, flag = 0, build = 0, reply = 1;
 #endif
@@ -3850,6 +3973,9 @@ TEST_MAIN(
     FREED(RUN(kept_mark_dropped_after_a_reset));
     FREED(RUN(compose_logs_an_orphan_mark));
     FREED(RUN(kept_mark_on_a_full_folder_at_the_edge));
+    FREED(RUN(a_change_holds_one_copy_of_the_state));
+    FREED(RUN(read_says_why_the_seen_mark_was_refused));
+    FREED(RUN(a_state_that_cannot_be_read_says_the_cards_reason));
     FREED(RUN(kept_marks_stuck_dont_block_the_rest));
     FREED(RUN(add_short_of_memory));
     FREED(RUN(send_short_of_memory));
