@@ -88,8 +88,8 @@ pr-ready: ready
 ```
 
 - **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
-  warning, or a failure if both changed the same file ([testing.md](testing.md#merging)). It isn't
-  merged for you.
+  warning, or a failure on a conflict or when both changed the same file of the firmware or its
+  build ([testing.md](testing.md#merging)). It isn't merged for you.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
