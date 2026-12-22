@@ -49,8 +49,9 @@ static void check(shell_t *sh, const char *target) {
         return;
     }
     // Why something isn't served tells what is there, so a user asks about their own only.
-    if (!shell_is_root(sh) && (!p.user[0] || strcmp(p.user, sh->user))) {
-        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", sh->user);
+    const char *own = sh->user;
+    if (!shell_is_root(sh) && (!p.user[0] || strcmp(p.user, own))) {
+        shell_eprintf(sh, "httpd: you can check your own pages: /~%s/...\n", own);
         shell_job_failed(sh);
         return;
     }

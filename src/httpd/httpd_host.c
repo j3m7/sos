@@ -29,8 +29,9 @@ static bool is_ipv4(const char *s, size_t n) {
             return false;
         if (++parts == 4)
             return i == n;
-        if (i == n || s[i++] != '.')
+        if (i == n || s[i] != '.')
             return false;
+        i++;
     }
 }
 
