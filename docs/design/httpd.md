@@ -198,7 +198,12 @@ someone takes the file. For each chunk:
   with that cache, a chunk took 21 reads of the card, and 3.4 from an open file. A larger chunk would
   have shared the 21 among more bytes, for memory a connection.
 - **What an open file costs others:** a place in the open-file table, 4 at most of the 12 ordinary
-  users have. A client that stops reading gives it back after 15 s (§7).
+  users have. A client that stops reading gives it back after 15 s; one that keeps taking a little
+  holds it until the whole response's limit (§7), about 21 minutes for 10 MB. And while any file is
+  open, everyone's opens, removes and renames look their path up once more, to ask the table (not
+  measured).
+- **A directory above the file** renamed or closed off doesn't stop a transfer that is running: like
+  the `chmod`, it counts from the next request, or from when the file is opened again.
 
 **One buffer serves every connection.** lwIP copies what it sends (`LWIP_NETIF_TX_SINGLE_PBUF`),
 so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), of class
