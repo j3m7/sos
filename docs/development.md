@@ -354,7 +354,8 @@ lists one board or the board is its one shared board; any other board needs its 
 `--host` each time), since guessing `sos` could send one board's run to another.
 
 **The slot.** A shared board is used by one person or session at a time, for a slot: from
-flashing a branch's image to putting current main's image back. `tools/board/lock.sh` keeps the
+flashing a branch's image to putting current main's image back, held only while a specific test
+or task uses the board ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
 slot, the queue of those waiting for it, and the history of past slots, so that nobody tracks
 them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a shared board:
 
@@ -382,10 +383,10 @@ exits 3 when any board is held. With one board listed they show it as before.
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
 tools/board/lock.sh take --who "Build Improvements" --expect 40m --pr 380 --note "smoke run"
-tools/board/lock.sh take --who NAME --expect 1h --pr N --wait    # join the queue
+tools/board/lock.sh take --who NAME --expect 1h --pr N --note "..." --wait   # join the queue
 tools/board/lock.sh release --who "Build Improvements"
 tools/board/lock.sh extend --who NAME --expect 20m          # holder: 20 min more from now
-tools/board/lock.sh run --who NAME --expect 5m --pr N -- tools/flash.sh build/sos.bin
+tools/board/lock.sh run --who NAME --expect 5m --note flash -- tools/flash.sh build/sos.bin
 tools/board/lock.sh queue           # who waits, in order, with estimated starts
 tools/board/lock.sh history -n 20   # past slots: who, PR, start, expected, held, how it ended
 ```
@@ -404,6 +405,8 @@ recent:
 - **`--expect` is required** for `take` and `run`: how long you expect to hold the board (40,
   40m, 2h, 1h30m). The queue's estimated starts are built from it. Past it, `status` says
   `OVERDUE by <time>`.
+- **`--note` is required** for `take` and `run`: the test or task the slot is for. A refresh of
+  your own slot (`take --refresh`, `run` while you hold it) keeps its note when none is given.
 - **One job per slot.** A `take` by the slot's holder is refused (exit 5, "already yours"), with
   or without `--wait`: a second job under the same name would share the board with the first
   (#706). Use `extend` for more time or a new note, or `take --refresh` to rewrite the PR, note

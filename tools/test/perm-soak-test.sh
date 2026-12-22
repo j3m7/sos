@@ -27,7 +27,7 @@ out=$(timeout 30 python3 -I "$soak" --out "$tmp/o1" 2>&1); status=$?
 out=$(timeout 30 python3 -I "$soak" --who Alice --board bench --out "$tmp/o2" 2>&1); status=$?
 [[ $status -eq 2 && $out == *"is free"* ]] || fail "free slot: status $status: $out"
 [[ ! -e $tmp/o2 ]] || fail "a refused run made its output directory"
-"$root/tools/board/lock.sh" take --who "Alice Smith" --expect 5 --board bench >/dev/null
+"$root/tools/board/lock.sh" take --who "Alice Smith" --expect 5 --note t --board bench >/dev/null
 out=$(timeout 30 python3 -I "$soak" --who Alice --board bench --out "$tmp/o3" 2>&1); status=$?
 [[ $status -eq 2 && $out == *"held by 'Alice Smith', not 'Alice'"* ]] || fail "another holder: status $status: $out"
 
