@@ -26,8 +26,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   same check refuses a user who has no credential record of their own (`files_cred_own()`: the
   16-entry table is full). A refusal is logged to the auth log; the second check also tells a
   shell session that the board needs a restart. SFTP serves only a slot `session_login_ok()` has
-  admitted (`slot_admitted[]`) whose user has such a record. The guarantee covers logged-in
-  users: a connection still waiting in authentication (30 s) holds a slot as before. Its
+  admitted (`slot_admitted[]`) whose user has such a record. A connection that
+  hasn't logged in can't keep the last slot either: a new one takes its place (below). A session's
   buffers are allocated when a connection is set up and freed when it closes, so an idle slot
   costs no heap. When every slot is busy, the client gets an SSH disconnect message saying so
   (no bare reset). That message is built once when the server starts, and the refusal is
@@ -35,11 +35,21 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   interrupt context and anyone who can reach the port can cause it, so it only queues the
   message. A client that hasn't hung up 2 s later is reset: a graceful close would leave
   lwIP's pcb in FIN_WAIT, uncounted, and enough of those fill its pcb table (#1123).
-- **Connections that don't log in:** the login grace time is 30 s, or 5 s while every slot is
-  in use (`SSH_LOGIN_GRACE_BUSY_US`). Each such connection counts against its address
-  (`ssh_penalty_t`, 4 addresses tracked): at `SSH_PENALTY_FAILS` (30) within
-  `SSH_PENALTY_WINDOW_US` (60 s), new connections from it are reset until it has been quiet
-  for a whole window. The table is only changed under the lwIP lock.
+- **Connections that don't log in:** the login grace time is 30 s, or 5 s once a connection has
+  been refused for want of a slot (`SSH_LOGIN_GRACE_BUSY_US`). When every slot is in use, a new
+  connection takes the place of one that has had its time to log in (#1448, `swap_victim()`): 2 s
+  (`SSH_LOGIN_KEEP_US`; a login is about 0.1 s of work), or 5 s once it has offered a listed key,
+  since its user may be typing a passphrase. One whose login is verified is never given up. The
+  oldest goes, and one that offered no listed key before one that did. The accept callback can't
+  end a session thread context may be working on, so it parks the new connection
+  (`st->waiting`, one at a time) and `ssh_wait_service()` makes the swap at the start of the next
+  pass; the old connection is reset, so that it leaves no pcb in FIN_WAIT. With no such session
+  the new connection is refused as above.
+- **Penalty:** each connection that ends without a login counts against its address
+  (`ssh_penalty_t`, 4 addresses tracked), and twice (`SSH_PENALTY_FULL`) if every slot was in use
+  then: at `SSH_PENALTY_FAILS` (30) within `SSH_PENALTY_WINDOW_US` (60 s), new connections from it
+  are reset until it has been quiet for a whole window. The limits are per address, so they make
+  the last slot available, not guaranteed; the console is always a way in. The table is only changed under the lwIP lock.
 - **Disconnect:** queued output is sent, then the exit status and channel close, then the
   server waits briefly for the client to close the TCP connection. A client that closes its
   session channel ends the session at once, whether or not it keeps TCP open (#1103).

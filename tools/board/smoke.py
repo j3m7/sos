@@ -100,6 +100,13 @@ NO_CARD_STEPS = [
     ("health: card", boardio.health_step("card", [r"^card +SKIP +.*no card mounted"]), None),
 ]
 
+# With no card, Lua's gate (/sys/bin/lua) can't be read and Lua is root's alone (docs/design/
+# groups.md §5): an ordinary login's Lua steps become this refusal, and a module that starts Lua
+# (USES_LUA = True) is left out for it. Root's run them as on a card.
+LUA_STEPS = {"lua", "lua sha256", "lua https"}
+NO_CARD_LUA_REFUSED = ("lua: root's alone", "lua -e 'print(1 + 1)'",
+                       [r"no adopted card to read /sys/bin/lua from: only root may start Lua"])
+
 # Instead, on an image built for no carrier (`version`: "..., no carrier)"; build-targets.md §3):
 # there is no card code at all. Its commands, log files and health rows aren't there, and Lua's
 # file functions answer "no card on this board" (lua_bridge.h, LUA_NO_CARD).
@@ -231,6 +238,8 @@ def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False):
     if no_card:
         steps = [s for s in SSH_STEPS if s[0] not in CARD_STEPS] + \
             (NO_CARRIER_STEPS if no_carrier else NO_CARD_STEPS)
+        if not no_carrier and not is_root(ssh):     # an image with no card code has no gate
+            steps = [s for s in steps if s[0] not in LUA_STEPS] + [NO_CARD_LUA_REFUSED]
     for name, cmd, patterns in steps:
         if only and name not in only:
             continue
@@ -458,6 +467,9 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
             run.step(f"{name}: {step_name}", lambda fn=fn: fn(ssh))
 
     if no_card:
+        if getattr(mod, "USES_LUA", False) and not no_carrier and not is_root(ssh):
+            run.step(f"{name}: left out (Lua is root's without a card)", lambda: (True, ""))
+            return
         steps()
         return
 

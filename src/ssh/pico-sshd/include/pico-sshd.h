@@ -155,6 +155,8 @@ typedef struct ssh_session_t {
 	                                      auth_verified_cb named it; SSH_AUTH_USER_NONE
 	                                      without a login */
 	uint8_t auth_tries;                /* Count of failed authentication attempts */
+	volatile bool key_offered;         /* offered a key auth_cb accepts (not verified yet): more
+	                                      time to log in when every slot is in use (#1448) */
 	uint32_t session_id;               /* unique per login (server->logins at login time) */
 	volatile bool work_pending;        /* (irq) input arrived, data acknowledged, or a poll
 	                                      tick while send_blocked */
@@ -222,6 +224,9 @@ struct ssh_server_t {
 	volatile uint32_t rejected_busy;   /* (irq) connections refused because all slots were in use */
 	uint8_t busy_pending;              /* refused connections still being closed (irq only) */
 	busy_pcb_t busy[SSH_BUSY_MAX_PENDING];  /* (irq) those connections */
+	struct tcp_pcb *volatile waiting;  /* (irq) a new connection about to take the slot of one that
+	                                      hasn't logged in (#1448); NULL: none */
+	struct pbuf *waiting_held;         /* (irq) what it has sent meanwhile */
 	/* What a refused client is sent: our version string and an SSH disconnect message.
 	   Built once by ssh_server_start(), so the accept callback (interrupt context) only
 	   queues it. */

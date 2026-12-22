@@ -92,13 +92,14 @@ DESCRIPTION
     (while at least one execute bit is set: 'chmod 0600' on the gate keeps
     root out too, the boot script and root's tasks with it). A user's
     scheduled entry is tested as the user, at each run, and a refusal is
-    logged for the entry as any failure to start is. A card that isn't
-    mounted or isn't adopted, or has no such file, has no gate to read: Lua
-    is open there. A gate that can't be read on an adopted card (a read
-    error, or something that isn't a file) refuses everyone but root, and
-    says why. A mount makes a missing gate and leaves an existing one as it
-    is; 'sd adopt' puts it back to root:root 0755. Root's 'chmod' or 'chown'
-    of a gate is recorded in the log of changes.
+    logged for the entry as any failure to start is. Where the gate can't
+    be read, Lua is root's alone, and the refusal says why: no card
+    mounted, a card that isn't adopted, no such file, a read error, or
+    something that isn't a file. So on a board with no card only root
+    can start Lua, 'lua -e' and the prompt included. A mount makes a
+    missing gate and leaves an existing one as it is; 'sd adopt' puts it
+    back to root:root 0755. Root's 'chmod' or 'chown' of a gate is recorded
+    in the log of changes.
 
     A root shell that starts a script file that isn't root's, or that group
     or others can write, prints one warning line first and runs it as

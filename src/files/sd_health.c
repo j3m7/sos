@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `sd health [<hex arg>]` (sd_health.h). A card job on core 1, though it is one 512-byte read:
+// `sd health [--unstick] [<hex arg>]` (sd_health.h). A card job on core 1, though it is one 512-byte read:
 // a card that doesn't answer makes the driver wait on its timeouts (seconds, more than the
 // watchdog's 8 s in the worst case), which core 0 mustn't sit in, and the frame holds the card
 // from mounts and the other `sd` commands meanwhile. The Raw-mode hold starts the card afresh,
@@ -22,6 +22,7 @@
 typedef struct {
     uint8_t block[CARDHEALTH_BLOCK];    // first: the DMA target, word aligned
     uint32_t arg;
+    bool unstick;                       // `--unstick`: the last resort, after a missing data token
 } health_work_t;
 
 // --- core 1 ------------------------------------------------------------------------------------
@@ -41,8 +42,12 @@ static void run(card_job_t *job) {
         job->failed = true;
         return;
     }
-    sdcard_vendor_t r = sdcard_hold_vendor_read(w->arg, w->block, &info);
+    sdcard_vendor_t r = sdcard_hold_vendor_read(w->arg, w->block, w->unstick, &info);
     if (r != SDCARD_VENDOR_OK) {
+        // What the last resort did is the card's answers, before the failure's own words.
+        char line[CARDHEALTH_LINE_MAX];
+        for (unsigned n = 0; sdvendor_unstick_line(&info, n, line, sizeof(line)); n++)
+            card_job_say(job, "%s", line);
         sdvendor_text(r, &info, w->arg, job->summary, sizeof(job->summary), job->verdict,
                       sizeof(job->verdict));
         job->failed = true;
@@ -77,10 +82,19 @@ static const card_job_ops_t health_ops = {
 
 // --- core 0 ------------------------------------------------------------------------------------
 
-void sd_health_command(shell_t *sh, const char *arg, bool extra) {
+void sd_health_command(shell_t *sh, const char *const *words, unsigned n) {
     uint32_t value = HEALTH_DEFAULT_ARG;
-    if (extra || (arg && !cardhealth_parse_arg(arg, &value))) {
-        shell_eprintf(sh, "usage: sd health [<hex argument, bit 0 set>]\n");
+    bool unstick = false, have_arg = false, bad = n > 2;
+    for (unsigned i = 0; i < n && !bad; i++) {
+        if (!strcmp(words[i], "--unstick") && !unstick)
+            unstick = true;
+        else if (!have_arg && cardhealth_parse_arg(words[i], &value))
+            have_arg = true;
+        else
+            bad = true;
+    }
+    if (bad) {
+        shell_eprintf(sh, "usage: sd health [--unstick] [<hex argument, bit 0 set>]\n");
         shell_job_failed(sh);
         return;
     }
@@ -96,9 +110,13 @@ void sd_health_command(shell_t *sh, const char *arg, bool extra) {
         return;
     health_work_t *w = job->work;
     w->arg = value;
+    w->unstick = unstick;
     job->total = 1;
     shell_printf(sh, "sd health (experimental): reading the card's vendor health block with "
                      "CMD56\n");
+    if (unstick)
+        shell_printf(sh, "--unstick: if the card answers and sends no data, it is sent one block "
+                         "with a wrong CRC16 (it should reject it: a risky last resort)\n");
     sdcard_say_held(sh);
     card_job_run(sh, job);
 }

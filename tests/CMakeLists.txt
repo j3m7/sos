@@ -1706,15 +1706,20 @@ add_test(NAME sd_erase COMMAND test_sd_erase)
 
 # The library's vendor read (SOS's addition for `sd health`: CMD56 read, bit 0 set only), cut out
 # the same way and run by tests/test_sd_vendor.c against a card model.
-string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t sd_read_vendor(" at)
-if (at LESS 0)
-    message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines sd_read_vendor(): "
-        "tests/test_sd_vendor.c must follow the library")
-endif()
-string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
-string(FIND "${rest}" "\n}\n" end)
-math(EXPR end "${end} + 3")
-string(SUBSTRING "${rest}" 0 ${end} sd_vendor_fns)
+set(sd_vendor_fns "")
+foreach(sig "static void sd_vendor_recover(" "static void sd_vendor_unstick("
+        "static block_dev_err_t sd_read_vendor(")
+    string(FIND "${sd_spi_src}" "\n${sig}" at)
+    if (at LESS 0)
+        message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines '${sig}': "
+            "tests/test_sd_vendor.c must follow the library")
+    endif()
+    string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+    string(FIND "${rest}" "\n}\n" end)
+    math(EXPR end "${end} + 3")
+    string(SUBSTRING "${rest}" 0 ${end} body)
+    string(APPEND sd_vendor_fns "${body}")
+endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc.tmp "${sd_vendor_fns}")
 configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc.tmp
     ${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc COPYONLY)
