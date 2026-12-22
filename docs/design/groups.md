@@ -31,7 +31,7 @@ same, with no rule beside owners, modes and the execute flag (permissions.md dec
 | 1 | How many groups, and how long a name | **Taken:** 8 groups, names of 1 to 12 characters (§4: the record's room) |
 | 2 | Where gids come from | **Taken:** the uid counter (`next_uid`): a group's gid is never a user's uid, and neither is given out twice |
 | 3 | How a runtime is gated | **Taken:** a file per runtime, `/sys/bin/<runtime>`: whoever may execute it may start the runtime (§5) |
-| 4 | Lua's gate | **Taken:** `/sys/bin/lua`, made `root:root` 0755: open to all, as today, until root narrows it; open too where there is no gate to read (§5.2) |
+| 4 | Lua's gate | **Taken:** `/sys/bin/lua`, made `root:root` 0755: open to all, as today, until root narrows it; root only where there is no gate to read (§5.2; changed after the build, the user's call: without a card, what depends on it takes its safe position) |
 | 5 | A new runtime's gate | **Taken:** made `root:root` 0700: root only until root gives it to a group; closed where there is no gate to read |
 | 6 | When a change of membership counts | **Taken:** at once for every new check, a file opened or a runtime started after it; what runs keeps running (§6) |
 | 7 | Who manages groups | **Taken:** root; the list (`group`) open to all, like `user` |
@@ -159,18 +159,16 @@ lowest store in `flashlayout.h` and double `config.c`'s two slot-sized buffers.
   unrecorded. `record()` also records any `chmod` or `chown` under `/sys/bin`. Removing,
   renaming or overwriting a gate (which a mount then makes again with its default) is a change
   under `/sys`, and is recorded only as far as `files_note_change()` records such changes today.
-- **A gate that can't be read** on an adopted card (a read error, no memory to read it)
-  refuses everyone but root, for every runtime, Lua included, and says why; only a card that
-  isn't there or isn't adopted gets the defaults below. A card that goes between the two
-  questions counts as not there: the defaults. So while there is no card to read (before the
-  mount at boot, a card fault until the retry mounts it again, a mount that failed), Lua's
-  default holds, open, even where root narrowed the gate on the card; with no card, `lua
-  <file>` has no file to read, and `lua -e` and the prompt are what is left. A user can't bring
-  any of those about (`sd unmount` is root's). As built, the same holds for a gate that is
-  not a regular file (a directory put in its place): it is closed to all but root, and the
-  repair says so and leaves it. A gate that is *missing* on an adopted card (root removed it
-  after the mount, or `/sys/bin` is gone) is its default, as a card with no gate to read is;
-  the next mount makes it again.
+- **A gate that isn't read from an adopted card refuses everyone but root**, for every
+  runtime, Lua included, and says why: no card mounted (before the mount at boot, a card fault
+  until the retry mounts it again, a mount that failed, a card that goes between the two
+  questions), a card that isn't adopted, a gate that is *missing* (root removed it after the
+  mount, or `/sys/bin` is gone; the next mount makes it again), one that is not a regular file
+  (a directory put in its place: the repair says so and leaves it), or a read error (no memory
+  to read it). A gate's permission depends on the card, so without one it takes its safe
+  position, root's. On a board with no card only root can start Lua, `lua -e` and the prompt
+  included. (As first built, Lua's default, open, held where there was no gate to read; the
+  user closed that.)
 
 ### 5.1 Whose credential is tested
 
@@ -219,9 +217,8 @@ but it is root who starts it:
 - **The policy is the card's.** Another card brings its gates, as it brings its owners: one
   from another configuration is reset by its `sd adopt`.
 - **No card, or a card that isn't adopted** (permissions.md §6): there is no gate to read, and
-  each runtime falls back to its default. Lua is open, so `lua -e` and a piped script work as
-  today on a board with no card (dev-2); the WebAssembly and native runtimes refuse everyone
-  but root, which costs nothing, as their programs are on the card anyway.
+  every runtime is root's alone (§5). On a board with no card (dev-2) users get no `lua -e` and
+  no piped script; root does. A gate's default is only what the layout and `sd adopt` give it.
 - **A card changed on a computer.** On a plain card, anyone holding it can open a gate (`chmod
   0755`). That gives no more than holding the card gives already: root's schedule and root's
   `sh` scripts run as root from the same card (permissions.md §12). An encrypted card can't be
@@ -282,8 +279,8 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
     join and a leave; `files_cred_removed()` emptying the groups;
   - the gate: each row of §5.1's table, `lua -e` tested like a file, root's boot script and Lua
     task tested as root, a missing gate made at mount and an existing one left alone, the
-    defaults after `sd adopt` and `sd format`, no card (Lua open, the others closed), a gate
-    that can't be read (closed), and root's `chmod` of its own gate recorded.
+    defaults after `sd adopt` and `sd format`, no card or a card not adopted (root only), a
+    missing gate or one that can't be read (root only), and root's `chmod` of its own gate recorded.
 - **Board, once at the end:** on dev-1, a user in and out of a gate's group starting `lua`,
   over SSH and from their schedule; a join and a leave while a shell is open.
 
