@@ -326,7 +326,7 @@ jobs:
     steps:
       - name: nothing of the firmware changed
         if: needs.changes.outputs.firmware == 'false'
-        run: echo "nothing of the firmware or its build changed: no combination is built"
+        run: echo "nothing of the firmware or its build changed, so no combination is built"
       - name: git (for the checkout's submodules)
         if: needs.changes.outputs.firmware != 'false'
         run: |
