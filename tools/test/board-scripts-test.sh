@@ -114,6 +114,14 @@ want("the sync's refusal", mt.refusal(seen_707),
      "not enough free memory for a sync (146 KB needed, 142 KB free)")
 want("send's refusal", mt.refusal("mail send: not enough free memory for a connection (not sent)\n"),
      "not enough free memory for a connection (not sent)")
+want("an admission's refusal", mt.refusal("mail send: not enough free memory to send (104 KB needed, "
+     "90 KB free; closing an SSH session may help); not sent\n"), "not enough free memory to send "
+     "(104 KB needed, 90 KB free; closing an SSH session may help)")
+for text, figures in (("(142 KB needed, 130 KB free; closing an SSH session may help)", ("142", "130")),
+                      ("(30 KB needed in one piece, 20 KB the largest free; closing an SSH session "
+                       "may help)", ("30", "20"))):
+    m = mt.FIGURES.search("mail sync: t1: not enough free memory for a sync " + text)
+    want("an admission's figures " + text, m and m.groups(), figures)
 want("TLS's refusal", mt.refusal("http: not enough free memory for a TLS connection\nsos> "),
      "not enough free memory for a TLS connection")
 want("a sync that runs", mt.refusal("mail sync t1 INBOX\nlogging in to imap.example.com...\n"), None)

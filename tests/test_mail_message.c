@@ -27,6 +27,7 @@ static void collect(void *ctx, const char *s, size_t n) {
 }
 
 static draft_t first, second;
+static draft_rcpt_t rcpt1[DRAFT_RCPT_MAX], rcpt2[DRAFT_RCPT_MAX];
 static mail_msg_t m;
 
 static int32_t build_offset;        // the sender's zone (#672)
@@ -35,7 +36,7 @@ static int32_t build_offset;        // the sender's zone (#672)
 static bool build(const char *text) {
     out_len = 0;
     out[0] = '\0';
-    draft_init(&first, NULL, NULL);
+    draft_init(&first, rcpt1, DRAFT_RCPT_MAX, NULL, NULL);
     if (!draft_feed(&first, text, strlen(text)) || !draft_end(&first))
         return false;
     mail_msg_opts_t o = {.from = "me@example.com", .date = 1796013492,  // 2026-11-30 04:38:12
@@ -44,7 +45,7 @@ static bool build(const char *text) {
         o.random[i] = (uint8_t)(0x10 * i + i);
     if (!mail_msg_begin(&m, &o, &first, collect, NULL))
         return false;
-    draft_init(&second, mail_msg_body, &m);
+    draft_init(&second, rcpt2, DRAFT_RCPT_MAX, mail_msg_body, &m);
     if (!draft_feed(&second, text, strlen(text)) || !draft_end(&second))
         return false;
     mail_msg_end(&m);
@@ -149,7 +150,7 @@ TEST(no_subject_no_cc) {
 }
 
 TEST(a_from_it_wont_send_from) {
-    draft_init(&first, NULL, NULL);
+    draft_init(&first, rcpt1, DRAFT_RCPT_MAX, NULL, NULL);
     CHECK(draft_feed(&first, "To: a@example.com\n\nx\n", 21) && draft_end(&first));
     mail_msg_opts_t o = {.from = "not an address"};
     CHECK(!mail_msg_begin(&m, &o, &first, collect, NULL));
@@ -159,19 +160,19 @@ TEST(a_from_it_wont_send_from) {
 }
 
 TEST(a_draft_changed_between_parses) {
-    draft_init(&first, NULL, NULL);
+    draft_init(&first, rcpt1, DRAFT_RCPT_MAX, NULL, NULL);
     const char *a = "To: a@example.com\n\nascii body\n";
     const char *b = "To: a@example.com\n\nbody caf\xc3\xa9\n";       // same length, not ASCII
     CHECK(draft_feed(&first, a, strlen(a)) && draft_end(&first));
-    draft_init(&second, NULL, NULL);
+    draft_init(&second, rcpt2, DRAFT_RCPT_MAX, NULL, NULL);
     CHECK(draft_feed(&second, b, strlen(b)) && draft_end(&second));
     CHECK_EQ(first.body_len, second.body_len);
     CHECK(!mail_draft_same(&first, &second));
-    draft_init(&second, NULL, NULL);
+    draft_init(&second, rcpt2, DRAFT_RCPT_MAX, NULL, NULL);
     const char *c = "To: b@example.com\n\nascii body\n";            // another recipient
     CHECK(draft_feed(&second, c, strlen(c)) && draft_end(&second));
     CHECK(!mail_draft_same(&first, &second));
-    draft_init(&second, NULL, NULL);
+    draft_init(&second, rcpt2, DRAFT_RCPT_MAX, NULL, NULL);
     CHECK(draft_feed(&second, a, strlen(a)) && draft_end(&second));
     CHECK(mail_draft_same(&first, &second));
 }

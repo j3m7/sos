@@ -25,6 +25,14 @@ typedef struct {
     uint64_t total_us;
 } polltime_section_t;
 
+// The card's own time (polltime_card()): the calls into the card's driver, timed apart from the
+// file system above it, so a long pass shows whether one call waited or many added up.
+typedef struct {
+    uint32_t calls;
+    uint32_t max_us;                    // the longest call
+    uint64_t total_us;
+} polltime_card_t;
+
 typedef struct {
     polltime_section_t sec[POLLTIME_SECTIONS];
     unsigned count;                     // sections named so far
@@ -35,6 +43,7 @@ typedef struct {
     uint32_t max_pass_us;               // the longest pass, and its sections' times
     uint32_t worst_us[POLLTIME_SECTIONS];
     uint64_t worst_at_us;               // when the longest pass ended
+    polltime_card_t card, worst_card;   // every pass's card calls, and the longest pass's
     uint32_t sleeps;                    // gaps between a pass's end and the next one's start
     uint64_t sleep_us;
     uint32_t sleep_max_us;
@@ -43,6 +52,7 @@ typedef struct {
     int cur;                            // the section running, -1 before the first mark
     uint64_t pass_begin_us, mark_us, prev_end_us;
     uint32_t pass_us[POLLTIME_SECTIONS];
+    polltime_card_t pass_card;
     uint32_t marked;                    // bit i: section i was marked in this pass
 } polltime_t;
 
@@ -55,6 +65,9 @@ void polltime_pass_begin(polltime_t *p, uint64_t now_us);
 // The section `name` starts now; the one running ends. `name` must be a string literal (or
 // live as long as `p`). Outside a pass it is ignored.
 void polltime_mark(polltime_t *p, const char *name, uint64_t now_us);
+// A call into the card's driver took `us`, inside the section running. Outside a pass (the boot)
+// it is ignored. Core 0 only.
+void polltime_card(polltime_t *p, uint64_t us);
 // The pass's work ends now (just before the sleep).
 void polltime_pass_end(polltime_t *p, uint64_t now_us);
 

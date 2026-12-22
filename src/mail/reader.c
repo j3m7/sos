@@ -908,8 +908,17 @@ static void say_kept(reader_t *r, const char *lead) {
 // send the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.60s; kept: mail send %.20s %.24s", why, r->account,
-             draft_name(r));
+    size_t n = strnlen(why, 60);
+    // An admission's words, longer than that: up to what it needs, which leaves an 80-column row
+    // the room for the draft's name.
+    static const char needed[] = " KB needed";
+    const char *figure = strstr(why, needed), *close = "";
+    if (why[n] && figure && (size_t)(figure - why) + sizeof(needed) - 1 <= n) {
+        n = (size_t)(figure - why) + sizeof(needed) - 1;
+        close = ")";
+    }
+    snprintf(msg, sizeof(msg), "%.*s%s; kept: mail send %.20s %.24s", (int)n, why, close,
+             r->account, draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
 
@@ -1473,8 +1482,8 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
                        size_t cap) {
     bool inbox = !folder || !strcasecmp(folder, "INBOX");
     char what[24];
-    snprintf(what, sizeof(what), inbox ? "open INBOX" : "open the folder");
-    if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, what, why, cap))
+    snprintf(what, sizeof(what), inbox ? "to open INBOX" : "to open the folder");
+    if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, 0, what, why, cap))
         return NULL;
     mail_ref_t ref;
     const char *bad = mail_ref_resolve(sh, account, &ref);
