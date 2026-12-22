@@ -68,6 +68,9 @@ void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_
 // piece "(<N> KB needed in one piece, <F> KB the largest free; ...)". `what`: "for a sync",
 // "to reply".
 const char *mail_admission(size_t need, size_t block, const char *what, char *why, size_t cap);
+// The same for a command that needs little more than its account read (compose, drafts, sent,
+// owner): the account, its file's text and the reserve, "to read the account".
+const char *mail_account_admission(char *why, size_t cap);
 // SRAM's part of an FS_HEAP_FILES block of n bytes about to be taken: none when it will be in the
 // PSRAM pool.
 size_t mail_files_sram(size_t n);

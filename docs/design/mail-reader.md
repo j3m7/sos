@@ -255,21 +255,21 @@ The reader holds no `list_job_t`, so the audit's finding that it would sit on 20
 needs 142-203 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
 lower it.
 
-**Refusals, in words with figures.** Each job's entry checks `heap_admits(need)` before it takes the
-lock and says `not enough free memory to <what> (<N> KB needed, <F> KB free; closing an SSH session
+**Refusals, in words with figures.** Each job checks `mail_admission(need, block)` before it takes the
+lock (all of `need` free, the largest block in one piece) and says `not enough free memory to <what> (<N> KB needed, <F> KB free; closing an SSH session
 may help)`, N including the 64 KB reserve (the wording of mail_cmd.c's sync check):
 
 | Action | Said | Need *est.* |
 |---|---|---|
 | open | "to open INBOX" | 18 KB + reserve, SRAM (Pico: 81 KB) |
-| read | "to read this message" | render 28.5 + pager 19 = 47 KB + reserve |
-| reply | "to reply" | 62 KB + reserve |
-| send | "to send" | the command's own sum (mail_send.c:1116) |
+| read | "to read this message" | render 27.5 + pager 19 = 46.5 KB + reserve (Plus 2 W: the pager's) |
+| reply | "to reply" | 60.5 KB + reserve (Plus 2 W: the account's 0.6 KB) |
+| send | "to send" | the build 28.5 KB + reserve (Plus 2 W: 12 KB); the answer, the command's own sum (`answer_yes()`) |
 | sync | the sync's own (`sync_need()`, mail_cmd.c) | 96 KB (Plus 2 W), 142-203 KB (Pico 2 W), and the file system's part |
 | editor | `fsedit_why_text()`: "too big to edit (140 KB, 128 KB at most)" | its own |
 
-Until #1373 (commands with no admission) puts the same check inside the commands, the reader's is
-in the new entries only; `mail reply` run by hand still says "out of memory". The sync's
+The commands typed by hand make the same checks (#1373): the reader's differ only in counting the
+pager it opens after a render. The sync's
 admission asks for its largest block in one piece too (#1369); a reader's sync refused for that, or
 after LIST, says the sync's own line; the reader adds nothing. #1370
 (the commands held the state twice; fixed) did not apply: the reader calls `mail_change_*` with no

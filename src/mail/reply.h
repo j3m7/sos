@@ -74,6 +74,8 @@ typedef struct {
 //   References: the original's ids, then its Message-ID; middle ids dropped to fit 998 bytes.
 size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
                        mail_reply_info_t *info);
+// That working space's bytes (HEAP_BULK), for the caller's admission.
+size_t mail_reply_head_size(void);
 
 // --- the quote -----------------------------------------------------------------------------------
 

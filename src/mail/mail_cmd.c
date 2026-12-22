@@ -360,8 +360,10 @@ static void logged_in(shell_t *sh, login_job_t *j) {
         return;
     }
     // The state stamp's working space first: an account saved is an account claimed.
-    // Small (1.5 KB): stays in SRAM, not worth the pool (psram.md §5)
-    claim_work_t *cw = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_FAST, sizeof(*cw));
+    // Small (1.5 KB): stays in SRAM, not worth the pool (psram.md §5). The reserve isn't kept: the
+    // connection, still open, is in the room it was counted in (new_job()), and an account isn't
+    // refused for that once both its logins worked.
+    claim_work_t *cw = heap_alloc_in(HEAP_MAIL, HEAP_FAST, sizeof(*cw));
     const char *err = cw ? mail_store_add(&j->a) : "out of memory";
     if (err) {
         heap_release(HEAP_MAIL, cw);
@@ -559,9 +561,26 @@ static void start_login(shell_t *sh, login_job_t *j) {
     shell_run_job(sh, login_step, j);
 }
 
-static login_job_t *new_job(shell_t *sh, const char *cmd) {
+// The job of a command that logs in, admitted first: itself, the TLS connection still to come (with
+// the room promised to others still opening, #914) and the largest block the command then takes
+// beside them, `extra` bytes of SRAM (0: none there, or none at all). NULL after saying why. With
+// `what` NULL the caller has its own admission to make, once it has read the account (mail sync).
+//
+// `extra` may be a HEAP_BULK block's fallback, which keeps the reserve: an admitted one finds it
+// inside the room counted for the connection. The sync's admission (sync_need()) leans on the same
+// room, with MAIL_HEAP_KEEP over it.
+_Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
+               "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
+static login_job_t *new_job(shell_t *sh, const char *cmd, size_t extra, const char *what) {
     if (busy) {
         fail(sh, cmd, NULL, "busy: a mail command is running in another shell");
+        return NULL;
+    }
+    const size_t own = sizeof(login_job_t);
+    char why[128];
+    if (what && mail_admission(own + extra + TLS_HEAP_NEEDED + heap_reserve_opening_share(),
+                               extra > own ? extra : own, what, why, sizeof(why))) {
+        fail(sh, cmd, NULL, why);
         return NULL;
     }
     // secret (psram.md §3.3)
@@ -610,7 +629,7 @@ static void got_password(shell_t *sh, char *answer, void *arg) {
     if (cancelled(sh, answer))
         return;
     size_t n = strlen(answer);
-    login_job_t *j = new_job(sh, "mail add");
+    login_job_t *j = new_job(sh, "mail add", sizeof(smtp_t), "for the login");
     const char *err = NULL;
     if (j) {
         j->a = form;
@@ -1030,28 +1049,6 @@ static bool folders_work(shell_t *sh, login_job_t *j) {
     return true;
 }
 
-// Whether a command's LIST table (`table` bytes, HEAP_BULK: the PSRAM pool when the board has one
-// with room, else SRAM) and the TLS connection after it fit: the table counts as SRAM's only when
-// it will land there (heap_bulk_sram(), psram.md §4.3), plus the room promised to other TLS
-// connections still opening (#914). On the Pico 2 W this refuses, for free memory, the runs
-// tls_admit() refused once the table was taken (the reserve the table's fallback keeps is what the
-// connection asked for), and says what was short where the fallback would say a bare "out of
-// memory". When refused, `why` holds the message.
-//
-// That holds only while TLS_HEAP_NEEDED covers HEAP_RESERVE: an admitted run's table, falling
-// back to SRAM, must find the reserve inside the room counted for the connection. The sync's
-// admission (mail_sync_run()) leans on the same room, with MAIL_HEAP_KEEP over it.
-_Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
-               "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
-static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
-    size_t need = heap_bulk_sram(table) + TLS_HEAP_NEEDED + heap_reserve_opening_share();
-    if (heap_admits(need))
-        return true;
-    snprintf(why, cap, "not enough free memory for %s (%u KB needed, %u KB free)", what,
-             (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
-    return false;
-}
-
 size_t mail_files_sram(size_t n) {
     return FS_HEAP_FILES == HEAP_BULK ? heap_bulk_sram(n) : n;
 }
@@ -1069,16 +1066,19 @@ const char *mail_admission(size_t need, size_t block, const char *what, char *wh
     return why;
 }
 
+const char *mail_account_admission(char *why, size_t cap) {
+    return mail_admission(sizeof(mail_account_t) + MAIL_ACCOUNT_FILE_MAX + 1 + heap_reserve(), 0,
+                          "to read the account", why, cap);
+}
+
 static void mail_folders(shell_t *sh, const char *name) {
-    login_job_t *j = new_job(sh, "mail folders");
+    login_job_t *j = new_job(sh, "mail folders", heap_bulk_sram(sizeof(folders_t)),
+                             "for the folder list");
     if (!j)
         return;
     const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
-    char why[96];
-    if (!err && !list_admits(sizeof(folders_t), "the folder list", why, sizeof(why)))
-        err = why;
     // LIST's table: names from the network, nothing a file reads or writes into (psram.md §5)
     if (!err && !(j->work_state = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(folders_t))))
         err = "out of memory";
@@ -1656,7 +1656,7 @@ static size_t sync_need(unsigned cap, size_t *block) {
 }
 
 void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
-    login_job_t *j = new_job(sh, "mail sync");
+    login_job_t *j = new_job(sh, "mail sync", 0, NULL);
     if (!j)
         return;
 #ifdef SOS_TEST_COMMANDS
@@ -1817,16 +1817,13 @@ static void move_start(shell_t *sh, const char *name, const char *folder, uint32
         fail(sh, "mail move", NULL, "a name is too long or has a line break");
         return;
     }
-    login_job_t *j = new_job(sh, "mail move");
+    login_job_t *j = new_job(sh, "mail move", heap_bulk_sram(sizeof(move_work_t)), "for a move");
     if (!j)
         return;
     move_work_t *m = NULL;
     const char *err = job_load(sh, j, name);
     if (!err)
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
-    char why[96];
-    if (!err && !list_admits(sizeof(move_work_t), "a move", why, sizeof(why)))
-        err = why;
     // LIST's table and the names typed: nothing a file reads or writes into (psram.md §5)
     if (!err && !(m = j->work_state = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(move_work_t))))
         err = "out of memory";
@@ -1871,7 +1868,7 @@ static void mail_move_cmd(shell_t *sh, const char *name, const char *number, con
 // --- mail check, accounts, remove ----------------------------------------------------------------
 
 static void mail_check(shell_t *sh, const char *name) {
-    login_job_t *j = new_job(sh, "mail check");
+    login_job_t *j = new_job(sh, "mail check", sizeof(smtp_t), "for the login");
     if (!j)
         return;
     const char *err = job_load(sh, j, name);
@@ -1999,7 +1996,10 @@ static void mail_sent_cmd(shell_t *sh, const char *name, const char *how) {
     }
     bool changed = false;
     mail_ref_t ref;
+    char why[128];
     const char *err = mail_ref_resolve(sh, name, &ref);
+    if (!err)
+        err = mail_account_admission(why, sizeof(why));
     if (!err)
         err = mail_store_set_sent(&ref, append, &changed);
     if (err) {

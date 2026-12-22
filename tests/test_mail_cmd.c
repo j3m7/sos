@@ -2243,7 +2243,8 @@ TEST(add_login_refused) {
 
 // The command run again and again with the heap short (heap_alloc_reserved() failing) from job
 // step k on, for every k from before it starts to past its end: each run ends, nothing of
-// HEAP_MAIL is left held, and at least one run said "out of memory".
+// HEAP_MAIL is left held, and at least one run said that memory was short: an admission's words
+// (#1373), or "out of memory" past it.
 static void short_sweep(void (*setup)(void), int argc, const char *const *argv) {
     setup();
     CHECK(stub_mail(100000, argc, argv));
@@ -2264,7 +2265,7 @@ static void short_sweep(void (*setup)(void), int argc, const char *const *argv) 
             printf("%s, short from step %u of %u:\n", argv[1], k, whole);
             show_output();
         }
-        said |= stub_said("out of memory");
+        said |= stub_said("out of memory") || stub_said("not enough free memory");
     }
     CHECK(said);
     stub_done();
@@ -2354,7 +2355,7 @@ static void synced_console(void) {
 }
 
 TEST(sent_short_of_memory) {               // mail_store_set_sent(): the account rewritten
-    call_sweep(synced_console, 4, (const char *const[]){"mail", "sent", ACCOUNT, "append"});
+    call_sweep(synced_console, 4, (const char *const[]){"mail", "sent", ALICES, "append"});
 }
 
 TEST(move_short_of_memory) {               // mail_targets_add(), then staged_write()
@@ -2410,12 +2411,9 @@ TEST(sync_admitted_runs_through) {
     stub_done();
 }
 
-// Whether the mail lock is free.
-static bool lock_free(void) {
-    bool ok = mail_lock_take();
-    if (ok)
-        mail_lock_release();
-    return ok;
+static void lock_is_free(void) {
+    CHECK(mail_lock_take());
+    mail_lock_release();
 }
 
 // A heap with enough free in all and no piece large enough (#1369): refused before anything is
@@ -2431,7 +2429,7 @@ TEST(sync_refused_on_a_heap_in_pieces) {
     CHECK_EQ(W.failed, 1u);
     CHECK_EQ(W.imap_opens, 0u);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-    CHECK(lock_free());
+    lock_is_free();
     W.largest = 0;                          // the same heap in one piece
     CHECK(MAIL("mail", "sync", ACCOUNT));
     CHECK(stub_said("INBOX: 3 new"));
@@ -2471,7 +2469,119 @@ TEST(sync_takes_its_block_after_list) {
         CHECK(strstr(W.imap.log, "EXAMINE") == NULL);
         CHECK_EQ(files_in(STATEDIR), 0u);
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-        CHECK(lock_free());
+        lock_is_free();
+    }
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// --- every command's admission (#1373) ----------------------------------------------------------
+
+static void emptied(void) {                 // the output so far, forgotten
+    W.out_len = W.err_len = 0;
+    W.out[0] = W.err[0] = '\0';
+}
+
+static void synced_reading(void) {
+    synced();
+    emptied();
+}
+
+static const struct admitted {
+    void (*setup)(void);
+    int argc;
+    const char *argv[6];
+    const char *what;                       // the refusal's words
+    bool late;                              // its change of the card comes after the login, over
+                                            // the reserve with the connection up: not counted
+} admitted[] = {
+    {unsynced, 3, {"mail", "check", ACCOUNT}, "for the login", false},
+    {adding, 3, {"mail", "add", "new1"}, "for the login", false},
+    {unsynced, 3, {"mail", "folders", ACCOUNT}, "for the folder list", false},
+    {synced_reading, 5, {"mail", "move", ACCOUNT, "1", "Sent"}, "for a move", true},
+    {synced_reading, 4, {"mail", "read", ACCOUNT, "1"}, "to read this message", false},
+    {synced_reading, 4, {"mail", "reply", ACCOUNT, "1"}, "to reply", false},
+    {drafted, 4, {"mail", "send", ACCOUNT, "hello"}, "to send", false},
+    {unsynced, 3, {"mail", "compose", ACCOUNT}, "to read the account", false},
+    {drafted, 3, {"mail", "drafts", ACCOUNT}, "to read the account", false},
+    {synced_console, 4, {"mail", "sent", ALICES, "append"}, "to read the account", false},
+};
+#define ADMITTED (sizeof(admitted) / sizeof(admitted[0]))
+
+// Refused with what it needs and what is free, never a bare "out of memory", before it connects,
+// opens the editor or the pager or asks anything; nothing is held and the lock is free. The same
+// for a heap with room in all and no piece for its largest block.
+TEST(every_command_says_what_it_needs) {
+    SRAM_EDGE_BEGIN;
+    for (unsigned i = 0; i < ADMITTED; i++) {
+        const struct admitted *c = &admitted[i];
+        for (int piece = 0; piece < 2; piece++) {
+            if (piece && !strcmp(c->what, "to read the account"))
+                continue;                   // under 2 KB: not asked for in one piece
+            c->setup();
+            emptied();
+            unsigned imap = W.imap_opens, failed = W.failed, drafts = files_in(DRAFTS);
+            if (piece) {
+                W.heap_free = 400 * 1024;
+                W.largest = 2 * 1024;
+            } else {
+                W.heap_free = 60 * 1024;
+            }
+            CHECK(stub_mail(100000, c->argc, c->argv));
+            char want[96];
+            snprintf(want, sizeof(want), "not enough free memory %s (", c->what);
+            bool ok = stub_said(want) && !stub_said("out of memory") &&
+                      stub_said(piece ? " KB needed in one piece, 2 KB the largest free; "
+                                      : " KB needed, 60 KB free; ");
+            CHECK(ok);
+            if (!ok) {
+                printf("mail %s, piece %d\n", c->argv[1], piece);
+                show_output();
+            }
+            CHECK_EQ(W.failed, failed + 1);
+            CHECK_EQ(W.imap_opens, imap);
+            CHECK_EQ(W.smtp_opens, 0u);
+            CHECK_EQ(W.views, 0u);
+            CHECK_EQ(files_in(DRAFTS), drafts);
+            CHECK_EQ(files_in(OUTDIR), 0u);
+            CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+            lock_is_free();
+        }
+    }
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// The admission's figure is enough: at the smallest budget that admits a command, it runs through.
+TEST(every_admitted_command_runs_through) {
+    SRAM_EDGE_BEGIN;
+    for (unsigned i = 0; i < ADMITTED; i++) {
+        const struct admitted *c = &admitted[i];
+        if (c->late)
+            continue;
+        size_t lo = 32 * 1024, hi = 512 * 1024;
+        while (hi - lo > 1024) {
+            size_t mid = (lo + hi) / 2 / 1024 * 1024;
+            c->setup();
+            emptied();
+            W.budget = mid;
+            CHECK(stub_mail(100000, c->argc, c->argv));
+            if (stub_said("not enough free memory"))
+                lo = mid;
+            else
+                hi = mid;
+        }
+        c->setup();
+        emptied();
+        unsigned failed = W.failed;
+        W.budget = hi;
+        CHECK(stub_mail(100000, c->argc, c->argv));
+        bool ok = !stub_said("memory") && W.failed == failed;
+        CHECK(ok);
+        if (!ok) {
+            printf("mail %s, admitted at %zu KB\n", c->argv[1], hi / 1024);
+            show_output();
+        }
     }
     SRAM_EDGE_END;
     stub_done();
@@ -2743,7 +2853,8 @@ TEST(read_says_why_the_seen_mark_was_refused) {
     stub_done();
 #ifndef SOS_MAIL_PSRAM                          // (a pool takes the state: no reserve to run into)
     synced();
-    W.short_from_call = 3;                      // room for the lookup's two, none for the change
+    W.short_from_call = 5;                      // room for the render's admission (two asked) and
+                                                // the lookup's two, none for the change
     CHECK(MAIL("mail", "read", ACCOUNT, "3"));
     CHECK(strstr(W.err, "mail read: not marked seen: not enough free memory") != NULL);
     CHECK_EQ(W.views, 1u);
@@ -3081,6 +3192,35 @@ TEST(file_blocks_take_the_pool_on_the_plus2_only) {
     CHECK_EQ(fallbacks_of(false, synced, run_reply), 0);
 }
 
+#if SOS_BOARD_PLUS2
+// On the Plus 2 W a command isn't refused for SRAM its pool blocks don't take (#1373): with 16 KB
+// over the reserve, where a Pico 2 W has no room for them, a message is read, a reply is drafted
+// and a send is built. Its answer, which needs a connection, is refused.
+TEST(pool_blocks_ask_nothing_of_sram) {
+    synced();
+    emptied();
+    W.budget = HEAP_RESERVE + 16 * 1024;
+    CHECK(MAIL("mail", "read", ACCOUNT, "1"));
+    CHECK_EQ(W.views, 1u);
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK_EQ(files_in(DRAFTS), 2u);         // the draft and its mark
+    CHECK(!stub_said("memory"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+    drafted();
+    W.budget = HEAP_RESERVE + 16 * 1024;
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.asked, 1u);
+    CHECK(stub_said("mail send: not enough free memory to send ("));
+    CHECK(stub_said("; not sent\n"));
+    CHECK_EQ(files_in(OUTDIR), 0u);
+    stub_done();
+}
+#define PLUS2_CASES FREED(RUN(pool_blocks_ask_nothing_of_sram));
+#else
+#define PLUS2_CASES
+#endif
+
 #define OVER_THE_POOL fresh_pool();
 #define POOL_CASES                                                                          \
     FREED(RUN(sync_blocks_land_in_the_pool));                                               \
@@ -3089,7 +3229,8 @@ TEST(file_blocks_take_the_pool_on_the_plus2_only) {
     FREED(RUN(move_admitted_on_its_sram_part));                                             \
     FREED(RUN(reply_head_lands_in_the_pool));                                               \
     FREED(RUN(sync_admitted_on_its_sram_part));                                            \
-    FREED(RUN(file_blocks_take_the_pool_on_the_plus2_only));
+    FREED(RUN(file_blocks_take_the_pool_on_the_plus2_only));                                \
+    PLUS2_CASES
 #else
 #define OVER_THE_POOL
 #define POOL_CASES
@@ -3137,11 +3278,6 @@ static void host_intact(void) {
     CHECK(!W.sh.job.failed);                // a failed captured job isn't the host's
     W.sh.job.fn = NULL;
     W.sh.job.arg = NULL;
-}
-
-static void lock_is_free(void) {
-    CHECK(mail_lock_take());
-    mail_lock_release();
 }
 
 TEST(entry_sync_runs_under_the_capture) {
@@ -3939,28 +4075,37 @@ TEST(send_job_ctrl_c_at_every_pass) {
 
 // `mail send` at the prompt: the question answered yes with memory short is refused in words,
 // before the lock, saying nothing was sent, and the built message goes.
+static size_t memory_left;
+
 static void memory_goes(void) {
-    W.budget = 100 * 1024;
+    W.budget = memory_left;
 }
 
 TEST(mail_send_at_the_prompt_says_its_memory_refusal) {
-    world(false);
-    write_file(DRAFTS "/hello", draft);
-    const char *yes[] = {"yes"};
-    stub_answers(1, yes);
-    W.before_answer = memory_goes;
-    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
-    W.before_answer = NULL;
-    W.budget = 0;
-    CHECK(stub_said("mail send: not enough free memory to send ("));
-    CHECK(stub_said(" KB needed, "));
-    CHECK(stub_said(" KB free; closing an SSH session may help); not sent\n"));
-    CHECK_EQ(W.smtp_opens, 0u);
-    CHECK_EQ(files_in(OUTDIR), 0u);
-    CHECK_EQ(files_in(DRAFTS), 1u);
-    CHECK(W.failed >= 1);
-    lock_is_free();
-    stub_done();
+    // The second: not even the room to read the account again, refused in the same words (#1373).
+    static const size_t left[] = {100 * 1024, 40 * 1024};
+    for (unsigned i = 0; i < 2; i++) {
+        world(false);
+        write_file(DRAFTS "/hello", draft);
+        const char *yes[] = {"yes"};
+        stub_answers(1, yes);
+        memory_left = left[i];
+        W.before_answer = memory_goes;
+        CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+        W.before_answer = NULL;
+        W.budget = 0;
+        CHECK(stub_said("mail send: not enough free memory to send ("));
+        CHECK(stub_said(" KB needed, "));
+        CHECK(stub_said(" KB free; closing an SSH session may help); not sent\n"));
+        CHECK(!stub_said("out of memory"));
+        CHECK_EQ(W.smtp_opens, 0u);
+        CHECK_EQ(files_in(OUTDIR), 0u);
+        CHECK_EQ(files_in(DRAFTS), 1u);
+        CHECK(W.failed >= 1);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        lock_is_free();
+        stub_done();
+    }
 }
 
 // The reader never passes 0 as a folder's UIDVALIDITY: it would switch the reset check off.
@@ -4050,6 +4195,8 @@ TEST_MAIN(
     FREED(RUN(sync_admitted_runs_through));
     FREED(RUN(sync_refused_on_a_heap_in_pieces));
     FREED(RUN(sync_takes_its_block_after_list));
+    FREED(RUN(every_command_says_what_it_needs));
+    FREED(RUN(every_admitted_command_runs_through));
     FREED(RUN(reply_marked_at_the_send_edge));
     FREED(RUN(reply_mark_kept_when_short));
     FREED(RUN(reply_mark_dropped_when_final));

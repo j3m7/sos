@@ -2674,10 +2674,14 @@ TEST(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_t
           shows(t_rows - 1, "not enough free memory to reply ("));
     CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
     low_memory = false;
+#ifdef SOS_MAIL_PSRAM
+    free_kb = 60;                                       // the reply's blocks are the pool's: SRAM's
+#else                                                   // part is the account and the reserve
     free_kb = 100;                                      // the block fits; the reply's room doesn't
+#endif
     keys("r");
     CHECK(says("not enough free memory to reply ("));
-    CHECK(shows(t_rows - 1, "KB needed, 100 KB free"));
+    CHECK(shows(t_rows - 1, free_kb == 60 ? "KB needed, 60 KB free" : "KB needed, 100 KB free"));
     CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
     CHECK(!lock_held());
     free_kb = 0;
