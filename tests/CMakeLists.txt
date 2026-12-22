@@ -1685,6 +1685,35 @@ add_executable(test_sd_erase test_sd_erase.c)
 target_include_directories(test_sd_erase PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${SDCARD_DIR}/include)
 add_test(NAME sd_erase COMMAND test_sd_erase)
 
+# The library's vendor read (SOS's addition for `sd health`: CMD56 read, bit 0 set only), cut out
+# the same way and run by tests/test_sd_vendor.c against a card model.
+string(FIND "${sd_spi_src}" "\nstatic block_dev_err_t sd_read_vendor(" at)
+if (at LESS 0)
+    message(FATAL_ERROR "${SDCARD_SPI_C} no longer defines sd_read_vendor(): "
+        "tests/test_sd_vendor.c must follow the library")
+endif()
+string(SUBSTRING "${sd_spi_src}" ${at} -1 rest)
+string(FIND "${rest}" "\n}\n" end)
+math(EXPR end "${end} + 3")
+string(SUBSTRING "${rest}" 0 ${end} sd_vendor_fns)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc.tmp "${sd_vendor_fns}")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc.tmp
+    ${CMAKE_CURRENT_BINARY_DIR}/sd_vendor_fns.inc COPYONLY)
+add_executable(test_sd_vendor test_sd_vendor.c)
+target_include_directories(test_sd_vendor PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME sd_vendor COMMAND test_sd_vendor)
+
+# src/files/cardhealth.c: `sd health`'s dump and vendor decoders, against synthetic blocks.
+add_executable(test_cardhealth test_cardhealth.c ${SOS_ROOT}/src/files/cardhealth.c)
+target_include_directories(test_cardhealth PRIVATE ${SOS_ROOT}/src)
+add_test(NAME cardhealth COMMAND test_cardhealth)
+
+# src/files/vendor_read.c: the hold's side of `sd health`'s read (states, results, the check after
+# a failure, the words), against a fake card.
+add_executable(test_vendor_read test_vendor_read.c ${SOS_ROOT}/src/files/vendor_read.c)
+target_include_directories(test_vendor_read PRIVATE ${SOS_ROOT}/src ${SDCARD_DIR}/sd_driver)
+add_test(NAME vendor_read COMMAND test_vendor_read)
+
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).

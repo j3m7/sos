@@ -2975,6 +2975,7 @@ static const shell_word_t sd_words[] = {
     {"unmount", NULL, SHELL_ROOT},
     {"check", (const shell_word_t[]){W("fix"), END}, SHELL_ROOT},
     {"trim", (const shell_word_t[]){W("dry"), END}, SHELL_ROOT},
+    {"health", NULL, SHELL_ROOT},
     {"bench", (const shell_word_t[]){
         {"erase", (const shell_word_t[]){W("whole"), END}, 0},
         {"whole", (const shell_word_t[]){W("erase"), END}, 0}, END}, SHELL_ROOT},

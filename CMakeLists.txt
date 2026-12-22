@@ -443,6 +443,9 @@ set(SOS_SOURCES_FILES
     src/files/sd_trim.c
     src/files/bench.c               #   sd bench's patterns, timing and results, and its command:
     src/files/sd_bench.c
+    src/files/cardhealth.c          #   sd health's dump and vendor decoders, and its command:
+    src/files/vendor_read.c         #   its hold's read and the words for its outcomes
+    src/files/sd_health.c
     src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
     src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c

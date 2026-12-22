@@ -1,6 +1,6 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, bench,
-    test, format, adopt
+    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, health,
+    bench, test, format, adopt
 
 SYNOPSIS
     sd
@@ -13,6 +13,7 @@ SYNOPSIS
     sd scan [<from> [<count>]]            (root)
     sd probe [full]                       (root)
     sd trim [dry]                         (root)
+    sd health [<hex argument>]            (root)
     sd bench [<MB>] [erase] [whole]       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [inodes <KB>]       (root)
@@ -140,6 +141,32 @@ DESCRIPTION
     (only free blocks have been erased), saying where it got to; run it again to
     go on. Afterwards the card stays unmounted until 'sd mount'. Experimental:
     tried on few cards; a card that is slow to erase makes it long.
+
+    'sd health' (EXPERIMENTAL) reads a card's vendor health block: some
+    industrial and high-endurance cards answer CMD56 (GEN_CMD) with 512 bytes
+    of wear and spare-block counters, in a layout the maker chose. The card
+    must be unmounted ('sd unmount'); it is read only: the argument's bit 0
+    must be 1 (CMD56 reads with it set and writes with it clear), and an
+    argument with it clear is refused before anything is sent. The default
+    argument is 0x00000001 (SanDisk industrial cards, Longsys); others that
+    sdmon (github.com/Ognian/sdmon) uses are 0x110005FB (Micron), 0x110005F1
+    (ADATA), 0x110005F9 (Transcend), 0x110005FD (Innodisk) and 0x53420001
+    (Swissbit): 'sd health 110005fb'. It prints the card's id, the card's
+    answer (R1) and the 512 bytes as hex and ASCII, then, only when the
+    block's first bytes are a signature known, the fields decoded, each
+    labelled 'decoded per sdmon; unverified on this card': the SanDisk,
+    Longsys and Micron layouts of sdmon. Any other block says 'no recognised
+    health format' (a block of all 0x00 or 0xFF too: the card has nothing to
+    say); the dump is there to be read by hand. Most consumer cards don't have
+    the command: the card answers illegal command, nothing, or no data, or the
+    data fails its CRC, and 'sd health' says 'the card doesn't answer CMD56
+    reads', then whether the card still reads (it checks sector 0; if it
+    doesn't, the card is started again at the next 'sd mount'). None of this
+    counts as an error of the card. Like 'sd scan' it runs on core 1 (a card
+    that doesn't answer takes
+    seconds to give up), root only, and afterwards the card stays unmounted
+    until 'sd mount'. The vendors' layouts are not published by most makers;
+    nothing here has been checked against a card of ours.
 
     'sd bench' (EXPERIMENTAL) measures the card itself: no file system, Wi-Fi
     or SSH in the numbers, to compare cards and tune them. It writes and reads

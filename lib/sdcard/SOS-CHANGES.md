@@ -62,6 +62,31 @@ card's choice.
 The file's debug lines print `__LINE__`, so the insertion moves them (the `sd-bus` counter,
 CMakeLists.txt).
 
+### `sd_driver/SPI/sd_card_spi.c`: a vendor read with CMD56 (`sd health`)
+
+Added, SOS's own: `sd_card_t` gains `read_vendor()`, set in `sd_spi_ctor()` with the other
+methods. It sends CMD56 (GEN_CMD) with the caller's argument and reads the 512-byte block the
+card answers with, as a single-block read does: R1, the start token, the data and its CRC16
+(when the driver checks them), through `sd_cmd()` and `read_bytes()`. `*r1` gives the card's R1
+(0xFF when it gave none). CMD56's bit 0 is its direction: 1 reads, 0 writes a block to the
+card, where a vendor command may change it. Only reads are sent: an argument with bit 0 clear is
+refused with `SD_BLOCK_DEVICE_ERROR_REFUSED` (added to `sd_card_constants.h`: refused before
+anything was sent) before anything is sent (no command, no bus taken), as is a card that isn't
+initialized; every other error, `_PARAMETER` too, is the card's, after something was sent. A card without the command answers illegal command
+(`_UNSUPPORTED`) or nothing (`_NO_RESPONSE`) and is left as it was; when the answer was taken
+and the data didn't come whole (no start token, a bad CRC) the call sends CMD12, as a failed
+read's retry does, so the card isn't left sending. An open multi-block write is stopped first.
+A driver for another bus (SD mode, #1471) sets its own `read_vendor()`; one that has none leaves
+it NULL, and `sdcard_hold_vendor_read()` (`src/files/sdcard.c`) refuses then, nothing sent. That
+call (its logic is `src/files/vendor_read.c`, host-tested) also checks, after a failure that
+was sent, that the card reads sector 0, through the library's own read so that it isn't counted
+as a failure; it never starts the card again (not for core 1): the hold's end leaves the card to
+be initialized afresh at the next mount.
+`tests/test_sd_vendor.c` runs the function against a card model, cut out of this file as for
+the erase: the refusal (`_REFUSED`) of bit 0 clear, a good block, illegal command, no answer, no data, a bad
+CRC, and the card working after each. The file's debug lines print `__LINE__`, so the insertion
+moves them (the `sd-bus` counter, CMakeLists.txt).
+
 ### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
 
 Upstream never sends ACMD23 (SET_WR_BLK_ERASE_COUNT), which tells the card how many blocks the
