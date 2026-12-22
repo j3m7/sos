@@ -415,11 +415,14 @@ fs_err_t stage_gate_put(const fs_cred_t *who, const stage_gate_t *g, bool reset,
 bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why) {
     if (why)
         *why = FS_OK;
+    // No card, or one that isn't adopted: no gate to read, and a gate is only ever read from the
+    // card. Closed to all but root (§5.2), whatever the default.
+    fs_err_t err = FS_NOCARD;
     uint16_t uid = 0, gid = 0;
-    unsigned mode = g->mode;
+    unsigned mode = 0;
     if (fs_card_owners() == FS_OWNERS_OURS) {
         fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
-        fs_err_t err = st ? fs_stat(&FS_SYSTEM, g->path, st) : FS_NOMEM;
+        err = st ? fs_stat(&FS_SYSTEM, g->path, st) : FS_NOMEM;
         if (err == FS_OK && st->kind != FS_KIND_FILE)
             err = FS_EXIST;
         if (err == FS_OK) {
@@ -429,13 +432,13 @@ bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t
         }
         if (st)
             heap_release(HEAP_FILES, st);
-        // No such file, or the card went between the two questions: the default (§5.2). Any other
-        // failure leaves root alone.
-        if (err != FS_OK && !absent(err) && err != FS_NOCARD) {
-            if (why)
-                *why = err;
-            return fs_cred_is_root(starter);
-        }
+    }
+    // Missing (the next mount makes it), not a file, a read error, or the card gone between the
+    // two questions: closed to everyone but root, and why.
+    if (err != FS_OK) {
+        if (why)
+            *why = err;
+        return fs_cred_is_root(starter);
     }
     return fs_access_ok(starter, uid, gid, mode, false, FS_ACC_X);
 }

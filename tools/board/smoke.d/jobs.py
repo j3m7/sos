@@ -12,6 +12,7 @@ SECTION = "2"
 DIR = "/smoke-jobs"
 FILES = []
 NEEDS_CARD = False      # no file is read or written: runs on a board without a card
+USES_LUA = True         # its long job is a Lua loop: root's alone without a card (smoke.py)
 
 
 # A notice comes at the prompt: over `ssh -T` (no terminal) the prompt can't be erased, so it

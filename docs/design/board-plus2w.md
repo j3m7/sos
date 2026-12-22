@@ -287,7 +287,7 @@ bare Plus in about 100 µs (`rtc.c:71-85`), and everything downstream handles `R
 | Extra TLS roots | card `/var/conf/tls/roots.pem` | built-in roots only; `tls roots add` fails |
 | Cron | card `/var/conf/cron.tab` (`cron.c:27`) | no tasks |
 | Mail | card `/var/conf/mail`, `/var/mail` | `mail` fails at its first file |
-| Lua | card `/var/lua`, `autorun.lua` | `lua -e` works; scripts from files and `sos.sd` don't |
+| Lua | card `/var/lua`, `autorun.lua` | `lua -e` works for root only (its gate, `/sys/bin/lua`, is on the card: groups.md §5); scripts from files and `sos.sd` don't |
 | SFTP, `tar`, `gzip`, `fetch` to a file, `>`/`tee`, `sha256sum <file>`, `edit` | card | fail with the message; pipes and `fetch` to the screen work |
 | Dir table (#1008) | RAM, for the card's directories | off by default anyway (`features.cmake:77`); nothing to index |
 | `sd check` (FSCK) | card | fails with the message |

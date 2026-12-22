@@ -541,9 +541,9 @@ removal directory, and runs `e2fsck -fn` on every cut image.
   and mode back. `stage_make_layout()` and the mount's repair (`repair_gates()`, owners.c) make
   them, after the directory. `stage_gate_allows(starter, gate, &why)` is the test: the starter's
   credential and groups against the file's owner, group and mode by `fs_access_ok()`, read as
-  the system and never mounting a card; with no card, one that isn't adopted or no such file it is
-  the default; one that can't be read (a read error, not a regular file) is closed to all but
-  root, `why` saying which. Lua's start asks it (`gate_refusal()`, lua_host.c).
+  the system and never mounting a card. With no card, one that isn't adopted, no such file or one
+  that can't be read (a read error, not a regular file) it is closed to all but root, `why`
+  saying which (`FS_NOCARD` for the first two). Lua's start asks it (`gate_refusal()`, lua_host.c).
 
 ## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
 
