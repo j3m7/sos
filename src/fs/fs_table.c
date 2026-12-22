@@ -12,6 +12,9 @@
 // (the revoke generation), and its close takes it off the count of the kind it is in now. A
 // revoke moves both generations, as a revoked reader has also stood aside.
 //
+// Yielding readers are counted apart, and have a generation of their own in place of the revoke's:
+// a writer that opens revokes them alone. A revoke takes them with the others.
+//
 // The generations are uint32_t: a reader can stay open across many log flushes, and each append
 // is a yield. A reader open across exactly 2^32 yields of its file would read as not aside again;
 // at one yield a second that is over a century.
@@ -29,8 +32,10 @@ typedef struct {
     fs_key_t key;
     uint32_t aside_gen;                 // moves on at every yield
     uint32_t revoke_gen;                // moves on at every yield that revokes
+    uint32_t yielding_gen;              // moves on when the yielding readers are revoked
     uint16_t blocking;                  // readers that block a writer
     uint16_t aside;                     // readers that stood aside, not revoked
+    uint16_t yielding;                  // readers that give way to anyone, not revoked
     uint16_t revoked;                   // readers revoked, not yet closed
     bool writer;
 } entry_t;
@@ -41,7 +46,7 @@ static struct {
 } table;
 
 static unsigned readers(const entry_t *e) {
-    return (unsigned)e->blocking + e->aside + e->revoked;
+    return (unsigned)e->blocking + e->aside + e->yielding + e->revoked;
 }
 
 static bool entry_free(const entry_t *e) {
@@ -72,8 +77,14 @@ fs_table_result_t fs_table_open(fs_key_t key, bool write, fs_ticket_t *t) {
     return fs_table_open_within(key, write, t, FS_TABLE_ENTRIES);
 }
 
-fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
-                                       unsigned within) {
+static void give_way(entry_t *e) {
+    e->revoked = (uint16_t)(e->revoked + e->yielding);
+    e->yielding = 0;
+    e->yielding_gen++;
+}
+
+static fs_table_result_t open_(fs_key_t key, bool write, bool yields, fs_ticket_t *t,
+                               unsigned within) {
     memset(t, 0, sizeof(*t));
     entry_t *e = find(key);
     if (e) {
@@ -94,19 +105,33 @@ fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
         // names the entry, so their values don't matter, only that a ticket matches them.
         e->key = key;
     }
-    if (write)
+    if (write) {
+        give_way(e);
         e->writer = true;
-    else
+    } else if (yields) {
+        e->yielding++;
+    } else {
         e->blocking++;
+    }
     *t = (fs_ticket_t){
         .epoch = table.epoch,
         .aside = e->aside_gen,
-        .revoke = e->revoke_gen,
+        .revoke = yields ? e->yielding_gen : e->revoke_gen,
         .slot = (uint8_t)(e - table.e),
         .write = write,
+        .yields = yields,
         .held = true,
     };
     return FS_TABLE_OK;
+}
+
+fs_table_result_t fs_table_open_within(fs_key_t key, bool write, fs_ticket_t *t,
+                                       unsigned within) {
+    return open_(key, write, false, t, within);
+}
+
+fs_table_result_t fs_table_open_yielding(fs_key_t key, fs_ticket_t *t, unsigned within) {
+    return open_(key, false, true, t, within);
 }
 
 void fs_table_close(fs_ticket_t *t) {
@@ -114,8 +139,10 @@ void fs_table_close(fs_ticket_t *t) {
     if (e) {
         if (t->write)
             e->writer = false;
-        else if (t->revoke != e->revoke_gen)
+        else if (fs_table_revoked(t))
             e->revoked--;
+        else if (t->yields)
+            e->yielding--;
         else if (t->aside != e->aside_gen)
             e->aside--;
         else
@@ -131,8 +158,9 @@ unsigned fs_table_yield(fs_key_t key, bool revoke) {
     unsigned changed;
     e->aside_gen++;
     if (revoke) {
-        changed = e->blocking + e->aside;
-        e->revoked += (uint16_t)changed;
+        changed = (unsigned)e->blocking + e->aside + e->yielding;
+        give_way(e);
+        e->revoked = (uint16_t)(e->revoked + e->blocking + e->aside);
         e->blocking = 0;
         e->aside = 0;
         e->revoke_gen++;
@@ -144,6 +172,12 @@ unsigned fs_table_yield(fs_key_t key, bool revoke) {
     return changed;
 }
 
+void fs_table_give_way(fs_key_t key) {
+    entry_t *e = find(key);
+    if (e)
+        give_way(e);
+}
+
 bool fs_table_busy(fs_key_t key) {
     const entry_t *e = find(key);
     return e && (e->writer || e->blocking > 0 || e->aside > 0);
@@ -151,12 +185,12 @@ bool fs_table_busy(fs_key_t key) {
 
 bool fs_table_aside(const fs_ticket_t *t) {
     const entry_t *e = entry_of(t);
-    return e && !t->write && t->aside != e->aside_gen;
+    return e && !t->write && !t->yields && t->aside != e->aside_gen;
 }
 
 bool fs_table_revoked(const fs_ticket_t *t) {
     const entry_t *e = entry_of(t);
-    return e && !t->write && t->revoke != e->revoke_gen;
+    return e && !t->write && t->revoke != (t->yields ? e->yielding_gen : e->revoke_gen);
 }
 
 void fs_table_reset(void) {

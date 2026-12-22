@@ -43,6 +43,7 @@ static void refuse(http_req_t *r, uint16_t status) {
 
 void http_req_init(http_req_t *r) {
     memset(r, 0, sizeof(*r));
+    r->host = "";
 }
 
 // "GET /path HTTP/1.1", NUL-terminated in buf: one space between the parts, as RFC 9112 §3 has
@@ -77,14 +78,15 @@ static void request_line(http_req_t *r, char *s) {
         refuse(r, 405);
         return;
     }
+    r->http11 = v[7] == '1';
     target[t] = '\0';
     r->target = target;
 }
 
-// One header line of n bytes, NUL-terminated. Only what says that a body follows matters: one
-// is refused, since its bytes would be left unread. A line that starts with a space (the old
+// One header line of n bytes, NUL-terminated. Two matter: Host, kept (a second one is refused, RFC
+// 9112 §3.2), and what says that a body follows, refused, since its bytes would be left unread. A line that starts with a space (the old
 // folding) has no name and is refused with the rest.
-static void header_line(http_req_t *r, const char *s, size_t n) {
+static void header_line(http_req_t *r, char *s, size_t n) {
     size_t name = 0;
     while (is_tchar(s[name]))
         name++;
@@ -98,6 +100,19 @@ static void header_line(http_req_t *r, const char *s, size_t n) {
             refuse(r, 400);
             return;
         }
+    }
+    if (name_is(s, name, "host")) {
+        char *h = s + name + 1;
+        h += strspn(h, " \t");
+        size_t k = strlen(h);
+        while (k && (h[k - 1] == ' ' || h[k - 1] == '\t'))
+            k--;
+        h[k] = '\0';
+        if (k == 0 || r->host[0])
+            refuse(r, 400);
+        else
+            r->host = h;
+        return;
     }
     if (name_is(s, name, "transfer-encoding")) {
         refuse(r, 400);
@@ -132,7 +147,10 @@ static void end_of_line(http_req_t *r) {
     if (memchr(s, '\0', n)) {
         refuse(r, 400);
     } else if (n == 0) {
-        r->state = HTTP_REQ_DONE;
+        if (r->http11 && !r->host[0])
+            refuse(r, 400);
+        else
+            r->state = HTTP_REQ_DONE;
     } else if (r->in_headers) {
         header_line(r, s, n);
     } else {

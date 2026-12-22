@@ -281,6 +281,7 @@ Unix's, cut down to what the board has.
 | `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
 | `/var/bin` | root | 0755 | New: the scripts run by their name for everyone, root's to put there (run-by-name.md §3); a user's own `/home/<name>/bin` is the user's to make |
 | `/var/apps` | root | 0755 | New: the apps of several files, one directory each, with a launcher in a `bin` (run-by-name.md §7); a user's own `/home/<name>/apps` is the user's to make |
+| `/var/www` | root | 0755 | New: the web server's own pages ([httpd.md](httpd.md) §5); a user's are in `/home/<name>/public_html`, theirs to make |
 | `/var/lua`, `/var/lua/lib`, `/var/man` | root | 0755 | Root alone changes the boot script, the shared modules and the added manual pages |
 | `/var/inbox` | root | 1777 | Stays the shared place: anyone leaves a file there, only its owner removes it |
 | `/var/tmp` | root | 0755 | Was open to all |
