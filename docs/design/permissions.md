@@ -719,8 +719,11 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   only by a login as root. This is the open item of users.md §13: without it users can keep
   root out from afar. The guarantee covers logged-in users: it is decided where the login is
   verified, so a refused user has a failed login (penalized like one) and no session. A
-  connection that has not logged in yet, from anyone, may still wait in authentication for
-  its 30 s and hold a slot meanwhile; that is as before and not changed here.
+  connection that has not logged in yet, from anyone, can't keep the slot: when all are in
+  use, a new connection takes the place of one older than 2 s (5 s once it has offered a
+  listed key), and one that ends without a login then counts twice toward its address's
+  penalty (#1448; `src/ssh/README.md`). The limits are per address: the slot is available to
+  root, not guaranteed, and the console is always a way in.
 - **Card space and file count.** When less than a reserve is free (the larger of 16 MB and
   1% of the card, a first figure, and the same share of the card's inodes, whose number is
   fixed at format), a write or a create under an ordinary credential gets `FS_NOSPC`; root
