@@ -1390,6 +1390,16 @@ static void chk_script_found(uint16_t uid, const char *path) {
     chk_warn[chk_warns++].why = why;
 }
 
+// Does the line run a script by its name: a word no command knows, as its first or after a `|`,
+// that is a name or has a '/' (run-by-name.md §5)? Its own frame: the word is kept for this alone.
+// A word cut by the buffer (over 63 bytes) is taken as a path, which it most likely is.
+static __attribute__((noinline)) bool names_script(const char *what) {
+    char word[64];
+    if (!shell_line_unknown_word(what, word, sizeof(word)))
+        return false;
+    return strchr(word, '/') || byname_name_ok(word) || strlen(word) == sizeof(word) - 1;
+}
+
 // The add check (§3.2, §4, §8.1): NULL, or why the line is refused, for the entry of `uid` (root's
 // lines may be anything root may type over SSH, a user's only what they may). `cwd` is where a
 // relative path starts, the user's home. With `probe` (`cron add`) a script the line names must
@@ -1440,9 +1450,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     }
     // A name, or a word with a '/', where no command is: a script run by its name. A schedule
     // doesn't change meaning when a file is added to a `bin` (run-by-name.md §5, decision C).
-    char unknown[SHELL_LINE_MAX + 1];
-    if (shell_line_unknown_word(what, unknown, sizeof(unknown)) &&
-        (strchr(unknown, '/') || byname_name_ok(unknown))) {
+    if (names_script(what)) {
         snprintf(why, size, "give the path to the script (lua <file> or sh <file>)");
         return why;
     }

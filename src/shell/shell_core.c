@@ -3396,8 +3396,13 @@ static const shell_cmd_t *cmd_find(const char *name) {
 // is cron's check, which looks at nothing: the word is unknown, as it was. The path and the
 // refusal's words are this frame's alone: the check runs under the script's step.
 static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const words_t *w, int i,
-                                                            bool first, char *why, size_t size) {
+                                                            bool first, bool cwd_unsure, char *why,
+                                                            size_t size) {
     const char *name = w->v[i];
+    // A relative path in a script after a `cd`: where it leads isn't known until the line starts
+    // (script.c), which looks again. Passed here, so that the line's check there decides.
+    if (cwd_unsure && strchr(name, '/') && name[0] != '/')
+        return NULL;
     // After a `|` a filter (grep, head, ...) comes first, as in pipe_find_commands()
     if (sh && (first || !pipe_is_stage(name))) {
         int nwords = 0;
@@ -3428,7 +3433,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
 // The command at w->v[i] and the words after it, against its table entry. `sh` is the shell the
 // line will run in, or NULL for a check of rights alone (sub_check_name()).
 static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w, int i,
-                                 bool first, char *why, size_t size) {
+                                 bool first, bool cwd_unsure, char *why, size_t size) {
     const char *name = w->v[i];
     if (!strcmp(name, "more")) {
         snprintf(why, size, "more needs the screen: not in a script");
@@ -3436,7 +3441,7 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
     }
     const shell_cmd_t *c = cmd_find(name);
     if (!c)
-        return sub_check_name(sh, w, i, first, why, size);
+        return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
     if (c->flags & SHELL_SCREEN) {
         snprintf(why, size, "%.32s runs only at the prompt: not in a script", name);
         return why;
@@ -3468,21 +3473,22 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
     return NULL;
 }
 
-static const char *sub_check(shell_t *sh, unsigned granted, const char *line, char *why,
-                             size_t size);
+static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
+                             char *why, size_t size);
 
-const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size) {
-    return sub_check(sh, shell_rights(sh), line, why, size);
+const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char *why,
+                            size_t size) {
+    return sub_check(sh, shell_rights(sh), cwd_unsure, line, why, size);
 }
 
 const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size) {
-    return sub_check(NULL, granted, line, why, size);       // no shell: no lookup (cron, §5)
+    return sub_check(NULL, granted, false, line, why, size);       // no shell: no lookup (cron, §5)
 }
 
 // Both checks: `sh` the shell the line will run in, or NULL when there is none to look names up
 // for.
-static const char *sub_check(shell_t *sh, unsigned granted, const char *line, char *why,
-                             size_t size) {
+static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
+                             char *why, size_t size) {
     char text[SHELL_LINE_MAX + 1];
     if (!why || size < 2)
         return "no room for the reason";
@@ -3523,7 +3529,7 @@ static const char *sub_check(shell_t *sh, unsigned granted, const char *line, ch
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
-        const char *r = sub_check_cmd(sh, granted, &w, i, i == 0, why, size);
+        const char *r = sub_check_cmd(sh, granted, &w, i, i == 0, cwd_unsure, why, size);
         if (r)
             return r;
     }
