@@ -452,6 +452,9 @@ block, a named inode's table block) and an index's node list: about 31 KB of SRA
 - **The directories' table is a hash**, sized from the group descriptors' counts: 16 bytes a slot, three
   slots for two directories. The tables are measured on core 0 before the job starts (the reads a
   mount makes) and taken from the PSRAM pool in one piece, or the light check runs and says so.
+- **Type 0 in a directory's entry** is ext4's "unknown", which `e2fsck` passes. For a file that is
+  no problem. lwext4 takes such an entry for a file whatever it is, so for a directory it is
+  reported: the third kind of damage beyond `e2fsck` (§8.3).
 - **Nothing is guessed past damage.** With a file's blocks not all seen, lost space isn't judged;
   with a directory's names not all seen, neither are link counts and cut-off directories. The report
   says which.
@@ -483,7 +486,8 @@ and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
 
 - **As built:** `tests/test_fscheck.c`, and `ramdisk_e2fsck()` runs the check on every image of
   every ext4 test that e2fsck passes, the cut sweeps included: finding anything there fails the
-  test. Two kinds of damage that e2fsck passes over are reported: a tree node of the wrong depth,
+  test. Three kinds of damage that e2fsck passes over are reported: a directory's entry
+  without a type (§8.2), a tree node of the wrong depth,
   which the kernel and lwext4 refuse, and a group in use flagged as never used (BLOCK_UNINIT),
   whose bitmap lwext4 would make new and empty.
 - **The judge is `e2fsck -fn`.** Images are made by `ext4_mkfs()` with SOS's parameters, then

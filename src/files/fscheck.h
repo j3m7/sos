@@ -137,7 +137,7 @@ typedef struct {
 
 // The room the full check's tables take on this volume (it reads the superblock and the group
 // descriptors, through `buf`); 0 when the volume would be refused, which fscheck_run() then says.
-// The caller's fields are set as for fscheck_run().
+// The caller's fields are set as for fscheck_run(), with a `stop` and a `beat` for where this runs.
 size_t fscheck_tables_bytes(fscheck_t *c);
 
 // Checks the volume. Everything but the caller's fields is reset first.

@@ -304,8 +304,8 @@ It reads what is in use and judges one structure at a time: the groups' counts a
 inode and where its blocks lie, every directory and the inodes its entries name. Each problem is a
 line (50 at most, then a count) and the command fails. That is the light check, on both boards.
 
-On the Pico Plus 2 W it is the **full check**, whose last line starts so. It also finds blocks two files
-hold (and names both), space in use that nothing holds, wrong link counts, files no directory
+On the Pico Plus 2 W it is the **full check**, and its summary says so. It also finds blocks two files
+hold (and names them), space in use that nothing holds, wrong link counts, files no directory
 names, and directories cut off from the root. It keeps tables for the whole card in PSRAM, about
 2.5 MB for 64 GB; when they don't fit it says so and makes the light check. On the Pico 2 W
 `e2fsck` on a computer finds those.

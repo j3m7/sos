@@ -15,6 +15,7 @@
 
 #include "core/fullcheck_board.h"
 #include "core/heaptag.h"
+#include "core/wdog.h"
 #include "files/card_job.h"
 #include "files/fscheck.h"
 #include "files/sdcard.h"
@@ -82,7 +83,7 @@ static void run(card_job_t *job) {
     if (c->problems > c->listed)
         card_job_say(job, "... and %u more", (unsigned)(c->problems - c->listed));
     if (c->full && r == FSCHECK_DONE && c->unsure)
-        card_job_say(job, "the damage hides part of the volume: %s not judged",
+        card_job_say(job, "part of the volume couldn't be followed: %s not judged",
                      c->unsure == FSCHECK_UNSURE_BLOCKS  ? "lost space was"
                      : c->unsure == FSCHECK_UNSURE_NAMES ? "link counts and cut-off directories were"
                                                          : "lost space, link counts and cut-off "
@@ -112,6 +113,12 @@ static void run(card_job_t *job) {
 }
 
 // --- core 0 ------------------------------------------------------------------------------------
+
+// The measuring's reads are core 0's: a card that fails them can take seconds over each.
+static void feed(void *ctx) {
+    (void)ctx;
+    wdog_feed();
+}
 
 // The result for the health row, and the last line the frame would have said.
 static void check_after(shell_t *sh, bool failed) {
@@ -143,8 +150,6 @@ void sd_check_command(shell_t *sh, bool force) {
     check_work_t *w = job->work;
     fscheck_t *c = &w->check;
     c->read = read_vol;
-    c->stop = stop;
-    c->beat = beat;
     c->line = say;
     c->ctx = job;
     c->buf = &w->buf;
@@ -152,6 +157,7 @@ void sd_check_command(shell_t *sh, bool force) {
     c->force = force;
     shell_printf(sh, "checking the card's file system; nothing is written\n");
     if (heap_pool_ready(HEAP_POOL_PSRAM)) {
+        c->beat = feed;
         size_t need = fscheck_tables_bytes(c);          // 0: refused, which the task says
         tables = need ? heap_alloc_from(HEAP_FILES, HEAP_POOL_PSRAM, need) : NULL;
         c->tables = tables;
@@ -161,6 +167,8 @@ void sd_check_command(shell_t *sh, bool force) {
                              "and %u KB are free ('man sd')\n", (unsigned)((need + 1023) / 1024),
                          (unsigned)(heap_pool_largest_free(HEAP_POOL_PSRAM) / 1024));
     }
+    c->stop = stop;
+    c->beat = beat;
     card_job_run(sh, job);
     if (!card_job_name() && tables) {           // refused at the last moment: no check_after()
         heap_release(HEAP_FILES, tables);
