@@ -8,8 +8,9 @@
 #ifndef SOS_NET_RXPOOL_H
 #define SOS_NET_RXPOOL_H
 
-// Buffers holding TCP segments that arrived out of order, or data a connection has refused:
-// all connections together, and one of them.
+// Buffers holding TCP segments that arrived out of order: all connections together, and one of
+// them. Data a connection has refused counts against both totals, but isn't bounded itself: lwIP
+// keeps it until the connection takes it.
 #define RXPOOL_TOTAL 8
 #define RXPOOL_CONN  6
 // The share of that for connections others opened to the board and haven't logged in on: every

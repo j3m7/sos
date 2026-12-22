@@ -212,8 +212,8 @@
 /* The priority of a connection logged in on, above those of the others: it may hold more receive
    buffers (the application's lwIP settings), and lwIP doesn't take its pcb for a new one. */
 #define SSH_PRIO_LOGGED_IN (TCP_PRIO_NORMAL + 1)
-/* Packet buffers a connection may leave here before its session takes its input; more stays
-   with lwIP (ERR_MEM) until then. */
+/* Once a connection has left this many packet buffers here before its session takes its input,
+   more stays with lwIP (ERR_MEM) until then. The first delivery is taken whole. */
 #define SSH_HELD_PBUFS 2
 /* TCP keepalive: probe after this much idle time, give up after COUNT unanswered probes. */
 #define SSH_KEEPALIVE_IDLE_MS  60000

@@ -14,6 +14,10 @@
 #include "lwip/prot/ip.h"
 #include "lwip/tcp.h"
 
+_Static_assert(RXPOOL_CONN == TCP_OOSEQ_MAX_PBUFS, "config/lwipopts.h checks the pool by it");
+_Static_assert(RXPOOL_IN_TOTAL < RXPOOL_TOTAL && RXPOOL_TOTAL + 4 <= PBUF_POOL_SIZE,
+               "buffers stay free for the frames that come next");
+
 static bool incoming(const struct tcp_pcb *pcb) {
     return pcb->listener != NULL && pcb->prio <= TCP_PRIO_NORMAL;
 }
@@ -60,9 +64,11 @@ int sos_ip4_input(struct pbuf *p, struct netif *inp) {
     ip4_addr_copy(dest, ip->dest);
     if (!ip4_addr_cmp(&dest, netif_ip4_addr(inp)))
         return 0;           // lwIP answers none of the others
-    // Where the reply would go: the sender, or the gateway to it.
+    // Where lwIP would send the reply (etharp_output()): the sender, or the gateway to it. A
+    // link-local sender is on the link whatever the netmask.
     const ip4_addr_t *next = &src;
-    if (!ip4_addr_netcmp(&src, netif_ip4_addr(inp), netif_ip4_netmask(inp)))
+    if (!ip4_addr_netcmp(&src, netif_ip4_addr(inp), netif_ip4_netmask(inp)) &&
+        !ip4_addr_islinklocal(&src))
         next = netif_ip4_gw(inp);
     struct eth_addr *mac;
     const ip4_addr_t *found;

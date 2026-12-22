@@ -314,26 +314,63 @@ TEST(ping_from_an_unknown_host_is_not_kept) {
     CHECK_EQ(pool_used(), 0u);
 }
 
+// `who`, at a link address of its own, asks for the board's: known from then on.
+static void known(ip4_addr_t who, const u8_t mac[6]) {
+    u8_t arp[28] = {0, 1, 8, 0, 6, 4, 0, ARP_REQUEST};
+    memcpy(arp + 8, mac, 6);
+    memcpy(arp + 14, &who.addr, 4);
+    memcpy(arp + 24, &me.addr, 4);
+    frame(0x0806, arp, sizeof arp);
+}
+
+// From another network: the gateway's address is what counts, and the next ping after it is
+// learned is answered.
+TEST(ping_through_the_gateway) {
+    int replies = echo_replies, asked = arp_requests;
+    ip4_addr_t far, gw = *netif_ip4_gw(&nif);
+    IP4_ADDR(&far, 192, 168, 9, 9);
+    ping(far);
+    CHECK_EQ(pool_used(), 0u);
+    CHECK_EQ(echo_replies, replies);
+    CHECK_EQ(arp_requests - asked, 1);
+    known(gw, (const u8_t[6]){2, 0, 0, 0, 0, 0xfe});
+    ping(far);
+    CHECK_EQ(echo_replies, replies + 1);
+    CHECK_EQ(pool_used(), 0u);
+}
+
+// Not through the gateway, though that is known by now.
+TEST(ping_from_a_link_local_host_is_not_kept) {
+    int replies = echo_replies, asked = arp_requests;
+    ip4_addr_t from;
+    for (unsigned i = 0; i < 4; i++) {
+        IP4_ADDR(&from, 169, 254, 7, 10 + i);
+        ping(from);
+    }
+    CHECK_EQ(pool_used(), 0u);
+    CHECK_EQ(echo_replies, replies);
+    CHECK_EQ(arp_requests - asked, 4);
+}
+
 int main(void) {
     lwip_init();
     IP4_ADDR(&me, 10, 0, 0, 1);
     IP4_ADDR(&peer, 10, 0, 0, 2);
     IP4_ADDR(&mask, 255, 255, 255, 0);
-    netif_add(&nif, &me, &mask, &me, NULL, nif_init, ethernet_input);
+    ip4_addr_t gw;
+    IP4_ADDR(&gw, 10, 0, 0, 254);
+    netif_add(&nif, &me, &mask, &gw, NULL, nif_init, ethernet_input);
     netif_set_default(&nif);
     netif_set_up(&nif);
-    // The peer asks for the board's address, and is known from then on.
-    u8_t arp[28] = {0, 1, 8, 0, 6, 4, 0, ARP_REQUEST};
-    memcpy(arp + 8, peer_mac.addr, 6);
-    memcpy(arp + 14, &peer.addr, 4);
-    memcpy(arp + 24, &me.addr, 4);
-    frame(0x0806, arp, sizeof arp);
+    known(peer, peer_mac.addr);
     RUN(one_incoming_connection_holds_two);
     RUN(incoming_connections_share_a_bound);
     RUN(outgoing_and_logged_in_connections_hold_more);
     RUN(incoming_connections_leave_an_outgoing_one_room);
     RUN(refused_data_counts);
     RUN(ping_from_an_unknown_host_is_not_kept);
+    RUN(ping_through_the_gateway);
+    RUN(ping_from_a_link_local_host_is_not_kept);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;
 }
