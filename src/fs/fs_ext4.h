@@ -86,15 +86,18 @@ uint32_t fs_ext4_removal_refused(void);
 // the host workload (tests/test_fs_ext4.c, `--reserve`), from a cold cache (lwext4's clean blocks
 // are given back first when the room is short); see the figure's comment there.
 #define FS_EXT4_RESERVE (48u * 1024u)
-// The calls whose need was measured by itself, in a full directory five deep, with only that much
-// to take (tests: each_kind_of_call_fits_its_reserve). A call that changes little may join a group
-// that has left it little: one reserve for all leaves a group no room on the Pico 2 W's 64 KB, and
-// each write is then committed by itself. Measured: mkdir 53, remove 31, rmdir 35, write (a
-// fragmented file) 26, inode 13 KB; a create and a rename, which take FS_EXT4_RESERVE, 44 KB.
-#define FS_EXT4_RESERVE_MKDIR  (58u * 1024u)    // a new directory, in a full deep one
-#define FS_EXT4_RESERVE_REMOVE (40u * 1024u)    // a delete, an rmdir
-#define FS_EXT4_RESERVE_WRITE  (36u * 1024u)    // file data, into a fragmented file
-#define FS_EXT4_RESERVE_INODE  (24u * 1024u)    // one inode's mode, owner or time
+// What a call that joins a group (below) asks for before it starts. Most ask for nearly all the
+// Pico 2 W's 64 KB, so there a group is committed before them: a mkdir in a full directory five
+// deep takes 53 KB, a create that splits a large directory's index between 53 and 57, and the
+// delete of a file spread over five block groups 48.5. Two kinds change few blocks whatever the
+// card holds, and may join a group that has left them less: a short write (26 KB measured, into a
+// fragmented file) and one inode's mode, owner or time (13 KB). With one reserve for all of them a
+// group had no room there, and each 4 KB of a copy was committed by itself.
+// Tests: each_kind_of_call_fits_its_reserve, a_spread_file_is_removed_under_the_boards_budget.
+#define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
+#define FS_EXT4_RESERVE_WRITE (36u * 1024u)
+#define FS_EXT4_RESERVE_INODE (24u * 1024u)
+#define FS_EXT4_SHORT_WRITE   8192u         // a longer write may take blocks from many groups
 
 // --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
 //

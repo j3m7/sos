@@ -40,7 +40,8 @@
 
 #include "test.h"
 
-#define IMAGE_BYTES (16u << 20)
+#define IMAGE_BYTES (16u << 20)         // one block group
+#define LARGE_BYTES (640u << 20)        // five: a_spread_file_is_removed_under_the_boards_budget
 
 static ramdisk_t rd;
 static uint8_t *formatted;
@@ -71,7 +72,7 @@ static fs_ext4_device_t device(const ext4_format_params_t *p) {
     return (fs_ext4_device_t){
         .bd = &rd.bd,
         .params = p,
-        .bytes = IMAGE_BYTES,
+        .bytes = rd.bytes,
         .read = ramdisk_shape_read,
         .read_ctx = &rd,
         .now = now,
@@ -695,14 +696,13 @@ static size_t held_trimmed(void) {
 
 TEST(budget_refuses_at_the_start) {
     setup();
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_JOIN - 1);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOMEM);
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE - 1);
-    CHECK_EQ(write_file("/f", "x", 1), FS_NOMEM);           // a create asks for less
+    CHECK_EQ(write_file("/f", "x", 1), FS_NOMEM);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);    // nothing had changed
     CHECK(!exists("/d"));
     CHECK(!exists("/f"));
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR);  // exactly the reserve: it starts
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_JOIN);  // exactly the reserve: it starts
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     ext4_mem_set_budget(0);
     CHECK_EQ(write_file("/f", "x", 1), FS_OK);
@@ -729,7 +729,7 @@ TEST(the_clean_cache_is_given_back_for_the_reserve) {
         CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
     }
     CHECK(held() > base);                               // the cache holds blocks again
-    ext4_mem_set_budget(base + FS_EXT4_RESERVE_MKDIR);
+    ext4_mem_set_budget(base + FS_EXT4_RESERVE_JOIN);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(write_file("/g", "x", 1), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
@@ -1662,12 +1662,12 @@ TEST(each_kind_of_call_fits_its_reserve) {
     kind_fits("write", kind_write, 1400, FS_EXT4_RESERVE_WRITE);
     CHECK_EQ(fs_close(&kind_file), FS_OK);
     CHECK_EQ(fs_close(&kind_other), FS_OK);
-    kind_fits("mkdir", kind_mkdir, 200, FS_EXT4_RESERVE_MKDIR);
-    kind_fits("create", kind_create, KIND_FILES, FS_EXT4_RESERVE);
-    kind_fits("rename", kind_rename, 200, FS_EXT4_RESERVE);
+    kind_fits("mkdir", kind_mkdir, 200, FS_EXT4_RESERVE_JOIN);
+    kind_fits("create", kind_create, KIND_FILES, FS_EXT4_RESERVE_JOIN);
+    kind_fits("rename", kind_rename, 200, FS_EXT4_RESERVE_JOIN);
     kind_fits("inode", kind_inode, 200, FS_EXT4_RESERVE_INODE);
-    kind_fits("remove", kind_remove, 200, FS_EXT4_RESERVE_REMOVE);
-    kind_fits("rmdir", kind_rmdir, 200, FS_EXT4_RESERVE_REMOVE);
+    kind_fits("remove", kind_remove, 200, FS_EXT4_RESERVE_JOIN);
+    kind_fits("rmdir", kind_rmdir, 200, FS_EXT4_RESERVE_JOIN);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -2857,7 +2857,7 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     fill_big();
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);
     CHECK_EQ(commits(), 0);
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_JOIN - 1);
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err == FS_OK || err == FS_NOMEM);
     CHECK_EQ(commits(), 1);
@@ -2892,6 +2892,58 @@ TEST(writes_share_commits_under_the_boards_budget) {
     ext4_mem_set_budget(0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
+}
+
+// A file with a piece in each of five block groups, removed on the Pico 2 W's budget while a group
+// holds other changes: its blocks' bitmaps, one a group, are all changed in one transaction, 48.5
+// KB. With 40 KB set aside for a delete the card went read-only.
+TEST(a_spread_file_is_removed_under_the_boards_budget) {
+    setup();
+    fill_big();
+    fs_unmount();
+    ramdisk_t small = rd;
+    if (!ramdisk_open(&rd, LARGE_BYTES))
+        exit(1);
+    fs_ext4_device_t d = device(test_params);
+    fs_ext4_attach(&d);
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    mount_or_die();
+    char path[32];
+    fs_file_t log, fill;
+    size_t n;
+    CHECK_EQ(fs_open(&log, &FS_USER, "/log", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (int k = 0; k < 5; k++) {
+        CHECK_EQ(fs_write(&log, big, 64u << 10, &n), FS_OK);
+        snprintf(path, sizeof path, "/filler%d", k);
+        CHECK_EQ(fs_open(&fill, &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        for (int i = 0; i < 236 && k < 4; i++)
+            CHECK_EQ(fs_write(&fill, big, sizeof big, &n), FS_OK);
+        CHECK_EQ(fs_close(&fill), FS_OK);
+    }
+    CHECK_EQ(fs_close(&log), FS_OK);
+    for (int i = 0; i < 48; i++) {
+        snprintf(path, sizeof path, "/s%03d", i);
+        CHECK_EQ(write_file(path, "x", 1), FS_OK);
+    }
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_SYNC, 256, FS_EXT4_GROUP_MS, 8 });
+    ext4_mem_set_budget(64u * 1024u);
+    for (int i = 0; i < 48; i += 16) {      // an inode table block each
+        snprintf(path, sizeof path, "/s%03d", i);
+        CHECK_EQ(fs_set_mode(&FS_USER, path, 0600), FS_OK);
+    }
+    CHECK_EQ(fs_remove(&FS_USER, "/log"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    ramdisk_close(&rd);
+    rd = small;
+    d = device(test_params);
+    fs_ext4_attach(&d);
+    mount_or_die();
 }
 
 // decision 32's sweep again with calls that join: every allocation of each call and of the
@@ -3451,6 +3503,7 @@ TEST_MAIN(
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
+    RUN(a_spread_file_is_removed_under_the_boards_budget);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);
     RUN(grouped_commit_failing_at_a_nonjoining_calls_start);

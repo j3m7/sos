@@ -371,6 +371,10 @@ static void group_join(group_use_t use, size_t reserve) {
     ext4_trans_hold(MP, true);
 }
 
+static size_t write_reserve(size_t n) {
+    return n <= FS_EXT4_SHORT_WRITE ? FS_EXT4_RESERVE_WRITE : FS_EXT4_RESERVE_JOIN;
+}
+
 // After the call: `r` is its result, `n` the bytes of file data it wrote. Commits at the size
 // and block limits (the age is fs_background()'s). The result to give call_end().
 static int group_joined(int r, size_t n) {
@@ -406,10 +410,15 @@ static uint32_t time_hook(void) {
 // refusal leaves the call's work part done only if an earlier transaction of the call changed
 // something: lwext4 starts some that change nothing (a removal's outer one, ext4_dir_rm()'s
 // walk). The mount's trans_changed is the last transaction's until this one starts.
+// A call's later transactions ask for no more than FS_EXT4_RESERVE: the call holds blocks of its
+// own by then, and a refusal there would leave the card read-only.
 static int trans_hook(void) {
     if (call_trans && ext4_mount_fs(MP)->trans_changed)
         call_changed = true;
-    if (!room_for(call_reserve)) {
+    size_t reserve = call_reserve;
+    if (call_trans && reserve > FS_EXT4_RESERVE)
+        reserve = FS_EXT4_RESERVE;
+    if (!room_for(reserve)) {
         if (call_changed)
             call_refused_late = true;
         return ENOMEM;
@@ -888,7 +897,7 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         of |= O_TRUNC;                          // its own transactions, after the group's commit
     call_start();
     if (!at.ino)
-        group_join(GROUP_ALLOCS, FS_EXT4_RESERVE);  // a create joins; an emptying open doesn't
+        group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);  // a create joins; an emptying open doesn't
     struct ext4_inode_owner owner = made_by(who, false, flags);
     int r = ext4_fopen_owned(&h->f, path_a, of, &owner);
     if (!at.ino)
@@ -927,7 +936,7 @@ static fs_err_t e_write(fs_file_store_t *s, const void *buf, size_t n, size_t *p
         return FS_ROFS;
     size_t wc = 0;
     call_start();
-    group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_WRITE);
+    group_join(GROUP_ALLOCS, write_reserve(n));
     int r = ext4_fwrite(&h->f, buf, n, &wc);
     r = group_joined(r, wc);
     *put = wc;
@@ -953,7 +962,7 @@ static fs_err_t extend(e4_file_t *h, uint64_t pos) {
         size_t n = left < chunk ? (size_t)left : chunk;
         size_t wc = 0;
         call_start();
-        group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_WRITE);
+        group_join(GROUP_ALLOCS, write_reserve(n));
         int r = ext4_fwrite(&h->f, zeros, n, &wc);
         r = group_joined(r, wc);
         if (wc)
@@ -1241,7 +1250,7 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
     if (ro)
         return FS_ROFS;
     call_start();
-    group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_MKDIR);
+    group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
     struct ext4_inode_owner owner = made_by(who, true, flags);
     return call_end(group_joined(ext4_dir_mk_owned(path_a, &owner), 0), true);
 }
@@ -1451,7 +1460,7 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
         if (err != FS_OK)
             return err;
         call_start();
-        group_join(GROUP_FREES, FS_EXT4_RESERVE_REMOVE);
+        group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
         return call_end(group_joined(ext4_dir_rm(path_a), 0), true);
     }
     bool is_long = false;
@@ -1468,7 +1477,7 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
     call_start();
     if (is_long)                                // the full card's case: steps of its own
         return call_end(ext4_fremove(path_a), true);
-    group_join(GROUP_FREES, FS_EXT4_RESERVE_REMOVE);
+    group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_fremove(path_a), 0), true);
 }
 
@@ -1559,7 +1568,7 @@ static fs_err_t rename_(const fs_cred_t *who, const char *from, const char *to, 
         return FS_ROFS;
     // A plain rename joins: the file it names and the name commit together (decision 41).
     call_start();
-    group_join(GROUP_ALLOCS, FS_EXT4_RESERVE);
+    group_join(GROUP_ALLOCS, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_frename(path_a, path_b), 0), true);
 }
 
