@@ -20,6 +20,7 @@
 #include "core/random.h"
 #include "core/settings.h"
 #include "edit/edit.h"
+#include "edit/pager.h"
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
@@ -607,6 +608,7 @@ void stub_reset(void) {
     W.short_at_step = 0;
     W.short_from_call = W.free_calls = 0;
     W.budget = 0;
+    W.largest = 0;
     W.tls_session = 40 * 1024;
     W.tls_up = 0;
     W.opening_after_open = false;
@@ -761,11 +763,29 @@ void bigjob_end(const void *owner) {
 
 // --- the pager and the editor -----------------------------------------------------------------
 
+// The pager takes what the real one does for a text of 16 KB or more (edit/view.c, #1373), given
+// back at once: its state and its host's, then its window, which keeps the reserve in SRAM.
+#define PAGER_STATE (6 * 1024)
+
+void edit_view_file_need(size_t *state, size_t *window) {
+    *state = PAGER_STATE;
+    *window = heap_bulk_sram(PAGER_WINDOW);
+}
+
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
-    (void)sh;
-    (void)name;
-    W.views++;
-    snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+    W.short_from_call = 0;                  // that shortness is the command's, over by now
+    void *state = heap_alloc(HEAP_EDIT, PAGER_STATE);
+    void *window = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, PAGER_WINDOW);
+    if (window) {
+        W.views++;
+        snprintf(W.viewed, sizeof(W.viewed), "%s", path);
+    } else {
+        shell_eprintf(sh, "%s: not enough free memory for the pager (closing an SSH session "
+                          "may help)\n", name);
+        shell_job_failed(sh);
+    }
+    heap_release(HEAP_EDIT, window);
+    heap_release(HEAP_EDIT, state);
 }
 
 // The mail reader (mail/reader.c, tested in test_mail_reader.c): what the `mail` command passed.
@@ -812,6 +832,11 @@ size_t heap_free(void) {
         return used < W.budget ? W.budget - used : 0;
     }
     return W.heap_free;
+}
+
+size_t heap_largest_free(void) {
+    size_t n = heap_free();
+    return W.largest && W.largest < n ? W.largest : n;
 }
 
 bool random_bytes(void *ctx, uint8_t *out, size_t len) {
