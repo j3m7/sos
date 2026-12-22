@@ -1067,6 +1067,12 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 	 * may cut, by the block groups the blocks lie in too. */
 	uint64_t step_to;
 	r = ext4_fs_truncate_step(&inode_ref, new_size, &step_to);
+	/* A directory's removal is one transaction, as it was: its caller has
+	 * unlinked it already. ext4_dir_cut() shortens a long one before. */
+	if (ext4_inode_is_type(&fs->sb, inode_ref.inode,
+			       EXT4_INODE_MODE_DIRECTORY) &&
+	    inode_size <= new_size + CONFIG_MAX_TRUNCATE_SIZE)
+		step_to = new_size;
 	ext4_fs_put_inode_ref(&inode_ref);
 	if (r != EOK)
 		return r;
@@ -3869,6 +3875,55 @@ End:
 	ext4_block_cache_write_back(mp->fs.bdev, 0);
 	EXT4_MP_UNLOCK(mp);
 
+	return r;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_dir_cut(const char *mount_point, uint32_t index, bool *more)
+{
+	*more = false;
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp)
+		return ENOENT;
+	if (mp->fs.read_only)
+		return EROFS;
+
+	EXT4_MP_LOCK(mp);
+	struct ext4_sblock *sb = &mp->fs.sb;
+	uint64_t keep = (uint64_t)EXT4_DIR_DX_INIT_BCNT *
+			ext4_sb_get_block_size(sb);
+	struct ext4_inode_ref dir;
+	int r = ext4_trans_start(mp);
+	if (r != EOK)
+		goto Unlock;
+	r = ext4_fs_get_inode_ref(&mp->fs, index, &dir);
+	if (r != EOK)
+		goto Finish;
+	uint64_t size = ext4_inode_get_size(sb, dir.inode);
+	uint64_t step = keep;
+	if (!ext4_inode_is_type(sb, dir.inode, EXT4_INODE_MODE_DIRECTORY))
+		r = ENOTDIR;
+	else if (size > keep)
+		r = ext4_fs_truncate_step(&dir, keep, &step);
+	if (r == EOK && size > keep) {
+		/* Without the index each block is a list of entries by itself,
+		 * the index's own too, so that what is left is a whole, empty
+		 * directory. */
+		ext4_inode_clear_flag(dir.inode, EXT4_INODE_FLAG_INDEX);
+		dir.dirty = true;
+		r = ext4_fs_truncate_inode(&dir, step);
+		*more = step > keep;
+	}
+	int put = ext4_fs_put_inode_ref(&dir);
+	if (r == EOK)
+		r = put;
+Finish:
+	if (r != EOK)
+		ext4_trans_abort(mp);
+	else
+		r = ext4_trans_stop(mp);
+Unlock:
+	EXT4_MP_UNLOCK(mp);
 	return r;
 }
 

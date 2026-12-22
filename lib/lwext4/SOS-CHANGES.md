@@ -161,7 +161,15 @@ gives lwext4. `ext4_fs_truncate_step()` says how far one transaction may cut: at
 and at most `EXT4_TRUNCATE_STEP_META` bitmaps and descriptor blocks, with those of the extent
 tree's blocks the cut frees (`ext4_extent_at_or_before()`); always at least one block. A
 truncation that takes one such step stays in the caller's transaction, as one below the size did.
-Offer upstream as an option.
+A directory's removal stays one transaction whatever its blocks: `ext4_dir_cut()`, which the
+backend calls first, shortens a long empty one a step at a time, its index flag cleared so that
+what is left is a sound directory at every step. Offer upstream as an option.
+
+### `src/ext4_extent.c`: a cut that starts in a hole
+
+Found in review (#1513); offer upstream. `ext4_extent_remove_space()` did nothing when `from`
+lay in a hole, before the first extent or between two: a sparse file's blocks past it stayed
+mapped after a truncation, and leaked when the file was removed. It starts at the next extent now.
 
 ### `src/ext4.c`: a commit's error is returned
 

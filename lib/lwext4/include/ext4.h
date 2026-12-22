@@ -664,6 +664,14 @@ int ext4_removexattr(const char *path, const char *name, size_t name_len);
  * @return  Standard error code.*/
 int ext4_dir_rm(const char *path);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): one step of shortening directory
+ * `index`, which the caller knows to be empty, to the two blocks its removal
+ * starts from: a transaction, as large as ext4_fs_truncate_step() allows.
+ * *more: another is needed. Between two it is an empty directory without an
+ * index. Not for a volume with metadata_csum (an index block's checksum isn't
+ * where a list's is). */
+int ext4_dir_cut(const char *mount_point, uint32_t index, bool *more);
+
 /**@brief Rename/move directory.
  *
  * @param path     Source path.
