@@ -220,6 +220,7 @@ plan = {
     "busy": dict(env={"FAKE_BUSY_MOUNTS": "2"}),
     "wrong-kind": dict(env={"FAKE_FORMAT_CRYPT": "plain"}, args=["--format", "encrypted"]),
     "unmounted": dict(env={"FAKE_UNMOUNTED": "1"}),
+    "bench-psn": dict(env={"FAKE_BENCH_PSN": "0x00007777"}),
 }
 # Each holds the slot as Alice (lock.sh take, below); the runs are independent: side by side.
 lock = os.path.join(root, "tools/board/lock.sh")
@@ -315,7 +316,17 @@ check(r.status == 2 and "--card" in r.output and not r.sent, f"a card without 0x
 r = scenario("bad-clocks", who="Alice", args=["--clocks", "500"])
 check(r.status == 2 and "--clocks" in r.output and not r.sent, f"a clock under 1 MHz: {r.status} {r.output}")
 
+# a plain card's bench asks nothing, and is still a good run; the result line names the card
+r = R["plain"]
+check(r.status == 0 and "ANSWER yes" in r.sent and r.sent.count("ANSWER yes") == 1,
+      f"plain: one yes (the format's), none for the bench: status {r.status}, {r.sent}")
+check(all(x["status"] == "ok" for x in rows(r)), f"plain rows ok: {rows(r)}")
+# a result line from another card than --card fails the run
+r = R["bench-psn"]
+check(r.status != 0 and "the bench ran on card 0x00007777" in r.output, f"bench-psn: {r.status} {r.output[-400:]}")
+
 subprocess.run(["rm", "-rf", tmp])
 if failed == 0:
     print("card-bench: all passed")
 sys.exit(min(failed, 100))
+

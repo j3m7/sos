@@ -603,10 +603,19 @@ class CardBench:
             with open(os.path.join(self.card_dir, "results.txt"), "a") as f:
                 f.write(line + "\n")
         why = result_problem(res)
-        if not yes:
-            why = f"no bench question to answer: {scrub(out.strip()[-150:])!r}"
-        elif res is None:
+        if res is None:
             why = f"no result line: {scrub(out.strip()[-150:])!r}"
+        elif not yes and res.get("enc") != "plain":
+            # a plain card's bench asks nothing (sd_bench.c); any other card must have asked
+            why = f"no bench question to answer: {scrub(out.strip()[-150:])!r}"
+        else:
+            psn = res.get("cid_psn")
+            try:
+                same = psn is not None and int(psn, 16) == self.serial
+            except ValueError:
+                same = False
+            if not same:
+                why = f"the bench ran on card {psn}, not {self.a.card}"
         if why:
             self.fail_run(run, why)
         else:
@@ -644,9 +653,12 @@ class CardBench:
                 time.sleep(self.a.restore_poll)
 
         if self.default_khz:
-            out = retry(f"sd speed {mhz_arg(self.default_khz)}")
-            if not re.search(rf"SPI clock: {self.default_khz} kHz|SPI clock: \d+ kHz", out):
-                self.problems.append(f"the clock wasn't put back: {scrub(out.strip()[:150])!r}")
+            try:
+                out = retry(f"sd speed {mhz_arg(self.default_khz)}")
+                if not re.search(rf"SPI clock: {self.default_khz} kHz|SPI clock: \d+ kHz", out):
+                    self.problems.append(f"the clock wasn't put back: {scrub(out.strip()[:150])!r}")
+            except Exception as e:  # still mount: an unmounted card is worse than a slow one
+                self.problems.append(f"the clock wasn't put back: {e}")
         retry("sd mount")
         out, _ = self.cmd("sd info", honor_stop=False)
         info = parse_info(out)
@@ -824,6 +836,8 @@ def main(argv=None):
         print("card-bench: Ctrl-C: asking the running command to stop, then putting the card "
               "back (again: at once)", file=sys.stderr, flush=True)
     signal.signal(signal.SIGINT, on_sigint)
+    signal.signal(signal.SIGTERM, on_sigint)  # TaskStop / kill: put the card back too
+    signal.signal(signal.SIGHUP, on_sigint)
     return run.go()
 
 

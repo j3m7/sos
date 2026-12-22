@@ -124,17 +124,23 @@ def bench(inp, st):
         return
     q = fixture("bench-question.txt").splitlines(True)
     text = card_line() + "".join(q[1:])
-    if ENV.get("FAKE_IDLE_QUESTION"):
+    plain = st.get("crypt") == "plain"
+    if plain:  # like sd_bench.c: a plain card's free blocks hold nothing, so no question
+        out(card_line())
+    elif ENV.get("FAKE_IDLE_QUESTION"):
         ans = ask(inp, text + "Really? ")
         out("not benchmarked\n")
         return
-    question = ENV.get("FAKE_BENCH_QUESTION", "Benchmark the card? Type 'yes': ")
-    ans = ask(inp, text + question)
-    if ans != "yes" or ENV.get("FAKE_BENCH_QUESTION"):
-        out("not benchmarked\n")
-        return
+    if not plain:
+        question = ENV.get("FAKE_BENCH_QUESTION", "Benchmark the card? Type 'yes': ")
+        ans = ask(inp, text + question)
+        if ans != "yes" or ENV.get("FAKE_BENCH_QUESTION"):
+            out("not benchmarked\n")
+            return
     run = fixture("bench-run.txt").replace("khz=25000", f"khz={st['khz']}")
-    run = run.replace("0x00005948", SERIAL)
+    run = run.replace("0x00005948", ENV.get("FAKE_BENCH_PSN", SERIAL))
+    if plain:
+        run = run.replace("enc=encrypted", "enc=plain")
     if ENV.get("FAKE_HANG"):
         out(run.splitlines(True)[0])
         while True:
