@@ -22,6 +22,7 @@ static struct {
     size_t out_len, room, acked;        // room: bytes write() still takes
     bool ack_all;                       // everything is acknowledged at once
     int finish_fails;
+    bool write_fails;                   // though room() is true: lwIP is out of memory
 } io;
 
 static httpd_io_state_t io_poll(void *a) { (void)a; return io.state; }
@@ -44,7 +45,7 @@ static bool io_room(void *a, size_t n) { (void)a; return n <= io.room; }
 static bool io_write(void *a, const uint8_t *buf, size_t n) {
     (void)a;
     CHECK(!io.finished && !io.aborted);
-    if (n > io.room)
+    if (n > io.room || io.write_fails)
         return false;
     CHECK(io.out_len + n < sizeof(io.out));
     memcpy(io.out + io.out_len, buf, n);
@@ -205,7 +206,7 @@ TEST(refusals) {
     start("GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n");
     run();
     CHECK(starts("HTTP/1.1 421 "));
-    CHECK(strstr(body(), "sos.local") != NULL);
+    CHECK(!strcmp(body(), "421 Misdirected Request: use the board's address, or sos\n"));
     CHECK(!strstr(io.out, "evil"));
     ends_well();
     start("POST / HTTP/1.1\r\nHost: sos\r\nContent-Length: 3\r\n\r\nabc");
@@ -343,6 +344,7 @@ TEST(idle_ones_give_way) {
     CHECK_EQ(env.due, now + HTTPD_IDLE_US);
     CHECK(!pass(SEC));
     CHECK(io.aborted);
+    CHECK_EQ(stats.cut, 0);                             // nothing was asked: nothing was cut
     start("G");                                         // one that has begun to ask doesn't
     env.crowded = true;
     CHECK(pass(MS));
@@ -395,6 +397,69 @@ TEST(room_comes_back) {
     ends_well();
 }
 
+// room() is true and write() fails, again and again: the stall's limit ends it, though nothing is
+// waiting to be acknowledged. Waiting for room isn't the client's fault and has only the total.
+TEST(writes_that_never_work) {
+    start("GET / HTTP/1.0\r\n\r\n");
+    io.write_fails = true;
+    CHECK(pass(MS));
+    CHECK(pass(14 * SEC));
+    CHECK(!pass(2 * SEC));
+    CHECK(io.aborted);
+    start("GET / HTTP/1.0\r\n\r\n");                    // it works again in time
+    io.write_fails = true;
+    CHECK(pass(MS));
+    CHECK(pass(10 * SEC));
+    io.write_fails = false;
+    run();
+    CHECK(!strcmp(body(), "system"));
+    ends_well();
+}
+
+// A large file has a second more for each 8 KB.
+TEST(large_files_have_longer) {
+    static char big[40961];
+    memset(big, 'x', 40960);
+    start("GET /~alice/big.txt HTTP/1.0\r\n\r\n");
+    card_file("/home/alice/public_html/big.txt", big, ALICE_UID, 0644);
+    CHECK(pass(MS));
+    io.room = 0;
+    CHECK(pass(34 * SEC));
+    CHECK(!pass(2 * SEC));                              // 30 s and 5
+    CHECK(io.aborted);
+}
+
+// Someone writes the file between two chunks: waited for up to a second, then given up.
+TEST(busy_between_chunks) {
+    static char big[4001];
+    const char *path = "/home/alice/public_html/big.txt";
+    for (int quick = 0; quick < 2; quick++) {
+        memset(big, 'x', 4000);
+        start("GET /~alice/big.txt HTTP/1.0\r\n\r\n");
+        card_file(path, big, ALICE_UID, 0644);
+        CHECK(pass(MS) && pass(MS));
+        fs_file_t w;
+        CHECK_EQ(fs_open(&w, &FS_SYSTEM, path, FS_O_WRITE), FS_OK);
+        bool on = true;
+        for (int i = 0; i < 3 && on; i++) {
+            env.card = true;
+            env.due = UINT64_MAX;
+            on = httpd_conn_step(&c, &env, now);
+            CHECK(!on || env.due <= now + HTTPD_AGAIN_US);
+            now += quick ? 100 * MS : HTTPD_BUSY_US / 2;
+        }
+        fs_close(&w);
+        CHECK_EQ(on, quick == 1);
+        if (!on) {
+            CHECK(io.aborted);
+            continue;
+        }
+        run();                                          // opened to write, not written: the same file
+        CHECK(!strcmp(body(), big));
+        ends_well();
+    }
+}
+
 TEST(clients_that_never_close) {
     get("/~alice/vlm.json");
     CHECK(pass(MS));
@@ -415,6 +480,11 @@ TEST(clients_that_never_close) {
 
 TEST(lost_and_opening) {
     start("GET / HTTP/1.0\r\n\r\n");
+    io.state = HTTPD_IO_FAILED;
+    CHECK(!pass(MS));
+    CHECK_EQ(stats.cut, 0);                             // nothing had been read
+    start("GET / HT");
+    CHECK(pass(MS));
     io.state = HTTPD_IO_FAILED;
     CHECK(!pass(MS));
     CHECK_EQ(stats.cut, 1);
@@ -446,6 +516,9 @@ TEST_MAIN(
     RUN(idle_ones_give_way);
     RUN(clients_that_take_nothing);
     RUN(room_comes_back);
+    RUN(writes_that_never_work);
+    RUN(large_files_have_longer);
+    RUN(busy_between_chunks);
     RUN(clients_that_never_close);
     RUN(lost_and_opening);
 )

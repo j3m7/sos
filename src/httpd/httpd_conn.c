@@ -54,7 +54,8 @@ void httpd_conn_start(httpd_conn_t *c, const httpd_io_t *io, void *arg, http_req
 }
 
 static bool over(httpd_conn_t *c, httpd_env_t *env, bool cut) {
-    if (cut)
+    // A browser that closes a connection it never used isn't one cut short.
+    if (cut && (c->state > S_HEAD || (c->req && c->req->len)))
         env->stats->cut++;
     memset(c, 0, sizeof(*c));
     return false;
@@ -185,8 +186,8 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
     size_t cap = env->chunk_size, n;
     char body[128] = "";
     if (c->status == 421)
-        snprintf(body, sizeof(body), "421 %s: use the address, %s or %s.local\n", reason(421),
-                 env->hostname, env->hostname);
+        snprintf(body, sizeof(body), "421 %s: use the board's address, or %s\n", reason(421),
+                 env->hostname);
     else if (c->status != 200)
         snprintf(body, sizeof(body), "%u %s\n", c->status, reason(c->status));
     const char *type = c->status == 200 ? httpd_file_type(c->file->path)
@@ -225,16 +226,26 @@ static __attribute__((noinline)) size_t build(const httpd_conn_t *c, httpd_env_t
     return n + 2 + b;
 }
 
+// Write n bytes from the chunk, with room() asked before.
+static bool put(httpd_conn_t *c, httpd_env_t *env, size_t n, uint64_t now) {
+    c->failing = !c->io->write(c->arg, env->chunk, n);
+    if (c->failing)
+        due(env, now + HTTPD_AGAIN_US);
+    return !c->failing;
+}
+
 static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
     size_t n = build(c, env);
     if (!n) {                           // only a 301 can be too long; it was counted as one
         c->status = 414;
         n = build(c, env);
     }
-    if (!c->io->write(c->arg, env->chunk, n)) {
+    if (!c->io->room(c->arg, n)) {
         due(env, now + HTTPD_AGAIN_US);
         return false;
     }
+    if (!put(c, env, n, now))
+        return false;
     c->state = c->status == 200 && !c->head && c->file->size ? S_BODY : S_FINISH;
     return true;
 }
@@ -244,6 +255,7 @@ static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
     uint64_t left = c->file->size - c->at;
     size_t want = left < env->chunk_size ? (size_t)left : env->chunk_size, got = 0;
     if (!c->io->room(c->arg, want)) {   // before the card is read for nothing
+        c->trying = false;              // the file's second starts when it is asked for again
         due(env, now + HTTPD_AGAIN_US);
         return false;
     }
@@ -259,10 +271,8 @@ static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
         return false;
     }
     c->trying = false;
-    if (!c->io->write(c->arg, env->chunk, got)) {
-        due(env, now + HTTPD_AGAIN_US);
+    if (!put(c, env, got, now))
         return false;
-    }
     c->at += got;
     env->stats->bytes += got;
     if (c->at == c->file->size)
@@ -272,10 +282,11 @@ static bool send_body(httpd_conn_t *c, httpd_env_t *env, uint64_t now, bool *gon
     return c->state == S_FINISH;
 }
 
-// The limits on sending: false once one has run out.
+// The limits on sending: false once one has run out. The stall's clock runs while the client owes
+// an acknowledgement or lwIP takes nothing, not while other connections have the room.
 static bool in_time(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
     uint32_t acked = c->io->acked(c->arg);
-    if (acked != c->acked || c->io->drained(c->arg)) {
+    if (acked != c->acked || (c->io->drained(c->arg) && !c->failing)) {
         c->acked = acked;
         c->since = now;
     }

@@ -37,7 +37,7 @@ typedef struct {
 // The time limits (§7), in microseconds.
 #define HTTPD_HEAD_US   10000000u       // the head, from the start to its last byte
 #define HTTPD_IDLE_US  1000000u        // nothing asked yet, while others wait for a place
-#define HTTPD_STALL_US  15000000u       // with something sent and nothing acknowledged
+#define HTTPD_STALL_US  15000000u       // nothing acknowledged, or lwIP takes nothing
 #define HTTPD_TOTAL_US  30000000u       // the whole response, and
 #define HTTPD_RATE      8192u           //   a second more for each of these bytes
 #define HTTPD_LINGER_US 5000000u        // all acknowledged, until the client closes
@@ -70,6 +70,7 @@ typedef struct {
     void *arg;
     uint8_t state;
     bool head, trying;
+    bool failing;                       // write() failed though room() was true
     uint16_t status;
     uint32_t acked;
     uint64_t since, total_at, busy_since, at;

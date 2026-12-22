@@ -8,6 +8,9 @@
 
 #include "httpd/httpd_file.h"
 #include "httpd_card.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include <ext4.h>
+#endif
 
 static httpd_file_t f;
 
@@ -92,6 +95,44 @@ TEST(owners_and_modes) {
     card_own("/home/alice", ALICE_UID, 0770);
     CHECK_EQ(find("/~alice"), HTTPD_FILE_NONE);
 }
+
+// `user del alice`, then `user add alice`: the name is back with another uid, and what the first one
+// left behind isn't the second one's.
+TEST(a_name_used_again) {
+    card_new();
+    CHECK_EQ(find("/~alice/"), HTTPD_FILE_OK);
+    card_alice = BOB_UID;
+    CHECK_EQ(find("/~alice/"), HTTPD_FILE_NONE);
+    card_own("/home/alice", BOB_UID, 0700);
+    card_own("/home/alice/public_html", BOB_UID, 0755);
+    CHECK_EQ(find("/~alice/"), HTTPD_FILE_NONE);        // the page is still the first one's
+}
+
+#ifdef SOS_EXT4_TWIN_TEST
+// SOS makes no links, but a card written elsewhere can have them: refused in the middle and at the
+// end, though the owner is right and nobody else can write them.
+TEST(links) {
+    card_new();
+    card_file("/home/alice/public_html/plots/index.html", "plots", ALICE_UID, 0644);
+    static const struct { const char *to, *at, *ask; } link[] = {
+        {"/home/alice/public_html/plots", "/home/alice/public_html/dir", "/~alice/dir/a.txt"},
+        {"/home/alice/public_html/plots", "/home/alice/public_html/dir2", "/~alice/dir2/"},
+        {"/home/alice/secret", "/home/alice/public_html/s.txt", "/~alice/s.txt"},
+        {"vlm.json", "/home/alice/public_html/v.json", "/~alice/v.json"},
+    };
+    for (size_t i = 0; i < sizeof(link) / sizeof(*link); i++) {
+        CHECK_EQ(ext4_fsymlink(link[i].to, link[i].at), 0);
+        CHECK_EQ(ext4_owner_set(link[i].at, ALICE_UID, ALICE_UID), 0);
+        CHECK_EQ(ext4_mode_set(link[i].at, 0755), 0);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, link[i].at, &st), FS_OK);
+        CHECK_EQ(st.kind, FS_KIND_LINK);
+        CHECK_EQ(st.uid, ALICE_UID);
+        CHECK_EQ(find(link[i].ask), HTTPD_FILE_NONE);
+        CHECK(strstr(f.why, "isn't a") != NULL);
+    }
+}
+#endif
 
 TEST(the_systems_directory) {
     card_new();
@@ -194,6 +235,10 @@ TEST_MAIN(
     RUN(served);
     RUN(not_there);
     RUN(owners_and_modes);
+    RUN(a_name_used_again);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(links);
+#endif
     RUN(the_systems_directory);
     RUN(busy_and_down);
     RUN(reading);

@@ -21,10 +21,11 @@
 
 static const fs_cred_t card_creds[] = {{.uid = ALICE_UID, .gid = ALICE_UID},
                                        {.uid = BOB_UID, .gid = BOB_UID}};
+static int card_alice = ALICE_UID;      // alice's uid now: another after `user del` and `user add`
 static bool card_no_record;             // the table of credentials is full
 
 int files_user_uid(const char *name) {
-    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? ALICE_UID
+    return !strcmp(name, "root") ? 0 : !strcmp(name, "alice") ? card_alice
            : !strcmp(name, "bob") ? BOB_UID : -1;
 }
 const fs_cred_t *files_cred_own(uint16_t uid) {
@@ -48,6 +49,7 @@ static void card_new(void) {
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     card_no_record = false;
+    card_alice = ALICE_UID;
     card_own("/", 0, 0755);
     card_dir("/home", 0, 0755);
     card_dir("/var", 0, 0755);

@@ -20,11 +20,14 @@
 #define SLOTS (HTTPD_CONNS + HTTPD_WAITING)
 #define RX_SIZE (2 * TCP_MSS)           // the receive window too, so what comes always fits
 #define WAIT_US 30000000u
-// What all of the server's connections may have on its way together: MEM_SIZE counts on it
-// (config/lwipopts.h). While others are served, one has at most half, so that a client that has
-// gone away can't stop everybody until its time runs out.
-#define SEND_ALL (4 * TCP_MSS)
+// What all of the server's connections may have queued together, in lwIP's memory: MEM_SIZE counts
+// on it (config/lwipopts.h, which says what the 80 are). One has at most half, also when it is alone:
+// a client that goes away then can't stop those who come after it until its time runs out.
+#define SEG_EXTRA 80
+#define SEND_ALL (4 * (TCP_MSS + SEG_EXTRA))
 #define SEND_ONE (SEND_ALL / 2)
+// The least segment size served, IPv4's own least: a client that asks for less is reset.
+#define SEG_MIN 536
 
 typedef struct {
     enum { FREE, WAITING, TAKEN } use;
@@ -59,6 +62,14 @@ static void forget_if_over(slot_t *s) {
         forget(s);
 }
 
+// lwIP lock held: reset the connection, and let the loop find it lost.
+static void reset(slot_t *s) {
+    struct tcp_pcb *pcb = s->pcb;
+    forget(s);
+    s->lost = true;
+    tcp_abort(pcb);
+}
+
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
     slot_t *s = arg;
     (void)err;
@@ -72,6 +83,13 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) 
         tcp_recved(pcb, p->tot_len);
         pbuf_free(p);
         return ERR_OK;
+    }
+    // A waiting connection's request stays with lwIP, in one packet buffer at most.
+    if (!s->rx && pbuf_clen(p) > 1) {
+        pbuf_free(p);                   // lwIP doesn't, after ERR_ABRT
+        reset(s);
+        loop_wake(WAKE_HTTPD);
+        return ERR_ABRT;
     }
     if (!s->rx || p->tot_len > RX_SIZE - (s->rx_len - s->rx_at))
         return ERR_MEM;                 // lwIP keeps it and offers it again
@@ -282,19 +300,29 @@ static void io_discard(void *io) {
     heap_release(HEAP_HTTP, rx);
 }
 
-// lwIP lock held: may s have n more bytes on their way?
-static bool has_room(const slot_t *s, size_t n) {
-    uint32_t all = 0, mine = s->sent - s->acked;
-    bool alone = true;
-    for (unsigned i = 0; i < SLOTS; i++) {
-        if (slots[i].use != TAKEN)
-            continue;
-        all += slots[i].sent - slots[i].acked;
-        if (&slots[i] != s)
-            alone = false;
+// lwIP lock held: what s has queued takes this much of lwIP's memory.
+static uint32_t queued(const slot_t *s) {
+    return s->pcb ? s->sent - s->acked + (uint32_t)tcp_sndqueuelen(s->pcb) * SEG_EXTRA : 0;
+}
+
+// lwIP lock held: may s have n more bytes on their way? One whose segments would be too small is
+// reset here (tcp_write() has the same sum).
+static bool has_room(slot_t *s, size_t n) {
+    if (!s->pcb)
+        return false;
+    uint32_t seg = s->pcb->snd_wnd_max / 2;
+    if (seg > s->pcb->mss)
+        seg = s->pcb->mss;
+    if (seg < SEG_MIN) {
+        reset(s);
+        return false;
     }
-    return s->pcb && all + n <= SEND_ALL && (alone || mine + n <= SEND_ONE) &&
-           tcp_sndbuf(s->pcb) >= n;
+    uint32_t all = 0, cost = (uint32_t)(n + (n + seg - 1) / seg * SEG_EXTRA);
+    for (unsigned i = 0; i < SLOTS; i++)
+        all += queued(&slots[i]);
+    // With nothing queued it may start whatever that takes, or small segments would never fit.
+    return all + cost <= SEND_ALL && tcp_sndbuf(s->pcb) >= n &&
+           (s->sent == s->acked || queued(s) + cost <= SEND_ONE);
 }
 
 static bool io_room(void *io, size_t n) {

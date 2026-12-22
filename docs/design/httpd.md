@@ -227,6 +227,12 @@ that.
 the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
 it again at its next tick, within 50 ms, as sshd does.
 
+A segment refused that way may hold **one** packet buffer; a waiting connection that offers more is
+reset.
+
+**Segment size.** A client whose segments would be under 536 bytes, IPv4's least, is reset, and the
+send budget counts each segment's 80 bytes besides its data.
+
 **Closing.** lwIP answers `tcp_close()` with a reset if the application hasn't taken all the data, and
 again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So:
 
@@ -264,16 +270,16 @@ connections inherit and, unlike sshd's, keep, so if the pool does fill, an outgo
 **lwIP's send memory.** `MEM_SIZE` is 32,000 bytes and its comment accounts for 26,180. All of the
 server's connections together may have 4 segments queued (4 x 1,540 = 6,160 bytes), and
 `MEM_SIZE` grows by that much. The budget is shared, so four downloads take no more than one.
-While others have slots, one connection may have at most half of it: a client that has gone away holds
-its share for up to 15 s, and would otherwise stop them all.
+One connection may have at most half of it, also when it is alone: a client that goes away holds its
+share for up to 15 s, and would otherwise stop all who come after it.
 
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|
 | Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
 | Heap, started and idle | the rules (step 4), under 1 KB |
-| Heap, per connection | about 2.5 KB: the head's buffer, then the path and the file's identity (*estimate*) |
+| Heap, per connection | 2.5 KB: the head's buffer, the path and the file's identity; and 2.9 KB more to receive with, until the head is in |
 | Heap, while any is open | the chunk buffer, 2.9 KB |
-| **Heap, 4 connections** | **about 13 KB** (*estimate*) |
+| **Heap, 4 connections** | **13 KB sending, 24 KB at most** (all 4 heads still coming in) |
 
 So it fits both boards. A connection is taken only while the heap's 64 KB reserve stays free;
 otherwise it gets a 503 from static text.
@@ -284,7 +290,7 @@ this mistake:
 | Limit | First figure |
 |---|---|
 | the head, from getting a slot to its last byte | 10 s, then 408 |
-| no byte acknowledged while sending | 15 s, then abort |
+| no byte acknowledged while sending, or lwIP takes none | 15 s, then abort |
 | the whole response | 30 s plus 1 s for each 8 KB, then abort |
 | all acknowledged, until the client closes | 5 s, then abort |
 
@@ -395,7 +401,8 @@ HTTPS. They would also need the users' pages kept apart from any page with right
   refusals one by one (owner, group's and others' write bit on each part of the path, the read
   bit, a link in the middle and at the end, `user del` and `user add` with the same name); a file
   replaced, cut and removed between chunks; a replace that succeeds during a transfer; every time
-  limit with a fake clock; no memory at each allocation.
+  limit with a fake clock; no memory at each allocation; and the whole server over the SDK's own lwIP
+  with a simulated client (`test_httpd_tcp`): waiting, closing, the send budget and the packet buffers.
 - **Fuzzers:** `fuzz_http_req`, `fuzz_httpd_path` (whatever comes out has no `..`, no empty
   segment and no NUL) and, in step 4, `fuzz_httpd_conf`.
 - **Board (step 2),** since timing and the network are the risk: the solver's page in a real

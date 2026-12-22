@@ -10,12 +10,12 @@ DESCRIPTION
     Serves files over plain HTTP on port 80 to anyone on the network, with
     no login. It is off until root starts it, and off again after a reboot.
 
-        http://sos.local/~alice/plot.html   /home/alice/public_html/plot.html
-        http://sos.local/plot.html          /var/www/plot.html
+        http://sos/~alice/plot.html   /home/alice/public_html/plot.html
+        http://sos/plot.html          /var/www/plot.html
 
-    ('sos' is the board's name, see 'hostname'.) /var/www is root's. A
-    directory shows its index.html; there are no listings. To publish a
-    page:
+    'sos' is the board's name (see 'hostname'), if your network knows it;
+    its address always works. /var/www is root's. A directory shows its
+    index.html; there are no listings. To publish a page:
 
         sos$ mkdir ~/public_html
         sos$ cp plot.html ~/public_html
@@ -49,9 +49,10 @@ WHAT IS SERVED
     middle of the old one sees a failed load, never half of each.
 
 WHAT IT ANSWERS TO
-    The board's address, its name, and its name with '.local'. Any other
-    name gets 421: it stops a web site from pointing its own name at the
-    board to read it through a visitor's browser.
+    The board's address, its name, and its name with '.local' where the
+    network has one (the board doesn't announce it). Any other name, a
+    router's 'sos.lan' too, gets 421: it stops a web site from pointing its
+    own name at the board to read it through a visitor's browser.
 
 LIMITS
     GET and HEAD only. 4 connections at once, and 2 more may wait. A

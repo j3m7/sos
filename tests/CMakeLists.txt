@@ -2855,6 +2855,18 @@ sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
+# The web server whole, over the real lwIP above.
+if (TARGET lwip_host)
+    add_executable(test_httpd_tcp test_httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd.c
+        ${SOS_ROOT}/src/httpd/httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd_conn.c
+        ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
+        ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+    target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_link_libraries(test_httpd_tcp PRIVATE lwip_host)
+    add_test(NAME httpd_tcp COMMAND test_httpd_tcp)
+endif()
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
     sos_ext4_twin(test_man_install)
