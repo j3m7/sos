@@ -2678,7 +2678,7 @@ TEST(read_says_why_the_seen_mark_was_refused) {
     synced();
     W.short_from_call = 3;                      // room for the lookup's two, none for the change
     CHECK(MAIL("mail", "read", ACCOUNT, "3"));
-    CHECK(strstr(W.err, "mail read: not marked seen: not enough free memory") != NULL);show_output();
+    CHECK(strstr(W.err, "mail read: not marked seen: not enough free memory") != NULL);
     CHECK_EQ(W.views, 1u);
     CHECK_EQ(W.failed, 0u);
     stub_done();

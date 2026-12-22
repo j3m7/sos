@@ -299,16 +299,20 @@ const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, con
     // (FS_NOTDIR; FS_NOPATH for a directory missing).
     fs_err_t ofr = fs_open(f, who, targets_file, FS_O_READ);
     if (ofr != FS_OK && ofr != FS_NOENT && ofr != FS_NOPATH && ofr != FS_NOTDIR) {
-        why = "the move targets file can't be read";
+        why = fs_strerror(ofr);
         goto out;
     }
     if (ofr == FS_OK) {
         uint64_t size = fs_size(f);
         size_t got = 0;
-        fs_err_t err = size <= MAIL_TARGETS_FILE_MAX ? fs_read(f, text, (size_t)size, &got)
-                                                     : FS_ACCES;
+        bool fits = size <= MAIL_TARGETS_FILE_MAX;
+        fs_err_t err = fits ? fs_read(f, text, (size_t)size, &got) : FS_OK;
         fs_close(f);
-        n = err == FS_OK ? mail_targets_parse(text, got, names) : -1;
+        if (err != FS_OK) {
+            why = fs_strerror(err);
+            goto out;
+        }
+        n = fits ? mail_targets_parse(text, got, names) : -1;
     }
     if (n < 0) {
         why = "the move targets file isn't valid";

@@ -437,10 +437,39 @@ TEST(an_unreadable_target_map_refuses_the_move) {
     fs_file_t held;
     CHECK_EQ(fs_open(&held, &FS_SYSTEM, TARGETS, FS_O_WRITE), FS_OK);
     const char *why = mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL);
-    CHECK(why && strstr(why, "can't be read"));
+    CHECK(why && !strcmp(why, "in use by another command"));
     fs_close(&held);
     CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
     CHECK(mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+}
+
+// A map the card won't open or read is refused with the card's reason (#1371); only contents that
+// break the rules are "isn't valid".
+TEST(a_target_map_the_card_refuses_says_why) {
+    fresh();
+    three();
+    int index = -1;
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Archive", &index, NULL, NULL) == NULL && index == 0);
+    static const fs_mem_op_t at[] = {FS_MEM_OPEN, FS_MEM_READ};
+    for (size_t k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+        index = -1;
+        fs_mem_fail(at[k], 1, FS_NOMEM);
+        const char *why = mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL);
+        fs_mem_fail(at[k], 0, FS_OK);
+        CHECK(why && !strcmp(why, "not enough memory for the file system") && index == -1);
+    }
+    CHECK(mail_targets_add(&FS_USER, TARGETS, "Work", &index, NULL, NULL) == NULL && index == 1);
+    static char big[MAIL_TARGETS_FILE_MAX + 1];         // too large: refused unread
+    memset(big, 'a', sizeof(big));
+    const struct {
+        const char *text;
+        size_t n;
+    } bad[] = {{"no newline", 10}, {big, sizeof(big)}};
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        CHECK_EQ(fs_mem_put(TARGETS, bad[k].text, bad[k].n), FS_OK);
+        const char *why = mail_targets_add(&FS_ROOT, TARGETS, "Work", &index, NULL, NULL);
+        CHECK(why && !strcmp(why, "the move targets file isn't valid"));
+    }
 }
 
 TEST(a_move_with_an_awkward_name) {
@@ -806,6 +835,7 @@ int main(void) {
     RUN(a_long_awkward_target_and_many_moves);
     RUN(no_trash_leaves_deletes_pending);
     RUN(an_unreadable_target_map_refuses_the_move);
+    RUN(a_target_map_the_card_refuses_says_why);
     RUN(a_move_with_an_awkward_name);
     RUN(self_targets_come_back);
     RUN(a_move_into_the_trash_being_synced);
