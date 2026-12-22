@@ -1,0 +1,91 @@
+# Testing policy
+
+What to test, when, and what not to repeat. The commands are in
+[development.md](development.md#before-a-pull-request). When another document disagrees with
+this one, this one holds.
+
+## In short
+
+| When | Run | Not |
+|---|---|---|
+| Writing, and fixing what a review found | the tests of what changed (`just test-build`, `ctest --test-dir build-tests -R <name>`) | the whole suite |
+| The review has passed, narrow change | the affected tests and `just lint`, then one push | `just pr-ready` |
+| The review has passed, broad or risky change | `just pr-ready`, once, then one push | a push per fix |
+| On the pull request | CI's required checks | the same checks again by hand |
+| Only hardware can show it | a [board run](#board-runs) | one for every PR |
+| An issue was fixed | a targeted board run that shows it is gone | the whole board run again |
+| `main` moved under the PR | [nothing, if unrelated](#merging) | a new CI round for every commit |
+| Long-term stability is at risk | a [soak](#soaks) | a soak for any other change |
+
+## The order
+
+1. Write the change and commit it locally, running only the tests it affects.
+2. An independent review reads the local commit, before any full run and before a push.
+   Fixes go back to the same reviewer, again with only the affected tests.
+3. When the review has passed, on the final commit:
+   - **a narrow change** (one area, its own tests cover it): the affected tests and `just lint`.
+     CI runs the rest.
+   - **a broad or risky one** (many areas, a shared header or format, storage, security, the
+     build): `just pr-ready`, once.
+
+   Push only if the checks passed: read their own exit status, not a pipe's.
+4. Open the PR, wait for CI, merge.
+
+**One full suite at a time on a machine.** `just test` and `just pr-ready` take every core, and
+the ext4 tests about 600 MB each: four at once ran a 31 GB machine out of memory, and an overlap
+slowed the machine enough to end a soak. An agent working for another runs its own tests
+only. Cap a test's output and time (`timeout 300 ... 2>&1 | tail -c 4000`).
+
+## The slow ext4 sweeps
+
+37 host tests cut the power after every write of a workload, or fail every allocation in it.
+They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
+(`tests/CMakeLists.txt`).
+
+- `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
+  program is built from: `tools/test-changed.py` asks ninja, so no list needs keeping. A change to
+  mail's sync runs mail's sweeps; one to `src/fs/fs.c` runs those over the file layer; one to
+  `src/shell/shell.c` runs none. When it can't tell, all of them run.
+- **Every push to `main` and the nightly run do them all**, so a release's commit always has.
+  What a pull request can miss is a sweep broken through a header outside `src/fs`,
+  `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
+  merge. A red `main` is fixed or reverted before anything else merges.
+- One sweep, `fs_ext4_cuts_staged`, and every other ext4 test run on every change.
+- `just test` runs everything; `just test -LE sweep` leaves the sweeps out.
+- A new test that takes over about 20 s of a core by sweeping gets the label (`sos_sweep()`).
+
+## Board runs
+
+A board run is optional. Do one when the point of the change, or its main risk, is where host
+tests can't reach: timing, drivers, DMA, flash, boot, memory placement, a screen. Otherwise skip
+it, and say in the PR that it was skipped and why.
+
+When there is one:
+
+- on the reviewed commit.
+- on the Release image, `build-release/sos.bin` (`just build release`), from a committed tree. The
+  Debug image only when the PR says why.
+- holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
+- smoke plus the feature's own checks for a feature; for a fix, only the targeted run below. Either
+  from a checkout with current `main`'s `tools/board/`.
+
+**After fixing an issue** that shows on a board, a targeted run verifies the fix: reproduce what
+failed, and see that it no longer does. It checks that issue, not everything again.
+
+## Soaks
+
+A soak is for a change that might risk long-term stability: large file system changes, the
+scheduler, clocks and the like. Other changes don't get one.
+
+## Merging
+
+A PR merges when its review has passed (a re-check included, if something was pushed after it) and
+every required check is green. Fetch `main` just before.
+
+If `main` has moved since that CI run, look at what it gained (`git log -p HEAD..origin/main`):
+
+- **Unrelated:** merge. Its commits change no file the PR changes, and neither side changes a
+  function, type, format or build setting the other uses. `main`'s own CI run tests the result.
+- **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
+
+Watch `main`'s run after merging: a failure there comes first.
