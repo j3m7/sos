@@ -303,9 +303,15 @@ the card stays unmounted: 'sd mount' mounts it again
 
 It reads what is in use and judges one structure at a time: the groups' counts and bitmaps, every
 inode and where its blocks lie, every directory and the inodes its entries name. Each problem is a
-line (50 at most, then a count) and the command fails. It doesn't find a block two files claim,
-space nothing uses, wrong link counts or a directory cut off from the root: `e2fsck` on a computer
-does. A card whose journal has changes to replay is refused (`sd mount` replays them);
+line (50 at most, then a count) and the command fails. That is the light check, on both boards.
+
+On the Pico Plus 2 W it is the **full check**, and its summary says so. It also finds blocks two files
+hold (and names them), space in use that nothing holds, wrong link counts, files no directory
+names, and directories cut off from the root. It keeps tables for the whole card in PSRAM, about
+2.5 MB for 64 GB; when they don't fit it says so and makes the light check. On the Pico 2 W
+`e2fsck` on a computer finds those.
+
+A card whose journal has changes to replay is refused (`sd mount` replays them);
 `sd check force` checks it as it is, for a card that can't be mounted. The `sd-check` row of
 `health full` repeats the last result.
 

@@ -50,7 +50,7 @@ main_moved "a shared test list"   WARN "tests/CMakeLists.txt"   "top tests/CMake
 main_moved "a shared document"    WARN "docs/a.md"              "top docs/a.md" "end docs/a.md"
 main_moved "a conflict in it"     FAIL "they conflict"          "echo x >docs/a.md" "echo y >docs/a.md"
 main_moved "a shared source"      FAIL "both changed src/a.c:"  "top src/a.c" "end src/a.c"
-main_moved "a library's document" FAIL "lib/a/README.md"        "top lib/a/README.md" "end lib/a/README.md"
+main_moved "a library's document" WARN "lib/a/README.md"        "top lib/a/README.md" "end lib/a/README.md"
 main_moved "the build file"       FAIL "both changed CMakeLists.txt:" "top CMakeLists.txt" "end CMakeLists.txt"
 main_moved "a source and a test list" FAIL "both changed src/a.c:" \
     "top src/a.c; top tests/CMakeLists.txt" "end src/a.c; end tests/CMakeLists.txt"

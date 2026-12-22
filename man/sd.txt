@@ -59,11 +59,16 @@ DESCRIPTION
     'sd check' checks the file system of an unmounted card ('sd unmount'
     first), reading only what is in use and writing nothing. It says each
     thing wrong, up to 50 lines, then how many there were, and leaves the
-    card unmounted. It looks at one structure at a time: the groups' counts
-    and bitmaps, every inode in use and where its blocks are, and every
-    directory and what its entries name. It doesn't find a block that two
-    files claim, space marked in use that nothing uses, wrong link counts,
-    or a directory cut off from the root; e2fsck on a computer does. Files
+    card unmounted. The light check looks at one structure at a time: the
+    groups' counts and bitmaps, every inode in use and where its blocks
+    are, and every directory and what its entries name. The full check, on
+    a board with PSRAM (the Pico Plus 2 W), also finds blocks that two
+    files hold, space marked in use that nothing holds, wrong link counts,
+    files that no directory names, and directories cut off from the root;
+    with a light check only, e2fsck on a computer does. The full one needs
+    about 2.5 MB of PSRAM in one piece for a 64 GB card; without it the
+    light check runs, and says so. Where damage hides part of the volume,
+    the full check says what it couldn't judge. Files
     are named by inode number ('debugfs -R "ncheck <n>"' on a computer
     gives the path). Damage, or the volume's error flag, fails the command.
     A card with changes in its journal still to replay isn't checked: 'sd
