@@ -113,7 +113,8 @@ DESCRIPTION
     script: nil at Ctrl-D; nil and why with nobody to ask, as in the
     background, in a pipe or in a shell script; Ctrl-C stops the script;
     the prompt is one line, 80 bytes at most, an answer 256; an SSH
-    connection that drops leaves the question for 'attach');
+    connection that drops leaves the question for 'attach', while piped
+    input that ends gives nil once, and asking again stops the script);
     sos.screen.open() (the whole terminal for menus and forms: s:row(r,
     spans) with attributes such as "bold red on_blue", s:cursor(r, c),
     s:key([seconds]) gives keys by name ("up", "enter", "C-s", "a",

@@ -40,8 +40,8 @@ At the prompt (`>`), each line runs as you enter it, in one Lua state for the wh
 variables and loaded modules stay. An expression's value is printed (`> 2^10` prints `1024.0`),
 and a statement that isn't finished continues on the next line (`>>`). Ctrl-C interrupts the
 running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exit`, leaves. Lines
-typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
-works too. When the session's memory is full (128 KB, see
+typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\n' | ssh -T sos`
+works too: the end of the input leaves the prompt, as Ctrl-D does. When the session's memory is full (128 KB, see
 [Limits and internals](#limits-and-internals)), a line that can't get room even for its own text
 prints "not enough memory" and the prompt goes on; while a variable keeps that memory, every line
 does, and leaving the prompt gives it all back.
@@ -262,8 +262,10 @@ if answer == "y" then print(sos.remove("/var/log/" .. name)) end
   is kept detached with its question open, as with any open question. [`attach`](../man/attach.txt)
   shows the question again, `lua stop` from another shell stops the script, and a detached
   shell nobody attaches to is ended after 30 minutes, the script with it. Until then no other
-  script can start. Piped input that runs out before the script's questions do
-  (`echo 'lua ask.lua' | ssh -T sos`) ends this way too.
+  script can start.
+- **Piped input that runs out** before the script's questions do (`echo 'lua ask.lua' | ssh -T
+  sos`) returns `nil`, as Ctrl-D does, and the script goes on to its end. If it asks again it is
+  stopped. A last answer without a newline is not used.
 - **An answer** is at most 256 bytes. A longer one is refused (`answer over 256 bytes; not
   used`) and the script stops.
 - **Nobody to ask** returns `nil` and why at once, and the script goes on: a background script

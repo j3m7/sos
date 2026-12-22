@@ -1785,8 +1785,7 @@ static void ssh_session_service(ssh_session_t *ss)
 	/* After the client's EOF, end the session once the shell has consumed all input (it reads
 	   rb_in after every service pass) and finished what it's doing (`busy`: a command still
 	   running, or input it has read but not run yet), sending any output it produced first. */
-	if (ss->cstate == CS_CONNECT && ss->eof_received && !ss->busy &&
-	    ssh_ringbuffer_used(&ss->rb_in) == 0 && wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
+	if (!ss->busy && ssh_session_input_ended(ss)) {
 		ssh_session_disconnect(ss);
 		return;
 	}
@@ -1953,6 +1952,13 @@ static bool session_moved(const session_progress_t *was, const ssh_session_t *ss
 	session_progress_t now = session_progress(ss);
 	return now.cstate != was->cstate || now.tcp_in != was->tcp_in || now.in != was->in ||
 	       now.out != was->out || now.sent != was->sent;
+}
+
+bool ssh_session_input_ended(const ssh_session_t *ss)
+{
+	return ss && ss->cstate == CS_CONNECT && ss->eof_received &&
+	       ssh_ringbuffer_used(&ss->rb_in) == 0 &&
+	       wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0;
 }
 
 bool ssh_session_input_ready(const ssh_session_t *ss)

@@ -4649,6 +4649,22 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
     }
 }
 
+bool shell_input_ended(shell_t *sh) {
+    if (!sh->ask.fn || shell_fg_busy(sh))
+        return false;
+    if (sh->hist.search.on)
+        search_end(sh, false);
+    lineedit_clear(&sh->le);            // no Enter came: half an answer is not one
+    pend_drop(sh);
+    shown_forget(sh);
+    sh->in.keys = (keys_t)KEYS_INIT;          // nor half an escape sequence, which would take the key
+    char key = sh->ask.eof ? 0x04 : 0x03;
+    sh->input_over = true;
+    process_input(sh, &key, 1);
+    sh->input_over = false;
+    return true;
+}
+
 // Raw input mode: decode the bytes into keys for the job. Enter is '\r' whichever of CR, LF or
 // CRLF the terminal sends.
 static void raw_keys(shell_t *sh, const char *buf, size_t n) {

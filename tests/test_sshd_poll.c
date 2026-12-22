@@ -273,6 +273,38 @@ TEST(input_held_back_for_output_isnt_waiting) {
     (void)loop_pass_begin();
 }
 
+// The client's EOF counts as the end of the input once the shell has read everything before it,
+// and `busy` (a question that hasn't heard it yet, #1155) keeps the session until then.
+TEST(input_ends_once_the_shell_has_read_it_all) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    CHECK(!ssh_session_input_ended(ss));
+    channel_data("last\r");
+    uint8_t b[8], *p = b;
+    *p++ = 96;                                      // CHANNEL_EOF
+    p = put32(p, 0);
+    msg(b, (size_t)(p - b));
+    deliver();
+    fake_irq();
+    for (int i = 0; i < 4; i++)
+        ssh_server_service(sh_server());
+    CHECK(ss->eof_received);
+    CHECK(!ssh_session_input_ended(ss));            // "last" is still unread
+    CHECK(ssh_session_read(ss, buf, sizeof(buf)) > 0);
+    CHECK(ssh_session_input_ended(ss));
+    ss->busy = true;
+    ssh_server_service(sh_server());
+    CHECK(ss->cstate == CS_CONNECT);
+    ss->busy = false;
+    ssh_server_service(sh_server());
+    CHECK(ss->cstate != CS_CONNECT);
+    CHECK(!ssh_session_input_ended(ss));
+    end();
+    (void)loop_pass_begin();
+}
+
 TEST_MAIN(
     RUN(an_idle_session_gets_no_work_from_the_poll);
     RUN(a_send_short_of_heap_with_nothing_in_flight_is_retried_by_the_poll);
@@ -281,4 +313,5 @@ TEST_MAIN(
     RUN(a_peer_not_logged_in_wakes_with_the_gapped_class);
     RUN(queued_packets_all_reach_the_shell_in_one_pass);
     RUN(input_held_back_for_output_isnt_waiting);
+    RUN(input_ends_once_the_shell_has_read_it_all);
 )
