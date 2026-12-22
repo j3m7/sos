@@ -148,7 +148,6 @@ else
     while IFS= read -r f; do
         both+=" $f"
         case $f in
-            src/* | config/* | lib/*) strict+=" $f" ;;
             tests/* | tools/* | docs/* | *.md | justfile) ;;
             *) strict+=" $f" ;;
         esac
