@@ -188,7 +188,7 @@ default:
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`.
+commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`/`unzip`.
 Nothing needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
@@ -391,7 +391,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   built for the host (`wolfssh_host`).
 - **Files:** the file commands and paths (`files`, `path`), long jobs (`bigjob`), checksums
   (`sums`, `sums_parse`, `sha256hw`), gzip (`gz`, `gzw`, `gzip`), tar (`tar`, `tar_parse`,
-  `tar_write`, against fixtures from GNU tar and Python's tarfile), SD card encryption
+  `tar_write`, against fixtures from GNU tar and Python's tarfile), zip (`unzip`), SD card encryption
   (`sdcrypt`, cross-checked against `tools/host/sdcrypt.c`; needs the wolfSSL source and
   OpenSSL's development files, and is skipped with a warning without them), card faults
   (`sdfault`), and lwext4 under SOS's format parameters and shape check (`ext4`,

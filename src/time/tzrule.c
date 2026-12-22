@@ -196,6 +196,11 @@ tzrule_local_t tzrule_at(const tzrule_t *r, int64_t t) {
     return t >= end && t < start ? std : dst;               // southern: dst across new year
 }
 
+int64_t tzrule_from_local(const tzrule_t *r, int64_t local) {
+    int64_t std = local - r->std_off, dst = local - r->dst_off;
+    return tzrule_at(r, std).dst && tzrule_at(r, dst).dst ? dst : std;
+}
+
 void tzrule_format_offset(int32_t offset, char *buf, unsigned buflen) {
     char sign = offset < 0 ? '-' : '+';
     uint32_t a = offset < 0 ? (uint32_t)-(int64_t)offset : (uint32_t)offset;

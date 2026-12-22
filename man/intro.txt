@@ -237,10 +237,10 @@ PATTERNS
 
     Patterns are expanded only where a path is expected: the paths of cat, cd,
     cp, du, edit, grep, gunzip, gzip, head, ls, mkdir, more, mv, rm, sha1sum,
-    sha256sum, sha512sum, tail, tar, wc and zcat, and the file of '>', '>>'
-    and '| tee'. Elsewhere '*' and '?'
-    are text: 'echo what?', a URL, Lua code, grep's text, an option. Quote or
-    escape one to keep it as it is: 'cat "*"'.
+    sha256sum, sha512sum, tail, tar, unzip, wc and zcat, and the file of
+    '>', '>>' and '| tee'. Elsewhere '*' and '?' are text: 'echo what?', a
+    URL, Lua code, grep's text, an option. Quote or escape one to keep it as
+    it is: 'cat "*"'.
 
     A pattern that matches nothing is passed on as typed, and the command
     refuses it: 'cat: *.log: no such file'. A match that starts with '-' or

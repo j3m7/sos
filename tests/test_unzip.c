@@ -1,0 +1,718 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/files/unzip.c and zip_parse.c: unzip -l and unzip as the shell runs them,
+// over the file layer's backend in memory and again over ext4, with the real extract.c, gz.c and
+// zlib. The archives: Python's and bsdtar's (tests/data/archives/zip/), and ones made here, whole
+// or damaged in one field. The decisions of #1505 each have a test.
+
+#include <zlib.h>
+
+#include "files/gz.h"
+#include "test.h"
+#include "time/tzshow.h"
+#include "unzip_host.h"
+
+#define T_FIXTURES 1772600767       // 2026-03-04 05:06:07 UTC (make-archive-fixtures.sh)
+#define DOS_DATE   ((2026 - 1980) << 9 | 3 << 5 | 4)    // 2026-03-04
+#define DOS_TIME   (5 << 11 | 6 << 5 | 8 / 2)           // 05:06:08
+#define T_DOS      1772600768
+
+// --- making archives ----------------------------------------------------------------------------
+
+typedef struct {
+    const char *name;
+    size_t name_len;                // 0: strlen(name)
+    const char *data;               // NULL: ""
+    size_t len;                     // 0: strlen(data)
+    int method;
+    uint16_t flags;
+    uint8_t host;                   // 0 DOS, 3 Unix
+    uint16_t mode;                  // the Unix mode
+    bool no_date;                   // DOS date 0
+    const void *extra;
+    size_t extra_len;
+    // Damage: added to what the directory would say.
+    uint32_t crc_add, size_add, packed_add, offset_add;
+    int cut;                        // bytes the deflate stream loses
+} zspec_t;
+
+static uint8_t zip[1 << 20];
+static size_t zip_len;
+static size_t zip_dir;              // where the directory starts
+static size_t zip_end;              // and the end record
+
+static void put(const void *p, size_t n) {
+    if (n)
+        memcpy(zip + zip_len, p, n);
+    zip_len += n;
+}
+
+static void put16(uint32_t v) {
+    uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
+    put(b, 2);
+}
+
+static void put32(uint32_t v) {
+    put16(v & 0xffff);
+    put16(v >> 16);
+}
+
+static void set16(size_t at, uint32_t v) {
+    zip[at] = (uint8_t)v;
+    zip[at + 1] = (uint8_t)(v >> 8);
+}
+
+static void set32(size_t at, uint32_t v) {
+    set16(at, v & 0xffff);
+    set16(at + 2, v >> 16);
+}
+
+static size_t deflated(const void *data, size_t len, uint8_t *to, size_t cap) {
+    z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree};     // zlib has none here (Z_SOLO)
+    CHECK_EQ(deflateInit2(&z, 9, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY), Z_OK);
+    z.next_in = (Bytef *)(uintptr_t)data;
+    z.avail_in = (uInt)len;
+    z.next_out = to;
+    z.avail_out = (uInt)cap;
+    CHECK_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+    size_t n = cap - z.avail_out;
+    deflateEnd(&z);
+    return n;
+}
+
+static void put_end(size_t entries, const char *comment) {
+    zip_end = zip_len;
+    put32(0x06054b50);
+    put16(0);
+    put16(0);
+    put16((uint32_t)entries);
+    put16((uint32_t)entries);
+    put32((uint32_t)(zip_end - zip_dir));
+    put32((uint32_t)zip_dir);
+    put16((uint32_t)strlen(comment));
+    put(comment, strlen(comment));
+}
+
+static void make(const zspec_t *s, size_t n) {
+    static uint32_t offset[70000];
+    static uint8_t packed[1 << 19];
+    zip_len = 0;
+    for (size_t pass = 0; pass < 2; pass++) {
+        if (pass)
+            zip_dir = zip_len;
+        for (size_t i = 0; i < n; i++) {
+            const zspec_t *e = &s[i];
+            const char *data = e->data ? e->data : "";
+            size_t len = e->len ? e->len : strlen(data);
+            size_t name_len = e->name_len ? e->name_len : strlen(e->name);
+            size_t plen = len;
+            const void *p = data;
+            if (e->method == 8) {
+                plen = deflated(data, len, packed, sizeof(packed)) - (size_t)e->cut;
+                p = packed;
+            }
+            uint32_t crc = (uint32_t)crc32(0, (const Bytef *)data, (uInt)len);
+            if (!pass)
+                offset[i] = (uint32_t)zip_len;
+            put32(pass ? 0x02014b50 : 0x04034b50);
+            if (pass)
+                put16(20u | (uint32_t)e->host << 8);
+            put16(20);
+            put16(e->flags);
+            put16((uint32_t)e->method);
+            put16(e->no_date ? 0 : DOS_TIME);
+            put16(e->no_date ? 0 : DOS_DATE);
+            put32(crc + e->crc_add);
+            put32((uint32_t)plen + e->packed_add);
+            put32((uint32_t)len + e->size_add);
+            put16((uint32_t)name_len);
+            put16(pass ? (uint32_t)e->extra_len : 0);
+            if (pass) {
+                put16(0);
+                put16(0);
+                put16(0);
+                put32((uint32_t)e->mode << 16);
+                put32(offset[i] + e->offset_add);
+            }
+            put(e->name, name_len);
+            if (pass)
+                put(e->extra, e->extra_len);
+            else
+                put(p, plen);
+        }
+    }
+    put_end(n, "");
+}
+
+static void store(void) {
+    CHECK_EQ(fs_mem_put("/a.zip", zip, zip_len), FS_OK);
+}
+
+// --- the card -----------------------------------------------------------------------------------
+
+static void setup(void) {
+    host_setup();
+    tzshow_source(NULL);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/out"), FS_OK);
+}
+
+static bool stat_of(const char *path, fs_stat_t *st) {
+    return fs_stat(&FS_SYSTEM, path, st) == FS_OK;
+}
+
+static bool has(const char *path) {
+    fs_stat_t st;
+    return stat_of(path, &st);
+}
+
+static bool holds(const char *path, const void *data, size_t len) {
+    static uint8_t buf[1 << 20];
+    size_t n = 0;
+    return has(path) && fs_mem_get(path, buf, sizeof(buf), &n) == FS_OK && n == len &&
+           !memcmp(buf, data, len);
+}
+
+static bool text(const char *path, const char *want) {
+    return holds(path, want, strlen(want));
+}
+
+static unsigned entries_in(const char *dir) {
+    fs_dir_t d;
+    fs_stat_t st;
+    unsigned n = 0;
+    if (fs_opendir(&d, &FS_SYSTEM, dir) != FS_OK)
+        return 0;
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        n++;
+    fs_closedir(&d);
+    return n;
+}
+
+static uint8_t *fixture(const char *name, size_t *len) {
+    static uint8_t buf[1 << 20];
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", ARCHIVES_DIR, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "%s: can't open\n", path);
+        exit(1);
+    }
+    *len = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return buf;
+}
+
+#define CHECK_HAS(want) do {                                                                \
+        CHECK(strstr(out, (want)));                                                         \
+        if (!strstr(out, (want)))                                                           \
+            fprintf(stderr, "  output: \"%s\"\n  wanted in it: \"%s\"\n", out, (want));     \
+    } while (0)
+#define CHECK_NOT(text) CHECK(!strstr(out, (text)))
+
+// The archive in `zip` is refused with `why`, by -l and by an extraction, with nothing made.
+static void refused(const char *why) {
+    char line[160];
+    snprintf(line, sizeof(line), "unzip: %s\n", why);
+    for (int k = 0; k < 2; k++) {
+        setup();
+        store();
+        run(k ? "unzip /a.zip -d /out" : "unzip -l /a.zip");
+        CHECK(!strcmp(out, line));
+        if (strcmp(out, line))
+            fprintf(stderr, "  output: \"%s\"\n  wanted: \"%s\"\n", out, line);
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(entries_in("/out"), 0);
+        CHECK(released());
+    }
+}
+
+static void extract(const zspec_t *s, size_t n) {
+    setup();
+    make(s, n);
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(released());
+}
+
+// --- tests --------------------------------------------------------------------------------------
+
+TEST(the_table_follows_the_rule) {
+    const shell_cmd_t *const tables[] = {unzip_commands, NULL};
+    CHECK(shell_tables_check(tables) == NULL);
+}
+
+TEST(archives_other_programs_made) {
+    static const char *const files[] = {"zip/python.zip", "zip/bsdtar.zip", "zip/stream.zip"};
+    for (size_t k = 0; k < sizeof(files) / sizeof(files[0]); k++) {
+        size_t n;
+        setup();
+        uint8_t *d = fixture(files[k], &n);
+        CHECK_EQ(fs_mem_put("/a.zip", d, n), FS_OK);
+        run("unzip /a.zip -d /out");
+        CHECK_HAS("3 files, ");
+        CHECK_HAS(", 0 skipped: ");
+        CHECK_NOT("stopped");
+        CHECK_EQ(failed_calls, 0);
+        d = fixture("text.txt", &n);
+        CHECK(holds("/out/dir/lines.txt", d, 10000));
+        d = fixture("random.bin", &n);
+        CHECK(holds("/out/dir/random.bin", d, 3000));
+        CHECK(holds("/out/dir/sub/empty", "", 0));
+        fs_stat_t st;
+        CHECK(stat_of("/out/dir/lines.txt", &st));
+        CHECK(st.mtime == T_FIXTURES || st.mtime == T_FIXTURES + 1 || st.mtime == T_FIXTURES - 1);
+        CHECK(released());
+        run("unzip -l /a.zip");
+        CHECK_HAS("-        10000  2026-03-04 05:06");
+        CHECK_HAS("  dir/lines.txt\n");
+        CHECK_HAS("3 files, ");
+        CHECK(released());
+    }
+}
+
+TEST(stored_and_deflated_across_buffers) {
+    static char big[300000];
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (char)(i * 7 + i / 251 + (i >> 11) * (i % 13));
+    zspec_t s[] = {
+        {.name = "s.bin", .data = big, .len = sizeof(big)},
+        {.name = "d.bin", .data = big, .len = sizeof(big), .method = 8},
+        {.name = "empty", .method = 8},
+        {.name = "d4096", .data = big, .len = 4096, .method = 8},
+        {.name = "s8192", .data = big, .len = 8192},
+        {.name = "last", .data = "end\n", .method = 8},
+    };
+    extract(s, 6);
+    CHECK(holds("/out/s.bin", big, sizeof(big)));
+    CHECK(holds("/out/d.bin", big, sizeof(big)));
+    CHECK(holds("/out/empty", "", 0));
+    CHECK(holds("/out/d4096", big, 4096));
+    CHECK(holds("/out/s8192", big, 8192));
+    CHECK(text("/out/last", "end\n"));
+    CHECK_HAS("6 files, 0 directories, 0 skipped: ");
+    CHECK_HAS(" from ");
+    CHECK_EQ(failed_calls, 0);
+}
+
+TEST(the_words) {
+    zspec_t s = {.name = "f", .data = "new"};
+    static const char *const bad[] = {
+        "unzip", "unzip -l", "unzip -x /a.zip", "unzip /a.zip /b.zip", "unzip /a.zip -d",
+        "unzip -l -o /a.zip", "unzip -l /a.zip -d /out"};
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        setup();
+        make(&s, 1);
+        store();
+        run(bad[k]);
+        CHECK_HAS("usage: unzip -l <archive>");
+        CHECK_EQ(failed_calls, 1);
+    }
+    run("unzip -f /a.zip");
+    CHECK(!strcmp(out, "unzip: use -o to overwrite\n"));
+    run("unzip /none.zip");
+    CHECK_HAS("unzip: /none.zip: ");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(released());
+    run("unzip /a.zip -d /none");
+    CHECK(!strcmp(out, "unzip: /none: no such directory\n"));
+    strcpy(sh.cwd, "/out");                 // without -d: the working directory
+    run("unzip ../a.zip");
+    CHECK(text("/out/f", "new"));
+}
+
+TEST(an_existing_file_needs_o) {
+    zspec_t s = {.name = "f", .data = "new"};
+    setup();
+    make(&s, 1);
+    store();
+    CHECK_EQ(fs_mem_put("/out/f", "old", 3), FS_OK);
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("unzip: f: exists (-o replaces it)\n");
+    CHECK_HAS("0 files, 0 directories, 1 skipped");
+    CHECK(text("/out/f", "old"));
+    run("unzip -o /a.zip -d /out");
+    CHECK_HAS("1 files, 0 directories, 0 skipped");
+    CHECK(text("/out/f", "new"));
+    CHECK_EQ(entries_in("/out"), 1);
+}
+
+TEST(unsafe_names) {
+    zspec_t s[] = {
+        {.name = "../up", .data = "x"},
+        {.name = "/abs", .data = "abs"},
+        {.name = "a\0b", .name_len = 3, .data = "x"},
+        {.name = "win\\sub\\f", .data = "w"},
+        {.name = "unix\\f", .data = "u", .host = 3, .mode = 0100644},
+        {.name = "caf\xe9:?", .data = "latin"},
+        {.name = "ok", .data = "ok"},
+    };
+    extract(s, 7);
+    CHECK_HAS("unzip: ../up: unsafe path\n");
+    CHECK_HAS("unzip: a: not a valid name\n");
+    CHECK_HAS("unzip: removing leading / from names\n");
+    CHECK_HAS("5 files, 2 directories, 2 skipped: ");
+    CHECK(!has("/up") && !has("/abs"));
+    CHECK(text("/out/abs", "abs"));
+    CHECK(text("/out/win/sub/f", "w"));     // '\' from Windows is a '/'
+    CHECK(text("/out/unix\\f", "u"));       // and from Unix, a character
+    CHECK(text("/out/caf\xe9:?", "latin")); // not UTF-8: its bytes
+    CHECK(text("/out/ok", "ok"));
+    static char longest[70000];
+    memset(longest, 'n', sizeof(longest));
+    longest[60000] = '\0';
+    zspec_t l[] = {{.name = longest, .data = "x"}, {.name = "after", .data = "y"}};
+    extract(l, 2);
+    CHECK_HAS("name too long");
+    CHECK(text("/out/after", "y"));
+}
+
+TEST(what_is_skipped) {
+    zspec_t s[] = {
+        {.name = "link", .data = "/etc/passwd", .host = 3, .mode = 0120777},
+        {.name = "secret", .data = "x", .flags = 1},
+        {.name = "bz", .data = "x", .method = 12},
+        {.name = "odd", .data = "x", .method = 77},
+        {.name = "ok", .data = "ok"},
+    };
+    extract(s, 5);
+    CHECK_HAS("unzip: link: link skipped (SOS makes no links)\n");
+    CHECK_HAS("unzip: secret: encrypted\n");
+    CHECK_HAS("unzip: bz: bzip2 compression is not supported\n");
+    CHECK_HAS("unzip: odd: its compression method is not supported\n");
+    CHECK_EQ(entries_in("/out"), 1);
+    run("unzip -l /a.zip");
+    CHECK_HAS("  link  (link skipped (SOS makes no links))\n");
+    CHECK_HAS("  secret  (encrypted)\n");
+    CHECK_HAS("  ok\n");
+}
+
+TEST(modes) {
+    zspec_t s[] = {
+        {.name = "x", .data = "x", .host = 3, .mode = 0106755},     // set-uid and set-gid too
+        {.name = "ro", .data = "x", .host = 3, .mode = 0100400},
+        {.name = "plain", .data = "x"},
+        {.name = "d/", .host = 3, .mode = 0040700},
+        {.name = "e/"},
+    };
+    extract(s, 5);
+    fs_stat_t st;
+    CHECK(stat_of("/out/x", &st) && (st.mode & 07777) == 0755);
+    CHECK(stat_of("/out/ro", &st) && (st.mode & 07777) == 0400);
+    CHECK(stat_of("/out/plain", &st) && (st.mode & 07777) == 0644);
+    CHECK(stat_of("/out/d", &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0700);
+    CHECK(stat_of("/out/e", &st) && st.kind == FS_KIND_DIR && (st.mode & 07777) == 0755);
+    CHECK_HAS("3 files, 2 directories, 0 skipped");
+}
+
+static const char *zone(void) {
+    return "PST8PDT,M3.2.0,M11.1.0";
+}
+
+TEST(dates) {
+    static const uint8_t ut[] = {'U', 'T', 5, 0, 1, 0xbf, 0xbd, 0xa7, 0x69};    // T_FIXTURES
+    // 2026-03-04 05:06:07 UTC in 100 ns since 1601.
+    uint64_t ft = (uint64_t)(T_FIXTURES + 11644473600ll) * 10000000u;
+    uint8_t ntfs[36] = {0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0};
+    memcpy(ntfs + 12, &ft, 8);
+    zspec_t s[] = {
+        {.name = "dos", .data = "x"},
+        {.name = "ut", .data = "x", .extra = ut, .extra_len = sizeof(ut)},
+        {.name = "ntfs", .data = "x", .extra = ntfs, .extra_len = sizeof(ntfs)},
+        {.name = "none", .data = "x", .no_date = true},
+    };
+    extract(s, 4);
+    fs_stat_t st;
+    CHECK(stat_of("/out/dos", &st));
+    CHECK_EQ(st.mtime, T_DOS);              // no zone: UTC
+    CHECK(stat_of("/out/ut", &st));
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK(stat_of("/out/ntfs", &st));
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    CHECK_HAS("unzip: an entry's date can't be read");
+    run("unzip -l /a.zip");
+    CHECK_HAS("(date unreadable)");
+
+    setup();                                // the same in a zone: only the DOS date moves
+    tzshow_source(zone);
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(stat_of("/out/dos", &st));
+    CHECK_EQ(st.mtime, T_DOS + 8 * 3600);
+    CHECK(stat_of("/out/ut", &st));
+    CHECK_EQ(st.mtime, T_FIXTURES);
+    tzshow_source(NULL);
+}
+
+TEST(bad_data_is_deleted_and_the_rest_extracted) {
+    static char data[20000];
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i * i >> 5);
+    const struct {
+        zspec_t s;
+        const char *why;
+    } cases[] = {
+        {{.crc_add = 1}, "CRC error: the data is corrupt"},
+        {{.crc_add = 1, .method = 8}, "CRC error: the data is corrupt"},
+        {{.size_add = 1, .method = 8}, "damaged: its data and its size disagree"},
+        {{.size_add = (uint32_t)-1, .method = 8}, "damaged: its data and its size disagree"},
+        {{.size_add = 1}, "damaged: its data and its size disagree"},
+        {{.cut = 5, .method = 8}, "damaged: its data ends early"},
+        {{.offset_add = 1}, "damaged: its data isn't where it should be"},
+    };
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        zspec_t s[] = {{.name = "a", .data = "a"}, cases[k].s, {.name = "b", .data = "b"}};
+        s[1].name = "bad";
+        s[1].data = data;
+        s[1].len = sizeof(data);
+        extract(s, 3);
+        char line[128];
+        snprintf(line, sizeof(line), "unzip: bad: %s\n", cases[k].why);
+        CHECK_HAS(line);
+        CHECK_HAS("2 files, 0 directories, 1 skipped: 2 bytes ");
+        CHECK_NOT("stopped");
+        CHECK_EQ(failed_calls, 1);
+        CHECK(text("/out/a", "a") && text("/out/b", "b"));
+        CHECK_EQ(entries_in("/out"), 2);
+    }
+    // A byte of the stream changed: whatever inflate says, or the CRC.
+    zspec_t s[] = {{.name = "bad", .data = data, .len = sizeof(data), .method = 8},
+                   {.name = "b", .data = "b"}};
+    make(s, 2);
+    for (size_t at = 40; at < zip_dir - 40; at += 997) {
+        setup();
+        zip[at] ^= 0x55;
+        store();
+        run("unzip /a.zip -d /out");
+        zip[at] ^= 0x55;
+        CHECK(!has("/out/bad"));
+        CHECK(text("/out/b", "b"));
+        CHECK_EQ(entries_in("/out"), 1);
+        CHECK(released());
+    }
+}
+
+TEST(a_damaged_archive_is_refused_before_anything_is_made) {
+    zspec_t s[] = {{.name = "a", .data = "aaaa"}, {.name = "b", .data = "bbbb"}};
+    make(s, 2);
+    size_t whole = zip_len;
+    for (size_t cut = 1; cut <= whole; cut++) {     // cut anywhere: its end is missing
+        zip_len = whole - cut;
+        if (cut < 23 || cut % 7 == 0)
+            refused("not a zip archive, or its end is missing");
+    }
+    make(s, 2);
+    s[1].offset_add = 100000;
+    make(s, 2);
+    refused("damaged: an entry lies outside the archive");
+    s[1].offset_add = 0;
+    s[1].packed_add = 1000;
+    make(s, 2);
+    refused("damaged: an entry lies outside the archive");
+    s[1].packed_add = 0;
+    make(s, 2);
+    zip[zip_dir] = 'X';
+    refused("damaged: its directory can't be read");
+    make(s, 2);
+    set16(zip_end + 8, 1);
+    set16(zip_end + 10, 1);
+    refused("damaged: its directory has more entries than it says");
+    make(s, 2);
+    set16(zip_end + 8, 3);
+    set16(zip_end + 10, 3);
+    refused("damaged: its directory can't be read");
+    make(s, 2);
+    set32(zip_end + 12, 0x7fffffff);
+    refused("damaged: its directory isn't where it should be");
+    make(s, 2);
+    set16(zip_end + 4, 1);
+    refused("archives split over several files are not supported");
+}
+
+TEST(entries_that_share_their_data_are_refused) {
+    // Many entries for the same bytes: a zip bomb's way to be small.
+    static char data[30000];
+    static zspec_t s[50];
+    static char names[50][8];
+    for (int i = 0; i < 50; i++) {
+        snprintf(names[i], sizeof(names[i]), "f%d", i);
+        s[i] = (zspec_t){.name = names[i], .data = i ? "" : data, .len = i ? 0 : sizeof(data)};
+    }
+    make(s, 50);
+    size_t at = zip_dir;
+    uint32_t crc = (uint32_t)crc32(0, (const Bytef *)data, sizeof(data));
+    for (int i = 0; i < 50; i++) {
+        set32(at + 16, crc);
+        set32(at + 20, sizeof(data));
+        set32(at + 24, sizeof(data));
+        set32(at + 42, 0);
+        at += 46 + strlen(names[i]);
+    }
+    refused("damaged: its entries overlap");
+}
+
+TEST(zip64_only_when_needed) {
+    static const uint8_t field[] = {1, 0, 8, 0, 0, 0, 0, 0, 1, 0, 0, 0};
+    zspec_t s[] = {{.name = "a", .data = "aaaa", .extra = field, .extra_len = sizeof(field)}};
+    // The records are there, and nothing needs them.
+    make(s, 1);
+    uint8_t rec[76] = {0};
+    memcpy(rec, "PK\6\6", 4);
+    memcpy(rec + 56, "PK\6\7", 4);
+    memmove(zip + zip_end + 76, zip + zip_end, 22);
+    memcpy(zip + zip_end, rec, 76);
+    zip_len += 76;
+    size_t end = zip_end + 76;
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(text("/out/a", "aaaa"));
+    set16(end + 8, 0xffff);                 // the count needs them
+    set16(end + 10, 0xffff);
+    refused("Zip64 archives are not supported");
+    s[0].size_add = UINT32_MAX - 4;         // a size does
+    make(s, 1);
+    refused("Zip64 archives are not supported");
+}
+
+TEST(a_comment_and_bytes_before_the_archive) {
+    static char comment[65001];
+    memset(comment, 'c', 65000);
+    zspec_t s[] = {{.name = "a", .data = "aaaa"}, {.name = "b", .data = "bbbb", .method = 8}};
+    make(s, 2);
+    zip_len = zip_end;
+    put_end(2, comment);
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(text("/out/a", "aaaa") && text("/out/b", "bbbb"));
+    make(s, 2);                             // a program in front: the offsets don't count it
+    memmove(zip + 5000, zip, zip_len);
+    memset(zip, 'P', 5000);
+    zip_len += 5000;
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(text("/out/a", "aaaa") && text("/out/b", "bbbb"));
+    CHECK(released());
+    make(NULL, 0);                          // no entries at all
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("0 files, 0 directories, 0 skipped");
+    CHECK_EQ(failed_calls, 0);
+}
+
+TEST(many_entries_across_the_directorys_window) {
+    static zspec_t s[900];
+    static char names[900][40];
+    for (int i = 0; i < 900; i++) {
+        snprintf(names[i], sizeof(names[i]), "a-longer-name-for-the-entry-%d", i);
+        s[i] = (zspec_t){.name = names[i], .data = names[i], .method = i % 2 ? 8 : 0};
+    }
+    setup();
+    make(s, 900);
+    store();
+    run("unzip -l /a.zip");
+    CHECK_HAS("900 files, 0 directories: ");
+    CHECK_HAS("a-longer-name-for-the-entry-899\n");
+    CHECK(released());
+    s[0].name = "d/x";
+    make(s, 200);
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("200 files, 1 directories, 0 skipped");
+    CHECK(text("/out/a-longer-name-for-the-entry-199", names[199]));
+    CHECK(text("/out/d/x", names[0]));
+}
+
+TEST(stopped_and_short_of_room) {
+    static char big[400000];
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (char)(i * 31 >> 3);
+    zspec_t s[] = {{.name = "a", .data = "a"}, {.name = "big", .data = big, .len = sizeof(big)}};
+    setup();
+    make(s, 2);
+    store();
+    tick = 20000;                           // a step for each piece of work
+    cancel_after = 20;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("stopped: Ctrl-C\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(text("/out/a", "a"));
+    CHECK_EQ(entries_in("/out"), 1);        // no .part
+    CHECK(released());
+
+    setup();
+    store();
+    tick = 20000;
+    swap_after = 20;
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+    CHECK(released());
+
+    setup();
+    heap_free_now = 40 * 1024;
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("unzip: not enough memory: needs ");
+    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(entries_in("/out"), 0);
+
+    setup();
+    store();
+    CHECK(bigjob_try_begin("tar", NULL) == NULL);
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("busy: tar is running in another shell\n");
+    bigjob_end(NULL);
+}
+
+TEST(a_full_card_stops_the_run) {
+    static char big[400000];
+    zspec_t s[] = {{.name = "a", .data = "a"},
+                   {.name = "big", .data = big, .len = sizeof(big), .method = 8}};
+    setup();
+    make(s, 2);
+    store();
+    uint64_t total = 0, room = 0;
+    CHECK_EQ(fs_space(&total, &room), FS_OK);
+    fs_mem_set_capacity((size_t)(total - room) + 200000);
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("stopped: card full\n");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(text("/out/a", "a"));
+    CHECK_EQ(entries_in("/out"), 1);
+    CHECK(released());
+}
+
+TEST(the_archive_itself_is_never_written) {
+    zspec_t s[] = {{.name = "a.zip", .data = "x"}};
+    setup();
+    make(s, 1);
+    store();
+    run("unzip -o /a.zip");
+    CHECK_HAS("unzip: a.zip: is the archive itself\n");
+    CHECK(holds("/a.zip", zip, zip_len));
+}
+
+TEST_MAIN(
+    RUN(the_table_follows_the_rule);
+    RUN(archives_other_programs_made);
+    RUN(stored_and_deflated_across_buffers);
+    RUN(the_words);
+    RUN(an_existing_file_needs_o);
+    RUN(unsafe_names);
+    RUN(what_is_skipped);
+    RUN(modes);
+    RUN(dates);
+    RUN(bad_data_is_deleted_and_the_rest_extracted);
+    RUN(a_damaged_archive_is_refused_before_anything_is_made);
+    RUN(entries_that_share_their_data_are_refused);
+    RUN(zip64_only_when_needed);
+    RUN(a_comment_and_bytes_before_the_archive);
+    RUN(many_entries_across_the_directorys_window);
+    RUN(stopped_and_short_of_room);
+    RUN(a_full_card_stops_the_run);
+    RUN(the_archive_itself_is_never_written);
+    fs_mem_reset();
+)

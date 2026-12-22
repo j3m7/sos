@@ -453,8 +453,8 @@ includes, no SOS warnings).
   archive starts with gzip's magic (`gz.c`), feeds the parser, or hands an entry or its data to
   `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
   over ext4.
-- **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, so
-  that `unzip` (#1505) can use the same rules; `tar x` is its one caller today. A file's data goes
+- **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
+  `tar x` and `unzip`. A file's data goes
   to its `<name>.part`. Each file is renamed into place by `files_install_part()`
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create is tested by the layer, and the archive itself
@@ -503,6 +503,19 @@ includes, no SOS warnings).
   stream cut (`the archive is incomplete`, `shell_job_failed()`). The summary line and every
   message go through `shell_eprintf()`/`shell_ewrite()`; with `v` the names do too when the
   archive is the output (#365, as GNU tar does), and are output otherwise (`say()`).
+
+## `unzip.c`, `zip_parse.c`: unzip
+
+[Design](../../docs/design/archives.md) §11.
+
+- **`zip_parse.c` (pure C):** the end record, a directory entry and a local header read from bytes
+  the caller has. An entry comes out with its kind, sizes, date, mode and, when it can't be
+  extracted, why (`refused`).
+- **`unzip.c`:** the command, as a shell job: the end record looked for from the end back, the
+  directory checked whole, then each entry listed or handed to `extract.c` (as `tar x`), its data
+  stored or through `gz.c` without gzip's header. A file whose size or CRC-32 is wrong is dropped
+  (`extract_file_drop()`) and the run goes on. `tests/test_unzip.c` runs it over the card in memory
+  and over ext4, `tests/fuzz/fuzz_unzip.c` on any input (`tests/unzip_host.h` is both's shell).
 
 ## `stage.c`: staged writes and the sweep at mount (pure C over the file layer, host tested)
 

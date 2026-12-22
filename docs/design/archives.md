@@ -1,4 +1,4 @@
-# Download, checksums, gzip and tar: design note
+# Download, checksums, gzip, tar and zip: design note
 
 > **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
 > serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
@@ -603,3 +603,33 @@ Reviewer's review of #266 (2026-11-27):
 - Plain http only in `fetch` (§3.3): the hash is the check there and nowhere else.
 - Added: the `Location` limits (§3.1), the one-at-a-time rule (§5.2), `-C` must exist and pax
   names follow the same rules (§6.3), how to try `FF_USE_CHMOD` (§6.5).
+
+## 11. unzip
+
+#1505, decided 2026-12-22; built the same day. Listing and extracting only: making a .zip is out of
+scope.
+
+- **Commands:** `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]`. `-o` replaces existing
+  files, as in Info-ZIP's; `-f` ("freshen" there, overwrite in SOS's `tar`) is refused with a hint.
+  `-d` must exist, as `tar`'s `-C`.
+- **A file, not a pipe:** sizes and offsets come from the central directory at the archive's end.
+  The local headers can leave the sizes to a record after the data (a .zip written to a pipe), so
+  they are read only for where the data starts.
+- **Two passes over the directory,** 4 KB of it in memory at a time. The first checks every entry
+  before anything is created: whole, inside the archive, not Zip64, and all the entries' data with
+  a header each no larger than what is before the directory. That last sum is how entries that
+  share their data (a zip bomb of overlapping entries) are found with no list of extents. Bytes
+  before the archive (a self-extracting program) and after it are accepted.
+- **Zip64** is refused only when a count, size or offset needs it.
+- **Data:** stored, or raw inflate (`gz_init_raw()`), never past the directory's size; its size and
+  CRC-32 checked. Bad data costs that entry, not the run: the others don't depend on it (a gzipped
+  tar has to stop). The line then counts as failed.
+- **Entries** go through `files/extract.c`, as `tar x`'s (§6.3 to §6.5). Encrypted ones, other
+  methods, links and devices are skipped. A name keeps its bytes, whatever its character set
+  (#1426); `\` counts as `/` only in an entry made on DOS or Windows that has no `/`.
+- **Dates:** the UTC time of the `UT` or NTFS extra field, else the DOS date in the board's zone
+  (`tzrule_from_local()`; an hour the clock skips or shows twice is standard time).
+- **Modes:** the Unix bits when the entry has them, else 0644 and 0755.
+- **Tests:** `tests/test_unzip.c` over the card in memory and ext4, on python's and bsdtar's
+  archives and on ones made with one field wrong; `tests/fuzz/fuzz_unzip.c` runs the whole command
+  on anything.
