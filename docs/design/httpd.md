@@ -116,7 +116,7 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 | 400, 405, 414, 431, 505 | a request it can't or won't read |
 | 404 | no such file; no such user; no `public_html`; refused by §5; not readable |
 | 408 | the head didn't arrive in time (§7) |
-| 503 | no card; no memory; the file is being written (`Retry-After: 1`) |
+| 503 | no card; no memory; too many files open; the file is being written (`Retry-After: 1`) |
 
 **A 404 has one form**, whatever the cause: the same bytes, so the answer doesn't tell which
 users exist. The time it takes may, since a real user costs lookups on the card. That is
@@ -141,7 +141,7 @@ For `/~<user>/<path>`:
    runs between the check and the open, so what was checked is what is opened;
    `fs_file_id()` is compared with the stat's all the same.
 
-Any failure of the file layer is a 404, but no card, no memory and a busy file (503): `FS_INVAL`
+Any failure of the file layer is a 404, but no card, no memory, a busy file and a full open-file table (503): `FS_INVAL`
 too, which a name with a `:` gets. The full path can be about 300 bytes
 (`/home/<16>/public_html/<255>/index.html`), more than the 256 the file commands' buffers hold.
 
@@ -196,7 +196,8 @@ most one card read: about 4 ms at the 719 KB/s measured on the Pico 2 W, plus th
 **The loop has to be woken.** It sleeps up to 100 ms, so without a wake a download would crawl at
 one chunk per sleep, about 29 KB/s. The accept, receive and sent callbacks wake it with a class of
 their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whose passes are at least
-`LOOP_GAP_US` apart, as `WAKE_SSH_PRE`'s are: strangers cause them.
+`LOOP_GAP_US` apart, as `WAKE_SSH_PRE`'s are: strangers cause them. `loop_sleep()` names
+`WAKE_SSH_PRE` alone for that, so its mask changes too, and `WAKE_CLASSES`.
 
 ## 7. Memory, connections and time limits
 
@@ -204,17 +205,33 @@ their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whos
 half-open connections: a fifth is handed to the accept callback as soon as it is open. So the
 callback holds up to 2 with `tcp_backlog_delayed()`, which keeps them counted in the listener's
 backlog of 2, and the loop takes the oldest when a slot is free. While one waits its bytes are
-refused and lwIP keeps them. Past those, a connection is reset.
+refused and lwIP keeps them; its 10 s for the head start when it gets a slot, and it is reset if it
+has waited 30 s. With 2 waiting or half-open, lwIP drops further SYNs and the client tries again,
+about 1 s later. That also holds while slots are free, so a browser's third and fourth connection
+opened at the same moment may come late: step 2 looks at that.
 
 **Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
 [src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
 the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
 it again at its next tick, within 50 ms, as sshd does.
 
-**Closing.** lwIP answers `tcp_close()` with a reset if the window isn't fully given back, and
-again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So after the
-last byte: `tcp_shutdown()` of the sending side only, go on reading and dropping what comes
-until the client closes or 5 s pass, `tcpwnd_give_back()`, then `tcp_close()`.
+**Closing.** lwIP answers `tcp_close()` with a reset if the application hasn't taken all the data, and
+again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So:
+
+1. After the last byte, `tcp_shutdown()` of the sending side only. Go on reading and dropping.
+2. When everything sent is acknowledged, the client has 5 s to close its side. Until then the 15 s
+   stall limit holds.
+3. **The client closes:** the receive callback, called with no data once our side is shut, takes its
+   callbacks off the pcb and forgets it there and then. lwIP finishes it, and may free it at any
+   moment without telling us (TIME_WAIT), so the loop must not touch it later. If the client had
+   closed first, the pcb ends through the error callback instead. As everywhere in lwIP, that
+   callback means the pcb is gone already.
+4. **The 5 s run out:** `tcp_abort()`, never `tcp_close()`. Nothing is lost, as all was acknowledged.
+   A `tcp_close()` would leave the pcb in FIN_WAIT_2 for up to 20 s with its slot free again, and
+   lwIP doesn't reclaim that state for a new SSH connection: clients that never close could then
+   fill the pool and keep SSH logins out.
+
+So a pcb of the server's is in a slot, waiting, half-open, or in a state lwIP reclaims.
 
 **Packet buffers.** The pool has 12, and lwIP lets one connection hold 6 for segments out of
 order, however small. So a hostile client can empty the pool, as one can today through SSH
@@ -249,10 +266,10 @@ this mistake:
 
 | Limit | First figure |
 |---|---|
-| the head, from accept to its last byte | 10 s, then 408 |
+| the head, from getting a slot to its last byte | 10 s, then 408 |
 | no byte acknowledged while sending | 15 s, then abort |
 | the whole response | 30 s plus 1 s for each 8 KB, then abort |
-| after the last byte, until the client closes | 5 s |
+| all acknowledged, until the client closes | 5 s, then abort |
 
 **What this doesn't stop:** someone on the network can keep all 4 connections busy and shut
 others out of the web server. Decision 5 accepts that. They must not be able to slow SSH, mail or
@@ -364,7 +381,8 @@ HTTPS. They would also need the users' pages kept apart from any page with right
 - **Fuzzers:** `fuzz_http_req`, `fuzz_httpd_path` (whatever comes out has no `..`, no empty
   segment and no NUL) and, in step 4, `fuzz_httpd_conf`.
 - **Board (step 2),** since timing and the network are the risk: the solver's page in a real
-  browser; the speed of an 88 KB and a 1 MB file; four slow clients while SSH, `fetch` and `mail
+  browser; the speed of an 88 KB and a 1 MB file; four slow clients, and clients
+  that never close, while new SSH logins, `fetch` and `mail
   sync` run; heap before and after 1,000 requests.
 - **No soak** by [testing.md](../testing.md), unless the board run shows a leak or a stall.
 
