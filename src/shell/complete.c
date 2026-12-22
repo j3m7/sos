@@ -143,6 +143,45 @@ static char word_end(unsigned flags) {
 // The pipe's stages: what may follow a '|' (as a command table).
 static const shell_cmd_t *const stage_tables[] = {pipe_stage_table, NULL};
 
+typedef struct {
+    const complete_src_t *src;
+    bool lua_only;
+    complete_fn fn;
+    void *arg;
+    size_t count;
+} apps_t;
+
+// Is `name` a command of the tables? A script of that name is hidden: commands come first.
+static bool in_tables(const shell_cmd_t *const *tables, const char *name) {
+    for (; tables && *tables; tables++)
+        for (const shell_cmd_t *c = *tables; c->name; c++)
+            if (!strcmp(c->name, name))
+                return true;
+    return false;
+}
+
+static void take_app(const char *name, byname_kind_t kind, void *arg) {
+    apps_t *a = arg;
+    if ((a->lua_only && kind != BYNAME_LUA) || in_tables(a->src->tables, name) ||
+        (a->lua_only && in_tables(stage_tables, name)) || !text_ok(name, false))
+        return;
+    a->fn(name, ' ', NULL, a->arg);
+    a->count++;
+}
+
+// The scripts the first word can name, that start with `prefix`: after a '|' only Lua apps (a
+// shell script doesn't read a pipe). Its own frame, so complete_words()'s doesn't carry it.
+static __attribute__((noinline)) size_t complete_apps(const complete_src_t *src, const char *prefix,
+                                                      bool piped, complete_fn fn, void *arg,
+                                                      bool *partial) {
+    apps_t a = {src, piped, fn, arg, 0};
+    bool more = false;
+    src->list_apps(src->sh, prefix, take_app, &a, &more);
+    if (more)
+        *partial = true;
+    return a.count;
+}
+
 size_t complete_words(const complete_src_t *src, const char *line, size_t len, complete_at_t *at,
                       complete_fn fn, void *arg, bool *partial) {
     *partial = false;
@@ -195,6 +234,13 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                         found = c;
                         break;
                     }
+            if (!found && src->lua_app && src->lua_app(src->sh, word)) {
+                words = NULL;           // a Lua app by name: file names follow, as after `lua`
+                at_command = false;
+                paths = true;
+                dirs_only = false;
+                continue;
+            }
             if (!found || (found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~src->granted))
                 return 0;
             if ((found->flags & SHELL_PREFIX) && i == 0 && !prefixed) {
@@ -238,6 +284,8 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                     fn(c->name, word_end(c->flags), NULL, arg);
                     count++;
                 }
+        if (src->list_apps)
+            count += complete_apps(src, text, first > 0, fn, arg, partial);
         return count;
     }
     if (is_values(words)) {

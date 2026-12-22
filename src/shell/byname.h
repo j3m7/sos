@@ -24,6 +24,8 @@
 #define BYNAME_SHOW_MAX 40          // bytes of an unknown interpreter's line shown
 #define BYNAME_PATH_MAX 256         // a resolved path (the most `lua` takes)
 #define BYNAME_MSG_MAX 160          // a refusal's words
+#define BYNAME_TAB_MAX 64           // names of a directory Tab and help look at: the most
+#define BYNAME_SCAN_MAX 256         // entries of a directory read to find them (files.c's TAB_DIR_MAX)
 
 // What a word turned out to be.
 typedef enum {
@@ -66,6 +68,19 @@ typedef struct {
     int (*head)(void *ctx, const char *path, char *buf, size_t cap, const char **why);
     // `word` (it has a '/') made absolute against the working directory; false if it doesn't fit.
     bool (*resolve)(void *ctx, const char *word, char *path, size_t size);
+    // The three below are for `which`, Tab and `help` (byname_which(), byname_names()); a card
+    // that has none of them (NULL) offers nothing there.
+    // The regular files of the directory `dir` whose names pass byname_name_ok() and start with
+    // the `plen` bytes of `prefix`: at most `max` of them, in any order, each copied to a row of
+    // `names`; the count. *more is set when a limit (BYNAME_SCAN_MAX entries read, `max` names
+    // kept) stopped it short. A directory the caller can't list, or that isn't there: 0.
+    size_t (*list)(void *ctx, const char *dir, const char *prefix, size_t plen,
+                   char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more);
+    // May the caller execute the file (and read it): the test `lua` and `sh` make before they run it.
+    bool (*may_exec)(void *ctx, const char *path);
+    // NULL when the caller may start Lua (its gate, docs/design/groups.md §5), else why not, in
+    // words for "not allowed: ..." ("ls -l /sys/bin/lua").
+    const char *(*lua_gate)(void *ctx);
 } byname_card_t;
 
 // Find what `word` names and what it is. `user` is the shell's user, whose `bin` is searched
@@ -77,5 +92,41 @@ typedef struct {
 // BYNAME_SH and BYNAME_LUA; `msg` (`msize` bytes) the reason for BYNAME_REFUSED.
 byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
                           void *ctx, char *path, size_t psize, char *msg, size_t msize);
+
+// What `which` says of `word`, a word that no command table knows (the caller says "built-in" for
+// those): the lookup of byname_find() for a caller with `user`'s bin (NULL: /var/bin alone), and
+// the words that follow the name, as `out` (`size` bytes, BYNAME_MSG_MAX is enough):
+//   "/var/bin/plot (lua)"     "/home/alice/bin/x (sh)"
+//   "/home/c/bin/nox (not marked to run)"       found, but the caller may not execute it
+//   "/var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)"      Lua's gate refuses the caller
+//   "/var/bin/p (unknown interpreter '/usr/bin/env lua')"       "/var/bin/p (can't be read: <why>)"
+//   "not found"               no such file, no card, a word that can't be a name; also
+//                             "path too long" for a word with '/'
+// True when a file was found (whether or not it may run): false for "not found" and "path too long".
+bool byname_which(const char *word, const char *user, const byname_card_t *card, void *ctx,
+                  char *out, size_t size);
+
+// The memory byname_names() works in: a directory's names and a path (2.4 KB: the caller's heap,
+// not its stack).
+typedef struct {
+    char name[BYNAME_TAB_MAX][BYNAME_NAME_MAX + 1];
+    char path[BYNAME_PATH_MAX];
+} byname_scratch_t;
+
+// Called with a name the caller may run; `kind` is BYNAME_SH or BYNAME_LUA.
+typedef void (*byname_name_fn)(const char *name, byname_kind_t kind, void *arg);
+
+// The names, in the lookup's order of directories (the caller's `bin`, then /var/bin) and by name
+// within each, that start with `prefix` and that the caller may run: a regular file whose name
+// passes byname_name_ok(), that the caller may execute, whose first line makes it a shell script
+// or Lua (an unreadable file and an unknown interpreter are left out), and for Lua that the gate
+// lets the caller start. A name in the user's bin hides /var/bin's, runnable or not, as the lookup
+// stops at the first regular file. At most BYNAME_TAB_MAX names of each directory are looked at,
+// `prefix` matched first, so a large directory costs a bounded number of reads; *more says some
+// limit stopped the listing (a directory's, or BYNAME_TAB_MAX names). Built-ins aren't excluded
+// here (the caller knows its tables). Returns how many names were given.
+size_t byname_names(const char *prefix, const char *user, const byname_card_t *card, void *ctx,
+                    byname_scratch_t *s, byname_name_fn fn, void *arg, bool *more);
+
 
 #endif

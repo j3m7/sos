@@ -13,6 +13,7 @@
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fs/fs.h"
 #include "shell/byname.h"
 #include "shell/shell.h"
@@ -20,6 +21,7 @@
 typedef struct {
     shell_t *sh;
     const fs_cred_t *who;
+    char why[80];                   // the gate's reason when it isn't a fixed text
 } lookup_t;
 
 // The fs_stat_t (288 bytes) is this frame's alone.
@@ -64,6 +66,70 @@ static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     return path_resolve(l->sh->cwd, word, path, size);
 }
 
+// The regular files of `dir` that a name can be looked up by and that start with `prefix`
+// (byname_card_t.list). The directory is read to its end or BYNAME_SCAN_MAX entries, and closed
+// before anything else is asked of the card: the caller opens each name it keeps. The fs_stat_t
+// (288 bytes) and the directory handle are this frame's alone.
+static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const char *prefix,
+                                             size_t plen, char (*names)[BYNAME_NAME_MAX + 1],
+                                             size_t max, bool *more) {
+    const lookup_t *l = ctx;
+    fs_dir_t d;
+    if (fs_opendir(&d, l->who, dir) != FS_OK)
+        return 0;
+    fs_stat_t st;
+    size_t n = 0;
+    for (unsigned seen = 0;; seen++) {
+        if (fs_readdir(&d, &st) != FS_OK || !st.name[0])
+            break;
+        if (seen == BYNAME_SCAN_MAX) {
+            *more = true;
+            break;
+        }
+        if (st.kind != FS_KIND_FILE || strncmp(st.name, prefix, plen) || !byname_name_ok(st.name))
+            continue;
+        if (n == max) {
+            *more = true;
+            break;
+        }
+        memcpy(names[n], st.name, strlen(st.name) + 1);       // a name: BYNAME_NAME_MAX bytes at most
+        n++;
+    }
+    fs_closedir(&d);
+    return n;
+}
+
+// May the caller execute (and read) the file: the test `lua` and `sh` make (may_run() in
+// lua_host.c, script_fs.c). A small handle, in SRAM as head()'s.
+static bool may_exec(void *ctx, const char *path) {
+    const lookup_t *l = ctx;
+    fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
+    if (!f)
+        return false;
+    bool ok = fs_open(f, l->who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
+    if (ok)
+        fs_close(f);
+    heap_release(HEAP_FILES, f);
+    return ok;
+}
+
+// Lua's gate (docs/design/groups.md §5), as start_job() tests it (gate_refusal() in lua_host.c):
+// the caller's credential is the starter's, a shell with no channel being nobody. NULL if Lua may
+// be started, else why, for `which`'s "not allowed: ...".
+static const char *lua_gate(void *ctx) {
+    lookup_t *l = ctx;
+    const stage_gate_t *g = stage_gate_find("lua");
+    fs_err_t err = FS_OK;
+    if (!g || stage_gate_allows(l->who, g, &err))
+        return NULL;
+    if (err == FS_OK)
+        return "ls -l " CARD_GATE_LUA;
+    if (err == FS_EXIST)
+        return CARD_GATE_LUA " is not a regular file";
+    snprintf(l->why, sizeof(l->why), "can't read " CARD_GATE_LUA " (%s)", fs_strerror(err));
+    return l->why;
+}
+
 // Is /home/<name> a directory of the shell's user, as `cd` with no argument asks (files_home_dir())?
 // A home left to someone else (a user removed and added again has a new uid, permissions.md §5)
 // is root's to settle, and its `bin` is not searched. The fs_stat_t (288 bytes) is this frame's alone.
@@ -77,23 +143,159 @@ static __attribute__((noinline)) bool home_is_theirs(const fs_cred_t *who, uint1
     return fs_stat(who, home, &st) == FS_OK && st.kind == FS_KIND_DIR && st.uid == uid;
 }
 
+// The user whose `bin` comes first: root's shell and one with no user have none, nor does a user
+// whose home isn't theirs.
+static const char *search_user(const lookup_t *l) {
+    const shell_t *sh = l->sh;
+    if (!shell_user_is_root(sh->uid) && sh->uid != SHELL_UID_NOBODY && sh->user[0] &&
+        home_is_theirs(l->who, sh->uid, sh->user))
+        return sh->user;
+    return NULL;
+}
+
+static const byname_card_t card = {is_file, head, resolve, list, may_exec, lua_gate};
+
+// Nothing to look in: no card mounted now, or one that isn't adopted (permissions.md §6), where
+// root's credential would still get through. Never mounts one: a mistyped word must not start
+// the driver or the mount (its repair and sweep); `sd mount` and the card's own detection do that.
+static bool no_card(void) {
+    return !sdcard_mounted() || fs_card_not_adopted();
+}
+
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
                            char *msg, size_t msize) {
     if (!sh || !word || (!strchr(word, '/') && !byname_name_ok(word)))
         return BYNAME_NOT;                      // not a name: the card isn't looked at
-    // Nothing to look in: no card mounted now, or one that isn't adopted (permissions.md §6),
-    // where root's credential would still get through. Never mounts one: a mistyped word must
-    // not start the driver or the mount (its repair and sweep); `sd mount` and the card's own
-    // detection do that.
-    if (!sdcard_mounted() || fs_card_not_adopted())
+    if (no_card())
         return BYNAME_NOT;
-    lookup_t l = {sh, files_cred(sh)};
-    static const byname_card_t card = {is_file, head, resolve};
-    // The user whose `bin` comes first: root's shell and one with no user have none, nor does a
-    // user whose home isn't theirs.
-    const char *user = NULL;
-    if (!shell_user_is_root(sh->uid) && sh->uid != SHELL_UID_NOBODY && sh->user[0] &&
-        home_is_theirs(l.who, sh->uid, sh->user))
-        user = sh->user;
-    return byname_find(word, user, nwords, &card, &l, path, psize, msg, msize);
+    lookup_t l = {.sh = sh, .who = files_cred(sh)};
+    return byname_find(word, search_user(&l), nwords, &card, &l, path, psize, msg, msize);
+}
+
+// `which` (shell_core.c's weak default says "not found" for builds without the card's side).
+// Its own frame: the lookup's path and first line.
+__attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word, char *out,
+                                                  size_t size) {
+    if (!sh || !word || !out || !size)
+        return false;
+    if (no_card() || (!strchr(word, '/') && !byname_name_ok(word))) {
+        snprintf(out, size, "not found");
+        return false;
+    }
+    lookup_t l = {.sh = sh, .who = files_cred(sh)};
+    return byname_which(word, search_user(&l), &card, &l, out, size);
+}
+
+// Is `word` a Lua app the caller's shell would run by that name: Tab then completes file names
+// after it, as after `lua`. The path is in the scratch block, not on the stack: Tab is in the
+// console's input path.
+__attribute__((noinline)) bool shell_byname_lua_app(shell_t *sh, const char *word) {
+    if (!sh || !word || no_card() || (!strchr(word, '/') && !byname_name_ok(word)))
+        return false;
+    byname_scratch_t *s = fs_files_alloc(HEAP_FILES, sizeof(*s));
+    if (!s)
+        return false;
+    char msg[1];
+    lookup_t l = {.sh = sh, .who = files_cred(sh)};
+    bool lua = byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), msg,
+                           sizeof(msg)) == BYNAME_LUA;
+    heap_release(HEAP_FILES, s);
+    return lua;
+}
+
+// The names the caller may run that start with `prefix` (Tab, `help`): byname_names() over the
+// card. The block of names and a path is the heap's.
+__attribute__((noinline)) size_t shell_byname_names(shell_t *sh, const char *prefix,
+                                                    byname_name_fn fn, void *arg, bool *more) {
+    if (more)
+        *more = false;
+    if (!sh || no_card())
+        return 0;
+    byname_scratch_t *s = fs_files_alloc(HEAP_FILES, sizeof(*s));
+    if (!s)
+        return 0;
+    lookup_t l = {.sh = sh, .who = files_cred(sh)};
+    size_t n = byname_names(prefix, search_user(&l), &card, &l, s, fn, arg, more);
+    heap_release(HEAP_FILES, s);
+    return n;
+}
+
+// --- `which` and `help`'s list of apps (docs/design/run-by-name.md §8) ------------------------
+
+// One word of `which`: a built-in, or what the lookup says. Its own frame: the lookup's buffers.
+static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word) {
+    if (shell_is_builtin(word)) {
+        shell_printf(sh, "%s: built-in\n", word);
+        return true;
+    }
+    char out[BYNAME_MSG_MAX];
+    bool found = shell_byname_which(sh, word, out, sizeof(out));
+    shell_printf(sh, "%s: %s\n", word, out);
+    return found;
+}
+
+void shell_which(shell_t *sh, int argc, char **argv) {
+    if (argc < 2) {
+        shell_eprintf(sh, "usage: which <name>...\n");
+        shell_job_failed(sh);
+        return;
+    }
+    bool missing = false;
+    for (int i = 1; i < argc; i++)
+        if (!which_one(sh, argv[i]))
+            missing = true;
+    if (missing)
+        shell_job_failed(sh);
+}
+
+#define APPS_ROWS (2 * BYNAME_TAB_MAX)  // the user's bin and /var/bin: each gives that many at most
+#define APPS_WIDTH 76                   // columns of a row of names, its indent counted
+
+typedef struct {
+    char name[APPS_ROWS][BYNAME_NAME_MAX + 1];
+    size_t n;
+    shell_t *sh;
+} apps_t;
+
+static void take_app(const char *name, byname_kind_t kind, void *arg) {
+    apps_t *a = arg;
+    (void)kind;
+    if (a->n < APPS_ROWS && !shell_is_builtin(name))        // a built-in of that name hides it
+        snprintf(a->name[a->n++], sizeof(a->name[0]), "%s", name);
+}
+
+void shell_apps_help(shell_t *sh) {
+    // 4.2 KB, the heap's, as for Tab
+    apps_t *a = fs_files_alloc(HEAP_FILES, sizeof(*a));
+    if (!a)
+        return;
+    a->n = 0;
+    bool more = false;
+    shell_byname_names(sh, "", take_app, a, &more);
+    if (a->n) {
+        for (size_t i = 1; i < a->n; i++) {         // by name; the two bins are two sorted runs
+            char tmp[BYNAME_NAME_MAX + 1];
+            memcpy(tmp, a->name[i], sizeof(tmp));
+            size_t j = i;
+            for (; j > 0 && strcmp(a->name[j - 1], tmp) > 0; j--)
+                memcpy(a->name[j], a->name[j - 1], sizeof(tmp));
+            memcpy(a->name[j], tmp, sizeof(tmp));
+        }
+        shell_printf(sh, "apps:\n");
+        size_t col = 0;
+        for (size_t i = 0; i <= a->n; i++) {
+            const char *w = i < a->n ? a->name[i] : more ? "..." : NULL;
+            if (!w)
+                break;
+            size_t len = strlen(w);
+            if (col && col + 2 + len > APPS_WIDTH) {
+                shell_printf(sh, "\n");
+                col = 0;
+            }
+            shell_printf(sh, "  %s", w);
+            col += 2 + len;
+        }
+        shell_printf(sh, "\n");
+    }
+    heap_release(HEAP_FILES, a);
 }

@@ -5,6 +5,7 @@
 // looked up, the search order for each kind of caller, the first regular file winning, the first
 // line's grammar, and the refusals, against a card faked as a table of paths.
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,24 +20,43 @@ typedef struct {
     const char *text;               // a file's start
     size_t len;                     // its length, when `text` holds NULs (0: strlen)
     const char *deny;               // the reason it can't be read, or NULL
+    bool noexec;                    // not marked to run
+    char own[48];                   // the path, for the ones made by filef()
 } entry_t;
 
-static entry_t card[16];
+static entry_t card[160];
 static int cards;
 static const char *cwd = "/home/alice";
 static size_t read_cap;             // the size of the last read asked
 static int stats, heads;            // calls: a name that isn't one never touches the card
 static char heads_of[8][BYNAME_PATH_MAX];
+static const char *gate_no;         // why Lua may not be started, or NULL
 
 static void reset(void) {
     memset(card, 0, sizeof(card));
     cards = 0;
     stats = heads = 0;
     cwd = "/home/alice";
+    gate_no = NULL;
 }
 
 static void file(const char *path, const char *text) {
     card[cards++] = (entry_t){.path = path, .text = text};
+}
+
+// A file whose path is made here (a directory of many names), with `text`.
+static void filef(const char *text, const char *fmt, ...) {
+    entry_t *e = &card[cards++];
+    *e = (entry_t){.text = text};
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(e->own, sizeof(e->own), fmt, ap);
+    va_end(ap);
+    e->path = e->own;
+}
+
+static void plain(const char *path, const char *text) {       // readable, not marked to run
+    card[cards++] = (entry_t){.path = path, .text = text, .noexec = true};
 }
 
 static void dir(const char *path) {
@@ -87,7 +107,37 @@ static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     return n >= 0 && (size_t)n < size;
 }
 
-static const byname_card_t fake = {is_file, head, resolve};
+// The files of `dir` (one level), as byname_card_t.list gives them.
+static size_t list(void *ctx, const char *dir_path, const char *prefix, size_t plen,
+                   char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more) {
+    (void)ctx;
+    size_t dl = strlen(dir_path), n = 0;
+    for (int i = 0; i < cards; i++) {
+        const char *p = card[i].path;
+        if (card[i].dir || strncmp(p, dir_path, dl) || p[dl] != '/' || strchr(p + dl + 1, '/') ||
+            strncmp(p + dl + 1, prefix, plen) || !byname_name_ok(p + dl + 1))
+            continue;
+        if (n == max) {
+            *more = true;
+            break;
+        }
+        snprintf(names[n++], BYNAME_NAME_MAX + 1, "%s", p + dl + 1);
+    }
+    return n;
+}
+
+static bool may_exec(void *ctx, const char *path_) {
+    (void)ctx;
+    entry_t *e = at(path_);
+    return e && !e->noexec && !e->deny;
+}
+
+static const char *lua_gate(void *ctx) {
+    (void)ctx;
+    return gate_no;
+}
+
+static const byname_card_t fake = {is_file, head, resolve, list, may_exec, lua_gate};
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
 
@@ -458,6 +508,206 @@ TEST(the_first_line_is_read_once_and_only_that_much) {
     CHECK_EQ(BYNAME_READ_MAX, 65);
 }
 
+
+// --- which ------------------------------------------------------------------------------------
+
+static char out[BYNAME_MSG_MAX];
+
+static bool which(const char *word, const char *user) {
+    return byname_which(word, user, &fake, NULL, out, sizeof(out));
+}
+
+TEST(which_says_what_a_name_runs) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/backup", SH_FILE);
+    file("/home/alice/bin/x", SH_FILE);
+    CHECK(which("plot", "alice") && !strcmp(out, "/var/bin/plot (lua)"));
+    CHECK(which("backup", "alice") && !strcmp(out, "/var/bin/backup (sh)"));
+    CHECK(which("x", "alice") && !strcmp(out, "/home/alice/bin/x (sh)"));
+    CHECK(!which("y", "alice") && !strcmp(out, "not found"));
+    CHECK(!which("x", NULL) && !strcmp(out, "not found"));      // root's shell: no home
+    CHECK(which("plot", NULL) && !strcmp(out, "/var/bin/plot (lua)"));
+}
+
+TEST(which_shows_why_a_file_that_is_found_may_not_run) {
+    reset();
+    plain("/var/bin/nox", LUA_FILE);
+    plain("/var/bin/nosh", SH_FILE);
+    file("/var/bin/env", "#!/usr/bin/env lua\nprint(1)\n");
+    denied("/var/bin/hid", "permission denied");
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/back", SH_FILE);
+    CHECK(which("nox", NULL) && !strcmp(out, "/var/bin/nox (not marked to run)"));
+    CHECK(which("nosh", NULL) && !strcmp(out, "/var/bin/nosh (not marked to run)"));
+    CHECK(which("env", NULL) &&
+          !strcmp(out, "/var/bin/env (unknown interpreter '/usr/bin/env lua')"));
+    CHECK(which("hid", NULL) && !strcmp(out, "/var/bin/hid (can't be read: permission denied)"));
+    gate_no = "ls -l /sys/bin/lua";                  // Lua's gate refuses this caller
+    CHECK(which("plot", NULL) &&
+          !strcmp(out, "/var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)"));
+    CHECK(which("back", NULL) && !strcmp(out, "/var/bin/back (sh)"));    // no gate on `sh`
+    CHECK(which("nox", NULL) && !strcmp(out, "/var/bin/nox (not marked to run)"));
+}
+
+TEST(which_follows_the_first_regular_file_as_the_command_line_does) {
+    reset();
+    plain("/home/alice/bin/plot", LUA_FILE);         // the user's, not marked: stops the search
+    file("/var/bin/plot", LUA_FILE);
+    dir("/home/alice/bin/d");
+    file("/var/bin/d", SH_FILE);
+    CHECK(which("plot", "alice") && !strcmp(out, "/home/alice/bin/plot (not marked to run)"));
+    CHECK(which("d", "alice") && !strcmp(out, "/var/bin/d (sh)"));      // a directory is passed over
+}
+
+TEST(which_takes_a_word_with_a_slash_as_a_path) {
+    reset();
+    file("/home/alice/tool", LUA_FILE);
+    file("/home/alice/-x", SH_FILE);
+    CHECK(which("./tool", "alice") && !strcmp(out, "/home/alice/tool (lua)"));
+    CHECK(which("/home/alice/tool", NULL) && !strcmp(out, "/home/alice/tool (lua)"));
+    CHECK(!which("./none", "alice") && !strcmp(out, "not found"));
+    char longw[BYNAME_PATH_MAX + 8];
+    memset(longw, 'a', sizeof(longw));
+    longw[0] = '/';
+    longw[sizeof(longw) - 1] = '\0';
+    CHECK(!which(longw, NULL) && !strcmp(out, "path too long"));
+    int before = stats;
+    CHECK(!which("-x", "alice") && !strcmp(out, "not found"));          // not a name
+    CHECK(!which(".", "alice") && !which("", "alice") && stats == before);
+}
+
+TEST(which_with_no_card_callbacks_says_nothing_of_the_gate_or_the_flag) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    byname_card_t bare = {.is_file = is_file, .head = head, .resolve = resolve};
+    CHECK(byname_which("plot", NULL, &bare, NULL, out, sizeof(out)) && !strcmp(out, "/var/bin/plot (lua)"));
+    CHECK(!byname_which(NULL, NULL, &bare, NULL, out, sizeof(out)));
+    CHECK(!byname_which("plot", NULL, NULL, NULL, out, sizeof(out)));
+}
+
+// --- the names Tab and help offer -------------------------------------------------------------
+
+static char got[BYNAME_TAB_MAX * 2 + 4][BYNAME_NAME_MAX + 1];
+static byname_kind_t got_kind[BYNAME_TAB_MAX * 2 + 4];
+static size_t ngot;
+
+static void take(const char *name, byname_kind_t kind, void *arg) {
+    (void)arg;
+    CHECK(ngot < sizeof(got) / sizeof(got[0]));
+    snprintf(got[ngot], sizeof(got[0]), "%s", name);
+    got_kind[ngot++] = kind;
+}
+
+static byname_scratch_t scratch;
+static bool more;
+
+static size_t names(const char *prefix, const char *user) {
+    ngot = 0;
+    return byname_names(prefix, user, &fake, NULL, &scratch, take, NULL, &more);
+}
+
+static bool has(const char *name) {
+    for (size_t i = 0; i < ngot; i++)
+        if (!strcmp(got[i], name))
+            return true;
+    return false;
+}
+
+TEST(names_are_the_runnable_ones_the_users_bin_first_each_sorted) {
+    reset();
+    file("/home/alice/bin/zed", LUA_FILE);
+    file("/home/alice/bin/alpha", SH_FILE);
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/backup", SH_FILE);
+    CHECK_EQ(names("", "alice"), 4);
+    CHECK(!strcmp(got[0], "alpha") && got_kind[0] == BYNAME_SH);
+    CHECK(!strcmp(got[1], "zed") && got_kind[1] == BYNAME_LUA);
+    CHECK(!strcmp(got[2], "backup") && !strcmp(got[3], "plot"));
+    CHECK(!more);
+    CHECK_EQ(names("", NULL), 2);                   // root, or no user: /var/bin alone
+    CHECK(!strcmp(got[0], "backup") && !strcmp(got[1], "plot"));
+    CHECK_EQ(names("", ""), 2);
+}
+
+TEST(names_leave_out_what_the_caller_may_not_run) {
+    reset();
+    plain("/var/bin/nox", LUA_FILE);                // not marked to run
+    file("/var/bin/env", "#!/usr/bin/env lua\n");   // an interpreter that isn't one
+    denied("/var/bin/hid", "permission denied");
+    dir("/var/bin/dd");
+    file("/var/bin/a b", SH_FILE);                  // can't be a name
+    file("/var/bin/.dot", SH_FILE);
+    file("/var/bin/lua1", LUA_FILE);
+    file("/var/bin/sh1", SH_FILE);
+    CHECK_EQ(names("", "alice"), 2);
+    CHECK(has("lua1") && has("sh1"));
+    gate_no = "ls -l /sys/bin/lua";                 // Lua's gate refuses the caller: its apps go
+    CHECK_EQ(names("", "alice"), 1);
+    CHECK(has("sh1"));
+}
+
+TEST(a_name_in_the_users_bin_hides_the_systems_even_when_it_may_not_run) {
+    reset();
+    plain("/home/alice/bin/plot", LUA_FILE);        // the lookup stops here: `plot` won't run
+    file("/var/bin/plot", LUA_FILE);
+    file("/home/alice/bin/mine", SH_FILE);
+    file("/var/bin/mine", SH_FILE);
+    dir("/home/alice/bin/dd");
+    file("/var/bin/dd", SH_FILE);                   // a directory of that name is passed over
+    CHECK_EQ(names("", "alice"), 2);
+    CHECK(has("mine") && has("dd") && !has("plot"));
+    CHECK_EQ(names("", NULL), 3);                   // root: /var/bin's all
+}
+
+TEST(names_start_with_the_prefix_and_only_those_are_read) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    file("/var/bin/plotter", LUA_FILE);
+    file("/var/bin/backup", SH_FILE);
+    file("/var/bin/Plot", SH_FILE);
+    heads = 0;
+    CHECK_EQ(names("plo", NULL), 2);
+    CHECK_EQ(heads, 2);                             // backup and Plot weren't opened
+    CHECK_EQ(names("zzz", NULL), 0);
+    CHECK_EQ(names("Plot", NULL), 1);
+    CHECK_EQ(names(NULL, NULL), 4);                 // no prefix: all
+}
+
+TEST(a_directory_of_many_names_gives_the_first_64_and_says_more) {
+    reset();
+    for (int i = 0; i < BYNAME_TAB_MAX + 6; i++)
+        filef(SH_FILE, "/var/bin/n%03d", i);
+    heads = 0;
+    CHECK_EQ(names("", NULL), BYNAME_TAB_MAX);
+    CHECK(more);
+    CHECK_EQ(heads, BYNAME_TAB_MAX);                // 64 first lines read, no more
+    reset();
+    for (int i = 0; i < BYNAME_TAB_MAX; i++)        // exactly 64: all of them
+        filef(SH_FILE, "/var/bin/n%03d", i);
+    CHECK_EQ(names("", NULL), BYNAME_TAB_MAX);
+    CHECK(!more);
+    reset();                                        // 64 in each of the two bins: 128
+    for (int i = 0; i < BYNAME_TAB_MAX; i++) {
+        filef(SH_FILE, "/var/bin/s%03d", i);
+        filef(LUA_FILE, "/home/alice/bin/u%03d", i);
+    }
+    CHECK_EQ(names("", "alice"), 2 * BYNAME_TAB_MAX);
+    CHECK(!strcmp(got[0], "u000") && !strcmp(got[BYNAME_TAB_MAX], "s000"));
+}
+
+TEST(names_with_no_lister_or_scratch_give_nothing) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    byname_card_t bare = {.is_file = is_file, .head = head, .resolve = resolve};
+    ngot = 0;
+    CHECK_EQ(byname_names("", NULL, &bare, NULL, &scratch, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", NULL, &fake, NULL, NULL, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", NULL, NULL, NULL, &scratch, take, NULL, &more), 0);
+    CHECK_EQ(byname_names("", NULL, &fake, NULL, &scratch, NULL, NULL, NULL), 0);
+    CHECK_EQ(byname_names("", NULL, &fake, NULL, &scratch, take, NULL, NULL), 1);   // `more` may be NULL
+}
+
 TEST_MAIN(
     RUN(name_filter);
     RUN(a_word_that_is_no_name_never_touches_the_card);
@@ -484,4 +734,15 @@ TEST_MAIN(
     RUN(a_name_in_a_message_is_cut);
     RUN(an_unreadable_file_is_refused_with_the_reason);
     RUN(the_first_line_is_read_once_and_only_that_much);
+    RUN(which_says_what_a_name_runs);
+    RUN(which_shows_why_a_file_that_is_found_may_not_run);
+    RUN(which_follows_the_first_regular_file_as_the_command_line_does);
+    RUN(which_takes_a_word_with_a_slash_as_a_path);
+    RUN(which_with_no_card_callbacks_says_nothing_of_the_gate_or_the_flag);
+    RUN(names_are_the_runnable_ones_the_users_bin_first_each_sorted);
+    RUN(names_leave_out_what_the_caller_may_not_run);
+    RUN(a_name_in_the_users_bin_hides_the_systems_even_when_it_may_not_run);
+    RUN(names_start_with_the_prefix_and_only_those_are_read);
+    RUN(a_directory_of_many_names_gives_the_first_64_and_says_more);
+    RUN(names_with_no_lister_or_scratch_give_nothing);
 )

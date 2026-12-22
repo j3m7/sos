@@ -1070,6 +1070,34 @@ static bool execute(shell_t *sh, int argc, char **argv) {
     return shell_execute(sh, argc, argv) || byname_run(sh, argc, argv);
 }
 
+__attribute__((weak)) bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size) {
+    (void)sh, (void)word;
+    if (out && size)
+        snprintf(out, size, "not found");
+    return false;
+}
+
+__attribute__((weak)) bool shell_byname_lua_app(shell_t *sh, const char *word) {
+    (void)sh, (void)word;
+    return false;
+}
+
+__attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix, byname_name_fn fn,
+                                                void *arg, bool *more) {
+    (void)sh, (void)prefix, (void)fn, (void)arg;
+    if (more)
+        *more = false;
+    return 0;
+}
+
+bool shell_is_builtin(const char *name) {
+    for (const shell_cmd_t *const *t = shell_all_tables(); t && *t; t++)
+        for (const shell_cmd_t *c = *t; c->name; c++)
+            if (!strcmp(c->name, name))
+                return true;
+    return false;
+}
+
 __attribute__((weak)) byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords,
                                                  char *path, size_t psize, char *msg,
                                                  size_t msize) {
@@ -4179,9 +4207,10 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     if (!tables)
         return false;
 #if SOS_HAVE_FILES
-    complete_src_t src = {tables, shell_rights(sh), shell_list_dir, sh};
+    complete_src_t src = {tables, shell_rights(sh), shell_list_dir, sh, shell_byname_names,
+                          shell_byname_lua_app};
 #else
-    complete_src_t src = {tables, shell_rights(sh), NULL, sh};     // no card: no paths to offer
+    complete_src_t src = {tables, shell_rights(sh), NULL, sh, NULL, NULL};     // no card: no paths to offer
 #endif
     *n = complete_words(&src, sh->le.text, sh->le.cursor, at, fn, arg, partial);
     return true;
