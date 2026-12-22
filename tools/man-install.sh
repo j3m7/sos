@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Install the manual pages' archive (man/pages.tar.gz) on a board's SD card from this machine:
+# Install the manual pages of this checkout (man/*.txt) on a board's SD card from this machine:
 # tools/man-install.sh root@<host>. It needs root, because /var/conf and /sys are root's by owner and
 # mode (docs/design/permissions.md §5), and the install is root's: the board must trust your SSH key for root (`key add
 # root <key>` on its console, or as root). It
 #
-#   1. puts the archive in /var/conf/man.tgz over SFTP, written beside it and renamed into place,
+#   1. builds their archive and puts it in /var/conf/man.tgz over SFTP, written beside it and renamed into place,
 #      so a copy cut short leaves no half archive;
 #   2. has root run `man install --from /var/conf/man.tgz` and then `rm /var/conf/man.tgz`, over one
 #      `ssh -T` session, each line after the previous one has ended;
@@ -15,7 +15,8 @@
 #
 # /var/conf is root's alone (owner and mode), so there is no hash to check. With any other
 # login it says that root is needed and stops before it touches the board. The other way is
-# `man install` on the board, which downloads the archive from GitHub.
+# `man install` on the board, which downloads the archive from GitHub: the pages as of the last
+# release or later, which can be older than these.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,8 +35,10 @@ if [[ $login != root ]]; then
     exit 2
 fi
 host=${target#*@}
-tools/man-bundle.sh --check >/dev/null 2>&1 || {
-    echo "man/pages.tar.gz is out of date: run tools/man-bundle.sh first" >&2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tools/man-bundle.sh --out "$tmp/man.tgz" || {
+    echo "man-install: couldn't build the pages' archive (above)" >&2
     exit 1
 }
 # What a failure leaves in /var/conf, taken away again (best effort: the connection may be what
@@ -48,10 +51,10 @@ SFTP
 }
 # Written beside it and renamed into place, so a copy cut short leaves no half archive under the
 # real name; the rm and mkdir lines may fail (nothing there yet).
-if ! sftp -b - "root@$host" <<'SFTP'
+if ! sftp -b - "root@$host" <<SFTP
 -mkdir /var
 -mkdir /var/conf
-put man/pages.tar.gz /var/conf/man.tgz.part
+put "$tmp/man.tgz" /var/conf/man.tgz.part
 -rm /var/conf/man.tgz
 rename /var/conf/man.tgz.part /var/conf/man.tgz
 SFTP

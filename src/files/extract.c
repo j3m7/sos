@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // An archive's entries made into files and directories on the card (docs/design/archives.md §6.3
-// to §6.5), for `tar x`, and for `unzip` once it is there (#1505). See extract.h.
+// to §6.5), for `tar x` and `unzip`. See extract.h.
 //
 // The archive comes from elsewhere, so every name passes §6.3's rules before anything is created:
 // tar_name_clean() (leading '/' removed and said once; "..", names the card refuses and lengths
@@ -102,8 +102,9 @@ static void say(shell_t *sh, extract_t *x, const char *name, const char *why) {
 
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
     // A name the reader refused for its length (a pax path or GNU long name over TAR_NAME_MAX)
-    // never reaches us, so there is nothing to show.
-    say(sh, x, name[0] ? name : "(a name too long to show)", why);
+    // never reaches us, so there is nothing to show; an archive can also give an empty one.
+    const char *none = strcmp(why, "name too long") ? "(no name)" : "(a name too long to show)";
+    say(sh, x, name[0] ? name : none, why);
     x->skipped++;
 }
 
@@ -474,7 +475,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
                            FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
-            say_with(sh, x, name[0] ? name : "(a name too long to show)", path_basename(x->part),
+            say_with(sh, x, name, path_basename(x->part),
                      "exists (move or remove it)");
             x->skipped++;
         } else {
@@ -483,6 +484,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
         return;
     }
     x->out_open = true;
+    x->wrote = 0;
     x->mtime = e->mtime;
     x->dated = e->dated;
     x->mode = made_mode(e);
@@ -553,11 +555,20 @@ const char *extract_write(extract_t *x, const void *data, size_t n) {
     size_t bw;
     fs_err_t err = fs_write(&x->out, data, n, &bw);
     x->bytes += bw;
+    x->wrote += bw;
     if (err == FS_NOSPC)                    // a short write
         return "card full";
     if (err == FS_OK)
         err = files_sync_if_due(&x->out, &x->synced_at);
     return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+void extract_file_drop(shell_t *sh, extract_t *x, const char *why) {
+    fs_close(&x->out);
+    fs_remove(files_cred(sh), x->part);
+    x->out_open = false;
+    x->bytes -= x->wrote;
+    extract_skip(sh, x, x->entry.name, why);
 }
 
 void extract_end(shell_t *sh, extract_t *x) {

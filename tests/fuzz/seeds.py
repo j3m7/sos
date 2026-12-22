@@ -278,6 +278,23 @@ def sums():
     write("sums", "long", bytes([255]) + b"x" * 4097 + b"\n" + h1 + b"  ok\n" + b"y" * 5000)
 
 
+# --- unzip: an archive (tests/data/archives/zip, tools/make-archive-fixtures.sh) ---------------
+
+def unzip():
+    import io
+    import zipfile
+    d = os.path.join(HERE, "..", "data", "archives", "zip")
+    for name in ("python", "stream", "bsdtar"):
+        with open(os.path.join(d, name + ".zip"), "rb") as f:
+            write("unzip", name, f.read())
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in (("a", b"aaaa"), ("../up", b"x"), ("/abs", b"y"), ("d/e/f", b"z" * 9000)):
+            z.writestr(zipfile.ZipInfo(name, (2026, 3, 4, 5, 6, 6)), data)
+        z.comment = b"a comment"
+    write("unzip", "names", b.getvalue())
+
+
 # --- tar: [piece / 3] then an archive (tests/data/archives/tar, tools/make-archive-fixtures.sh),
 # or a name for tar_write.c ---------------------------------------------------------------------
 
@@ -921,6 +938,6 @@ def mime_roundtrip():
 
 
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,
-          tar, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
+          tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
           mail_push, mail_pick, mime_message, mime_roundtrip):
     f()

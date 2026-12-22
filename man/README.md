@@ -5,7 +5,7 @@ One plain-text page per command, `man/<topic>.txt`, read on the board with `man 
 command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`, put
 there by `man install` on the board, which downloads `man/pages.tar.gz` from this repository
 on GitHub (the commit the firmware was built from, and nothing else), or by
-`tools/man-install.sh root@<host>`, which copies the archive over SFTP as root to
+`tools/man-install.sh root@<host>`, which builds an archive of this checkout's pages and copies it over SFTP as root to
 `/var/conf/man.tgz` and runs `man install --from /var/conf/man.tgz` (then `rm`) over SSH.
 
 ## Writing a page
@@ -44,9 +44,11 @@ SEE ALSO
 - Every line below a heading is indented four spaces; a line that isn't is a heading, in
   capitals (the generator stops on anything else).
 - After adding or changing a page, run `tools/man-bundle.sh` (bash and python3): it checks the
-  pages and rebuilds `man/pages.tar.gz` and `docs/commands.md` (`tools/man-docs.py`), both
-  committed. The host tests (`just test`) fail while either is out of date or a page breaks a
-  rule above. The archive is a reproducible gzipped ustar of the pages (`tar tzf` lists it); the
+  pages and rebuilds `docs/commands.md` (`tools/man-docs.py`), which is committed. The host tests
+  (`just test`) fail while it is out of date or a page breaks a rule above.
+- `man/pages.tar.gz` is rebuilt for a release only (`tools/man-bundle.sh --archive`,
+  [docs/releasing.md](../docs/releasing.md) step 0): leave it out of a pull request that changes a
+  page. Between releases it can be older than the pages here. The archive is a reproducible gzipped ustar of the pages (`tar tzf` lists it); the
   check compares its tar, not its gzip bytes, so another gzip version doesn't make it fail.
 - Every page in the archive carries one date: that of the commit the checkout was on when the
   pages last changed, so pages unpacked by hand (`tar xf`) are dated about when they were

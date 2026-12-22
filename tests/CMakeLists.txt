@@ -855,7 +855,7 @@ if (BASH_EXE)
     add_test(NAME release_source COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-source-test.sh)
     # tools/release/licenses.sh: the license bundle is written whole or not at all.
     add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
-    # tools/man-bundle.sh: the pages' archive carries a date, kept until the pages change.
+    # tools/man-bundle.sh: what each mode checks and rebuilds, and the archive's date.
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
@@ -2252,12 +2252,28 @@ set_target_properties(test_tar_psram PROPERTIES SOS_BOARD_PLUS2 ON)
 target_link_libraries(test_tar_psram PRIVATE zlib_host)
 add_test(NAME tar_psram COMMAND test_tar_psram)
 
+# src/files/unzip.c: unzip as a command, over the file layer's backend in memory, with the real
+# zip_parse.c, extract.c and gz.c; archives made by python's zipfile and bsdtar
+# (tests/data/archives/zip) and by the test. UNZIP_SRC is also the fuzz target's.
+set(UNZIP_SRC ${SOS_ROOT}/src/files/unzip.c ${SOS_ROOT}/src/files/zip_parse.c ${SOS_ROOT}/src/files/extract.c
+    ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+    ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+    ${FS_MEM_SRC})
+add_executable(test_unzip test_unzip.c ${UNZIP_SRC})
+target_include_directories(test_unzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_unzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=300)
+target_link_libraries(test_unzip PRIVATE zlib_host)
+add_test(NAME unzip COMMAND test_unzip)
+
 # src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
 target_include_directories(test_man_topic PRIVATE ${SOS_ROOT}/src)
 add_test(NAME man_topic COMMAND test_man_topic)
 
-# man/: the pages are well formed and man/pages.tar.gz is what tools/man-bundle.sh builds from them.
+# man/: the pages are well formed and docs/commands.md is what tools/man-bundle.sh builds from them.
 add_test(NAME man-bundle COMMAND bash ${SOS_ROOT}/tools/man-bundle.sh --check)
 
 # tz/: tz/zones.bundle names the release in tz/VERSION and every line fits, and tz/zones.bundle.gz
@@ -2392,6 +2408,9 @@ if (SOS_FUZZ)
 endif()
 sos_fuzz(tar ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/tar_write.c  # tar's input
     ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(unzip ${UNZIP_SRC})                                     # the whole command
+sos_fuzz_use(unzip INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+    LINK zlib_host)
 # SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the layer's
 # backend in memory as test_sftp_fs (FS_MEM_SRC), behind the target's own checks.
 sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
@@ -2750,7 +2769,8 @@ endforeach()
 # program that links files.c without either fails to build.
 foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
-          test_tail test_tar test_tar_limits test_tar_psram test_wolfssh_host replay_sftp_fs
+          test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
+          test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sshd_drain
@@ -2790,6 +2810,11 @@ target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar_psram PRIVATE stub_shell_waits.c)
 target_sources(test_tar PRIVATE stub_shell_waits.c)
 target_sources(test_tz_install PRIVATE stub_shell_waits.c)
+target_sources(test_unzip PRIVATE stub_shell_waits.c)
+target_sources(replay_unzip PRIVATE stub_shell_waits.c)
+if (SOS_FUZZ)
+    target_sources(fuzz_unzip PRIVATE stub_shell_waits.c)
+endif()
 target_sources(test_wolfssh_host PRIVATE stub_shell_waits.c)
 target_sources(test_logfile_fs PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
@@ -2830,6 +2855,7 @@ sos_ext4_twin(test_lua_hash)
 sos_ext4_twin(test_edit_cmd)
 sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
+sos_ext4_twin(test_unzip)
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
 sos_ext4_twin(test_rm)

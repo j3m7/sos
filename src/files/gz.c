@@ -74,22 +74,32 @@ static const char *zlib_error(const gz_t *g, int r) {
     return g->z.msg;
 }
 
-bool gz_init(gz_t *g) {
+static bool start(gz_t *g, bool raw) {
     memset(g, 0, sizeof(*g));
+    g->raw = raw;
     g->window = gz_zalloc(NULL, GZ_WINDOW, 1);
     if (!g->window)
         return fail(g, "out of memory");
     g->z.zalloc = win_alloc;
     g->z.zfree = win_free;
     g->z.opaque = g;
-    if (inflateInit2(&g->z, 15 + 16) != Z_OK) {        // gzip only, a window of up to 32 KB
+    // A window of up to 32 KB; gzip only, or (negative) deflate data alone.
+    if (inflateInit2(&g->z, raw ? -15 : 15 + 16) != Z_OK) {
         gz_zfree(NULL, g->window);
         g->window = NULL;
         return fail(g, "out of memory");
     }
     g->inited = true;
-    g->state = GZ_MAGIC;
+    g->state = raw ? GZ_MEMBER : GZ_MAGIC;
     return true;
+}
+
+bool gz_init(gz_t *g) {
+    return start(g, false);
+}
+
+bool gz_init_raw(gz_t *g) {
+    return start(g, true);
 }
 
 void gz_end(gz_t *g) {
@@ -106,7 +116,7 @@ bool gz_reset(gz_t *g) {
     if (!g->inited)
         return false;
     inflateReset(&g->z);                    // keeps the window (lent or not) and the state
-    g->state = GZ_MAGIC;
+    g->state = g->raw ? GZ_MEMBER : GZ_MAGIC;
     g->magic_len = 0;
     g->trailing_zeros = false;
     g->members = 0;
@@ -149,6 +159,9 @@ bool gz_feed(gz_t *g, const uint8_t **in, size_t *in_len, uint8_t *out, size_t o
             return true;
         }
 
+        if (g->state == GZ_ENDED)
+            return true;
+
         if (g->state == GZ_MAGIC) {
             if (!*in_len)
                 return true;
@@ -184,6 +197,10 @@ bool gz_feed(gz_t *g, const uint8_t **in, size_t *in_len, uint8_t *out, size_t o
         take(g, in, in_len, before - g->z.avail_in);
         if (r == Z_STREAM_END) {                // the trailer matched: the next member, if any
             g->members++;
+            if (g->raw) {
+                g->state = GZ_ENDED;
+                return true;
+            }
             inflateReset(&g->z);
             g->state = GZ_MAGIC;
             g->magic_len = 0;
@@ -208,6 +225,7 @@ bool gz_finish(gz_t *g) {
     case GZ_FAILED:
         return false;
     case GZ_ZEROS:
+    case GZ_ENDED:
         return true;
     case GZ_MAGIC:
         if (g->members && g->magic_len == 0)

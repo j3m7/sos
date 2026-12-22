@@ -244,6 +244,51 @@ CASE(bb_file_free) {                    // the count agrees: only the file's own
 }
 CASE(d_inodes_unused) { w8(desc(0) + 0x12, 1); }
 CASE(d_blocks_unused) { w8(desc(0) + 0x12, 2); }
+// Seen only by the full check.
+CASE(f_shared) { w32(EXT(plain) + 12 + 8, phys(holed, 0)); }
+CASE(f_lost) {                          // the counts agree
+    bit(blk(r32(desc(1))), 4000, true);
+    w16(desc(1) + 0x0C, r16(desc(1) + 0x0C) - 1u);
+}
+CASE(f_shared_itself) {                 // its last data block is its own tree's
+    uint8_t *n = blk(r32(EXT(fragged) + 12 + 4));
+    if (r16(n + 6))
+        n = blk(r32(n + 12 + 4));
+    w32(n + 12 + 8, r32(EXT(fragged) + 12 + 4));
+}
+CASE(f_links) { w16(ino(plain) + 0x1A, 3); }
+CASE(f_dir_links) { w16(ino(dir) + 0x1A, 9); }
+static uint8_t *entry_of(uint32_t in, uint32_t of) {
+    for (uint32_t b = 0; b < r32(ino(in) + 4) / BLOCK; b++)
+        for (uint32_t at = b ? 0 : 24; at < BLOCK;) {
+            uint8_t *e = dirblk(in, b) + at;
+            if (r32(e) == of)
+                return e;
+            uint32_t rec = r16(e + 4);
+            if (rec < 12)
+                break;
+            at += rec;
+        }
+    die("no such entry");
+    return NULL;
+}
+CASE(f_unnamed) { w32(entry_of(2, plain), 0); }
+CASE(f_dir_unnamed) { w32(entry_of(2, dir), 0); }
+CASE(f_dir_twice) {
+    uint8_t *e = entry_of(2, plain);
+    w32(e, dir);
+    w8(e + 7, 2);
+}
+CASE(f_dotdot) { w32(dirblk(sub, 0) + 12, indexed); }
+CASE(f_loop) {                          // /d is named only by its own /d/sub, whose parent it is
+    w32(entry_of(2, dir), 0);
+    uint8_t *leaf = dirblk(sub, 1);     // empty but for one unused entry over the block
+    w32(leaf, dir);
+    w8(leaf + 6, 1);
+    w8(leaf + 7, 2);
+    w8(leaf + 8, 'x');
+    w32(dirblk(dir, 0) + 12, sub);
+}
 CASE(bb_padding) { bit(blk(r32(desc(1))), 32767, false); }
 CASE(ib_padding) { bit(blk(r32(desc(0) + 4)), 32767, false); }
 CASE(ib_unused_set) { bit(blk(r32(desc(1) + 4)), 8000, true); }
@@ -310,12 +355,17 @@ CASE(de_type) { w8(leaf() + 7, 1); }
 CASE(de_inode_outside) { w32(leaf(), 0x00FFFFFF); }
 CASE(de_inode_reserved) { w32(leaf(), 5); }
 CASE(de_inode_free) { w32(leaf(), 16000); }
+CASE(de_no_type) { w8(entry_of(2, dir) + 7, 0); }
+CASE(ib_journal_free) { bit(blk(r32(desc(0) + 4)), 7, false); }
+CASE(ib_root_free) { bit(blk(r32(desc(0) + 4)), 1, false); }
 CASE(de_second_dot) { w8(leaf() + 6, 1); w8(leaf() + 8, '.'); }
 
 // The damage e2fsck passes over: a tree node's depth, which it takes from the parent where the kernel
 // and lwext4 refuse the file (ext4_ext_check()); and a group in use whose descriptor says its blocks
 // never were, whose bitmap lwext4 makes new, empty, at its next use (ext4_fs_init_block_bitmap()).
 #define WRONG_DEPTH "a node of the wrong depth"
+// And an entry of type 0, "unknown", for anything but a file, which lwext4 takes it for.
+#define NO_TYPE "SOS takes it for a file"
 #define NEVER_USED "its blocks were never used"
 static bool e2fsck_misses(const char *text) {
     while (*text) {                             // every line of it: no other report hides behind one
@@ -323,7 +373,8 @@ static bool e2fsck_misses(const char *text) {
         size_t len = end ? (size_t)(end - text) : strlen(text);
         char line[256];
         snprintf(line, sizeof line, "%.*s", (int)len, text);
-        if (!strstr(line, WRONG_DEPTH) && !strstr(line, NEVER_USED))
+        if (!strstr(line, WRONG_DEPTH) && !strstr(line, NEVER_USED) &&
+            !strstr(line, NO_TYPE))
             return false;
         text += len + (end != NULL);
     }
@@ -396,6 +447,9 @@ static const struct {
     C(de_no_name, "an entry with no name"),
     C(de_slash, "has a '/' or a zero"),
     C(de_type, "has type 1"),
+    C(de_no_type, NO_TYPE),
+    C(ib_journal_free, "the journal (inode 8) is free"),
+    C(ib_root_free, "the root directory (inode 2) is free"),
     C(de_inode_outside, "which no file can have"),
     C(de_inode_reserved, "which no file can have"),
     C(de_inode_free, "which is free"),
@@ -410,6 +464,44 @@ TEST(sound) {
     CHECK_EQ(dirblk(indexed, 0)[0x1E], 0);      // an index of one level, and of two
     CHECK_EQ(dirblk(deep, 0)[0x1E], 1);
     CHECK(!(r32(ino(8) + 0x20) & 0x80000));     // the journal by a block map
+}
+
+static const struct {
+    const char *name;
+    void (*damage)(void);
+    const char *expect;
+} full_cases[] = {
+    C(f_shared, "are held already, the first by inode"),
+    C(f_shared_itself, "are held already, the first by inode"),
+    C(f_lost, "that nothing holds"),
+    C(f_links, "a link count of 3, and 1 names found"),
+    C(f_dir_links, "a link count of 9, and 3 names found"),
+    C(f_unnamed, "in use, and no directory names it"),
+    C(f_dir_unnamed, "it is cut off from the root"),
+    C(f_dir_twice, "both name it"),
+    C(f_dotdot, "its '..' is directory"),
+    C(f_loop, "in a loop cut off from the root"),
+};
+
+// What the full check adds: the light one passes over each, and e2fsck doesn't.
+TEST(damaged_across) {
+    for (unsigned i = 0; i < sizeof full_cases / sizeof full_cases[0]; i++) {
+        test_checks++;
+        full_cases[i].damage();
+        ramdisk_check_light = true;
+        int light = ramdisk_check(&rd, false, said, sizeof said);
+        ramdisk_check_light = false;
+        int n = ramdisk_check(&rd, false, said, sizeof said);
+        int e = ramdisk_e2fsck(&rd, judged, sizeof judged);
+        mend();
+        if (light != 0 || n <= 0 || !strstr(said, full_cases[i].expect) || e == 0 ||
+            e == RAMDISK_CHECK_DISAGREES) {
+            test_failures++;
+            fprintf(stderr, "%s: light %d, full %d, wanted '%s':\n%se2fsck: %d\n",
+                    full_cases[i].name, light, n, full_cases[i].expect, said, e);
+        }
+    }
+    CHECK_EQ(ramdisk_check(&rd, false, said, sizeof said), 0);
 }
 
 TEST(damaged) {
@@ -544,6 +636,84 @@ TEST(unreadable) {
     CHECK_EQ(check_card(&none), FSCHECK_REFUSED);
 }
 
+// The full check in the room it asks for, in less (the light one then), and where damage hides part
+// of the volume: what needs that part isn't judged.
+TEST(room_and_doubt) {
+    card_t k = { 0 };
+    static uint32_t room[1u << 18];
+    CHECK_EQ(check_card(&k), FSCHECK_DONE);
+    CHECK(!chk.full);
+    size_t need = fscheck_tables_bytes(&chk);
+    CHECK(need > 0 && need < sizeof room);
+    CHECK_EQ(k.lines, 0);
+    chk.tables = room;
+    chk.tables_len = need;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(chk.full && chk.unsure == 0 && chk.problems == 0);
+    chk.tables_len = 4096;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(!chk.full && chk.problems == 0);
+    chk.tables_len = need;
+
+    e_magic();                                  // a file's blocks unseen: not called lost
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
+    w16(dirblk(deep, 3) + 4, 7);                // a directory's names unseen: their files not
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);  // called nameless
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_NAMES);
+    mend();
+    w32(ino(1) + 0x1C, 8);                      // e2fsck -c's list of bad blocks, not followed
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 0);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
+    // An inode in use that its bitmap has free is passed over: nothing it holds or names is blamed.
+    const uint32_t cleared[] = { plain, dir, 2 };
+    for (unsigned i = 0; i < 3; i++) {
+        bit(blk(r32(desc(0) + 4)), cleared[i] - 1, false);
+        w16(desc(0) + 0x0E, r16(desc(0) + 0x0E) + 1u);
+        w16(desc(0) + 0x10, r16(desc(0) + 0x10) - (i ? 1u : 0u));
+        CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+        CHECK(chk.problems >= 1 && chk.problems <= 2);      // /d is also /d/sub's ".."
+        CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+        mend();
+    }
+    bit(blk(r32(desc(0) + 4)), 7, false);       // the journal
+    w16(desc(0) + 0x0E, r16(desc(0) + 0x0E) + 1u);
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 1);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_BLOCKS);
+    mend();
+    w8(entry_of(2, plain) + 7, 0);              // a file's entry of type 0 is sound
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK_EQ(chk.problems, 0);
+    mend();
+    // No room for all the directories: nothing guessed, and the rest is judged.
+    size_t slots = chk.dir_slots;
+    chk.tables_len = need - (slots - 4) * sizeof(fscheck_dir_t);
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(chk.full && chk.dir_slots == 4);
+    CHECK_EQ(chk.unsure, FSCHECK_UNSURE_NAMES);
+    CHECK_EQ(chk.problems, 0);
+    chk.tables_len = need;
+    // Stopped, wherever that is: a shared block found by then is said.
+    f_shared();
+    k.reads = 0;
+    CHECK_EQ(fscheck_run(&chk), FSCHECK_DONE);
+    CHECK(chk.nshared == 1 && chk.problems >= 1);
+    unsigned all = k.reads;
+    for (unsigned at = 10; at < all; at += 7) {
+        k.reads = 0;
+        k.stop_at = at;
+        CHECK_EQ(fscheck_run(&chk), FSCHECK_STOPPED);
+        CHECK(chk.problems >= chk.nshared);
+    }
+    mend();
+}
+
 TEST(many_problems) {
     uint8_t *leaves = blk(r32(desc(0) + 8));
     for (uint32_t n = spare; n < spare + 200; n++)
@@ -665,11 +835,13 @@ int main(int argc, char **argv) {
         return bad;
     RUN(sound);
     RUN(damaged);
+    RUN(damaged_across);
     RUN(refused);
     RUN(counts_and_reads);
     RUN(stale_totals);
     RUN(error_flag);
     RUN(unreadable);
+    RUN(room_and_doubt);
     RUN(many_problems);
     RUN(from_a_computer);
     RUN(random_places);
