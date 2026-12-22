@@ -3178,8 +3178,8 @@ static void empty_scattered_dir(unsigned names) {
 }
 
 // A directory of thousands of names once, emptied and removed, with grouping and without: it is
-// shortened in steps first, and its unlink is still one transaction (#1513). Also when a power
-// cut came between two steps: the directory is there, empty and sound.
+// moved to the removal directory in one transaction and shortened there (#1513), also after a
+// power cut or a refusal between two steps, and its name can be used again at once.
 TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
     ramdisk_t small = card_of(GROUPS8_BYTES);
     scatter_rand = 1;
@@ -3191,21 +3191,32 @@ TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
             fs_stat_t st;
             CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
             ext4_mem_set_budget(64u * 1024u);
+            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+            CHECK(!exists("/dir"));
+            CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+            CHECK_EQ(write_file("/dir/new", "x", 1), FS_OK);
             if (cut) {
                 bool more = false;
-                CHECK_EQ(ext4_dir_cut("/", st.id.ino, &more), EOK);
+                CHECK_EQ(fs_background(&more), FS_OK);
                 CHECK(more);
+                ext4_mem_set_budget(1);
+                CHECK_EQ(fs_background(&more), FS_NOMEM);
                 ext4_mem_set_budget(0);
                 fs_unmount();
                 CHECK_EQ(fsck(), 0);
                 mount_or_die();
-                CHECK(exists("/dir"));
                 ext4_mem_set_budget(64u * 1024u);
             }
-            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+            CHECK(run_background() > 5);
             CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
-            CHECK(!exists("/dir"));
+            CHECK(exists("/dir/new"));
+            CHECK_EQ(fs_remove(&FS_USER, "/dir/new"), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
             ext4_mem_set_budget(0);
+            struct ext4_inode_ref ref;          // and the old one is gone
+            CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+            CHECK_EQ(ext4_inode_get_links_cnt(ref.inode), 0);
+            CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
             fs_unmount();
             CHECK_EQ(fsck(), 0);
             mount_or_die();

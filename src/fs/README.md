@@ -186,8 +186,8 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   `fs_ext4_removal_refused()` counts the refusals in a row for the card's log line. A step
   (`ext4_fs_truncate_step()`) is 1 MB (`FS_EXT4_STEP`), or less when the blocks lie in several
   block groups: each group's bitmap is one more block in the transaction, and the Pico 2 W's
-  memory holds few (#1513). An empty directory of many scattered blocks is shortened in such
-  steps, in the call, before it is unlinked.
+  memory holds few (#1513). An empty directory of many scattered blocks goes to
+  `/.removing` too.
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
   transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
   removed at once when it is short. `fs_mem` replaces too (there is nothing to displace

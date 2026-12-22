@@ -163,7 +163,8 @@ tree's blocks the cut frees (`ext4_extent_at_or_before()`); always at least one 
 truncation that takes one such step stays in the caller's transaction, as one below the size did.
 A directory's removal stays one transaction whatever its blocks: `ext4_dir_cut()`, which the
 backend calls first, shortens a long empty one a step at a time, its index flag cleared so that
-what is left is a sound directory at every step. Offer upstream as an option.
+what is left is a sound directory at every step. (One of over 64 blocks takes no lookup without
+its index, above: the caller moves it out of reach first.) Offer upstream as an option.
 
 ### `src/ext4_extent.c`: a cut that starts in a hole
 

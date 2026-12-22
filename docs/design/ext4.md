@@ -1857,10 +1857,10 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       over a 40 GB card goes two or three blocks a step. A cut in place (`fs_truncate()`, a file
       with a second name emptied) makes its steps in the call, each a call to lwext4 of its own,
       so that a refusal between two leaves a shorter file and the card writable. An empty
-      directory whose blocks take more than one step is shortened the same way before it is
-      unlinked, without its index from the first step on. (A power cut between two steps leaves
-      it empty and sound; if it still has over 64 blocks, a name can't be made in it, as in any
-      directory of that size without an index: remove it again.)
+      directory whose blocks take more than one step goes to the removal directory too, and is
+      shortened there: from the first step on it has no index, and lwext4 refuses a name in one
+      of over 64 blocks without it, so it can't stay where it was. On a full card, where the
+      move has no room, its removal is `FS_NOSPC`.
       *Also 2026-12-22:* the heap is asked as well as the budget, and a block may use the heap's
       reserve (`heap_reserve()`, 64 KB and as much again for each TLS connection opening).
       - The order for a block: the PSRAM pool, SRAM above the reserve, the same after the
