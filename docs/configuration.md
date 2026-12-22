@@ -292,9 +292,9 @@ configuration and the files its card needs.
 3. If a step after the write fails (the network, the host key), it prints the command that goes
    on from there, `... all --resume ...`. Don't run `just provision-all` again for that: it
    would give the board yet another host key.
-4. A card used before stops it, since the board is a new owner now. It says which applies: `sd
-   adopt` keeps the files of a card from another SOS configuration, `sd format` erases the card.
-   Run that as root on the board, then the command it prints.
+4. A new card stops it, and so does one used before, since the board is a new owner now. It says
+   which applies: `sd adopt` keeps the files of a card from another SOS configuration, `sd
+   format` erases the card. Run that as root on the board, then the command it prints.
 
 You should see `the card has this checkout's files` at the end.
 
@@ -302,6 +302,8 @@ You should see `the card has this checkout's files` at the end.
 card's roots, manual pages and time zones with this checkout and sends only what differs. With
 `--check` it only compares, and fails if something differs. It needs a login as root. The roots are
 the provisioning file's `roots_file` (`--conf <file>` names another file). A board that approves
-another roots file, as after `tls roots add`, keeps its own unless you add `--replace-roots`.
+another roots file, as after `tls roots add`, keeps its own unless you add `--replace-roots`:
+that isn't a difference for `--check`, and the last line says `its roots are its own`.
 
 A shared board's slot must be yours for either command (`SOS_BOARD_WHO`), but not for `--check`.
+`provision-files` can only check that when `<host>` is the board's `host` in `boards.conf`.

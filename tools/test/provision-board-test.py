@@ -138,7 +138,16 @@ class Files(Case):
 
     def test_a_card_that_isnt_ready_is_left_alone(self):
         unmounted = "card:   unmounted by hand ('sd mount' mounts it again)"
-        for card, said, unsaid in ((OTHER, "  sd adopt ", "Copy off"), (NONE, "  sd format ", "  sd adopt "),
+        # The firmware's own words: a change there has to come here.
+        for source, words in (("src/fs/fs_ext4.c", "There is no valid ext4 volume"),
+                              ("src/files/sdcard.c", "the card's ext4 volume isn't one SOS makes")):
+            with open(os.path.join(ROOT, source), encoding="utf-8") as f:
+                self.assertIn(words, f.read())
+        new = "mount failed: There is no valid ext4 volume"
+        refused = "sd: the card's ext4 volume isn't one SOS makes (x): 'sd format' on the console"
+        for card, said, unsaid in ((new, "  sd format ", "don't format"),
+                                   (refused, "on a computer", "no owner"),
+                                   (OTHER, "  sd adopt ", "Copy off"), (NONE, "  sd format ", "  sd adopt "),
                                    (unmounted, "don't format", "  sd adopt "),
                                    ("no card", "don't format", "  sd adopt ")):
             b = Board(card)
@@ -153,13 +162,20 @@ class Files(Case):
     def test_a_board_that_approves_another_file_keeps_it(self):
         b = Board(pinned=digest(b"added on the board"))
         b.files[pb.ROOTS] = b"added on the board"
-        self.go(b, self.roots)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.go(b, self.roots)
+        self.assertIn("its roots are its own", out.getvalue().splitlines()[-1])
         self.assertEqual(b.files[pb.ROOTS], b"added on the board")
         self.assertNotIn("sftp", b.ran)
         with mock.patch.object(pb, "run", b.run):
             self.stops(1, "tls roots approve", pb.files, "h", self.roots, False, b.connect,
                        replace_roots=True)
         self.assertEqual(b.files[pb.ROOTS], b"certificates")
+        with mock.patch.object(pb, "run", b.run):
+            b.card = OTHER
+            self.stops(3, "--replace-roots h", pb.files, "h", self.roots, False, b.connect,
+                       replace_roots=True)
 
     def test_the_archive_is_dated_by_the_pages_not_the_commit(self):
         seen = []
@@ -225,9 +241,15 @@ class Conf(Case):
                 self.assertEqual(ran, [] if resume else [["just", "provision", "debug", serial, path]])
                 self.assertEqual(sent, [(port, "secret-two")])
                 files.assert_called_once_with("10.0.0.7", self.roots, conf=path)
-                trust.side_effect = EOFError
-                told = self.stops(1, f"--resume --serial {serial} --conf {path}", pb.everything, args)
-                self.assertNotIn("secret", told)
+                files.side_effect = pb.Stop("the time zones weren't installed")
+                self.stops(1, f"files --conf {path} 10.0.0.7", pb.everything, args)
+                files.side_effect = pb.Stop("then: this", 3)
+                self.assertTrue(self.stops(3, "this", pb.everything, args).endswith("this"))
+                for error in (EOFError, FileNotFoundError(2, "gone", "ssh-keyscan")):
+                    trust.side_effect = error
+                    told = self.stops(1, f"--resume --serial {serial} --conf {path}", pb.everything,
+                                      args)
+                    self.assertNotIn("secret", told)
 
     def test_which_board(self):
         two = [pb.boardio.console_port({"serial": c * 16}) for c in "AB"]

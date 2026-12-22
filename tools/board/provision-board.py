@@ -151,12 +151,17 @@ def card_advice(card, again):
         todo = ("The card is another configuration's (provisioning makes a new one). As root on the "
                 "board:\n  sd adopt     keeps the card's files, and shuts former users' doors\n"
                 "  sd format    erases the card")
-    elif "'sd format'" in card:             # FS_OWNERS_NONE_WHY
+    elif "There is no valid ext4 volume" in card or "isn't one SOS makes" in card:
+        # A new card, or one from elsewhere (src/fs/fs_ext4.c, REFUSED_FMT in src/files/sdcard.c).
+        todo = ("The card isn't formatted for SOS. If it holds anything you need, copy it off on a "
+                "computer\nfirst. Then as root on the board:\n  sd format    erases the card")
+    elif "made before owners" in card:      # FS_OWNERS_NONE_WHY
         todo = ("The card has no owner on it, so it can't be adopted. Copy off what you need, then as "
                 "root on the board:\n  sd format    erases the card")
     else:
         todo = ("The card can't be used now: what `sd` says above is why. A card this board encrypted "
-                "before\nit was provisioned is locked for good, and `sd format` erases it. For "
+                "before\nit was provisioned stays locked: only a computer with the data key shown at "
+                "its format still\nreads it (docs/files.md, Recovery), and `sd format` erases it. For "
                 "anything else, fix that\nfirst (a card put in, `sd mount`): don't format")
     return f"{card}\n\n{todo}\nthen: {again}"
 
@@ -201,7 +206,9 @@ def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=
     if '"' in (roots or "") or "\n" in (roots or ""):
         raise Stop(f"{roots}: sftp can't take a name like that", 2)
     again = shlex.join(["tools/board/provision-board.py", "files",
-                        *(["--conf", conf] if conf else ["--roots", roots] if roots else []), host])
+                        *(["--conf", conf] if conf else ["--roots", roots] if roots else []),
+                        *(["--replace-roots"] if replace_roots else []), host])
+    kept = ""
     env = dict(os.environ)
     if not env.get("SOURCE_DATE_EPOCH") and (date := pages_date()):
         env["SOURCE_DATE_EPOCH"] = date
@@ -213,7 +220,7 @@ def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=
     if roots and not replace_roots and approves_another(host, sha256(roots), connect):
         say(f"roots: the board approves another file than {roots} (roots added there?), so they are\n"
             "       left as they are; --replace-roots puts this file in their place")
-        roots = None
+        roots, kept = None, "; its roots are its own"
     elif roots:
         wanted[ROOTS] = sha256(roots)
     else:
@@ -234,7 +241,7 @@ def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=
         raise Stop("not this checkout's: " + ", ".join(differ))
     if roots:
         check_roots(host, connect)
-    say(f"{host}: the card has this checkout's files")
+    say(f"{host}: the card has this checkout's files{kept}")
 
 
 # --- a board on USB ------------------------------------------------------------------------------
@@ -383,11 +390,18 @@ def everything(args):
                          "--conf", path, *(["--host", args.host] if args.host else [])])
     try:
         host = join(args, conf, port, listed)
-    except (Stop, KeyboardInterrupt, EOFError) as e:
+    except (Stop, OSError, KeyboardInterrupt, EOFError) as e:
         why = str(e) or "stopped"
         raise Stop(f"{why}\n\nThe configuration is on the board. To go on from here, without writing it "
                    f"again:\n  {resume}", getattr(e, "status", 1))
-    files(host, roots, conf=path)
+    try:
+        files(host, roots, conf=path)
+    except Stop as e:
+        if e.status == 3:                   # the card's advice ends with what to run
+            raise
+        raise Stop(f"{e}\n\nThe configuration is on the board and ssh reaches it. To send the files "
+                   f"again:\n  " + shlex.join(["tools/board/provision-board.py", "files", "--conf",
+                                              path, host]), e.status)
 
 
 def join(args, conf, port, listed):
