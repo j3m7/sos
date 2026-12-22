@@ -3,20 +3,26 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # The checks before a pull request, in one command (`just pr-ready`): is current main merged,
-# then the host tests, lint, clang-tidy on the changed sources and, when firmware changed, the
-# fast feature combinations. Prints PASS, FAIL or SKIP for each and what the change still needs
-# (a dev-1 run for firmware or flash tooling). docs/development.md, "Before a pull request".
+# then the host tests (tools/test-changed.py: the slow ext4 sweeps only when the change reaches
+# them), lint, clang-tidy on the changed sources and, when C code changed, the builds whose
+# warnings fail CI: Fortify, the fuzz programs and, for firmware, a few feature combinations.
+# Prints PASS, FAIL or SKIP for each. docs/testing.md; docs/development.md, "Before a pull
+# request".
 #
 #   tools/pr-ready.sh [--quick] [--no-fetch]
-#     --quick     skip the feature builds (the slowest step)
+#     --quick     skip the feature, Fortify and fuzz builds
 #     --no-fetch  compare with the origin/main already fetched
 #
 # Once the host tests are built, their run, lint and clang-tidy go side by side (the suite's
-# last minutes are a few long tests on a few cores), clang-tidy on half the cores; the feature
+# last minutes are a few long tests on a few cores), clang-tidy on half the cores; the other
 # builds, which take every core, come after them.
 #
-# Exits 0 when nothing failed, 1 otherwise. It changes nothing in the checkout: merging main,
-# committing and flashing stay yours.
+# A compiler warning fails a build here, as in CI. An up-to-date object prints none, so the
+# changed sources are touched before the host tests' build, and the Fortify and fuzz builds start
+# from nothing each time and are deleted after (ccache keeps both quick, warnings included).
+#
+# Exits 0 when nothing failed, 1 otherwise. It changes no file's content in the checkout: merging
+# main, committing and flashing stay yours.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -51,6 +57,36 @@ step() {
     [[ -t 1 ]] && printf '....  %s\r' "$name"
     "$@" >"$log" 2>&1 || rc=$?
     verdict "$name" "$rc" "$log"
+}
+# no_warnings <command...>: the command, failing too when its output has a compiler warning.
+no_warnings() {
+    local out rc=0
+    out=$(newlog)
+    "$@" >"$out" 2>&1 || rc=$?
+    cat "$out"
+    if ((rc == 0)) && grep -q 'warning:' "$out"; then
+        grep 'warning:' "$out"
+        echo "$(grep -c 'warning:' "$out") compiler warning(s): CI fails on them"
+        rc=1
+    fi
+    rm -f "$out"
+    return "$rc"
+}
+# scratch_build <directory> <targets, or ''> <cmake argument...>: tests/ built there from nothing,
+# without running it, and deleted after.
+scratch_build() {
+    local dir=$1 targets=$2 rc=0
+    shift 2
+    tools/build-dir.sh "$dir" || return
+    mkdir -p "$dir"
+    # The path may be a link to a directory elsewhere (tools/build-dir.sh): emptied, not removed.
+    # Before too: an interrupted run leaves its objects.
+    find "$dir/" -mindepth 1 -delete
+    # shellcheck disable=SC2086  # a list of names
+    { cmake -G Ninja -S tests -B "$dir" "$@" &&
+        cmake --build "$dir" ${targets:+--target $targets}; } || rc=$?
+    find "$dir/" -mindepth 1 -delete
+    return "$rc"
 }
 # start <name> <command...>: step, in the background; finish reports them all in the order
 # started, each as its turn comes.
@@ -107,11 +143,11 @@ fi
 # What the branch changes, against where it left main.
 base=$(git merge-base origin/main HEAD)
 mapfile -t changed < <(git diff --name-only "$base" HEAD --; git diff --name-only HEAD --)
-firmware=false board=false csrc=false man=false
+firmware=false tests=false csrc=false man=false
 for f in "${changed[@]}"; do
     case $f in
         src/* | config/* | CMakeLists.txt | cmake/* | lib/* | CMakePresets.json) firmware=true ;;&
-        tools/flash.sh | tools/seal-check.sh | tools/provision.sh | tools/board/*) board=true ;;&
+        src/* | tests/* | lib/* | cmake/*) tests=true ;;&
         src/*.c | src/*.h | tools/host/*.c) csrc=true ;;&
         man/*) man=true ;;
     esac
@@ -121,9 +157,13 @@ echo "      $branch changes ${#changed[@]} path(s) since $(git rev-parse --short
 # 2. The checks.
 # The build first: clang-tidy reads build-tests/ (its compile database and configured headers),
 # and two cmake runs at once in one build directory would race.
-step "host tests build" just test-build
+for f in "${changed[@]}"; do
+    [[ $f == @(src|tests)/*.[ch] && -f $f ]] && touch -c "$f"
+done
+step "host tests build" no_warnings just test-build
 if [[ ${results[-1]} == PASS* ]]; then
-    start "host tests run" ctest --test-dir build-tests --output-on-failure -j"$(nproc)"
+    tools/test-changed.py --print build-tests "$base" | sed 's/^/      /'
+    start "host tests run" tools/test-changed.py build-tests "$base"
 fi
 start "just lint" just lint
 if $csrc; then
@@ -132,6 +172,15 @@ if $csrc; then
 fi
 finish
 $csrc || note SKIP "clang-tidy" "no C source changed"
+if $tests && ! $quick; then
+    step "Fortify build" no_warnings scratch_build build-pr-fortify '' \
+        -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_FORTIFY=ON
+    fuzz=$(sed -nE 's/^\s*sos_fuzz\(([a-z0-9_]+).*/fuzz_\1/p' tests/CMakeLists.txt | sort -u | tr '\n' ' ')
+    step "fuzz programs build (clang)" no_warnings scratch_build build-pr-fuzz "$fuzz" \
+        -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON
+elif $tests; then
+    note SKIP "Fortify and fuzz builds" "--quick"
+fi
 if $firmware && ! $quick; then
     # The same set as `just features-fast`; waits for another run's machine lock.
     names=$(sed -n 's/^ *tools\/features.sh \(.*\)$/\1/p' <(sed -n '/^features-fast:/,/^$/p' justfile))
@@ -146,17 +195,11 @@ if $man; then
     step "man archive" tools/man-bundle.sh --check
 fi
 
-# 3. What it still needs.
+# 3. What comes next.
 echo
-if $firmware || $board; then
-    shared=$(tools/board/boards.sh default 2>/dev/null) || shared="the shared board"
-    echo "needs: a run on $shared before merging ($($firmware && echo firmware)$($firmware && $board && echo ", ")$($board && echo "flash or board tooling") changed):"
-    echo "  tools/board/lock.sh take --who <name> --expect <time> --pr <n> --wait"
-    echo "  SOS_BOARD_WHO=<name> tools/flash.sh build/sos.bin   (SOS_FLASH_SERIAL=<serial> if several boards are attached)"
-    echo "  SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who <name>   (and your feature's checks)"
-    echo "  flash current main back, then tools/board/lock.sh release --who <name>"
-else
-    echo "needs: review only (no firmware or flash tooling changed)"
+if $firmware; then
+    echo "board run: only for what these tests can't reach (timing, drivers, DMA, flash, boot, memory"
+    echo "placement, a screen); otherwise say in the PR that it was skipped, and why. docs/testing.md"
 fi
 echo "PR text: \"Fixes #N\" only to close an issue, otherwise \"Part of #N\"."
 if ((failed)); then

@@ -233,10 +233,9 @@ left out answers as any unknown command does.
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
 `minsize` (those presets, everything on), the Plus 2 W's two presets, and `burn` (the burn image,
-built only). `just features-fast` builds five of them (`full`, `no-lua`,
-`no-mail`, `plus2w`, and `full-test` for the code only the test commands compile) in under two
-minutes: run it before review on a change that adds an `#if SOS_HAVE_<NAME>` or touches the
-test commands. CI builds every combination on each pull request
+built only). `just features-fast` builds eight of them (`full`, `no-lua`,
+`no-mail`, `plus2w`, `full-test` for the code only the test commands compile, and the optimised
+`release`, `minsize` and `plus2w-release`): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
 ([development](development.md#ci)).
 
 Only one run builds at a time on the machine, whichever checkout it starts from: the script locks

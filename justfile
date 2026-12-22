@@ -35,11 +35,11 @@ build-in dir *cmake_args:
 features *names:
     tools/features.sh {{ names }}
 
-# Five feature combinations for a check before a PR: everything on, Lua off, mail off, the
-# Pico Plus 2 W, and everything with the test commands (code only they compile, as `health
-# fault`); CI builds them all (`just features`, the same lock)
+# Eight feature combinations for a check before a PR: everything on, Lua off, mail off, the
+# Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
+# and the optimised builds, whose warnings differ (release, minsize, the Plus as Release); CI builds them all (`just features`, the same lock)
 features-fast:
-    tools/features.sh full no-lua no-mail plus2w full-test
+    tools/features.sh full no-lua no-mail plus2w full-test release minsize plus2w-release
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R config` (`just test -j1` runs them one at a time)
@@ -72,7 +72,8 @@ drop-worktree branch *force:
 sync-deps:
     tools/worktree.sh deps-sync
 
-# Checks before a PR (main merged, test, lint, tidy, features-fast) and whether it needs dev-1
+# Checks before a broad or risky PR, once, after its review (docs/testing.md): main merged, the host tests the
+# change needs, lint, tidy, and the builds whose warnings fail CI
 pr-ready *opts:
     tools/pr-ready.sh {{ opts }}
 
