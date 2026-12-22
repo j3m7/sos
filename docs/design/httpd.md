@@ -1,8 +1,8 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-22): **a design; nothing is built.** Decisions marked *Taken* in §2 are the
-user's, from #1441 and the discussion of 2026-12-22; those marked *Recommended* wait for the
-user. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
+Status (2026-12-22): **a design; nothing is built.** The decisions in §2 are the user's, from
+#1441 and the discussion of 2026-12-22, 8 to 10 and 12 as recommended. Decision 11 is this note's
+own. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
 ## 1. The problem
@@ -26,11 +26,11 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 5 | Who may read | **Taken:** anyone who can reach the board. No limit on clients |
 | 6 | HTTPS | **Taken:** not now; the HTTP code sits on a transport interface so that it can be added (§10) |
 | 7 | Build option | **Taken:** `SOS_FEATURE_HTTPD`, wired as `MAIL` and `LUA` are (§11) |
-| 8 | Where the paths are set | **Recommended, changes #1441:** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
-| 9 | Rights for `/var/www` | **Recommended, changes #1441:** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
-| 10 | Unpublishing one file | **Recommended:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
-| 11 | Open files | **Recommended:** no file stays open between chunks (§6) |
-| 12 | Names starting with `.` | **Recommended:** never served |
+| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
+| 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
+| 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
+| 11 | Open files | **This note's:** no file stays open between chunks (§6) |
+| 12 | Names starting with `.` | **Taken:** never served |
 
 ## 3. Shape
 
@@ -343,4 +343,4 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 - **config-format.md:** tag 38 and the new longest payload (step 3).
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
-- **#1441:** decisions 8 and 9, if the user takes them.
+- **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).
