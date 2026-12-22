@@ -54,8 +54,9 @@ typedef void (*draft_body_fn)(void *ctx, const char *data, size_t n, bool eol);
 
 typedef struct {
     // What was parsed.
-    draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
-    unsigned nrcpt;
+    draft_rcpt_t *rcpt;                   // the caller's (draft_init()), `slots` of them
+    unsigned slots;
+    unsigned nrcpt;                       // all of them, more than `slots` when it is short
     char subject[DRAFT_SUBJECT_MAX + 1];
     char in_reply_to[DRAFT_IDS_MAX + 1];
     char references[DRAFT_IDS_MAX + 1];
@@ -80,7 +81,10 @@ typedef struct {
     uint8_t utf8_pos;
 } draft_t;
 
-void draft_init(draft_t *d, draft_body_fn fn, void *ctx);
+// `rcpt`: where the recipients go, DRAFT_RCPT_MAX slots for them all. With fewer (2 at least) each
+// one past them is checked and counted all the same, in the last slot: enough for `mail drafts`,
+// which shows the first and how many (#1374: 7 KB for 20).
+void draft_init(draft_t *d, draft_rcpt_t *rcpt, unsigned slots, draft_body_fn fn, void *ctx);
 
 // Feed n bytes. False once the draft has failed (draft.error says why); nothing more is read.
 bool draft_feed(draft_t *d, const char *data, size_t n);

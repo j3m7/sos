@@ -191,6 +191,11 @@ static bool load_account(shell_t *sh, const char *cmd, const char *spec, mail_re
 // The account is there and readable: loaded into a block for the call only, wiped. False after
 // saying why.
 static bool account_there(shell_t *sh, const char *cmd, const char *name, mail_ref_t *ref) {
+    char why[128];
+    if (mail_account_admission(why, sizeof(why))) {
+        fail(sh, cmd, name, why);
+        return false;
+    }
     // secret (psram.md §3.3)
     mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a) {
@@ -326,6 +331,9 @@ static const char *compose_names(const char *draft, const char **what) {
 
 // The account is there and readable: NULL, or why not. As account_there(), without a word.
 static const char *account_why(const mail_ref_t *ref) {
+    static char no[128];                    // returned: the main loop's, one call at a time
+    if (mail_account_admission(no, sizeof(no)))
+        return no;
     // secret (psram.md §3.3)
     mail_account_t *a = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*a));
     if (!a)
@@ -391,6 +399,7 @@ void mail_compose_cmd(shell_t *sh, const char *account, const char *draft) {
 
 typedef struct {
     draft_t d;
+    draft_rcpt_t rcpt[2];               // the first, and the others in turn (draft_init())
     char buf[512];
     char path[OUTBOX_PATH_MAX];
 } drafts_work_t;
@@ -403,7 +412,7 @@ static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
     if (!draft_file(account, fi->name, w->path, sizeof(w->path)))
         return;
     fs_file_t f;
-    draft_init(&w->d, NULL, NULL);
+    draft_init(&w->d, w->rcpt, 2, NULL, NULL);
     bool ok = fs_open(&f, who, w->path, FS_O_READ) == FS_OK;
     if (ok) {
         size_t got = 0;
@@ -441,6 +450,14 @@ static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
 
 void mail_drafts_cmd(shell_t *sh, const char *account) {
     mail_ref_t ref;
+    // The listing's block, more than the account's before it; the pool's: only that one's asked.
+    size_t sram = mail_files_sram(sizeof(drafts_work_t));
+    char why[128];
+    if (sram && mail_admission(sram + heap_reserve(), sram, "to list the drafts", why,
+                               sizeof(why))) {
+        fail(sh, "mail drafts", NULL, why);
+        return;
+    }
     if (!account_there(sh, "mail drafts", account, &ref))
         return;
     const fs_cred_t *who = ref.who;
@@ -669,6 +686,15 @@ void mail_send_make(shell_t *sh, const char *account, const char *draft, mail_se
     if (!timesync_clock_set()) {
         fail(sh, "mail send", NULL, "the clock isn't set (a message needs its date, and the "
                                     "server's certificate its check); run 'timectl sync'");
+        return;
+    }
+    // The build: its job, the question's block and the build's own, over the reserve.
+    char room[128];
+    size_t build = mail_files_sram(outbox_build_size());
+    if (mail_admission(sizeof(send_job_t) + sizeof(pending_t) + build + heap_reserve(),
+                       build > sizeof(pending_t) ? build : sizeof(pending_t), "to send", room,
+                       sizeof(room))) {
+        fail(sh, "mail send", NULL, room);
         return;
     }
     if (!mail_lock_take()) {
@@ -1154,27 +1180,28 @@ static void answer_yes(shell_t *sh) {
         drop_pending();
         return;
     }
-    // Removed and added again with other settings while the question was open (#527, F048):
-    // the message was built for the old From and would go out with the old password, server
-    // and Sent policy. Asked again instead.
-    const char *why = account_changed(pending);
-    if (why) {
-        fail(sh, "mail send", pending->a.name, why);
-        drop_pending();
-        return;
-    }
     // The connection and the job itself (with the \Answered mark's room, #915), the room
     // promised to other TLS connections still opening (#914, the user's decision D5), and what
     // the file system may still take as the send writes its copies (fs_heap_growth(), #1372).
-    // Said before the lock is taken.
+    // Said before the lock is taken, and before the account is read again.
     char room[160];
-    why = mail_admission(TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
-                         heap_reserve_opening_share() + fs_heap_growth(0), "send", room,
-                         sizeof(room));
+    const char *why = mail_admission(TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + sizeof(smtp_t) +
+                                     sizeof(send_job_t) + heap_reserve_opening_share() +
+                                     fs_heap_growth(0), sizeof(send_job_t), "to send", room,
+                                     sizeof(room));
     if (why) {
         size_t n = strlen(why);             // as every refusal here says, nothing went out
         snprintf(room + n, sizeof(room) - n, "; not sent");
         fail(sh, "mail send", NULL, why);
+        drop_pending();
+        return;
+    }
+    // Removed and added again with other settings while the question was open (#527, F048):
+    // the message was built for the old From and would go out with the old password, server
+    // and Sent policy. Asked again instead.
+    why = account_changed(pending);
+    if (why) {
+        fail(sh, "mail send", pending->a.name, why);
         drop_pending();
         return;
     }
@@ -1548,19 +1575,21 @@ static void reply_edit(shell_t *sh, const char *draft_path, void *arg) {
     edit_command(sh, 2, argv);
 }
 
-// Free memory a reply takes before its render's: the account's addresses, the job and the header
-// fields read once. mail-reader.md §6: 62 KB and the reserve.
-static size_t reply_need(void) {
-    return sizeof(mail_account_t) + sizeof(reply_job_t) + sizeof(reply_fields_t) + heap_reserve();
+// What a reply takes at its most (mail-reader.md §6: 60 KB, and the reserve): the account's
+// addresses, the job, the header fields read once and the head's working space. The render after
+// them, with the job alone, takes less. In *block the largest single one.
+static size_t reply_need(size_t *block) {
+    size_t files = mail_files_sram(sizeof(reply_job_t) + sizeof(reply_fields_t));
+    *block = files ? sizeof(reply_fields_t) : 0;
+    return sizeof(mail_account_t) + files + heap_bulk_sram(mail_reply_head_size()) +
+           heap_reserve();
 }
 
 // Message `number` of the folder's list (`mail reply`), or the one with `uid` (the reader, which
 // never names a message by a number: `number` is NULL), answered as `all` says; `done` is told
-// the draft's path once it is written. `admit`: the reader's entry says "not enough free memory
-// to reply" before it takes the lock; the command has always said "out of memory" (#1373).
+// the draft's path once it is written. Admitted before anything is taken, the lock included.
 static void reply_start(shell_t *sh, const char *account, const char *number, uint32_t uid,
-                        const char *folder, bool all, mail_reply_done_fn done, void *done_arg,
-                        bool admit) {
+                        const char *folder, bool all, mail_reply_done_fn done, void *done_arg) {
     // A line with stages or a chain has no editor to open; the reader's captured run is neither
     // (shell_capture_call(): `done` only tells it the draft, and the reader opens its own editor).
     if ((shell_output_piped(sh) && !shell_captured_for_view(sh)) || sh->job.chain) {
@@ -1568,9 +1597,9 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         return;
     }
     char room[128];
-    const char *why = admit ? mail_admission(reply_need(), "reply", room, sizeof(room)) : NULL;
-    if (why) {
-        fail(sh, "mail reply", NULL, why);
+    size_t block, need = reply_need(&block);
+    if (mail_admission(need, block, "to reply", room, sizeof(room))) {
+        fail(sh, "mail reply", NULL, room);
         return;
     }
     // Off the stack; a secret (psram.md §3.3).
@@ -1633,10 +1662,10 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
 
 void mail_reply_cmd(shell_t *sh, const char *account, const char *number, const char *folder,
                     bool all) {
-    reply_start(sh, account, number, 0, folder, all, reply_edit, NULL, false);
+    reply_start(sh, account, number, 0, folder, all, reply_edit, NULL);
 }
 
 void mail_reply_make(shell_t *sh, const char *account, const char *folder, uint32_t uid, bool all,
                      mail_reply_done_fn done, void *arg) {
-    reply_start(sh, account, NULL, uid, folder, all, done, arg, true);
+    reply_start(sh, account, NULL, uid, folder, all, done, arg);
 }

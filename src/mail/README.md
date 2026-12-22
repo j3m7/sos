@@ -181,8 +181,19 @@ editor or asks its question; `mail_send_answer()` and `mail_send_drop()` take th
 captured run `mime_view.c` and `mail_reply_make()` treat the output as no line with stages
 (`shell_captured_for_view()`), so the render's `done` may start the quote step. `mail_compose_make()`
 is direct: a reason string, no words, no lock, no editor. `mail_msg_path_uid()` and
-`mail_msg_uid()` (`mail_read.c`) name a message by UID. `mail_admission()` says a refusal for
-memory in words, before the lock is taken.
+`mail_msg_uid()` (`mail_read.c`) name a message by UID.
+
+## Memory: the admission (#1369, #1373)
+
+Every command that takes a large block asks `mail_admission()` (`mail_cmd.c`) first, before the
+lock, a connection, a question or a change: what it takes at its most plus what it leaves (the heap
+reserve, or a connection's room) must be free, and its largest block must fit in one free piece. The
+refusal says what is short, with figures. Only SRAM's part is counted: `mail_files_sram()` and
+`heap_bulk_sram()` are 0 for a block that will be in the PSRAM pool. `new_job()` admits the commands
+that log in; `mail_account_admission()` those that need little more than their account read. `mail
+sync` admits twice, the second time for the folders' block, taken after LIST. A block taken later
+can still fail, when other work took the memory meanwhile: that is "out of memory", or figures where
+the block is a folder's state. `mail move`'s change after its login is such a block: it isn't counted.
 
 ## `reader.c`: `mail` and `mail open` (#967)
 

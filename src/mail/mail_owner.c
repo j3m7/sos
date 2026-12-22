@@ -341,6 +341,12 @@ void mail_owner_cmd(shell_t *sh, const char *spec, const char *user) {
         shell_job_failed(sh);
         return;
     }
+    char no[128];
+    if (mail_account_admission(no, sizeof(no))) {
+        shell_eprintf(sh, "mail owner: %s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
     if (!mail_lock_take()) {
         shell_eprintf(sh, "mail owner: busy: a mail command is running in another shell\n");
         shell_job_failed(sh);

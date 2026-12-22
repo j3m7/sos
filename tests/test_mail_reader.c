@@ -73,6 +73,10 @@ static unsigned free_kb;                    // when set: this much is free (what
 size_t heap_free(void) {
     return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
 }
+static unsigned largest_kb;                             // 0: all of heap_free() is one piece
+size_t heap_largest_free(void) {
+    return largest_kb ? (size_t)largest_kb * 1024 : heap_free();
+}
 
 // The card: present or pulled out, and which one (files_card_last() is the one mounted last).
 static bool mounted = true;
@@ -332,7 +336,8 @@ static const shell_io_t io_ssh = {
 };
 
 // The `mail` command, as run_mail() hands over to the reader (mail_cmd.c; test_mail_cmd.c tests
-// that dispatch): `mail` and `mail open <account> [<folder>]`.
+// that dispatch): `mail`, `mail open <account> [<folder>]` and `mail send <account> <draft>`.
+#include "mail/mail_send.h"
 #include "mail/reader.h"
 static bool mail_cmd_called;
 bool shell_execute(shell_t *s, int argc, char **argv) {
@@ -343,6 +348,8 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         mail_reader_run(s, NULL, NULL);
     else if (argc >= 3 && !strcmp(argv[1], "open"))
         mail_reader_run(s, argv[2], argc == 4 ? argv[3] : NULL);
+    else if (argc == 4 && !strcmp(argv[1], "send"))
+        mail_send_cmd(s, argv[2], argv[3]);
     return true;
 }
 static const shell_cmd_t t_mail[] = {{"mail", NULL, NULL, NULL, 0}, {0}};
@@ -2631,6 +2638,88 @@ static void question_open(void) {
     CHECK(says("(y)es, (e)dit, (l)ater"));
 }
 
+// The room the pager is said to take (edit_view_file_need(), what `mail read` is admitted with) is
+// what it takes, of a text larger than its window.
+TEST(the_pager_takes_what_its_need_says) {
+    fresh();
+    static char text[20000];
+    memset(text, 'x', sizeof(text));
+    for (size_t i = 79; i < sizeof(text); i += 80)
+        text[i] = '\n';
+    CHECK_EQ(fs_mem_put("/long.txt", text, sizeof(text)), FS_OK);
+    size_t state, window;
+    edit_view_file_need(&state, &window);
+#ifdef SOS_MAIL_PSRAM
+    CHECK_EQ(window, 0);
+#else
+    CHECK_EQ(window, 16 * 1024);
+#endif
+    sh.uid = 0;
+    edit_view_file(&sh, "/long.txt", "more");
+    CHECK(shell_raw_mode(&sh));
+    size_t took = heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM);     // (the allocator rounds up)
+    CHECK(took >= state + window && took < state + window + 64);
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+// A refusal too long for the row beside the draft's name is cut after what it needs (#1369).
+TEST(a_build_refused_for_one_piece_is_said_in_whole_words) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("r");
+    keys(CTRLEND "text" CTRLS);
+    largest_kb = 2;
+    keys(CTRLQ);
+    job_ends();
+    CHECK(says(" KB needed); kept: mail send work draft-1"));
+    largest_kb = 0;
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    keys("q");
+    nothing_left();
+}
+
+// `mail send` at the prompt whose question is never answered (#1374): the message waiting for it
+// (8 KB) and its .eml go when the session ends or its line is given up, once, and another shell's
+// message waits on.
+TEST(a_send_question_goes_with_its_session) {
+    static const char body[] = "To: ana@example.com\nSubject: Hi\n\nhi\n";
+    fresh();
+    folder(1);
+    mkdirs(DRAFTS);
+    CHECK_EQ(fs_mem_put(DRAFTS "/hello", body, strlen(body)), FS_OK);
+    own_mine(DRAFTS);
+    for (int by_key = 0; by_key < 2; by_key++) {
+        run_mail("mail send work hello");
+        job_ends();
+        CHECK(sh.ask.fn != NULL);
+        CHECK(heap_tag_used(HEAP_MAIL) >= 8 * 1024);
+        CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+        CHECK(!lock_held());                            // the question holds no lock
+        if (by_key)
+            keys("\x03");
+        else
+            shell_end(&sh);
+        CHECK(sh.ask.fn == NULL);
+        CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+        CHECK_EQ(dir_count(DRAFTS, NULL), 1u);
+        nothing_left();
+    }
+    run_mail("mail send work hello");
+    job_ends();
+    static shell_t other;                               // another session ends: this one's waits
+    shell_init(&other, &io_ssh, &fake);
+    shell_end(&other);
+    CHECK(sh.ask.fn != NULL);
+    CHECK_EQ(dir_count(OUTDIR, NULL), 1u);
+    shell_end(&sh);
+    shell_end(&sh);                                     // a second end finds nothing to give back
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    nothing_left();
+}
+
 TEST(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft) {
     fresh();                                            // no network
     folder(3);
@@ -2671,10 +2760,14 @@ TEST(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_t
           shows(t_rows - 1, "not enough free memory to reply ("));
     CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
     low_memory = false;
+#ifdef SOS_MAIL_PSRAM
+    free_kb = 60;                                       // the reply's blocks are the pool's: SRAM's
+#else                                                   // part is the account and the reserve
     free_kb = 100;                                      // the block fits; the reply's room doesn't
+#endif
     keys("r");
     CHECK(says("not enough free memory to reply ("));
-    CHECK(shows(t_rows - 1, "KB needed, 100 KB free"));
+    CHECK(shows(t_rows - 1, free_kb == 60 ? "KB needed, 60 KB free" : "KB needed, 100 KB free"));
     CHECK_EQ(dir_count(DRAFTS, NULL), 0u);
     CHECK(!lock_held());
     free_kb = 0;
@@ -3274,6 +3367,9 @@ TEST_MAIN(
     RUN(m_writes_a_new_message_in_an_empty_folder_and_sends_it);
     RUN(later_keeps_the_draft_and_edit_opens_the_editor_again);
     RUN(an_editor_closed_without_saving_keeps_the_draft_and_sends_nothing);
+    RUN(the_pager_takes_what_its_need_says);
+    RUN(a_build_refused_for_one_piece_is_said_in_whole_words);
+    RUN(a_send_question_goes_with_its_session);
     RUN(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft);
     RUN(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft);
     RUN(a_marked_row_is_not_answered_and_the_card_out_stops_a_send);

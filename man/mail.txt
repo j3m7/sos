@@ -96,6 +96,10 @@ DESCRIPTION
     messages are new, how many were removed, and how many are kept of how
     many the server has. Any shell may run it. A first sync of a large
     folder takes a while (500 messages can take more than ten minutes).
+    A sync needs a good part of the free memory: on a Pico 2 W about 170 KB,
+    and about 230 KB for an account that keeps 2000 messages per folder; on
+    a Pico Plus 2 W about 100 KB. With less it is refused, saying what it
+    needs and what is free; closing an SSH session or a program frees some.
 
     'mail list <name> [<folder>]' shows the mail on the card, newest first,
     numbered 1, 2, ...: N for new (unread when last synced), F flagged, A

@@ -166,6 +166,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 static int pager_opened;
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     (void)sh, (void)path, (void)name;
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);  // the render's block is back before the pager's window
     pager_opened++;
 }
 

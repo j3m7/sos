@@ -77,6 +77,7 @@ size_t heap_free(void) {
     return free_now;
 }
 static draft_t d;
+static draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
 
 static void no_body(void *ctx, const char *data, size_t n, bool eol) {
     (void)ctx, (void)data, (void)n, (void)eol;
@@ -88,7 +89,7 @@ static const char *reply(const mail_reply_src_t *src) {
     CHECK(n > 0);
     CHECK(!info.oom);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);      // its working space is the call's only
-    draft_init(&d, no_body, NULL);
+    draft_init(&d, rcpt, DRAFT_RCPT_MAX, no_body, NULL);
     bool ok = draft_feed(&d, head, n) && draft_end(&d);
     if (!ok)
         printf("draft refused: %s (line %u)\n%s\n", d.error, d.error_line, head);
@@ -325,7 +326,7 @@ TEST(the_quote_cut) {
         CHECK(cut);
         size_t n = strlen(q), k = strlen(MAIL_QUOTE_NOTE);
         CHECK(n >= k && !strcmp(q + n - k, MAIL_QUOTE_NOTE));
-        draft_init(&d, no_body, NULL);                  // still a good draft body
+        draft_init(&d, rcpt, DRAFT_RCPT_MAX, no_body, NULL);                  // still a good draft body
         CHECK(draft_feed(&d, "To: a@example.com\n\n", 19) && draft_feed(&d, q, n) &&
               draft_end(&d));
     }
