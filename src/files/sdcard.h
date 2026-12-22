@@ -243,9 +243,9 @@ void sdcard_hold_pre_erase(uint32_t blocks);
 // command answers illegal command, nothing, no data or bad data; none of these counts as an
 // error of the card (no counter, no health warning, not marked lost): it was asked something it
 // may not answer. After a failure that was sent, `info->usable` says whether the card still
-// reads sector 0 (read through the library, uncounted). Nothing starts the card again here, on
-// core 1: the hold's end leaves it to be initialized afresh at the next mount, as every hold's
-// does.
+// reads sector 0 (read through the library, uncounted); if not, it is marked not initialized (as
+// forget_card() leaves every hold's end, which also does it), so the next mount sends CMD0. Nothing
+// starts the card again here, on core 1.
 sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info);
 
 // The card's volume for the ext4 backend (fs/ext4_card.h, docs/design/ext4.md §5.3): the

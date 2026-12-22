@@ -47,6 +47,8 @@ sdcard_vendor_t sdvendor_read(const sdvendor_card_t *card, uint32_t arg, uint8_t
     }
     // Something was sent to a card that may not know it: does it still read?
     info->usable = card->probe && card->probe(card->ctx);
+    if (!info->usable && card->mark_not_init)
+        card->mark_not_init(card->ctx);
     return how;
 }
 

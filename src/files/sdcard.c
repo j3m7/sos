@@ -2547,6 +2547,14 @@ static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r
 
 // Sector 0 through the library's own read: not read_blocks_logged(), so a card that was asked
 // what it may not know isn't counted as failing (sdstat, the log) or marked lost.
+// The card stopped answering: the driver's init returns early for a card it thinks is up, so the
+// next mount would send it nothing. The flags forget_card() sets, with no allocation.
+static void vendor_not_init(void *ctx) {
+    (void)ctx;
+    card.state.m_Status |= STA_NOINIT;
+    card.state.sectors = 0;
+}
+
 static bool vendor_card_reads(void *ctx) {
     (void)ctx;
     return lib_read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
@@ -2561,6 +2569,7 @@ sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendo
         .up = !(card.state.m_Status & STA_NOINIT),
         .read = card.read_vendor ? vendor_driver_read : NULL,
         .probe = vendor_card_reads,
+        .mark_not_init = vendor_not_init,
     };
     return sdvendor_read(&c, arg, buf, info);
 }

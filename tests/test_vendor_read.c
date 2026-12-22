@@ -22,6 +22,7 @@ static struct {
     unsigned reads, probes;
     uint32_t last_arg;
     bool card_reads;            // the probe's answer
+    unsigned marked;            // times the card was marked not initialized
 } m;
 
 static int fake_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1) {
@@ -40,12 +41,17 @@ static bool fake_probe(void *ctx) {
     return m.card_reads;
 }
 
+static void fake_mark(void *ctx) {
+    (void)ctx;
+    m.marked++;
+}
+
 static sdvendor_card_t held(void) {
     memset(&m, 0, sizeof m);
     m.r1 = 0x00;
     m.card_reads = true;
     return (sdvendor_card_t){.holding = true, .raw = true, .up = true, .read = fake_read,
-                             .probe = fake_probe};
+                             .probe = fake_probe, .mark_not_init = fake_mark};
 }
 
 static sdcard_vendor_t go(const sdvendor_card_t *c, uint32_t arg, sdcard_vendor_info_t *info) {
@@ -178,6 +184,7 @@ TEST(after_a_failure_the_card_is_probed_once_and_not_started_again) {
     CHECK(info.usable);
     CHECK_EQ(m.probes, 1);
     CHECK_EQ(m.reads, 1);
+    CHECK_EQ(m.marked, 0);                      // a card that still reads is left up
     // A card that no longer reads: said, once probed; nothing else is tried here (the type has
     // no initialization to call: it is left to the hold's end, which marks the card to start
     // afresh at the next mount, on core 0).
@@ -189,12 +196,44 @@ TEST(after_a_failure_the_card_is_probed_once_and_not_started_again) {
     CHECK(!info.usable);
     CHECK_EQ(m.probes, 1);
     CHECK_EQ(m.reads, 1);
+    CHECK_EQ(m.marked, 1);                      // marked not initialized: the next mount starts it
     // No probe given: not usable.
     c = held();
     c.probe = NULL;
     m.err = SD_BLOCK_DEVICE_ERROR_CRC;
     CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_CRC);
     CHECK(!info.usable);
+    CHECK_EQ(m.marked, 1);
+    // No mark callback: the same, without one.
+    c = held();
+    c.mark_not_init = NULL;
+    m.err = SD_BLOCK_DEVICE_ERROR_CRC;
+    m.card_reads = false;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_CRC);
+    CHECK_EQ(m.marked, 0);
+}
+
+// Nothing sent, nothing marked: a refusal, a stop, a stuck card, and a card that answered.
+TEST(only_a_failed_probe_marks_the_card) {
+    sdcard_vendor_info_t info;
+    sdvendor_card_t c = held();
+    m.card_reads = false;
+    CHECK_EQ(go(&c, 0, &info), SDCARD_VENDOR_REFUSED);
+    m.err = SD_BLOCK_DEVICE_ERROR_REFUSED;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_REFUSED);
+    c.stopped = true;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_STOPPED);
+    c.stopped = false;
+    c.stuck = true;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_STUCK);
+    c.stuck = false;
+    m.err = SD_BLOCK_DEVICE_ERROR_NONE;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_OK);
+    CHECK_EQ(m.marked, 0);
+    CHECK_EQ(m.probes, 0);
+    m.err = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    CHECK_EQ(go(&c, 1, &info), SDCARD_VENDOR_NO_ANSWER);
+    CHECK_EQ(m.marked, 1);
 }
 
 TEST(the_words_say_each_outcome_plainly) {
@@ -252,6 +291,7 @@ TEST_MAIN(
     RUN(a_rejection_after_something_was_sent_is_not_a_refusal);
     RUN(the_drivers_answers_map_to_the_results);
     RUN(after_a_failure_the_card_is_probed_once_and_not_started_again);
+    RUN(only_a_failed_probe_marks_the_card);
     RUN(the_words_say_each_outcome_plainly);
     RUN(the_cases_that_sent_nothing_each_have_their_own_words_and_no_verdict);
 )
