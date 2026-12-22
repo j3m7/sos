@@ -748,7 +748,9 @@ read-only: a light check on both boards, a full one on the Plus 2 W
   the next mount. File contents written before the reset are whatever reached the card, as now.
 - **What `sd check` becomes:** it reports the mount's state (clean, recovered, refused, or
   read-only after an error, with why: decision §12, 32) and
-  the superblock's error flag. `sd check fix` stays in the usage and says it isn't implemented
+  the superblock's error flag. (Since 2026-12-22 it does so on a mounted card only; on an
+  unmounted one it is the on-board check, card-jobs.md §8, and the health row repeats that
+  check's last result.) `sd check fix` stays in the usage and says it isn't implemented
   yet, until the on-board check (card-jobs.md) comes (the user's call, 2026-12-15). The health
   check's `sd-check` row stays skipped until then too (decision §12, 48).
 - **A plain card** can be checked and repaired with `e2fsck` on a computer.
@@ -1899,8 +1901,9 @@ On phase 3's validation (2026-12-16):
 48. **The health check's `sd-check` row keeps its words over ext4 until the on-board check
     exists** (2026-12-16): SKIP, `not checked: not in the ext4 build yet`, as `sd check fix`
     says it isn't implemented yet (§7). It doesn't repeat `sd check`'s report of the mount's
-    state meanwhile. What it reports afterwards is settled with
-    [card-jobs.md](card-jobs.md)'s ext4 check (§8 there).
+    state meanwhile. With the check built (2026-12-22, the user's choice) it
+    gives the last `sd check`'s result since boot, or that there was none ([card-jobs.md](card-jobs.md)
+    §8).
 49. **Read-ahead is on under ext4** (2026-12-16, #1333), of §9.5's choices: on, the readers
     of small pieces changed to read a block at a time, a buffer per handle in the layer, or
     nothing. `readahead.c` stays after phase 4, with its 4 KB of the files' heap while a card is

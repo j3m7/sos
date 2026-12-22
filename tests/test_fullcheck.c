@@ -196,14 +196,30 @@ TEST(hash_matches) {
 // --- sd-check ------------------------------------------------------------------------------------
 
 // Skipped in every build until the on-board check (docs/design/ext4.md §7, decision §12, 48).
-TEST(sd_skipped) {
+TEST(sd_last_check) {
+    fullcheck_sd_t last = { .state = FULLCHECK_SD_NONE };
     r.status = HEALTH_PASS;
-    fullcheck_judge_sd(&r);
+    fullcheck_judge_sd(&last, 5, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("not checked: not in the ext4 build yet"));
+    CHECK(is("not checked since boot: sd unmount, sd check"));
+    const uint64_t min = 60000000u;
+    last = (fullcheck_sd_t){ .state = FULLCHECK_SD_DONE, .inodes = 1234, .end_us = 7 * min };
+    fullcheck_judge_sd(&last, 126 * min, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    CHECK(is("no damage in 1234 inodes, checked 119 min ago"));
+    last.problems = 3;
+    fullcheck_judge_sd(&last, 127 * min, &r);
+    CHECK_EQ(r.status, HEALTH_FAIL);
+    CHECK(is("3 problems, checked 2 h ago: man sd"));
+    // The longest it says fits the row whole.
+    last.problems = 0;
+    last.inodes = UINT32_MAX;
+    last.end_us = 0;
+    fullcheck_judge_sd(&last, 1000ull * 24 * 60 * min, &r);
+    CHECK(is("no damage in 4294967295 inodes, checked 1000 days ago"));
 }
 
 TEST_MAIN(RUN(ram_pass); RUN(ram_skip_under_reserve); RUN(ram_stack_guards); RUN(ram_warn_and_fail);
           RUN(image_pass);
           RUN(image_body_changed); RUN(image_item_changed); RUN(image_skip_and_warn);
-          RUN(hash_pieces); RUN(hash_matches); RUN(sd_skipped);)
+          RUN(hash_pieces); RUN(hash_matches); RUN(sd_last_check);)

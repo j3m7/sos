@@ -37,9 +37,16 @@ void ramdisk_close(ramdisk_t *rd);
 
 // `e2fsck -fn` over a copy of the image: its exit status (0 clean, 4 errors left uncorrected,
 // 8 operational error), or -1 when it couldn't be run. With `out` set, its output goes there.
+// Where e2fsck finds nothing, SOS's own check (files/fscheck.h) must find nothing either, on
+// every image of every test: else RAMDISK_CHECK_DISAGREES, with what it said in `out`.
+#define RAMDISK_CHECK_DISAGREES 100
 int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len);
 // Is e2fsck on this machine? The tests that need it say so when it isn't.
 bool ramdisk_have_e2fsck(void);
+
+// SOS's own check over the image: the problems it found, or -1 when it refused it or didn't
+// finish. With `out` set, its lines go there (or why it refused).
+int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len);
 
 // The allocator's backend (src/fs/ext4_mem.h) in the tests: every allocation counted in
 // ramdisk_allocs, and the ones that make it ramdisk_alloc_fail_at or ramdisk_alloc_fail_also

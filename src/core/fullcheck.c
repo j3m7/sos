@@ -144,6 +144,18 @@ size_t fullcheck_hash_bytes(const bootkey_hash_t *h) {
 
 // --- sd-check ------------------------------------------------------------------------------------
 
-void fullcheck_judge_sd(health_result_t *out) {
-    set(out, HEALTH_SKIP, "not checked: not in the ext4 build yet");
+void fullcheck_judge_sd(const fullcheck_sd_t *last, uint64_t now_us, health_result_t *out) {
+    if (last->state == FULLCHECK_SD_NONE) {
+        set(out, HEALTH_SKIP, "not checked since boot: sd unmount, sd check");
+        return;
+    }
+    unsigned long min = (unsigned long)((now_us - last->end_us) / 60000000u);
+    unsigned long n = min < 120 ? min : min < 48 * 60 ? min / 60 : min / (24 * 60);
+    const char *unit = min < 120 ? "min" : min < 48 * 60 ? "h" : "days";
+    if (last->problems)
+        set(out, HEALTH_FAIL, "%lu problems, checked %lu %s ago: man sd",
+            (unsigned long)last->problems, n, unit);
+    else
+        set(out, HEALTH_PASS, "no damage in %lu inodes, checked %lu %s ago",
+            (unsigned long)last->inodes, n, unit);
 }

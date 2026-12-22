@@ -3,7 +3,7 @@
 //
 // Phase 5's health checks, the work on the board (docs/design/health.md §9.7): `ram`, a march
 // test (core/memtest.h) over heap blocks it allocates; `image`, the running image hashed from
-// flash against the HASH_VALUE copied at boot; `sd-check`, a SKIP until the on-board card check
+// flash against the HASH_VALUE copied at boot; `sd-check`, what `sd check` last found
 // (fullcheck.h). The judging is in fullcheck.c (pure, host tested). Each step stays under 10 ms.
 
 #include "core/fullcheck_board.h"
@@ -372,10 +372,16 @@ health_step_t fullcheck_image_step(void **state, bool cancel, health_result_t *o
 
 // --- sd-check ------------------------------------------------------------------------------------
 
+static fullcheck_sd_t sd_last;
+
+void fullcheck_sd_set(const fullcheck_sd_t *last) {
+    sd_last = last ? *last : (fullcheck_sd_t){ .state = FULLCHECK_SD_NONE };
+}
+
 health_step_t fullcheck_sd_step(void **state, bool cancel, health_result_t *out) {
     (void)state;
     if (!cancel)
-        fullcheck_judge_sd(out);
+        fullcheck_judge_sd(&sd_last, time_us_64(), out);
     return HEALTH_DONE;
 }
 

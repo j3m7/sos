@@ -6,6 +6,8 @@
 #define _GNU_SOURCE
 #include "ext4_ramdisk.h"
 
+#include "files/fscheck.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,7 +148,7 @@ static bool save(const ramdisk_t *rd, int fd)
     return true;
 }
 
-int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
+static int run_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
 {
     const char *dir = getenv("TMPDIR");
     char path[256];
@@ -179,6 +181,65 @@ int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
     }
     unlink(path);
     return status;
+}
+
+typedef struct {
+    const ramdisk_t *rd;
+    char *out;
+    size_t len, at;
+} check_ctx_t;
+
+static bool check_read(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf)
+{
+    const ramdisk_t *rd = ((check_ctx_t *)ctx)->rd;
+    if (!in_range(rd, lba, n))
+        return false;
+    memcpy(buf, rd->image + lba * 512, (size_t)n * 512);
+    return true;
+}
+
+static void check_line(void *ctx, const char *text)
+{
+    check_ctx_t *c = ctx;
+    if (c->at < c->len) {
+        int n = snprintf(c->out + c->at, c->len - c->at, "%s\n", text);
+        c->at += n > 0 ? (size_t)n : 0;
+    }
+}
+
+int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len)
+{
+    static fscheck_t c;
+    static fscheck_buf_t buf;
+    check_ctx_t ctx = {rd, out, out ? out_len : 0, 0};
+    if (out && out_len)
+        out[0] = '\0';
+    memset(&c, 0xA5, sizeof c);                  // what it doesn't reset, it mustn't use
+    c.read = check_read;
+    c.stop = NULL;
+    c.beat = NULL;
+    c.line = check_line;
+    c.ctx = &ctx;
+    c.buf = &buf;
+    c.volume_sectors = rd->bytes / 512;
+    c.force = force;
+    fscheck_result_t r = fscheck_run(&c);
+    if (r == FSCHECK_REFUSED)
+        check_line(&ctx, c.why);
+    return r == FSCHECK_DONE ? (int)c.problems : -1;
+}
+
+int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
+{
+    int status = run_e2fsck(rd, out, out_len);
+    if (status != 0)
+        return status;
+    char said[1024];
+    if (ramdisk_check(rd, false, said, sizeof said) <= 0)
+        return 0;
+    if (out)
+        snprintf(out, out_len, "e2fsck finds nothing, SOS's own check does:\n%s", said);
+    return RAMDISK_CHECK_DISAGREES;
 }
 
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len)
