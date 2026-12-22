@@ -2098,6 +2098,34 @@ int ext4_extent_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end)
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
+int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
+			     ext4_lblk_t iblock, struct ext4_extent_run *run)
+{
+	struct ext4_extent_path *path = NULL;
+	memset(run, 0, sizeof *run);
+	int err = ext4_find_extent(inode_ref, iblock, &path, 0);
+	if (err != EOK)
+		return err;
+	int32_t depth = ext_depth(inode_ref->inode);
+	struct ext4_extent *ex = path[depth].extent;
+	if (ex && to_le32(ex->first_block) <= iblock) {
+		run->first = to_le32(ex->first_block);
+		run->len = ext4_ext_get_actual_len(ex);
+		run->pblock = ext4_ext_pblock(ex);
+		bool only = ex == EXT_FIRST_EXTENT(path[depth].header);
+		for (int32_t i = depth;
+		     only && i > 0 && run->n_tree < EXT4_EXTENT_TREE_MAX; i--) {
+			run->tree[run->n_tree++] = path[i].block.lb_id;
+			only = path[i - 1].index ==
+			       EXT_FIRST_INDEX(path[i - 1].header);
+		}
+	}
+	ext4_ext_drop_refs(inode_ref, path, 0);
+	ext4_free(path);
+	return EOK;
+}
+
 int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 			   uint32_t max_blocks, ext4_fsblk_t *result,
 			   bool create, uint32_t *blocks_count)

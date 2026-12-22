@@ -1063,16 +1063,22 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 		return r;
 
 	inode_size = ext4_inode_get_size(&fs->sb, inode_ref.inode);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): what one transaction
+	 * may cut, by the block groups the blocks lie in too. */
+	uint64_t step_to;
+	r = ext4_fs_truncate_step(&inode_ref, new_size, &step_to);
 	ext4_fs_put_inode_ref(&inode_ref);
+	if (r != EOK)
+		return r;
 
 	/*
 	 * A truncate that fits into a single step stays in the caller's
 	 * transaction, so that e.g. unlinking a file or directory and
 	 * releasing its blocks and inode are committed atomically. Only
-	 * truncates larger than CONFIG_MAX_TRUNCATE_SIZE are split into
+	 * truncates larger than a step (ext4_fs_truncate_step()) are split into
 	 * several transactions.
 	 */
-	if (has_trans && inode_size <= new_size + CONFIG_MAX_TRUNCATE_SIZE) {
+	if (has_trans && step_to <= new_size) {
 		if (inode_size <= new_size)
 			return EOK;
 
@@ -1098,7 +1104,7 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 	}
 
 	bool stepped = false;	/* Changed by SOS: a step was taken */
-	while (inode_size > new_size + CONFIG_MAX_TRUNCATE_SIZE) {
+	while (inode_size > new_size) {
 
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): each step starts
 		 * at the last mapped block, so that a size far past the blocks
@@ -1109,6 +1115,9 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 		if (r != EOK)
 			goto Finish;
 		r = ext4_fs_mapped_end(&inode_ref, &mapped);
+		if (r == EOK)
+			r = ext4_fs_truncate_step(&inode_ref, new_size,
+						  &step_to);
 		ext4_fs_put_inode_ref(&inode_ref);
 		if (r != EOK)
 			goto Finish;
@@ -1120,12 +1129,9 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 			goto Finish;
 		}
 		stepped = true;
-		if (mapped <= new_size + CONFIG_MAX_TRUNCATE_SIZE)
+		if (step_to <= new_size)
 			break;		/* the last step below does the rest */
-		if (mapped < inode_size)
-			inode_size = mapped;
-
-		inode_size -= CONFIG_MAX_TRUNCATE_SIZE;
+		inode_size = step_to;
 
 		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md) */
 		r = ext4_trans_start(mp);

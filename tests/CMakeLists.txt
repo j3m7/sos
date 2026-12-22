@@ -2665,6 +2665,8 @@ target_link_libraries(test_bench PRIVATE sos_ext4_host)
 add_test(NAME bench COMMAND test_bench)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
+# Its scattered files: the test picks the block group of each block (scatter).
+target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block)
 # The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
 sos_split_test(fs_ext4 test_fs_ext4 two_failures_0=two_allocation_failures_0
     two_failures_1=two_allocation_failures_1 two_failures_2=two_allocation_failures_2)

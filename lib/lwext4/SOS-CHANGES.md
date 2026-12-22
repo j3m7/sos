@@ -152,6 +152,17 @@ each step's transaction now, `ext4_block_cache_flush()` writes its blocks, the j
 their records, and the memory held stays one step's. SOS sets the step to 1 MB
 (`config/lwext4/generated/ext4_config.h`). Offer upstream as an option.
 
+### `src/ext4_fs.c`, `src/ext4_extent.c`, `src/ext4.c`: a truncation step bounded by block groups
+
+docs/design/ext4.md §12, 33 (#1513). A step of `ext4_trunc_inode()` was
+`CONFIG_MAX_TRUNCATE_SIZE` of the file wherever its blocks were. Each block group they lie in
+puts its bitmap in the transaction, so a megabyte scattered over a card took more memory than SOS
+gives lwext4. `ext4_fs_truncate_step()` says how far one transaction may cut: at most that size,
+and at most `EXT4_TRUNCATE_STEP_META` bitmaps and descriptor blocks, with those of the extent
+tree's blocks the cut frees (`ext4_extent_at_or_before()`); always at least one block. A
+truncation that takes one such step stays in the caller's transaction, as one below the size did.
+Offer upstream as an option.
+
 ### `src/ext4.c`: a commit's error is returned
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-rm-name`); offer upstream.
