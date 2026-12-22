@@ -1493,6 +1493,27 @@ static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uin
 // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a vendor read with CMD56 (GEN_CMD), for `sd health`.
 // Everything from here to the next marker is SOS's.
 
+// The card was sent CMD56 and answered, and the data did not come whole: end the data phase and
+// leave the card where the next start of it (CMD0 and the rest) will find it. CMD12 first, as a
+// failed read's retry does (R1b: sd_cmd() waits for the busy to end). A card that still holds DO
+// after it is taken off the bus (CS high, 80 clocks, as at power-up) and asked again; one that
+// still holds it is reset with CMD0 and marked not initialized, so that the next mount starts it
+// afresh (the driver's init returns early for a card it thinks is up). Sends no more than a few
+// commands and takes no memory: fine on core 1. A card that waits for the data of a write is
+// not helped by any of it (it is not written to): it needs to be taken out and put in.
+static void sd_vendor_recover(sd_card_t *sd_card_p) {
+    (void)sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
+    if (sd_wait_ready(sd_card_p, 0)) return;
+    uint8_t ones[10];
+    memset(ones, 0xFF, sizeof ones);
+    sd_spi_deselect(sd_card_p);
+    spi_transfer(sd_card_p->spi_if_p->spi, ones, NULL, sizeof ones);
+    sd_spi_select(sd_card_p);
+    if (sd_wait_ready(sd_card_p, 100)) return;
+    (void)sd_cmd(sd_card_p, CMD0_GO_IDLE_STATE, 0x0, false, NULL);
+    sd_card_p->state.m_Status |= STA_NOINIT;
+}
+
 // One 512-byte block from CMD56 with argument `arg`, read as CMD17's is (R1, the start token,
 // the data, its CRC16 when the driver checks them). CMD56's bit 0 is its direction: 1 reads, 0
 // writes a block to the card, where a vendor's own command may change the card. Only reads are
@@ -1503,7 +1524,7 @@ static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uin
 // (0xFF when it gave none). Over SPI a card that doesn't have the command answers illegal
 // command (SD_BLOCK_DEVICE_ERROR_UNSUPPORTED), or nothing (_NO_RESPONSE): the card is as it was.
 // After the answer was taken and the data didn't come whole (no start token, a bad CRC) the
-// card is sent CMD12, as a failed read is, so that it isn't left sending.
+// card is brought out of the data phase (sd_vendor_recover()), so that it isn't left sending.
 static block_dev_err_t sd_read_vendor(sd_card_t *sd_card_p, uint32_t arg, uint8_t *buffer,
                                       uint32_t *r1) {
     if (r1) *r1 = 0xFF;
@@ -1522,7 +1543,7 @@ static block_dev_err_t sd_read_vendor(sd_card_t *sd_card_p, uint32_t arg, uint8_
     if (SD_BLOCK_DEVICE_ERROR_NONE == status) {
         status = read_bytes(sd_card_p, buffer, 512);
         if (SD_BLOCK_DEVICE_ERROR_NONE != status)
-            (void)sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
+            sd_vendor_recover(sd_card_p);
     }
     sd_release(sd_card_p);
     return status;
@@ -1583,6 +1604,10 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
         if (R1_IDLE_STATE == response) {
             break;
         }
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a card that answered, but not idle, is busy
+        // or in a transfer, not absent: it is given time to let go of DO before the next try.
+        if (R1_NO_RESPONSE != response && i + 1 < SD_CMD0_GO_IDLE_STATE_RETRIES)
+            sd_wait_ready(sd_card_p, 100);
     }
     return response;
 }

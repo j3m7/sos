@@ -615,7 +615,16 @@ doesn't answer CMD56 reads"), the command fails, and none of it counts as an err
 sector 0 through the library's own read (so it isn't counted as a failure), and says whether the
 card still reads. It never starts the card again: that would allocate and read the card's
 headers on core 1 (§4, rule 2). A failed probe marks the card not initialized (flags only), as the hold's end does, so the
-next mount (core 0) sends CMD0 and starts it; if that fails, the card is taken out and put in. The hold's states
+next mount (core 0) sends CMD0 and starts it; if that fails, the card is taken out and put in.
+
+**A card left wedged (#1489).** A card that answered CMD56 with R1 0x00 and never sent the
+start token was left so that every later mount failed ("card not ready"), until it was taken out
+and put in (dev-3, a SanDisk SK64G). The driver now ends the data phase (CMD12; if the card
+still holds DO, CS high and 80 clocks; if it still does, CMD0, and the card is marked not
+initialized), and the mount's CMD0 retries wait for a card that answered not-idle to release DO.
+Whether that gets such a card back is for a board to say: if the card is waiting for the data of
+a write, nothing sent to it can end that, and the man page says a reseat may be needed. The
+hold's states
 that send nothing (a stop by `config reset`, a card left by a stuck erase, a card not up, a
 refused argument) each have their own words; the logic and the words are `files/vendor_read.c`,
 host-tested (`tests/test_vendor_read.c`).

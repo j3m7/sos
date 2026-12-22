@@ -26,6 +26,7 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_REFUSED = 1 << 14,
 } block_dev_err_t;
 typedef enum {
+    CMD0_GO_IDLE_STATE = 0,
     CMD12_STOP_TRANSMISSION = 12,
     CMD17_READ_SINGLE_BLOCK = 17,
     CMD56_GEN_CMD = 56,
@@ -36,6 +37,7 @@ typedef struct {
 } sd_spi_if_state_t;
 typedef struct {
     sd_spi_if_state_t state;
+    void *spi;
 } sd_spi_if_t;
 typedef struct {
     sd_spi_if_t *spi_if_p;
@@ -66,7 +68,33 @@ static struct {
     bool write_sent;                    // a CMD56 with bit 0 clear reached the card
     unsigned order[8];                  // the commands in the order sent
     block_dev_err_t stop_fails;         // what stopping an open write answers (0: it works)
+    // A card that holds DO after the failed read, and what lets it go (0: nothing does).
+    bool busy;
+    enum { FREED_BY_NOTHING, FREED_BY_CMD12, FREED_BY_CLOCKS, FREED_BY_CMD0 } freed_by;
+    unsigned cmd0, deselects, clocked;
 } m;
+
+static bool sd_wait_ready(sd_card_t *c, uint32_t timeout) {
+    (void)c;
+    (void)timeout;
+    return !m.busy;
+}
+static void sd_spi_deselect(sd_card_t *c) {
+    (void)c;
+    m.deselects++;
+}
+static void sd_spi_select(sd_card_t *c) {
+    (void)c;
+}
+static bool spi_transfer(void *spi, const uint8_t *tx, uint8_t *rx, size_t n) {
+    (void)spi;
+    (void)rx;
+    CHECK_EQ(tx[0], 0xFF);                      // DI high
+    m.clocked += n;
+    if (m.busy && m.freed_by == FREED_BY_CLOCKS && m.deselects)
+        m.busy = false;
+    return true;
+}
 
 static void sd_acquire(sd_card_t *c) {
     (void)c;
@@ -95,6 +123,13 @@ static block_dev_err_t sd_cmd(sd_card_t *c, const cmdSupported cmd, uint32_t arg
     if (cmd == CMD12_STOP_TRANSMISSION) {
         m.cmd12++;
         m.sending = false;
+        if (m.freed_by == FREED_BY_CMD12)
+            m.busy = false;
+    } else if (cmd == CMD0_GO_IDLE_STATE) {
+        m.cmd0++;
+        m.sending = false;
+        if (m.freed_by == FREED_BY_CMD0)
+            m.busy = false;
     } else if (m.sending) {
         r1 = 0xFF;                      // a card still sending answers nothing
         err = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
@@ -319,6 +354,74 @@ TEST(each_failure_leaves_the_next_read_working) {
     }
 }
 
+// A card that answered CMD56 and sent no data, and holds DO after CMD12: what it takes to let go.
+static void wedge(int freed_by) {
+    fresh(CARD_NO_DATA);
+    m.busy = true;
+    m.freed_by = freed_by;
+}
+
+TEST(a_card_that_lets_go_after_cmd12_is_not_reset) {
+    wedge(FREED_BY_CMD12);
+    uint8_t buf[512];
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(m.deselects, 0);                   // nothing beyond the stop
+    CHECK_EQ(m.clocked, 0);
+    CHECK_EQ(m.cmd0, 0);
+    CHECK(!(sd.state.m_Status & STA_NOINIT));
+    CHECK_EQ(m.acquires, m.releases);
+}
+
+TEST(a_card_that_holds_do_after_cmd12_is_taken_off_the_bus_with_clocks) {
+    wedge(FREED_BY_CLOCKS);
+    uint8_t buf[512];
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(m.cmd12, 1);
+    CHECK_EQ(m.deselects, 1);
+    CHECK(m.clocked >= 10);                     // 80 clocks or more, as at power-up
+    CHECK(!m.busy);
+    CHECK_EQ(m.cmd0, 0);                        // it let go: no reset
+    CHECK(!(sd.state.m_Status & STA_NOINIT));
+    CHECK_EQ(m.acquires, m.releases);
+}
+
+TEST(a_card_that_still_holds_do_is_reset_and_marked_not_initialized) {
+    wedge(FREED_BY_CMD0);
+    uint8_t buf[512];
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(m.cmd12, 1);
+    CHECK_EQ(m.deselects, 1);
+    CHECK_EQ(m.cmd0, 1);
+    CHECK(!m.busy);
+    CHECK(sd.state.m_Status & STA_NOINIT);      // the next mount runs the init
+    CHECK_EQ(m.acquires, m.releases);
+    // The same for data that fails its CRC.
+    wedge(FREED_BY_CMD0);
+    m.mode = CARD_BAD_CRC;
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_CRC);
+    CHECK_EQ(m.cmd0, 1);
+    CHECK(sd.state.m_Status & STA_NOINIT);
+}
+
+TEST(a_card_nothing_frees_is_still_reset_once_and_marked) {
+    wedge(FREED_BY_NOTHING);
+    uint8_t buf[512];
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK_EQ(m.cmd0, 1);                        // no loop: a card that needs a reseat is left
+    CHECK(sd.state.m_Status & STA_NOINIT);
+    CHECK_EQ(m.acquires, m.releases);
+}
+
+TEST(a_card_that_gave_no_answer_or_said_illegal_is_not_touched_further) {
+    fresh(CARD_ILLEGAL);
+    m.busy = true;                              // would hold DO, but the command was refused
+    uint8_t buf[512];
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_UNSUPPORTED);
+    CHECK_EQ(m.cmd12, 0);
+    CHECK_EQ(m.cmd0, 0);
+    CHECK_EQ(m.deselects, 0);
+}
+
 TEST_MAIN(
     RUN(an_argument_with_bit_0_clear_is_refused_and_nothing_is_sent);
     RUN(a_good_block_is_read_with_the_callers_argument);
@@ -330,4 +433,9 @@ TEST_MAIN(
     RUN(a_card_that_answers_and_sends_no_data_is_stopped_and_usable_after);
     RUN(data_that_fails_its_crc_is_reported_and_the_card_usable_after);
     RUN(each_failure_leaves_the_next_read_working);
+    RUN(a_card_that_lets_go_after_cmd12_is_not_reset);
+    RUN(a_card_that_holds_do_after_cmd12_is_taken_off_the_bus_with_clocks);
+    RUN(a_card_that_still_holds_do_is_reset_and_marked_not_initialized);
+    RUN(a_card_nothing_frees_is_still_reset_once_and_marked);
+    RUN(a_card_that_gave_no_answer_or_said_illegal_is_not_touched_further);
 )

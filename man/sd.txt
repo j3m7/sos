@@ -161,12 +161,17 @@ DESCRIPTION
     the command: the card answers illegal command, nothing, or no data, or the
     data fails its CRC, and 'sd health' says 'the card doesn't answer CMD56
     reads', then whether the card still reads (it checks sector 0; if it
-    doesn't, the card is started again at the next 'sd mount'). None of this
-    counts as an error of the card. Like 'sd scan' it runs on core 1 (a card
-    that doesn't answer takes
-    seconds to give up), root only, and afterwards the card stays unmounted
-    until 'sd mount'. The vendors' layouts are not published by most makers;
-    nothing here has been checked against a card of ours.
+    doesn't, the card is started again at the next 'sd mount'). A card that
+    answered but sent no (or bad) data is stopped, and if it still holds the
+    bus, taken off it and reset; some cards are left wedged by the command
+    all the same ('card not ready' at
+    every 'sd mount'), and only taking the card out and putting it in gets
+    them back, so try 'sd health' only on a card whose maker documents it.
+    None of this counts as an error of the card. Like 'sd scan' it runs on
+    core 1 (a card that doesn't answer takes seconds to give up), root only,
+    and afterwards the card stays unmounted until 'sd mount'. The vendors'
+    layouts are not published by most makers; nothing here has been checked
+    against a card of ours.
 
     'sd bench' (EXPERIMENTAL) measures the card itself: no file system, Wi-Fi
     or SSH in the numbers, to compare cards and tune them. It writes and reads
