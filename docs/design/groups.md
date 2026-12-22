@@ -1,7 +1,8 @@
 # Groups, and who may start a runtime: design note
 
-Status (2026-12-21): **steps 1 and 2 of §10 are built** (the record and the commands; the access
-test); step 3 is not. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
+Status (2026-12-22): **all three steps of §10 are built** (the record and the commands; the access
+test; the gates). Left for later: the WebAssembly and native runtimes, which test their own gates
+when they are built. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
 [permissions.md](permissions.md),
 whose eight steps are built, and lifts the one thing that note and [users.md](users.md) §4.1 left
 out on purpose: groups. Its use is the runtimes: Lua today, and the WebAssembly runtime and native
@@ -160,7 +161,11 @@ lowest store in `flashlayout.h` and double `config.c`'s two slot-sized buffers.
   under `/sys`, and is recorded only as far as `files_note_change()` records such changes today.
 - **A gate that can't be read** on an adopted card (a read error, the card going) refuses
   everyone but root, for every runtime, Lua included, and says why; only a card that isn't
-  there or isn't adopted gets the defaults below.
+  there or isn't adopted gets the defaults below. As built, the same holds for a gate that is
+  not a regular file (a directory put in its place): it is closed to all but root, and the
+  repair says so and leaves it. A gate that is *missing* on an adopted card (root removed it
+  after the mount, or `/sys/bin` is gone) is its default, as a card with no gate to read is;
+  the next mount makes it again.
 
 ### 5.1 Whose credential is tested
 
@@ -296,7 +301,23 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
 3. **The gates** (§5, §6): `/sys/bin` in the layout, the gate step in `stage_make_layout()` and
    `repair_layout()`, the reset in `sd adopt`, the test in `start_job()`, and gate changes
    recorded in `record()`. The WebAssembly
-   and native runtimes test their own gates when they are built.
+   and native runtimes test their own gates when they are built. **Built.**
+   (`CARD_SYS_BIN`, `CARD_GATE_LUA` in `core/cardpaths.h`; `stage_gates()`, `stage_gate_put()`
+   and `stage_gate_allows()` in [src/files/stage.c](../../src/files/stage.c), the table of
+   gates and the one test: the starter's credential against the file's owner, group and mode by
+   `fs_access_ok()`, read as the system, never mounting a card. `stage_make_layout()` makes the
+   gate after the directories, `repair_gates()` in owners.c at each mount (missing: made, there:
+   left), and `adopt_gates()` resets it in `sd adopt`, before the staging step and so before the
+   id is written; a failure leaves the card not adopted. `start_job()` calls `gate_refusal()`
+   first, before even "a script is already running", for every route (the `lua` command in all
+   its forms, `lua_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
+   `#!/sys/bin/lua` line is the same path as `BYNAME_LUA_PATH = CARD_GATE_LUA` and runs as a
+   `lua <file>` line). The starter is `lua_gate_uid()` (lua_rights.c): the shell's user, or
+   "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
+   schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
+   on `/sys/bin` or below. `group leave` says `<user> still has a script running (lua stop)`
+   through `lua_host_user_running()`; `group del` says nothing of the kind, as §6 asks only of
+   leave.)
 
 ## 11. What this changes in other notes
 

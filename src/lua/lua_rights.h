@@ -33,4 +33,12 @@ uint16_t lua_script_uid(const shell_t *sh);
 // The same for a starter known only by its uid (a Lua task of cron's): root's turned into "nobody".
 uint16_t lua_script_uid_of(uint16_t uid);
 
+// Whose credential the gate of Lua (/sys/bin/lua, docs/design/groups.md §5) is tested with: the
+// STARTER's, never the script's. `sh`: the shell that starts the script, its user's whatever the
+// channel (root's over SSH too), or "nobody" for a shell bound to no channel; none, for a task of
+// cron's or the boot: `bg_uid` is the entry's user, or SHELL_UID_NOBODY for root's schedule and
+// the boot script, which are root's. A script never gets root's by this: it is a starter's
+// credential only (lua_script_uid() says what the script itself runs as).
+uint16_t lua_gate_uid(const shell_t *sh, uint16_t bg_uid);
+
 #endif

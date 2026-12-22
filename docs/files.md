@@ -106,6 +106,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | Path | Holds |
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). An ordinary user's shell and SFTP session start there; root's start at `/` |
+| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |

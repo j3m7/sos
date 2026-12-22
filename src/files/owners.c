@@ -109,6 +109,24 @@ fs_owners_t owners_read(const uint8_t *ours) {
 
 // --- the repair -----------------------------------------------------------------------------
 
+// Each runtime's gate (groups.md §5.2): made if missing, root's at its default mode. One that is
+// there is left as it is: its owner and mode are root's choice, and a repair would undo it.
+static void repair_gates(stage_say_fn fn, void *arg) {
+    size_t n;
+    const stage_gate_t *g = stage_gates(&n);
+    for (size_t i = 0; i < n; i++) {
+        stage_gate_done_t done;
+        fs_err_t err = stage_gate_put(&FS_SYSTEM, &g[i], false, &done);
+        if (err == FS_OK && done == STAGE_GATE_MADE)
+            say(fn, arg, "owners: %s was missing: made, root's, %04o", g[i].path, g[i].mode);
+        else if (err == FS_EXIST)
+            say(fn, arg, "owners: %s is not a regular file: left (%s closed to all but root)",
+                g[i].path, g[i].name);
+        else if (err != FS_OK)
+            say(fn, arg, "owners: %s can't be made: %s", g[i].path, fs_strerror(err));
+    }
+}
+
 // Each directory of the layout, root's at its mode: made if missing (the top and lost+found
 // aren't), put right where it differs. Said for each change.
 static void repair_layout(stage_say_fn fn, void *arg) {
@@ -131,6 +149,7 @@ static void repair_layout(stage_say_fn fn, void *arg) {
         else if (err != FS_OK && !(missing(err) && !l[i].made))
             say(fn, arg, "owners: %s can't be put right: %s", l[i].path, fs_strerror(err));
     }
+    repair_gates(fn, arg);
 }
 
 // The old shape's /var/mail/_state (an account's sync state at the top of the mail tree, from
@@ -541,6 +560,31 @@ static fs_err_t adopt_staging(adopt_t *a, stage_say_fn fn, void *arg,
     }
 }
 
+// Every gate put back to its default, root's (groups.md §5.2): a gate names its group by gid, and
+// after a configuration reset the same gid may be a new group's. A missing one (or its directory)
+// is the mount's to make; one that isn't a file is named and left, closed to all but root.
+static fs_err_t adopt_gates(stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
+    size_t n;
+    const stage_gate_t *g = stage_gates(&n);
+    for (size_t i = 0; i < n; i++) {
+        stage_gate_done_t done;
+        fs_err_t err = stage_gate_put(&FS_SYSTEM, &g[i], true, &done);
+        if (err == FS_OK && done == STAGE_GATE_RESET) {
+            rep->gates_reset++;
+            say(fn, arg, "adopt: %s reset: root's, %04o", g[i].path, g[i].mode);
+        } else if (err == FS_EXIST) {
+            say(fn, arg, "adopt: %s is not a regular file: left (%s closed to all but root)",
+                g[i].path, g[i].name);
+        } else if (err != FS_OK && !missing(err)) {
+            say(fn, arg, "adopt: %s can't be reset: %s; the id is not written, so the card stays "
+                         "not adopted: root looks at it and runs 'sd adopt' again", g[i].path,
+                fs_strerror(err));
+            return err;
+        }
+    }
+    return FS_OK;
+}
+
 // The top-level entries that aren't root's: named, and left. Root hands them out or removes them.
 static void adopt_loose(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
     uint64_t pos = 0;
@@ -612,6 +656,8 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
         }
     }
     if (err == FS_OK)
+        err = adopt_gates(fn, arg, rep);
+    if (err == FS_OK)
         err = adopt_staging(a, fn, arg, rep);
     if (err == FS_OK) {
         adopt_loose(a, fn, arg, rep);
@@ -631,8 +677,8 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
                      "afterwards: a remount ('sd unmount', 'sd mount') finishes the job");
         return result;
     }
-    say(fn, arg, "adopt: mail directories: %u kept, %u given to root", rep->mail_kept,
-        rep->mail_taken);
+    say(fn, arg, "adopt: mail directories: %u kept, %u given to root; %u gate%s reset",
+        rep->mail_kept, rep->mail_taken, rep->gates_reset, rep->gates_reset == 1 ? "" : "s");
     say(fn, arg, "adopt: done: %u home%s kept, %u given to root (and %u other entr%s of %s), %u "
                  "scheduled entr%s off, %u staging director%s emptied, %u top-level entr%s not "
                  "root's",

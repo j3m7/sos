@@ -76,7 +76,7 @@ On decision 2:
 
 | # | Point | Decided |
 |---|---|---|
-| 1 | What needs the execute flag | Scripts only: `sh <file>`, `lua <file>`, a scheduled entry's script, the boot script. A module loaded by `require` and a file given to an install are read, not run (§3) |
+| 1 | What needs the execute flag | Scripts: `sh <file>`, `lua <file>`, a scheduled entry's script, the boot script. A module loaded by `require` and a file given to an install are read, not run (§3). And a runtime's gate: executing `/sys/bin/lua` is starting Lua, by the starter's credential and its groups (groups.md §5) |
 | 2 | Scripts that are there at the upgrade | Nothing runs until it is marked: no file on a card from before has an execute flag, and root marks what should run after looking at it. Since §2.2 no card from before is used: the files copied back onto a new card come without the flag, and their owners mark what should run |
 | 3 | Scheduled entries | At most 4 for an ordinary user, and 12 of the table's 16 for the ordinary users together, so root always has 4 |
 | 4 | How long a user's task runs | 10 minutes at most, today's default; root's up to a day, as today |
@@ -270,6 +270,8 @@ Unix's, cut down to what the board has.
 | `/home` | root | 0755 | New |
 | `/home/<name>` | the user | 0700 | New: made for each user |
 | `/sys`, `/sys/man`, `/sys/tz` | root | 0755 | |
+| `/sys/bin` | root | 0755 | New: the runtimes' gates (groups.md §5) |
+| `/sys/bin/lua` | root | 0755 | New: an empty file whose owner, group and mode say who may start Lua; open as made, root's to narrow (`chown root:<group>`, `chmod 0750`). A new runtime's gate is made 0700 |
 | `/sys/log` | root | 0700 | The log is root's (decision 7) |
 | `/sys/tmp`, `/var/conf/tmp` | root | 0700 | |
 | `/var`, `/var/conf`, `/var/conf/tls` | root | 0755 | |
@@ -292,7 +294,9 @@ Unix's, cut down to what the board has.
   mode if they differ: a few dozen lookups, and a write only where something is wrong. It is
   a repair, for a card changed on a computer or a mode root got wrong, not a conversion
   (§2.2): the card is made in this shape by `sd format`. On a card that isn't adopted (§6)
-  it does nothing.
+  it does nothing. **A gate is the exception**: a missing one is made, but an existing one's
+  owner and mode are not put right, since they are root's choice (groups.md §5.2); `sd adopt`
+  (§6) is what resets them.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
@@ -365,6 +369,9 @@ recovery key.
   - every scheduled entry is switched off, root's too, and those that aren't root's are
     removed (§8.1): root's now run as root, so root looks before it switches them on;
   - every staging directory is emptied;
+  - every runtime's gate (`/sys/bin/lua`, groups.md §5.2) is put back to root's owner and group
+    and its default mode, since a gate names its group by gid and a new group may have that
+    gid after `config reset`;
   - it lists what it kept and what it took, for root to hand out (`chown -R`, `mail owner`)
     or remove.
 
@@ -457,6 +464,9 @@ mount).
   `samepath.c`, which asks as "nobody" today, takes the caller's.
 - **Lua on the second core** already sends its file calls to the first with a credential in
   the call (ext4.md §4.6, rule 9); the script's replaces the fixed one.
+- **Who may start Lua at all** is the gate's (groups.md §5): `/sys/bin/lua` is tested with the
+  *starter's* credential, in the one place every start goes through, before the script's
+  own credential above is taken. Root starts a script that runs as "nobody" and passes.
 - **`lua stop`** is for who started the script, and root. **`lua ps`** tells everyone that a
   script is running and whose, since only one runs at a time on the board; its path and
   arguments are for its starter and root.

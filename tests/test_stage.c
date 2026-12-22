@@ -647,13 +647,21 @@ TEST(layout_made_on_a_new_card) {
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {
-        "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
+        "/sys/bin", "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
         "/var/conf/tmp", "/var/mail", "/var/lua/lib", "/var/inbox", "/var/tmp",
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         fs_stat_t fi;
         CHECK(fs_stat(&FS_SYSTEM, dirs[i], &fi) == FS_OK && fi.kind == FS_KIND_DIR);
     }
+    // The gate of Lua's (groups.md §5.2): an empty regular file, root's, open.
+    fs_stat_t gate;
+    CHECK(fs_stat(&FS_SYSTEM, "/sys/bin/lua", &gate) == FS_OK && gate.kind == FS_KIND_FILE);
+    CHECK(gate.uid == 0 && gate.gid == 0 && (gate.mode & 07777u) == 0755 && gate.size == 0);
+    // Root narrows it; the layout made again leaves it so.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/bin/lua", 0700), FS_OK);
+    CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);
+    CHECK(fs_stat(&FS_SYSTEM, "/sys/bin/lua", &gate) == FS_OK && (gate.mode & 07777u) == 0700);
     // Mail's state is per user now (permissions.md §9): the layout makes no /var/mail/_state.
     fs_stat_t gone;
     CHECK(fs_stat(&FS_SYSTEM, "/var/mail/_state", &gone) != FS_OK);

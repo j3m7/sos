@@ -26,6 +26,8 @@
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_OWNERS         CARD_SYS "/owners"      // the configuration's id (files/owners.h)
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
+#define CARD_SYS_BIN        CARD_SYS "/bin"         // the runtimes' gates, one file each (files/stage.h)
+#define CARD_GATE_LUA       CARD_SYS_BIN "/lua"     // who may start Lua: by its mode (groups.md §5)
 
 // --- the top ----------------------------------------------------------------------------------
 #define CARD_HOME           "/home"                 // the users' homes: <this>/<name>

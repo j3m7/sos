@@ -231,7 +231,8 @@ DESCRIPTION
     entry. For a card without the file root copies off what is to be kept
     (SFTP), runs 'sd format', and copies it back. At every mount of an
     adopted card SOS puts the layout right (each directory's owner and mode,
-    where they differ), makes each user's home and staging directory
+    where they differ), makes /sys/bin/lua if it is missing (and leaves one
+    that is there as root set it), makes each user's home and staging directory
     (/var/tmp/<uid>) if missing, and empties the staging directories; the
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
@@ -244,7 +245,10 @@ DESCRIPTION
     other entry of /home that isn't a directory; every scheduled entry is
     switched off, root's too ('cron' lists them: look at each before 'cron
     enable'; lines of the table that don't load are in the way: it refuses
-    until root has fixed or removed them); every staging directory is emptied
+    until root has fixed or removed them); every runtime's gate (/sys/bin/lua,
+    'man group') is put back to root:root and its default mode, since a gate
+    names its group by a number that may be a new group's after 'config
+    reset'; every staging directory is emptied
     whole, files and directories in it; and it lists what it kept and what
     it took, and names the top-level entries of the card that aren't root's.
     Last it writes this configuration's id to /sys/owners and mounts the
