@@ -35,8 +35,9 @@ jobs:
   # exception is docs/commands.md, generated from man/ and checked by the host test man-bundle.
   # A skipped job satisfies a required check; any event but a pull request tests everything.
   # If this job fails, its output is empty and the host tests run (they skip only on "false").
-  # Fortify is also skipped when nothing its build compiles changes (`c`): tools/, man/, the
-  # README. The scripts' own tests run in the host job.
+  # Fortify is also skipped when every file is one its build and tests can't depend on (`c`):
+  # documents, man/, the justfile and the scripts in tools/ (not tools/host/, which is C, nor
+  # test-changed.py, which that job runs). The scripts' own tests run in the host job.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -65,10 +66,9 @@ jobs:
                 code=true
               fi
               case $f in
-                src/* | tests/* | config/* | lib/* | cmake/* | CMakeLists.txt | CMakePresets.json | \
-                .gitmodules | .github/*)
-                  echo "compiled, or CI itself: $f"
-                  c=true ;;
+                tools/host/* | tools/test-changed.py) c=true ;;
+                docs/* | man/* | tools/* | *.md | justfile) ;;
+                *) c=true ;;
               esac
             done
             echo "${#files[@]} file(s) changed"

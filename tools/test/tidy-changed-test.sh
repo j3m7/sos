@@ -52,6 +52,9 @@ echo 'set(CMAKE_C_STANDARD 17)' >>$t;               checks "every suite's standa
 sed -i '2a\    src/a/y.c   # new' CMakeLists.txt;   checks "a source listed" "src/a/y.c"
 echo 'add_compile_options(-O1)' >>CMakeLists.txt;   checks "the firmware's flags" ""
 sed -i '2a\    src/a/y.c' CMakeLists.txt; echo >>src/a/y.c; checks "changed and listed" "src/a/y.c"
+rm src/a/x.c; sed -i '/x\.c/d' CMakeLists.txt;      checks "a source removed and unlisted" none
+# shellcheck disable=SC2016  # CMake's variable
+echo 'add_executable(t ${DEP}/src/z/crc.c)' >>$t;    checks "a dependency's source" none
 rm src/a/x.h;                                       checks "a header removed" ""
 
 ((failed)) || echo "tidy-changed: passed"

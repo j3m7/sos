@@ -49,7 +49,8 @@ LISTED='^[-+][[:space:]]*(src/[A-Za-z0-9_/.-]+\.c[[:space:]]*)*(#.*)?$'
 named() {
     local s
     while IFS= read -r s; do
-        [[ -f $s ]] && sources+=("$s")
+        # Not a file: one the change removes, or a dependency's (${SDCARD_DIR}/src/crc.c).
+        if [[ -f $s ]]; then sources+=("$s"); fi
     done < <(grep -E '^[-+]' <<<"$1" | grep -oE 'src/[A-Za-z0-9_/.-]+\.c\b' | sort -u)
 }
 full='' how=changed

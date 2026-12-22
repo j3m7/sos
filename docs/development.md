@@ -96,7 +96,7 @@ pr-ready: ready
   (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file
   (but not for a suite added to `tests/CMakeLists.txt` or a source to the top `CMakeLists.txt`).
   Skipped when no C source or header changed.
-- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/` or `cmake/` changed:
+- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/`, `cmake/` or `tools/host/` changed:
   what CI's Fortify job builds, not run here, each in a directory deleted after.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock.
@@ -1345,8 +1345,8 @@ fails here fails locally too. Its jobs, side by side:
   `README.md`, runs everything. Every other event (a push to `main` or `release/**`, the
   nightly run, a manual dispatch) runs everything, so the release gate never sees a skip. If
   this job fails, the host tests run. The Fortify job is also skipped when the PR changes
-  nothing its build compiles nor CI itself (a PR of scripts, manual pages or the README): the
-  scripts' tests run in the host job.
+  only documents, manual pages, the justfile and scripts in `tools/` (not `tools/host/`, which is
+  C, nor `test-changed.py`, which that job runs): the scripts' tests run in the host job.
   The features and clang-tidy shards aren't skipped: a matrix job skipped by `if:` reports
   under its unexpanded name (`features ${{ matrix.shard }}/6`), so the required `features 1/6`
   would never report. On a docs PR they take about a minute and a half each (ccache, and no

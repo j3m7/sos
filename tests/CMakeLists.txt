@@ -42,7 +42,7 @@ endif()
 # memory); glibc's _FORTIFY_SOURCE=3 checks the copy against the field's size, and
 # -fsanitize=bounds checks indexes into arrays with a known size. -O2, because Fortify needs
 # the optimizer to know object sizes. Not with ASan: the two replace the same functions. CI runs
-# it on every PR (.github/workflows/ci.yml, job "fortify"); test_fortify checks it is active.
+# it on every PR that changes C or the build (.github/workflows/ci.yml, job "fortify"); test_fortify checks it is active.
 option(SOS_TEST_FORTIFY "Build with _FORTIFY_SOURCE=3 and -fsanitize=bounds (SOS_TEST_SANITIZE=OFF)" OFF)
 if (SOS_TEST_FORTIFY)
     if (SOS_TEST_SANITIZE)
