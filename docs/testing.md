@@ -46,9 +46,9 @@ every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync
   What a pull request can miss is a sweep broken through a header outside `src/fs`,
   `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
   merge. A red `main` is fixed or reverted before anything else merges.
-- One sweep, `fs_ext4_cuts_staged`, and every other ext4 test (the file layer's, and each
-  command's run over ext4) run on every change.
-- `just test` runs everything; `just test -LE sweep` leaves the sweeps out.
+- The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
+  each command's own tests over ext4 among them.
+- `just test` runs everything; `just test -LE sweep` leaves these 40 out.
 - A new test that takes over about 20 s of a core by sweeping gets the label (`sos_sweep()`).
 
 ## Board runs

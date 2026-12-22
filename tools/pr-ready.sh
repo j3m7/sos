@@ -132,14 +132,19 @@ fi
 if $fetch; then
     git fetch -q origin main || note WARN "fetch" "couldn't fetch origin/main; comparing with the last one fetched"
 fi
-if git merge-base --is-ancestor origin/main HEAD; then
+if ! base=$(git merge-base origin/main HEAD); then
+    echo "pr-ready: no common commit with origin/main (a shallow clone, or never fetched?)" >&2
+    exit 2
+fi
+if [[ $base == "$(git rev-parse origin/main)" ]]; then
     note PASS "main merged" "origin/main $(git rev-parse --short=12 origin/main) is in $branch"
 else
     # docs/testing.md, "Merging": unrelated commits on main don't hold a branch up. The same file
     # changed on both sides is related; the rest is for whoever merges to judge.
     behind=$(git rev-list --count HEAD..origin/main)
-    both=$(comm -12 <(git diff --name-only origin/main...HEAD | sort) \
-                    <(git diff --name-only HEAD...origin/main | sort) | paste -sd' ')
+    # --no-renames: a file moved on one side is its old name too.
+    both=$(comm -12 <(git diff --no-renames --name-only "$base" HEAD | sort) \
+                    <(git diff --no-renames --name-only "$base" origin/main | sort) | paste -sd' ')
     if [[ -n $both ]]; then
         note FAIL "main merged" "$behind commit(s) of origin/main missing, and both changed $both: git merge origin/main"
     else
@@ -148,7 +153,6 @@ else
 fi
 
 # What the branch changes, against where it left main.
-base=$(git merge-base origin/main HEAD)
 mapfile -t changed < <(git diff --name-only "$base" HEAD --; git diff --name-only HEAD --)
 firmware=false tests=false csrc=false man=false
 for f in "${changed[@]}"; do
