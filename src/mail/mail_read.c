@@ -136,8 +136,9 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
         return NULL;
     }
     fs_file_t f;                            // where the FIL was
-    if (fs_open(&f, who, state, FS_O_READ) != FS_OK) {
-        shell_eprintf(sh, "%s: the folder's state can't be read\n", cmd);
+    fs_err_t err = fs_open(&f, who, state, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: the folder's state can't be read: %s\n", cmd, fs_strerror(err));
         shell_job_failed(sh);
         return NULL;
     }
@@ -171,11 +172,17 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     }
     uint8_t *raw = (uint8_t *)&j->recs[n];
     size_t got = 0;
-    fs_err_t err = fs_read(&f, raw, (size_t)size, &got);
+    err = fs_read(&f, raw, (size_t)size, &got);
     fs_close(&f);
+    if (err != FS_OK) {
+        heap_release(HEAP_MAIL, j);
+        shell_eprintf(sh, "%s: the folder's state can't be read: %s\n", cmd, fs_strerror(err));
+        shell_job_failed(sh);
+        return NULL;
+    }
     j->st.cap = n;
     j->st.r = j->recs;
-    if (err != FS_OK || mail_fstate_parse(raw, got, &j->st) != NULL) {
+    if (mail_fstate_parse(raw, got, &j->st) != NULL) {
         heap_release(HEAP_MAIL, j);
         shell_eprintf(sh, "%s: the folder's state isn't valid; sync it again\n", cmd);
         shell_job_failed(sh);

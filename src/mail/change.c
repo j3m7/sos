@@ -28,9 +28,6 @@ static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
 static const char NOT_DELETED[] = "that message isn't marked deleted";
 
-// Not final: the card may read it at the next try (a kept \Answered mark waits, #915).
-static const char UNREADABLE[] = "the folder's state can't be opened now";
-
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
            why == RESET ||
@@ -47,9 +44,11 @@ typedef struct {
 static loaded_t *load(const fs_cred_t *who, const char *state_file, const char **why) {
     fs_file_t f;                // where the FIL was
     fs_err_t opened = fs_open(&f, who, state_file, FS_O_READ);
-    if (opened != FS_OK) {      // only no file is final: the card's errors may pass (#915)
-        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR ? NOT_SYNCED
-                                                                               : UNREADABLE;
+    if (opened != FS_OK) {      // only no file is final: the card's errors may pass, and a kept
+                                // \Answered mark waits for that (#915)
+        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR
+                   ? NOT_SYNCED
+                   : fs_strerror(opened);
         return NULL;
     }
     uint64_t size = fs_size(&f);
@@ -79,7 +78,7 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
     fs_close(&f);
     if (err != FS_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
         heap_release(HEAP_MAIL, l);
-        *why = STATE_BAD;
+        *why = err != FS_OK ? fs_strerror(err) : STATE_BAD;     // not read: may pass too
         return NULL;
     }
     return l;
@@ -103,7 +102,7 @@ static const char *staged_write(const fs_cred_t *who, const char *path, const vo
             stage_abort(stage);
     }
     heap_release(HEAP_MAIL, stage);
-    return err == FS_OK ? NULL : "the change can't be written to the card";
+    return err == FS_OK ? NULL : fs_strerror(err);
 }
 
 static const char *save(const mail_change_t *c, loaded_t *l) {

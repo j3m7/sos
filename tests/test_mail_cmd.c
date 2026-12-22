@@ -2626,6 +2626,22 @@ TEST(a_change_holds_one_copy_of_the_state) {
     stub_done();
 }
 
+// A folder's state the card won't give: the lookup says the card's reason (#1371), and doesn't
+// call the state invalid.
+TEST(a_state_that_cannot_be_read_says_the_cards_reason) {
+    synced();
+    fs_mem_fail(FS_MEM_READ, 1, FS_NOMEM);
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("mail list: the folder's state can't be read: "
+                    "not enough memory for the file system\n"));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_NOMEM);
+    CHECK(MAIL("mail", "flag", ACCOUNT, "3", "seen"));
+    CHECK(stub_said("mail flag: the folder's state can't be read: "
+                    "not enough memory for the file system\n"));
+    CHECK_EQ(W.failed, 2u);
+    stub_done();
+}
+
 // UID 11's flags as `mail list` shows them: whether it is new.
 static bool first_is_new(void) {
     W.out_len = 0;
@@ -2638,9 +2654,10 @@ static bool first_is_new(void) {
 // before the pager and as no failure; the next read marks it.
 TEST(read_says_why_the_seen_mark_was_refused) {
     synced();
-    fs_mem_fail(FS_MEM_WRITE, 1, FS_NOSPC);     // the change's first save
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_ROFS);      // the change's first save
     CHECK(MAIL("mail", "read", ACCOUNT, "3"));
-    CHECK(strstr(W.err, "mail read: not marked seen: ") != NULL);
+    CHECK(strstr(W.err, "mail read: not marked seen: the card is read-only after an error: "
+                        "sd unmount, then sd mount\n") != NULL);
     CHECK_EQ(W.views, 1u);
     CHECK_EQ(W.failed, 0u);
     CHECK(first_is_new());
@@ -3958,6 +3975,7 @@ TEST_MAIN(
     FREED(RUN(kept_mark_on_a_full_folder_at_the_edge));
     FREED(RUN(a_change_holds_one_copy_of_the_state));
     FREED(RUN(read_says_why_the_seen_mark_was_refused));
+    FREED(RUN(a_state_that_cannot_be_read_says_the_cards_reason));
     FREED(RUN(kept_marks_stuck_dont_block_the_rest));
     FREED(RUN(add_short_of_memory));
     FREED(RUN(send_short_of_memory));

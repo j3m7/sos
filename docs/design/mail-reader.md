@@ -287,9 +287,9 @@ copy of its own loaded in the same call.
   `files_card_changed()` is also true whenever nothing is mounted (files.c:56-59), so it can't tell
   "unmounted" from "another card". Unmounted (`sdcard_mounted()` false): the rows in the cache stay, an action says "the card isn't mounted
   (sd mount)", a row outside the cache shows "(card not mounted)". Mounted again as another
-  card: the reader closes, saying "the card changed". Read-only after an error: the change's own
-  words ("the change can't be written to the card" today; the audit's M3 would improve them) on
-  the bottom line, nothing else changes.
+  card: the reader closes, saying "the card changed". Read-only after an error: the change's
+  refusal in `fs_strerror()`'s words ("the card is read-only after an error: sd unmount, then sd
+  mount", #1371) on the bottom line, nothing else changes.
 - **The session ends under it** (the job's cancel): `stop` on each view from the top down. A running
   sync gets `feed(cancel)` (state saved, "stopped" dropped); a render or a reply is ended
   (the reply removes its placeholder, `reply_free` :1312); a draft with unsaved changes is lost

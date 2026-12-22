@@ -500,6 +500,26 @@ TEST(maybe_sent_marks_the_draft) {
     CHECK(!outbox_maybe_sent(&FS_USER, DRAFT) && !exists(DRAFT));
 }
 
+// A write the card refuses, in the words of fs_strerror() (#1371).
+TEST(a_refused_write_says_the_cards_reason) {
+    static const struct {
+        fs_err_t err;
+        const char *words;
+    } c[] = {
+        {FS_ROFS, "the message can't be written: the card is read-only after an error: "
+                  "sd unmount, then sd mount"},
+        {FS_NOMEM, "the message can't be written: not enough memory for the file system"},
+    };
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        fresh_card();
+        write_file(DRAFT, draft, sizeof(draft) - 1);
+        fs_mem_fail(FS_MEM_WRITE, 1, c[i].err);
+        CHECK_EQ(build(NULL), OUTBOX_FAILED);
+        CHECK(!strcmp(outbox_build_error(b), c[i].words));
+        no_holds_left();
+    }
+}
+
 // Every file call goes as the cred it is given (the shell's that started the send): a build into
 // root's /var/conf, its mark and its settle are refused to an SSH shell (FS_USER) and
 // change nothing; the console's (FS_ROOT) go through, the stage in /var/conf/tmp.
@@ -564,5 +584,6 @@ TEST_MAIN(
     RUN(the_mark_is_made_before_the_send);
     RUN(a_draft_held_open_keeps_its_mark);
     RUN(a_draft_edited_meanwhile_is_kept);
+    RUN(a_refused_write_says_the_cards_reason);
     RUN(the_send_goes_as_its_cred);
 )
