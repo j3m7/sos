@@ -7900,11 +7900,12 @@ TEST(questions_and_jobs_are_found_in_background_entries) {
     CHECK_EQ(n_executed, ran);
     job_steps = 30;
     type("job &\r");
-    CHECK(shell_job_is(&sh, fake_job));
-    CHECK(!shell_job_is(&sh, fake_raw_step));
+    CHECK(shell_job_is(&sh, fake_job, sh.jobs.tab[0].job.arg));
+    CHECK(!shell_job_is(&sh, fake_job, &sh));       // the same function for something else
+    CHECK(!shell_job_is(&sh, fake_raw_step, sh.jobs.tab[0].job.arg));
     type("kill %1\r");
     idle(3);
-    CHECK(!shell_job_is(&sh, fake_job));
+    CHECK(!shell_job_is(&sh, fake_job, NULL));
     // A background job of the same shell, stepped while the foreground waits for an answer, sees
     // the foreground's question as pending (a module asking from inside such a step must not take
     // it for dropped).

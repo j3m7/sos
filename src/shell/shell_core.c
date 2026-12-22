@@ -2681,13 +2681,17 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
     }
 }
 
-bool shell_job_is(const shell_t *sh, shell_job_fn fn) {
+static bool job_matches(const shell_job_t *j, shell_job_fn fn, const void *arg) {
+    return j->fn == fn && j->arg == arg;
+}
+
+bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     if (!fn)
         return false;
-    if (sh->job.fn == fn || (sh->jobs.fg && sh->jobs.fg->fn == fn))
+    if (job_matches(&sh->job, fn, arg) || (sh->jobs.fg && job_matches(sh->jobs.fg, fn, arg)))
         return true;
     for (int i = 0; i < SHELL_BG_MAX; i++)
-        if (sh->jobs.tab[i].state != SHELL_BG_FREE && sh->jobs.tab[i].job.fn == fn)
+        if (sh->jobs.tab[i].state != SHELL_BG_FREE && job_matches(&sh->jobs.tab[i].job, fn, arg))
             return true;
     return false;
 }
