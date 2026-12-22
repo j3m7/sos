@@ -22,12 +22,14 @@
 #      (/home/<user>/fill) is removed whatever happens, and again at the next start;
 #   6. every --health-every rounds, as root: `health`, `mem`, `sd info` (the card's error counters
 #      must not grow), dmesg (no new warning or error) and `uptime` (it must not drop: a reboot).
+#      A card WARN about the TLS roots (roots.pem changed, missing, too big, unreadable) is
+#      logged once as a note, not a failure: it is the board's config against this card.
 #
 # It stops at the first failure and leaves the board as it is, but for the soak's own cron
 # entries, which it switches off ('cron disable'; the files stay). Ctrl-C ends it after the
 # step it is in, with the cleanup of a normal end; a second Ctrl-C ends it at once. Each round is a line on the screen,
 # a row of <out>/rounds.csv and lines in <out>/soak.log; <out>/state.json lets a run go on where
-# it stopped (the same --out). The run must hold the board's slot (lock.sh take --who NAME ...,
+# it stopped (the same --out; it takes the soak's cron entries back on: enabled if off). The run must hold the board's slot (lock.sh take --who NAME ...,
 # then --who NAME here), which is checked again at every round. It is long: 12 hours by default.
 #
 # Keys: root and jmartinez use ssh's default key, claude ~/.ssh/claude_sos (IdentitiesOnly).
@@ -392,11 +394,30 @@ def parse_health(out):
             re.finditer(r"^(\S+)\s+(PASS|WARN|FAIL|SKIP|INFO)\b", out, re.M)}
 
 
-def health_problems(base_rows, rows):
-    """FAIL rows, and WARN rows that weren't WARN in the baseline."""
+def parse_health_details(out):
+    """`health`'s rows as {check: the text after the status} (the first line of it)."""
+    return {m.group(1): m.group(3).strip() for m in
+            re.finditer(r"^(\S+)\s+(PASS|WARN|FAIL|SKIP|INFO)\b(.*)$", out, re.M)}
+
+
+# The card check's warnings about the TLS roots file (src/core/statecheck.c): about the board's
+# configuration against the card that is in, not about the card's health.
+ROOTS_WARN_RE = re.compile(r"roots\.pem changed since approval|approved roots\.pem missing|"
+                           r"roots\.pem over 64 KB|roots\.pem unreadable|unapproved roots")
+
+
+def health_problems(base_rows, rows, details=None, notes=None):
+    """FAIL rows, and WARN rows that weren't WARN in the baseline. A card WARN about the TLS roots
+    (ROOTS_WARN_RE in its `details`) isn't one: it is appended to `notes` instead."""
     bad = [f"{n} FAIL" for n, s in sorted(rows.items()) if s == "FAIL"]
-    bad += [f"{n} WARN" for n, s in sorted(rows.items())
-            if s == "WARN" and base_rows.get(n) != "WARN"]
+    for n, s in sorted(rows.items()):
+        if s != "WARN" or base_rows.get(n) == "WARN":
+            continue
+        if n == "card" and ROOTS_WARN_RE.search((details or {}).get(n, "")):
+            if notes is not None:
+                notes.append(f"card WARN {details[n]}")
+            continue
+        bad.append(f"{n} WARN")
     return bad
 
 
@@ -616,6 +637,8 @@ class Soak:
                       "sd_base": None, "log_ts": 0.0, "health_base": None, "last_uptime": None}
         self.cron = {}                  # user -> {"n": entry, "count": lines, "t": when it grew}
         self.totals = collections.Counter()
+        self.noted = set()              # health notes already logged
+        self.resumed = False            # the run goes on from an earlier one's state.json
 
     # state
     def load_state(self):
@@ -711,7 +734,17 @@ class Soak:
                 sh.run(f"rm /var/inbox/soak-{u}")
                 sh.expect_clean(f'echo "soak-{u}" > /var/inbox/soak-{u}')
                 sh.run(f"rm /home/{u}/cron-soak.txt")   # cron.log is the user's, and stays
-                for n in self.cron_entries(sh):
+                entries = self.cron_table(sh)
+                if self.resumed and len(entries) == 1:
+                    # The entry an earlier run left (quiesce switched it off): the same one goes on.
+                    n, on = entries[0]
+                    if not on:
+                        sh.run(f"cron enable {n}")
+                        self.log(f"setup: {u}'s cron entry {n} was off: enabled")
+                    self.cron[u] = {"n": n, "count": 0, "t": time.time(),
+                                    "grace": time.time() + self.args.cron_grace}
+                    continue
+                for n, _ in entries:
                     sh.run(f"cron del {n}")
                 out = sh.run(f"cron add every 1m -- 'echo {CRON_MARK} | tee -a /home/{u}/cron-soak.txt'")
                 m = re.search(r"entry (\d+) added", out)
@@ -722,9 +755,14 @@ class Soak:
         self.log("setup done")
 
     @staticmethod
-    def cron_entries(sh):
-        return [int(m.group(1)) for m in
-                re.finditer(rf"^\s*(\d+)\s.*{CRON_MARK}", sh.run("cron"), re.M)]
+    def cron_table(sh):
+        """The soak's entries in the user's `cron` as [(number, on)]."""
+        return [(int(m.group(1)), m.group(2) != "off") for m in
+                re.finditer(rf"^\s*(\d+)\s.*?\b(on|off)\s.*{CRON_MARK}", sh.run("cron"), re.M)]
+
+    @classmethod
+    def cron_entries(cls, sh):
+        return [n for n, _ in cls.cron_table(sh)]
 
     # one round
     def round(self, rnd):
@@ -899,10 +937,16 @@ class Soak:
                 raise SoakFailure("health", f"the board rebooted: uptime {st['last_uptime']} s -> {up} s")
             st["last_uptime"] = up
             stats["uptime_s"] = up
-            rows = parse_health(sh.run("health", 60))
+            text = sh.run("health", 60)
+            rows = parse_health(text)
             if not rows:
                 raise SoakFailure("health", "no rows in `health`")
-            bad = health_problems(st["health_base"], rows)
+            notes = []
+            bad = health_problems(st["health_base"], rows, parse_health_details(text), notes)
+            for note in notes:
+                if note not in self.noted:
+                    self.noted.add(note)
+                    self.log(f"note: health: {note} (the TLS roots, not the card's health: not a failure)")
             if bad:
                 raise SoakFailure("health", "; ".join(bad))
             mem = sh.run("mem")
@@ -1132,7 +1176,7 @@ def main(argv=None):
     out = args.out or default_out(board["name"])
     os.makedirs(out, exist_ok=True)
     soak = Soak(args, board["name"], host, out)
-    resumed = soak.load_state()
+    resumed = soak.resumed = soak.load_state()
     if resumed and soak.state["failed"]:
         print(f"perm-soak: going on after a failure ({soak.state['failed']['check']}): the trees "
               "are made again from nothing", flush=True)
