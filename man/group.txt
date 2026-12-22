@@ -29,6 +29,8 @@ DESCRIPTION
     of the names refused for a user ('man user'), 'nobody' too. A group can't
     be named as a user is, nor a user as a group is: 'chown x:alice' names
     alice's own group, and a name is one or the other.
+    After 'config reset' the ids start over: until the board restarts,
+    'group add' refuses an id a user had in this run, as 'user add' does.
 
     'group del <name>' removes a group. Its files stay and show the gid's
     number in 'ls -l' from then on; root decides what becomes of them
@@ -38,7 +40,9 @@ DESCRIPTION
     takes them out. Each user is given by name; all are checked before any
     is changed, so a refused command changes nothing. Removing a user
     ('user del') takes them out of every group. 'group leave' and 'group
-    del' take the group's rights away from the next check on, too.
+    del' take the group's rights away from the next check on, too: a file
+    the user already has open, or a transfer or mail sync that is writing
+    one, finishes; the next file they open is refused.
 
     Groups are kept in the saved configuration. Every change root makes is
     recorded in the auth log, as with 'user'.

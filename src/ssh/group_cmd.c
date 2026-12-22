@@ -61,6 +61,19 @@ static void group_list(shell_t *sh) {
 
 static void group_add(shell_t *sh, const char *name) {
     uint16_t gid;
+#if SOS_HAVE_FILES
+    // After `config reset` the ids start over. One that has had a user in this run (its credential
+    // record, `user del` or the reset made it "nobody"'s) must not become a group's gid, or the
+    // files that user made, with group bits, would open to the group's members: the gate of
+    // `user add`. `group join` makes no id and needs none.
+    unsigned next = config_next_uid(settings());
+    if (next && files_cred_known((uint16_t)next)) {
+        shell_eprintf(sh, "not added: id %u was a user's in this run (the configuration was reset): "
+                          "restart the board first\n", next);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
     const char *err = config_group_add(settings(), name, &gid);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);

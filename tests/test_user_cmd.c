@@ -179,8 +179,13 @@ static unsigned groups_changed_count;
 void files_cred_groups_changed(void) {
     groups_changed_count++;
 }
-// files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
+// A uid with no record in this run (a uid a removed user had).
 static int no_record_uid = -1;
+// files_cred_known(): whether the uid had a record in this run (the one `config reset` leaves).
+bool files_cred_known(uint16_t id) {
+    return (int)id == no_record_uid;
+}
+// files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static const fs_cred_t record;
     return (int)uid == no_record_uid ? NULL : &record;
@@ -965,6 +970,32 @@ TEST(group_add_makes_a_group_from_the_uid_counter) {
     CHECK_EQ(config.users[1].uid, 1002);                    // the next user takes the next id
 }
 
+// After `config reset` without a restart the ids start over: `group add` refuses an id a user had
+// in this run (as `user add` does), changing nothing; `group join` needs no such gate.
+TEST(group_add_refuses_an_id_a_user_had_before_a_reset) {
+    fresh(true);
+    run("user", "add alice");
+    CHECK_EQ(user_reset_all(), 0);
+    config_defaults(&config);                               // the uids start over at 1000
+    no_record_uid = 1000;
+    unsigned refreshed = groups_changed_count;
+    run("group", "add dev");
+    CHECK_EQ(failed, 1);
+    CHECK(said("not added: id 1000 was a user's in this run"));
+    CHECK(said("restart the board first"));
+    CHECK_EQ(config.group_count, 0);
+    CHECK_EQ(config.next_uid, 0);                           // the counter didn't move
+    CHECK_EQ(saved, 0);
+    CHECK_EQ(logged[0], 0);
+    CHECK_EQ(groups_changed_count, refreshed);
+    no_record_uid = -1;                                     // after the restart, or an id never used
+    run("group", "add dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.group_count, 1);
+    CHECK_EQ(config.groups[0].gid, 1000);
+    CHECK_EQ(saved, 1);
+}
+
 TEST(group_add_refuses_what_the_rule_refuses) {
     static const char *const bad[] = {"root", "Dev", "1dev", "console", "cron", "lua", "ssh1",
                                       "ssh", "ssh-x", "ecdsa-sha2-x", "nobody", "a.b",
@@ -1197,6 +1228,7 @@ TEST_MAIN(
     RUN(group_lists_the_groups_to_everyone);
     RUN(group_add_makes_a_group_from_the_uid_counter);
     RUN(group_add_refuses_what_the_rule_refuses);
+    RUN(group_add_refuses_an_id_a_user_had_before_a_reset);
     RUN(group_usage);
     RUN(group_changes_are_root_only);
     RUN(group_join_and_leave);

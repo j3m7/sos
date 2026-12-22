@@ -350,6 +350,18 @@ TEST(a_removed_user_loses_the_groups_for_good) {
     files_cred_groups_changed();
 }
 
+// files_cred_known(): a record the table has, removed or not, and asking makes none.
+TEST(a_known_id_is_one_with_a_record) {
+    CHECK(files_cred_known(ALICE));
+    CHECK(files_cred_known(CAROL));                         // removed: still taken
+    CHECK(!files_cred_known(4321));
+    CHECK(!files_cred_known(4321));                         // and still none: nothing was made
+    CHECK(files_cred_own(4321) != NULL);                    // (the slot is free to make one)
+    CHECK(files_cred_known(4321));
+    files_cred_removed(4321);
+    CHECK(files_cred_known(4321));
+}
+
 // Users added and removed often enough to use up the table: the uids that have no room get the
 // unprivileged credential, never another user's record and never root's; the records already
 // given out stay as they were.
@@ -667,6 +679,7 @@ TEST_MAIN(
     RUN(a_held_credential_sees_a_change_at_once);
     RUN(an_sftp_session_sees_a_change_at_its_next_open);
     RUN(a_removed_user_loses_the_groups_for_good);
+    RUN(a_known_id_is_one_with_a_record);
     RUN(uid_0_alone_is_no_privilege);
     RUN(the_rule_of_where_root_may_act_is_one_function);
     RUN(only_root_may_change_a_root_owned_path);

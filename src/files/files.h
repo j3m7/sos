@@ -75,6 +75,12 @@ const fs_cred_t *files_cred_own(uint16_t uid);
 // "nobody" have no record here: nothing happens for them.
 void files_cred_removed(uint16_t uid);
 
+// Whether the table has a record for `id`, a removed user's included, and none is made (unlike
+// files_cred_own()). `group add` asks it of the id it would give: after `config reset` the ids
+// start over, and one a user had in this run must not become a group's gid (a file of that user
+// with group bits would open to the group's members).
+bool files_cred_known(uint16_t id);
+
 // A group changed, or a user left every group (`group add|del|join|leave`, `user del`,
 // docs/design/groups.md §3.1): every record's groups are read again, in place, so a shell's or a
 // session's credential tests the new groups at its next check. Root's, "nobody"'s and the
