@@ -74,6 +74,8 @@ Hold a board only while a specific test or task is using it, and name that test 
 note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-and-board-slots)).
 
 - Before taking it, have the image built and the test ready.
+- Flash the image your test needs: the board has whatever the last session left on it. Nobody
+  puts `main` back before releasing.
 - Release it before you edit code, wait for a review or CI, or stop for the user. Take it again
   for the retest.
 - If you run over, extend once, with the reason in the note, or release.

@@ -393,7 +393,7 @@ def console_steps(run, port, password, ssh):
 
 
 def behind_main(image, min_image=""):
-    """How the image compares with current main (a board is handed back on main's image), and
+    """How the image compares with current main, and
     with the board's min-image in boards.conf when it has one."""
     def git(*a):
         p = subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True, timeout=60)
