@@ -145,6 +145,8 @@ static const char *lua_gate(void *ctx) {
         return "ls -l " CARD_GATE_LUA;
     if (err == FS_EXIST)
         return CARD_GATE_LUA " is not a regular file";
+    if (err == FS_NOCARD)
+        return "no adopted card to read " CARD_GATE_LUA " from";
     snprintf(l->why, sizeof(l->why), "can't read " CARD_GATE_LUA " (%s)", fs_strerror(err));
     return l->why;
 }

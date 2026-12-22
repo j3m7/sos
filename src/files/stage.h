@@ -122,9 +122,8 @@ typedef struct {
 const stage_layout_t *stage_layout(size_t *n);
 
 // The runtimes' gates (docs/design/groups.md §5): one empty file per runtime in /sys/bin, root's,
-// whose mode says who may start the runtime. `mode` is its default (decisions 4 and 5): what a
-// card without the file, no card, and a card that isn't adopted fall back to, what the layout and
-// `sd adopt` give it. Lua's is 0755, open; a new runtime's is 0700.
+// whose mode says who may start the runtime. `mode` is its default (decisions 4 and 5): what
+// the layout and `sd adopt` give it. Where there is no gate to read, the runtime is root's alone. Lua's is 0755, open; a new runtime's is 0700.
 typedef struct {
     const char *name;                   // the runtime: "lua"
     const char *path;                   // CARD_SYS_BIN "/" name
@@ -152,10 +151,10 @@ fs_err_t stage_gate_put(const fs_cred_t *who, const stage_gate_t *g, bool reset,
 // Whether `starter` may start the runtime of gate `g` (§5): it may execute the file, by the access
 // test of permissions.md §3 with the credential's groups, root passing when at least one execute
 // bit is set. Read as the system, so a narrowed /sys/bin hides nothing. It never mounts a card.
-// With no card mounted, one that isn't adopted, or no such file, the gate is its default: the
-// answer is the default mode's, root's. A gate that can't be read on an adopted card (a read
-// error, not a regular file) is closed to everyone but root: false (true for root), and *why is
-// the failure (FS_EXIST for not a regular file); else *why is FS_OK. `why` may be NULL.
+// A gate that isn't read from an adopted card is closed to everyone but root: false (true for
+// root), and *why says why: FS_NOCARD for no card mounted or one that isn't adopted (or a card
+// gone while asking), FS_NOENT or FS_NOPATH for no such file, FS_EXIST for not a regular file, or
+// the read's failure. Else *why is FS_OK. `why` may be NULL.
 bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why);
 
 // The directory `path` owned by `uid` (gid the same) and at `mode`, changed as `who` only where

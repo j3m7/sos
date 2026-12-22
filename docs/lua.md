@@ -75,9 +75,9 @@ boot script. The test uses the credential of whoever *starts* the script, not th
 as: a script root starts runs as "nobody", but root passes, as long as the gate has an
 execute bit set (`chmod 0600 /sys/bin/lua` keeps root out too). A change of membership counts
 at the next start; a script that is running goes on until it ends or `lua stop`. Where there is no
-gate to read (no card, a card that isn't adopted, no such file) Lua is open, as `lua -e` always was
-on a board without a card; a gate that can't be read on an adopted card is closed to everyone but
-root. `sd adopt` puts the gate back to root:root 0755, since the group number it names may belong to
+gate to read (no card, a card that isn't adopted, no such file, a read error, something that isn't
+a file) Lua is closed to everyone but root, and the refusal says why: on a board without a card,
+only root can use `lua -e` and the prompt. `sd adopt` puts the gate back to root:root 0755, since the group number it names may belong to
 another group after `config reset`; root's `chmod` and `chown` of it are recorded in the log of
 changes. The design is in `docs/design/groups.md` §5.
 
