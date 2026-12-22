@@ -105,9 +105,10 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   its table key and ticket, whose types are in `fs_types.h`, so `fs.h` doesn't include
   `fs_table.h`: nothing outside the layer reads the table (§4.6, rule 1).
 - **Names** are their bytes: case counts, a dot or a space at the end is part of the name, and
-  `/` alone separates (`\` and `"*<>?|` are bytes of a name). The layer refuses a path that
-  isn't absolute or has `:` or a control character in it (`FS_INVAL`, decision 25), in every
-  backend; the case fold (`fs_name_fold()`, decision 28) went in phase 4 (§17, step 7).
+  `/` alone separates, as on Linux: `\`, `:`, `"*<>?|`, control characters and invalid UTF-8 are
+  bytes of a name (#1426). The layer refuses only a path that isn't absolute (`FS_INVAL`,
+  decision 25), in every backend; the case fold (`fs_name_fold()`, decision 28) went in
+  phase 4 (§17, step 7).
 
 ## `fs_gets.c`: one line (pure C)
 

@@ -6,7 +6,7 @@
 // each parameter: the output is NUL-terminated within its buffer, nothing is written past it,
 // it is valid UTF-8 with no control character (not even a line break or a tab), no DEL and no
 // C1 control. The token is printable lower-case ASCII. A save name, from the raw value and
-// from a decoded filename, is one component path_name_check() takes: no '/' or '\\', no
+// from a decoded filename, is one component path_remote_name_check() takes: no '/' or '\\', no
 // leading dot or blank, at most MIME_SAVE_NAME_MAX bytes.
 
 #include <stdlib.h>
@@ -54,7 +54,7 @@ static void check_save(const char *raw) {
     MUST(n >= 1 && n <= MIME_SAVE_NAME_MAX);
     for (size_t i = MIME_SAVE_NAME_MAX + 1; i < sizeof(name); i++)
         MUST(name[i] == 'X');
-    MUST(path_name_check(name) == NULL);
+    MUST(path_remote_name_check(name) == NULL);
     MUST(!strchr(name, '/') && !strchr(name, '\\'));
     MUST(name[0] != '.' && name[0] != ' ');
 }

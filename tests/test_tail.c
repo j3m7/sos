@@ -287,17 +287,17 @@ static void refusals(void) {
     card_end();
 }
 
-// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
-// name", where FatFs read a drive in the ':' (FR_INVALID_DRIVE, its own words) and cut the path at
-// the control character (`tail a.txt<^A>` showed a.txt): refused now, as a missing file is.
+// ':' and control characters are a name's bytes (#1426): `tail a.txt<^A>` isn't a.txt, to which
+// FatFs cut it.
 static void odd_names(void) {
     card();
     write_file("/a.txt", "one\n");
+    write_file("/a:b", "two\n");
     run("tail a:b");
-    CHECK_OUT("tail: a:b: invalid name\n");
-    CHECK(failed_calls == 1 && !job);
-    run("tail -f a.txt\x01");
-    CHECK_OUT("tail: a.txt\x01: invalid name\n");
+    while (step(0)) {}
+    CHECK_OUT("two\n");
+    run("tail a.txt\x01");
+    CHECK_OUT("tail: a.txt?: no such file\n");
     CHECK(failed_calls == 1 && !job);
     card_end();
 }

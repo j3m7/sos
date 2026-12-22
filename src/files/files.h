@@ -145,7 +145,12 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self);
 // output. In pieces, so a long name isn't cut at shell_printf()'s 256 bytes (#884); a line
 // that carries a name or a typed word goes this way. `err` is an int, not a bool: the parameter
 // before `...` must not be one that default promotion changes (va_start, C17 7.16.1.4; #1129).
+// Control characters in a piece show as '?' (a name from the card can't forge a line); a piece
+// that is "\n" alone is a new line.
 void files_say(shell_t *sh, int err, ...) __attribute__((sentinel));
+
+// A name or path to the messages (err) or the output, its control characters shown as '?'.
+void files_put_name(shell_t *sh, int err, const char *name);
 
 // "<cmd>: <part>: exists (move or remove it)", for a writer whose temporary name (files/
 // partname.h) is already taken: someone's file, never written over. In pieces, so a long name

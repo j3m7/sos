@@ -3,7 +3,6 @@
 
 #include "files/path.h"
 
-#include <stdint.h>
 #include <string.h>
 
 static bool is_sep(char c) {
@@ -84,16 +83,6 @@ static bool norm_is_protected(const char *norm) {
 }
 
 bool path_is_protected(const char *path) {
-    size_t len = strlen(path);
-    for (size_t i = 0; i < len; i++) {
-        char c = path[i];
-        if (c == ':')
-            return true;                        // never a name's (decision 25): refuse
-        // Nor a control character (the layer refuses one, decision 25; FatFs ended the path
-        // there: "/sys\x01" was "/sys" to it).
-        if ((unsigned char)c < 0x20 || c == 0x7f)
-            return true;
-    }
     // ".." both ways: as path_resolve() and ext4 follow it (to the parent) and as staying where
     // it is ("/var/conf/../x" as /var/conf/x, the reading FatFs gave it on exFAT, which had no
     // ".." entries). Kept to be conservative: a caller that resolved the path first has no ".."
@@ -150,33 +139,24 @@ const char *path_name_check(const char *name) {
         return "empty name";
     if (!strcmp(name, ".") || !strcmp(name, ".."))
         return "not a file name";
-    for (size_t i = 0; i < len;) {
-        unsigned char c = (unsigned char)name[i];
-        if (c < 0x20 || c == 0x7f)
-            return "has control characters";
-        if (c == '/')
-            return "has a /";
-        if (c == ':')
-            return "has a ':'";
-        size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3
-                 : (c & 0xf8) == 0xf0 ? 4 : 0;
-        if (n == 0 || i + n > len)
-            return "not valid UTF-8";
-        uint32_t cp = n == 1 ? c : n == 2 ? c & 0x1fu : n == 3 ? c & 0x0fu : c & 0x07u;
-        for (size_t k = 1; k < n; k++) {
-            unsigned char cc = (unsigned char)name[i + k];
-            if ((cc & 0xc0) != 0x80)
-                return "not valid UTF-8";
-            cp = (cp << 6) | (cc & 0x3fu);
-        }
-        static const uint32_t min[5] = {0, 0, 0x80, 0x800, 0x10000};
-        if (cp < min[n] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
-            return "not valid UTF-8";           // overlong, out of range, or a surrogate
-        if (cp >= 0x80 && cp < 0xa0)
-            return "has control characters";    // C1, UTF-8-encoded
-        i += n;
-    }
+    if (strchr(name, '/'))
+        return "has a /";
     if (len > 255)
         return "too long";                      // ext4's limit: 255 bytes (FS_NAMETOOLONG)
     return NULL;
+}
+
+const char *path_remote_name_check(const char *name) {
+    unsigned more = 0;                          // bytes a UTF-8 sequence still wants
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        bool c1 = *p >= 0x80 && *p < 0xa0;
+        // C0 and DEL; C1 as UTF-8 (C2 80 to C2 9F) or as a byte in no sequence.
+        if (*p < 0x20 || *p == 0x7f || (c1 && (!more || p[-1] == 0xc2)))
+            return "has control characters";
+        if ((*p & 0xc0) == 0x80)
+            more -= more > 0;
+        else
+            more = *p > 0xf4 ? 0 : *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc2 ? 1 : 0;
+    }
+    return path_name_check(name);
 }

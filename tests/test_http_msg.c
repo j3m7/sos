@@ -380,7 +380,7 @@ TEST(url_name) {
     CHECK(!strcmp(name, "my file.txt"));
     CHECK(http_url_name("/caf%C3%a9", name, sizeof(name)) == NULL);
     CHECK(!strcmp(name, "caf\xc3\xa9"));
-    CHECK(http_url_name("/a%2Fb", name, sizeof(name)) == NULL);   // decoded; path_name_check()
+    CHECK(http_url_name("/a%2Fb", name, sizeof(name)) == NULL);   // decoded; path_remote_name_check()
     CHECK(!strcmp(name, "a/b"));                                    // refuses it
 
     CHECK(http_url_name("/", name, sizeof(name)) != NULL);

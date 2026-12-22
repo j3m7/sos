@@ -92,12 +92,13 @@ static void put(shell_t *sh, bool msg, const char *s, size_t len) {
         shell_write(sh, s, len);
 }
 
-// Write a name as sums_name_char() shows it.
-static void put_name(shell_t *sh, bool msg, const char *name) {
+// Write a name as sums_name_char() shows it; for a hash line (`listed`), a control character with
+// no escape as it is, not as '?'.
+static void put_name(shell_t *sh, bool msg, bool listed, const char *name) {
     const char *run = name;
     for (const char *p = name;; p++) {
         const char *s = *p ? sums_name_char(*p) : "";
-        if (!s)
+        if (!s || (listed && *s == '?'))
             continue;
         put(sh, msg, run, (size_t)(p - run));
         if (!*p)
@@ -116,9 +117,9 @@ static void say(shell_t *sh, const char *cmd, const char *name, const char *text
         put(sh, msg, cmd, strlen(cmd));
         put(sh, msg, ": ", 2);
     }
-    if (sums_name_flags(name) & SUMS_NAME_ESCAPED)
+    if (sums_name_escaped(name))
         put(sh, msg, "\\", 1);
-    put_name(sh, msg, name);
+    put_name(sh, msg, false, name);
     put(sh, msg, ": ", 2);
     put(sh, msg, text, strlen(text));
     put(sh, msg, "\n", 1);
@@ -265,9 +266,7 @@ static bool print_next(shell_t *sh, sums_job_t *j) {
         char path[PATH_LEN];
         bool missing;
         const char *why;
-        if (sums_name_flags(name) & SUMS_NAME_CONTROL)
-            why = "name has control characters";
-        else if (!path_resolve(j->dir, name, path, sizeof(path)))   // not a later `cd`'s
+        if (!path_resolve(j->dir, name, path, sizeof(path)))   // not a later `cd`'s
             why = "path too long";
         else
             why = open_file(files_cred(sh), j, path, &missing);
@@ -307,9 +306,8 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
         char hex[2 * SUMS_DIGEST_MAX + 1];
         for (size_t i = 0; i < j->alg->size; i++)
             snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-        bool escaped = sums_name_flags(j->name) & SUMS_NAME_ESCAPED;
-        shell_printf(sh, "%s%s  ", escaped ? "\\" : "", hex);
-        put_name(sh, false, j->name);
+        shell_printf(sh, "%s%s  ", sums_name_escaped(j->name) ? "\\" : "", hex);
+        put_name(sh, false, true, j->name);
         shell_write(sh, "\n", 1);
     }
     return true;
