@@ -2500,8 +2500,11 @@ if (TARGET wolfssh_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/sshd_tcp)
     # The server taken down with a refused connection pending, then FIN, reset or poll (#485);
     # a refused client that doesn't hang up is reset, one that does is closed (#1123).
+    # Also segment sizes, and how a connection that never logged in ends.
     add_executable(test_sshd_lifecycle test_sshd_lifecycle.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_lifecycle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_sshd_lifecycle PRIVATE
+        SSH_SEEDS="${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/ssh")
     add_test(NAME sshd_lifecycle COMMAND test_sshd_lifecycle)
     # SETSTAT and FSETSTAT through the patched wolfsftp.c's dispatch, answered OK (#676).
     add_executable(test_sftp_setstat_wolfssh test_sftp_setstat_wolfssh.c ${SSHD_HARNESS_SRC})
