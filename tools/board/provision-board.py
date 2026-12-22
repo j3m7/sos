@@ -4,12 +4,16 @@
 """Set a board up from this checkout: its configuration, then the files its card needs.
 
     tools/board/provision-board.py all [--preset P] [--serial S] [--conf FILE] [--host H]
-    tools/board/provision-board.py files [--conf FILE | --roots FILE] [--check] <host>
+                                       [--resume]
+    tools/board/provision-board.py files [--conf FILE | --roots FILE] [--check]
+                                         [--replace-roots] <host>
 
 `files` (`just provision-files <host>`) brings a running board's card up to date over SSH, as root:
 the trusted roots (the provisioning file's roots_file, to /var/conf/tls/roots.pem), the manual
 pages (tools/man-install.sh) and the time zones (tools/tz-install.sh). It compares SHA-256s first
-and sends only what differs, so running it again changes nothing. --check only compares.
+and sends only what differs, so running it again changes nothing. --check only compares. When the
+board approves another roots file than the one named (one `tls roots add` made there, say), its
+roots are left as they are unless --replace-roots is given.
 
 `all` (`just provision-all`) is for a board on USB. It
   1. checks the provisioning file has what the rest needs, before anything is written: a network,
@@ -19,6 +23,8 @@ and sends only what differs, so running it again changes nothing. --check only c
      host key fingerprint there. Provisioning gives the board a new host key: the one the network
      offers is taken into known_hosts only if it is the one the console showed, and after a yes;
   4. does what `files` does.
+With --resume it skips step 2: for a board already provisioned from this file, when a later step
+failed. What to run is printed then.
 
 Neither formats or adopts a card: a card that isn't this configuration's stops the run, with what
 to do. After `all` that is every card used before, since provisioning makes the board a new owner.
@@ -33,6 +39,7 @@ import glob
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -46,6 +53,7 @@ ROOTS, PAGES, ZONES = "/var/conf/tls/roots.pem", "/sys/man.tgz", "/sys/tz/zones.
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 CONSOLE_S = 60                      # the board is back on USB after the load
 NETWORK_S = 120                     # and on the network
+KEYSCAN_S = 60                      # and its name leads to it
 
 
 class Stop(Exception):
@@ -112,6 +120,14 @@ def sha256(path):
         raise Stop(f"{path}: {e.strerror}", 2)
 
 
+def pages_date():
+    """When a page last changed, for tools/man-bundle.sh's archive. Its own choice is the checked
+    out commit's date, which would make every commit's archive another file."""
+    p = subprocess.run(["git", "log", "-1", "--format=%ct", "HEAD", "--", "man/*.txt"], cwd=ROOT,
+                       capture_output=True, text=True)
+    return p.stdout.strip()
+
+
 def ask_board(host, lines, connect=boardio.Ssh):
     """Each line's output, from one root login."""
     ch = connect(host, "root")
@@ -129,14 +145,27 @@ def board_hashes(text):
     return {m[2]: m[1] for m in re.finditer(r"^([0-9a-f]{64})  (/\S+)$", text, re.M)}
 
 
-def card_state(host, wanted, connect=boardio.Ssh):
+def card_advice(card, again):
+    """What to do about a card that isn't this configuration's, from what `sd` said."""
+    if "'sd adopt'" in card:                # FS_OWNERS_OTHER_WHY (src/fs/fs.h)
+        todo = ("The card is another configuration's (provisioning makes a new one). As root on the "
+                "board:\n  sd adopt     keeps the card's files, and shuts former users' doors\n"
+                "  sd format    erases the card")
+    elif "'sd format'" in card:             # FS_OWNERS_NONE_WHY
+        todo = ("The card has no owner on it, so it can't be adopted. Copy off what you need, then as "
+                "root on the board:\n  sd format    erases the card")
+    else:
+        todo = ("The card can't be used now: what `sd` says above is why. A card this board encrypted "
+                "before\nit was provisioned is locked for good, and `sd format` erases it. For "
+                "anything else, fix that\nfirst (a card put in, `sd mount`): don't format")
+    return f"{card}\n\n{todo}\nthen: {again}"
+
+
+def card_state(host, wanted, again, connect=boardio.Ssh):
     """The files of `wanted` that differ on the board's card. Stops if the card isn't usable."""
     card, sums = ask_board(host, ["sd", "sha256sum " + " ".join(wanted)], connect)
     if not re.search(r"^owners: +this configuration's \(adopted\)", card, re.M):
-        raise Stop(f"{card}\n\nThe card isn't ready for this configuration. As root on the board:\n"
-                   "  sd adopt     keeps a plain card's files, and shuts former users' doors\n"
-                   "  sd format    erases it (a new card, or an encrypted one that is locked)\n"
-                   f"then: just provision-files {host}", 3)
+        raise Stop(card_advice(card, again), 3)
     have = board_hashes(sums)
     return [p for p in wanted if have.get(p) != wanted[p]]
 
@@ -161,30 +190,46 @@ def check_roots(host, connect=boardio.Ssh):
     say(f"roots: approved, {m[1]} certificate(s)")
 
 
-def files(host, roots, check=False, connect=boardio.Ssh):
+def approves_another(host, wanted, connect=boardio.Ssh):
+    """Whether the board's pinned roots hash is another file's (it shows the first 8 bytes)."""
+    text = ask_board(host, ["tls roots"], connect)[0]
+    m = re.search(r"^pinned: +([0-9A-F:]+)", text, re.M)
+    return bool(m) and not wanted.startswith(m[1].replace(":", "").lower())
+
+
+def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=False):
     if '"' in (roots or "") or "\n" in (roots or ""):
         raise Stop(f"{roots}: sftp can't take a name like that", 2)
+    again = shlex.join(["tools/board/provision-board.py", "files",
+                        *(["--conf", conf] if conf else ["--roots", roots] if roots else []), host])
+    env = dict(os.environ)
+    if not env.get("SOURCE_DATE_EPOCH") and (date := pages_date()):
+        env["SOURCE_DATE_EPOCH"] = date
     with tempfile.TemporaryDirectory() as tmp:
         pages = os.path.join(tmp, "man.tgz")
-        if run(["tools/man-bundle.sh", "--out", pages]):
+        if run(["tools/man-bundle.sh", "--out", pages], env=env):
             raise Stop("couldn't build the manual pages' archive (above)")
         wanted = {PAGES: sha256(pages), ZONES: sha256(os.path.join(ROOT, "tz/zones.bundle"))}
-    if roots:
+    if roots and not replace_roots and approves_another(host, sha256(roots), connect):
+        say(f"roots: the board approves another file than {roots} (roots added there?), so they are\n"
+            "       left as they are; --replace-roots puts this file in their place")
+        roots = None
+    elif roots:
         wanted[ROOTS] = sha256(roots)
     else:
         say("roots: no roots_file, so the board's own are left as they are")
-    differ = card_state(host, wanted, connect)
+    differ = card_state(host, wanted, again, connect)
     for p in wanted:
         say(f"{p}: {'differs or missing' if p in differ else 'current'}")
     if not check:
         if ROOTS in differ:
             send_roots(host, roots)
-        if PAGES in differ and run(["tools/man-install.sh", f"root@{host}"]):
+        if PAGES in differ and run(["tools/man-install.sh", f"root@{host}"], env=env):
             raise Stop("the manual pages weren't installed (above)")
         if ZONES in differ and run(["tools/tz-install.sh", f"root@{host}"]):
             raise Stop("the time zones weren't installed (above)")
         if differ:
-            differ = card_state(host, wanted, connect)
+            differ = card_state(host, wanted, again, connect)
     if differ:
         raise Stop("not this checkout's: " + ", ".join(differ))
     if roots:
@@ -195,19 +240,20 @@ def files(host, roots, check=False, connect=boardio.Ssh):
 # --- a board on USB ------------------------------------------------------------------------------
 
 def find_board(serial):
-    """The board's console port and its boards.conf entry (or None)."""
-    listed = None
-    if serial:
-        listed = next((b for b in boardio.boards() if serial.upper() == b["serial"]), None)
-        return boardio.console_port({"serial": serial.upper()}), listed
-    ports = glob.glob(boardio.console_port({"serial": "*"}))
-    if len(ports) != 1:
-        raise Stop(f"{len(ports)} boards with a console on USB: name one with its serial "
-                   "(just show-connected-boards)", 2)
-    found = re.search(r"Pico_([0-9A-F]{16})-", ports[0])
-    if found:
-        listed = next((b for b in boardio.boards() if found[1] == b["serial"]), None)
-    return ports[0], listed
+    """The board's serial, console port and boards.conf entry (or None). The serial goes to
+    `just provision` too, so that what is written and what is talked to are one board."""
+    if not serial:
+        ports = glob.glob(boardio.console_port({"serial": "*"}))
+        found = re.search(r"Pico_([0-9A-F]{16})-", ports[0]) if len(ports) == 1 else None
+        if not found:
+            raise Stop(f"{len(ports)} boards with a console on USB: name one with its serial "
+                       "(just show-connected-boards)", 2)
+        serial = found[1]
+    serial = serial.upper()
+    if not re.fullmatch("[0-9A-F]{16}", serial):
+        raise Stop(f"not a board serial (16 hex digits): {serial}", 2)
+    listed = next((b for b in boardio.boards() if serial == b["serial"]), None)
+    return serial, boardio.console_port({"serial": serial}), listed
 
 
 def check_slot(listed):
@@ -224,22 +270,22 @@ def check_slot(listed):
 
 
 def wait_console(port, password, console=boardio.Console, clock=time.monotonic, sleep=time.sleep):
-    """The console, logged in. Waits for the port; a refused login isn't tried again."""
+    """The console, logged in. Waits for the port and for the first prompt, which a first boot
+    may be slow to show; a password that was sent and refused isn't tried again."""
     end = clock() + CONSOLE_S
     while True:
+        ch = None
         try:
             ch = console(port, password)
-            break
-        except OSError as e:
-            if clock() >= end:
-                raise Stop(f"the board didn't come back on USB: {port}: {e.strerror}")
+            ch.login()
+            return ch
+        except (boardio.Error, OSError) as e:
+            if ch:
+                os.close(ch.fd)             # not close(): its "logout" would answer "Password:"
+            unanswered = isinstance(e, OSError) or "waiting for 'Password" in str(e)
+            if not unanswered or clock() >= end:
+                raise Stop(f"the console login failed: {port}: {e}")
             sleep(1)
-    try:
-        ch.login()
-    except (boardio.Error, OSError) as e:
-        ch.close()
-        raise Stop(f"the console login failed: {e}")
-    return ch
 
 
 def wait_network(ch, clock=time.monotonic, sleep=time.sleep):
@@ -248,9 +294,9 @@ def wait_network(ch, clock=time.monotonic, sleep=time.sleep):
     while True:
         net, ssh = ch.run("net"), ch.run("ssh")
         ip = re.search(r"^ip: +(\d+\.\d+\.\d+\.\d+)", net, re.M)
-        key = FINGERPRINT.search(ssh)
+        key = re.search(r"^host key: +\S+ (" + FINGERPRINT.pattern + ")", ssh, re.M)
         if ip and ip[1] != "0.0.0.0" and key:
-            return ip[1], key[0]
+            return ip[1], key[1]
         if clock() >= end:
             raise Stop(f"the board isn't on the network after {NETWORK_S} s:\n{net}\n{ssh}")
         sleep(3)
@@ -270,32 +316,56 @@ def key_fingerprint(line):
     return found[0] if found else None
 
 
-def trust_host_key(host, fingerprint, ask=input):
+def known_hosts_file(cfg):
+    """The file ssh adds keys to: the first of userknownhostsfile, which `ssh -G` prints with
+    nothing around a name that has spaces."""
+    value = cfg.get("userknownhostsfile", "~/.ssh/known_hosts")
+    if value == "none":
+        raise Stop("ssh is set to keep no known_hosts (UserKnownHostsFile none): nothing to add to")
+    names = value.split()
+    if not os.path.exists(os.path.expanduser(value)) and all(n[0] in "/~" for n in names):
+        value = names[0]
+    path = os.path.expanduser(value)
+    if not os.path.isabs(path):
+        raise Stop(f"can't tell which known_hosts ssh uses: {value}")
+    return path
+
+
+def trust_host_key(host, fingerprint, ask=input, clock=time.monotonic, sleep=time.sleep):
     """known_hosts gets the key `host` offers, only if it is the console's, and after a yes."""
     cfg = ssh_settings(host)
+    known = known_hosts_file(cfg)
     name, port = cfg["hostname"], cfg.get("port", "22")
-    p = subprocess.run(["ssh-keyscan", "-T", "10", "-p", port, "-t", "ed25519", name],
-                       capture_output=True, text=True)
-    offered = [ln for ln in p.stdout.splitlines() if ln and not ln.startswith("#")]
-    if not offered:
-        raise Stop(f"{name} port {port} offers no SSH host key: {p.stderr.strip()[-200:]}")
+    end = clock() + KEYSCAN_S
+    while True:                             # a name may take a while to lead to the board again
+        p = subprocess.run(["ssh-keyscan", "-T", "10", "-p", port, "-t", "ed25519", name],
+                           capture_output=True, text=True)
+        offered = [ln for ln in p.stdout.splitlines() if ln and not ln.startswith("#")]
+        if offered:
+            break
+        if clock() >= end:
+            raise Stop(f"{name} port {port} offers no SSH host key: {p.stderr.strip()[-200:]}")
+        sleep(5)
     if key_fingerprint(offered[0]) != fingerprint:
         raise Stop(f"{name} offers another host key than the board's console shows\n"
                    f"  console: {fingerprint}\n  {name}: {key_fingerprint(offered[0])}\n"
                    "Another machine has that address, or the name is another board's. Nothing trusted.")
-    known = os.path.expanduser(cfg.get("userknownhostsfile", "~/.ssh/known_hosts").split()[0])
     as_known = cfg.get("hostkeyalias") or (name if port == "22" else f"[{name}]:{port}")
     say(f"{as_known} offers the host key the board's console shows: {fingerprint}")
     answer = ask(f"Replace what {known} has for {as_known} with it? [y/N] ")
     if answer.strip().lower() not in ("y", "yes"):
-        raise Stop("known_hosts not changed, so ssh won't connect. The configuration is on the "
-                   f"board; next: just provision-files {host}")
+        raise Stop("known_hosts not changed, and ssh needs the board's key there")
+    ends_open = False                       # a last line without its newline would join ours
     if os.path.exists(known):
-        subprocess.run(["ssh-keygen", "-R", as_known, "-f", known], check=True,
-                       capture_output=True)
-    os.makedirs(os.path.dirname(known) or ".", mode=0o700, exist_ok=True)
+        p = subprocess.run(["ssh-keygen", "-R", as_known, "-f", known], capture_output=True,
+                           text=True)
+        if p.returncode:
+            raise Stop(f"ssh-keygen couldn't change {known}: {p.stderr.strip()}")
+        with open(known, "rb") as f:
+            ends_open = not (b"\n" + f.read()).endswith(b"\n")
+    os.makedirs(os.path.dirname(known), mode=0o700, exist_ok=True)
     with open(known, "a", encoding="utf-8") as f:
-        f.write(f"{as_known} {offered[0].split(' ', 1)[1]}\n")
+        f.write("\n" * ends_open + f"{as_known} {offered[0].split(' ', 1)[1]}\n")
 
 
 def everything(args):
@@ -305,10 +375,23 @@ def everything(args):
     roots = roots_path(conf, path)
     if roots:
         sha256(roots)                       # readable, before anything is written
-    port, listed = find_board(args.serial)
+    serial, port, listed = find_board(args.serial)
     check_slot(listed)
-    if run(["just", "provision", args.preset, args.serial or "", path]):
+    if not args.resume and run(["just", "provision", args.preset, serial, path]):
         raise Stop("not provisioned (above)")
+    resume = shlex.join(["tools/board/provision-board.py", "all", "--resume", "--serial", serial,
+                         "--conf", path, *(["--host", args.host] if args.host else [])])
+    try:
+        host = join(args, conf, port, listed)
+    except (Stop, KeyboardInterrupt, EOFError) as e:
+        why = str(e) or "stopped"
+        raise Stop(f"{why}\n\nThe configuration is on the board. To go on from here, without writing it "
+                   f"again:\n  {resume}", getattr(e, "status", 1))
+    files(host, roots, conf=path)
+
+
+def join(args, conf, port, listed):
+    """The provisioned board on the network and in known_hosts: the host to reach it by."""
     say("waiting for the board on USB, then on the network")
     # The file's own password: it is the one the board has now.
     ch = wait_console(port, values(conf, "console_password")[-1])
@@ -321,7 +404,7 @@ def everything(args):
     host = args.host or (listed or {}).get("host") or ip
     say(f"the board is at {ip}" + (f", reached as {host}" if host != ip else ""))
     trust_host_key(host, fingerprint)
-    files(host, roots)
+    return host
 
 
 def main(argv):
@@ -333,10 +416,12 @@ def main(argv):
     a.add_argument("--serial", default=os.environ.get("SOS_FLASH_SERIAL", ""))
     a.add_argument("--conf", default=default)
     a.add_argument("--host", default="")
+    a.add_argument("--resume", action="store_true")
     f = sub.add_parser("files", help="a running board: the card's files")
     f.add_argument("--conf", default="")
     f.add_argument("--roots", default="")
     f.add_argument("--check", action="store_true")
+    f.add_argument("--replace-roots", action="store_true")
     f.add_argument("host")
     args = p.parse_args(argv)
     try:
@@ -349,12 +434,18 @@ def main(argv):
             conf = args.conf or ("" if args.roots or not os.path.exists(default) else default)
             path = os.path.abspath(conf) if conf else ""
             roots = args.roots or (roots_path(read_conf(path), path) if path else None)
-            files(host, os.path.abspath(roots) if roots else None, args.check)
+            if not args.check:              # comparing disturbs nobody's test
+                check_slot(next((b for b in boardio.boards() if b["host"] == host), None))
+            files(host, os.path.abspath(roots) if roots else None, args.check,
+                  conf="" if args.roots else path, replace_roots=args.replace_roots)
     except Stop as e:
         print(f"provision-board: {e}", file=sys.stderr)
         return e.status
-    except (RuntimeError, subprocess.CalledProcessError) as e:
+    except (RuntimeError, OSError) as e:
         print(f"provision-board: {e}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\nprovision-board: stopped", file=sys.stderr)
         return 1
     return 0
 

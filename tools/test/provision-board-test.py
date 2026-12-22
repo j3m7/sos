@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,10 @@ pb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pb)
 
 ADOPTED = "card: x\nowners: this configuration's (adopted)\nfree:   1 GB"
-OTHER = "card: x\nowners: not adopted, root's alone, nothing runs from it: another configuration's"
+with open(os.path.join(ROOT, "src/fs/fs.h"), encoding="utf-8") as header:
+    WHY = dict(re.findall(r'#define FS_OWNERS_(NONE|OTHER)_WHY +"(.*)"', header.read()))
+OTHER, NONE = ("card: x\nowners: not adopted, root's alone, nothing runs from it: " + WHY[k]
+               for k in ("OTHER", "NONE"))
 CONF = ("wifi_ssid = net\nwifi_password = secret-one\nconsole_password = secret-two\n"
         "ssh_key = alice,root ssh-ed25519 AAAA me\n")
 
@@ -55,7 +59,9 @@ class Board:
             data = self.files.get(pb.ROOTS)
             good = data is not None and digest(data) == self.pinned
             return ("built-in: A, B\nsd:       /var/conf/tls/roots.pem " +
-                    ("approved, 22 certificate(s)" if good else "none approved"))
+                    ("approved, 22 certificate(s)" if good else "none approved") +
+                    ("\npinned:   " + ":".join(re.findall("..", self.pinned[:16].upper())) + "..."
+                     if self.pinned else ""))
         raise AssertionError(text)
 
     def run(self, cmd, **kw):
@@ -131,14 +137,43 @@ class Files(Case):
         self.assertEqual(b.ran, [])
 
     def test_a_card_that_isnt_ready_is_left_alone(self):
-        for card in (OTHER, "no card", "card: locked"):
+        unmounted = "card:   unmounted by hand ('sd mount' mounts it again)"
+        for card, said, unsaid in ((OTHER, "  sd adopt ", "Copy off"), (NONE, "  sd format ", "  sd adopt "),
+                                   (unmounted, "don't format", "  sd adopt "),
+                                   ("no card", "don't format", "  sd adopt ")):
             b = Board(card)
-            text = self.stops(3, "sd adopt", self.go, b, self.roots)
-            self.assertIn("sd format", text)
+            text = self.stops(3, said, self.go, b, self.roots)
+            self.assertNotIn(unsaid, text)
+            self.assertIn(f"--roots {self.roots} h", text)
             self.assertEqual(b.ran, [])
 
-    def test_roots_the_board_wasnt_provisioned_with(self):
-        self.stops(1, "tls roots approve", self.go, Board(pinned="0" * 64), self.roots)
+    def test_roots_nobody_approved(self):
+        self.stops(1, "tls roots approve", self.go, Board(), self.roots)
+
+    def test_a_board_that_approves_another_file_keeps_it(self):
+        b = Board(pinned=digest(b"added on the board"))
+        b.files[pb.ROOTS] = b"added on the board"
+        self.go(b, self.roots)
+        self.assertEqual(b.files[pb.ROOTS], b"added on the board")
+        self.assertNotIn("sftp", b.ran)
+        with mock.patch.object(pb, "run", b.run):
+            self.stops(1, "tls roots approve", pb.files, "h", self.roots, False, b.connect,
+                       replace_roots=True)
+        self.assertEqual(b.files[pb.ROOTS], b"certificates")
+
+    def test_the_archive_is_dated_by_the_pages_not_the_commit(self):
+        seen = []
+        b = Board()
+
+        def run(cmd, **kw):
+            if "man-" in cmd[0]:
+                seen.append(kw["env"]["SOURCE_DATE_EPOCH"])
+            return b.run(cmd, **kw)
+        with mock.patch.object(pb, "run", run), mock.patch.object(pb, "pages_date", lambda: "77"), \
+                mock.patch.dict(os.environ):
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
+            pb.files("h", None, False, b.connect)
+        self.assertEqual(seen, ["77", "77"])
 
     def test_an_install_that_changed_nothing_is_a_failure(self):
         b = Board()
@@ -171,6 +206,48 @@ class Conf(Case):
         with mock.patch.object(pb, "run", side_effect=AssertionError("ran something")):
             self.stops(2, "gone.pem", pb.everything, args)
 
+    def test_all_writes_and_talks_to_one_board(self):
+        path = self.write("p.conf", CONF + "roots_file = roots.pem\n")
+        serial = "0123456789ABCDEF"
+        port = pb.boardio.console_port({"serial": serial})
+        for resume in (False, True):
+            args = types.SimpleNamespace(conf=path, serial="", preset="debug", host="", resume=resume)
+            ran, sent = [], []
+            with mock.patch.object(pb, "run", lambda cmd, **kw: ran.append(cmd) or 0), \
+                    mock.patch.object(pb.glob, "glob", return_value=[port]), \
+                    mock.patch.object(pb.boardio, "boards", return_value=[]), \
+                    mock.patch.object(pb, "wait_console", side_effect=lambda p, w: sent.append((p, w))
+                                      or types.SimpleNamespace(close=lambda: None)), \
+                    mock.patch.object(pb, "wait_network", return_value=("10.0.0.7", "k")), \
+                    mock.patch.object(pb, "trust_host_key") as trust, \
+                    mock.patch.object(pb, "files") as files:
+                pb.everything(args)
+                self.assertEqual(ran, [] if resume else [["just", "provision", "debug", serial, path]])
+                self.assertEqual(sent, [(port, "secret-two")])
+                files.assert_called_once_with("10.0.0.7", self.roots, conf=path)
+                trust.side_effect = EOFError
+                told = self.stops(1, f"--resume --serial {serial} --conf {path}", pb.everything, args)
+                self.assertNotIn("secret", told)
+
+    def test_which_board(self):
+        two = [pb.boardio.console_port({"serial": c * 16}) for c in "AB"]
+        with mock.patch.object(pb.boardio, "boards", return_value=[{"serial": "B" * 16}]):
+            for ports in ([], two):
+                with mock.patch.object(pb.glob, "glob", return_value=ports):
+                    self.stops(2, "name one", pb.find_board, "")
+            self.assertEqual(pb.find_board("b" * 16), ("B" * 16, two[1], {"serial": "B" * 16}))
+            self.stops(2, "not a board serial", pb.find_board, "bench")
+
+    def test_the_command_line(self):
+        with mock.patch.object(pb, "files") as files, \
+                mock.patch.object(pb.boardio, "boards", return_value=[]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for host in ("alice@h", "-x", "root@"):
+                self.assertEqual(pb.main(["files", "--roots", self.roots, "--", host]), 2)
+            files.assert_not_called()
+            self.assertEqual(pb.main(["files", "--roots", self.roots, "--check", "root@h"]), 0)
+            files.assert_called_once_with("h", self.roots, True, conf="", replace_roots=False)
+
     def test_a_shared_board_needs_its_slot(self):
         listed = {"name": "bench", "shared": True}
         with mock.patch.dict(os.environ):
@@ -194,6 +271,29 @@ class Network(Case):
         now = iter([0, 1, pb.NETWORK_S + 1])
         ch = types.SimpleNamespace(run=lambda line: "wifi:  joining")
         self.stops(1, "joining", pb.wait_network, ch, lambda: next(now), lambda s: None)
+        # A login's key in a log line isn't the host's.
+        other = "SHA256:" + "b" * 43
+        ch = types.SimpleNamespace(run=lambda line: "ip:    10.0.0.7" if line == "net" else
+                                   f"sshd: alice ({other} laptop)\nhost key:  ssh-ed25519 {self.KEY}")
+        self.assertEqual(pb.wait_network(ch)[1], self.KEY)
+
+    def test_the_console_is_waited_for_but_a_password_isnt_repeated(self):
+        results = [OSError(2, "gone"), pb.boardio.Error("timed out waiting for 'Password: ?$|x'"), None]
+        opened = []
+
+        def console(port, password):
+            result = results[len(opened)]
+            opened.append(password)
+            if isinstance(result, OSError):
+                raise result
+            return types.SimpleNamespace(fd=os.dup(1), login=mock.Mock(side_effect=result),
+                                         close=self.fail)
+        pb.wait_console("p", "w", console, lambda: 0, lambda s: None)
+        self.assertEqual(len(opened), 3)
+        opened.clear()
+        results[:] = [pb.boardio.Error("timed out waiting for 'sos'")]
+        self.stops(1, "login failed", pb.wait_console, "p", "w", console, lambda: 0, lambda s: None)
+        self.assertEqual(len(opened), 1)
 
 
 class HostKey(Case):
@@ -219,7 +319,8 @@ class HostKey(Case):
             return real(cmd, **kw)
         with mock.patch.object(pb, "ssh_settings", return_value=self.cfg), \
                 mock.patch.object(pb.subprocess, "run", fake):
-            pb.trust_host_key("board", pb.key_fingerprint("board " + shown), lambda q: answer)
+            pb.trust_host_key("board", pb.key_fingerprint("board " + shown), lambda q: answer,
+                              sleep=lambda s: None)
 
     def read(self):
         with open(self.known, encoding="utf-8") as f:
@@ -229,6 +330,40 @@ class HostKey(Case):
         old, new = self.keys
         self.go(new, new, "y")
         self.assertEqual(self.read(), f"other {old}\nboard {new}\n")
+
+    def finds(self, name):
+        p = subprocess.run(["ssh-keygen", "-F", name, "-f", self.known], capture_output=True, text=True)
+        return [ln.split(" ", 1)[1] for ln in p.stdout.splitlines() if not ln.startswith("#")]
+
+    def test_a_file_without_a_final_newline(self):
+        old, new = self.keys
+        self.write("known_hosts", f"github.com {old}")
+        self.go(new, new, "y")
+        self.assertEqual((self.finds("github.com"), self.finds("board")), ([old], [new]))
+
+    def test_no_file_yet_and_another_port(self):
+        new = self.keys[1]
+        self.known = self.cfg["userknownhostsfile"] = os.path.join(self.dir, "new dir", "known")
+        self.cfg["port"] = "2222"
+        os.mkdir(os.path.dirname(self.known))
+        self.write("new dir/known", "")
+        self.go(new, new, "y")
+        self.assertEqual(self.finds("[board]:2222"), [new])
+        self.known = self.cfg["userknownhostsfile"] = os.path.join(self.dir, "none", "known")
+        self.go(new, new, "y")
+        self.assertEqual(self.finds("[board]:2222"), [new])
+
+    def test_hashed_names_and_a_file_ssh_keygen_refuses(self):
+        old, new = self.keys
+        subprocess.run(["ssh-keygen", "-H", "-f", self.known], check=True, capture_output=True)
+        self.go(new, new, "y")
+        self.assertEqual((self.finds("board"), self.finds("other")), ([new], [old]))
+        self.cfg["userknownhostsfile"] = "none"
+        self.stops(1, "UserKnownHostsFile", self.go, new, new, "y")
+        self.write("known_hosts", "board not a key\n")
+        self.cfg["userknownhostsfile"] = self.known
+        self.stops(1, "ssh-keygen couldn't", self.go, new, new, "y")
+        self.assertEqual(self.read(), "board not a key\n")
 
     def test_another_key_or_a_no_changes_nothing(self):
         old, new = self.keys
