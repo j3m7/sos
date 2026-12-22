@@ -344,7 +344,8 @@ static bool not_found(fs_err_t err) {
 //   - with `yield` (a remove, a rename's source) and `path` in /sys/log, the file's readers are
 //     revoked, as logreaders.c did: only the name that goes away, so a rename refused
 //     because its destination exists revokes no one;
-//   - a file still open is FS_BUSY: the table is the referee (§4.3).
+//   - a file still open is FS_BUSY: the table is the referee (§4.3);
+//   - else its yielding readers (FS_O_YIELD) are revoked.
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
 // stops the call, since a busy file might go unseen.
 static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned want,
@@ -360,7 +361,10 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
         return err;
     if (log)
         fs_table_yield(key, true);
-    return fs_table_busy(key) ? FS_BUSY : FS_OK;
+    if (fs_table_busy(key))
+        return FS_BUSY;
+    fs_table_give_way(key);
+    return FS_OK;
 }
 
 // The path every backend refuses alike (ext4.md §15, decision 25): one not absolute. Every byte
@@ -371,7 +375,9 @@ static bool path_ok(const char *path) {
 
 static bool flags_valid(unsigned flags) {
     if (flags & ~(FS_O_READ | FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_TRUNC | FS_O_APPEND |
-                  FS_O_PRIVATE | FS_O_EXEC))
+                  FS_O_PRIVATE | FS_O_EXEC | FS_O_YIELD))
+        return false;
+    if ((flags & FS_O_YIELD) && flags != (FS_O_READ | FS_O_YIELD))
         return false;
     // To run is to read: nothing that writes, creates or empties comes with it.
     if ((flags & FS_O_EXEC) && (!(flags & FS_O_READ) ||
@@ -391,6 +397,12 @@ static fs_err_t file_close(fs_file_t *f, const int64_t *mtime) {
     fs_table_close(&f->ticket);
     part_drop(&f->part);
     return err;
+}
+
+static fs_err_t table_open(fs_key_t key, unsigned flags, bool write, fs_ticket_t *t,
+                           unsigned within) {
+    return table_err((flags & FS_O_YIELD) ? fs_table_open_yielding(key, t, within)
+                                          : fs_table_open_within(key, write, t, within));
 }
 
 // The open, in an order that changes nothing on a refusal: no file is created or emptied for an
@@ -431,7 +443,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
         if (err == FS_OK) {
             if (log && yields)
                 fs_table_yield(key, !append_only);
-            err = table_err(fs_table_open_within(key, write, &ticket, within));
+            err = table_open(key, flags, write, &ticket, within);
             if (err != FS_OK)
                 return err;
         } else if (!not_found(err)) {
@@ -459,7 +471,7 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     // Should a backend ever disagree, the table follows the open's.
     if (!ticket.held || opened.hi != key.hi || opened.lo != key.lo) {
         fs_table_close(&ticket);
-        err = table_err(fs_table_open_within(opened, write, &ticket, within));
+        err = table_open(opened, flags, write, &ticket, within);
         if (err != FS_OK) {
             backend->close(&f->store, NULL);
             return err;
