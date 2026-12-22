@@ -487,7 +487,7 @@ static bool long_step(shell_t *s, void *arg, bool cancel) {
         return true;
     char text[600];
     memset(text, 'a', sizeof(text));
-    snprintf(text + long_size - 6, 7, "end%02d\n", ++long_said);
+    snprintf(text + long_size - 6, 7, "end%02u\n", (unsigned)++long_said % 100u);
     shell_write(s, text, (size_t)long_size);
     if (long_said < long_n)
         shell_write(s, "--------------------", 20);
