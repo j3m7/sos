@@ -93,6 +93,7 @@ static bool stdin_piped;                // a pipe comes into the script (`<comma
 // the script's job runs until the answer starts one again (input_answer()). The prompt is the
 // shell's to redraw until then, so it is kept here.
 static bool input_asked;
+static bool input_over_told;    // the script has had nil because the shell's input is over (#1155)
 static char input_prompt[LUA_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
@@ -1011,6 +1012,7 @@ static void finish(void) {
     if (input_asked && owner)           // (every path ends the question first: a guard)
         shell_question_drop(owner, input_answer);
     input_asked = false;
+    input_over_told = false;
     lua_job.args = NULL;
     lua_job.args_len = 0;
     free_buffers();                     // core 1 is done with them: the task is CORE1_DONE
@@ -1261,11 +1263,22 @@ static bool serve_input(shell_t *sh) {
 
 // The person's answer: a line, Ctrl-D on an empty line (SHELL_EOF: the end of input, nil for the
 // script), or NULL for Ctrl-C at the question, which stops the script as it does while it runs.
+// When the input itself is over (sh->input_over: a piped `ssh -T`), the first question gets nil
+// and a script that asks again is stopped: it could go on asking for ever (#1155).
 static void input_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     input_asked = false;
     if (owner != sh || job_state() == CORE1_IDLE)
         return;                         // (the script has gone: a guard)
+    if (answer == SHELL_EOF && sh->input_over) {
+        if (input_over_told) {
+            shell_eprintf(sh, "lua: the script was stopped (it asked again after the input "
+                              "ended)\n");
+            shell_job_failed(sh);
+            answer = NULL;
+        }
+        input_over_told = true;
+    }
     if (!answer) {
         job_stop();
         owner = NULL;                   // lua_host_poll() answers the request and finishes up

@@ -1833,6 +1833,51 @@ TEST(ctrl_d_ends_input_for_eof_question) {
     CHECK(!strcmp(executed[0], "ls"));
 }
 
+// The end of an SSH client's input (#1155): the open question hears it, and only then.
+static int n_over;
+static void on_over_answer(shell_t *s, char *answer, void *arg) {
+    n_over += s->input_over;
+    on_answer(s, answer, arg);
+}
+
+TEST(input_ended_answers_an_eof_question) {
+    start_ask(&io_plain);
+    n_eof = 0;
+    CHECK(!shell_input_ended(&sh));             // nothing asked: nothing happens
+    CHECK_EQ(fake.logouts, 0);
+    shell_ask_eof(&sh, "> ", on_eof_answer, NULL);
+    type("one\rhalf");                          // half a line: dropped, not an answer
+    CHECK_EQ(n_answers, 1);
+    CHECK(shell_input_ended(&sh));
+    CHECK_EQ(n_eof, 1);
+    CHECK_EQ(n_answers, 1);
+    CHECK_EQ(fake.logouts, 0);
+    CHECK_EQ(sh.le.len, 0);
+    CHECK(!sh.input_over);
+    CHECK(!shell_input_ended(&sh));             // answered: nothing left to hear it
+}
+
+TEST(input_ended_cancels_a_plain_question) {
+    start_ask(&io_plain);
+    n_over = 0;
+    shell_ask(&sh, "Type 'yes': ", false, on_over_answer, NULL);
+    type("yes");                                // no Enter: not a yes
+    CHECK(shell_input_ended(&sh));
+    CHECK_EQ(n_cancelled, 1);
+    CHECK_EQ(n_over, 1);
+    CHECK_EQ(fake.logouts, 0);
+    shell_ask(&sh, "Password: ", true, on_over_answer, NULL);
+    type("sec\x1b[");                           // half an escape sequence doesn't take the key
+    CHECK(shell_input_ended(&sh));
+    CHECK_EQ(n_cancelled, 2);
+    CHECK(strstr(fake.out, "sec") == NULL);
+    shell_ask(&sh, "Q: ", false, on_over_answer, NULL);
+    type("\x03");                               // from the keyboard: not the input's end
+    CHECK_EQ(n_cancelled, 3);
+    CHECK_EQ(n_over, 2);
+    CHECK_EQ(n_answers, 0);
+}
+
 TEST(cancelled_question_gives_commands_back) {
     start_ask(&io_plain);
     shell_ask_eof(&sh, "> ", on_answer, NULL);
@@ -10504,6 +10549,8 @@ TEST_MAIN(
     RUN(a_timed_line_whose_question_is_taken_prints_no_timing_line);
     RUN(ctrl_d_ends_input_for_eof_question);
     RUN(ctrl_d_on_plain_question_still_logs_out);
+    RUN(input_ended_answers_an_eof_question);
+    RUN(input_ended_cancels_a_plain_question);
     RUN(cancelled_question_gives_commands_back);
     RUN(questions_chain);
     RUN(init_clears_pending_question);
