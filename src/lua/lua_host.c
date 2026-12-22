@@ -1841,8 +1841,8 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 // Whether Lua may be started by this start (docs/design/groups.md §5): NULL, or why not. The
 // gate is the file /sys/bin/lua, tested with the STARTER's credential, never the script's (root's
 // script runs as "nobody", and root starts it): the shell's, a user's task's, or root's for a start
-// that has no shell and no user (root's schedule, the boot script). Where there is no gate to read
-// (no card, one not adopted, the file missing, a read error) Lua is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
+// that has no shell and no user (root's schedule, the boot script). Where there is no gate to
+// read (no card, one not adopted, the file missing, a read error) Lua is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
 static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
     static char why[96];
     const fs_cred_t *starter = files_cred_of(lua_gate_uid(sh, bg_uid));

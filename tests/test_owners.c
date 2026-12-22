@@ -862,7 +862,7 @@ TEST(without_an_adopted_card_the_default_holds) {
     formatted(THEIRS);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
     CHECK(!may_start(&ALICE) && !may_start(&member) && may_start(&FS_ROOT));
-    // A new runtime's gate (0700) the same.
+    // Any gate the same: with no card its default mode isn't read.
     const stage_gate_t closed = { "wasm", "/sys/bin/wasm", 0700 };
     CHECK(!stage_gate_allows(&ALICE, &closed, NULL));
     CHECK(stage_gate_allows(&FS_ROOT, &closed, NULL));

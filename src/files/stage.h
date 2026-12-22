@@ -122,8 +122,8 @@ typedef struct {
 const stage_layout_t *stage_layout(size_t *n);
 
 // The runtimes' gates (docs/design/groups.md §5): one empty file per runtime in /sys/bin, root's,
-// whose mode says who may start the runtime. `mode` is its default (decisions 4 and 5): what the
-// layout and `sd adopt` give it. Where there is no gate to read, the runtime is root's alone. Lua's is 0755, open; a new runtime's is 0700.
+// whose mode says who may start the runtime. `mode` is its default (decisions 4 and 5): what
+// the layout and `sd adopt` give it. Where there is no gate to read, the runtime is root's alone. Lua's is 0755, open; a new runtime's is 0700.
 typedef struct {
     const char *name;                   // the runtime: "lua"
     const char *path;                   // CARD_SYS_BIN "/" name
