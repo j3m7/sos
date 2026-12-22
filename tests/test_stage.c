@@ -263,6 +263,35 @@ TEST(a_stage_works_as_its_cred) {
     CHECK(fs_stat(&FS_SYSTEM, "/var/mail/state", &fi) == FS_OK && fi.size == 1);
 }
 
+// A stage keeps the credential it was opened with, groups included, for its one operation
+// (docs/design/groups.md §3.1): the commit into a directory only a group may change goes through
+// after the user left the group meanwhile, and a stage opened after it is refused.
+TEST(a_stage_keeps_the_groups_it_was_opened_with) {
+    fresh_card(false);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/mail"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/mail", 0, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/mail", 0770), FS_OK);       // group 2000's to change
+    fs_cred_t who = { .uid = 1000, .gid = 1000, .ngroups = 1, .groups = { 2000 } };
+    stage_t st;
+    CHECK_EQ(stage_open(&st, &who, "/var/mail/state"), FS_OK);
+    CHECK(st.who.ngroups == 1 && st.who.groups[0] == 2000);            // the copy has them
+    size_t w;
+    CHECK(fs_write(&st.f, "x", 1, &w) == FS_OK && w == 1);
+    who = (fs_cred_t){ .uid = 1000, .gid = 1000 };                     // `group leave`
+    CHECK(st.who.ngroups == 1 && st.who.groups[0] == 2000);            // the copy keeps them
+    CHECK_EQ(stage_commit(&st), FS_OK);
+    fs_stat_t fi;
+    CHECK(fs_stat(&FS_SYSTEM, "/var/mail/state", &fi) == FS_OK && fi.size == 1);
+    // A stage opened now has none, and its commit into the group's directory is refused.
+    CHECK_EQ(stage_open(&st, &who, "/var/mail/state2"), FS_OK);
+    CHECK_EQ(st.who.ngroups, 0);
+    CHECK(fs_write(&st.f, "y", 1, &w) == FS_OK && w == 1);
+    CHECK_EQ(stage_commit(&st), FS_ACCES);
+    stage_abort(&st);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/var/mail/state2", &fi), FS_NOENT);
+}
+
 // A /var/tmp/<uid> someone else made first (a directory of another owner, or one open to all)
 // isn't written into (permissions.md §5): FS_ACCES, and no .new is made there.
 TEST(a_staging_directory_that_isnt_the_stagers_own_is_refused) {
@@ -807,6 +836,7 @@ TEST_MAIN(
     RUN(tree_mapping);
     RUN(a_stage_holds_the_files_while_open);
     RUN(a_stage_works_as_its_cred);
+    RUN(a_stage_keeps_the_groups_it_was_opened_with);
     RUN(a_staging_directory_that_isnt_the_stagers_own_is_refused);
     RUN(a_commit_takes_a_regular_files_mode_not_a_links);
     RUN(a_card_change_drops_the_stages_hold);

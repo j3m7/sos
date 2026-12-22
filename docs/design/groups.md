@@ -1,7 +1,7 @@
 # Groups, and who may start a runtime: design note
 
-Status (2026-12-21): **step 1 of §10 is built** (the record and the commands); steps 2 and 3 are
-not. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
+Status (2026-12-21): **steps 1 and 2 of §10 are built** (the record and the commands; the access
+test); step 3 is not. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
 [permissions.md](permissions.md),
 whose eight steps are built, and lifts the one thing that note and [users.md](users.md) §4.1 left
 out on purpose: groups. Its use is the runtimes: Lua today, and the WebAssembly runtime and native
@@ -56,6 +56,13 @@ same, with no rule beside owners, modes and the execute flag (permissions.md dec
   is never given out again. Files that had it show the number. The counter is 64,534 ids long,
   so adding and removing groups in a loop is no practical concern; when it is used up,
   `group add` says "no ids are left", and `user add` says the same (today "no user ids").
+  **`config reset` is the exception:** it starts the counter again at 1000 and leaves the card's
+  files with the gids they had, so a new group could take a gid some old file still names. Until
+  the board restarts `group add` refuses (`settings_was_reset()`, set by `settings_reset()` and
+  never cleared; "the configuration was reset in this run: restart the board first"), and after
+  the restart root should `chown` or remove the old files of users and groups, as for users'
+  (permissions.md §6 for a card from another configuration). `group join` makes no id and has
+  no such gate.
 - **Up to 8 groups.** The limit is the record's room (§4), not a need.
 - **`user del`** takes the user out of every group, as it takes them off every key.
 - **`group del`** removes the group and leaves the files, as `user del` does: they show the gid's
@@ -272,13 +279,20 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
 ## 10. Build plan
 
 1. **The record and the commands** (§4, §7): groups stored and listed, `id`, `chown` by group
-   name, `ls -l` names, `nobody` refused. Nothing tested by the file system yet. **Built.**
+   name, `ls -l` names, `nobody` refused. Nothing tested by the file system in this step. **Built.**
    (`config.c`'s `config_group_*()`, `ssh/group_cmd.c`; `config_group_join()` and `leave` take
    the users together and name the one a refusal is about. A group's members are users, and a
    record holds 7 users, so the limit of 7 members can't be reached; the check stays, for a
    later raise of the user limit. `group leave`'s word about a running script (§6) comes with
    the runtime gates, step 3.)
-2. **The access test** (§3.1): credentials carry their groups, refreshed in place.
+2. **The access test** (§3.1): credentials carry their groups, refreshed in place. **Built.**
+   (`fs_cred_t` has `ngroups` and `groups[8]`, 24 bytes; `in_group()` in
+   [src/fs/fs.c](../../src/fs/fs.c) counts only the first `ngroups` slots and never matches gid
+   0; `files_cred_own()` fills a record from `files_user_groups()` (modes.c, the configuration)
+   and `files_cred_groups_changed()` reads every record's groups again, called by every `group`
+   change and by `user del`. `config reset` empties them through `files_cred_removed()`. No other
+   code tests a group by hand: `untrusted.c`'s group-writable test looks at mode bits only, and
+   chown, SFTP's and Lua's checks go through the layer.)
 3. **The gates** (§5, §6): `/sys/bin` in the layout, the gate step in `stage_make_layout()` and
    `repair_layout()`, the reset in `sd adopt`, the test in `start_job()`, and gate changes
    recorded in `record()`. The WebAssembly

@@ -1075,8 +1075,8 @@ TEST(root_owned_open_flags) {
 
 // The comparison, one table (§3): owner, group and others; the three bits; the callers that are
 // not a class (root, the system). A file under a directory everyone may use, so only the file's
-// own bits count. gid == uid for the users, except CAROL, who has alice's gid (the group class:
-// no supplementary groups, so a group is only a gid).
+// own bits count. gid == uid for the users, except CAROL, who has alice's gid (the group class
+// by the own gid; the groups a credential carries are the tests below).
 static const fs_cred_t CAROL = { .uid = 1003, .gid = 1001 };
 
 typedef struct {
@@ -1180,6 +1180,118 @@ TEST(access_directory_bits_by_class) {
             CHECK_EQ(err, (w && x) ? FS_OK : x ? FS_NOENT : FS_ACCES);
         }
     }
+}
+
+// Groups (docs/design/groups.md §3.1): the group class matches the file's gid when it is the
+// credential's own or one of the groups it carries. Group gids are 1000 and up in the firmware;
+// these use 2000 and 2001. Only the first `ngroups` slots count, whatever the others hold.
+static fs_err_t open_as(const fs_cred_t *who, const char *path, unsigned flags) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, path, flags);
+    if (err == FS_OK)
+        CHECK_EQ(fs_close(&f), FS_OK);
+    return err;
+}
+
+TEST(access_group_class_counts_the_credentials_groups) {
+    setup();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    put_as(1001, "/g", "abc");                                  // alice's, group 2000, 0640
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/g", 1001, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/g", 0640), FS_OK);
+    put_as(1001, "/h", "abc");                                  // group 2001, 0660
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/h", 1001, 2001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/h", 0660), FS_OK);
+    fs_cred_t member = { .uid = 1004, .gid = 1004, .ngroups = 1, .groups = { 2000 } };
+    fs_cred_t member2 = { .uid = 1005, .gid = 1005, .ngroups = 2, .groups = { 2001, 2000 } };
+    fs_cred_t last = { .uid = 1006, .gid = 1006, .ngroups = FS_CRED_GROUPS_MAX,
+                       .groups = { 1, 2, 3, 4, 5, 6, 7, 2000 } };
+    fs_cred_t other = { .uid = 1007, .gid = 1007, .ngroups = 1, .groups = { 2001 } };
+    // Group 2000, 0640: read for its members, no write, nothing for anyone else.
+    CHECK_EQ(open_as(&member, "/g", FS_O_READ), FS_OK);
+    CHECK_EQ(open_as(&member, "/g", FS_O_WRITE), FS_ACCES);
+    CHECK_EQ(open_as(&member2, "/g", FS_O_READ), FS_OK);        // the second of its groups
+    CHECK_EQ(open_as(&last, "/g", FS_O_READ), FS_OK);           // the eighth
+    CHECK_EQ(open_as(&other, "/g", FS_O_READ), FS_ACCES);       // in another group only
+    CHECK_EQ(open_as(&BOB, "/g", FS_O_READ), FS_ACCES);         // in none
+    CHECK_EQ(open_as(&FS_USER, "/g", FS_O_READ), FS_ACCES);
+    // Group 2001, 0660: writable by the members of that one.
+    CHECK_EQ(open_as(&member2, "/h", FS_O_WRITE), FS_OK);
+    CHECK_EQ(open_as(&other, "/h", FS_O_WRITE), FS_OK);
+    CHECK_EQ(open_as(&member, "/h", FS_O_WRITE), FS_ACCES);
+    // The owner's own bits come first, and the own gid still works.
+    CHECK_EQ(open_as(&ALICE, "/g", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/g", 1001, 1004), FS_OK);   // member's own gid
+    CHECK_EQ(open_as(&member, "/g", FS_O_READ), FS_OK);
+    CHECK_EQ(open_as(&member2, "/g", FS_O_READ), FS_ACCES);        // 1004 isn't one of its groups
+    // A directory by the group: search and listing.
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d", 1001, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0750), FS_OK);
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &member, "/d"), FS_OK);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    CHECK_EQ(fs_opendir(&d, &other, "/d"), FS_ACCES);
+    // To run: the group's x bit.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/h", 1001, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/h", 0750), FS_OK);
+    CHECK_EQ(open_as(&member, "/h", FS_O_READ | FS_O_EXEC), FS_OK);
+    CHECK_EQ(open_as(&other, "/h", FS_O_READ | FS_O_EXEC), FS_ACCES);
+}
+
+// A credential's groups are counted by `ngroups` alone: a slot past it, a count of 0 with
+// zeroed gids, and a count too big for the array never match, and gid 0 is no one's group.
+TEST(access_group_class_never_matches_an_empty_slot) {
+    setup();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    put_as(1001, "/z", "abc");                                  // gid 0, group-only: 0070
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/z", 1001, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/z", 0070), FS_OK);
+    put_as(1001, "/s", "abc");                                  // group 2000, group-only
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/s", 1001, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s", 0070), FS_OK);
+    fs_cred_t none = { .uid = 1004, .gid = 1004 };              // no groups, all slots zero
+    fs_cred_t stale = { .uid = 1005, .gid = 1005, .ngroups = 0, .groups = { 2000, 2000 } };
+    fs_cred_t big = { .uid = 1006, .gid = 1006, .ngroups = 255 };    // clamped: slots are zero
+    fs_cred_t zero_gid = { .uid = 1007, .gid = 0, .ngroups = 1, .groups = { 0 } };
+    fs_cred_t uid0 = { .uid = 0, .gid = 0, .ngroups = 3 };      // a credential built by mistake
+    const fs_cred_t *all[] = { &none, &stale, &big, &zero_gid, &uid0 };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        CHECK_EQ(open_as(all[i], "/z", FS_O_READ), FS_ACCES);   // gid 0 is nobody's group
+        CHECK_EQ(open_as(all[i], "/s", FS_O_READ), FS_ACCES);
+    }
+    // A count past the array never reads past it: the 8 slots count, nothing more.
+    fs_cred_t full = { .uid = 1008, .gid = 1008, .ngroups = 200,
+                       .groups = { 1, 2, 3, 4, 5, 6, 7, 2000 } };
+    CHECK_EQ(open_as(&full, "/s", FS_O_READ), FS_OK);
+    // Root and the system pass whatever groups they carry or lack.
+    CHECK_EQ(open_as(&FS_ROOT, "/s", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(open_as(&FS_SYSTEM, "/z", FS_O_READ | FS_O_WRITE), FS_OK);
+}
+
+// Pointers see a change at the next check, the same credential in place (what files_cred_
+// groups_changed() does to the table's); an open file stays open.
+TEST(access_group_change_counts_at_the_next_check) {
+    setup();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    put_as(1001, "/g", "abc");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/g", 1001, 2000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/g", 0640), FS_OK);
+    fs_cred_t who = { .uid = 1004, .gid = 1004 };
+    const fs_cred_t *held = &who;
+    CHECK_EQ(open_as(held, "/g", FS_O_READ), FS_ACCES);
+    who.groups[0] = 2000;                                       // joined
+    who.ngroups = 1;
+    CHECK_EQ(open_as(held, "/g", FS_O_READ), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, held, "/g", FS_O_READ), FS_OK);
+    who = (fs_cred_t){ .uid = 1004, .gid = 1004 };              // left, or the group was deleted
+    CHECK_EQ(open_as(held, "/g", FS_O_READ), FS_ACCES);         // the next check
+    char buf[4];
+    size_t n = 0;
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &n), FS_OK);          // the open file stays open
+    CHECK_EQ(n, 3);
+    CHECK_EQ(fs_close(&f), FS_OK);
 }
 
 // The way to a file is every directory's x: a file anyone may run isn't run through a closed one.
@@ -2415,6 +2527,9 @@ TEST_MAIN(
     RUN(root_owned_paths_change_only_for_root);
     RUN(access_file_bits_by_class);
     RUN(access_directory_bits_by_class);
+    RUN(access_group_class_counts_the_credentials_groups);
+    RUN(access_group_class_never_matches_an_empty_slot);
+    RUN(access_group_change_counts_at_the_next_check);
     RUN(access_the_way_needs_search_on_each_directory);
     RUN(access_exec_words);
     RUN(access_exec_tested_at_each_open);

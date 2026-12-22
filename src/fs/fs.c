@@ -170,6 +170,22 @@ bool fs_cred_is_root(const fs_cred_t *who) {
     return (who->flags & (FS_CRED_ROOT | FS_CRED_SYSTEM)) != 0;
 }
 
+// Whether `who` is in the group `gid` (docs/design/groups.md §3.1): its own gid, then the groups
+// it carries. Gid 0 is root's and nobody's group: it matches no one (a credential with uid 0 and
+// no flag is in no group of root's). The loop is bounded by the count, itself clamped to the
+// array: a slot past the count is never read, so a zeroed credential matches nothing.
+static bool in_group(const fs_cred_t *who, uint16_t gid) {
+    if (gid == 0)
+        return false;
+    if (who->gid == gid)
+        return true;
+    unsigned n = who->ngroups < FS_CRED_GROUPS_MAX ? who->ngroups : FS_CRED_GROUPS_MAX;
+    for (unsigned i = 0; i < n; i++)
+        if (who->groups[i] == gid)
+            return true;
+    return false;
+}
+
 // The class of the access test: the owner's bits, else the group's, else everyone else's (§3).
 bool fs_access_ok(const fs_cred_t *who, uint16_t uid, uint16_t gid, unsigned mode, bool dir,
                   unsigned want) {
@@ -179,9 +195,9 @@ bool fs_access_ok(const fs_cred_t *who, uint16_t uid, uint16_t gid, unsigned mod
         return !(want & FS_ACC_X) || dir || (mode & 0111) != 0;
     // Root's number is root's flag's alone: a credential with uid 0 and no flag owns nothing of
     // root's and is in no group of its (a user's uid is never 0; this is for one built by mistake).
-    unsigned bits = (who->uid == uid && uid != 0)   ? mode >> 6
-                    : (who->gid == gid && gid != 0) ? mode >> 3
-                                                    : mode;
+    unsigned bits = (who->uid == uid && uid != 0) ? mode >> 6
+                    : in_group(who, gid)          ? mode >> 3
+                                                  : mode;
     return ((bits & 7u) & want) == want;
 }
 

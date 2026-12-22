@@ -29,6 +29,7 @@ _Static_assert(CONFIG_SLOT_SIZE == FLASH_SECTOR_SIZE, "a config slot is one flas
 
 static sos_config_t live;
 static bool persistent;
+static bool reset_this_run;             // settings_reset() ran: the ids start over (settings_was_reset())
 
 // --- flash backend for config_store_t ------------------------------------------------------------
 
@@ -441,7 +442,12 @@ const char *settings_save_refused(void) {
     return save_refused;
 }
 
+bool settings_was_reset(void) {
+    return reset_this_run;
+}
+
 bool settings_reset(void) {
+    reset_this_run = true;
     bool ok = persistent && config_erase(&store);
     config_defaults(&live);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
