@@ -80,11 +80,11 @@ bool ext4_mem_heap_room(size_t need)
     bool ok = true;
     for (size_t i = 0; ok && i < blocks + pieces; i++) {
         bool big = i < blocks;
-        void **p = ext4_mem_raw_try(big ? block : PIECE, big);
+        void **p = (void **)ext4_mem_raw_try(big ? block : PIECE, big);
         ok = p != NULL;
         if (ok) {
             *p = taken;
-            taken = p;
+            taken = (void *)p;
         }
     }
     while (taken) {
