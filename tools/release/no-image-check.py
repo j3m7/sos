@@ -18,13 +18,15 @@
 #     number anywhere, or an RP2350 image's block marker (the bootrom starts only an image with
 #     one, so it finds a raw .bin), or it is Intel HEX (every line a ":" record);
 #   - it is an archive or compressed file that can't be opened, by its magic number or its name:
-#     gzip and tar are opened, and so on inside them, to MAX_DEPTH; zip, xz, zstd, bzip2, 7z and
+#     gzip, tar and zip are opened, and so on inside them, to MAX_DEPTH; xz, zstd, bzip2, 7z and
 #     the like are refused at any depth, the top included. A tar is read to its end, and refused
 #     if anything but zeros follows the last member tarfile reads (a corrupt header GNU tar
-#     would skip, with members behind it);
+#     would skip, with members behind it). A zip is opened only when every byte of it is
+#     accounted for (zip_members() below), else refused;
 #   - any file holds the Wi-Fi firmware blob: its version line or its NVRAM;
 #   - anything is named local.cmake: the git-ignored per-machine settings, with a Wi-Fi password.
-# The content rules apply to what isn't an archive: an archive is judged by its members.
+# The content rules apply to what isn't an archive: an archive is judged by its members, and a zip
+# by its own bytes too (comments and extra fields are no member's).
 # ALLOWED below lists, by exact path inside the source archive, the members that are refused by
 # the rules above and aren't images, each for one reason and up to a size; nothing else is let
 # through.
@@ -43,6 +45,7 @@ import re
 import struct
 import sys
 import tarfile
+import zipfile
 import zlib
 
 # Built from two halves, so that this file and its test don't hold the markers themselves.
@@ -76,15 +79,17 @@ ALLOWED = {
         "tar/nodate.tar")},
 }
 SOURCE_ROOT = re.compile(r"sos-" + TAG + r"-source/")
-UNREADABLE = (".zip", ".xz", ".bz2", ".zst", ".7z", ".lz", ".lzma", ".z", ".lz4", ".rar",
+UNREADABLE = (".xz", ".bz2", ".zst", ".7z", ".lz", ".lzma", ".z", ".lz4", ".rar",
               ".txz", ".tbz", ".tbz2", ".tzst", ".jar", ".cpio")
 # Magic numbers of the compressed and archive formats the check doesn't open.
-UNREADABLE_MAGIC = ((b"PK\x03\x04", "zip"), (b"PK\x05\x06", "zip"), (b"\xfd7zXZ\x00", "xz"),
+UNREADABLE_MAGIC = ((b"\xfd7zXZ\x00", "xz"),
                     (b"\x28\xb5\x2f\xfd", "zstd"), (b"BZh", "bzip2"),
                     (b"7z\xbc\xaf\x27\x1c", "7z"), (b"\x04\x22\x4d\x18", "lz4"),
                     (b"\x5d\x00\x00", "lzma"), (b"Rar!", "rar"), (b"070707", "cpio"),
                     (b"070701", "cpio"), (b"\x1f\x9d", "compress"))
 GZIP_MAGIC = b"\x1f\x8b"
+ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")      # an entry first, or an empty archive
+ZIP_ASIDE_MAX = 256             # bytes of comment, or of one entry's extra fields and comment
 ELF_MAGIC = b"\x7fELF"
 HEX_RECORD = re.compile(rb"^:[0-9A-Fa-f]{10,}\r?$")
 MAX_DEPTH = 4
@@ -103,6 +108,71 @@ def allowed(member, why, size):
 def is_tar(data, low):
     """Whether to open data as a tar: the ustar magic, or a tar's name."""
     return data[257:262] == b"ustar" or low.endswith(".tar")
+
+
+def is_zip(data, low):
+    """Whether to open data as a zip: how one starts, or its name."""
+    return data[:4] in ZIP_MAGIC or low.endswith(".zip")
+
+
+def zip_members(data):
+    """The files of a zip as [(name, bytes)]. Raises zipfile.BadZipFile unless the entries fill it
+    from its first byte to its directory, the directory ends at the end record, and only zeros
+    follow that: bytes no entry holds could be an image an unzip still finds."""
+    def need(ok, what):
+        if not ok:
+            raise zipfile.BadZipFile(what)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        infos, start = z.infolist(), z.start_dir
+    at, names = start, []
+    for i in infos:                         # the directory, by its own lengths
+        need(data[at:at + 4] == b"PK\x01\x02", "its directory has something else in it")
+        n, extra, comment = struct.unpack_from("<3H", data, at + 28)
+        need(extra + comment <= ZIP_ASIDE_MAX, "an entry's extra fields or comment are too long")
+        names.append(data[at + 46:at + 46 + n])
+        at += 46 + n + extra + comment
+    need(data[at:at + 4] == b"PK\x05\x06" and len(data) >= at + 22,
+         "no end record after its directory")
+    comment = struct.unpack_from("<H", data, at + 20)[0]
+    need(comment <= ZIP_ASIDE_MAX, "its comment is too long")
+    need(not data[at + 22 + comment:].strip(b"\0"), "data past its end")
+
+    members, at = [], 0
+    for i, raw in sorted(zip(infos, names), key=lambda e: e[0].header_offset):
+        need(i.header_offset == at, "bytes between its entries, or entries that overlap")
+        need(data[at:at + 4] == b"PK\x03\x04" and at + 30 <= start, "an entry without its header")
+        flags, method = struct.unpack_from("<2H", data, at + 6)
+        n, extra = struct.unpack_from("<2H", data, at + 26)
+        need(data[at + 30:at + 30 + n] == raw, "an entry with two names")
+        need(extra <= ZIP_ASIDE_MAX, "an entry's extra fields are too long")
+        need(not (flags | i.flag_bits) & 1, "an encrypted entry")
+        need(method == i.compress_type, "an entry with two compression methods")
+        at += 30 + n + extra
+        body = data[at:at + i.compress_size]
+        at += i.compress_size
+        need(at <= start, "an entry that runs into its directory")
+        if method == zipfile.ZIP_DEFLATED:
+            d = zlib.decompressobj(-15)
+            out = d.decompress(body, i.file_size + 1)
+            need(d.eof and not d.unused_data, "an entry whose data and size disagree")
+        else:
+            need(method == zipfile.ZIP_STORED, f"compression method {method}")
+            out = body
+        need(len(out) == i.file_size and zlib.crc32(out) == i.CRC, "an entry whose data is bad")
+        if flags & 8:                       # the sizes again, after the data
+            sizes = struct.pack("<3I", i.CRC, i.compress_size, i.file_size)
+            for tail in (b"PK\x07\x08" + sizes, sizes):
+                if data[at:at + len(tail)] == tail:
+                    at += len(tail)
+                    break
+            else:
+                need(False, "an entry without the sizes after its data")
+        need(not i.is_dir() or not out, "a directory that holds data")
+        if not i.is_dir():
+            members.append((i.filename, out))
+    need(at == start, "bytes between its entries and its directory")
+    return members
 
 
 def is_intel_hex(data):
@@ -132,7 +202,7 @@ def problems(name, member, data, depth=0):
     unreadable = next((what for magic, what in UNREADABLE_MAGIC if data.startswith(magic)), None)
     if unreadable is None and low.endswith(UNREADABLE):
         unreadable = "a compressed or archive format by its name"
-    if depth >= MAX_DEPTH and (data[:2] == GZIP_MAGIC or is_tar(data, low)):
+    if depth >= MAX_DEPTH and (data[:2] == GZIP_MAGIC or is_tar(data, low) or is_zip(data, low)):
         why.append("nested too deep to check")
         return why
     if unreadable:
@@ -156,6 +226,15 @@ def problems(name, member, data, depth=0):
                 if w != "named as an image":
                     why.append(f"(unpacked) {w}")
         return why
+    elif is_zip(data, low):
+        try:
+            for inner_name, sub in zip_members(data):
+                path = inner_name if member is None else f"{member}:{inner_name}"
+                why += [f"{inner_name}: {w}" for w in problems(name, path, sub, depth + 1)]
+        except (zipfile.BadZipFile, ValueError, struct.error, zlib.error, EOFError,
+                NotImplementedError) as e:
+            refuse(f"not a zip this check can account for: {e}", "unreadable")
+        # On to the content rules: they see what is in no member.
     elif is_tar(data, low):
         try:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:

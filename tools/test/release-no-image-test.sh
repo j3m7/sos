@@ -183,6 +183,67 @@ inside 1 "a raw image named .bin in a .tgz in the source archive is refused" tes
 cp "$tmp/tb.tgz" "$tmp/tb.dat"
 inside 1 "the same .tgz under another name in the source archive is refused" tests/data/x.dat "$tmp/tb.dat"
 
+# Zips are opened (#1505), and only when every byte is accounted for: a file each in tmp/z, whose
+# name says whether it must pass.
+mkdir -p "$tmp/z"
+python3 - "$tmp/z" "$tmp/img.uf2" "$raw" <<'PY'
+import io, os, struct, sys, zipfile
+d, uf2, raw = sys.argv[1], open(sys.argv[2], "rb").read(), open(sys.argv[3], "rb").read()
+S, D = zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED
+
+def make(*members, comment=b"", extra=b"", stream=False):
+    class Pipe(io.RawIOBase):               # what zipfile can't seek in: sizes after the data
+        data = b""
+        def writable(self): return True
+        def write(self, b): self.data += bytes(b); return len(b)
+    f = Pipe() if stream else io.BytesIO()
+    with zipfile.ZipFile(f, "w") as z:
+        for name, data, how in members:
+            i = zipfile.ZipInfo(name); i.compress_type = how; i.extra = extra
+            z.writestr(i, data)
+        z.comment = comment
+    return f.data if stream else f.getvalue()
+
+def shift(z, n):
+    """The end record's directory offset moved by n, after n bytes were put before it."""
+    e = z.rindex(b"PK\5\6")
+    return z[:e + 16] + struct.pack("<I", struct.unpack_from("<I", z, e + 16)[0] + n) + z[e + 20:]
+
+ok = make(("a.txt", b"hello" * 50, D), ("d/", b"", S), ("d/b.bin", b"data", S))
+hidden = make(("sos.dat", raw, D))
+gap = ok.index(b"PK\1\2")
+flat = make(("a.txt", b"hello", S))
+files = {
+    "ok-plain": ok, "ok-zeros": ok + bytes(500), "ok-empty": make(),
+    "ok-stream": make(("a.txt", b"hello" * 50, D), ("b", b"x", S), stream=True),
+    "ok-comment": make(("a", b"x", S), comment=b"a comment"),
+    "bad-deflated-uf2": make(("fw.dat", uf2, D)), "bad-stream-raw": make(("x.bin", raw, D), stream=True),
+    "bad-name": make(("sos.uf2", b"x", D)), "bad-local.cmake": make(("local.cmake", b"x", D)),
+    "bad-nested": make(("in.zip", hidden, D)),
+    "bad-gap": shift(ok[:gap] + hidden[:hidden.index(b"PK\1\2")] + ok[gap:],
+                     hidden.index(b"PK\1\2")),
+    "bad-front": hidden + ok, "bad-behind": ok + hidden,
+    "bad-comment": make(("a", b"x", S), comment=b"c" * 300),
+    "bad-marker-in-comment": make(("a", b"x", S), comment=struct.pack("<I", 0xFFFFDED3)),
+    "bad-extra": make(("a", b"x", S), extra=struct.pack("<2H", 0x7777, 400) + bytes(400)),
+    "bad-crc": flat.replace(b"hello", b"jello", 1), "bad-cut": ok[:-30],
+    "bad-two-names": ok.replace(b"a.txt", b"b.txt", 1),
+}
+for name, data in files.items():
+    open(os.path.join(d, name), "wb").write(data)
+PY
+for f in "$tmp"/z/*; do
+    n=${f##*/}; want=1; [[ $n == ok-* ]] && want=0
+    rm -rf "$tmp/c"; mkdir -p "$tmp/c"; cp "$f" "$tmp/c/x.zip"
+    expect "$want" "zip: $n" "$tmp/c"
+    mv "$tmp/c/x.zip" "$tmp/c/notes.txt"
+    expect "$want" "zip: $n, named notes.txt" "$tmp/c"
+done
+inside 0 "a zip of plain files in the source archive passes" tests/data/x.zip "$tmp/z/ok-plain"
+inside 1 "a zip holding a UF2 in the source archive is refused" tests/data/x.zip "$tmp/z/bad-deflated-uf2"
+# The repository's own: what a release's source archive really holds.
+expect 0 "the zip test data passes" "$root/tests/data/archives/zip" "$root/tests/fuzz/corpus/unzip"
+
 # A tar is read to its end: a corrupt header that tarfile stops at, and GNU tar skips, with an
 # image behind it (#1060 review).
 mkdir -p "$tmp/ff"; echo "hello" > "$tmp/ff/a.txt"; cp "$tmp/img.uf2" "$tmp/ff/sos.uf2"
