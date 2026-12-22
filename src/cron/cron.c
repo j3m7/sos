@@ -530,12 +530,15 @@ static int cron_read(void *ctx, char *buf, int len) {
 }
 
 // Room for a few lines while the rate limit lets them through; none once it doesn't, so that
-// commands that pace themselves wait (as for a slow terminal) instead of losing lines.
+// commands that pace themselves wait (as for a slow terminal) instead of losing lines. No more
+// than a few: cat fills the room it is offered, and lines past the second's quota are lost.
+#define CRON_SPACE (4 * CRON_OUT_MAX)
+
 static int cron_space(void *ctx) {
     runner_t *r = ctx;
     if (quota_full(&r->quota))
         return 0;
-    return 4 * CRON_OUT_MAX;
+    return CRON_SPACE;
 }
 
 static int cron_columns(void *ctx) {
@@ -558,6 +561,7 @@ static const shell_io_t cron_io = {
     .crlf = false,
     .console = false,
     .write_space = cron_space,
+    .space_max = CRON_SPACE,        // less than cp and others ask for: they go on at this (#1377)
     .columns = cron_columns,
     .identity = cron_identity,
     .unattended = true,

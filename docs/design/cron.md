@@ -220,7 +220,8 @@ channel of cron's own:
 - `write` gathers bytes into a line buffer (`LOG_LINE_MAX`) and logs each line at INFO on the
   daemon facility, tagged with the entry: `cron 3: <line>`. Control bytes show as `.`, as
   `lua -b` does. A long line continues on the next log line.
-- `write_space` is the line buffer's room plus the log's rate limit. Output past the limit (as
+- `write_space` is four log lines (480 bytes), 0 while the second's rate limit is used up; a
+  command that asks for more room at once goes on at that (`space_max`). Output past the limit (as
   `sos.log`'s, script_log() in lua_host.c) is dropped and counted: `cron 3: ... (N lines not
   logged)`. Commands that pace themselves wait instead.
 

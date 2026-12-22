@@ -651,7 +651,8 @@ The cap is 100 ms (`LOOP_SLEEP_MAX_US`, decision 3). What brings each pass soone
 sleeps longer. Its time goes to `loop_due()` after each step, in the foreground, in the
 background (every running job's, each pass) and for cron's task (`shell_job_due()`). Converted:
 
-- **Room:** `shell_job_room(sh, need)`, at every "no room: return true" in the commands, and
+- **Room:** `shell_job_room(sh, need)` (at most what the output offers when empty, `space_max`),
+  at every "no room: return true" in the commands, and
   `shell_job_wait_room()` where they size their writes (`cat`, `zcat`, `tar`, `tail`, `fetch`,
   `http`, the mail view). The wait is the channel's room class (`shell_io_t.room_wake`): an SSH
   session's `WAKE_SSH_ROOM(slot)`, which sshd also wakes when the budget cut the room (it is back

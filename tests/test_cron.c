@@ -461,6 +461,20 @@ static bool slow_step(shell_t *s, void *arg, bool cancel) {
     return true;
 }
 
+// "room <n>": waits for n bytes of output room before each of its three lines, as cp, mv, mkdir
+// and rm wait before each name.
+static int room_need, room_lines;
+
+static bool room_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    if (!shell_job_room(s, room_need))
+        return true;
+    shell_printf(s, "room line %d\n", ++room_lines);
+    return room_lines < 3;
+}
+
 static void ask_answer(shell_t *s, char *answer, void *arg) {
     (void)s;
     (void)answer;
@@ -523,6 +537,12 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         shell_ask(s, "sure? ", false, ask_answer, NULL);
         return true;
     }
+    if (!strcmp(argv[0], "room")) {
+        room_need = atoi(argv[1]);
+        room_lines = 0;
+        shell_run_job(s, room_step, NULL);
+        return true;
+    }
     if (!strcmp(argv[0], "flood")) {
         for (int i = 0; i < 50; i++)
             shell_printf(s, "line %d\n", i);
@@ -551,7 +571,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -1184,6 +1204,40 @@ TEST(output_rate_limit_and_long_lines) {
     CHECK(in_log("cron 2: 000000000"));
     CHECK(in_log("0000007\n"));
     CHECK(log_lines == 5);          // the record of the run asked, started, two parts, ended
+    cron_reset();
+}
+
+// A command that waits for more output room than cron's channel ever offers still runs (#1377):
+// cp and mv ask for 768 bytes, sha256sum for 1024, longer paths would ask for more.
+// In a script too. While the second's lines are used up it waits, and loses none.
+TEST(a_command_that_wants_much_room_runs) {
+    static const int needs[] = {480, 481, 512, 576, 768, 1024, 1536, 4096};
+    for (size_t i = 0; i < sizeof(needs) / sizeof(needs[0]); i++) {
+        fresh();
+        char line[64];
+        snprintf(line, sizeof(line), "cron add every 1h -- room %d", needs[i]);
+        CHECK(says(&con, &con_chan, line, "added"));
+        log_clear();
+        CHECK(run_now(1));
+        pass(5);
+        CHECK(in_log("cron 1: room line 3\n"));
+        CHECK(in_log("ended: ok"));
+        CHECK(!cron_task_running());
+    }
+    fresh();
+    ff_put("/var/conf/room.sh", "flood\nroom 768\n");
+    CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/room.sh", "added"));
+    log_clear();
+    CHECK(run_now(1));
+    for (int i = 0; i < 10; i++)
+        cron_poll();                    // the same second: flood has used its lines
+    CHECK(!strstr(logged, "room line"));
+    CHECK(cron_task_running());
+    pass(5);
+    CHECK(in_log("cron 1: ... (40 lines not logged)"));
+    CHECK(in_log("cron 1: room line 1\ncron 1: room line 2\ncron 1: room line 3\n"));
+    CHECK(in_log("ended: ok"));
+    CHECK(!cron_task_running());
     cron_reset();
 }
 
@@ -2818,6 +2872,7 @@ TEST_MAIN(
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);
+    RUN(a_command_that_wants_much_room_runs);
     RUN(cron_off_persists_and_off_stop);
     RUN(waiting_for_the_clock_and_at_boot);
     RUN(a_crash_during_a_task_disables_its_entry);
