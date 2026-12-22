@@ -163,8 +163,9 @@ static const char *const names[] = {
 };
 #define NAMES (sizeof names / sizeof *names)
 
-// A character the layer refuses: ':', DEL, or a control character.
-static char refused_char(void) {
+// A character FatFs refused or cut a path at, a byte of a name here: ':', DEL, or a control
+// character.
+static char odd_char(void) {
     uint32_t k = below(2 + 31);
     return k < 2 ? ":\x7f"[k] : (char)(k - 2 + 1);
 }
@@ -178,17 +179,17 @@ static void random_path(char *out, size_t cap) {
         if (i)
             out[len++] = below(8) ? '/' : '\\';
         if (below(120) == 0)
-            out[len++] = refused_char();                // before a name, or alone
+            out[len++] = odd_char();                // before a name, or alone
         const char *name = names[below(NAMES)];
         size_t nlen = strlen(name), cut = nlen ? below((uint32_t)nlen + 1) : 0;
         memcpy(out + len, name, cut);
         len += cut;
         if (below(120) == 0)
-            out[len++] = refused_char();                // inside it
+            out[len++] = odd_char();                // inside it
         memcpy(out + len, name + cut, nlen - cut);
         len += nlen - cut;
         if (below(120) == 0)
-            out[len++] = refused_char();                // after it
+            out[len++] = odd_char();                // after it
     }
     if (below(6) == 0)
         out[len++] = '/';
@@ -353,9 +354,11 @@ TEST(the_one_call_says_the_same) {
     CHECK(!ext4_model_path_protected("/Var/Conf"));
     CHECK(!ext4_model_path_protected("/system"));
     CHECK(!ext4_model_path_protected("/var/config"));
-    CHECK(!ext4_model_path_protected("sys"));                   // the layer's refusals
+    CHECK(!ext4_model_path_protected("sys"));                   // the layer's refusal
     CHECK(!ext4_model_path_protected("/sys:x"));
-    CHECK(!ext4_model_path_protected("/sys\x01"));
+    CHECK(!ext4_model_path_protected("/sys\x01"));              // other names, not /sys
+    CHECK(ext4_model_path_protected("/sys/a:b"));
+    CHECK(ext4_model_path_protected("/var/conf/a\nb"));
     CHECK(ext4_model_path_protected("/sys/caf\xc3\xa9"));        // a byte past 0x7f is a name's
     CHECK(ext4_model_path_protected("/sys/\xff"));
     CHECK(ext4_model_path_protected("/sys/.../x"));             // three dots: a name

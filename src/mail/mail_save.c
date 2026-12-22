@@ -145,7 +145,7 @@ static bool choose_target(save_t *s) {
     mime_save_name(s->part.name, s->part.num, s->part.type, name);
     snprintf(cand, sizeof(cand), "%s", name);
     for (unsigned k = 2;; k++) {
-        if (path_name_check(cand))
+        if (path_remote_name_check(cand))
             return false;               // never: mime_save_name's promise (checked anyway)
         int n = snprintf(s->target, sizeof(s->target), "%s/%s", s->dir, cand);
         if (n < 0 || (size_t)n >= sizeof(s->target))

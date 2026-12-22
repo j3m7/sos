@@ -38,7 +38,7 @@ static void redirect(const http_url_t *base, const char *loc, bool plain, bool d
 // The name a path gives, and whether it may be a file name.
 static void url_name(const char *path) {
     if (http_url_name(path, name, sizeof(name)) == NULL)
-        path_name_check(name);
+        path_remote_name_check(name);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {

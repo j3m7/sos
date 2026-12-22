@@ -151,24 +151,49 @@ TEST(conf_dir_spellings) {
     CHECK(path_is_protected("/var/conf/../conf/x"));
     CHECK(path_is_protected("/var/conf/../mail"));   // /var/conf/mail as exFAT read it
     CHECK(!path_is_protected("/VAR."));
-    CHECK(path_is_protected("/var/conf\x01"));      // fails closed like /sys
+    CHECK(!path_is_protected("/var/conf\x01"));     // another name
+    CHECK(!path_is_protected("/var/conf:/x"));
+    CHECK(path_is_protected("/var/conf/a:b"));
+    CHECK(path_is_protected("/var/conf/\x01/\xff"));
 }
 
 TEST(protected_dir_fails_closed) {
-    CHECK(path_is_protected("0:/sys"));           // drive prefix
-    CHECK(path_is_protected("/0:/docs"));           // any ':' at all
     char lng[600];
     memset(lng, 'a', sizeof(lng) - 1);
     lng[0] = '/';
     lng[sizeof(lng) - 1] = '\0';
     CHECK(path_is_protected(lng));                  // too long to check
-    // FatFs ended a path at a control character: "/sys\x01" was "/sys" to it.
-    CHECK(path_is_protected("/sys\x01"));
-    CHECK(path_is_protected("/sys\x01zz/y"));
-    CHECK(path_is_protected("/sys\tz"));
-    CHECK(path_is_protected("sys\x1f"));
-    CHECK(path_is_protected("/docs/a\nb"));         // anywhere in the path
-    CHECK(path_is_protected("/docs\x7f"));
+}
+
+// ':', control characters and invalid UTF-8 are bytes of a name (#1426): beside a protected name
+// they make another one, in a protected directory they are protected, and none hides a "/sys".
+TEST(protected_dir_with_any_byte) {
+    static const char odd[] = {':', '\x01', '\n', '\r', '\t', '\x1b', '\x7f', '\xff', '\xc3', '\x80'};
+    for (size_t i = 0; i < sizeof(odd); i++) {
+        static const struct {
+            const char *before, *after;     // the byte goes between
+            bool prot;
+        } cases[] = {
+            {"/sys", "", false}, {"/", "sys", false}, {"/s", "ys", false}, {"/sys", "/x", false},
+            {"/var", "", false}, {"/var/conf", "", false}, {"/var/", "conf/x", false},
+            {"/docs/a", "b", false}, {"/docs/", "/sys", false}, {"/..", "/sys", false},
+            {"/sys/", "", true}, {"/sys/a", "b/c", true}, {"/var/conf/", "", true},
+            {"/docs", "/../sys/x", true}, {"/", "/../var/conf/x", true}, {"//", "/..//sys", true},
+        };
+        for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+            char p[64];
+            snprintf(p, sizeof(p), "%s%c%s", cases[k].before, odd[i], cases[k].after);
+            bool got = path_is_protected(p);
+            CHECK(got == cases[k].prot);
+            if (got != cases[k].prot)
+                fprintf(stderr, "  \"%s\", byte %02x, \"%s\"\n", cases[k].before,
+                        (unsigned char)odd[i], cases[k].after);
+        }
+    }
+    CHECK(!path_is_protected("0:/sys"));        // no drives: a directory "0:"
+    CHECK(path_is_in_log_dir("/sys/log/a:b"));
+    CHECK(!path_is_in_log_dir("/sys/log:/a"));
+    CHECK(!path_is_in_log_dir("/sys\x01/log/a"));
 }
 
 // The owner's data under /var stays writable from SSH (docs/design/fs-layout.md §3): mail, its
@@ -200,20 +225,33 @@ TEST(name_check) {
         "\xe6\x97\xa5\xe6\x9c\xac", "\xf0\x9f\x98\x80", "a+b=c,d;e[f]", "x..y",
         // A name is its bytes: no longer refused as FAT refused them.
         "a\\b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "trailing.", "trailing ", "...",
+        "Foo::Bar.3pm", "C:", "\xff", "\xc3", "\xc3(", "\xc0\xaf", "\xed\xa0\x80",
     };
     for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
         const char *why = path_name_check(ok[i]);
         CHECK(why == NULL);
         if (why)
             fprintf(stderr, "  \"%s\": %s\n", ok[i], why);
+        CHECK(path_remote_name_check(ok[i]) == NULL);
     }
     static const char *const bad[] = {
-        "", ".", "..", "a/b", "a:b", "a\x01", "\x1b[2J", "a\x7f",
-        "\xc2\x9b" "x",                     // C1 CSI, UTF-8-encoded
-        "\xff", "\xc3", "\xc3(", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
+        "", ".", "..", "a/b", "/", "../x",
     };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         CHECK(path_name_check(bad[i]) != NULL);
+        CHECK(path_remote_name_check(bad[i]) != NULL);
+    }
+    // A user's or an archive's name may hold control characters; one a server suggests may not.
+    static const char *const control[] = {
+        "a\x01", "\x1b[2J", "a\x7f", "a\nb", "\t", "\r",
+        "\xc2\x80", "\xc2\x9b" "x", "a\xc2\x9f",      // C1, UTF-8-encoded (9b: CSI)
+    };
+    for (size_t i = 0; i < sizeof(control) / sizeof(control[0]); i++) {
+        CHECK(path_name_check(control[i]) == NULL);
+        CHECK(path_remote_name_check(control[i]) != NULL);
+    }
+    CHECK(path_remote_name_check("\xc2\xa0" "x") == NULL);     // past C1
+    CHECK(path_remote_name_check("\xc2") == NULL);             // cut: invalid, no control
 
     // 255 bytes at most (ext4's limit): 255 ASCII, or 63 emoji (4 bytes each) plus 3 bytes.
     static char name[1024];
@@ -253,5 +291,6 @@ TEST_MAIN(
     
     RUN(protected_dir_spellings);
     RUN(protected_dir_fails_closed);
+    RUN(protected_dir_with_any_byte);
     RUN(name_check);
 )

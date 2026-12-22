@@ -501,22 +501,22 @@ TEST(rm_deletes_as_its_shell) {
     card_end();
 }
 
-// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
-// name", over every backend.
-TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+// ':' and control characters are a name's bytes (#1426), over every backend.
+TEST(a_colon_or_a_control_character_is_a_names_byte) {
     card();
     put("/f");
+    put("/a:b");
+    put("/f\x01");
     dir("/d");
+    dir("/d/x:y");
+    put("/d/x:y/\xff");
     run("rm a:b");
-    CHECK_OUT("rm: a:b: invalid name\n");
-    CHECK_EQ(failed_calls, 1);
-    run("rm -r d/x:y");
-    CHECK_OUT("rm: d/x:y: invalid name\n");
-    CHECK_EQ(failed_calls, 1);
+    CHECK(!exists("/a:b"));
     run("rm f\x01");
-    CHECK_OUT("rm: f\x01: invalid name\n");
-    CHECK_EQ(failed_calls, 1);
-    CHECK(exists("/f") && exists("/d"));
+    CHECK(!exists("/f\x01") && exists("/f"));      // not cut to "f"
+    run("rm -r d/x:y");
+    CHECK(!exists("/d/x:y") && exists("/d"));
+    CHECK_EQ(failed_calls, 0);
     card_end();
 }
 
@@ -1418,7 +1418,7 @@ TEST_MAIN(
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
     RUN(rm_deletes_as_its_shell);
-    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(rm_looks_a_path_up_once);
     RUN(plain_rm_says_why);
     RUN(rm_r_keeps_what_cannot_go_and_its_parents);

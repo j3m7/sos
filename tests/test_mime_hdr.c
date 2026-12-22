@@ -247,7 +247,7 @@ static const char *save(const char *raw, const char *part, const char *type) {
     mime_save_name(raw, part, type, name);
     CHECK(memchr(name, '\0', sizeof(name)) != NULL);
     CHECK(strlen(name) <= MIME_SAVE_NAME_MAX);
-    CHECK(path_name_check(name) == NULL);
+    CHECK(path_remote_name_check(name) == NULL);
     CHECK(!strchr(name, '/') && !strchr(name, '\\'));
     CHECK(name[0] != '.' && name[0] != ' ');
     return name;
@@ -268,9 +268,9 @@ TEST(save_names) {
     STR_EQ(save("...", "1.2", "application/pdf"), "part-1-2.pdf");
     STR_EQ(save(" . a b . . ", "2", NULL), "a b");
     STR_EQ(save("    ", "2", "text/plain"), "part-2.txt");
-    // Controls, DEL and the characters FAT refused.
+    // Controls and DEL. The characters FAT refused are a name's bytes (#1426).
     STR_EQ(save("a\x01" "b\x7f.txt", "2", NULL), "a_b_.txt");
-    STR_EQ(save("a*b?c<d>e|f\"g:h.txt", "2", NULL), "a_b_c_d_e_f_g_h.txt");
+    STR_EQ(save("a*b?c<d>e|f\"g:h.txt", "2", NULL), "a*b?c<d>e|f\"g:h.txt");
     STR_EQ(save("\x1b[2J", "2", NULL), "_[2J");
     STR_EQ(save("a\tb\nc", "2", NULL), "a_b_c");
     // The card has no device names: con.txt is a file like any other.

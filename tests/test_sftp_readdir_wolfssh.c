@@ -399,6 +399,7 @@ TEST(entries_say_what_the_fatfs_port_said) {
     stat_path(10, "/t/zero.txt");
     stat_path(11, "/t/notime.txt");
     stat_path(12, "/u");
+    stat_path(13, "/v/a:b");
     sh_begin(SH_LOGGED_IN);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/t/sub"), FS_OK);
@@ -409,6 +410,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
                                         "/t/zero.txt", "/t/notime.txt", "/u"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
         CHECK_EQ(fs_mem_put(files[i], "hello\n", 6 - i), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/v"), FS_OK);
+    CHECK_EQ(fs_mem_put("/v/a:b", "hello\n", 6), FS_OK);
     // Both dated 0. Over FatFs notime.txt was a date of 0 with a time (12:00), which the port
     // listed differently; the layer's stat gave it no time, as it now has.
     memcard_set_mtime("/t/zero.txt", 0);
@@ -489,6 +492,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK_STR_EQ(text, "flags=15 size=2 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
     CHECK_STR_EQ(text, "flags=4 perm=040000");
+    attrs_reply(13, text, sizeof(text));    // the port took "a:b" for a drive, so a directory
+    CHECK_STR_EQ(text, "flags=15 size=6 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200");
     sh_end();
 }
 

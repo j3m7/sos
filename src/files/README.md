@@ -369,11 +369,11 @@ over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 
 ## `sums_parse.c`: checksum lists (pure C, host tested and fuzzed)
 
-How a name is shown (GNU's `\` escape for `\n` and `\\`; other control characters as `?`), a
-list split into lines of up to 4 KB (`line <n>: too long` beyond), each line parsed (GNU text and
+How a name is shown (GNU's `\` escape for `\n`, `\r` and `\\`; other control
+characters as `?`, but as they are in a hash line), a list split into lines of up to 4 KB (`line <n>: too long` beyond), each line parsed (GNU text and
 binary, the escape form, BSD with the command's own tag, hex of either case and the right
 length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/`; a name is its
-bytes, so `...` and `.. ` are names), no `:` or control character. `tests/test_sums_parse.c`; fuzz target `sums`.
+bytes, so `...` and `.. ` are names). `tests/test_sums_parse.c`; fuzz target `sums`.
 
 ## `gzip.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
 
@@ -590,12 +590,12 @@ when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 
   and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so
   `//sys/x` and `/docs/../sys/x` are protected. `..` is read both ways: as `path_resolve()` goes
   up and as FatFs stayed put on exFAT, which has no `..` entries; that only refuses more.
-- **Fails closed:** a path too long to check, or one with a `:` or a control character (names the
-  layer refuses), counts as protected.
-- **`path_name_check()`** checks one name that came from outside (the name a download's URL
-  suggests, each component of a name in a tar archive) before anything is created under it: not empty,
-  `.` or `..`, no `/`, `:` or control characters (C1 too), valid UTF-8, at most 255
-  bytes. `\`, `"*<>?|` and a space or dot at the end are a name's bytes like any other.
+- **Fails closed:** a path too long to check counts as protected.
+- **`path_name_check()`** checks one name a user or an archive gives (each component of a name in
+  a tar archive) before anything is created under it, by Linux's rules (#1426): not empty, `.` or
+  `..`, no `/`, at most 255 bytes. Every other byte is a name's.
+- **`path_remote_name_check()`** is for a name a server or a sender suggests (a download's URL, a
+  mail attachment, an IMAP folder): the same, and no control characters (C0, DEL, C1).
 
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 

@@ -2029,7 +2029,7 @@ endif()
 # directory however spelled, another shell's, a script's, another rm -r's tree); what can't go
 # stays with its parents (an open file, a removal the card fails, a path too long); a card
 # change, a slow client, Ctrl-C and a session ending close everything; rm deletes as its shell,
-# and ':' or a control character is an invalid name (decision 25); mv and cp into a directory,
+# and ':' and control characters are a name's bytes (#1426); mv and cp into a directory,
 # long names, the full card.
 add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src/files/rm.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c

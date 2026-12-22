@@ -242,7 +242,7 @@ PATTERNS
     escape one to keep it as it is: 'cat "*"'.
 
     A pattern that matches nothing is passed on as typed, and the command
-    refuses it: 'cat: *.log: invalid name'. A match that starts with '-' or
+    refuses it: 'cat: *.log: no such file'. A match that starts with '-' or
     is all digits gets './' in front, so it is never taken as an option or a
     count. The file of '>', '>>' and '| tee', tar's archive, tar's '-C'
     directory and the last path of cp and mv must match one name; several
