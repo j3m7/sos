@@ -195,6 +195,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
+| [Testing policy](docs/testing.md) | what to test and when: the host tests, board runs, soaks, merging |
 | [Development environment](docs/development.md) | dependencies outside the repository, VMs, SWD debugging, signed builds, the flash guard |
 | [Reference documentation](docs/README.md) | datasheets and manuals for the hardware and SDK |
 

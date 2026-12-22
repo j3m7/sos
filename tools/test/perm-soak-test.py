@@ -142,6 +142,21 @@ check(rows == {"resets": "PASS", "card": "WARN", "heap": "PASS"}, f"health rows 
 check(ps.health_problems(rows, rows) == [], "a baseline warning stays")
 check(ps.health_problems({}, rows) == ["card WARN"], "a new warning")
 check(ps.health_problems(rows, {**rows, "heap": "FAIL"}) == ["heap FAIL"], "a failure")
+# a card WARN about the TLS roots is a note; the card's own faults still fail
+for msg, note in (("approved roots.pem missing: built-in roots only", True),
+                  ("roots.pem changed since approval: built-in roots only", True),
+                  ("roots.pem over 64 KB: built-in roots only", True),
+                  ("roots.pem unreadable: built-in roots only", True),
+                  ("/var/log missing: the log files aren't being written", False),
+                  ("reading the card's directories failed", False)):
+    text = f"resets   PASS  fine\ncard     WARN  {msg}\n"
+    notes = []
+    bad = ps.health_problems({"card": "PASS"}, ps.parse_health(text), ps.parse_health_details(text), notes)
+    check(bad == ([] if note else ["card WARN"]) and bool(notes) == note, f"card WARN {msg!r}: {bad} {notes}")
+text = "card     WARN  approved roots.pem missing: built-in roots only\nheap     WARN  low\n"
+check(ps.health_problems({"card": "PASS"}, ps.parse_health(text), ps.parse_health_details(text), []) == ["heap WARN"],
+      "another check's warning still fails beside a roots note")
+check(ps.health_problems({"card": "PASS"}, {"card": "WARN"}) == ["card WARN"], "no details: a warning fails")
 sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts (health state-dump: by kind)"
 check(ps.parse_sd_errors(sd) == (1, 3, 0), "sd errors")
 check(ps.sd_grew((1, 3, 0), (1, 3, 0)) == [] and ps.sd_grew((1, 3, 0), (1, 4, 1)) == ["retried 3 -> 4", "timeouts 0 -> 1"], "sd growth")
@@ -387,6 +402,67 @@ with tempfile.TemporaryDirectory() as tmp:
     soak.quiesce()
     check([l for _, l in cmds if l.startswith("cron ")].count("cron disable 1") == 2
           and not any(l.startswith("rm") for _, l in cmds), f"quiesce disables and removes nothing: {cmds}")
+
+    # health_round: a roots warning of the card check is logged once, and the round goes on
+    class HealthSh(FakeSh):
+        card = "WARN  approved roots.pem missing: built-in roots only"
+        def run(self, line, timeout=30):
+            return {"uptime": "up 0d 01:00:00 (last reset: reboot)\n", "health": f"resets   PASS  ok\ncard     {self.card}\n",
+                    "mem": "heap in use 10\n", "cron": "1 every 1m on x /home/jmartinez/cron-soak.txt\n2 every 1m on x /home/claude/cron-soak.txt\n",
+                    "sd info": "errors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts\n",
+                    "dmesg": ""}.get(line, "")
+    soak, cmds = make_soak(tmp + "/h") if os.makedirs(tmp + "/h") is None else None
+    soak.board.shell = lambda user: HealthSh(user, cmds)
+    soak.is_root = staticmethod(lambda sh: True)
+    soak.state.update(health_base={"resets": "PASS", "card": "PASS"}, sd_base=[0, 0, 0], last_uptime=0, log_ts=0.0)
+    stats = __import__("collections").Counter()
+    soak.health_round(1, stats); soak.health_round(2, stats)
+    soak.log.f.flush()
+    logged = open(soak.log.path).read()
+    check(stats["health"] == 2 and logged.count("note: health: card WARN approved roots.pem missing") == 1,
+          f"a roots warning is a note, once: {logged}")
+    HealthSh.card = "WARN  /var/log missing: the log files aren't being written"
+    try:
+        soak.health_round(3, stats)
+        check(False, "another card warning fails")
+    except ps.SoakFailure as e:
+        check(e.check == "health" and "card WARN" in str(e), f"another card warning fails: {e}")
+    soak.close()
+
+    # resume: the entry quiesce switched off is enabled again (as its owner) and kept, not added twice
+    class CronSh(FakeSh):
+        table = {}                      # user -> [number, on]
+        def run(self, line, timeout=30):
+            self.log.append((self.user, line))
+            t = CronSh.table.get(self.user)
+            if line == "cron":
+                return f"{t[0]} every 1m {'on' if t[1] else 'off'} echo cron-soak-tick | tee -a /home/{self.user}/cron-soak.txt\n" if t else ""
+            if line.startswith("cron enable "):
+                t[1] = True
+            if line.startswith("cron del "):
+                CronSh.table.pop(self.user)
+            if line.startswith("cron add"):
+                CronSh.table[self.user] = [7, True]
+                return "cron: entry 7 added: next run x\n"
+            return ""
+        expect_clean = run
+    for resumed in (True, False):
+        soak, cmds = make_soak(tmp + f"/r{resumed}") if os.makedirs(tmp + f"/r{resumed}") is None else None
+        soak.board.shell = lambda user: CronSh(user, cmds)
+        soak.resumed = resumed
+        CronSh.table = {"jmartinez": [3, False], "claude": [4, True]}
+        soak.setup()
+        mine = lambda u: [l for w, l in cmds if w == u and l.startswith("cron ") and l != "cron"]
+        if resumed:
+            check(mine("jmartinez") == ["cron enable 3"] and mine("claude") == [],
+                  f"a resumed run enables its entry that is off, and leaves the one that is on: {mine('jmartinez')} {mine('claude')}")
+            check(soak.cron["jmartinez"]["n"] == 3 and soak.cron["claude"]["n"] == 4, f"it goes on with the same entries: {soak.cron}")
+            soak.log.f.flush()
+            check("jmartinez's cron entry 3 was off: enabled" in open(soak.log.path).read(), "the log says so")
+        else:
+            check(mine("jmartinez")[0] == "cron del 3" and CronSh.table["jmartinez"] == [7, True],
+                  f"a fresh run still deletes and adds: {mine('jmartinez')}")
+        soak.close()
 ps.boardio.slot_holder_answer = orig_holder
 
 # the log rolls

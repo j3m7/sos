@@ -86,6 +86,23 @@ function(sos_split_test name exe)
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
 endfunction()
 
+# The slow sweeps over the ext4 RAM disk: a workload cut after every write, or with every
+# allocation failed, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
+# the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
+# when a change touches nothing they are built from; `just test`, main and the nightly run them.
+#   sos_sweep(<ctest name regex>...)      at the end of this file: the tests must exist
+function(sos_sweep)
+    get_property(all DIRECTORY PROPERTY TESTS)
+    foreach(re ${ARGN})
+        set(some ${all})
+        list(FILTER some INCLUDE REGEX "${re}")
+        if (NOT some)
+            message(FATAL_ERROR "sos_sweep: no test matches \"${re}\"")
+        endif()
+        set_tests_properties(${some} PROPERTIES LABELS sweep)
+    endforeach()
+endfunction()
+
 # Every TEST() in tests/*.c is RUN() by its suite: one that isn't compiles and passes unseen
 # (#340). tools/lint-tests.sh, also part of `just lint`.
 add_test(NAME tests_are_run COMMAND ${SOS_ROOT}/tools/lint-tests.sh ${SOS_ROOT})
@@ -844,6 +861,8 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
+    # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
+    add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
@@ -2828,3 +2847,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
+
+# fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change.
+sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
+    "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$")

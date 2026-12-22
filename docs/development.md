@@ -67,40 +67,43 @@ initialized (`git submodule update --init lib/zlib`; `just new-worktree` does it
 
 ## Before a pull request
 
-`just pr-ready` runs the checks a branch needs before review and says what else it needs:
+What to test and when, board runs and merging included, is in [testing.md](testing.md).
+`just pr-ready` runs all the checks a broad or risky branch needs, once, after its review and
+before its push (a narrow change needs only its own tests and `just lint`; CI runs the rest):
 
 ```
 PASS  main merged  origin/main 6eefcb1b515b is in my-branch
 PASS  host tests build
+      test-changed: the ext4 sweeps, by what changed since 6eefcb1b515b:
+        test_ext4_cuts: left out
+        ...
 PASS  host tests run
 PASS  just lint
 PASS  clang-tidy (changed sources)
-PASS  features-fast (full no-lua no-mail plus2w full-test)
+PASS  Fortify build
+PASS  fuzz programs build (clang)
+PASS  features-fast (full no-lua no-mail plus2w full-test release minsize plus2w-release)
 
-needs: a dev-1 run before merging (firmware changed):
-  ...
 pr-ready: ready
 ```
 
 - **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
-- **just test** and **just lint**, always: the host tests are built first (`just test-build`),
+- **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
-  minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time.
+  minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
+  ext4 sweeps run only when the change reaches them ([testing.md](testing.md#the-slow-ext4-sweeps)).
 - **clang-tidy** on the C sources the branch changes and those that include a header it changes
   (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file.
   Skipped when no C source or header changed.
+- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/` or `cmake/` changed:
+  what CI's Fortify job builds, not run here, each in a directory deleted after.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
-  It waits for another run's lock. `just pr-ready --quick` skips it.
+  It waits for another run's lock.
 - **man archive**, when `man/` changed.
-- **needs:** a dev-1 run when firmware or flash tooling (`tools/flash.sh`, `tools/board/`, the
-  seal and provisioning scripts) changed, with the slot, flash, smoke and release steps; review
-  only otherwise. Then the PR text rule (`Fixes #N` only to close an issue, else `Part of #N`).
 
-**Review comes first.** An independent review subagent reads the local commit before `just
-pr-ready` runs and before the branch is pushed, so a branch is pushed once. Fixes made after
-the review go back to the same reviewer for a re-check before the merge. The session that
-opened the PR merges it once that review has passed, the required checks are green, and
-`main` hasn't moved under it.
+A compiler warning fails every one of these builds, as it does in CI. `just pr-ready --quick`
+skips the Fortify, fuzz and feature builds. In a PR's text, write `Fixes #N` only to close an
+issue, else `Part of #N`.
 
 A failed step prints the last line of its output and where the full log is. Exit status 0 when
 nothing failed. `--no-fetch` compares with the `origin/main` already fetched.
@@ -1397,7 +1400,10 @@ fails here fails locally too. Its jobs, side by side:
   would never report. On a docs PR they take about a minute and a half each (ccache, and no
   changed sources for clang-tidy).
 
-- **host tests and lint:** `just test` and `just lint`. A host suite skipped for a missing
+- **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
+  run only when it touches what they are built from (`tools/test-changed.py`,
+  [testing.md](testing.md#the-slow-ext4-sweeps)), here and in the Fortify job; every other event
+  runs them all. A host suite skipped for a missing
   dependency (a CMake warning locally) fails the job, and so does any compiler warning
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
 - **clang-tidy 1/6 to 6/6, then clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks

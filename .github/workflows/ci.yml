@@ -83,14 +83,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          fetch-depth: 2      # a PR's merge commit and its first parent, the base
       - uses: ./.github/actions/setup
         with:
           ccache-key: host
       - name: just test
         if: needs.changes.outputs.code != 'false'
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -o pipefail
-          just test 2>&1 | tee test.log
+          # A pull request leaves out the slow ext4 sweeps its change doesn't reach
+          # (tools/test-changed.py, docs/testing.md); main and the nightly run them all.
+          if [[ $EVENT == pull_request ]]; then
+            { just test-build && tools/test-changed.py build-tests HEAD^1; } 2>&1 | tee test.log
+          else
+            just test 2>&1 | tee test.log
+          fi
           # A suite whose dependency is missing is skipped with only a CMake warning, and
           # ctest marks a test that didn't run: here either is a failure, so CI never passes on
           # fewer tests than it should.
@@ -129,16 +138,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+          fetch-depth: 2      # a PR's merge commit and its first parent, the base
       - uses: ./.github/actions/setup
         with:
           ccache-key: fortify
       - name: build and ctest (-O2, _FORTIFY_SOURCE=3, -fsanitize=bounds)
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -o pipefail
           {
             cmake -G Ninja -S tests -B build-fortify -DSOS_TEST_SANITIZE=OFF -DSOS_TEST_FORTIFY=ON
             cmake --build build-fortify
-            ctest --test-dir build-fortify --output-on-failure -j"$(nproc)"
+            if [[ $EVENT == pull_request ]]; then      # as in the host job
+              tools/test-changed.py build-fortify HEAD^1
+            else
+              ctest --test-dir build-fortify --output-on-failure -j"$(nproc)"
+            fi
           } 2>&1 | tee fortify.log
           # As in the host job: nothing skipped, and no compiler warning.
           if grep -nE 'CMake Warning|\*\*\*Skipped|Not Run' fortify.log; then
