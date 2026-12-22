@@ -239,6 +239,28 @@ TEST(marks_outside_a_pass_are_ignored) {
     CHECK_EQ(p.passes, 0u);
 }
 
+TEST(card_calls_are_kept_for_all_passes_and_for_the_longest) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_card(&p, 77);                       // outside a pass: ignored
+    polltime_pass_begin(&p, 0);
+    polltime_card(&p, 30);
+    polltime_card(&p, 50);
+    polltime_pass_end(&p, 100);                  // the longest pass
+    polltime_pass_begin(&p, 200);
+    polltime_card(&p, 60);
+    polltime_pass_end(&p, 270);
+    CHECK_EQ(p.card.calls, 3u);
+    CHECK_EQ(p.card.total_us, 140u);
+    CHECK_EQ(p.card.max_us, 60u);
+    CHECK_EQ(p.worst_card.calls, 2u);
+    CHECK_EQ(p.worst_card.total_us, 80u);
+    CHECK_EQ(p.worst_card.max_us, 50u);
+    polltime_reset(&p, 300);
+    CHECK_EQ(p.card.calls, 0u);
+    CHECK_EQ(p.worst_card.calls, 0u);
+}
+
 TEST_MAIN(
     RUN(sections_add_up_to_the_pass);
     RUN(the_longest_pass_is_kept_section_by_section);
@@ -255,4 +277,5 @@ TEST_MAIN(
     RUN(a_clock_going_back_counts_nothing);
     RUN(names_past_the_table_go_to_other);
     RUN(marks_outside_a_pass_are_ignored);
+    RUN(card_calls_are_kept_for_all_passes_and_for_the_longest);
 )
