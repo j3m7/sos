@@ -56,6 +56,11 @@ extern uint64_t ramdisk_alloc_fail_at, ramdisk_alloc_fail_also;
 // ext4_mem_raw_sram() here: the PSRAM pool's free bytes, 0 (the default) as a board without one,
 // where every big block lands in SRAM.
 extern size_t ramdisk_pool_free;
+// The heap behind the allocator, 0 (the default) without an end: its bytes, those held of it, and
+// what big blocks leave free unless they may use the reserve. ramdisk_heap_runs: how many big
+// blocks can be held at once whatever the bytes, as on a heap in pieces (0: no limit).
+extern size_t ramdisk_heap, ramdisk_heap_used, ramdisk_heap_reserve;
+extern unsigned ramdisk_heap_runs, ramdisk_heap_bigs;
 
 // The shape check's reader over the image (ext4_shape_read_fn).
 bool ramdisk_shape_read(void *ctx, uint64_t off, void *buf, size_t len);

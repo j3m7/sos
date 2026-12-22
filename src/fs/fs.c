@@ -66,11 +66,13 @@ static uint32_t cookies;                // the last cookie given
 // The entry pair (§4.6): every public call goes in and out through these. They do nothing
 // while only core 0 calls the layer; once core 1 calls it too, they take and give back the
 // layer's recursive mutex, which covers everything below, the open-file table and the backend
-// included.
+// included. The way out is also where the backend gives back what it took for the call alone.
 static inline void fs_enter(void) {
 }
 
 static inline void fs_leave(void) {
+    if (backend && backend->call_done)
+        backend->call_done();
 }
 
 // --- the card and the records ---------------------------------------------------------------
@@ -1008,13 +1010,21 @@ void fs_card_event(fs_card_event_t e) {
     fs_leave();
 }
 
-fs_err_t fs_sync_all(void) {
+static fs_err_t sync_all(bool reset) {
     fs_enter();
     follow_card();
     fs_err_t err = unmounted || !backend ? FS_NOCARD
-                   : backend->sync_all ? backend->sync_all() : FS_OK;
+                   : backend->sync_all ? backend->sync_all(reset) : FS_OK;
     fs_leave();
     return err;
+}
+
+fs_err_t fs_sync_all(void) {
+    return sync_all(false);
+}
+
+fs_err_t fs_sync_for_reset(void) {
+    return sync_all(true);
 }
 
 fs_err_t fs_background(bool *more) {

@@ -716,6 +716,7 @@ Finish:
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
 int (*ext4_trans_start_hook)(void);
+int (*ext4_trans_group_hook)(void);
 
 __unused
 static int __ext4_trans_start(struct ext4_mountpoint *mp)
@@ -729,6 +730,9 @@ static int __ext4_trans_start(struct ext4_mountpoint *mp)
 	if (mp->fs.jbd_journal && mp->fs.curr_trans && mp->fs.group_open &&
 	    !mp->fs.trans_hold) {
 		struct jbd_trans *held = mp->fs.curr_trans;
+		if (ext4_trans_group_hook &&
+		    (r = ext4_trans_group_hook()) != EOK)
+			return r;
 		mp->fs.group_open = false;
 		mp->fs.curr_trans = NULL;
 		r = jbd_journal_commit_trans(mp->fs.jbd_journal, held);
@@ -833,6 +837,14 @@ size_t ext4_cache_trim(const char *mount_point, bool write_home)
 	return ext4_bcache_trim(mp->fs.bdev->bc, write_home);
 }
 
+void ext4_cache_drain(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (mp && mp->mounted && mp->fs.bdev && mp->fs.bdev->write_error &&
+	    !mp->fs.bdev->drained)
+		ext4_block_drain(mp->fs.bdev);
+}
+
 void ext4_trans_group_abort(const char *mount_point)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
@@ -903,6 +915,11 @@ static int ext4_trans_stop(struct ext4_mountpoint *mp __unused)
 static void ext4_trans_abort(struct ext4_mountpoint *mp __unused)
 {
 #if CONFIG_JOURNALING_ENABLE
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a call that doesn't
+	 * join and whose start was refused (ext4_trans_group_hook) has no
+	 * transaction: the one open is the group, which stays. */
+	if (mp->fs.group_open && !mp->fs.trans_hold)
+		return;
 	__ext4_trans_abort(mp);
 #endif
 }

@@ -43,8 +43,20 @@ extern size_t ext4_mem_big;
 
 // Called once before a request the budget would refuse, to give back memory that only saves a
 // read (the backend's: the clean blocks of lwext4's cache). A request then refused counts as
-// refused. NULL: none. Not for the backend's own failures (raw_alloc returning NULL).
+// refused. NULL: none. Called the same way when the backend could only meet the request from the
+// heap's reserve.
 extern void (*ext4_mem_reclaim)(void);
+
+// Set when a block came from the heap's reserve (ext4_mem_raw_alloc()): the file system clears it
+// and gives back what it can at the end of the layer's call (fs_ext4.c). While it is set the
+// heap's shortage no longer asks for the reclaim first, or each block read would drop the others.
+extern bool ext4_mem_reserve_used;
+
+// Whether the heap itself can give lwext4 `need` bytes more now, its reserve included, as blocks
+// of ext4_mem_big bytes and an eighth in small ones (the journal's records). The budget is not
+// asked. When no one free run holds it all (ext4_mem_raw_room()) the blocks are taken and freed
+// again, so that memory in pieces too small for a block doesn't count.
+bool ext4_mem_heap_room(size_t need);
 
 void ext4_mem_set_budget(size_t bytes);     // 0: no budget
 void ext4_mem_reset_peak(void);             // peaks to what is held now, counters to 0
@@ -83,8 +95,15 @@ size_t ext4_mem_pool_short(size_t big, size_t pool_free, size_t pool_largest, si
 // put in SRAM (all of it on a board without PSRAM), `pool_taken` as for ext4_mem_raw_sram().
 size_t ext4_mem_sram_growth(size_t pool_taken);
 
-// The backend.
-void *ext4_mem_raw_alloc(size_t n, bool big);
+// The backend. Without `reserve` a big block leaves the heap's reserve free (heaptag.h's
+// heap_reserve()), or is refused; with it, it may use the reserve.
+void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve);
+// Quick, and only sure when it says yes: `big` bytes of big blocks and `small` bytes of small ones
+// fit in one free run of each pool they would come from.
+bool ext4_mem_raw_room(size_t big, size_t small);
+// ext4_mem_heap_room()'s blocks: as ext4_mem_raw_alloc() with `reserve`, in no figure of the heap's.
+void *ext4_mem_raw_try(size_t n, bool big);
+void ext4_mem_raw_try_done(void *p);
 void ext4_mem_raw_free(void *p);
 
 #endif

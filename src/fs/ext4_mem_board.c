@@ -24,9 +24,25 @@ void ext4_assert_failed(const char *file, int line) {
 
 // --- the allocator's backend --------------------------------------------------------------------
 
-void *ext4_mem_raw_alloc(size_t n, bool big) {
+void *ext4_mem_raw_alloc(size_t n, bool big, bool reserve) {
     // Big blocks are the cache's and the journal's block buffers: no keys (ext4.md §5.4).
+    if (big && reserve)
+        return heap_alloc_bulk_unreserved(HEAP_EXT4, n);
     return heap_alloc_in(HEAP_EXT4, big ? HEAP_BULK : HEAP_FAST, n);
+}
+
+bool ext4_mem_raw_room(size_t big, size_t small) {
+    // The slack is for the blocks' headers.
+    return heap_pool_largest_free(HEAP_POOL_SRAM) >=
+           small + ext4_mem_raw_sram(big, 0) + EXT4_MEM_POOL_SLACK;
+}
+
+void *ext4_mem_raw_try(size_t n, bool big) {
+    return heap_try(big ? HEAP_BULK : HEAP_FAST, n);
+}
+
+void ext4_mem_raw_try_done(void *p) {
+    heap_try_done(p);
 }
 
 void ext4_mem_raw_free(void *p) {

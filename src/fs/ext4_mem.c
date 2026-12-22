@@ -9,6 +9,7 @@
 
 size_t ext4_mem_big = 4096;
 void (*ext4_mem_reclaim)(void);
+bool ext4_mem_reserve_used;
 
 static ext4_mem_stats_t st;
 
@@ -68,6 +69,63 @@ size_t ext4_mem_sram_growth(size_t pool_taken)
     return small + ext4_mem_raw_sram(big, pool_taken);
 }
 
+bool ext4_mem_heap_room(size_t need)
+{
+    enum { PIECE = 1024 };
+    size_t block = ext4_mem_big + EXT4_MEM_HEADER, small = need / 8;
+    size_t blocks = (need - small + block - 1) / block, pieces = (small + PIECE - 1) / PIECE;
+    if (ext4_mem_raw_room(blocks * block, small))
+        return true;
+    void *taken = NULL;                 // each block's first word is the next one's address
+    bool ok = true;
+    for (size_t i = 0; ok && i < blocks + pieces; i++) {
+        bool big = i < blocks;
+        void **p = ext4_mem_raw_try(big ? block : PIECE, big);
+        ok = p != NULL;
+        if (ok) {
+            *p = taken;
+            taken = p;
+        }
+    }
+    while (taken) {
+        void *next = *(void **)taken;
+        ext4_mem_raw_try_done(taken);
+        taken = next;
+    }
+    return ok;
+}
+
+// Memory that only saves a read given back, once per request; false inside another's.
+static bool reclaim(void)
+{
+    static bool reclaiming;
+    if (!ext4_mem_reclaim || reclaiming)
+        return false;
+    reclaiming = true;
+    ext4_mem_reclaim();
+    reclaiming = false;
+    return true;
+}
+
+// The heap above its reserve, then the clean cache given back, then the reserve, as far as the
+// budget goes (ext4.md §12, 33). In a call that took from the reserve already the cache comes
+// last.
+static void *raw_alloc(size_t n, bool big)
+{
+    bool used = ext4_mem_reserve_used;
+    void *p = ext4_mem_raw_alloc(n, big, false);
+    if (!p && !used && reclaim())
+        p = ext4_mem_raw_alloc(n, big, false);
+    if (p)
+        return p;
+    p = ext4_mem_raw_alloc(n, big, true);
+    if (!p && used && reclaim())
+        p = ext4_mem_raw_alloc(n, big, true);
+    if (p)
+        ext4_mem_reserve_used = true;
+    return p;
+}
+
 // The hooks' declarations, as lwext4's sources see them.
 #include "generated/ext4_config.h"
 
@@ -79,21 +137,13 @@ void *ext4_user_malloc(size_t n)
     st.allocs++;
     if (st.budget && whole > st.budget - (st.now < st.budget ? st.now : st.budget)) {
         // Memory that only saves a read is given back, once, before a request is refused.
-        static bool reclaiming;
-        bool fits = false;
-        if (ext4_mem_reclaim && !reclaiming) {
-            reclaiming = true;
-            ext4_mem_reclaim();
-            reclaiming = false;
-            fits = whole <= st.budget - (st.now < st.budget ? st.now : st.budget);
-        }
-        if (!fits) {
+        if (!reclaim() || whole > st.budget - (st.now < st.budget ? st.now : st.budget)) {
             st.refused++;
             return NULL;
         }
     }
     bool big = n >= ext4_mem_big;
-    hdr_t *h = ext4_mem_raw_alloc(whole, big);
+    hdr_t *h = raw_alloc(whole, big);
     if (!h) {
         st.failed++;
         return NULL;
