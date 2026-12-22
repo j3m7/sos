@@ -73,7 +73,10 @@ its output in the log (#673). The design, with the decisions behind it, is
 - **The add check.** `cron add` runs `shell_sub_check_as()` for the entry's user (`SHELL_ROOT`
   for root's line, none for a user's) and refuses `sh` with a file the entry's user may not run
   (`cron_port_may_run(who, path)`: read and execute, any path; the same test the run's own open
-  makes). It warns when the script, or its directory, is one others can change
+  makes). A word no command knows, as the first word or after a `|`, that is a name
+  (`byname_name_ok()`) or has a `/` is refused with "give the path to the script (lua <file> or sh
+  <file>)" (`names_script()`, over `shell_line_unknown_word()`), with no lookup: a script run by its
+  name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. It warns when the script, or its directory, is one others can change
   (`cron_port_untrusted()`, `files_untrusted_why()`); a root Lua task says so in the log at each
   run. A Lua task is
   exactly `lua [-p] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`

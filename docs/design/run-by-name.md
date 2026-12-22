@@ -1,9 +1,11 @@
 # Running a script by its name: design note
 
-Status (2026-12-21): **a design; step 1 of §12 is built** (the lookup, the first line and the
+Status (2026-12-21): **a design; steps 1 and 2 of §12 are built** (the lookup, the first line and the
 rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
 `src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
-`lua_script_load()`); steps 2 to 4 are not. It lets a Lua app or a shell script be started by
+`lua_script_load()`; the pipe, the script check and `cron add`'s refusal: `stage_script()` in
+`pipe.c`, `sub_check_name()` and `shell_line_unknown_word()` in `shell_core.c`, `add_check` in
+`cron.c`); steps 3 and 4 are not. It lets a Lua app or a shell script be started by
 its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
@@ -145,7 +147,7 @@ The lookup is one function, called where the shell meets a word it doesn't know:
 | A command line (the four "unknown command" places, so after `&`, `time`, `watch`, in a chain) | The lookup and the rewrite (§4) |
 | After a `\|` (`pipe_find_commands()`, [src/shell/pipe.c](../../src/shell/pipe.c)) | A Lua app reads the pipe, as `lua` does (`SHELL_STDIN`): `dmesg \| plot` works. A shell script after a `\|` is refused, as `sh` is (`user-commands` D6) |
 | A line of an `sh` script, in its check before it runs (`shell_sub_check()`, `shell_core.c`, called from `script.c`) | The lookup, as the shell running the script; the check then applies the kind's rules (a Lua app may take words and follow a `\|`, a shell script neither) |
-| `cron add` and the table's load (`shell_sub_check_as()`, `add_check` in `cron.c`) | **Refused**, with a fixed message and no lookup: `cron: give the path to the script (lua <file> or sh <file>)`. A schedule doesn't change meaning when a file is added to a `bin` (decision C); cron's Lua tasks stay `lua [-p] [-m] <file>` |
+| `cron add` and the table's load (`shell_sub_check_as()`, `add_check` in `cron.c`) | **Refused**, with a fixed message and no lookup: `cron: give the path to the script (lua <file> or sh <file>)` (also for such a word after a `\|`: cron's runner looks names up like any shell, so a schedule would change meaning there too). A schedule doesn't change meaning when a file is added to a `bin` (decision C); cron's Lua tasks stay `lua [-p] [-m] <file>` |
 
 - **A word with a `/`** is treated as a name is in each row: looked up and rewritten on a command
   line, after a `|` and in a script's check; refused in cron, which wants the long form.
@@ -276,7 +278,7 @@ return main(...)
 
 1. **The lookup, the first line and the rewrite** (§3, §4) at the four "unknown command" places,
    with `/var/bin` in the layout and Lua's line blanking. **Built.**
-2. **The pipe and the script check** (§5), and `cron add`'s refusal.
+2. **The pipe and the script check** (§5), and `cron add`'s refusal. **Built.**
 3. **`which`, Tab and `help`** (§8).
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's
    `package.path`.

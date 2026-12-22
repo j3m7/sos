@@ -34,6 +34,11 @@ DESCRIPTION
     'sh <file>' by typing its name. It takes no words after the name (as 'sh'
     takes none), and a '#!' line other than '#!/sys/bin/lua' (which makes the
     file a Lua script) is refused. 'man intro' has how a name is looked for.
+    A line of a script may name a script too, as the shell that runs the
+    script does: a Lua script may take words and follow a '|', a shell
+    script takes no words and can't follow a '|'. The check before the
+    script runs looks each such name up, so a missing or refused one stops
+    the script with nothing run.
 
     Blank lines are skipped, and so are lines whose first character other
     than spaces is '#' (a first line '#!...' too). Tabs count as spaces,

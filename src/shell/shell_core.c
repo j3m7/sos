@@ -3390,21 +3390,58 @@ static const shell_cmd_t *cmd_find(const char *name) {
     return NULL;
 }
 
-// The command at w->v[i] and the words after it, against its table entry.
-static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool first, char *why,
-                                 size_t size) {
+// The word at w->v[i] is in no table. As the shell `sh` runs the script, it may name a script (§5
+// of run-by-name.md): a Lua app passes, with words and after a `|`; a shell script passes as a
+// line's first word and takes no words (the lookup says so), and may not follow a `|`. `sh` NULL
+// is cron's check, which looks at nothing: the word is unknown, as it was. The path and the
+// refusal's words are this frame's alone: the check runs under the script's step.
+static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const words_t *w, int i,
+                                                            bool first, bool cwd_unsure, char *why,
+                                                            size_t size) {
+    const char *name = w->v[i];
+    // A relative path in a script after a `cd`: where it leads isn't known until the line starts
+    // (script.c), which looks again. Passed here, so that the line's check there decides.
+    if (cwd_unsure && strchr(name, '/') && name[0] != '/')
+        return NULL;
+    // After a `|` a filter (grep, head, ...) comes first, as in pipe_find_commands()
+    if (sh && (first || !pipe_is_stage(name))) {
+        int nwords = 0;
+        while (i + 1 + nwords < w->n && w->v[i + 1 + nwords])
+            nwords++;
+        char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+        switch (shell_byname(sh, name, nwords, path, sizeof(path), msg, sizeof(msg))) {
+        case BYNAME_LUA:
+            return NULL;
+        case BYNAME_SH:
+            if (first)
+                return NULL;
+            snprintf(why, size, "%.32s: doesn't read a pipe", name);
+            return why;
+        case BYNAME_REFUSED:
+            snprintf(why, size, "%s", msg);
+            return why;
+        default:
+            break;
+        }
+    }
+    if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
+        return NULL;
+    snprintf(why, size, "%.32s: unknown command", name);
+    return why;
+}
+
+// The command at w->v[i] and the words after it, against its table entry. `sh` is the shell the
+// line will run in, or NULL for a check of rights alone (sub_check_name()).
+static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w, int i,
+                                 bool first, bool cwd_unsure, char *why, size_t size) {
     const char *name = w->v[i];
     if (!strcmp(name, "more")) {
         snprintf(why, size, "more needs the screen: not in a script");
         return why;
     }
     const shell_cmd_t *c = cmd_find(name);
-    if (!c) {
-        if (!first)                     // a filter (grep, head, ...): pipe_open() parses it
-            return NULL;
-        snprintf(why, size, "%.32s: unknown command", name);
-        return why;
-    }
+    if (!c)
+        return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
     if (c->flags & SHELL_SCREEN) {
         snprintf(why, size, "%.32s runs only at the prompt: not in a script", name);
         return why;
@@ -3436,11 +3473,22 @@ static const char *sub_check_cmd(unsigned granted, const words_t *w, int i, bool
     return NULL;
 }
 
-const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size) {
-    return shell_sub_check_as(shell_rights(sh), line, why, size);
+static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
+                             char *why, size_t size);
+
+const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char *why,
+                            size_t size) {
+    return sub_check(sh, shell_rights(sh), cwd_unsure, line, why, size);
 }
 
 const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size) {
+    return sub_check(NULL, granted, false, line, why, size);       // no shell: no lookup (cron, §5)
+}
+
+// Both checks: `sh` the shell the line will run in, or NULL when there is none to look names up
+// for.
+static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
+                             char *why, size_t size) {
     char text[SHELL_LINE_MAX + 1];
     if (!why || size < 2)
         return "no room for the reason";
@@ -3481,11 +3529,31 @@ const char *shell_sub_check_as(unsigned granted, const char *line, char *why, si
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
-        const char *r = sub_check_cmd(granted, &w, i, i == 0, why, size);
+        const char *r = sub_check_cmd(sh, granted, &w, i, i == 0, cwd_unsure, why, size);
         if (r)
             return r;
     }
     return NULL;
+}
+
+bool shell_line_unknown_word(const char *line, char *word, size_t size) {
+    char text[SHELL_LINE_MAX + 1];
+    if (strlen(line) > SHELL_LINE_MAX)
+        return false;
+    snprintf(text, sizeof(text), "%s", line);
+    words_t w;
+    if (words_split(text, &w))
+        return false;
+    shell_words_alias(&w);
+    for (int i = 0; i < w.n; i++) {
+        const char *name = w.v[i];
+        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
+            (i && pipe_is_stage(name)))
+            continue;
+        snprintf(word, size, "%s", name);
+        return true;
+    }
+    return false;
 }
 
 // End what the line left running, its job (told to cancel) and its stages.

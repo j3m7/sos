@@ -22,6 +22,8 @@ struct script {
     bool have_id;
     bool checking;              // the check runs; else the lines do
     bool line_runs;             // a line's job runs (sub)
+    bool cd_seen;               // the check has passed a `cd`: its relative paths are left to the run
+    bool cd_run;                // a `cd` line has started
     bool may_fail;              // ... and it started with '-'
     uint32_t off;               // the next line's offset
     unsigned next;              // its number
@@ -94,9 +96,11 @@ static line_read_t read_line(script_t *j, char *buf, const char **why) {
 }
 
 // What a line is: nothing to run (blank, a comment), or its command line in *cmd (inside `buf`),
-// checked; NULL, or why it can't run.
-static const char *parse_line(shell_t *sh, char *buf, char **cmd, bool *may_fail, char *why,
-                              size_t size) {
+// checked; NULL, or why it can't run. `cwd_unsure`: a `cd` came before, so a relative path naming
+// a script can't be looked up (shell_sub_check()). Called with the script's working directory
+// swapped in, which is where the line runs.
+static const char *parse_line(shell_t *sh, char *buf, char **cmd, bool *may_fail, bool cwd_unsure,
+                              char *why, size_t size) {
     *cmd = NULL;
     *may_fail = false;
     for (char *p = buf; *p; p++) {
@@ -121,11 +125,16 @@ static const char *parse_line(shell_t *sh, char *buf, char **cmd, bool *may_fail
     char *end = p + strlen(p);
     while (end > p && end[-1] == ' ')
         *--end = '\0';
-    const char *bad = shell_sub_check(sh, p, why, size);
+    const char *bad = shell_sub_check(sh, p, cwd_unsure, why, size);
     if (bad)
         return bad;
     *cmd = p;
     return NULL;
+}
+
+// A `cd` line: the words after it are the new directory's, and later lines run there.
+static bool is_cd(const char *cmd) {
+    return !strncmp(cmd, "cd", 2) && (cmd[2] == ' ' || !cmd[2]);
 }
 
 static void cwd_swap(shell_t *sh, script_t *j) {
@@ -162,7 +171,11 @@ static bool check_step(shell_t *sh, script_t *j) {
         if (r == LINE_OK) {
             char *cmd;
             bool may_fail;
-            bad = parse_line(sh, buf, &cmd, &may_fail, why, sizeof(why));
+            cwd_swap(sh, j);            // the lines run in the script's directory: so is the check
+            bad = parse_line(sh, buf, &cmd, &may_fail, j->cd_seen, why, sizeof(why));
+            cwd_swap(sh, j);
+            if (!bad && cmd && is_cd(cmd))
+                j->cd_seen = true;
         }
         if (bad) {
             if (r == LINE_ERROR)
@@ -210,8 +223,19 @@ static bool start_next(shell_t *sh, script_t *j) {
             return script_end(sh, j, false);
         char *cmd = NULL;
         bool may_fail = false;
-        if (r == LINE_OK)
-            bad = parse_line(sh, buf, &cmd, &may_fail, why, sizeof(why));
+        if (r == LINE_OK) {
+            cwd_swap(sh, j);            // where the line runs, which is where a path leads
+            bad = parse_line(sh, buf, &cmd, &may_fail, false, why, sizeof(why));
+            // After a `cd` the check passed a relative path unlooked-at: if only that is wrong
+            // (the loose check passes) it is the line's own failure, not a changed file.
+            bool path_only = bad && j->cd_run &&
+                             !parse_line(sh, buf, &cmd, &may_fail, true, why, sizeof(why));
+            cwd_swap(sh, j);
+            if (path_only) {
+                shell_eprintf(sh, "sh: %s:%u: %s; stopped\n", j->name, no, bad);
+                return script_end(sh, j, true);
+            }
+        }
         if (bad && r == LINE_ERROR) {
             shell_eprintf(sh, "sh: %s: %s; stopped at line %u\n", j->name, bad, no);
             return script_end(sh, j, true);
@@ -226,6 +250,8 @@ static bool start_next(shell_t *sh, script_t *j) {
             continue;                   // blank, or a comment
         j->at = no;
         j->may_fail = may_fail;
+        if (is_cd(cmd))
+            j->cd_run = true;
         size_t n = strcspn(cmd, " |>");
         if (n >= sizeof(j->cmd))
             n = sizeof(j->cmd) - 1;

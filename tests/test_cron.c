@@ -366,6 +366,7 @@ const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
 // What cron add says to a line that isn't a Lua task (#1137's options in it).
+#define GIVE_PATH "cron: give the path to the script (lua <file> or sh <file>)"
 #define LUA_USE "cron: a Lua task is 'lua [-p] [-m <size>] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
@@ -764,7 +765,19 @@ TEST(add_checks) {
         {"cron add every 1m -- screen", "cron: screen runs only at the prompt: not in a script"},
         {"cron add every 1m -- 'say a | more'", "cron: more needs the screen"},
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
-        {"cron add every 1m -- nosuch", "cron: nosuch: unknown command"},
+        // A name or a word with a '/' is a script by its name, which a schedule doesn't take
+        // (run-by-name.md §5): the path, as `lua <file>` or `sh <file>`. No lookup: no card needed.
+        {"cron add every 1m -- nosuch", GIVE_PATH},
+        {"cron add every 1m -- plot", GIVE_PATH},
+        {"cron add every 1m -- 'plot 1 2'", GIVE_PATH},
+        {"cron add every 1m -- ./plot", GIVE_PATH},
+        {"cron add every 1m -- /var/bin/plot", GIVE_PATH},
+        {"cron add every 1m -- 'say a | plot'", GIVE_PATH},
+        {"cron add every 1m -- 'say a | ./plot x'", GIVE_PATH},
+        {"cron add every 1m -- 'say a | grep a | /var/bin/plot'", GIVE_PATH},
+        // Not a name and no '/': unknown, as before.
+        {"cron add every 1m -- -x", "cron: -x: unknown command"},
+        {"cron add every 1m -- .hidden", "cron: .hidden: unknown command"},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
         {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
         {"cron add every 1m -- lua", LUA_USE ", nothing else"},
@@ -1529,7 +1542,8 @@ TEST(a_bad_table_file) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: nosuch: unknown command"));
+    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path to the script (lua <file> or sh <file>); "
+                 "not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p] [-m <size>] <file>', "
                  "nothing else"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));

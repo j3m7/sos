@@ -804,6 +804,7 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/ls", "#!/sys/bin/lua\n", false},
     {"/home/alice/bn-here", "#!/sys/bin/lua\n", false},
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
+    {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
     {NULL, NULL, false},
 };
 
@@ -880,6 +881,15 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         for (int i = 0; i < argc; i++)       // each word as it reached the command
             snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
         bn_ran_n++;
+        if (!strcmp(argv[0], "lua") && shell_input_piped(sh)) {     // after a `|`: reads it, as lua does
+            rd_reads = 4;
+            rd_quick = rd_room = false;
+            rd_echo = true;
+            rd_len = 0;
+            rd_cancels = 0;
+            shell_run_job(sh, fake_rd, NULL);
+            return true;
+        }
         shell_printf(sh, "%s-out\n", argv[0]);
         return true;
     }
@@ -916,7 +926,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         script_command(sh, argc, argv, &ff_fs);
         return true;
     }
-    if (!strcmp(argv[0], "chdir") && argc == 2) {   // as cd: the shell's working directory
+    if ((!strcmp(argv[0], "chdir") || !strcmp(argv[0], "cd")) && argc == 2) {   // the working directory
         snprintf(sh->cwd, sizeof(sh->cwd), "%s", argv[1]);
         return true;
     }
@@ -10130,6 +10140,235 @@ TEST(a_by_name_command_starts_a_pipe_chain) {
     CHECK(!piped_now());
 }
 
+// §5: a Lua app after a `|` reads the pipe as `lua <file>` does; a shell script is refused as `sh` is.
+TEST(a_lua_app_after_a_pipe_reads_it_and_a_shell_script_is_refused) {
+    bn_as("alice", 1000, "/home/alice");
+    type("say hi | bn-lua a b\r");
+    idle(8);
+    CHECK_LACKS("unknown command");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|a|b"));
+    CHECK_HAS("got 9\n");                                 // "<say hi>\n": what `say` wrote
+    CHECK_HAS("rd: 9 bytes\n");
+    CHECK(!piped_now());
+    // A word with a '/' is the same.
+    clear_out();
+    type("say hi | ./bn-here\r");
+    idle(8);
+    CHECK_EQ(bn_ran_n, 2);
+    CHECK(!strcmp(bn_ran[1], "lua|/home/alice/bn-here"));
+    CHECK_HAS("rd: 9 bytes\n");
+    // In the middle of a line, with a filter after it.
+    clear_out();
+    type("say hi | bn-lua | grep rd\r");
+    idle(8);
+    CHECK_EQ(bn_ran_n, 3);
+    CHECK_HAS("rd: 9 bytes\n");
+    // A shell script doesn't read a pipe, and nothing starts, not even the producer.
+    clear_out();
+    int ran = n_executed;
+    type("say hi | bn-sh\r");
+    CHECK_HAS("bn-sh: doesn't read a pipe\n");
+    CHECK_EQ(bn_ran_n, 3);
+    CHECK_EQ(n_executed, ran);
+    CHECK(!piped_now());
+    clear_out();
+    type("say hi | bn-sh x\r");
+    CHECK_HAS("bn-sh: a shell script takes no words\n");
+    clear_out();
+    type("say hi | bn-env\r");
+    CHECK_HAS("bn-env: unknown interpreter");
+    // Unknown names keep today's message.
+    clear_out();
+    type("say hi | bn-nope\r");
+    CHECK_HAS("bn-nope: not a filter");
+    CHECK_EQ(bn_ran_n, 3);
+    CHECK_EQ(n_executed, ran);
+}
+
+// Run `sh x.sh` for `text` as `user`, and the passes it takes (script_run(), with a user).
+static bool bn_script_no_card;          // the next bn_script() has no card (start() resets it)
+static const char *bn_script_cwd = "/"; // where it starts: the script's first working directory
+static void bn_script(const char *user, uint16_t uid, const char *text) {
+    start(&io_plain);
+    bn_card = !bn_script_no_card;
+    bn_script_no_card = false;
+    shell_set_user(&sh, uid, user);
+    snprintf(sh.cwd, sizeof(sh.cwd), "%s", bn_script_cwd);
+    bool at_root = !strcmp(bn_script_cwd, "/");
+    bn_script_cwd = "/";
+    ff_reset();
+    ff_put("/x.sh", text);
+    job_steps = 3;
+    job_partial = false;
+    job_ask_step = 0;
+    if (at_root)                                // messages name the file as typed
+        type("sh x.sh\r");
+    else
+        type("sh /x.sh\r");
+    idle(60);
+}
+
+// §5: a line of an sh script is looked up as the shell running the script, in its check and when it
+// runs; a Lua app takes words and may follow a `|`, a shell script neither.
+TEST(a_script_line_may_name_a_script) {
+    bn_script("alice", 1000, "say a\nbn-lua x \"y z\"\nbn-sh\n/home/alice/bn-here 1\nsay b | bn-lua\nsay c\n");
+    CHECK_LACKS("unknown command");
+    CHECK_LACKS("nothing ran");
+    CHECK_HAS("<say a>\n");
+    CHECK_HAS("<say c>\n");
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|x|y z"));
+    CHECK(!strcmp(bn_ran[1], "sh|/var/bin/bn-sh"));
+    CHECK(!strcmp(bn_ran[2], "lua|/home/alice/bn-here|1"));  // a word with a '/' names the file
+    CHECK(!strcmp(bn_ran[3], "lua|/var/bin/bn-lua"));
+    CHECK_HAS("rd: 8 bytes\n");                           // "<say b>\n"
+    shell_end(&sh);
+}
+
+TEST(a_script_check_refuses_what_a_name_may_not_do) {
+    static const struct {
+        const char *text, *said;
+    } bad[] = {
+        {"say a\nbn-sh x\n", "sh: x.sh:2: bn-sh: a shell script takes no words; nothing ran"},
+        {"say a\nsay b | bn-sh\n", "sh: x.sh:2: bn-sh: doesn't read a pipe; nothing ran"},
+        {"say a\nbn-env\n", "sh: x.sh:2: bn-env: unknown interpreter '/usr/bin/env lua'"},
+        {"say a\nsay b | bn-env\n", "sh: x.sh:2: bn-env: unknown interpreter"},
+        {"say a\nbn-nope\n", "sh: x.sh:2: bn-nope: unknown command; nothing ran"},
+        {"say a\n./missing\n", "sh: x.sh:2: ./missing: unknown command; nothing ran"},
+        {"say a\nbn-bobs\n", "sh: x.sh:2: bn-bobs: unknown command; nothing ran"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        bn_script("alice", 1000, bad[i].text);
+        CHECK_HAS(bad[i].said);
+        CHECK_LACKS("<say a>");                             // checked before anything runs
+        CHECK_EQ(bn_ran_n, 0);
+        shell_end(&sh);
+    }
+    // A name that is no filter after a `|` and no script is the parser's, as before.
+    bn_script("alice", 1000, "say a | bn-nope\n");
+    CHECK_HAS("bn-nope: not a filter");
+    shell_end(&sh);
+    // No card: a name is unknown to a script's check, as on a line.
+    bn_script_no_card = true;
+    bn_script("alice", 1000, "bn-lua\n");
+    CHECK_HAS("sh: x.sh:1: bn-lua: unknown command; nothing ran");
+    shell_end(&sh);
+}
+
+// A `cd` in a script moves where its relative paths lead, for the check as for the run: the first
+// pass can't know after a `cd` and leaves such a word to the line's own check, in the directory it
+// runs in. Before any `cd` the check looks it up from the directory the script starts in.
+TEST(a_relative_path_in_a_script_follows_its_cd) {
+    bn_script("alice", 1000, "cd /home/alice/tools\n./bn-x 1\n");
+    CHECK_LACKS("unknown command");
+    CHECK_LACKS("nothing ran");
+    CHECK_LACKS("changed while running");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|1"));
+    shell_end(&sh);
+    // The script starts where the file is, and a `cd` leaves it: the word is not there any more.
+    bn_script_cwd = "/home/alice/tools";
+    bn_script("alice", 1000, "./bn-x 2\ncd /\n./bn-x 3\n");
+    CHECK_HAS("sh: /x.sh:3: ./bn-x: unknown command; stopped\n");
+    CHECK_LACKS("changed while running");
+    CHECK_LACKS("nothing ran");
+    CHECK_EQ(bn_ran_n, 1);                              // the first line ran
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|2"));
+    shell_end(&sh);
+    // The same where the file isn't: the line's own refusal, said as the line starts.
+    bn_script("alice", 1000, "say a\ncd /home/alice/tools\n./bn-nope\nsay b\n");
+    CHECK_HAS("sh: x.sh:3: ./bn-nope: unknown command; stopped\n");
+    CHECK_LACKS("changed while running");
+    CHECK_LACKS("nothing ran");
+    CHECK_HAS("<say a>\n");
+    CHECK_LACKS("<say b>");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
+    // No `cd` before it: still checked in the first pass, from where the script starts.
+    bn_script("alice", 1000, "say a\n./bn-x\n");
+    CHECK_HAS("sh: x.sh:2: ./bn-x: unknown command; nothing ran\n");
+    CHECK_LACKS("<say a>");
+    shell_end(&sh);
+    bn_script_cwd = "/home/alice/tools";
+    bn_script("alice", 1000, "./bn-x 4\n");
+    CHECK_LACKS("unknown command");
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|4"));
+    shell_end(&sh);
+    // A path from the root, and a plain name, don't depend on the directory: checked in the first pass.
+    bn_script("alice", 1000, "cd /home/alice/tools\n/var/bin/bn-nope\n");
+    CHECK_HAS("sh: x.sh:2: /var/bin/bn-nope: unknown command; nothing ran\n");
+    shell_end(&sh);
+    bn_script("alice", 1000, "cd /home/alice/tools\nbn-nope\n");
+    CHECK_HAS("sh: x.sh:2: bn-nope: unknown command; nothing ran\n");
+    shell_end(&sh);
+}
+
+// What a script's check says of a name beside the other forms of a line.
+TEST(a_script_line_with_a_name_and_a_pipe_a_background_or_time) {
+    // As a first stage a shell script may start a pipe (as `sh f | grep x` does), not follow one.
+    bn_script("alice", 1000, "bn-sh | grep sh\n");
+    CHECK_LACKS("nothing ran");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "sh|/var/bin/bn-sh"));
+    shell_end(&sh);
+    bn_script("alice", 1000, "say a | bn-sh | grep x\n");
+    CHECK_HAS("sh: x.sh:1: bn-sh: doesn't read a pipe; nothing ran\n");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
+    // `&` and `time` are the prompt's, with a name as with any command.
+    bn_script("alice", 1000, "bn-lua &\n");
+    CHECK_HAS("sh: x.sh:1: & runs a line in the background only at the prompt");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
+    bn_script("alice", 1000, "time bn-lua\n");
+    CHECK_HAS("sh: x.sh:1: time works only at the prompt, not in a script");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
+}
+
+// Built-ins come first in a script too, and a script's own shell is the one looked up for (root's
+// /var/bin alone, a user's bin first).
+TEST(a_script_looks_names_up_as_its_shell) {
+    bn_script("alice", 1000, "bn-mine\nls\n");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/bin/bn-mine"));
+    CHECK_EQ(n_executed, 1);                                // `ls`: the fake's table
+    shell_end(&sh);
+    bn_script("root", 0, "bn-mine\n");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "sh|/var/bin/bn-mine"));
+    shell_end(&sh);
+    bn_script("root", 0, "bn-hid\n");                      // alice's, which root's lookup passes over
+    CHECK_HAS("bn-hid: unknown command; nothing ran");
+    shell_end(&sh);
+}
+
+// §5: the rights check alone (cron's) looks at no card.
+TEST(a_check_of_rights_alone_looks_nothing_up) {
+    start(&io_plain);
+    char why[160];
+    const char *bad = shell_sub_check_as(0, "bn-lua x", why, sizeof(why));
+    CHECK(bad && strstr(bad, "bn-lua: unknown command"));
+    bad = shell_sub_check_as(0, "say a | bn-lua", why, sizeof(why));
+    CHECK(bad == NULL);                                     // as before: a filter parse says it
+    CHECK_EQ(bn_looks, 0);
+    CHECK_EQ(bn_touched, 0);
+    // What cron looks at: the first word no table knows, from the first word or after a `|`.
+    char word[64];
+    CHECK(shell_line_unknown_word("bn-lua x", word, sizeof(word)) && !strcmp(word, "bn-lua"));
+    CHECK(shell_line_unknown_word("./plot", word, sizeof(word)) && !strcmp(word, "./plot"));
+    CHECK(shell_line_unknown_word("say a | bn-lua", word, sizeof(word)) && !strcmp(word, "bn-lua"));
+    CHECK(shell_line_unknown_word("say a | grep x | ./y 1", word, sizeof(word)) &&
+          !strcmp(word, "./y"));
+    CHECK(!shell_line_unknown_word("say a", word, sizeof(word)));
+    CHECK(!shell_line_unknown_word("say a | grep x | wc", word, sizeof(word)));
+    CHECK(!shell_line_unknown_word("say a | rd", word, sizeof(word)));
+    CHECK(!shell_line_unknown_word("", word, sizeof(word)));
+    CHECK(!shell_line_unknown_word("say 'unclosed", word, sizeof(word)));
+    CHECK_EQ(bn_looks, 0);
+}
+
 TEST(watch_captures_a_by_name_line) {
     bn_as("alice", 1000, "/home/alice");
     type("raw\r");
@@ -10321,6 +10560,13 @@ TEST_MAIN(
     RUN(a_by_name_line_keeps_its_redirect_and_pipe_stages);
     RUN(a_by_name_line_in_the_background_and_timed);
     RUN(a_by_name_command_starts_a_pipe_chain);
+    RUN(a_lua_app_after_a_pipe_reads_it_and_a_shell_script_is_refused);
+    RUN(a_script_line_may_name_a_script);
+    RUN(a_script_check_refuses_what_a_name_may_not_do);
+    RUN(a_script_looks_names_up_as_its_shell);
+    RUN(a_relative_path_in_a_script_follows_its_cd);
+    RUN(a_script_line_with_a_name_and_a_pipe_a_background_or_time);
+    RUN(a_check_of_rights_alone_looks_nothing_up);
     RUN(watch_captures_a_by_name_line);
     RUN(a_full_line_of_words_fits_the_rewrite);
     RUN(redirect_refused_runs_nothing);

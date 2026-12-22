@@ -986,12 +986,21 @@ typedef enum {
 // command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
 // `| more`) and isn't flagged SHELL_ROOT or SHELL_CONSOLE unless the shell may run those (nor
 // are any of its words). NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
-// own checks at run time still apply (the tables' flags only see the words they list).
-const char *shell_sub_check(shell_t *sh, const char *line, char *why, size_t size);
+// own checks at run time still apply (the tables' flags only see the words they list). A word that
+// names a script (run-by-name.md §5) is looked up as `sh`'s user, from `sh`'s working directory;
+// with `cwd_unsure` a relative path (a word with a '/' not starting with one) isn't looked up and
+// passes: a script that has changed directory can't be checked for it before it runs (script.c).
+const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char *why,
+                            size_t size);
 // The same check against the rights given, not a shell's: `cron add` on the console checks what
 // will run on cron's runner, which has no rights (docs/design/cron.md §3.2), without touching its
 // own shell. `granted` is the SHELL_ROOT and SHELL_CONSOLE bits the line may use (0: neither).
 const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size);
+// The first word of `line` that no command table and no pipe filter knows, taken from its first word
+// or from the word after a `|` (run-by-name.md §5), copied into `word` (`size` bytes): false when
+// every command is known, or the line doesn't split. Only the words are read, never the card.
+// `cron add` asks it, to refuse a line that would run a script by its name.
+bool shell_line_unknown_word(const char *line, char *word, size_t size);
 
 // Start `line` as an inner line of the running job (from its step or its command). s->depth is
 // the caller's to set. The line is copied into s->line.

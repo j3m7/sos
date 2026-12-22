@@ -162,7 +162,11 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   `/` names. The file's first line (`#!/sys/bin/lua`, or none) says Lua or `sh`, and
   `byname_run()` in `shell_core.c`, a frame of its own entered only for an unknown word, turns
   the line into `lua <path> <words>` or `sh <path>` and runs it again through `shell_execute()`.
-  The four places that said "unknown command" call `execute()`, which does both.
+  The four places that said "unknown command" call `execute()`, which does both. The same lookup
+  is made after a `|` (`stage_script()` in `pipe.c`: a Lua app is a command that reads the pipe, a
+  shell script is refused as `sh` is) and in a script's check (`sub_check_name()`, from
+  `shell_sub_check()` with its shell; `shell_sub_check_as()`, cron's, passes none and looks
+  nothing up). `cron add` refuses a name or a word with a `/` (`shell_line_unknown_word()`).
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the
