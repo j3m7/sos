@@ -648,12 +648,18 @@ TEST(layout_made_on_a_new_card) {
     CHECK(stage_make_layout(&FS_SYSTEM, NULL, 0) == FS_OK);     // again: nothing to do
     static const char *const dirs[] = {
         "/sys/bin", "/sys/log", "/sys/man", "/sys/tz", "/sys/tmp", "/var/conf/tls", "/var/conf/mail",
-        "/var/conf/tmp", "/var/mail", "/var/lua/lib", "/var/inbox", "/var/tmp",
+        "/var/conf/tmp", "/var/mail", "/var/bin", "/var/apps", "/var/lua/lib", "/var/inbox",
+        "/var/tmp",
     };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         fs_stat_t fi;
         CHECK(fs_stat(&FS_SYSTEM, dirs[i], &fi) == FS_OK && fi.kind == FS_KIND_DIR);
     }
+    // The apps of several files (run-by-name.md §7): root's, open to read, as /var/bin; a user's
+    // own are in ~/apps, which nothing makes.
+    fs_stat_t apps;
+    CHECK(fs_stat(&FS_SYSTEM, "/var/apps", &apps) == FS_OK);
+    CHECK(apps.uid == 0 && apps.gid == 0 && (apps.mode & 07777u) == 0755);
     // The gate of Lua's (groups.md §5.2): an empty regular file, root's, open.
     fs_stat_t gate;
     CHECK(fs_stat(&FS_SYSTEM, "/sys/bin/lua", &gate) == FS_OK && gate.kind == FS_KIND_FILE);

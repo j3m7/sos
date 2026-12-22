@@ -186,7 +186,9 @@ RUNNING A SCRIPT BY ITS NAME
     (a Lua script may take words and follow a '|', a shell script neither).
     A script's name is looked up when it is checked, before it runs. 'cron
     add' takes no name: it wants the long form ('lua <file>', 'sh <file>').
-    'man lua' and 'man sh' have the rest.
+    'man lua' and 'man sh' have the rest, an app of several files
+    (/var/apps, ~/apps and a launcher) and your own modules in ~/lib among
+    them.
 
     'which <name>' says what a name runs, and why a script that is there may
     not run for you. Tab on the first word completes the built-ins and the

@@ -2103,11 +2103,24 @@ static void run_repl(lua_State *L) {
     lua_job.ok = true;
 }
 
+// A user's lib directory on package.path, for what has no file of its own: `lua -e` and the prompt
+// (a script's goes with its directory, lua_script_call()). Under lua_pcall: it allocates.
+static int l_user_lib(lua_State *L) {
+    lua_script_path(L, NULL, lua_job.home);
+    return 0;
+}
+
 // The job in an opened state: the prompt, or the script and then its timers. Stack index 1 gets
 // the traceback handler. *status gets the script's status (LUA_OK at the prompt).
 static void run_script(lua_State *L, void *status) {
     int *r = status;
     lua_pushcfunction(L, traceback);                // stack index 1: message handler
+    if ((lua_job.repl || lua_job.code) && lua_job.home[0]) {
+        lua_pushcfunction(L, l_user_lib);
+        *r = lua_pcall(L, 0, 0, 1);
+        if (*r != LUA_OK)
+            return;
+    }
     if (lua_job.repl) {
         run_repl(L);
         *r = LUA_OK;
@@ -2117,7 +2130,8 @@ static void run_script(lua_State *L, void *status) {
     *r = lua_pcall(L, 0, 1, 0);
     if (*r == LUA_OK)                               // a file: with its directory on
         *r = lua_job.code ? lua_pcall(L, 0, 0, 1)   // package.path, `arg` and its words
-                          : lua_script_call(L, lua_job.path, lua_job.args, lua_job.args_len, 1);
+                          : lua_script_call(L, lua_job.path, lua_job.args, lua_job.args_len,
+                                          lua_job.home, 1);
     if (*r == LUA_OK)
         *r = timers_run(L);
 }

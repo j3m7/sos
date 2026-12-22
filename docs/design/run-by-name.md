@@ -1,12 +1,13 @@
 # Running a script by its name: design note
 
-Status (2026-12-22): **a design; steps 1 to 3 of §12 are built** (the lookup, the first line and the
+Status (2026-12-22): **a design; all four steps of §12 are built** (the lookup, the first line and the
 rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
 `src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
 `lua_script_load()`; the pipe, the script check and `cron add`'s refusal: `stage_script()` in
 `pipe.c`, `sub_check_name()` and `shell_line_unknown_word()` in `shell_core.c`, `add_check` in
 `cron.c`; `which`, Tab and `help`: `byname_which()` and `byname_names()` in `byname.c`, the card's
-side in `byname_fs.c`, `complete.c`); step 4 is not. It lets a Lua app or a shell script be started by
+side in `byname_fs.c`, `complete.c`; step 4: `/var/apps` in the layout, `~/lib` in `lua_script_path()`
+and `job_home()` in `lua_host.c`). It lets a Lua app or a shell script be started by
 its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
@@ -295,7 +296,15 @@ return main(...)
    completer gets two callbacks (`complete_src_t.list_apps`, `.lua_app`); `help` ends with `apps:`.
    After a `|` Tab offers Lua apps, which fell out of the same code.
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's
-   `package.path`.
+   `package.path`. **Built.** `CARD_APPS` in `stage.c`'s layout (root 0755; the repair makes it on
+   a card without it). `lua_job.home` is `/home/<name>` of the user the script runs as when
+   that home is theirs (`files_home_dir()`, the rule `cd` and the search of `bin` use), else
+   empty; `job_home()` sets it at the start, `lua_script_path(L, path, home)` puts
+   `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route follows
+   `lua_script_uid()`: a user's shell (and its `lua -b`, and an `sh` script's `lua` line), a user's
+   task (`bg_name`) and a user's by-name start have it; root's, "nobody"'s and a start with no
+   channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
+   own, only `~/lib`, then the default).
 
 None depends on groups.md; when its gates are built, §6 holds with no change here.
 

@@ -39,7 +39,10 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   `{preload, sd}`. The sd searcher tries each `package.path` template (default
   `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
   `core/cardpaths.h`; for a script started from a file, `lua_script.c` puts
-  `<its directory>/?.lua;<its directory>/?/init.lua` in front, #1141) by reading the file
+  `<its directory>/?.lua;<its directory>/?/init.lua` in front, #1141, then a user's
+  `<home>/lib/?.lua;<home>/lib/?/init.lua`: `lua_job.home`, `/home/<name>` of the user the script
+  runs as when that home is theirs, empty for root's scripts and "nobody"'s, set by `job_home()` in
+  `lua_host.c`; `lua -e` and the prompt get the lib alone) by reading the file
   through core 0, like `sos.read`. Only "no such file" (`LUA_REQ_NOT_FOUND`), or a template whose
   path would be over `LUA_PATH_MAX` (a deep script's directory), moves on to the next
   template; any other failure, such as no SD card, is raised. `package.searchpath` is replaced to
