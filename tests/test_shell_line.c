@@ -830,8 +830,12 @@ static bool bn_is_file(void *ctx, const char *path) {
 }
 
 static int bn_head(void *ctx, const char *path, char *buf, size_t cap, const char **why) {
-    (void)ctx, (void)why;
+    (void)ctx;
     const bn_file_t *f = bn_at(path);
+    if (!f) {                           // the search reads only what is_file found
+        *why = "no such file";
+        return -1;
+    }
     size_t n = strlen(f->text);
     if (n > cap)
         n = cap;
