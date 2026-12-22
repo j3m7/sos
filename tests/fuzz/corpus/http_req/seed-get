@@ -1,0 +1,4 @@
+GET /~alice/?f=vlm.json HTTP/1.1
+Host: sos
+Accept: */*
+

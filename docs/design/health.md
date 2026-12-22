@@ -1897,9 +1897,9 @@ build above, `43fe8126fb07af18`), `signed`, in about 0.45 s.
 #### `sd-check`: `sd check` as the last step
 
 *History (ext4 phase 4, 2026-12-17):* the exFAT checker this section runs went in phase 4's
-step 3 (PR #1399; [ext4.md](ext4.md) §17). The `sd-check` row is now a SKIP, `not checked: not
-in the ext4 build yet`, until the on-board check comes as a card job
-([card-jobs.md](card-jobs.md); ext4.md decision §12, 48). The section is kept as built.
+step 3 (PR #1399; [ext4.md](ext4.md) §17). The on-board ext4 check is a card job now
+([card-jobs.md](card-jobs.md) §8), and the `sd-check` row repeats its last result since boot
+without running it. The section is kept as built.
 
 **Only on a card unmounted by hand** (§2 decision 2; sd-check.md §2.1): it runs when
 `sdcard_health_state()` reports `card unmounted by hand` (after `sd unmount`, or after an

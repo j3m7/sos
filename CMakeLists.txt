@@ -441,6 +441,8 @@ set(SOS_SOURCES_FILES
     src/files/sd_probe.c
     src/files/trim.c                #   sd trim's free map and erase loop, and its command:
     src/files/sd_trim.c
+    src/files/fscheck.c           #   sd check's reading and judging, and its command:
+    src/files/sd_check.c
     src/files/bench.c               #   sd bench's patterns, timing and results, and its command:
     src/files/sd_bench.c
     src/files/cardhealth.c          #   sd health's dump and vendor decoders, and its command:

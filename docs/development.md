@@ -88,8 +88,8 @@ pr-ready: ready
 ```
 
 - **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
-  warning, or a failure if both changed the same file ([testing.md](testing.md#merging)). It isn't
-  merged for you.
+  warning, or a failure on a conflict or when both changed the same file of the firmware or its
+  build ([testing.md](testing.md#merging)). It isn't merged for you.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
@@ -353,9 +353,9 @@ one board can't go to another. With no `host` the address is `sos`, but only whe
 lists one board or the board is its one shared board; any other board needs its `host` (or a
 `--host` each time), since guessing `sos` could send one board's run to another.
 
-**The slot.** A shared board is used by one person or session at a time, for a slot: from
-flashing a branch's image to putting current main's image back, held only while a specific test
-or task uses the board ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
+**The slot.** A shared board is used by one person or session at a time, for a slot, held
+only while a specific test or task uses the board, and released on whatever image that left: the
+next holder flashes the one it needs ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
 slot, the queue of those waiting for it, and the history of past slots, so that nobody tracks
 them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a shared board:
 
@@ -363,7 +363,7 @@ them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a 
   takes it under your login name (`$USER`), flashes, and gives it back, whether the flash
   worked or not. If someone else holds it, it stops before anything is sent to the board and says
   who, and for how long: `bench is held by Worker 4 (12 of 30 min): try later, or
-  SOS_BOARD_WHO=<that name>` (exit 3). For longer work (flash, test, flash main back), take
+  SOS_BOARD_WHO=<that name>` (exit 3). For longer work (flash, then test), take
   the slot yourself with `lock.sh take` first; a flash then uses it and leaves it yours.
 - **Scripts and agents** (no terminal) must hold the slot and say under which name:
   `SOS_BOARD_WHO=<name> tools/flash.sh build/sos.bin`. If nobody holds it, or someone else
@@ -520,10 +520,8 @@ change both in the same PR.
 
 It prints PASS or FAIL per step, then the image's commit and how it compares with current main
 (`main is <x>: the image is <n> commit(s) behind it`, after a `git fetch`), the glitch
-detector's reset count, any health WARN, and the total. Hand the board back on current main:
-fetch main again at the end of a slot, since it moves. It exits 0 when every step passes and 1
-when one fails. It changes
-no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
+detector's reset count, any health WARN, and the total. It exits 0 when every step
+passes and 1 when one fails. It changes no settings, the clock, OTP or the flash, and refuses to start unless the slot is held under
 `--who`. The console password comes only from `SOS_CONSOLE_PASSWORD`; `--no-console` runs the
 SSH steps alone. `--list` shows the steps, the modules' included. `--host`, `--port` and `--board` are for another
 board.
@@ -1392,8 +1390,7 @@ warns about a few things GCC doesn't.
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
-- **what the PR changes:** a few seconds; the host jobs and the clang-tidy parts wait for it, the features
-  shards don't. On a
+- **what the PR changes:** a few seconds; every other job waits for it. On a
   pull request whose every file is under `docs/`, the host job runs `just lint` but not
   `just test`, and the Fortify job is skipped (a skipped job satisfies a required check): such
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
@@ -1408,9 +1405,11 @@ fails here fails locally too. Its jobs, side by side:
   The clang-tidy parts are skipped when nothing clang-tidy checks changed (documents, manual
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
-  The features shards aren't skipped: a matrix job skipped by `if:` reports under its unexpanded
-  name (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report. On
-  a docs PR they take about a minute and a half each (ccache).
+  The features shards build nothing when no changed file goes into the firmware or its build
+  (documents, `tests/`, the justfile, scripts the build doesn't run; `man/` counts, as the image
+  holds the page archive's hash). They still start, and pass in seconds: each is a required
+  check, and a matrix job skipped by `if:` reports under its unexpanded name
+  (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,

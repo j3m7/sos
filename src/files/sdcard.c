@@ -33,6 +33,7 @@
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
 #include "time/tzshow.h"
+#include "core/fullcheck_board.h"
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
@@ -60,6 +61,7 @@
 #include "files/sd_trim.h"
 #include "files/sd_health.h"
 #include "files/sd_scan.h"
+#include "files/sd_check.h"
 #include "files/sdcrypt.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/polltime.h"
@@ -243,7 +245,10 @@ static DSTATUS card_initialize(void) {
     DSTATUS st = card_status();
     if (st & STA_NODISK)
         return st;
-    return card.init(&card);
+    st = card.init(&card);
+    if (!(st & STA_NOINIT))
+        fullcheck_sd_card((const uint8_t *)&card.state.CID);
+    return st;
 }
 
 static bool card_read(uint8_t *buf, uint32_t sector, uint32_t count) {
@@ -1527,6 +1532,7 @@ void sdcard_poll(void) {
     if (!raw) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
         erase_stuck = false;                // out of the socket is powered off
+        fullcheck_sd_set(NULL);             // the next card may be another
         drop_card("card taken out");
         card_lost = false;
         return;
@@ -1852,6 +1858,7 @@ static void format_run(card_job_t *job) {
 // Core 0, once the hold has ended: a confirmed format mounts the card it made (#766) and makes
 // the layout. A failed one leaves the card unmounted by hand: nothing mounts half a format.
 static void format_after(shell_t *sh, bool failed) {
+    fullcheck_sd_set(NULL);                 // `sd check`'s last result was the old volume's
     if (failed) {
         if (sh)
             shell_printf(sh, "the card stays unmounted: format it again, or 'sd mount' it\n");
@@ -2223,7 +2230,7 @@ void sdcard_say_held(shell_t *sh) {
     say_card(sh, CARD_SAY_ASK, false);
 }
 
-// --- check (sd check, sd check fix) ------------------------------------------------------------
+// --- check (sd check [force], sd check fix) ----------------------------------------------------
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
@@ -2232,30 +2239,38 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         shell_refuse_root(sh, fix ? "sd check fix" : "sd check");
         return;
     }
-    // It reports what the mount found (docs/design/ext4.md §7): the journal replayed
-    // or not, read-only after an error or not, and the superblock's error flag. Repair is a
-    // computer's e2fsck until an on-board check comes, as a card job on core 1
-    // (docs/design/card-jobs.md): `fix` stays in the usage for it.
+    // On a card unmounted by hand, and with `force`: the file system's check, a card job on
+    // core 1 (files/sd_check.c, docs/design/card-jobs.md §8). Otherwise it reports what the
+    // mount found (docs/design/ext4.md §7): the journal replayed or not, read-only after an
+    // error or not, and the superblock's error flag. Repair is a computer's e2fsck; `fix` stays
+    // in the usage for one on the board.
     if (arg && !strcmp(arg, "fix") && !arg2) {
         shell_eprintf(sh, "sd check: 'fix' isn't implemented over ext4 yet: until then, repair a "
                           "plain card with e2fsck on a computer\n");
         shell_job_failed(sh);
         return;
     }
-    if (arg || arg2) {
-        shell_eprintf(sh, "usage: sd check [fix]\n");
+    bool force = arg && !strcmp(arg, "force") && !arg2;
+    if (arg && !force) {
+        shell_eprintf(sh, "usage: sd check [force|fix]\n");
         shell_job_failed(sh);
         return;
     }
-    if (unmounted_by_hand && !card.state.mounted) {
-        shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
-        shell_job_failed(sh);
+    if (force || (unmounted_by_hand && !card.state.mounted)) {
+        if (files_in_use(sh))
+            return;
+        shell_log_change(sh, "sd: check asked%s", force ? " force" : "");
+        sd_check_command(sh, force);
         return;
     }
     if (!mount(sh)) {                           // the mount's own refusal or failure, said
         say_card(sh, CARD_SAY_INFO, false);
         if (refused_kind)
             shell_printf(sh, REFUSED_INFO, refused_kind);
+        if (card_kind != KIND_LOCKED && card_kind != KIND_UNSUPPORTED &&
+            !(card.state.m_Status & STA_NOINIT))
+            shell_printf(sh, "sd check: 'sd check force' checks an ext4 volume that can't be "
+                             "mounted\n");
         shell_job_failed(sh);
         return;
     }
@@ -2272,6 +2287,8 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     if (mi.error_flag)
         shell_printf(sh, "sd check: the volume's error flag is set: check a plain card with "
                          "e2fsck on a computer; an encrypted one has no repair but 'sd format'\n");
+    shell_printf(sh, "sd check: this is the mount's state: 'sd unmount', then 'sd check' checks "
+                     "the file system\n");
     if (ro != FS_EXT4_WRITABLE || mi.error_flag)
         shell_job_failed(sh);
 }
@@ -3191,7 +3208,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
-                          "adopt|mount|unmount|check [fix]|scan [<from> [<count>]]|probe [full]|"
+                          "adopt|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
                           "detect|group" SD_USAGE_FAULT "]\n");

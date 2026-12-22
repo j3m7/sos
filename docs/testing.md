@@ -74,6 +74,8 @@ Hold a board only while a specific test or task is using it, and name that test 
 note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-and-board-slots)).
 
 - Before taking it, have the image built and the test ready.
+- Flash the image your test needs: the board has whatever the last session left on it. Nobody
+  puts `main` back before releasing.
 - Release it before you edit code, wait for a review or CI, or stop for the user. Take it again
   for the retest.
 - If you run over, extend once, with the reason in the note, or release.
@@ -91,9 +93,18 @@ every required check is green. Fetch `main` just before.
 
 If `main` has moved since that CI run, look at what it gained (`git log -p HEAD..origin/main`):
 
-- **Unrelated:** merge. Its commits change no file the PR changes, and neither side changes a
-  function, type, format or build setting the other uses. `main`'s own CI run tests the result.
-  `just pr-ready` warns when `main` has moved, and fails only when both changed the same file.
+- **Unrelated:** merge. Neither side changes a function, type, format or build setting the other
+  uses, and no file is changed on both sides. `main`'s own CI run tests the result.
+- **The same file on both sides, in `tests/`, `tools/`, `docs/`, the justfile or a `.md` outside
+  `src/`, `config/` and `lib/`:** merge on the CI run you have if git merges it without a
+  conflict, you have read both edits and neither depends on the other, and the affected tests
+  pass on the merged result. For that, merge `main` in locally, run them
+  (`just test -R '<names>'`), and don't push the merge.
+- **The same file on both sides, anywhere else** (`src/`, `config/`, `lib/`, the build files), or
+  a conflict: related.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
+
+`just pr-ready` warns when `main` has moved, and fails on a conflict or a file changed on both
+sides that needs a new CI round.
 
 Watch `main`'s run after merging: a failure there comes first.

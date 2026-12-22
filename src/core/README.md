@@ -730,9 +730,9 @@ host's wolfCrypt by `tests/test_selftest.c`).
     flash hashed with wolfCrypt's SHA-256 through the uncached, no-allocate XIP alias, 16 KB a
     step, and compared: a changed hash item and a changed body are separate FAILs. Holds KEYS
     and CRYPTO. Every build is hashed (`pico_hash_binary`).
-  - `sd-check` (images with the card): a SKIP, `not checked: not in the ext4 build yet`, until
-    the on-board check (docs/design/ext4.md, decision §12, 48); the exFAT checker it ran went
-    in ext4.md §17's step 3. No gate.
+  - `sd-check` (images with the card): the last `sd check`'s result and its age, which
+    `files/sd_check.c` leaves with `fullcheck_sd_set()`; a SKIP when there was none since boot,
+    or since a format or the card being taken out. It reads nothing. No gate.
 - **The counters** (phase 6, docs/design/health.md §9.9), background checks every 10 minutes,
   judged in `countcheck.c` (`tests/test_countcheck.c`) and read by their subsystems
   (`net/net_check.c`: `wifi`, `net-pools`; `files/card_check.c`: `sd-bus`); none

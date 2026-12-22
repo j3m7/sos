@@ -1087,8 +1087,9 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
    second figure from step 4 (to within a block or two of /review's own entry).
 6. `sd unmount`, then `sd check`
-   You should see: `sd check` saying `card:   unmounted by hand ('sd mount' mounts it again)`:
-   it doesn't mount a card unmounted by hand.
+   You should see: `checking the card's file system; nothing is written`, a progress line, then
+   `light check: no damage found; <n> inodes in use checked, ...` and `the card stays unmounted:
+   'sd mount' mounts it again`.
 7. `ls /`, then `sd`
    You should see: `ls` refused with `the card was unmounted by 'sd unmount': 'sd mount' as
    root mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'
