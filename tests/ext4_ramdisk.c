@@ -235,7 +235,10 @@ int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len)
     if (status != 0)
         return status;
     char said[1024];
-    if (ramdisk_check(rd, false, said, sizeof said) <= 0)
+    // With `force`: e2fsck -fn doesn't replay the journal either. A refusal agrees only on 1 KB
+    // blocks (log size 0), which the check doesn't take.
+    int n = ramdisk_check(rd, true, said, sizeof said);
+    if (n == 0 || (n < 0 && rd->image[1024 + 0x18] == 0))
         return 0;
     if (out)
         snprintf(out, out_len, "e2fsck finds nothing, SOS's own check does:\n%s", said);

@@ -12,7 +12,8 @@
 //     bitmaps and its inodes; the bitmaps show the group's own structures and the bits past
 //     their end in use;
 //   - each inode in use: mode, links, size against its blocks, its extent tree or block map, and
-//     each of its blocks inside the volume and clear of the groups' structures;
+//     each of its blocks inside the volume, clear of the groups' structures, and in use by the
+//     bitmap;
 //   - each directory: its blocks' entries, `.` and `..`, the inode each entry names (in range, in
 //     use, of the entry's type), and its index's root and nodes.
 // The superblock's free counts aren't judged: Linux leaves them behind after a crash, and e2fsck
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t tree[FSCHECK_BLOCK];      // an extent tree's node, or a block of pointers
     uint8_t dir[FSCHECK_BLOCK];       // a directory's block
     uint8_t named[FSCHECK_BLOCK];     // the inode table's block an entry's inode is in
+    uint8_t claimed[FSCHECK_BLOCK];     // the block bitmap an inode's blocks are looked up in
     uint8_t desc[FSCHECK_SECTOR];     // a sector of group descriptors
 } fscheck_buf_t;
 
@@ -85,16 +87,14 @@ typedef struct {
     bool sparse;
     uint32_t bad_reads;                 // in a row
     fscheck_result_t end;             // DONE while it goes on
-    uint64_t at_desc, at_named, at_bitmap;          // what desc, named and bitmap hold
+    uint64_t at_desc, at_named, at_bitmap, at_claimed;      // what those buffers hold
     struct {
         uint32_t ino;
-        uint16_t mode;
-        bool dir, broken;               // broken: a problem ended the walk of its blocks
-        uint64_t claimed, data;         // blocks it holds: all of them; the data alone
+        bool dir;
+        uint64_t claimed;               // blocks it holds, its tree's own among them
         uint64_t next;                  // the first logical block after the last data block
         uint64_t written;               // the same, over blocks that aren't "unwritten"
         uint64_t dir_blocks;            // a directory's size
-        uint32_t parent;                // from its ".."
         uint8_t dx_levels;
         uint16_t dx_count;
     } in;

@@ -239,9 +239,9 @@ goes back to its place with `fs_dir_seek()` (`src/fs`).
 
 - **`fscheck.c`** reads an ext4 volume of SOS's shape over a block-read callback, never lwext4,
   and says what is wrong, one structure at a time (`fscheck.h` lists what it judges and what it
-  can't). Nothing is written. Every loop is bounded by the volume: an inode's blocks may not add up
+  can't). Nothing is written. Every loop ends, and asks for a stop at each read: an inode's blocks may not add up
   to more than it has, and the nodes of an extent tree lie in disjoint ranges.
-- **`sd_check.c`** runs it on core 1 through the card-job frame, with about 27 KB of SRAM, and
+- **`sd_check.c`** runs it on core 1 through the card-job frame, with about 31 KB of SRAM, and
   leaves the result for the `sd-check` health row (`fullcheck_sd_set()`).
 - **Tests:** `tests/test_fscheck.c` damages one structure at a time with `e2fsck -fn` as the judge;
   `ramdisk_e2fsck()` runs the check on every image of every ext4 test; `fuzz_fscheck`.

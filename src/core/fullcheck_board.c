@@ -378,6 +378,11 @@ void fullcheck_sd_set(const fullcheck_sd_t *last) {
     sd_last = last ? *last : (fullcheck_sd_t){ .state = FULLCHECK_SD_NONE };
 }
 
+void fullcheck_sd_card(const uint8_t cid[16]) {
+    if (sd_last.state != FULLCHECK_SD_NONE && memcmp(sd_last.cid, cid, sizeof(sd_last.cid)) != 0)
+        fullcheck_sd_set(NULL);
+}
+
 health_step_t fullcheck_sd_step(void **state, bool cancel, health_result_t *out) {
     (void)state;
     if (!cancel)

@@ -153,8 +153,10 @@ void fullcheck_judge_sd(const fullcheck_sd_t *last, uint64_t now_us, health_resu
     unsigned long n = min < 120 ? min : min < 48 * 60 ? min / 60 : min / (24 * 60);
     const char *unit = min < 120 ? "min" : min < 48 * 60 ? "h" : "days";
     if (last->problems)
-        set(out, HEALTH_FAIL, "%lu problems, checked %lu %s ago: man sd",
-            (unsigned long)last->problems, n, unit);
+        set(out, HEALTH_FAIL, "%lu problem%s, checked %lu %s ago: man sd",
+            (unsigned long)last->problems, last->problems == 1 ? "" : "s", n, unit);
+    else if (last->error_flag)
+        set(out, HEALTH_WARN, "error flag set, no damage, checked %lu %s ago", n, unit);
     else
         set(out, HEALTH_PASS, "no damage in %lu inodes, checked %lu %s ago",
             (unsigned long)last->inodes, n, unit);

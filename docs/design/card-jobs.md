@@ -403,7 +403,8 @@ the journal") and isn't checked.
   volume as it is and says that some of what it reports may be only those changes: a card whose
   replay fails could be checked no other way.
 - **The `sd-check` health row** gives the last result since boot and its age, or that there was
-  none; a format or the card being taken out forgets it.
+  none; a format, or another card started in the socket (by its CID), forgets it. The error flag
+  without damage is a WARN.
 - **Block maps are read as well as extents.** `ext4_mkfs()` gives the journal and the root
   directory the old block map, so a checker of extents alone would report every card.
 - **The superblock's free counts aren't judged**, unlike this section's first draft: Linux leaves
@@ -425,7 +426,8 @@ card:
   padding bits past the end are set.
 - **Each inode in use**: mode, links not zero, size against its blocks, its sector count, the
   extent tree's headers, depths, counts and order (or the block map), and each run of blocks
-  inside the volume and clear of the groups' structures. Times are not checked.
+  inside the volume, clear of the groups' structures and in use by the bitmap. Times are not
+  checked.
 - **Each directory**: block structure (`rec_len`, `name_len`, alignment), inode numbers in
   range and in use, the entry's file type against the inode's mode, `.` and `..` first, no holes,
   the `dir_index` root and its nodes' limits, counts, order and targets.
@@ -434,8 +436,8 @@ It doesn't find blocks claimed by two inodes, blocks marked in use that nothing 
 (lost space), wrong link counts, or directories cut off from the root. Those need the full
 check.
 
-**Working memory:** six block buffers (two bitmaps, a table block, a tree node, a directory's
-block, a named inode's table block) and an index's node list: about 27 KB of SRAM.
+**Working memory:** seven block buffers (three bitmaps, a table block, a tree node, a directory's
+block, a named inode's table block) and an index's node list: about 31 KB of SRAM.
 
 ### 8.2 On the Plus 2 W: the full check (§13, 2)
 
@@ -467,8 +469,9 @@ and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
 
 - **As built:** `tests/test_fscheck.c`, and `ramdisk_e2fsck()` runs the check on every image of
   every ext4 test that e2fsck passes, the cut sweeps included: finding anything there fails the
-  test. One damage e2fsck passes over is reported: a tree node of the wrong depth, which the
-  kernel and lwext4 refuse.
+  test. Two kinds of damage that e2fsck passes over are reported: a tree node of the wrong depth,
+  which the kernel and lwext4 refuse, and a group in use flagged as never used (BLOCK_UNINIT),
+  whose bitmap lwext4 would make new and empty.
 - **The judge is `e2fsck -fn`.** Images are made by `ext4_mkfs()` with SOS's parameters, then
   damaged one structure at a time. Every damage that the full check reports, `e2fsck` reports
   too. The light check reports a subset of it.

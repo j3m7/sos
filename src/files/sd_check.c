@@ -58,6 +58,7 @@ static void run(card_job_t *job) {
     fscheck_result_t r = fscheck_run(c);
     result.problems = c->problems;
     result.inodes = c->inodes_used;
+    result.error_flag = c->error_flag;
     result.end_us = time_us_64();
     result.state = r == FSCHECK_DONE ? FULLCHECK_SD_DONE : FULLCHECK_SD_NONE;
     if (r == FSCHECK_REFUSED) {
@@ -122,6 +123,9 @@ void sd_check_command(shell_t *sh, bool force) {
     card_job_t *job = card_job_begin(sh, &check_ops, sizeof(check_work_t));
     if (!job)
         return;
+    sdcard_hold_card_t card;
+    sdcard_hold_card(&card);
+    memcpy(result.cid, card.cid, sizeof(result.cid));
     check_work_t *w = job->work;
     fscheck_t *c = &w->check;
     c->read = read_vol;

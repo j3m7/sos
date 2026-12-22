@@ -25,6 +25,8 @@ health_step_t fullcheck_sd_step(void **state, bool cancel, health_result_t *out)
 // The result it gives from now on, copied; NULL: none (the card was formatted or taken out).
 // Core 0.
 void fullcheck_sd_set(const fullcheck_sd_t *last);
+// The card started now, by its CID: another card's result is dropped. Core 0.
+void fullcheck_sd_card(const uint8_t cid[16]);
 
 #ifdef SOS_TEST_COMMANDS
 // `health fault ram once|twice` and `health fault image`: a fault for the next run of that

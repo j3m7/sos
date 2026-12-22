@@ -231,7 +231,10 @@ static DSTATUS card_initialize(void) {
     DSTATUS st = card_status();
     if (st & STA_NODISK)
         return st;
-    return card.init(&card);
+    st = card.init(&card);
+    if (!(st & STA_NOINIT))
+        fullcheck_sd_card((const uint8_t *)&card.state.CID);
+    return st;
 }
 
 static bool card_read(uint8_t *buf, uint32_t sector, uint32_t count) {
@@ -1837,13 +1840,13 @@ static void format_run(card_job_t *job) {
 // Core 0, once the hold has ended: a confirmed format mounts the card it made (#766) and makes
 // the layout. A failed one leaves the card unmounted by hand: nothing mounts half a format.
 static void format_after(shell_t *sh, bool failed) {
+    fullcheck_sd_set(NULL);                 // `sd check`'s last result was the old volume's
     if (failed) {
         if (sh)
             shell_printf(sh, "the card stays unmounted: format it again, or 'sd mount' it\n");
         return;
     }
     fs_unmount();                           // the layer's records start again (fs_format()'s end)
-    fullcheck_sd_set(NULL);                 // `sd check`'s last result was the old volume's
     unmounted_by_hand = false;
     // The mount and the layout's directories: one main-loop pass, so every block read and write
     // feeds the watchdog. Over ext4 a mkdir is about 18 block writes, 0.4 to 0.9 s a mkdir on
@@ -2209,7 +2212,7 @@ void sdcard_say_held(shell_t *sh) {
     say_card(sh, CARD_SAY_ASK, false);
 }
 
-// --- check (sd check [force], sd check fix) ------------------------------------------------------------
+// --- check (sd check [force], sd check fix) ----------------------------------------------------
 
 static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool fix = arg && !strcmp(arg, "fix");
@@ -2246,6 +2249,9 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
         say_card(sh, CARD_SAY_INFO, false);
         if (refused_kind)
             shell_printf(sh, REFUSED_INFO, refused_kind);
+        if (card_kind != KIND_LOCKED && !(card.state.m_Status & STA_NOINIT))
+            shell_printf(sh, "sd check: 'sd check force' checks an ext4 volume that can't be "
+                             "mounted\n");
         shell_job_failed(sh);
         return;
     }

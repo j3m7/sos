@@ -236,6 +236,12 @@ CASE(d_table_over_bitmap) { w32(desc(1) + 8, r32(desc(1))); }
 CASE(d_same_bitmaps) { w32(desc(1) + 4, r32(desc(1))); }
 CASE(bb_structure_free) { bit(blk(r32(desc(0))), r32(desc(0) + 8) + 3, false); }
 CASE(bb_block_used) { bit(blk(r32(desc(1))), 4000, true); }
+CASE(bb_file_free) {                    // the count agrees: only the file's own claim tells
+    bit(blk(r32(desc(0))), phys(plain, 3), false);
+    w16(desc(0) + 0x0C, r16(desc(0) + 0x0C) + 1u);
+}
+CASE(d_inodes_unused) { w8(desc(0) + 0x12, 1); }
+CASE(d_blocks_unused) { w8(desc(0) + 0x12, 2); }
 CASE(bb_padding) { bit(blk(r32(desc(1))), 32767, false); }
 CASE(ib_padding) { bit(blk(r32(desc(0) + 4)), 32767, false); }
 CASE(ib_unused_set) { bit(blk(r32(desc(1) + 4)), 8000, true); }
@@ -304,9 +310,14 @@ CASE(de_inode_reserved) { w32(leaf(), 5); }
 CASE(de_inode_free) { w32(leaf(), 16000); }
 CASE(de_second_dot) { w8(leaf() + 6, 1); w8(leaf() + 8, '.'); }
 
-// The one damage e2fsck passes over: it takes a node's depth from its parent, where the kernel and
-// lwext4 refuse the file (ext4_ext_check()).
-#define E2FSCK_MISSES "a node of the wrong depth"
+// The damage e2fsck passes over: a tree node's depth, which it takes from the parent where the kernel
+// and lwext4 refuse the file (ext4_ext_check()); and a group in use whose descriptor says its blocks
+// never were, whose bitmap lwext4 makes new, empty, at its next use (ext4_fs_init_block_bitmap()).
+#define WRONG_DEPTH "a node of the wrong depth"
+#define NEVER_USED "its blocks were never used"
+static bool e2fsck_misses(const char *text) {
+    return strstr(text, WRONG_DEPTH) || strstr(text, NEVER_USED);
+}
 
 static const struct {
     const char *name;
@@ -322,6 +333,9 @@ static const struct {
     C(d_same_bitmaps, "in a wrong place"),
     C(bb_structure_free, "shows its own structures free"),
     C(bb_block_used, "blocks free in its bitmap"),
+    C(bb_file_free, "is free by the bitmap"),
+    C(d_inodes_unused, "its inodes were never used"),
+    C(d_blocks_unused, NEVER_USED),
     C(bb_padding, "blocks past the volume's end free"),
     C(ib_padding, "inodes past its last one free"),
     C(ib_unused_set, "no kind of file"),
@@ -345,7 +359,7 @@ static const struct {
     C(e_over_table, "over a group's own structures"),
     C(e_over_gdt, "over a group's own structures"),
     C(t_child_magic, "no header"),
-    C(t_child_depth, E2FSCK_MISSES),
+    C(t_child_depth, WRONG_DEPTH),
     C(t_child_outside, "outside the volume"),
     C(t_order, "out of order"),
     C(t_same_child, "out of order"),
@@ -395,7 +409,7 @@ TEST(damaged) {
         int e = ramdisk_e2fsck(&rd, judged, sizeof judged);
         mend();
         if (n <= 0 || !strstr(said, cases[i].expect) || e == 0 ||
-            (e == RAMDISK_CHECK_DISAGREES && !strstr(said, E2FSCK_MISSES))) {
+            (e == RAMDISK_CHECK_DISAGREES && !e2fsck_misses(said))) {
             test_failures++;
             fprintf(stderr, "%s: %d problems, wanted '%s':\n%se2fsck: %d\n", cases[i].name, n,
                     cases[i].expect, said, e);
@@ -595,7 +609,7 @@ static void random_damage(unsigned from, unsigned seeds) {
         int e = ramdisk_e2fsck(&rd, judged, sizeof judged);
         mend();
         test_checks++;
-        if ((e == RAMDISK_CHECK_DISAGREES && !strstr(said, E2FSCK_MISSES)) || e < 0) {
+        if ((e == RAMDISK_CHECK_DISAGREES && !e2fsck_misses(said)) || e < 0) {
             test_failures++;
             fprintf(stderr, "random damage, seed %u: %s\n", s, judged);
         }

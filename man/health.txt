@@ -145,9 +145,11 @@ DESCRIPTION
                     script can run; SKIP when that is all the free memory.
                     Holds no gate
         sd-check    what the last 'sd check' of the unmounted card found and
-                    how long ago: PASS, or FAIL with the number of problems.
-                    SKIP when there was none since boot, or since the card
-                    was formatted or taken out. It reads nothing itself
+                    how long ago: PASS, FAIL with the number of problems, or
+                    WARN for the volume's error flag alone. SKIP when there
+                    was none since boot, or since a format or another card
+                    was started. It reads nothing itself, so after a swap
+                    it is the old card's until the new one is mounted
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs

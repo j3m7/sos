@@ -93,11 +93,14 @@ bool fullcheck_hash_matches(const bootkey_hash_t *h, const uint8_t computed[32])
 // §8). The row repeats it: the check itself needs the card unmounted, which no health run does.
 typedef struct {
     enum { FULLCHECK_SD_NONE, FULLCHECK_SD_DONE } state;
+    bool error_flag;                    // the volume's error flag was set
+    uint8_t cid[16];                    // the card's own identity (its CID register)
     uint32_t problems, inodes;
     uint64_t end_us;                    // since boot
 } fullcheck_sd_t;
 
-// SKIP when there was no check since boot, else PASS or FAIL with its age.
+// SKIP when there was no check since boot, else FAIL (damage), WARN (the error flag alone) or
+// PASS, with its age.
 void fullcheck_judge_sd(const fullcheck_sd_t *last, uint64_t now_us, health_result_t *out);
 
 #endif

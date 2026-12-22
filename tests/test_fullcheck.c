@@ -207,12 +207,20 @@ TEST(sd_last_check) {
     fullcheck_judge_sd(&last, 126 * min, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
     CHECK(is("no damage in 1234 inodes, checked 119 min ago"));
+    last.error_flag = true;
+    fullcheck_judge_sd(&last, 127 * min, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("error flag set, no damage, checked 2 h ago"));
+    last.problems = 1;
+    fullcheck_judge_sd(&last, 127 * min, &r);
+    CHECK(is("1 problem, checked 2 h ago: man sd"));
     last.problems = 3;
     fullcheck_judge_sd(&last, 127 * min, &r);
     CHECK_EQ(r.status, HEALTH_FAIL);
     CHECK(is("3 problems, checked 2 h ago: man sd"));
     // The longest it says fits the row whole.
     last.problems = 0;
+    last.error_flag = false;
     last.inodes = UINT32_MAX;
     last.end_us = 0;
     fullcheck_judge_sd(&last, 1000ull * 24 * 60 * min, &r);

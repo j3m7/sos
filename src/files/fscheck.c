@@ -167,6 +167,13 @@ static bool read_block(fscheck_t *c, uint64_t block, uint8_t *buf, const char *w
     return false;
 }
 
+// The same for a read made to look something up while an inode is checked: without it that
+// inode wasn't judged whole.
+static void unread(fscheck_t *c, const char *what) {
+    if (c->end != FSCHECK_STOPPED)
+        problem(c, "inode %u: not checked whole: %s can't be read", (unsigned)c->in.ino, what);
+}
+
 static bool shape_read(void *ctx, uint64_t off, void *out, size_t len) {
     fscheck_t *c = ctx;
     uint8_t *dst = out;
@@ -240,13 +247,17 @@ static bool group_get(fscheck_t *c, uint32_t g, group_t *gr) {
     return true;
 }
 
-// Does [start, start + len) touch a group's own structures?
+// Does [start, start + len) touch a group's own structures? Else its blocks must be in use by
+// their groups' bitmaps, which is said here: the next file written could take them.
 static bool hits_structures(fscheck_t *c, uint64_t start, uint64_t len) {
+    bool said = false;
     uint32_t last = (uint32_t)((start + len - 1) / BLOCKS_PER_GROUP);
     for (uint32_t g = (uint32_t)(start / BLOCKS_PER_GROUP); g <= last; g++) {
         group_t gr;
-        if (!group_get(c, g, &gr))
+        if (!group_get(c, g, &gr)) {
+            unread(c, "a group's descriptor");
             return false;
+        }
         uint64_t end = start + len;
         if (start < gr.first + gr.prefix && end > gr.first)
             return true;
@@ -255,14 +266,30 @@ static bool hits_structures(fscheck_t *c, uint64_t start, uint64_t len) {
              (gr.inode_bitmap >= start && gr.inode_bitmap < end) ||
              (start < (uint64_t)gr.inode_table + c->table_blocks && end > gr.inode_table)))
             return true;
+        if (!gr.placed || said)
+            continue;                           // its bitmap's place isn't known; said already
+        if (c->at_claimed != gr.block_bitmap) {
+            c->at_claimed = NOWHERE;
+            if (!read_sectors(c, (uint64_t)gr.block_bitmap * SPB, SPB, c->buf->claimed)) {
+                unread(c, "a block bitmap");
+                continue;
+            }
+            c->at_claimed = gr.block_bitmap;
+        }
+        uint64_t from = start > gr.first ? start : gr.first;
+        uint64_t to = end < gr.first + gr.blocks ? end : gr.first + gr.blocks;
+        for (uint64_t b = from; b < to && !said; b++)
+            if (!bit_set(c->buf->claimed, (uint32_t)(b - gr.first))) {
+                problem(c, "inode %u: its block %llu is free by the bitmap", (unsigned)c->in.ino,
+                        (unsigned long long)b);
+                said = true;
+            }
     }
     return false;
 }
 
 // The group's block bitmap against itself and its descriptor.
 static void group_blocks(fscheck_t *c, uint32_t g, const group_t *gr) {
-    if (gr->flags & BG_BLOCK_UNINIT)
-        return;                                 // no bitmap was ever written
     uint8_t *bm = c->buf->bitmap;
     c->at_bitmap = NOWHERE;
     if (!read_block(c, gr->block_bitmap, bm, "a block bitmap"))
@@ -278,6 +305,10 @@ static void group_blocks(fscheck_t *c, uint32_t g, const group_t *gr) {
     uint32_t free = 0;
     for (uint32_t i = 0; i < gr->blocks; i++)
         free += !bit_set(bm, i);
+    // Without group checksums the two "never used" flags mean nothing, and Linux passes over them;
+    // but lwext4 makes the bitmap new when it sees one, which frees whatever the group holds.
+    if ((gr->flags & BG_BLOCK_UNINIT) && free + gr->prefix + 2 + c->table_blocks < gr->blocks)
+        problem(c, "group %u: its descriptor says its blocks were never used", (unsigned)g);
     if (free != gr->free_blocks)
         problem(c, "group %u: %u blocks free in its bitmap, %u by its descriptor", (unsigned)g,
                 (unsigned)free, (unsigned)gr->free_blocks);
@@ -291,14 +322,14 @@ static void group_blocks(fscheck_t *c, uint32_t g, const group_t *gr) {
 
 // The group's inode bitmap, into buf->inodes. False: no inode of the group is to be checked.
 static bool group_inodes(fscheck_t *c, uint32_t g, const group_t *gr) {
-    if (gr->flags & BG_INODE_UNINIT)
-        return false;                           // never used
     uint8_t *bm = c->buf->inodes;
     if (!read_block(c, gr->inode_bitmap, bm, "an inode bitmap"))
         return false;
     uint32_t n = 0;
     for (uint32_t i = 0; i < c->inodes_per_group; i++)
         n += !bit_set(bm, i);
+    if ((gr->flags & BG_INODE_UNINIT) && n < c->inodes_per_group)
+        problem(c, "group %u: its descriptor says its inodes were never used", (unsigned)g);
     if (n != gr->free_inodes)
         problem(c, "group %u: %u inodes free in its bitmap, %u by its descriptor", (unsigned)g,
                 (unsigned)n, (unsigned)gr->free_inodes);
@@ -339,18 +370,22 @@ static const char *shown(char out[NAME_SHOWN + 4], const uint8_t *name, uint32_t
 typedef enum { NAMED_OK, NAMED_FREE, NAMED_UNKNOWN } named_t;
 
 // The mode of an inode that an entry names, and whether its group's bitmap has it in use.
-// UNKNOWN: its group or its block is damaged or unreadable, which is said where it is checked.
+// UNKNOWN: its group is damaged, which is said where that is checked, or a read failed, said here.
 static named_t named_inode(fscheck_t *c, uint32_t ino, uint16_t *mode) {
     uint32_t g = (ino - 1) / c->inodes_per_group, i = (ino - 1) % c->inodes_per_group;
     group_t gr;
-    if (!group_get(c, g, &gr) || !gr.placed)
+    if (!group_get(c, g, &gr)) {
+        unread(c, "a group's descriptor");
         return NAMED_UNKNOWN;
-    if (gr.flags & BG_INODE_UNINIT)
-        return NAMED_FREE;
+    }
+    if (!gr.placed)
+        return NAMED_UNKNOWN;
     if (c->at_bitmap != gr.inode_bitmap) {
         c->at_bitmap = NOWHERE;
-        if (!read_sectors(c, (uint64_t)gr.inode_bitmap * SPB, SPB, c->buf->bitmap))
+        if (!read_sectors(c, (uint64_t)gr.inode_bitmap * SPB, SPB, c->buf->bitmap)) {
+            unread(c, "an inode bitmap");
             return NAMED_UNKNOWN;
+        }
         c->at_bitmap = gr.inode_bitmap;
     }
     if (!bit_set(c->buf->bitmap, i))
@@ -358,8 +393,10 @@ static named_t named_inode(fscheck_t *c, uint32_t ino, uint16_t *mode) {
     uint64_t block = (uint64_t)gr.inode_table + i / INODES_PER_BLOCK;
     if (c->at_named != block) {
         c->at_named = NOWHERE;
-        if (!read_sectors(c, block * SPB, SPB, c->buf->named))
+        if (!read_sectors(c, block * SPB, SPB, c->buf->named)) {
+            unread(c, "an inode table's block");
             return NAMED_UNKNOWN;
+        }
         c->at_named = block;
     }
     *mode = le16(c->buf->named + i % INODES_PER_BLOCK * INODE_SIZE + I_MODE);
@@ -426,8 +463,6 @@ static void entry(fscheck_t *c, uint64_t lblk, uint32_t at, const uint8_t *e) {
             problem(c, "directory %u: its '.' names inode %u", (unsigned)c->in.ino, (unsigned)ino);
             return;
         }
-        if (second)
-            c->in.parent = ino;
         if (second && c->in.ino == ROOT_INO && ino != ROOT_INO)
             problem(c, "the root directory's '..' names inode %u", (unsigned)ino);
     } else {
@@ -549,7 +584,6 @@ static bool claim(fscheck_t *c, uint64_t lblk, uint64_t block, uint64_t len, boo
             return false;
         }
     }
-    c->in.data += len;
     c->in.next = lblk + len;
     if (written)
         c->in.written = lblk + len;
@@ -680,7 +714,6 @@ static void inode(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
     c->inodes_used++;
     memset(&c->in, 0, sizeof c->in);
     c->in.ino = ino;
-    c->in.mode = mode;
     c->in.dir = type == MODE_DIR;
     c->directories += c->in.dir;
     if (!type_of(mode)) {
@@ -782,7 +815,7 @@ static fscheck_result_t start(fscheck_t *c, uint8_t sb[SB_SIZE]) {
     c->groups = c->inodes_total = c->inodes_expected = c->inodes_used = c->directories = 0;
     c->blocks = 0;
     c->end = FSCHECK_DONE;
-    c->at_desc = c->at_named = c->at_bitmap = NOWHERE;
+    c->at_desc = c->at_named = c->at_bitmap = c->at_claimed = NOWHERE;
     c->part_start = 0;
     c->part_sectors = c->volume_sectors;
     if (!read_sectors(c, 0, 1, c->buf->desc))

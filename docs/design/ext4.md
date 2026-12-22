@@ -1394,7 +1394,7 @@ dev-1 away.
   uses 0, which is a real date over ext4. Changed since: such an entry gets the time of
   extraction and `tar x` says so once (archives.md §6.5).
 - **The health check's `sd-check` row** is still skipped with `not checked: not in the ext4
-  build yet`. It stays so until the on-board check exists (decision §12, 48).
+  build yet`. Changed since: it gives the last `sd check`'s result (decision §12, 48).
 - **The log's readers across a rotation** did two things, in different runs: on dev-3's
   encrypted card the reader got `read error: the text can't be read past here`; on dev-1 and on
   dev-3's plain card the pager went on showing the lines it had already read. The case passes
