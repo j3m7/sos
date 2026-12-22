@@ -94,7 +94,7 @@ A new module, `core/clocks.c` (the arithmetic, tested on the host) and `core/clo
 hardware):
 
 1. **Boot** starts at 150 MHz, as now: the settings aren't readable yet.
-2. **Right after `settings_init()`**, `clocks_apply()` switches: the system PLL and `clk_peri`, then
+2. **Right after `settings_init()`**, `clocks_boot()` switches: the system PLL and `clk_peri`, then
    the UART console's baud rate, then the PSRAM's timing. This is before the glitch detector is
    armed, which could take the switch for an attack, and before Wi-Fi and the card start. The PSRAM
    is slowed first, to a timing that holds at every clock on the way; it already holds the heap
@@ -126,15 +126,16 @@ flash:
 | `good`: a trial passed | switch |
 
 - **A trial passes** after 180 s up, the glitch detector's own measure of a stable run, if the Wi-Fi
-  chip's driver started: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
-- **If the driver doesn't start** at any clock but 150 MHz, in a trial or on a `good` one, `tried` is
-  saved and the board resets at once, and so comes back at 150 MHz: it would otherwise run on with no
+  chip has started by then: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
+- **If the chip hasn't started** after 180 s at any clock but 150 MHz, in a trial or on a `good` one,
+  after the retries `net/wifi.c` makes, `tried` is saved and the board resets, and so comes back at 150 MHz: it would otherwise run on with no
   way in but the console. A network that can't be joined isn't counted, as that is seldom the clock.
-- **`reboot` during a trial** saves `new` again: asked for, so not a failure.
+- **`reboot` or `poweroff` during a trial** saves `new` again: asked for, so not a failure.
 - **`tried` stays**, across reboots and power cycles, until `clocks sys` is given again. `clocks`
-  ("218 MHz didn't pass its trial"), the `clocks` check of `health` (WARN) and the log show it.
+  ("218 MHz failed"), the `clocks` check of `health` (WARN) and the log show it. The first boot after
+  the failure also logs why, from the marker below.
 - **A `good` clock that starts to fail** (a hotter room, a weaker supply): a marker in `powman`
-  scratch register 6, written before the switch and cleared after 180 s or by `reboot`. A boot that
+  scratch register 6, written before the switch and cleared after 180 s, or by `reboot` or `poweroff`. A boot that
   finds it after a watchdog, fault or glitch detector reset stays at 150 MHz, saves `tried`, and logs
   why. A reset by the debugger or the USB loader doesn't count. A brownout isn't caught here.
 

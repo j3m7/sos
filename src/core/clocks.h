@@ -96,10 +96,9 @@ unsigned clocks_wifi_divider(unsigned sys_mhz, unsigned max_mhz);
 
 // On the board (clocks_board.c), in this order from main():
 void clocks_boot(void);                 // after settings_init(): switches, if the setting says so
-void clocks_radio(bool started);        // after the Wi-Fi driver's start
-void clocks_poll(void);                 // every pass: a stable run passes the trial
+void clocks_poll(void);                 // every pass: a stable run, with Wi-Fi's chip up, passes the trial
 void clocks_reboot(void);               // before a reboot that was asked for
-// The clock that didn't pass its trial, so that this run is at 150 MHz; 0: none.
+// The clock that failed, so that this run is at 150 MHz; 0: none.
 unsigned clocks_failed_mhz(void);
 
 struct shell;

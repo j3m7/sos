@@ -154,7 +154,7 @@ static health_step_t check_clocks(void **state, bool cancel, health_result_t *ou
     hwtest_judge_clocks(c, sizeof(c) / sizeof(c[0]), lposc, out);
     if (out->status == HEALTH_PASS && clocks_failed_mhz()) {
         out->status = HEALTH_WARN;
-        snprintf(out->text, sizeof(out->text), "sys at 150: %u MHz didn't pass its trial (clocks)",
+        snprintf(out->text, sizeof(out->text), "sys at 150: %u MHz failed (clocks)",
                  clocks_failed_mhz());
     }
     return HEALTH_DONE;

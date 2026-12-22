@@ -384,7 +384,6 @@ int main(void) {
     bool radio = cyw43_arch_init_with_country(wifi_country_code()) == 0;
 #endif
     board_radio_set(radio);
-    clocks_radio(radio);                // resets, back to 150 MHz, if it failed at a faster clock
     if (radio)
         wifi_start();                   // connects in the background; the console works meanwhile
     else

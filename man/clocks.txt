@@ -55,8 +55,11 @@ THE SYSTEM CLOCK
     board resets before that, for whatever reason, or its Wi-Fi chip or a boot
     check fails, the board goes back to 150 MHz by itself and stays there, also
     after a power cycle, until 'clocks sys' is given again. 'clocks', the
-    'clocks' check of 'health' and the log say so. 'reboot' within the 3 minutes
-    isn't a failure: the trial starts over.
+    'clocks' check of 'health' and the log say so. 'reboot' or 'poweroff' within
+    the 3 minutes isn't a failure: the trial starts over at the next boot.
+
+    The Wi-Fi chip is judged at the end of the 3 minutes: if it doesn't start,
+    the board resets then. A network that can't be joined doesn't count.
 
     A clock that passed is given up in the same way if a later run crashes
     within 3 minutes of its boot, or its Wi-Fi chip doesn't start.

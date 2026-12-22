@@ -74,6 +74,9 @@ int wifi_iovar_set(const char *name, uint32_t value);
 // True while associated and holding an IP address.
 bool wifi_up(void);
 
+// The chip itself has started (its firmware runs), whether or not it is on a network.
+bool wifi_chip_up(void);
+
 // The networks around, for Tab at an SSID question. wifi_names_start() starts collecting the
 // names every scan hears (and a scan, unless one is running; it takes about 0.5 s);
 // wifi_names_each() calls fn with them so far, strongest first, and says whether the scan is

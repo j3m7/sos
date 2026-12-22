@@ -16,7 +16,6 @@
 #include "hardware/structs/qmi.h"
 #include "hardware/sync.h"
 #include "hardware/uart.h"
-#include "hardware/watchdog.h"
 #include "pico/cyw43_driver.h"
 #include "pico/stdlib.h"
 
@@ -25,6 +24,8 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/resetwhy.h"
+#include "core/wdog.h"
+#include "net/wifi.h"
 #include "core/settings.h"
 #include "shell/shell.h"
 #include "time/rtc.h"
@@ -47,12 +48,13 @@
 // POWMAN scratch 6 (glitchdet.c lists who has the others): the clock over 150 MHz this run was
 // started at, until the run is stable. A watchdog, fault or glitch detector reset keeps it.
 #define REG_MARKER   (powman_hw->scratch[6])
-#define MAGIC_MARKER 0x434b0000u        // "CK"
+#define MAGIC_MARKER 0x434b0000u        // "CK"; below it gave_up_t, then the MHz, a byte each
+#define MARKER_WHY_LSB 8
 
 static unsigned running_mhz = CLOCKS_DEFAULT_SYS_MHZ;
 static unsigned wifi_div = CYW43_PIO_CLOCK_DIV_INT;
 static uint8_t used_psram, used_wifi;   // the settings this boot used
-static bool on_trial, settled;
+static bool on_trial, settled, giving_up;
 
 // --- the switch, once, at boot -------------------------------------------------------------------
 
@@ -118,36 +120,46 @@ static bool crashed(void) {
     }
 }
 
+// Why a run was given up. In the marker, for the next boot to log: no log file is open yet when most
+// of these happen, and the log in RAM goes with the reset.
+typedef enum { GAVE_UP_NOT, GAVE_UP_CLOCKS, GAVE_UP_PSRAM, GAVE_UP_TRNG, GAVE_UP_WIFI } gave_up_t;
+static const char *const gave_up_words[] = {
+    [GAVE_UP_CLOCKS] = "the 'clocks' check failed",
+    [GAVE_UP_PSRAM] = "the 'psram' check failed",
+    [GAVE_UP_TRNG] = "the 'trng' check failed",
+    [GAVE_UP_WIFI] = "the Wi-Fi chip didn't start",
+};
+
 // This run can't go on at its clock: back to 150 MHz, by a reset. Only once the setting says that
 // the clock failed, or this would go round for ever; if that can't be saved, the board runs on.
-static void give_up(const char *why) {
+static void give_up(gave_up_t why) {
     settings()->sys_clock = clocks_sys_store(running_mhz, CLOCKS_TRIED);
     if (!on_trial && !settings_save())          // on trial it is saved so already
         return;
-    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "clocks: %s at %u MHz: resetting, to run at 150", why,
-            running_mhz);
+    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "clocks: %s at %u MHz: resetting, to run at 150",
+            gave_up_words[why], running_mhz);
+    giving_up = true;
+    REG_MARKER = MAGIC_MARKER | (uint32_t)why << MARKER_WHY_LSB | running_mhz;
     stdio_flush();
-    sleep_ms(100);
-    REG_MARKER = 0;
-    watchdog_reboot(0, 0, 0);
-    for (;;)
-        tight_loop_contents();
+    wdog_reboot();
 }
 
 void clocks_boot(void) {
     sos_config_t *c = settings();
     uint32_t reg = REG_MARKER;
-    unsigned marker = (reg & 0xffff0000u) == MAGIC_MARKER ? reg & 0xffffu : 0;
+    unsigned marker = (reg & 0xffff0000u) == MAGIC_MARKER ? reg & 0xffu : 0;
+    unsigned why = marker ? reg >> MARKER_WHY_LSB & 0xffu : GAVE_UP_NOT;
     REG_MARKER = 0;
     used_psram = c->psram_clock;
     used_wifi = c->wifi_clock;
     clocks_boot_t b = clocks_boot_decide(CAN_SET_SYS ? c->sys_clock : 0, marker, crashed());
-    if (b.failed_now)
-        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "clocks: the last run, at %u MHz, ended in a crash "
-                "soon after boot: at 150 MHz until 'clocks sys' sets it again", marker);
-    else if (CAN_SET_SYS && clocks_sys_proof(c->sys_clock) == CLOCKS_TRIED)
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "clocks: sys: %u MHz didn't pass its trial: running "
-                "at 150 MHz until 'clocks sys' sets it again", clocks_sys_mhz(c->sys_clock));
+    // Why, if the run that failed was the last one: later boots say only that it did.
+    const char *cause = why && why < count_of(gave_up_words) ? gave_up_words[why]
+                        : marker && crashed() ? resetwhy_name(resetwhy()) : NULL;
+    if (b.failed_now || (CAN_SET_SYS && clocks_sys_proof(c->sys_clock) == CLOCKS_TRIED))
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "clocks: sys: %u MHz failed%s%s%s: running at 150 "
+                "MHz until 'clocks sys' sets it again", clocks_sys_mhz(c->sys_clock),
+                cause ? " (" : "", cause ? cause : "", cause ? ")" : "");
     if (CAN_SET_SYS && b.store != c->sys_clock) {
         uint8_t was = c->sys_clock;
         c->sys_clock = b.store;
@@ -168,11 +180,14 @@ void clocks_boot(void) {
                 on_trial ? ", on trial for its first 3 minutes" : "");
         // Passed at 150 MHz a moment ago (health_boot()): again at this clock, before anything uses
         // the memory or a random number made at it.
-        static const char *const again[] = {"clocks", "psram", "trng"};
-        for (unsigned i = 0; i < sizeof(again) / sizeof(again[0]); i++) {
-            health_run_now(again[i]);
-            if (health_failing(again[i]))
-                give_up(again[i]);
+        static const struct {
+            const char *name;
+            gave_up_t why;
+        } again[] = {{"clocks", GAVE_UP_CLOCKS}, {"psram", GAVE_UP_PSRAM}, {"trng", GAVE_UP_TRNG}};
+        for (unsigned i = 0; i < count_of(again); i++) {
+            health_run_now(again[i].name);
+            if (health_failing(again[i].name))
+                give_up(again[i].why);
         }
     }
 #if SOS_BOARD_PLUS2
@@ -197,12 +212,6 @@ static bool setting_is_ours(void) {
            clocks_sys_proof(settings()->sys_clock) == (on_trial ? CLOCKS_TRIED : CLOCKS_GOOD);
 }
 
-void clocks_radio(bool started) {
-    // It would run on with no way in but the console.
-    if (!started && running_mhz != CLOCKS_DEFAULT_SYS_MHZ)
-        give_up("the Wi-Fi chip's driver didn't start");
-}
-
 void clocks_poll(void) {
     if (settled || running_mhz == CLOCKS_DEFAULT_SYS_MHZ)
         return;
@@ -213,6 +222,10 @@ void clocks_poll(void) {
     }
     settled = true;
     REG_MARKER = 0;
+    // The chip itself, not the network: wifi.c has tried to start it several times by now. With it
+    // down the board would run on with no way in but the console, also after a power cycle.
+    if (setting_is_ours() && !wifi_chip_up())
+        give_up(GAVE_UP_WIFI);
     if (!on_trial || !setting_is_ours())
         return;
     settings()->sys_clock = clocks_sys_store(running_mhz, CLOCKS_GOOD);
@@ -222,6 +235,8 @@ void clocks_poll(void) {
 }
 
 void clocks_reboot(void) {
+    if (giving_up)
+        return;
     REG_MARKER = 0;
     if (on_trial && !settled && setting_is_ours()) {    // asked for: the trial starts over
         settings()->sys_clock = clocks_sys_store(running_mhz, CLOCKS_NEW);
@@ -273,9 +288,9 @@ static void show(shell_t *sh) {
     unsigned asked = clocks_sys_mhz(c->sys_clock);
     char note[48] = "";
     if (clocks_failed_mhz())
-        snprintf(note, sizeof(note), "%u MHz didn't pass its trial", asked);
-    else if (asked != running_mhz || (asked != CLOCKS_DEFAULT_SYS_MHZ &&
-                                      clocks_sys_proof(c->sys_clock) == CLOCKS_NEW))
+        snprintf(note, sizeof(note), "%u MHz failed", asked);
+    else if (CAN_SET_SYS && (asked != running_mhz || (asked != CLOCKS_DEFAULT_SYS_MHZ &&
+                                      clocks_sys_proof(c->sys_clock) == CLOCKS_NEW)))
         snprintf(note, sizeof(note), "%u MHz at the next boot", asked);
     else if (on_trial)
         snprintf(note, sizeof(note), "on trial");

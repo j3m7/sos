@@ -2609,6 +2609,7 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
     // the line below said it was safe.
     sdcard_unmount_by_hand("poweroff");
 #endif
+    clocks_reboot();                    // a power cut from here on is no sign against the clock
     if (!p->halt) {
         if (lost)
             shell_job_failed(sh);
