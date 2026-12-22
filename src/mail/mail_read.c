@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "core/heap.h"
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/holds.h"
@@ -98,9 +99,7 @@ typedef struct {
     const fs_cred_t *who;               // the account's owner's (mail_ref_t), for every read
     char account[MAIL_SPEC_MAX];        // as the shell typed it
     char maildir[MAIL_SYNC_PATH_MAX];
-    char state[MAIL_SYNC_PATH_MAX];     // the state file (2d: written back by the changes)
-    uint8_t *raw;                       // the file's bytes as read, and room to write it back
-    size_t raw_cap;
+    char state[MAIL_SYNC_PATH_MAX];     // the state file (2d: what the changes work on)
     tzrule_t tz;
     uint32_t i;                         // records left to show (newest first)
     // `mail list` only (#961): <folder>.idx, open while the list walks it from its end (its UIDs
@@ -137,8 +136,9 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
         return NULL;
     }
     fs_file_t f;                            // where the FIL was
-    if (fs_open(&f, who, state, FS_O_READ) != FS_OK) {
-        shell_eprintf(sh, "%s: the folder's state can't be read\n", cmd);
+    fs_err_t err = fs_open(&f, who, state, FS_O_READ);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "%s: the folder's state can't be read: %s\n", cmd, fs_strerror(err));
         shell_job_failed(sh);
         return NULL;
     }
@@ -163,18 +163,26 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
         memset(j, 0, need);
     else {
         fs_close(&f);
-        shell_eprintf(sh, "%s: not enough free memory for the folder's state (%u KB)\n", cmd,
-                      (unsigned)((need + 1023) / 1024));
+        shell_eprintf(sh, "%s: not enough free memory for the folder's state (%u KB needed, "
+                          "%u KB free)\n", cmd,
+                      (unsigned)((need + heap_reserve() + 1023) / 1024),   // the block takes both
+                      (unsigned)(heap_free() / 1024));
         shell_job_failed(sh);
         return NULL;
     }
     uint8_t *raw = (uint8_t *)&j->recs[n];
     size_t got = 0;
-    fs_err_t err = fs_read(&f, raw, (size_t)size, &got);
+    err = fs_read(&f, raw, (size_t)size, &got);
     fs_close(&f);
+    if (err != FS_OK) {
+        heap_release(HEAP_MAIL, j);
+        shell_eprintf(sh, "%s: the folder's state can't be read: %s\n", cmd, fs_strerror(err));
+        shell_job_failed(sh);
+        return NULL;
+    }
     j->st.cap = n;
     j->st.r = j->recs;
-    if (err != FS_OK || mail_fstate_parse(raw, got, &j->st) != NULL) {
+    if (mail_fstate_parse(raw, got, &j->st) != NULL) {
         heap_release(HEAP_MAIL, j);
         shell_eprintf(sh, "%s: the folder's state isn't valid; sync it again\n", cmd);
         shell_job_failed(sh);
@@ -183,8 +191,6 @@ static list_job_t *load(shell_t *sh, const char *cmd, const char *account, const
     j->who = who;
     snprintf(j->account, sizeof(j->account), "%s", account);
     snprintf(j->state, sizeof(j->state), "%s", state);
-    j->raw = raw;
-    j->raw_cap = (size_t)size;
     mail_folder_maildir(&ref, mapped, j->maildir, sizeof(j->maildir));
     j->tz = *tzshow_rule();     // the saved zone as the listing starts (UTC if none, #672)
     j->i = j->st.n;
@@ -405,8 +411,16 @@ void mail_list_cmd(shell_t *sh, const char *account, const char *folder) {
 // As the account's owner (j->who), for the folder as it was loaded: a folder
 // another shell's sync resets between the load and the change refuses it, rather than the number
 // resolved here naming another message.
-static mail_change_t change_of(shell_t *sh, const list_job_t *j) {
-    (void)sh;
+// change.c loads the state itself, so *job gives back its records and the file's bytes first: one
+// copy at a time (#1370). A record of it is gone from here on (copy what is needed before); its
+// head stays, with the paths the change points to, until the caller releases *job.
+static mail_change_t change_of(list_job_t **job) {
+    list_job_t *j = *job;
+    j->st.n = j->st.cap = 0;
+    j->st.r = NULL;
+    list_job_t *head = heap_realloc(HEAP_MAIL, j, sizeof(*j));
+    if (head)                               // (never refused to a smaller block; else kept whole)
+        *job = j = head;
     mail_change_t c = {.who = j->who, .maildir = j->maildir, .state_file = j->state,
                        .uidvalidity = j->st.uidvalidity};
     return c;
@@ -501,18 +515,24 @@ void mail_read_cmd(shell_t *sh, const char *account, const char *number, const c
     list_job_t *j = load(sh, "mail read", account, folder);
     mail_rec_t *r = j ? message(sh, "mail read", j, number) : NULL;
     char path[MAIL_SYNC_PATH_MAX];
-    bool ok = r != NULL;
-    if (ok && !(r->state & MAIL_REC_HEADER_ONLY)) {         // read: \Seen (not a header only)
-        mail_change_t c = change_of(sh, j);
-        uint32_t uid = r->uid;
-        mail_change_flag(&c, uid, IMAP_FLAG_SEEN, true);
-        heap_release(HEAP_MAIL, j);                         // its file's name may have changed
-        j = load(sh, "mail read", account, folder);
-        r = j ? mail_fstate_find(&j->st, uid) : NULL;
-        ok = r != NULL;
+    bool ok = r != NULL, header_only = false;
+    if (ok) {
+        mail_rec_t was = *r, now = was;                     // change_of() gives r back
+        header_only = (was.state & MAIL_REC_HEADER_ONLY) != 0;
+        now.name_flags = (uint8_t)(seen_flags(&was) & 0x1f);
+        if (!header_only && !(now.name_flags & IMAP_FLAG_SEEN)) {   // read: \Seen
+            now.name_flags |= IMAP_FLAG_SEEN;
+            mail_change_t c = change_of(&j);
+            const char *why = mail_change_flag(&c, was.uid, IMAP_FLAG_SEEN, true);
+            // The message is shown all the same. Said before the pager takes the alternate
+            // screen: the line is there when it closes (and at once in a line with stages).
+            if (why)
+                shell_eprintf(sh, "mail read: not marked seen: %s\n", why);
+        }
+        // Its file: under its new name if the change got as far as the rename, refused or not.
+        ok = (msg_file(j, &now, path, sizeof(path)) && there(j->who, path)) ||
+             msg_file(j, &was, path, sizeof(path));
     }
-    ok = ok && msg_file(j, r, path, sizeof(path));
-    bool header_only = ok && (r->state & MAIL_REC_HEADER_ONLY);
     heap_release(HEAP_MAIL, j);
     if (!ok) {
         mail_lock_release();
@@ -550,8 +570,9 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
     list_job_t *j = load(sh, "mail flag", account, folder);
     mail_rec_t *r = j ? message(sh, "mail flag", j, number) : NULL;
     if (r) {
-        mail_change_t c = change_of(sh, j);
-        if (said(sh, "mail flag", mail_change_flag(&c, r->uid, words[w].flag, words[w].value)))
+        uint32_t uid = r->uid;
+        mail_change_t c = change_of(&j);
+        if (said(sh, "mail flag", mail_change_flag(&c, uid, words[w].flag, words[w].value)))
             shell_printf(sh, "mail: message %s %s; sent at the next sync\n", number, what);
     }
     heap_release(HEAP_MAIL, j);
@@ -598,7 +619,7 @@ static void delete_answer(shell_t *sh, char *answer, void *arg) {
     list_job_t *j = load(sh, "mail delete", asks[k].account,
                          asks[k].has_folder ? asks[k].folder : NULL);
     if (j) {
-        mail_change_t c = change_of(sh, j);
+        mail_change_t c = change_of(&j);
         if (said(sh, "mail delete",
                  mail_change_delete_permanent(&c, asks[k].uid, asks[k].uidvalidity)))
             shell_printf(sh, "mail: deleted here; deleted for good on the server at the next "
@@ -628,8 +649,9 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
         return;
     }
     if (r) {
-        mail_change_t c = change_of(sh, j);
-        if (said(sh, "mail delete", mail_change_delete(&c, r->uid)))
+        uint32_t uid = r->uid;
+        mail_change_t c = change_of(&j);
+        if (said(sh, "mail delete", mail_change_delete(&c, uid)))
             shell_printf(sh, "mail: message %s deleted here; moved to Trash at the next sync\n",
                          number);
     }
@@ -655,7 +677,7 @@ bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint3
     list_job_t *j = load(sh, "mail move", account, folder);
     bool ok = false;
     if (j) {
-        mail_change_t c = change_of(sh, j);
+        mail_change_t c = change_of(&j);
         c.uidvalidity = uidvalidity;        // the folder as it was when the message was chosen
         ok = said(sh, "mail move", mail_change_move(&c, uid, target));
     }

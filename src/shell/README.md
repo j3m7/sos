@@ -386,4 +386,6 @@ In a line its output may be another command's input or a file, so:
   arguments; without either, print its usage. A command that asks a question or enters raw mode
   is refused in such a line.
 - Pace a job's output with `shell_write_space()`, not the channel's own room: it is the ring's
-  room in a chain and `SHELL_FILE_SPACE` for `>`.
+  room in a chain and `SHELL_FILE_SPACE` for `>`. To wait for one message's room use
+  `shell_job_room()`, never a comparison of your own: an output may never offer that much
+  (cron's offers 480), and it then asks for no more than the output has when empty.

@@ -214,7 +214,9 @@ state file that is there but can't be read (anything but "no such file") fails t
 because starting again would save an empty table over local changes not yet pushed. A broken
 one still starts again. The local commands (`read`, `flag`, `delete`, `move`) load the state
 and change it within one call, with no wait in between. After a wait (`delete`'s question,
-`move`'s LIST) they load it again, so they need no generation of their own.
+`move`'s LIST) they load it again, so they need no generation of their own. The command's lookup
+and the change (`change.c`) each load the state; the lookup's records are given back before the
+change loads its own, so one copy is held at a time (#1370).
 
 Cost at the default cap of 500 on dev-1: from phase 0's figures, about 0.25 s of card time a
 message for the first sync (~2 minutes for 500, plus the download), and only new messages after
@@ -349,7 +351,9 @@ board's one mail lock, so a sync never reads a state another command is changing
 
 - `mail read <account> <n> [folder]`: as in 2c, and marks the message `\Seen` if it wasn't (one
   flag change, below: a rename and two state saves, about half a second). Not for a header-only
-  message: its text hasn't been read.
+  message: its text hasn't been read. If the change is refused (no memory, the card), the message
+  is shown all the same, and `mail read: not marked seen: <why>` is on the screen when the pager
+  closes.
 - `mail flag <account> <n> [un]seen|[un]flagged [folder]`.
 - `mail delete <account> <n> [folder]`: P3, to Trash at the next sync.
 - `mail move <account> <n> <to-folder> [folder]`: to another folder at the next sync.

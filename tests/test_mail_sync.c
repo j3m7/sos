@@ -1427,6 +1427,36 @@ TEST(a_changed_card_is_never_written) {
     with_gen = false;
 }
 
+// The card's reason in the words of fs_strerror() (#1371): what to do about a read-only card, and
+// memory the file system hasn't got.
+static const struct {
+    fs_err_t err;
+    const char *words;
+} reasons[] = {
+    {FS_ROFS, "the card is read-only after an error: sd unmount, then sd mount"},
+    {FS_NOMEM, "not enough memory for the file system"},
+    {FS_BUSY, "in use by another command"},
+    {FS_STALE, "The file/directory object is invalid"},
+};
+
+TEST(a_refused_write_says_the_cards_reason) {
+    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
+        fresh_card();
+        add(1, 0, "a");
+        fs_mem_fail(FS_MEM_WRITE, 1, reasons[i].err);       // the message's file
+        CHECK_EQ(sync_once(false), MAIL_SYNC_DONE);
+        const char *why = mail_sync_stats(y)->stop_why;
+        CHECK(why && !strcmp(why, reasons[i].words));
+        fresh_card();
+        add(1, 0, "a");
+        fs_mem_fail(FS_MEM_RENAME, 2, reasons[i].err);      // the message's is the 1st: the state's
+        CHECK_EQ(sync_once(false), MAIL_SYNC_FAILED);
+        char want[160];
+        snprintf(want, sizeof(want), "the folder's state can't be saved: %s", reasons[i].words);
+        CHECK(!strcmp(mail_sync_error(y), want));
+    }
+}
+
 // A state file that's there but can't be read fails the folder; it doesn't start again (an
 // empty state saved over it would lose local changes not yet pushed).
 TEST(an_unreadable_state_fails_the_folder) {
@@ -2282,6 +2312,7 @@ int main(int argc, char **argv) {
     RUN(a_sync_goes_as_its_cred);
     RUN(a_changed_card_is_never_written);
     RUN(an_unreadable_state_fails_the_folder);
+    RUN(a_refused_write_says_the_cards_reason);
     RUN(batches_of_messages);
     RUN(a_batch_is_of_one_kind);
     RUN(lies_within_a_batch);

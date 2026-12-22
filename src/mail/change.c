@@ -28,9 +28,6 @@ static const char NOT_FLAG[] = "not a flag that can be changed";
 static const char RESET[] = "the folder was reset since";
 static const char NOT_DELETED[] = "that message isn't marked deleted";
 
-// Not final: the card may read it at the next try (a kept \Answered mark waits, #915).
-static const char UNREADABLE[] = "the folder's state can't be opened now";
-
 bool mail_change_final(const char *why) {
     return why == NOT_SYNCED || why == STATE_BAD || why == NO_SUCH || why == NOT_FLAG ||
            why == RESET ||
@@ -47,9 +44,11 @@ typedef struct {
 static loaded_t *load(const fs_cred_t *who, const char *state_file, const char **why) {
     fs_file_t f;                // where the FIL was
     fs_err_t opened = fs_open(&f, who, state_file, FS_O_READ);
-    if (opened != FS_OK) {      // only no file is final: the card's errors may pass (#915)
-        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR ? NOT_SYNCED
-                                                                               : UNREADABLE;
+    if (opened != FS_OK) {      // only no file is final: the card's errors may pass, and a kept
+                                // \Answered mark waits for that (#915)
+        *why = opened == FS_NOENT || opened == FS_NOPATH || opened == FS_NOTDIR
+                   ? NOT_SYNCED
+                   : fs_strerror(opened);
         return NULL;
     }
     uint64_t size = fs_size(&f);
@@ -79,7 +78,7 @@ static loaded_t *load(const fs_cred_t *who, const char *state_file, const char *
     fs_close(&f);
     if (err != FS_OK || mail_fstate_parse(l->raw, got, &l->st) != NULL) {
         heap_release(HEAP_MAIL, l);
-        *why = STATE_BAD;
+        *why = err != FS_OK ? fs_strerror(err) : STATE_BAD;     // not read: may pass too
         return NULL;
     }
     return l;
@@ -103,7 +102,7 @@ static const char *staged_write(const fs_cred_t *who, const char *path, const vo
             stage_abort(stage);
     }
     heap_release(HEAP_MAIL, stage);
-    return err == FS_OK ? NULL : "the change can't be written to the card";
+    return err == FS_OK ? NULL : fs_strerror(err);
 }
 
 static const char *save(const mail_change_t *c, loaded_t *l) {
@@ -300,16 +299,20 @@ const char *mail_targets_add(const fs_cred_t *who, const char *targets_file, con
     // (FS_NOTDIR; FS_NOPATH for a directory missing).
     fs_err_t ofr = fs_open(f, who, targets_file, FS_O_READ);
     if (ofr != FS_OK && ofr != FS_NOENT && ofr != FS_NOPATH && ofr != FS_NOTDIR) {
-        why = "the move targets file can't be read";
+        why = fs_strerror(ofr);
         goto out;
     }
     if (ofr == FS_OK) {
         uint64_t size = fs_size(f);
         size_t got = 0;
-        fs_err_t err = size <= MAIL_TARGETS_FILE_MAX ? fs_read(f, text, (size_t)size, &got)
-                                                     : FS_ACCES;
+        bool fits = size <= MAIL_TARGETS_FILE_MAX;
+        fs_err_t err = fits ? fs_read(f, text, (size_t)size, &got) : FS_OK;
         fs_close(f);
-        n = err == FS_OK ? mail_targets_parse(text, got, names) : -1;
+        if (err != FS_OK) {
+            why = fs_strerror(err);
+            goto out;
+        }
+        n = fits ? mail_targets_parse(text, got, names) : -1;
     }
     if (n < 0) {
         why = "the move targets file isn't valid";

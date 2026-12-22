@@ -41,7 +41,8 @@ typedef struct {
                                         // has been reset since (another shell's sync)
 } mail_change_t;
 
-// Each returns NULL, or why not. Expected refusals (anything else is a card error):
+// Each returns NULL, or why not. Expected refusals (anything else is memory, or a card error
+// in fs_strerror()'s words):
 //   "cut"                                  the hook stopped it before a step
 //   "no such message here"                 uid isn't a STORED record (gone, deleted or moved)
 //   "the folder hasn't been synced"        no state file
