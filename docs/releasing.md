@@ -193,8 +193,7 @@ You should see `completed  success`. **Stop** on any failure.
 
 ## 5. Give the board back
 
-Flash current `main` and release the slot, as after any board run. If `$C` is still the tip of
-`main`, the image you have on the board is current main, and you can release the slot directly:
+Release the slot. The image can stay: the next holder flashes the one it needs.
 
 ```sh
 tools/board/lock.sh release --who "<your name>"

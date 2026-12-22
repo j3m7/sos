@@ -225,7 +225,7 @@ An image with a card gives `fs_init()` the ext4 backend; one with no carrier has
     (a computer's backup GPT), and attaches the device with the mount's budget. `fs_format()`
     then makes ext4 inside it (§5.6), the watchdog fed from the layer's reads and writes while
     formatting. A card too small (68 MB plain, 72 MB encrypted) is refused before the question.
-  - `sd check` reports what the mount found (§7): the journal replayed or not
+  - `sd check` on a mounted card reports what the mount found (§7): the journal replayed or not
     (`fs_ext4_mount_info()`, read from the superblock before lwext4 changes it), writable or
     read-only after an error and why, and the superblock's error flag; `sd check fix` points to
     `e2fsck` on a computer. `sd info` adds a `state:` line. lwext4 keeps the error flag as it

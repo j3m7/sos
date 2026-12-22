@@ -89,9 +89,18 @@ bool fullcheck_hash_matches(const bootkey_hash_t *h, const uint8_t computed[32])
 
 // --- sd-check ------------------------------------------------------------------------------------
 
-// SKIP, "not checked: not in the ext4 build yet", whatever the card (docs/design/ext4.md §7,
-// decision §12, 48): the exFAT checker it ran went in ext4.md §17's step 3, and the on-board
-// check comes later as a card job (docs/design/card-jobs.md §8).
-void fullcheck_judge_sd(health_result_t *out);
+// What `sd check` last found on the card in the socket (files/sd_check.c, docs/design/card-jobs.md
+// §8). The row repeats it: the check itself needs the card unmounted, which no health run does.
+typedef struct {
+    enum { FULLCHECK_SD_NONE, FULLCHECK_SD_DONE } state;
+    bool error_flag;                    // the volume's error flag was set
+    uint8_t cid[16];                    // the card's own identity (its CID register)
+    uint32_t problems, inodes;
+    uint64_t end_us;                    // since boot
+} fullcheck_sd_t;
+
+// SKIP when there was no check since boot, else FAIL (damage), WARN (the error flag alone) or
+// PASS, with its age.
+void fullcheck_judge_sd(const fullcheck_sd_t *last, uint64_t now_us, health_result_t *out);
 
 #endif

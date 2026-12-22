@@ -461,7 +461,7 @@ static void cmd_help(shell_t *sh) {
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         shell_printf(sh, "sd unmount        unmount the card, to remove it\n");
         shell_printf(sh, "sd mount          mount it again after sd unmount\n");
-        shell_printf(sh, "sd check          report the card's file system state\n");
+        shell_printf(sh, "sd check [force]  check the unmounted card's file system (mounted: its state)\n");
         shell_printf(sh, "sd group mode|size|age|blocks <value>  how writes share a commit "
                          "(sd group: shows)\n");
         shell_printf(sh, "sd test [KB [keep]]  write/read benchmark (everything else waits)\n");
