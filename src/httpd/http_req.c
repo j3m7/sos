@@ -29,7 +29,14 @@ static bool name_is(const char *s, size_t n, const char *name) {
     return true;
 }
 
+// Read from the start of buf, where the method stays, so that it also holds for a line that is
+// malformed or never ends. (The buffer starts as zeros, and an empty line overwrites a byte or two.)
+static bool is_head(const http_req_t *r) {
+    return memcmp(r->buf, "HEAD ", 5) == 0;
+}
+
 static void refuse(http_req_t *r, uint16_t status) {
+    r->head = is_head(r);
     r->state = HTTP_REQ_REFUSED;
     r->status = status;
 }
@@ -61,7 +68,7 @@ static void request_line(http_req_t *r, char *s) {
         refuse(r, 400);
         return;
     }
-    r->head = m == 4 && memcmp(s, "HEAD", 4) == 0;
+    r->head = is_head(r);
     if (v[5] != '1' || v[7] > '1') {
         refuse(r, 505);
         return;

@@ -32,7 +32,9 @@ typedef struct {
 int httpd_path_parse(const char *target, httpd_path_t *out);
 
 // The same place with the '/' at the end, for the redirect a directory asked for without one
-// gets: encoded again from the parts, with the query. Returns the length, or 0 if it doesn't fit.
+// gets: encoded again from the parts, with the query. Returns the length, or 0 if it doesn't fit
+// or the query has a byte that isn't printable ASCII (none from http_req.c has), which must not
+// reach a response's header.
 size_t httpd_path_location(const httpd_path_t *p, char *out, size_t size);
 
 #endif

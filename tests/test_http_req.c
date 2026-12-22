@@ -84,6 +84,23 @@ TEST(bad_request_lines) {
     CHECK_EQ(status("\x16\x03\x01\x02\n"), 400);        // a TLS hello, at its first LF
 }
 
+// A refused HEAD is known as one, so that its answer has no body.
+TEST(refused_heads) {
+    static char s[HTTP_REQ_HEAD_MAX + 64];
+    CHECK_EQ(status("HEAD /a b HTTP/1.1\r\n\r\n"), 400);
+    CHECK(r.head);
+    CHECK_EQ(status("\r\nHEAD / HTTP/1.1\r\nbad\r\n\r\n"), 400);
+    CHECK(r.head);
+    int n = snprintf(s, sizeof(s), "HEAD /");
+    memset(s + n, 'x', sizeof(s) - (size_t)n);
+    CHECK_EQ(status_n(s, sizeof(s)), 414);
+    CHECK(r.head);
+    CHECK_EQ(status("HEADS / HTTP/1.1\r\n\r\n"), 405);
+    CHECK(!r.head);
+    CHECK_EQ(status("GET /a b HTTP/1.1\r\n\r\n"), 400);
+    CHECK(!r.head);
+}
+
 TEST(blank_lines_first) {
     CHECK_EQ(status("\r\nGET / HTTP/1.1\r\n\r\n"), 200);
     CHECK_EQ(status("\r\n\r\nGET / HTTP/1.1\r\n\r\n"), 200);
@@ -135,6 +152,11 @@ TEST(limits) {
         memcpy(s + end, "\r\n\r\n", 4);
         CHECK_EQ(status_n(s, end + 4), over ? 431 : 200);
     }
+    // Empty lines before it don't count towards it.
+    int b = snprintf(s, sizeof(s), "\r\n\r\nGET / HTTP/1.1\r\nA: ");
+    memset(s + b, 'x', sizeof(s) - (size_t)b);
+    memcpy(s + HTTP_REQ_HEAD_MAX, "\r\n\r\n", 4);
+    CHECK_EQ(status_n(s, HTTP_REQ_HEAD_MAX + 4), 200);
     // A request line that never ends is the target's fault.
     int n = snprintf(s, sizeof(s), "GET /");
     memset(s + n, 'x', sizeof(s) - (size_t)n);
@@ -146,6 +168,7 @@ TEST_MAIN(
     RUN(head_and_versions);
     RUN(other_methods);
     RUN(bad_request_lines);
+    RUN(refused_heads);
     RUN(blank_lines_first);
     RUN(bad_headers);
     RUN(no_bodies);

@@ -3,7 +3,8 @@
 Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
 their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 as recommended. Decision 11 is this note's
-own. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
+own. **Two questions are open (§15)**, for step 2. One independent review of step 1 and of this text
+against the code is folded in. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
 ## 1. The problem
@@ -48,8 +49,8 @@ New directory `src/httpd/`:
 | `httpd_cmd.c` | the `httpd` command | host tests |
 
 `httpd_poll()` joins the main loop beside `sshd_poll()`. Everything runs on core 0; lwIP's
-callbacks, which run in interrupt context, only record what happened and copy received bytes.
-They never allocate, log or touch the card.
+callbacks, which run in interrupt context, only record what happened, copy received bytes into a
+buffer that is there already, and wake the loop (§6). They never allocate, log or touch the card.
 
 `src/net/http_msg.c` is the client's: it parses responses. The server's request parser is a new
 file, not a mode of that one.
@@ -63,7 +64,7 @@ typedef enum { HTTPD_IO_OPENING, HTTPD_IO_READY, HTTPD_IO_CLOSED, HTTPD_IO_FAILE
 
 typedef struct {
     httpd_io_state_t (*poll)(void *io);                        // advances it; OPENING: a handshake
-    int    (*read)(void *io, uint8_t *buf, size_t n);          // bytes, or 0: none yet
+    int    (*read)(void *io, uint8_t *buf, size_t n);          // bytes; 0: none yet; -1: no more
     size_t (*room)(void *io);                                  // what write() would take now
     bool   (*write)(void *io, const uint8_t *buf, size_t n);   // all of n (n <= room()), or nothing
     bool   (*drained)(void *io);                               // everything written is acknowledged
@@ -73,6 +74,8 @@ typedef struct {
 ```
 
 - **`OPENING`** lasts no time over plain TCP. TLS needs it for the handshake.
+- **`read()` tells the end of the input** apart from a closed connection: a client may close its
+  side once it has sent its request, and still gets its answer.
 - **`write()` takes all or nothing** and keeps what it took. wolfSSL wants an interrupted write
   repeated with the same bytes; the TLS transport can do that inside, and the HTTP code never
   has to know.
@@ -83,19 +86,23 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 ## 4. Requests
 
 - **Limits:** the request line and headers together are at most 2 KB (else 431), and the decoded
-  path at most 255 bytes (else 414). Bytes past the head are dropped.
+  path at most 255 bytes (else 414). Bytes past the head are read and dropped until the
+  connection ends (§7, closing).
 - **Methods:** `GET` and `HEAD`; any other gets 405 with `Allow: GET, HEAD`. A request with a
-  body (`Content-Length` above 0, or `Transfer-Encoding`) gets 400.
+  body (`Content-Length` above 0, or `Transfer-Encoding`) gets 400. So does a whole URL as the
+  target (`GET http://sos/ ...`): RFC 9112 has servers take it, but only proxies are sent it.
 - **Versions:** HTTP/1.0 and 1.1; any other gets 505. `Host` is not used.
 - **The path**, in this order: cut at the first `?`; percent-decode once; refuse a NUL, a
   decoded `/`, a control character or a bad escape (400); split at `/`; refuse an empty
   segment, `.`, `..` and any segment starting with `.` (404). Decoding comes before the checks,
   so `%2e%2e` is `..`, and happens once, so `%252e` stays the name `%2e`.
-- **A directory** gets its `index.html` if the path ends in `/`; without the `/`, a 301 to the
+- **A directory** passes §5's walk first, so that a 301 never tells of one that is refused. Then it
+  gets its `index.html` if the path ends in `/`; without the `/`, a 301 to the
   same path with it, so that relative links in the page work. The path in `Location` is built from
   the checked segments and encoded again; the query, printable ASCII, is kept, so
   `/~alice?f=vlm.json` works. With empty segments refused it can't start with `//`, which a
-  browser would take for another host.
+  browser would take for another host. The response's head is built in the chunk buffer (§6);
+  a `Location` that doesn't fit there gets 414.
 - **Responses** carry `Content-Type` (by extension; `application/octet-stream` if unknown),
   `Content-Length`, `Connection: close` and `X-Content-Type-Options: nosniff`. `.json` files also
   get `Cache-Control: no-cache`, built in, so that a solver run again shows its new results.
@@ -127,11 +134,16 @@ For `/~<user>/<path>`:
    returns `/`, and the server would look for `/public_html`.
 4. `fs_stat()` with the user's credential on the home, on `public_html`, on each directory below
    it and on the file. Each must be the user's (`st.uid == uid`). From `public_html` down, none
-   may have a write bit for group or others (`mode & 022`), sticky or not. The last must be a
-   regular file with the read bit for others (decision 10).
+   may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
+   a regular one with the read bit for others (decision 10). A target that is a directory
+   passes the walk as one, then its `index.html` as a file, or gets the 301.
 5. `fs_open()` with the user's credential, in the same step of the main loop. Nothing on core 0
    runs between the check and the open, so what was checked is what is opened;
    `fs_file_id()` is compared with the stat's all the same.
+
+Any failure of the file layer is a 404, but no card, no memory and a busy file (503): `FS_INVAL`
+too, which a name with a `:` gets. The full path can be about 300 bytes
+(`/home/<16>/public_html/<255>/index.html`), more than the 256 the file commands' buffers hold.
 
 `files_untrusted_why()` ([src/files/untrusted.c](../../src/files/untrusted.c)) is close but not
 this test: it looks at the file and one directory only, accepts root's files and allows a sticky
@@ -155,15 +167,19 @@ manual page says so.
 **No file stays open between chunks.** A replace or a remove is refused (`FS_BUSY`) while any
 handle has the file open (`fs_table_busy()`, [src/fs/fs_table.h](../../src/fs/fs_table.h)), and
 so is an open to write. If the server held a file for a whole transfer, one slow browser would
-make a solver's `sos.rename(tmp, "vlm.json", true)` fail, and strangers could take the board's
-12 ordinary entries in the open-file table. So for each chunk:
+make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So for each chunk:
 
 1. wait until the transport has room for a chunk;
-2. open, compare the identity, size and time with the first open's, seek, read, close;
+2. open, compare the card (`fs_card_id()`), identity, size and time with the first open's, seek,
+   read, close;
 3. write the chunk to the transport.
 
 - **If the file changed**, the connection is aborted. The browser then reports a failed load,
   not a file made of two halves. Reloading gets the new one.
+- **What this misses:** a file rewritten in place, to the same size, within the same second
+  (times are whole seconds). Apps should write a new file and rename it over the old one, as #1441
+  says; then the identity differs. And §5 isn't run again for each chunk, so a `chmod 600`
+  counts from the next request.
 - **If a writer has it** at the first open, it is tried again for up to 1 s, then 503. In the
   middle of a transfer, the same wait, then an abort.
 - **The cost** is one path lookup per chunk. If step 2 shows it to be too slow on the Pico 2 W
@@ -177,18 +193,41 @@ so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), o
 most one card read: about 4 ms at the 719 KB/s measured on the Pico 2 W, plus the lookup
 (*estimate*).
 
+**The loop has to be woken.** It sleeps up to 100 ms, so without a wake a download would crawl at
+one chunk per sleep, about 29 KB/s. The accept, receive and sent callbacks wake it with a class of
+their own, `WAKE_HTTPD` ([src/core/loopwake.h](../../src/core/loopwake.h)), whose passes are at least
+`LOOP_GAP_US` apart, as `WAKE_SSH_PRE`'s are: strangers cause them.
+
 ## 7. Memory, connections and time limits
 
-**Connections:** 4 at once, which is what a browser opens for a page and its data. A fifth waits
-in the listener's backlog (2).
+**Connections:** 4 are served at once, enough for a page and its data. lwIP's backlog counts only
+half-open connections: a fifth is handed to the accept callback as soon as it is open. So the
+callback holds up to 2 with `tcp_backlog_delayed()`, which keeps them counted in the listener's
+backlog of 2, and the loop takes the oldest when a slot is free. While one waits its bytes are
+refused and lwIP keeps them. Past those, a connection is reset.
 
-**TCP connections in lwIP.** `MEMP_NUM_TCP_PCB` is 12 for the whole board, and SSH, its refused
-and half-open connections and the board's own already account for 11
+**Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
+[src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
+the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
+it again at its next tick, within 50 ms, as sshd does.
+
+**Closing.** lwIP answers `tcp_close()` with a reset if the window isn't fully given back, and
+again if bytes come after it; the browser would then lose the 405 or 414 it was sent. So after the
+last byte: `tcp_shutdown()` of the sending side only, go on reading and dropping what comes
+until the client closes or 5 s pass, `tcpwnd_give_back()`, then `tcp_close()`.
+
+**Packet buffers.** The pool has 12, and lwIP lets one connection hold 6 for segments out of
+order, however small. So a hostile client can empty the pool, as one can today through SSH
+before its login; received packets are then dropped and sent again. Step 2 measures it. If it
+shows, the remedy is a lower cap for this server's connections, a small patch to lwIP.
+
+**TCP connections in lwIP.** `MEMP_NUM_TCP_PCB` is 12 for the whole board, and SSH, its refused and
+half-open connections and the board's own already account for 11
 ([config/lwipopts.h](../../config/lwipopts.h)). With the server built it becomes 18: 4 open and 2
 half-open more, about 200 bytes each. The server closes first, so its connections pass through
-TIME_WAIT; lwIP reuses those when the pool runs out. Accepted connections stay at
-`TCP_PRIO_MIN`, so if the pool does fill, an outgoing connection (mail, fetch, time) takes one of
-the server's, never the reverse.
+TIME_WAIT; lwIP reuses those when the pool runs out. The listener gets `TCP_PRIO_MIN`, which its
+connections inherit and, unlike sshd's, keep, so if the pool does fill, an outgoing connection
+(mail, fetch, time) takes one of the server's, never the reverse.
 
 **lwIP's send memory.** `MEM_SIZE` is 32,000 bytes and its comment accounts for 26,180. All of the
 server's connections together may have 4 segments queued (4 x 1,540 = 6,160 bytes), and
@@ -346,3 +385,18 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
 - **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).
+
+## 15. Open questions
+
+Both came out of the review and wait for the user. Step 1 doesn't depend on them.
+
+1. **A home that group or others can write.** §5 doesn't test the home's mode. If alice opens her
+   home to a group (`chmod 0770`), a member can rename her `private` to `public_html`; every file
+   in it is hers, so all of §5 passes and it is published. *Recommended:* the home gets the same
+   test as `public_html`: hers, with no write bit for group or others, as sshd's StrictModes has it.
+2. **The `Host` header.** With `Host` unused, a website anywhere can point its own name at the
+   board's address (DNS rebinding), and its script, in the browser of someone on this network, can
+   read what is published here. So "anyone who can reach the board" takes in websites those people
+   visit. *Recommended:* serve only when `Host` is an IP address, the hostname or
+   `<hostname>.local`, or a name the rules file adds; otherwise 421. A router that gives the
+   board another name (`sos.lan`) needs that name in the rules file, or the address.

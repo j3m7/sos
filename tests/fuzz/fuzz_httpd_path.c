@@ -3,7 +3,8 @@
 //
 // src/httpd/httpd_path.c: a request's target, the bytes up to the first NUL. Checked: a path that
 // is taken has no empty name, none starting with '.', no control character and no '/' at either
-// end; the user is one name; and the redirect made from it is printable, stays on this host and
+// end; the user is one name; and the redirect made from it, or none for
+// a query that isn't printable, is printable, stays on this host and
 // names the same place again.
 
 #include <stdlib.h>
@@ -49,13 +50,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (!loc)
             abort();
         size_t n = httpd_path_location(&p, loc, room);
-        if (n == 0 || n != strlen(loc) || loc[0] != '/' || loc[1] == '/')
+        bool plain = true;
+        for (const char *q = p.query; *q; q++)
+            plain = plain && *q > ' ' && *q < 0x7F;
+        if ((n != 0) != plain)
             abort();
-        for (const char *c = loc; c < loc + n - strlen(p.query); c++)
-            if (*c <= ' ' || *c >= 0x7F)
+        if (n && (n != strlen(loc) || loc[0] != '/' || loc[1] == '/'))
+            abort();
+        for (size_t i = 0; i < n; i++)
+            if (loc[i] <= ' ' || loc[i] >= 0x7F)
                 abort();
-        if (httpd_path_parse(loc, &again) || strcmp(again.user, p.user) ||
-            strcmp(again.path, p.path) || !again.dir || strcmp(again.query, p.query))
+        if (n && (httpd_path_parse(loc, &again) || strcmp(again.user, p.user) ||
+            strcmp(again.path, p.path) || !again.dir || strcmp(again.query, p.query)))
             abort();
         free(loc);
     }

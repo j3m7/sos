@@ -91,6 +91,10 @@ TEST(long_paths) {
     t[8 + HTTPD_PATH_MAX] = '/';                        // the last '/' takes no room
     CHECK_EQ(httpd_path_parse(t, &p), 0);
     CHECK(p.dir);
+    t[8 + HTTPD_PATH_MAX + 1] = 'y';                    // a full path, then another name
+    t[8 + HTTPD_PATH_MAX + 2] = '\0';
+    CHECK_EQ(httpd_path_parse(t, &p), 414);
+    t[8 + HTTPD_PATH_MAX + 1] = '\0';
     t[8 + HTTPD_PATH_MAX - 1] = '/';                    // and a '/' with nothing after it
     t[8 + HTTPD_PATH_MAX] = 'x';
     CHECK_EQ(httpd_path_parse(t, &p), 414);
@@ -108,6 +112,11 @@ TEST(redirects) {
     CHECK(goes_to("/plots", "/plots/"));
     CHECK(goes_to("/a%3Fb%25", "/a%3Fb%25/"));
     CHECK(goes_to("/", "/"));
+    // A query that http_req.c wouldn't let through never reaches a header.
+    CHECK_EQ(httpd_path_parse("/a?x\r\nSet-Cookie: y", &p), 0);
+    CHECK_EQ(httpd_path_location(&p, loc, sizeof(loc)), 0);
+    CHECK_EQ(httpd_path_parse("/a?caf\xc3\xa9", &p), 0);
+    CHECK_EQ(httpd_path_location(&p, loc, sizeof(loc)), 0);
     // What doesn't fit is refused whole.
     CHECK_EQ(httpd_path_parse("/~alice?q", &p), 0);
     char small[11];                                     // "/~alice/?q" and its NUL

@@ -25,7 +25,8 @@ typedef enum {
 typedef struct {
     http_req_state_t state;
     uint16_t status;                    // HTTP_REQ_REFUSED: 400, 405, 414, 431 or 505
-    bool head;                          // HEAD: the answer has no body, a refusal's neither
+    bool head;                          // the line starts "HEAD ": the answer has no body, a
+                                        //   refusal's neither, whatever is wrong with the rest
     const char *target;                 // the request target, in buf: printable ASCII, no spaces
     uint16_t len;                       // bytes of buf used
     uint16_t line;                      // where the line being read starts

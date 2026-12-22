@@ -100,7 +100,8 @@ static void put(out_t *o, char c) {
         o->buf[o->len++] = c;
 }
 
-// A path's bytes: '/' and the unreserved characters as they are, everything else escaped.
+// A path's bytes: '/', letters, digits and "-._" as they are, everything else escaped ('~' too,
+// so that only a user's directory starts with a plain one).
 static void put_encoded(out_t *o, const char *s) {
     static const char hex[] = "0123456789ABCDEF";
     for (; *s; s++) {
@@ -130,8 +131,11 @@ size_t httpd_path_location(const httpd_path_t *p, char *out, size_t size) {
     }
     if (p->query[0]) {
         put(&o, '?');
-        for (const char *q = p->query; *q; q++)
-            put(&o, *q);                // printable ASCII, as the request's parser left it
+        for (const char *q = p->query; *q; q++) {
+            if (*q <= ' ' || *q >= 0x7F)
+                return 0;
+            put(&o, *q);
+        }
     }
     if (o.overflow || !size)
         return 0;
