@@ -22,7 +22,8 @@
 #
 # --dry-run: TAG is a stand-in (a pull request or workflow_dispatch trying the workflow), so 2 is
 # skipped. 1, 3 and 4 still run; the workflow passes the newest main commit in the branch for
-# COMMIT, and a check still running there (queued, in progress) is not judged.
+# COMMIT, and a check still running there (queued, in progress), or not there yet while others run,
+# is not judged.
 #
 # Needs git with origin/main and any origin/release/* fetched (full history), ssh-keygen (to
 # verify the tag), and the gh CLI with GH_TOKEN (checks: read, contents: read).
@@ -147,9 +148,16 @@ if ! runs=$(gh api --paginate "repos/$repo/commits/$full/check-runs?filter=lates
             -q '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"' 2>&1); then
     fail "can't read the checks of ${full:0:12}: $runs"
 else
+    # Is anything on the commit still to finish? CI's jobs appear as the ones they need finish
+    # (clang-tidy after its six parts), so until then a missing check may still come.
+    running=false
+    awk -F'\t' '$2 != "" && $2 != "completed" { found = 1 } END { exit !found }' <<<"$runs" &&
+        running=true
     for name in "${REQUIRED[@]}"; do
         line=$(awk -F'\t' -v n="$name" '$1 == n' <<<"$runs" | head -1)
-        if [[ -z $line ]]; then
+        if [[ -z $line ]] && $dry && $running; then
+            ok "CI check \"$name\" not there yet on ${full:0:12}, whose checks still run: not judged in a dry run"
+        elif [[ -z $line ]]; then
             fail "CI check \"$name\" never ran on ${full:0:12}"
         elif [[ $line == *$'\tcompleted\tsuccess' ]]; then
             ok "CI check \"$name\" passed"
