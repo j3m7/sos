@@ -485,7 +485,9 @@ phase 2 scenario"), with dev-1's figures for what isn't measured yet:
   is 171 KB (the release ELF's sizes: its work state 13 KB, the folder's state 29 KB, the TLS
   connection's 64 KB and 32 KB kept free). Phase 4 (#1166) moved its work state and the folder's
   state too on the Plus 2 W, so SRAM is asked for the TLS connection's 64 KB and the
-  32 KB kept free only; its TLS connection stays. Computed, not yet run on dev-3.
+  32 KB kept free only; its TLS connection stays. Computed, not yet run on dev-3. Since #1374 the
+  folder's state follows LIST's table rather than being held beside it, so the whole sum, the Pico
+  2 W's, is 142 KB (and the file system's part, #1372).
 
 Limits that can then rise, each by experiment (user, 2026-12-06): every program's limit starts in
 PSRAM at today's figure and is raised in steps, measuring the cost at each. The limits: Lua's 128 KB, the directory

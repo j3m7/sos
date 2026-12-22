@@ -1473,8 +1473,8 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
                        size_t cap) {
     bool inbox = !folder || !strcasecmp(folder, "INBOX");
     char what[24];
-    snprintf(what, sizeof(what), inbox ? "open INBOX" : "open the folder");
-    if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, what, why, cap))
+    snprintf(what, sizeof(what), inbox ? "to open INBOX" : "to open the folder");
+    if (mail_admission(mailbox_open_need(reader_keep()) + READER_SRAM, 0, what, why, cap))
         return NULL;
     mail_ref_t ref;
     const char *bad = mail_ref_resolve(sh, account, &ref);

@@ -240,7 +240,7 @@ accepted and the keys silently never fire); Home and End stay, as does the pager
 | Reading | render (`view_t` + `mime_parse_t`), until the file is written | 28.5 KB | internal, plain |
 | | pager (state, 16 KB window, handle) | 2.4 + 16 + 0.7 KB | internal |
 | Syncing | capture block | 4 KB | `HEAP_BULK` |
-| | the sync's own | 138.4 KB admission at cap 500, 202.9 KB at 2000 (Plus 2 W) | as `mail sync` |
+| | the sync's own | 96 KB admission at any cap and the file system's small blocks (Plus 2 W); 142 KB at cap 500, 203 KB at 2000 and the file system's part (Pico 2 W) | as `mail sync` |
 | Writing | reply head, transient | 61.5 KB, then 42 KB for the quote | internal, plain |
 | | editor: view 1.9 KB + the draft + up to 32 KB room, 64 KB left free | a draft up to 128 KB | fsedit's own |
 | | send build, then the connection | 29.4 KB, then 56 KB with TLS | as `mail send` |
@@ -252,7 +252,7 @@ here.
 Resident on the Plus 2 W: about 18 KB of SRAM and 100 KB of PSRAM, at any cap. On the Pico 2 W
 about 81 KB of SRAM *est.* (the `.idx.new` map is always allocated, so a reload never allocates) (the user: it doesn't shape the design; the refusals below say it).
 The reader holds no `list_job_t`, so the audit's finding that it would sit on 20-67 KB while a sync
-needs 171-236 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
+needs 142-203 KB does not arise. The sync admission counts `heap_free()`, and PSRAM blocks don't
 lower it.
 
 **Refusals, in words with figures.** Each job's entry checks `heap_admits(need)` before it takes the
@@ -265,13 +265,13 @@ may help)`, N including the 64 KB reserve (the wording of mail_cmd.c's sync chec
 | read | "to read this message" | render 28.5 + pager 19 = 47 KB + reserve |
 | reply | "to reply" | 62 KB + reserve |
 | send | "to send" | the command's own sum (mail_send.c:1116) |
-| sync | the sync's own (mail_cmd.c:1551) | 139-236 KB |
+| sync | the sync's own (`sync_need()`, mail_cmd.c) | 96 KB (Plus 2 W), 142-203 KB (Pico 2 W), and the file system's part |
 | editor | `fsedit_why_text()`: "too big to edit (140 KB, 128 KB at most)" | its own |
 
 Until #1373 (commands with no admission) puts the same check inside the commands, the reader's is
-in the new entries only; `mail reply` run by hand still says "out of memory". #1369 (the sync
-admission checks the total, not the largest block) is separate: a reader sync that passes the
-admission and fails on a block says the sync's "out of memory" line; the reader adds nothing. #1370
+in the new entries only; `mail reply` run by hand still says "out of memory". The sync's
+admission asks for its largest block in one piece too (#1369); a reader's sync refused for that, or
+after LIST, says the sync's own line; the reader adds nothing. #1370
 (the commands held the state twice; fixed) did not apply: the reader calls `mail_change_*` with no
 copy of its own loaded in the same call.
 

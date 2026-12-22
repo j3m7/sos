@@ -73,6 +73,9 @@ static unsigned free_kb;                    // when set: this much is free (what
 size_t heap_free(void) {
     return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
 }
+size_t heap_largest_free(void) {
+    return heap_free();
+}
 
 // The card: present or pulled out, and which one (files_card_last() is the one mounted last).
 static bool mounted = true;

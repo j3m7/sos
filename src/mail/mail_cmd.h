@@ -61,11 +61,16 @@ bool mail_sync_progress(char *out, size_t cap);
 void mail_move_run(shell_t *sh, const char *account, const char *folder, uint32_t uid,
                    uint32_t uidvalidity, const char *target);
 
-// The refusal of an admission in words: NULL if `need` bytes (the reserve included) are free,
-// else into `why` "not enough free memory to <what> (<N> KB needed, <F> KB free; closing an SSH
-// session may help)". For the entries above and in mail_send.h and mail_read.h that say so
-// before they take the lock.
-const char *mail_admission(size_t need, const char *what, char *why, size_t cap);
+// The admission of every mail command (#1369, #1373): NULL if `need` bytes of SRAM (what it takes at
+// its most and what it leaves: the reserve, or a connection's room) are free and its largest single
+// block there, `block` bytes (0: not asked), fits in one free piece; else into `why` "not enough
+// free memory <what> (<N> KB needed, <F> KB free; closing an SSH session may help)", or for the
+// piece "(<N> KB needed in one piece, <F> KB the largest free; ...)". `what`: "for a sync",
+// "to reply".
+const char *mail_admission(size_t need, size_t block, const char *what, char *why, size_t cap);
+// SRAM's part of an FS_HEAP_FILES block of n bytes about to be taken: none when it will be in the
+// PSRAM pool.
+size_t mail_files_sram(size_t n);
 
 // What a long mail job (a sync, a send) leaves free for everything else while it runs: the shells,
 // SSH, the log. The file system's own growth meanwhile is counted apart (fs_heap_growth(), #1372).

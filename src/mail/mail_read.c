@@ -668,8 +668,8 @@ void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const
 #define READ_PAGER_BYTES (19u << 10)
 
 const char *mail_read_admission(char *why, size_t cap) {
-    return mail_admission(mime_view_size() + READ_PAGER_BYTES + heap_reserve(),
-                          "read this message", why, cap);
+    return mail_admission(mime_view_size() + READ_PAGER_BYTES + heap_reserve(), 0,
+                          "to read this message", why, cap);
 }
 
 bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,

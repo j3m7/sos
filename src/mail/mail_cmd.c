@@ -1052,12 +1052,20 @@ static bool list_admits(size_t table, const char *what, char *why, size_t cap) {
     return false;
 }
 
-const char *mail_admission(size_t need, const char *what, char *why, size_t cap) {
-    if (heap_admits(need))
+size_t mail_files_sram(size_t n) {
+    return FS_HEAP_FILES == HEAP_BULK ? heap_bulk_sram(n) : n;
+}
+
+const char *mail_admission(size_t need, size_t block, const char *what, char *why, size_t cap) {
+    bool total = !heap_admits(need);
+    size_t largest = total || !block ? 0 : heap_largest_free();
+    if (!total && largest >= block)
         return NULL;
-    snprintf(why, cap, "not enough free memory to %s (%u KB needed, %u KB free; closing an SSH "
-                       "session may help)", what, (unsigned)((need + 1023) >> 10),
-             (unsigned)(heap_free() >> 10));
+    snprintf(why, cap, "not enough free memory %s (%u KB needed%s, %u KB %s; closing an SSH "
+                       "session may help)", what,
+             (unsigned)(((total ? need : block) + 1023) >> 10), total ? "" : " in one piece",
+             (unsigned)((total ? heap_free() : largest) >> 10),
+             total ? "free" : "the largest free");
     return why;
 }
 
@@ -1087,7 +1095,8 @@ static void mail_folders(shell_t *sh, const char *name) {
 // --- mail sync: LIST, then each chosen folder through mail/sync.h -----------------------------------
 //
 // LIST's table (folders_t, about 30 KB) is only needed to choose the folders: the chosen ones are
-// copied out and the table freed before the first folder syncs.
+// copied out and the table freed before the folders' own block (mail_sync_size(): 29 KB at the
+// default cap of 500, 94 KB at 2,000) is taken, so the two are never held together (#1374).
 
 #define SYNC_TARGETS  4
 
@@ -1104,7 +1113,8 @@ typedef struct {
     struct pick_work *pick;             // the Trash and targets' choice, freed with fs (HEAP_MAIL):
                                         // taken with the rest at the admission, not after login
                                         // when the connection's heap leaves no reserve (#915)
-    mail_sync_t *y;                     // the folder being synced (HEAP_MAIL)
+    mail_sync_t *y;                     // the folder being synced (HEAP_MAIL): taken once fs and
+                                        // pick are given back (sync_take_block()), NULL until then
     unsigned phase;                     // 0 LIST to send, 1 LIST out, 2 next target, 3 syncing
     char only[IMAP_TOKEN_MAX + 1];      // the folder named on the command line ("" for P8's)
     sync_target_t target[SYNC_TARGETS];
@@ -1145,7 +1155,8 @@ static void late_log(const login_job_t *j, sync_work_t *w, const char *folder, s
 }
 
 // The running sync's work, for mail_sync_progress(): set when its job starts, cleared when it
-// ends (one mail job runs at a time). Its `y` is NULL once the folder's state has been given back.
+// ends (one mail job runs at a time). Its `y` is NULL until the folders are chosen, and once the
+// folder's state has been given back.
 static const sync_work_t *running_sync;
 
 static void sync_end(login_job_t *j, bool cancelled) {
@@ -1439,6 +1450,27 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
             (unsigned)(meter.step_max_us / 1000));
 }
 
+// The folders' block, in the room LIST's table left: nothing has changed yet, on the card or the
+// server, so a refusal here only ends the sync. What it needs was counted at the admission
+// (sync_need()), but others may have taken memory since, or left it in pieces: said with figures
+// again. False after saying why. On its own frame (noinline), as say_folder().
+static __attribute__((noinline)) bool sync_take_block(shell_t *sh, const login_job_t *j,
+                                                      sync_work_t *w) {
+    size_t n = mail_sync_size(j->a.cap), sram = mail_files_sram(n);
+    char why[128];
+    const char *no = sram ? mail_admission(sram + MAIL_HEAP_KEEP, sram, "for a sync", why,
+                                           sizeof(why)) : NULL;
+    // Embeds file handles (#1166). No reserve kept if it falls back to SRAM: the connection, up by
+    // now, is in the room the reserve was counted in.
+    if (!no && !(w->y = fs_files_zalloc(HEAP_MAIL, n)))
+        no = "out of memory";
+    if (no) {
+        fail(sh, "mail sync", j->a.name, no);
+        w->failed = true;
+    }
+    return no == NULL;
+}
+
 static bool sync_work(shell_t *sh, login_job_t *j) {
     sync_work_t *w = j->work_state;
     if (w->phase == 3) {
@@ -1510,7 +1542,7 @@ static bool sync_work(shell_t *sh, login_job_t *j) {
         }
         sync_trash_and_targets(sh, j, w);
         sync_choose(sh, j, w);
-        if (w->failed)
+        if (w->failed || !sync_take_block(sh, j, w))
             return true;
         w->t = 0;
         w->phase = 2;
@@ -1593,6 +1625,36 @@ bool mail_sync_progress(char *out, size_t cap) {
     return true;
 }
 
+// What a sync takes at its most, in SRAM (email-sync.md §3, psram.md §4.3), and in *block its
+// largest single block there (0: none of note). The TLS connection still to come and
+// MAIL_HEAP_KEEP, plus the room promised to other TLS connections still opening (#914, the user's
+// decision D5), plus what the file system may still take for itself as the sync writes
+// (fs_heap_growth(), #1372): ext4's cache and transactions up to its budget, about 30 KB on the
+// Pico 2 W; on a Plus 2 W only its small blocks while the pool has room for its big ones beside
+// the sync's own bulk blocks. And the sync's own: its work state, held throughout, and the larger
+// of LIST's table with the targets' choice and the folders' block, which follow one another
+// (sync_take_block()).
+//
+// LIST's table and the targets' choice are HEAP_BULK, and so are the other two where their class,
+// FS_HEAP_FILES, is (the Plus 2 W, #1166; elsewhere they are SRAM's). The bulk blocks are SRAM's
+// only when the PSRAM pool's largest free block can't hold them all, side by side to be safe.
+// Should they fall back after all (a pool filled meanwhile), the reserve the fallback keeps is
+// inside TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet when
+// mail_sync_run() allocates them.
+static size_t sync_need(unsigned cap, size_t *block) {
+    size_t list = sizeof(folders_t) + sizeof(pick_work_t), w = sizeof(sync_work_t),
+           y = mail_sync_size(cap);
+    bool files_bulk = FS_HEAP_FILES == HEAP_BULK;
+    size_t bulk = list + (files_bulk ? w + y : 0);
+    bool pool = heap_bulk_sram(bulk + HEAP_BULK_SLACK) == 0;
+    size_t own = w + (pool || y > list ? y : list);
+    *block = pool || y > sizeof(folders_t) ? y : sizeof(folders_t);
+    if (pool && files_bulk)
+        own = *block = 0;
+    return own + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + heap_reserve_opening_share() +
+           fs_heap_growth(pool ? bulk : 0);
+}
+
 void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     login_job_t *j = new_job(sh, "mail sync");
     if (!j)
@@ -1605,35 +1667,10 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
         err = mailkey_open(&j->a, j->pw, sizeof(j->pw));
     if (!err && folder && strlen(folder) > IMAP_TOKEN_MAX)
         err = "the folder name is too long";
-    // What a sync holds at once (email-sync.md §3), by pool (psram.md §4.3). SRAM: the TLS
-    // connection still to come and MAIL_HEAP_KEEP, plus the room promised to other TLS connections
-    // still opening (#914, the user's decision D5), plus what the file system may still take for
-    // itself as the sync writes (fs_heap_growth(), #1372): ext4's cache and transactions up to its
-    // budget, about 30 KB on the Pico 2 W; on a Plus 2 W only its small blocks while the pool has
-    // room for its big ones beside the sync's own bulk blocks. LIST's table and the targets' choice
-    // are HEAP_BULK, and so are its work state and the folder's state where their class,
-    // FS_HEAP_FILES, is (an ext4 build on the Plus 2 W, #1166; elsewhere they are SRAM's). The bulk
-    // blocks are SRAM's only when the PSRAM pool's largest free block can't hold them all.
-    // heap_bulk_sram() allows HEAP_BULK_SLACK (1 KB, plenty for the headers of the two to four bulk
-    // blocks); it is taken off again when they do count: the SRAM part is then the blocks
-    // themselves, the whole sum as it was before the pool (the Pico 2 W's figure). Should they fall
-    // back after all (no pool, or one filled meanwhile), the reserve the fallback keeps is inside
-    // TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + the share, which nothing has taken yet when they are
-    // allocated below: an admitted sync doesn't fail there, unless core 1's Lua (`lua -p`) takes
-    // the pool in between and SRAM is short too, which ends it with "out of memory".
-    size_t files = sizeof(sync_work_t) + mail_sync_size(j->a.cap);
-    bool files_bulk = FS_HEAP_FILES == HEAP_BULK;
-    size_t bulk = sizeof(folders_t) + sizeof(pick_work_t) + (files_bulk ? files : 0);
-    size_t bulk_sram = heap_bulk_sram(bulk + HEAP_BULK_SLACK);
-    if (bulk_sram)
-        bulk_sram -= HEAP_BULK_SLACK;
-    size_t need = (files_bulk ? 0 : files) + TLS_HEAP_NEEDED + MAIL_HEAP_KEEP +
-                  heap_reserve_opening_share() + bulk_sram + fs_heap_growth(bulk_sram ? 0 : bulk);
-    char why[96];
-    if (!err && !heap_admits(need)) {
-        snprintf(why, sizeof(why), "not enough free memory for a sync (%u KB needed, %u KB free)",
-                 (unsigned)(need >> 10), (unsigned)(heap_free() >> 10));
-        err = why;
+    char why[128];
+    if (!err) {
+        size_t block, need = sync_need(j->a.cap, &block);
+        err = mail_admission(need, block, "for a sync", why, sizeof(why));
     }
     // Replies' kept \Answered marks first, while the sync's blocks aren't taken yet: loading a big
     // folder's state needs that room (#915).
@@ -1644,9 +1681,9 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
     pick_work_t *pick = NULL;
     if (!err) {
         // LIST's table and the targets' choice: from the network and the parsed targets file,
-        // nothing a file reads or writes into (psram.md §5). First, before w and y take from the
-        // room the admission counted when they are SRAM's: a fallback to SRAM then still finds
-        // the reserve it keeps.
+        // nothing a file reads or writes into (psram.md §5). First, before w takes from the room
+        // the admission counted when it is SRAM's: a fallback to SRAM then still finds the
+        // reserve it keeps.
         fs = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(folders_t));
         pick = heap_zalloc_in(HEAP_MAIL, HEAP_BULK, sizeof(pick_work_t));
         // targets_text is read_targets()'s fs_read() buffer: FS_HEAP_FILES (#1166)
@@ -1655,20 +1692,16 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
         if (w) {
             w->fs = fs;
             w->pick = pick;
-            // Embeds file handles: FS_HEAP_FILES (#1166)
-            w->y = heap_zalloc_in(HEAP_MAIL, FS_HEAP_FILES, mail_sync_size(j->a.cap));
         }
-        if (!w || !fs || !pick || !w->y)
+        if (!w || !fs || !pick)
             err = "out of memory";
     }
     if (err) {
         heap_release(HEAP_MAIL, fs);
         heap_release(HEAP_MAIL, pick);
         if (w) {
-            heap_release(HEAP_MAIL, w->y);
             w->fs = NULL;
             w->pick = NULL;
-            w->y = NULL;
         }
         fail(sh, "mail sync", name, err);
         job_free(j);

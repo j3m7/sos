@@ -607,6 +607,7 @@ void stub_reset(void) {
     W.short_at_step = 0;
     W.short_from_call = W.free_calls = 0;
     W.budget = 0;
+    W.largest = 0;
     W.tls_session = 40 * 1024;
     W.tls_up = 0;
     W.opening_after_open = false;
@@ -812,6 +813,11 @@ size_t heap_free(void) {
         return used < W.budget ? W.budget - used : 0;
     }
     return W.heap_free;
+}
+
+size_t heap_largest_free(void) {
+    size_t n = heap_free();
+    return W.largest && W.largest < n ? W.largest : n;
 }
 
 bool random_bytes(void *ctx, uint8_t *out, size_t len) {

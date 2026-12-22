@@ -1169,7 +1169,7 @@ static void answer_yes(shell_t *sh) {
     // Said before the lock is taken.
     char room[160];
     why = mail_admission(TLS_HEAP_NEEDED + MAIL_HEAP_KEEP + sizeof(smtp_t) + sizeof(send_job_t) +
-                         heap_reserve_opening_share() + fs_heap_growth(0), "send", room,
+                         heap_reserve_opening_share() + fs_heap_growth(0), 0, "to send", room,
                          sizeof(room));
     if (why) {
         size_t n = strlen(why);             // as every refusal here says, nothing went out
@@ -1568,7 +1568,7 @@ static void reply_start(shell_t *sh, const char *account, const char *number, ui
         return;
     }
     char room[128];
-    const char *why = admit ? mail_admission(reply_need(), "reply", room, sizeof(room)) : NULL;
+    const char *why = admit ? mail_admission(reply_need(), 0, "to reply", room, sizeof(room)) : NULL;
     if (why) {
         fail(sh, "mail reply", NULL, why);
         return;

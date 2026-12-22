@@ -2410,6 +2410,73 @@ TEST(sync_admitted_runs_through) {
     stub_done();
 }
 
+// Whether the mail lock is free.
+static bool lock_free(void) {
+    bool ok = mail_lock_take();
+    if (ok)
+        mail_lock_release();
+    return ok;
+}
+
+// A heap with enough free in all and no piece large enough (#1369): refused before anything is
+// taken, with the piece's figures, on a board whose blocks are SRAM's.
+TEST(sync_refused_on_a_heap_in_pieces) {
+    unsynced();
+    SRAM_EDGE_BEGIN;
+    W.heap_free = 400 * 1024;
+    W.largest = 20 * 1024;
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("not enough free memory for a sync ("));
+    CHECK(stub_said(" KB needed in one piece, 20 KB the largest free; "));
+    CHECK_EQ(W.failed, 1u);
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    CHECK(lock_free());
+    W.largest = 0;                          // the same heap in one piece
+    CHECK(MAIL("mail", "sync", ACCOUNT));
+    CHECK(stub_said("INBOX: 3 new"));
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// The folders' block is taken after LIST, once its table is given back (#1374): the two are never
+// held together, and when the memory went meanwhile, in all or in one piece, the sync ends there
+// with figures, having opened no folder and written nothing.
+TEST(sync_takes_its_block_after_list) {
+    unsynced();
+    SRAM_EDGE_BEGIN;
+    CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
+    size_t first = heap_tag_used(HEAP_MAIL), most = first;
+    while (!stub_continue(1))
+        if (heap_tag_used(HEAP_MAIL) > most)
+            most = heap_tag_used(HEAP_MAIL);
+    CHECK(stub_said("INBOX: 3 new"));
+    CHECK(first > 48 * 1024 && first < 72 * 1024);      // the login, the table, the work state
+    CHECK(most < first + 8 * 1024);
+    for (int piece = 0; piece < 2; piece++) {
+        unsynced();
+        W.out_len = 0;
+        W.out[0] = '\0';
+        CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
+        if (piece)
+            W.largest = 20 * 1024;
+        else
+            W.heap_free = 40 * 1024;
+        CHECK(stub_continue(100000));
+        CHECK(stub_said("mail sync: " ACCOUNT ": not enough free memory for a sync ("));
+        CHECK(stub_said(piece ? " KB needed in one piece, 20 KB the largest free; "
+                              : " KB needed, 40 KB free; "));
+        CHECK_EQ(W.failed, 1u);
+        CHECK(strstr(W.imap.log, "LIST") != NULL);
+        CHECK(strstr(W.imap.log, "EXAMINE") == NULL);
+        CHECK_EQ(files_in(STATEDIR), 0u);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        CHECK(lock_free());
+    }
+    SRAM_EDGE_END;
+    stub_done();
+}
+
 #define KEPT_DIR STATEDIR "/answered"
 
 // The smallest budget (1 KB steps) at which a reply's send is admitted.
@@ -2754,26 +2821,39 @@ static size_t mail_in(heap_pool_t pool) {
     return heap_tag_used_in(HEAP_MAIL, pool);
 }
 
-// A sync takes its blocks when the command starts, before its first step: LIST's table and the
-// targets' choice (about 33 KB) in the pool; its work state and the folder's state
-// (mail_sync_size()) in the pool too on the Plus 2 W's ext4 build (#1166), in SRAM elsewhere.
-// The pool's part is given back once the sync is done, and the sync runs through.
+// A sync takes its first blocks when the command starts, before its first step: LIST's table and
+// the targets' choice (about 33 KB) in the pool; its work state, and after LIST the folder's state
+// (mail_sync_size()) in the table's place, in the pool too on the Plus 2 W's ext4 build (#1166), in
+// SRAM elsewhere. The pool's part is given back once the sync is done, and the sync runs through.
 TEST(sync_blocks_land_in_the_pool) {
     fresh_pool();
     unsynced();
     CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
     size_t pool = mail_in(HEAP_POOL_PSRAM), sram = mail_in(HEAP_POOL_SRAM);
 #if SOS_BOARD_PLUS2
-    // Its work state and the folder's state too (#1166). SRAM keeps only the login job, which
-    // holds the account's secrets (psram.md §3.3): about 8 KB here.
-    CHECK(pool >= 32 * 1024 + mail_sync_size(500) && pool < 56 * 1024 + mail_sync_size(500));
+    // Its work state too (#1166). SRAM keeps only the login job, which holds the account's
+    // secrets (psram.md §3.3): about 8 KB here.
+    CHECK(pool >= 44 * 1024 && pool < 56 * 1024);
     CHECK(sram > 0 && sram < 12 * 1024);
 #else
     CHECK(pool >= 32 * 1024 && pool < 40 * 1024);
-    CHECK(sram >= mail_sync_size(500) && sram < mail_sync_size(500) + 32 * 1024);
+    CHECK(sram >= 20 * 1024 && sram < 32 * 1024);
 #endif
     CHECK_EQ(heap_tag_used(HEAP_MAIL), pool + sram);
-    CHECK(stub_continue(100000));
+    size_t in_pool = 0, in_sram = 0;            // once the folders sync: the most of each
+    while (!stub_continue(1)) {
+        if (stub_said("INBOX: 3 new") || !strstr(W.imap.log, "EXAMINE"))
+            continue;
+        in_pool = mail_in(HEAP_POOL_PSRAM);
+        in_sram = mail_in(HEAP_POOL_SRAM);
+    }
+#if SOS_BOARD_PLUS2
+    CHECK(in_pool >= mail_sync_size(500) + 12 * 1024 && in_pool < mail_sync_size(500) + 20 * 1024);
+    CHECK_EQ(in_sram, sram);
+#else
+    CHECK_EQ(in_pool, 0);
+    CHECK(in_sram >= sram + mail_sync_size(500) && in_sram < sram + mail_sync_size(500) + 1024);
+#endif
     CHECK(stub_said("INBOX: 3 new"));
     CHECK_EQ(W.failed, 0u);
     CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
@@ -2810,7 +2890,7 @@ TEST(a_full_pool_sends_the_blocks_to_sram) {
     size_t fb = heap_bulk_fallbacks();
     CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
     CHECK_EQ(mail_in(HEAP_POOL_PSRAM), 0);
-    CHECK(mail_in(HEAP_POOL_SRAM) >= mail_sync_size(500) + 32 * 1024);
+    CHECK(mail_in(HEAP_POOL_SRAM) >= 52 * 1024);
     CHECK(heap_bulk_fallbacks() >= fb + 2);
     CHECK(stub_continue(100000));
     CHECK(stub_said("INBOX: 3 new"));
@@ -2884,21 +2964,22 @@ TEST(reply_head_lands_in_the_pool) {
 }
 
 // The admission counts SRAM's part: the smallest budget that admits a sync is lower with the pool
-// than with it full (by the two blocks), a budget between the two admits with the pool and is
-// refused with it full, and one under the pool's edge is refused with the pool too.
+// than with it full (by what the pool holds and SRAM then must), a budget between the two admits
+// with the pool and is refused with it full, and one under the pool's edge is refused with the
+// pool too.
 TEST(sync_admitted_on_its_sram_part) {
     fresh_pool();
     size_t with_pool = sync_edge();
     fill_pool();
     size_t full = sync_edge();
     drain();
-    // The two blocks: 33 KB on the board, about 37 KB here (their pointers are 8 bytes). On the
-    // Plus 2 W's ext4 build the work state (13 KB on the board) and the folder's state too (#1166).
+    // On the Plus 2 W the work state (13 KB) and LIST's blocks (33 KB on the board, about 37 KB
+    // here, their pointers being 8 bytes), larger than the folder's state at this cap that follows
+    // them (#1374). Elsewhere the folder's state is SRAM's either way: what LIST's are larger by.
 #if SOS_BOARD_PLUS2
-    CHECK(with_pool + 44 * 1024 + mail_sync_size(500) <= full &&
-          full <= with_pool + 56 * 1024 + mail_sync_size(500));
+    CHECK(with_pool + 44 * 1024 <= full && full <= with_pool + 56 * 1024);
 #else
-    CHECK(with_pool + 32 * 1024 <= full && full <= with_pool + 40 * 1024);
+    CHECK(with_pool + 2 * 1024 <= full && full <= with_pool + 10 * 1024);
 #endif
     size_t between = (with_pool + full) / 2 / 1024 * 1024;
     unsynced();
@@ -3967,6 +4048,8 @@ TEST_MAIN(
     FREED(RUN(sync_short_of_memory));
     FREED(RUN(reply_short_of_memory));
     FREED(RUN(sync_admitted_runs_through));
+    FREED(RUN(sync_refused_on_a_heap_in_pieces));
+    FREED(RUN(sync_takes_its_block_after_list));
     FREED(RUN(reply_marked_at_the_send_edge));
     FREED(RUN(reply_mark_kept_when_short));
     FREED(RUN(reply_mark_dropped_when_final));
