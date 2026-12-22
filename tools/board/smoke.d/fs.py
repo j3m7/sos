@@ -119,7 +119,9 @@ STEPS = [
     ("logs in /sys/log", only_for("log", {"root": ("ls /sys/log", [r"daemon\.log", r"auth\.log"]),
                                           "user": refused("ls /sys/log")})),
     ("health card: /sys/log", card_health),
-    ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [r"^/var/lua/lib/\?\.lua;"])),
+    # A user's own ~/lib comes first for a user's login (run-by-name.md §7); root's has none.
+    ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [
+        r"^(/home/[a-z0-9_-]+/lib/\?\.lua;/home/[a-z0-9_-]+/lib/\?/init\.lua;)?/var/lua/lib/\?\.lua;"])),
     ("old store paths gone", old_paths_gone),
     ("the prompt follows the user", prompt_follows_user),
     ("/sys refused over SSH (not for root)", conf_step("mkdir /sys/smoke-fs")),
