@@ -221,11 +221,14 @@ again if bytes come after it; the browser would then lose the 405 or 414 it was 
 1. After the last byte, `tcp_shutdown()` of the sending side only. Go on reading and dropping.
 2. When everything sent is acknowledged, the client has 5 s to close its side. Until then the 15 s
    stall limit holds.
-3. **The client closes:** the receive callback, called with no data once our side is shut, takes its
-   callbacks off the pcb and forgets it there and then. lwIP finishes it, and may free it at any
-   moment without telling us (TIME_WAIT), so the loop must not touch it later. If the client had
-   closed first, the pcb ends through the error callback instead. As everywhere in lwIP, that
-   callback means the pcb is gone already.
+3. **The client closes.** The receive callback is called with no data. If our side is shut and
+   everything sent is acknowledged (`tcp_sndbuf(pcb) == TCP_SND_BUF`), it takes its callbacks off
+   the pcb and forgets it there and then: lwIP finishes it, and may free it at any moment without
+   telling us (TIME_WAIT), so the loop must not touch it later. If data is still unacknowledged, the
+   pcb stays in its slot with its callbacks, under the 15 s stall limit, or it would hold send
+   memory outside the server's budget; the sent callback forgets it once the last data is
+   acknowledged. If the client had closed first, the pcb ends through the error callback instead. As
+   everywhere in lwIP, that callback means the pcb is gone already.
 4. **The 5 s run out:** `tcp_abort()`, never `tcp_close()`. Nothing is lost, as all was acknowledged.
    A `tcp_close()` would leave the pcb in FIN_WAIT_2 for up to 20 s with its slot free again, and
    lwIP doesn't reclaim that state for a new SSH connection: clients that never close could then
