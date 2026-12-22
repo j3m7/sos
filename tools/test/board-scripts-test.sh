@@ -30,13 +30,13 @@ print(why or "ok")' "$root/tools/board" "$1"
 }
 
 [[ $(check Alice) == *"is free"* ]] || fail "a free slot: $(check Alice)"
-"$lock" take --who "Alice Smith" --expect 5 >/dev/null
+"$lock" take --who "Alice Smith" --expect 5 --note t >/dev/null
 [[ $(check Alice) == *"held by 'Alice Smith', not 'Alice'"* ]] ||
     fail "Alice passed while Alice Smith holds it: $(check Alice)"
 [[ $(check A) != ok ]] || fail "A passed while Alice Smith holds it"
 [[ $(check "Alice Smith") == ok ]] || fail "the holder refused: $(check "Alice Smith")"
 "$lock" release --who "Alice Smith" >/dev/null
-"$lock" take --who Alice --expect 5 >/dev/null
+"$lock" take --who Alice --expect 5 --note t >/dev/null
 [[ $(check Alice) == ok ]] || fail "Alice refused while holding it: $(check Alice)"
 [[ $(check "Alice Smith") != ok ]] || fail "Alice Smith passed while Alice holds it"
 
@@ -85,12 +85,12 @@ printf '[DDDDDDDDDDDDDDDD]\nname = two\nshared = yes\nopen = yes\n' >> "$SOS_BOA
 out=$("$lock" status 2>&1) st=$?           # reading: every board (tools/test/board-lock-test.sh)
 [[ $st -eq 3 && $out == "bench: held by Alice"*"two: free"* ]] ||      # Alice holds bench
     fail "lock.sh status with two shared boards: status $st, output: $out"
-"$lock" take --who A --expect 5 >/dev/null 2>&1; [[ $? -eq 2 ]] ||
+"$lock" take --who A --expect 5 --note t >/dev/null 2>&1; [[ $? -eq 2 ]] ||
     fail "lock.sh take with two shared boards and no --board"
 [[ $("$lock" status --board two) == "two: free" ]] || fail "lock.sh --board two"
 SOS_BOARDS_CONF=$tmp/absent "$lock" status >/dev/null 2>&1
 [[ $? -eq 2 ]] || fail "lock.sh with no boards.conf and no --board"
-"$lock" take --board two --who Bo --expect 7 >/dev/null
+"$lock" take --board two --who Bo --expect 7 --note t >/dev/null
 [[ $("$lock" holder --board two --times) == $'Bo\t0\t7' ]] ||
     fail "holder --times: $("$lock" holder --board two --times | od -c | head -2)"
 

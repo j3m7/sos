@@ -418,7 +418,7 @@ board_check_slot() {        # board_check_slot [take] [dry]
     fi
     if [[ -z $holder ]]; then
         echo "$nm: REFUSED. Nobody holds $nm's slot. Take it first:" >&2
-        echo "  tools/board/lock.sh take --board $nm --who <name> --expect <time> --pr <n>;" >&2
+        echo "  tools/board/lock.sh take --board $nm --who <name> --expect <time> --note <test> --pr <n>;" >&2
         echo "  then SOS_BOARD_WHO=<name>" >&2
         exit 3
     fi

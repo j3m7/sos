@@ -13,6 +13,7 @@ this one, this one holds.
 | The review has passed, broad or risky change | `just pr-ready`, once, then one push | a push per fix |
 | On the pull request | CI's required checks | the same checks again by hand |
 | Only hardware can show it | a [board run](#board-runs) | one for every PR |
+| Using a board | hold it [for that test only](#holding-a-board) | keeping it while you code or wait |
 | An issue was fixed | a targeted board run that shows it is gone | the whole board run again |
 | `main` moved under the PR | [nothing, if unrelated](#merging) | a new CI round for every commit |
 | Long-term stability is at risk | a [soak](#soaks) | a soak for any other change |
@@ -33,8 +34,9 @@ this one, this one holds.
 
 ## The slow ext4 sweeps
 
-37 host tests cut the power after every write of a workload, or fail every allocation in it.
-They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
+40 host tests are slow: the sweeps, which cut the power after every write of a workload or fail
+every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync_ext4`,
+`stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).
 
 - `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
@@ -45,8 +47,9 @@ They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
   What a pull request can miss is a sweep broken through a header outside `src/fs`,
   `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
   merge. A red `main` is fixed or reverted before anything else merges.
-- One sweep, `fs_ext4_cuts_staged`, and every other ext4 test run on every change.
-- `just test` runs everything; `just test -LE sweep` leaves the sweeps out.
+- The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
+  each command's own tests over ext4 among them.
+- `just test` runs everything; `just test -LE sweep` leaves these 40 out.
 - A new test that takes over about 20 s of a core by sweeping gets the label (`sos_sweep()`).
 
 ## Board runs
@@ -58,12 +61,23 @@ it, and say in the PR that it was skipped and why.
 When there is one:
 
 - on the reviewed commit.
-- holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
+- holding the board's slot ([Holding a board](#holding-a-board)).
 - smoke plus the feature's own checks for a feature; for a fix, only the targeted run below. Either
   from a checkout with current `main`'s `tools/board/`.
 
 **After fixing an issue** that shows on a board, a targeted run verifies the fix: reproduce what
 failed, and see that it no longer does. It checks that issue, not everything again.
+
+## Holding a board
+
+Hold a board only while a specific test or task is using it, and name that test in the slot's
+note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-and-board-slots)).
+
+- Before taking it, have the image built and the test ready.
+- Release it before you edit code, wait for a review or CI, or stop for the user. Take it again
+  for the retest.
+- If you run over, extend once, with the reason in the note, or release.
+- Soaks and long measurements are fine when the note says so.
 
 ## Soaks
 
@@ -77,8 +91,18 @@ every required check is green. Fetch `main` just before.
 
 If `main` has moved since that CI run, look at what it gained (`git log -p HEAD..origin/main`):
 
-- **Unrelated:** merge. Its commits change no file the PR changes, and neither side changes a
-  function, type, format or build setting the other uses. `main`'s own CI run tests the result.
+- **Unrelated:** merge. Neither side changes a function, type, format or build setting the other
+  uses, and no file is changed on both sides. `main`'s own CI run tests the result.
+- **The same file on both sides, in `tests/`, `tools/`, `docs/`, the justfile or a `.md` outside
+  `src/`, `config/` and `lib/`:** merge on the CI run you have if git merges it without a
+  conflict, you have read both edits and neither depends on the other, and the affected tests
+  pass on the merged result. For that, merge `main` in locally, run them
+  (`just test -R '<names>'`), and don't push the merge.
+- **The same file on both sides, anywhere else** (`src/`, `config/`, `lib/`, the build files), or
+  a conflict: related.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
+
+`just pr-ready` warns when `main` has moved, and fails on a conflict or a file changed on both
+sides that needs a new CI round.
 
 Watch `main`'s run after merging: a failure there comes first.

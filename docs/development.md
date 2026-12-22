@@ -87,7 +87,9 @@ PASS  features-fast (full no-lua no-mail plus2w full-test release minsize plus2w
 pr-ready: ready
 ```
 
-- **main merged:** `origin/main` (fetched first) must be in the branch. It isn't merged for you.
+- **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
+  warning, or a failure on a conflict or when both changed the same file of the firmware or its
+  build ([testing.md](testing.md#merging)). It isn't merged for you.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
@@ -352,7 +354,8 @@ lists one board or the board is its one shared board; any other board needs its 
 `--host` each time), since guessing `sos` could send one board's run to another.
 
 **The slot.** A shared board is used by one person or session at a time, for a slot: from
-flashing a branch's image to putting current main's image back. `tools/board/lock.sh` keeps the
+flashing a branch's image to putting current main's image back, held only while a specific test
+or task uses the board ([testing.md](testing.md#holding-a-board)). `tools/board/lock.sh` keeps the
 slot, the queue of those waiting for it, and the history of past slots, so that nobody tracks
 them by hand. `tools/flash.sh` and `tools/provision.sh` check it before using a shared board:
 
@@ -380,10 +383,10 @@ exits 3 when any board is held. With one board listed they show it as before.
 ```sh
 tools/board/lock.sh status          # the holder, the queue, the last releases
 tools/board/lock.sh take --who "Build Improvements" --expect 40m --pr 380 --note "smoke run"
-tools/board/lock.sh take --who NAME --expect 1h --pr N --wait    # join the queue
+tools/board/lock.sh take --who NAME --expect 1h --pr N --note "..." --wait   # join the queue
 tools/board/lock.sh release --who "Build Improvements"
 tools/board/lock.sh extend --who NAME --expect 20m          # holder: 20 min more from now
-tools/board/lock.sh run --who NAME --expect 5m --pr N -- tools/flash.sh build/sos.bin
+tools/board/lock.sh run --who NAME --expect 5m --note flash -- tools/flash.sh build/sos.bin
 tools/board/lock.sh queue           # who waits, in order, with estimated starts
 tools/board/lock.sh history -n 20   # past slots: who, PR, start, expected, held, how it ended
 ```
@@ -402,6 +405,8 @@ recent:
 - **`--expect` is required** for `take` and `run`: how long you expect to hold the board (40,
   40m, 2h, 1h30m). The queue's estimated starts are built from it. Past it, `status` says
   `OVERDUE by <time>`.
+- **`--note` is required** for `take` and `run`: the test or task the slot is for. A refresh of
+  your own slot (`take --refresh`, `run` while you hold it) keeps its note when none is given.
 - **One job per slot.** A `take` by the slot's holder is refused (exit 5, "already yours"), with
   or without `--wait`: a second job under the same name would share the board with the first
   (#706). Use `extend` for more time or a new note, or `take --refresh` to rewrite the PR, note
@@ -1386,8 +1391,7 @@ warns about a few things GCC doesn't.
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
-- **what the PR changes:** a few seconds; the host jobs and the clang-tidy parts wait for it, the features
-  shards don't. On a
+- **what the PR changes:** a few seconds; every other job waits for it. On a
   pull request whose every file is under `docs/`, the host job runs `just lint` but not
   `just test`, and the Fortify job is skipped (a skipped job satisfies a required check): such
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
@@ -1402,9 +1406,11 @@ fails here fails locally too. Its jobs, side by side:
   The clang-tidy parts are skipped when nothing clang-tidy checks changed (documents, manual
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
-  The features shards aren't skipped: a matrix job skipped by `if:` reports under its unexpanded
-  name (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report. On
-  a docs PR they take about a minute and a half each (ccache).
+  The features shards build nothing when no changed file goes into the firmware or its build
+  (documents, `tests/`, the justfile, scripts the build doesn't run; `man/` counts, as the image
+  holds the page archive's hash). They still start, and pass in seconds: each is a required
+  check, and a matrix job skipped by `if:` reports under its unexpanded name
+  (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,

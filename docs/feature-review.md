@@ -19,7 +19,7 @@ last ones change or erase things and are marked.
 ## Before you start
 
 - [ ] Take dev-1's slot for about three hours:
-  `tools/board/lock.sh take --who "<your name>" --expect 3h --wait`. It waits for the sessions
+  `tools/board/lock.sh take --who "<your name>" --expect 3h --note "feature review" --wait`. It waits for the sessions
   ahead of you; when it returns, the board is yours. **Stop** if it fails:
   `tools/board/lock.sh status` shows who holds the board.
 - [ ] The board runs current main: `version` on its console names a commit that contains
@@ -1087,8 +1087,9 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    with the count so far; run it again to finish. Then `sd`: the free space has grown by du's
    second figure from step 4 (to within a block or two of /review's own entry).
 6. `sd unmount`, then `sd check`
-   You should see: `sd check` saying `card:   unmounted by hand ('sd mount' mounts it again)`:
-   it doesn't mount a card unmounted by hand.
+   You should see: `checking the card's file system; nothing is written`, a progress line, then
+   `light check: no damage found; <n> inodes in use checked, ...` and `the card stays unmounted:
+   'sd mount' mounts it again`.
 7. `ls /`, then `sd`
    You should see: `ls` refused with `the card was unmounted by 'sd unmount': 'sd mount' as
    root mounts it again`, and `sd` saying `card:   unmounted by hand ('sd mount'

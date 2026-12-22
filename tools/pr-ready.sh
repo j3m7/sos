@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# The checks before a pull request, in one command (`just pr-ready`): is current main merged,
+# The checks before a pull request, in one command (`just pr-ready`): has main moved,
 # then the host tests (tools/test-changed.py: the slow ext4 sweeps only when the change reaches
 # them), lint, clang-tidy on the changed sources and, when C code changed, the builds whose
 # warnings fail CI: Fortify, the fuzz programs and, for firmware, a few feature combinations.
@@ -132,15 +132,40 @@ fi
 if $fetch; then
     git fetch -q origin main || note WARN "fetch" "couldn't fetch origin/main; comparing with the last one fetched"
 fi
-if git merge-base --is-ancestor origin/main HEAD; then
+if ! base=$(git merge-base origin/main HEAD); then
+    echo "pr-ready: no common commit with origin/main (a shallow clone, or never fetched?)" >&2
+    exit 2
+fi
+if [[ $base == "$(git rev-parse origin/main)" ]]; then
     note PASS "main merged" "origin/main $(git rev-parse --short=12 origin/main) is in $branch"
 else
+    # docs/testing.md, "Merging": unrelated commits on main don't hold a branch up. A conflict
+    # does, and so does a file of the firmware or its build changed on both sides; for another
+    # shared file (tests, tools, documents), whoever merges reads both edits.
     behind=$(git rev-list --count HEAD..origin/main)
-    note FAIL "main merged" "$behind commit(s) of origin/main missing: git merge origin/main"
+    # --no-renames: a file moved on one side is its old name too.
+    both='' strict=''
+    while IFS= read -r f; do
+        both+=" $f"
+        case $f in
+            src/* | config/* | lib/*) strict+=" $f" ;;
+            tests/* | tools/* | docs/* | *.md | justfile) ;;
+            *) strict+=" $f" ;;
+        esac
+    done < <(comm -12 <(git diff --no-renames --name-only "$base" HEAD | sort) \
+                      <(git diff --no-renames --name-only "$base" origin/main | sort))
+    if ! git merge-tree --write-tree HEAD origin/main >/dev/null 2>&1; then
+        note FAIL "main merged" "$behind commit(s) of origin/main missing, and they conflict: git merge origin/main"
+    elif [[ -n $strict ]]; then
+        note FAIL "main merged" "$behind commit(s) of origin/main missing, and both changed$strict: git merge origin/main"
+    elif [[ -n $both ]]; then
+        note WARN "main merged" "$behind commit(s) of origin/main missing, and both changed$both: read both edits, and test them merged (docs/testing.md, \"Merging\")"
+    else
+        note WARN "main merged" "$behind commit(s) of origin/main missing, in other files: merge them only if related (docs/testing.md)"
+    fi
 fi
 
 # What the branch changes, against where it left main.
-base=$(git merge-base origin/main HEAD)
 mapfile -t changed < <(git diff --name-only "$base" HEAD --; git diff --name-only HEAD --)
 firmware=false tests=false csrc=false man=false
 for f in "${changed[@]}"; do

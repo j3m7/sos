@@ -106,7 +106,7 @@ echo DDDDDDDDDDDDDDDD > "$tmp/usb-other/1-4/serial"
 echo $bench > "$tmp/usb-two/1-4/serial"
 echo $board > "$tmp/usb-two/1-5/serial"
 export SOS_USB_DEVICES=$tmp/usb-none
-"$lock" take --board bench --who tester --expect 5 >/dev/null
+"$lock" take --board bench --who tester --expect 5 --note t >/dev/null
 # version <text> : a version string as the build puts it in an image, between NULs.
 version() { printf 'SOS-COMMIT=%s\0' "$1"; }
 # legacy <text>: as an image built before the marker had it, right after a byte that isn't NUL
@@ -393,7 +393,7 @@ run 3 "Nobody holds bench's slot" "a free slot" "${b1[@]}" -- "$tmp/dev1.bin"
 run 3 "Nobody holds bench's slot" "a free slot, no terminal, no SOS_BOARD_WHO: no take" \
     "${b1[@]}" SOS_BOARD_WHO= -- "$tmp/dev1.bin"
 run 0 "would flash" "a board not shared: no slot needed" "$C" -- "$tmp/old.bin"
-"$lock" take --board bench --who tester --expect 5 >/dev/null
+"$lock" take --board bench --who tester --expect 5 --note t >/dev/null
 
 # No board named: the one listed board attached is the one, with its checks; two attached
 # are refused; an unlisted one attached isn't picked.
@@ -485,7 +485,7 @@ tty 0 "slot taken under pat" "a person, the board attached" "${att[@]}" \
     { echo "FAIL: attached: the load didn't name the board"; failed=$((failed + 1)); }
 [[ $(held_by) == free ]] || { echo "FAIL: attached: the slot wasn't given back"; failed=$((failed + 1)); }
 # The slot already the person's (taken by hand): used, and not given back.
-"$lock" take --board bench --who pat --expect 30 >/dev/null
+"$lock" take --board bench --who pat --expect 30 --note t >/dev/null
 tty 0 "slot held by pat" "a person who holds it already" "${b1[@]}" -- -w "$tmp/work" "$tmp/dev1.bin"
 [[ $(held_by) == pat ]] || { echo "FAIL: a slot taken by hand was given back"; failed=$((failed + 1)); }
 "$lock" release --board bench --who pat >/dev/null
@@ -500,7 +500,7 @@ kill "$waiter" 2>/dev/null
 conf "[$board]" "key = $devhash1"
 tty 0 "would flash" "a person, a board not shared" "$C" SOS_FLASH_SERIAL=$board \
     -- -n -w "$tmp/work" "$tmp/dev1.bin"
-"$lock" take --board bench --who tester --expect 5 >/dev/null
+"$lock" take --board bench --who tester --expect 5 --note t >/dev/null
 
 # With -n nothing is flashed, and it says what it would do.
 conf "[$board]" "key = $hash1"
