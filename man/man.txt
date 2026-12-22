@@ -23,7 +23,8 @@ DESCRIPTION
     none. When there are none, 'man' offers to download them. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.tar.gz, from the commit this
-    firmware was built from, and from nowhere else, so the pages match it.
+    firmware was built from, and from nowhere else. A release's pages
+    match it; between releases they can be older than the firmware.
     A firmware built from a commit that isn't on GitHub (or from a changed
     tree) gets none: install them with --from as root. It works from any
     shell, an ordinary user's included: /sys is otherwise changed only by
@@ -80,7 +81,7 @@ DESCRIPTION
 
         tools/man-install.sh root@<host>
 
-    It checks man/pages.tar.gz is current, copies it over SFTP as root to
+    It builds an archive of its own pages, copies it over SFTP as root to
     /var/conf/man.tgz (written beside, then renamed into place), runs
     'man install --from /var/conf/man.tgz' and 'rm /var/conf/man.tgz' in
     one SSH session, checks the board said 'man install: <n> pages
