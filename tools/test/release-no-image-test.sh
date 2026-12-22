@@ -187,7 +187,7 @@ inside 1 "the same .tgz under another name in the source archive is refused" tes
 # name says whether it must pass.
 mkdir -p "$tmp/z"
 python3 - "$tmp/z" "$tmp/img.uf2" "$raw" <<'PY'
-import io, os, struct, sys, zipfile
+import gzip, io, os, struct, sys, tarfile, zipfile, zlib
 d, uf2, raw = sys.argv[1], open(sys.argv[2], "rb").read(), open(sys.argv[3], "rb").read()
 S, D = zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED
 
@@ -213,34 +213,82 @@ ok = make(("a.txt", b"hello" * 50, D), ("d/", b"", S), ("d/b.bin", b"data", S))
 hidden = make(("sos.dat", raw, D))
 gap = ok.index(b"PK\1\2")
 flat = make(("a.txt", b"hello", S))
+def edit(z, at, new):
+    return z[:at] + new + z[at + len(new):]
+
+gz = gzip.compress(b"x")
+entry = hidden[:hidden.index(b"PK\1\2")]     # a whole local entry holding an image
+cd = flat.index(b"PK\1\2")
+deep = raw
+for n in range(5):
+    deep = make((f"{n}.dat", deep, D))
+# One stored entry whose directory size covers a second entry, unknown to its own header.
+inner = b"abcd" + entry
+two = edit(make(("a.txt", inner, S)), 14, struct.pack("<3I", zlib.crc32(b"abcd"), 4, 4))
+tarred = io.BytesIO()
+with tarfile.open(fileobj=tarred, mode="w") as t:
+    t.addfile(tarfile.TarInfo("local.cmake"))
+bad = {                                     # and what the refusal must say
+    "deflated-uf2": (make(("fw.dat", uf2, D)), "fw.dat: holds a UF2"),
+    "stream-raw": (make(("x.bin", raw, D), stream=True), "x.bin: holds an RP2350"),
+    "name": (make(("sos.uf2", b"x", D)), "named as an image"),
+    "local.cmake": (make(("local.cmake", b"x", D)), "per-machine settings"),
+    "local.cmake-backslash": (make(("d\\local.cmake", b"x", D)), "per-machine settings"),
+    "local.cmake-in-a-zip": (make(("in.zip", make(("local.cmake", b"x", D)), D)),
+                             "per-machine settings"),
+    "local.cmake-in-a-tar": (make(("in.tar", tarred.getvalue(), D)), "per-machine settings"),
+    "nested": (make(("in.zip", hidden, D)), "sos.dat: holds an RP2350"),
+    "too-deep": (deep, "nested too deep"),
+    "gap-before-directory": (shift(ok[:gap] + entry + ok[gap:], len(entry)),
+                             "bytes between its entries and its directory"),
+    "front": (hidden + ok, "bytes between its entries, or"),
+    "script-in-front": (b"#!/bin/sh\n" + hidden, "bytes between its entries, or"),
+    "behind": (ok + b"more", "data past its end"),
+    "comment": (make(("a", b"x", S), comment=b"c" * 300), "comment is too long"),
+    "marker-in-comment": (make(("a", b"x", S), comment=struct.pack("<I", 0xFFFFDED3)),
+                          "holds an RP2350"),
+    "extra": (make(("a", b"x", S), extra=struct.pack("<2H", 0x7777, 400) + bytes(400)),
+              "are too long"),
+    "crc": (flat.replace(b"hello", b"jello", 1), "data is bad"),
+    "cut": (ok[:-30], "can account for"),
+    "two-names": (ok.replace(b"a.txt", b"b.txt", 1), "two names"),
+    "two-sizes": (two, "two headers disagree"),
+    "encrypted": (edit(edit(flat, 6, b"\1"), cd + 8, b"\1"), "encrypted"),
+    "two-methods": (edit(flat, 8, b"\10"), "two compression methods"),
+    "bzip2": (make(("a", b"x" * 99, zipfile.ZIP_BZIP2)), "compression method 12"),
+    "directory-with-data": (make(("d/", b"data", S)), "a directory that holds data"),
+}
 files = {
     "ok-plain": ok, "ok-zeros": ok + bytes(500), "ok-empty": make(),
     "ok-stream": make(("a.txt", b"hello" * 50, D), ("b", b"x", S), stream=True),
     "ok-comment": make(("a", b"x", S), comment=b"a comment"),
-    "bad-deflated-uf2": make(("fw.dat", uf2, D)), "bad-stream-raw": make(("x.bin", raw, D), stream=True),
-    "bad-name": make(("sos.uf2", b"x", D)), "bad-local.cmake": make(("local.cmake", b"x", D)),
-    "bad-nested": make(("in.zip", hidden, D)),
-    "bad-gap": shift(ok[:gap] + hidden[:hidden.index(b"PK\1\2")] + ok[gap:],
-                     hidden.index(b"PK\1\2")),
-    "bad-front": hidden + ok, "bad-behind": ok + hidden,
-    "bad-comment": make(("a", b"x", S), comment=b"c" * 300),
-    "bad-marker-in-comment": make(("a", b"x", S), comment=struct.pack("<I", 0xFFFFDED3)),
-    "bad-extra": make(("a", b"x", S), extra=struct.pack("<2H", 0x7777, 400) + bytes(400)),
-    "bad-crc": flat.replace(b"hello", b"jello", 1), "bad-cut": ok[:-30],
-    "bad-two-names": ok.replace(b"a.txt", b"b.txt", 1),
+    "ok-gz-inside": make(("a.gz", gz, S)),
 }
 for name, data in files.items():
     open(os.path.join(d, name), "wb").write(data)
+for name, (data, why) in bad.items():
+    open(os.path.join(d, "bad-" + name), "wb").write(data)
+    open(os.path.join(d, "bad-" + name + ".why"), "w").write(why)
 PY
 for f in "$tmp"/z/*; do
+    [[ $f == *.why ]] && continue
     n=${f##*/}; want=1; [[ $n == ok-* ]] && want=0
-    rm -rf "$tmp/c"; mkdir -p "$tmp/c"; cp "$f" "$tmp/c/x.zip"
-    expect "$want" "zip: $n" "$tmp/c"
-    mv "$tmp/c/x.zip" "$tmp/c/notes.txt"
-    expect "$want" "zip: $n, named notes.txt" "$tmp/c"
+    for as in x.zip notes.txt; do
+        rm -rf "$tmp/c"; mkdir -p "$tmp/c"; cp "$f" "$tmp/c/$as"
+        expect "$want" "zip: $n, named $as" "$tmp/c"
+        [[ $want == 1 ]] || continue
+        said=$(python3 "$check" "$tmp/c" 2>&1)
+        if [[ $said != *"$(cat "$f.why")"* ]]; then
+            echo "FAIL: zip: $n, named $as: not refused for: $(cat "$f.why")"; echo "  $said"
+            failed=$((failed + 1))
+        fi
+    done
 done
 inside 0 "a zip of plain files in the source archive passes" tests/data/x.zip "$tmp/z/ok-plain"
 inside 1 "a zip holding a UF2 in the source archive is refused" tests/data/x.zip "$tmp/z/bad-deflated-uf2"
+inside 1 "a zip holding local.cmake in the source archive is refused" tests/data/x.zip "$tmp/z/bad-local.cmake"
+tar -cf "$tmp/lc.tar" -C "$tmp" --transform 's/^local$/local.cmake/' local
+inside 1 "a tar holding local.cmake in the source archive is refused" tests/data/x.tar "$tmp/lc.tar"
 # The repository's own: what a release's source archive really holds.
 expect 0 "the zip test data passes" "$root/tests/data/archives/zip" "$root/tests/fuzz/corpus/unzip"
 

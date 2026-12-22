@@ -89,6 +89,7 @@ UNREADABLE_MAGIC = ((b"\xfd7zXZ\x00", "xz"),
                     (b"070701", "cpio"), (b"\x1f\x9d", "compress"))
 GZIP_MAGIC = b"\x1f\x8b"
 ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")      # an entry first, or an empty archive
+ZIP_UNPACKED_MAX = 256 << 20    # bytes a zip may hold unpacked
 ZIP_ASIDE_MAX = 256             # bytes of comment, or of one entry's extra fields and comment
 ELF_MAGIC = b"\x7fELF"
 HEX_RECORD = re.compile(rb"^:[0-9A-Fa-f]{10,}\r?$")
@@ -111,8 +112,11 @@ def is_tar(data, low):
 
 
 def is_zip(data, low):
-    """Whether to open data as a zip: how one starts, or its name."""
-    return data[:4] in ZIP_MAGIC or low.endswith(".zip")
+    """Whether to open data as a zip: how one starts, its name, or an end record where an unzip
+    looks for one (a zip behind other bytes, which zip_members() then refuses)."""
+    if data[:4] in ZIP_MAGIC or low.endswith(".zip"):
+        return True
+    return not is_tar(data, low) and zipfile.is_zipfile(io.BytesIO(data))
 
 
 def zip_members(data):
@@ -138,6 +142,7 @@ def zip_members(data):
     need(comment <= ZIP_ASIDE_MAX, "its comment is too long")
     need(not data[at + 22 + comment:].strip(b"\0"), "data past its end")
 
+    need(sum(i.file_size for i in infos) <= ZIP_UNPACKED_MAX, "too large unpacked to check")
     members, at = [], 0
     for i, raw in sorted(zip(infos, names), key=lambda e: e[0].header_offset):
         need(i.header_offset == at, "bytes between its entries, or entries that overlap")
@@ -148,6 +153,10 @@ def zip_members(data):
         need(extra <= ZIP_ASIDE_MAX, "an entry's extra fields are too long")
         need(not (flags | i.flag_bits) & 1, "an encrypted entry")
         need(method == i.compress_type, "an entry with two compression methods")
+        # A reader of a stream goes by this header alone. Zeros: the figures follow the data.
+        figures = struct.unpack_from("<3I", data, at + 14)
+        need(figures == (i.CRC, i.compress_size, i.file_size) or (flags & 8 and not any(figures)),
+             "an entry whose two headers disagree")
         at += 30 + n + extra
         body = data[at:at + i.compress_size]
         at += i.compress_size
@@ -183,11 +192,12 @@ def is_intel_hex(data):
     return all(HEX_RECORD.match(line) for line in lines)
 
 
-def problems(name, member, data, depth=0):
+def problems(name, member, data, depth=0, own=None):
     """The reasons a file (depth 0) or an archive member can't go out. name: what to call it;
-    member: its path inside the archive it came from, or None at depth 0."""
+    member: its path inside the archive it came from, or None at depth 0; own: its name in the
+    innermost archive, which the name rules go by (`member` joins them with a ":")."""
     why = []
-    low = os.path.basename(member if member is not None else name).lower()
+    low = re.split(r"[/\\]", own if own is not None else name)[-1].lower()
     base = low[:-3] if low.endswith(".gz") else low
 
     def refuse(reason, kind):
@@ -222,7 +232,7 @@ def problems(name, member, data, depth=0):
             inner_member = None if member is None else member[:-len(low)] + inner_low
             # The name rule already ran on x.bin.gz; this checks what it holds.
             for w in problems(os.path.join(os.path.dirname(name), inner_low), inner_member,
-                              inner, depth + 1):
+                              inner, depth + 1, inner_low):
                 if w != "named as an image":
                     why.append(f"(unpacked) {w}")
         return why
@@ -230,7 +240,8 @@ def problems(name, member, data, depth=0):
         try:
             for inner_name, sub in zip_members(data):
                 path = inner_name if member is None else f"{member}:{inner_name}"
-                why += [f"{inner_name}: {w}" for w in problems(name, path, sub, depth + 1)]
+                why += [f"{inner_name}: {w}"
+                        for w in problems(name, path, sub, depth + 1, inner_name)]
         except (zipfile.BadZipFile, ValueError, struct.error, zlib.error, EOFError,
                 NotImplementedError) as e:
             refuse(f"not a zip this check can account for: {e}", "unreadable")
@@ -245,7 +256,8 @@ def problems(name, member, data, depth=0):
                     path = m.name if member is None else f"{member}:{m.name}"
                     f = tar.extractfile(m)
                     sub = f.read() if f else b""
-                    why += [f"{m.name}: {w}" for w in problems(name, path, sub, depth + 1)]
+                    why += [f"{m.name}: {w}"
+                            for w in problems(name, path, sub, depth + 1, m.name)]
                 end = tar.offset
         except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
             refuse(f"not a readable tarball: {e}", "unreadable")
