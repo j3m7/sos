@@ -200,4 +200,4 @@ PROGRESS
     directory, so 'dmesg' shows afterwards how a long run went.
 
 SEE ALSO
-    gunzip, gzip, fetch, sha256sum, ls, mkdir, dmesg
+    unzip, gunzip, gzip, fetch, sha256sum, ls, mkdir, dmesg

@@ -59,6 +59,11 @@ typedef struct {
 
 tzrule_local_t tzrule_at(const tzrule_t *r, int64_t t);
 
+// The time t (UTC) when a clock under r showed `local` (seconds since 1970 as if it were UTC): for
+// a date kept as local time. An hour shown twice, as dst ends, is taken as standard time; one the
+// clock skipped, as dst starts, as standard time too.
+int64_t tzrule_from_local(const tzrule_t *r, int64_t local);
+
 // An offset as "+01:00", "-03:30", "+05:45:30" (seconds only when there are any) into buf (at
 // least 10 bytes). Parsed offsets are within 24 hours; hours beyond 99 are shown as 99.
 void tzrule_format_offset(int32_t offset, char *buf, unsigned buflen);

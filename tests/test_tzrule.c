@@ -172,6 +172,19 @@ TEST(julian_days) {
     at(&d, utc(2027, 2, 28, 23, 59, 59), 0, false, "AAA");
 }
 
+TEST(from_local) {
+    tzrule_t p = rule("PST8PDT,M3.2.0,M11.1.0");
+    CHECK_EQ(tzrule_from_local(&p, utc(2026, 1, 5, 12, 0, 0)), utc(2026, 1, 5, 20, 0, 0));
+    CHECK_EQ(tzrule_from_local(&p, utc(2026, 7, 5, 12, 0, 0)), utc(2026, 7, 5, 19, 0, 0));
+    // Skipped (2:30 on March 8) and shown twice (1:30 on November 1): standard time.
+    CHECK_EQ(tzrule_from_local(&p, utc(2026, 3, 8, 2, 30, 0)), utc(2026, 3, 8, 10, 30, 0));
+    CHECK_EQ(tzrule_from_local(&p, utc(2026, 11, 1, 1, 30, 0)), utc(2026, 11, 1, 9, 30, 0));
+    CHECK_EQ(tzrule_from_local(&p, utc(2026, 11, 1, 0, 30, 0)), utc(2026, 11, 1, 7, 30, 0));
+    tzrule_t s = rule("AEST-10AEDT,M10.1.0,M4.1.0/3");      // southern: dst across new year
+    CHECK_EQ(tzrule_from_local(&s, utc(2026, 1, 1, 5, 0, 0)), utc(2025, 12, 31, 18, 0, 0));
+    CHECK_EQ(tzrule_from_local(&s, utc(2026, 6, 1, 5, 0, 0)), utc(2026, 5, 31, 19, 0, 0));
+}
+
 TEST(format_offset) {
     char buf[16];
     tzrule_format_offset(3600, buf, sizeof(buf));
@@ -297,6 +310,7 @@ TEST_MAIN(
     RUN(parse_refuses);
     RUN(known_changes);
     RUN(julian_days);
+    RUN(from_local);
     RUN(format_offset);
     RUN(bundle_against_libc);
 )

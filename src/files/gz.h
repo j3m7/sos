@@ -41,6 +41,7 @@ typedef enum {
     GZ_MAGIC,       // at the start of a member: its first two bytes (1f 8b) not seen yet
     GZ_MEMBER,      // inside a member (zlib has it)
     GZ_ZEROS,       // in zero bytes after the last member
+    GZ_ENDED,       // gz_init_raw(): the data's end was found; nothing more is taken
     GZ_FAILED,      // an error (gz_t.error says which); nothing more is decoded
 } gz_state_t;
 
@@ -49,6 +50,7 @@ typedef struct {
     gz_state_t state;
     uint8_t magic[2];       // a member's first bytes, until both are seen (GZ_MAGIC)
     uint8_t magic_len;
+    bool raw;               // gz_init_raw(): deflate data alone, no gzip header or trailer
     bool inited;            // inflateInit2() succeeded: gz_end() must free it
     bool window_lent;       // `window` is zlib's now (until it frees it)
     void *window;           // GZ_WINDOW bytes, taken by gz_init(), lent to zlib
@@ -62,6 +64,11 @@ typedef struct {
 // Start a decoder, with all the heap it takes (GZ_HEAP). False (with g->error set) if there
 // wasn't enough. g must stay where it is until gz_end() (zlib is given its address).
 bool gz_init(gz_t *g);
+
+// The same for deflate data with no gzip header or trailer (a .zip entry's): one stream, which
+// ends in GZ_ENDED with the input after it not taken. Its CRC-32 and length are the caller's to
+// check. gz_reset() starts the next stream.
+bool gz_init_raw(gz_t *g);
 
 // Decode from (*in, *in_len) into out (out_cap bytes, at least 1). Takes input until it has all
 // been taken, `out` is full or an error is found; advances *in and *in_len past what it took and

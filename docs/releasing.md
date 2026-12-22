@@ -57,8 +57,20 @@ just features
 
 with `just build` and `just build minsize` for the debug and minsize rows (their `image:` line
 is in the build output). Update each size, or mark it with its date if it isn't re-measured,
-in a docs-only pull request, and choose `$C` after it merges. The board figures (handshakes,
+in a pull request, and choose `$C` after it merges. The board figures (handshakes,
 stack, heap) wait for the candidate: step 4 takes them.
+
+In the same pull request, once its pages are final, rebuild the manual pages' archive, which
+`man install` downloads and other pull requests leave alone:
+
+```sh
+tools/man-bundle.sh --archive
+tools/man-bundle.sh --check-archive     # You should see: man: <n> pages, archive current
+git add man/pages.tar.gz docs/commands.md
+```
+
+A page changed on `main` after that needs it again. The release gate refuses a tag whose archive
+is out of date, so run `--check-archive` once more at `$C`.
 
 ## Before you start
 
@@ -210,8 +222,8 @@ the memory spots step 0 lists: the heap's total, a fresh boot (`in use`), each S
 Update each figure, or mark it with its date if it isn't re-measured.
 
 If nothing changed, go on to the message. If a figure changed, it goes to `main` in a
-docs-only pull request (the man pages ship in the release's `man.tar.gz`, so the tag must
-contain them), and its merge is the new `$C`:
+pull request (the man pages ship in the release's `man.tar.gz`, so the tag must
+contain them: after changing one, rebuild their archive as in step 0), and its merge is the new `$C`:
 
 1. Set `C` to the merge and check its 9 CI checks ("Before you start").
 2. Build step 1 again from it. The image differs from the one you tested only in its embedded
