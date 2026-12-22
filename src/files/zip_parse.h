@@ -31,8 +31,8 @@
 typedef struct {
     uint64_t dir_pos;           // where the end record says the directory is
     uint64_t dir_size;
-    uint64_t dir_alt;           // where it is if bytes were put before the archive (a program that
-                                // extracts itself); dir_pos when that can't be
+    uint64_t dir_near;          // where it is if it ends right before the end records, as it
+                                // should: past dir_pos when bytes were put before the archive
     uint32_t entries;
 } zip_end_t;
 

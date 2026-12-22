@@ -102,8 +102,9 @@ static void say(shell_t *sh, extract_t *x, const char *name, const char *why) {
 
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
     // A name the reader refused for its length (a pax path or GNU long name over TAR_NAME_MAX)
-    // never reaches us, so there is nothing to show.
-    say(sh, x, name[0] ? name : "(a name too long to show)", why);
+    // never reaches us, so there is nothing to show; an archive can also give an empty one.
+    const char *none = strcmp(why, "name too long") ? "(no name)" : "(a name too long to show)";
+    say(sh, x, name[0] ? name : none, why);
     x->skipped++;
 }
 
@@ -474,7 +475,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
                            FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
-            say_with(sh, x, name[0] ? name : "(a name too long to show)", path_basename(x->part),
+            say_with(sh, x, name, path_basename(x->part),
                      "exists (move or remove it)");
             x->skipped++;
         } else {

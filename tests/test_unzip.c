@@ -685,6 +685,118 @@ TEST(a_full_card_stops_the_run) {
     CHECK(released());
 }
 
+TEST(an_older_archive_in_front_isnt_read) {
+    // Two archives of one layout, end to end: the last one's directory, as other unzips.
+    static uint8_t first[1000];
+    zspec_t a = {.name = "f", .data = "FIRST-"}, b = {.name = "f", .data = "SECOND"};
+    make(&a, 1);
+    size_t n = zip_len;
+    memcpy(first, zip, n);
+    make(&b, 1);
+    memmove(zip + n, zip, zip_len);
+    memcpy(zip, first, n);
+    zip_len += n;
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(text("/out/f", "SECOND"));
+}
+
+TEST(zip64_records_not_needed_behind_other_bytes) {
+    zspec_t s = {.name = "a", .data = "aaaa"};
+    uint8_t rec[76] = {0};
+    memcpy(rec, "PK\6\6", 4);
+    memcpy(rec + 56, "PK\6\7", 4);
+    make(&s, 1);
+    memmove(zip + zip_end + 76, zip + zip_end, 22);
+    memcpy(zip + zip_end, rec, 76);
+    zip_len += 76;
+    memmove(zip + 999, zip, zip_len);
+    memset(zip, 'P', 999);
+    zip_len += 999;
+    setup();
+    store();
+    run("unzip /a.zip -d /out");
+    CHECK(text("/out/a", "aaaa"));
+}
+
+TEST(an_entry_with_no_name) {
+    zspec_t s[] = {{.name = "", .data = "x"}, {.name = "\0x", .name_len = 2, .data = "x"},
+                   {.name = "ok", .data = "ok"}};
+    extract(s, 3);
+    CHECK_HAS("unzip: (no name): empty name\n");
+    CHECK_HAS("unzip: (no name): not a valid name\n");
+    CHECK_HAS("1 files, 0 directories, 2 skipped");
+    run("unzip -l /a.zip");
+    CHECK_HAS("(empty name)\n");
+}
+
+TEST(bad_data_keeps_the_old_file) {
+    zspec_t s = {.name = "f", .data = "new", .crc_add = 1};
+    setup();
+    make(&s, 1);
+    store();
+    CHECK_EQ(fs_mem_put("/out/f", "old", 3), FS_OK);
+    run("unzip -o /a.zip -d /out");
+    CHECK_HAS("unzip: f: CRC error");
+    CHECK(text("/out/f", "old"));
+    CHECK_EQ(entries_in("/out"), 1);
+}
+
+TEST(the_end_record_across_a_window) {
+    static char comment[4200];
+    zspec_t s = {.name = "a", .data = "aaaa"};
+    for (size_t n = 4096 - 50; n < 4096 + 10; n++) {
+        memset(comment, 'c', n);
+        comment[n] = '\0';
+        make(&s, 1);
+        zip_len = zip_end;
+        put_end(1, comment);
+        setup();
+        store();
+        run("unzip /a.zip -d /out");
+        CHECK(text("/out/a", "aaaa"));
+    }
+}
+
+TEST(a_stop_or_a_read_error_anywhere) {
+    static char data[60000];
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i * i >> 7);
+    zspec_t s[] = {{.name = "s", .data = data, .len = sizeof(data)},
+                   {.name = "d", .data = data, .len = sizeof(data), .method = 8}};
+    make(s, 2);
+    for (int list = 0; list < 2; list++) {
+        const char *line = list ? "unzip -l /a.zip" : "unzip /a.zip -d /out";
+        for (int k = 1;; k++) {             // stopped after each step in turn
+            setup();
+            store();
+            tick = 20000;
+            cancel_after = k;
+            run(line);
+            CHECK(released());
+            if (!strstr(out, "Ctrl-C"))
+                break;
+            CHECK_EQ(failed_calls, 1);
+            CHECK_EQ(entries_in("/out"), (unsigned)has("/out/s") + has("/out/d"));
+        }
+        for (unsigned k = 1;; k++) {        // and each read failing in turn
+            setup();
+            store();
+            fs_mem_fail(FS_MEM_READ, k, FS_IO);
+            run(line);
+            fs_mem_fail(FS_MEM_READ, 0, FS_IO);
+            CHECK(released());
+            if (!failed_calls)
+                break;
+            CHECK_HAS(fs_strerror(FS_IO));
+            CHECK(!has("/out/s") || holds("/out/s", data, sizeof(data)));
+            CHECK_EQ(entries_in("/out"), (unsigned)has("/out/s") + has("/out/d"));
+        }
+    }
+    setup();
+}
+
 TEST(the_archive_itself_is_never_written) {
     zspec_t s[] = {{.name = "a.zip", .data = "x"}};
     setup();
@@ -713,6 +825,12 @@ TEST_MAIN(
     RUN(many_entries_across_the_directorys_window);
     RUN(stopped_and_short_of_room);
     RUN(a_full_card_stops_the_run);
+    RUN(an_older_archive_in_front_isnt_read);
+    RUN(zip64_records_not_needed_behind_other_bytes);
+    RUN(an_entry_with_no_name);
+    RUN(bad_data_keeps_the_old_file);
+    RUN(the_end_record_across_a_window);
+    RUN(a_stop_or_a_read_error_anywhere);
     RUN(the_archive_itself_is_never_written);
     fs_mem_reset();
 )

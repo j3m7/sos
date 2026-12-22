@@ -38,9 +38,9 @@ SAFETY
     The whole directory of the archive is checked before anything is
     created. These are refused, with nothing written:
     - 'not a zip archive, or its end is missing': a download cut short
-    - 'damaged: ...': entries outside the archive, or that overlap (a small
-      file made to unpack into a huge one), or a directory that can't be
-      read
+    - 'damaged: ...': an entry outside the archive, a directory that can't
+      be read, or entries that say they hold more data than the archive has
+      (some share theirs, as in a small file made to unpack into a huge one)
     - archives split over several files
     - 'Zip64 archives are not supported': a size of 4 GB or more, or more
       than 65534 entries

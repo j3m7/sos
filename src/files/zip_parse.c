@@ -15,6 +15,8 @@
 #define SIG_END     0x06054b50u
 #define SIG_LOCATOR 0x07064b50u
 
+#define ZIP64_END_LEN 56u           // the Zip64 end record, before its locator
+
 #define FLAG_ENCRYPTED 0x0001u
 
 #define HOST_DOS    0               // "version made by", the high byte: whose attributes these are
@@ -63,7 +65,8 @@ const char *zip_end(const uint8_t *rec, const uint8_t *locator, uint64_t pos, zi
         return "damaged: its directory isn't where it should be";
     end->dir_pos = at;
     end->dir_size = size;
-    end->dir_alt = zip64 ? at : pos - size;
+    uint64_t zip64_len = zip64 ? ZIP64_END_LEN + ZIP_LOCATOR_LEN : 0;
+    end->dir_near = (uint64_t)at + size + zip64_len <= pos ? pos - zip64_len - size : at;
     end->entries = total;
     return NULL;
 }

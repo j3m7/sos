@@ -618,8 +618,11 @@ scope.
 - **Two passes over the directory,** 4 KB of it in memory at a time. The first checks every entry
   before anything is created: whole, inside the archive, not Zip64, and all the entries' data with
   a header each no larger than what is before the directory. That last sum is how entries that
-  share their data (a zip bomb of overlapping entries) are found with no list of extents. Bytes
-  before the archive (a self-extracting program) and after it are accepted.
+  share their data (a zip bomb of overlapping entries) are found with no list of extents. It
+  bounds what sharing can gain; two entries that share data and still fit are extracted. A bomb of
+  plain deflate is bounded by each entry's stated size and by the card. Bytes before the archive (a
+  self-extracting program, or an older archive: the directory right before the end record wins) and
+  after it are accepted.
 - **Zip64** is refused only when a count, size or offset needs it.
 - **Data:** stored, or raw inflate (`gz_init_raw()`), never past the directory's size; its size and
   CRC-32 checked. Bad data costs that entry, not the run: the others don't depend on it (a gzipped

@@ -150,14 +150,16 @@ static const char *open_dir(zipjob_t *j, uint64_t pos) {
         return why;
     j->entries = end.entries;
     j->dir = end.dir_pos;
-    if (end.entries && end.dir_alt != end.dir_pos) {
-        uint8_t sig[4];                     // the directory right before the end record, when it
-        why = read_at(j, end.dir_pos, sig, sizeof(sig));    // isn't where the record says
+    // The directory right before the end record goes before the place the record names: with an
+    // older archive in front, that place can hold the older one's directory. As other unzips.
+    if (end.entries && end.dir_near != end.dir_pos) {
+        uint8_t sig[4];
+        why = read_at(j, end.dir_near, sig, sizeof(sig));
         if (why)
             return why;
-        if (!zip_is_central(sig)) {
-            j->dir = end.dir_alt;
-            j->base = end.dir_alt - end.dir_pos;
+        if (zip_is_central(sig)) {
+            j->dir = end.dir_near;
+            j->base = end.dir_near - end.dir_pos;
         }
     }
     j->dir_end = j->dir + end.dir_size;
@@ -317,7 +319,7 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
     const zip_entry_t *e = &j->e;
     const char *why = entry_refused(e);
     if (why) {
-        extract_skip(sh, &j->x, e->name[0] ? e->name : "(a name too long to show)", why);
+        extract_skip(sh, &j->x, e->name, why);
         j->packed += e->packed;
         return NULL;
     }
