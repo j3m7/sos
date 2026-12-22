@@ -1823,6 +1823,15 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       on 2026-12-20, at the old 24 KB, went read-only when a group's commit found no room for
       its journal block. Below 44 KB the soak mix still goes read-only on the host (7 of 20
       seeds at 40 KB, none at 44).
+      *Changed 2026-12-22:* a reserve for each kind of call. With 48 KB of the Pico 2 W's 64 for
+      every call, a group could never leave the next call enough, so each call was committed by
+      itself: grouping (§16) was off there in all but name, and a 1 MB `cp` on dev-1 ran at
+      91 KB/s, the speed with grouping off. And 48 KB was less than a `mkdir` in a full
+      directory five deep needs. Each kind was measured on the host with only that much to
+      take: `mkdir` 53 KB, a create and a rename 44, `rmdir` 35, a delete 31, a write 26, a
+      mode, owner or time 13. The reserves are 58, 48, 40, 36 and 24 KB. A create still
+      commits a group of more than about three blocks on the Pico 2 W; that takes a larger
+      budget.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.

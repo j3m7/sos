@@ -695,13 +695,14 @@ static size_t held_trimmed(void) {
 
 TEST(budget_refuses_at_the_start) {
     setup();
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR - 1);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_NOMEM);
-    CHECK_EQ(write_file("/f", "x", 1), FS_NOMEM);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE - 1);
+    CHECK_EQ(write_file("/f", "x", 1), FS_NOMEM);           // a create asks for less
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);    // nothing had changed
     CHECK(!exists("/d"));
     CHECK(!exists("/f"));
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE);  // exactly the reserve: it starts
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR);  // exactly the reserve: it starts
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     ext4_mem_set_budget(0);
     CHECK_EQ(write_file("/f", "x", 1), FS_OK);
@@ -728,7 +729,7 @@ TEST(the_clean_cache_is_given_back_for_the_reserve) {
         CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
     }
     CHECK(held() > base);                               // the cache holds blocks again
-    ext4_mem_set_budget(base + FS_EXT4_RESERVE);
+    ext4_mem_set_budget(base + FS_EXT4_RESERVE_MKDIR);
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
     CHECK_EQ(write_file("/g", "x", 1), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
@@ -1564,6 +1565,111 @@ TEST(reserve_covers_a_transaction) {
     printf("  the most one transaction took: %zu bytes (reserve %u)\n", most, FS_EXT4_RESERVE);
     CHECK(most > 0);
     CHECK(most <= FS_EXT4_RESERVE);
+}
+
+// Each kind of joining call by itself, in a full directory five deep: what its own reserve must
+// cover (fs_ext4.h). One reserve for all of them was once more than a write needs and less than
+// a mkdir does.
+static char deep[128];
+static fs_file_t kind_file, kind_other;
+
+static fs_err_t kind_create(int i) {
+    char p[200];
+    fs_file_t f;
+    snprintf(p, sizeof p, "%s/file-with-a-longer-name-%04d", deep, i);
+    fs_err_t err = fs_open(&f, &FS_USER, p, FS_O_WRITE | FS_O_CREATE);
+    return err == FS_OK ? fs_close(&f) : err;
+}
+
+static fs_err_t kind_mkdir(int i) {
+    char p[200];
+    snprintf(p, sizeof p, "%s/dir-with-a-longer-name-%04d", deep, i);
+    return fs_mkdir(&FS_USER, p);
+}
+
+static fs_err_t kind_rename(int i) {
+    char p[200], q[200];
+    snprintf(p, sizeof p, "%s/file-with-a-longer-name-%04d", deep, i);
+    snprintf(q, sizeof q, "/w/moved-to-another-%04d", i);
+    return fs_rename(&FS_USER, p, q, 0);
+}
+
+static fs_err_t kind_inode(int i) {
+    char p[200];
+    snprintf(p, sizeof p, "%s/file-with-a-longer-name-%04d", deep, 200 + i);
+    fs_err_t err = fs_set_mode(&FS_USER, p, 0600);
+    return err == FS_OK ? fs_set_times(&FS_USER, p, 1600000000) : err;
+}
+
+static fs_err_t kind_remove(int i) {
+    char p[200];
+    snprintf(p, sizeof p, "%s/file-with-a-longer-name-%04d", deep, 200 + i);
+    return fs_remove(&FS_USER, p);
+}
+
+static fs_err_t kind_rmdir(int i) {
+    char p[200];
+    snprintf(p, sizeof p, "%s/dir-with-a-longer-name-%04d", deep, i);
+    return fs_remove(&FS_USER, p);
+}
+
+// Two files written in turn: each block of one is an extent of its own.
+static fs_err_t kind_write(int i) {
+    size_t n;
+    return fs_write(i & 1 ? &kind_file : &kind_other, big, 4096, &n);
+}
+
+// The budget each transaction starts with: what is held then, with the cache given back, and
+// `kind_room` more. The backend's own hook, which would refuse the start, is not asked.
+static size_t kind_room;
+
+static int kind_hook(void) {
+    ext4_mem_set_budget(0);
+    ext4_cache_trim("/", true);
+    ext4_mem_set_budget(held() + kind_room);
+    return EOK;
+}
+
+enum { KIND_FILES = 400 };
+
+// `n` calls of one kind, each with only `reserve` to take: none may fail partway, which would
+// leave the card read-only.
+static void kind_fits(const char *name, fs_err_t (*op)(int), int n, size_t reserve) {
+    kind_room = reserve;
+    ext4_trans_start_hook = kind_hook;
+    int done = 0;
+    while (done < n && op(done) == FS_OK && fs_ext4_read_only() == FS_EXT4_WRITABLE)
+        done++;
+    ext4_trans_start_hook = backend_hook;
+    ext4_mem_set_budget(0);
+    if (done < n)
+        fprintf(stderr, "%s: call %d failed with %zu bytes of room\n", name, done, reserve);
+    CHECK_EQ(done, n);
+}
+
+TEST(each_kind_of_call_fits_its_reserve) {
+    setup();
+    fill_big();
+    backend_hook = ext4_trans_start_hook;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/w"), FS_OK);
+    strcpy(deep, "/w");
+    for (int i = 0; i < 5; i++) {
+        snprintf(deep + strlen(deep), sizeof deep - strlen(deep), "/deep%d", i);
+        CHECK_EQ(fs_mkdir(&FS_USER, deep), FS_OK);
+    }
+    CHECK_EQ(fs_open(&kind_file, &FS_USER, "/w/a", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&kind_other, &FS_USER, "/w/b", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    kind_fits("write", kind_write, 1400, FS_EXT4_RESERVE_WRITE);
+    CHECK_EQ(fs_close(&kind_file), FS_OK);
+    CHECK_EQ(fs_close(&kind_other), FS_OK);
+    kind_fits("mkdir", kind_mkdir, 200, FS_EXT4_RESERVE_MKDIR);
+    kind_fits("create", kind_create, KIND_FILES, FS_EXT4_RESERVE);
+    kind_fits("rename", kind_rename, 200, FS_EXT4_RESERVE);
+    kind_fits("inode", kind_inode, 200, FS_EXT4_RESERVE_INODE);
+    kind_fits("remove", kind_remove, 200, FS_EXT4_RESERVE_REMOVE);
+    kind_fits("rmdir", kind_rmdir, 200, FS_EXT4_RESERVE_REMOVE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
 }
 
 // --- the volume -----------------------------------------------------------------------------
@@ -2751,7 +2857,7 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     fill_big();
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);
     CHECK_EQ(commits(), 0);
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_MKDIR - 1);
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err == FS_OK || err == FS_NOMEM);
     CHECK_EQ(commits(), 1);
@@ -2759,6 +2865,31 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     ext4_mem_set_budget(0);
     power_cut();
     CHECK(holds("/a", 9000));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Grouping works within the Pico 2 W's budget (64 KB, 8 blocks): the room a call asks for is
+// what it needs, so a file's writes share commits. With one reserve of 48 KB for every call each
+// 4 KB write was committed by itself: 258 commits and 2,576 card writes for this file.
+TEST(writes_share_commits_under_the_boards_budget) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    uint64_t writes = rd.writes;
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/copy", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (int i = 0; i < 256; i++) {
+        size_t n = 0;
+        CHECK_EQ(fs_write(&f, big, 4096, &n), FS_OK);
+        CHECK_EQ(n, 4096);
+    }
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK(commits() <= 8);
+    CHECK(rd.writes - writes <= 400);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -3289,6 +3420,7 @@ TEST_MAIN(
     RUN(listing_end_and_places);
     RUN(card_read_failure_is_io);
     RUN(reserve_covers_a_transaction);
+    RUN(each_kind_of_call_fits_its_reserve);
     RUN(volume_calls);
     RUN(volume_refusals);
     RUN(mount_info_says_what_the_mount_found);
@@ -3318,6 +3450,7 @@ TEST_MAIN(
     RUN(grouped_loss_is_counted_when_the_rules_commit_fails);
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
+    RUN(writes_share_commits_under_the_boards_budget);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);
     RUN(grouped_commit_failing_at_a_nonjoining_calls_start);
