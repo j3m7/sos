@@ -615,7 +615,24 @@ doesn't answer CMD56 reads"), the command fails, and none of it counts as an err
 sector 0 through the library's own read (so it isn't counted as a failure), and says whether the
 card still reads. It never starts the card again: that would allocate and read the card's
 headers on core 1 (§4, rule 2). A failed probe marks the card not initialized (flags only), as the hold's end does, so the
-next mount (core 0) sends CMD0 and starts it; if that fails, the card is taken out and put in. The hold's states
+next mount (core 0) sends CMD0 and starts it; if that fails, the card is taken out and put in.
+
+**A card left wedged (#1489).** A card that answered CMD56 with R1 0x00 and never sent the
+start token was left so that every later mount failed ("card not ready"), until it was taken out
+and put in (dev-3, a SanDisk SK64G). The driver now ends the data phase (CMD12; if the card
+still holds DO, CS high and 80 clocks; if it still does, CMD0, and the card is marked not
+initialized), and the mount's CMD0 retries wait for a card that answered not-idle to release DO.
+Whether that gets such a card back is for a board to say: on dev-3's SK64G it did not (`sd mount`
+still failed "card not ready" after 21 ms, so the card ignored CMD0 with DO high). If the card is
+waiting for the data of a write, only data ends that, and the man page says a reseat may be
+needed. **`sd health --unstick`** is the opt-in last resort for it (never by default): after a
+CMD56 that answered and sent no data, the driver sends one block of 0x00 with a deliberately wrong
+CRC16 (the correct one XOR 0xFFFF), so that a card that checks CRCs rejects it with data response
+0x0B and writes nothing, then CMD13, the end of the data phase and CMD0. It is refused when the
+driver's CRC checking is off (the block would be written). The job prints the data response and
+its meaning, CMD13's R2 and whether CMD0 answered idle (`sdvendor_unstick_line()`). A card that
+answers 0x05 has taken the block as data. The
+hold's states
 that send nothing (a stop by `config reset`, a card left by a stuck erase, a card not up, a
 refused argument) each have their own words; the logic and the words are `files/vendor_read.c`,
 host-tested (`tests/test_vendor_read.c`).
