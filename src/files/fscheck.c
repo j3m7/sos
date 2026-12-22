@@ -112,6 +112,8 @@ static bool bit_set(const uint8_t *bm, uint32_t i) {
 
 __attribute__((format(printf, 2, 3)))
 static void problem(fscheck_t *c, const char *fmt, ...) {
+    if (c->naming)
+        return;                                 // said in the first walk
     c->problems++;
     if (c->listed >= FSCHECK_LINES_MAX || !c->line)
         return;
@@ -210,6 +212,87 @@ static bool shape_read(void *ctx, uint64_t off, void *out, size_t len) {
         len -= n;
     }
     return true;
+}
+
+// --- the full check's tables -------------------------------------------------------------------
+
+static void doubt(fscheck_t *c, unsigned what) {
+    c->unsure |= what;
+}
+
+// The slot of a directory, made if it is new. NULL: no room, with more directories on the volume
+// than its descriptors count.
+static fscheck_dir_t *dir_slot(fscheck_t *c, uint32_t ino, bool make) {
+    uint32_t at = (uint32_t)((uint64_t)(ino * 2654435761u) * c->dir_slots >> 32);
+    for (uint32_t i = 0; i < c->dir_slots; i++) {
+        fscheck_dir_t *d = &c->dirs[at];
+        if (d->ino == ino)
+            return d;
+        if (d->ino == 0) {
+            if (!make)
+                return NULL;
+            d->ino = ino;
+            return d;
+        }
+        at = at + 1 < c->dir_slots ? at + 1 : 0;
+    }
+    if (make)
+        doubt(c, FSCHECK_UNSURE_NAMES);
+    return NULL;
+}
+
+// The directory being checked has an entry for `ino`, in use, a directory or not.
+static void named(fscheck_t *c, uint32_t ino, bool is_dir, bool dot, bool dotdot) {
+    if (!c->full || (c->unsure & FSCHECK_UNSURE_NAMES))
+        return;                                 // the names' tables won't be judged
+    c->links[ino - 1]++;
+    if (dotdot) {
+        fscheck_dir_t *d = dir_slot(c, c->in.ino, true);
+        if (d)
+            d->dotdot = ino;
+    } else if (!dot && is_dir) {
+        fscheck_dir_t *d = dir_slot(c, ino, true);
+        if (d && (d->named_by || ino == ROOT_INO))
+            problem(c, "directory %u: directories %u and %u both name it", (unsigned)ino,
+                    (unsigned)(ino == ROOT_INO ? ROOT_INO : d->named_by), (unsigned)c->in.ino);
+        else if (d)
+            d->named_by = c->in.ino;
+    }
+}
+
+// The inode being checked holds these blocks; those held already are noted (naming them takes a
+// second walk, made only then), and in that walk the first to hold them is.
+static void hold(fscheck_t *c, uint32_t block, uint32_t len) {
+    if (c->naming) {
+        for (uint32_t i = 0; i < c->nshared; i++)
+            if (!c->shared[i].first && c->shared[i].start >= block &&
+                c->shared[i].start - block < len)
+                c->shared[i].first = c->in.ino;
+        return;
+    }
+    bool run = false;                           // the last block was a shared one, noted
+    for (uint32_t b = block; b < block + len; b++) {
+        if (b % 8 == 0 && block + len - b >= 8 && c->held[b / 8] == 0) {
+            c->held[b / 8] = 0xFF;
+            b += 7;
+            run = false;
+            continue;
+        }
+        if (!bit_set(c->held, b)) {
+            c->held[b / 8] |= (uint8_t)(1u << b % 8);
+            run = false;
+        } else if (run) {
+            c->shared[c->nshared - 1].len++;
+        } else if (c->nshared < FSCHECK_SHARED_MAX) {
+            c->shared[c->nshared].start = b;
+            c->shared[c->nshared].len = 1;
+            c->shared[c->nshared].first = 0;
+            c->shared[c->nshared++].second = c->in.ino;
+            run = true;
+        } else {
+            c->shared_more++;
+        }
+    }
 }
 
 // --- groups ------------------------------------------------------------------------------------
@@ -351,6 +434,14 @@ static bool group_inodes(fscheck_t *c, uint32_t g, const group_t *gr) {
     if (n != gr->free_inodes)
         problem(c, "group %u: %u inodes free in its bitmap, %u by its descriptor", (unsigned)g,
                 (unsigned)n, (unsigned)gr->free_inodes);
+    if (g == 0 && !bit_set(bm, ROOT_INO - 1)) {
+        problem(c, "the root directory (inode 2) is free by the inode bitmap: it isn't checked");
+        doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+    }
+    if (g == 0 && !bit_set(bm, JOURNAL_INO - 1)) {      // no directory names it, to show it
+        problem(c, "the journal (inode 8) is free by the inode bitmap: it isn't checked");
+        doubt(c, FSCHECK_UNSURE_BLOCKS);
+    }
     for (uint32_t i = c->inodes_per_group; i < 8 * BLOCK; i++)
         if (!bit_set(bm, i)) {
             problem(c, "group %u: its inode bitmap shows inodes past its last one free",
@@ -491,24 +582,38 @@ static void entry(fscheck_t *c, uint64_t lblk, uint32_t at, const uint8_t *e) {
     uint16_t mode = 0;
     switch (named_inode(c, ino, &mode)) {
     case NAMED_UNKNOWN:
+        doubt(c, FSCHECK_UNSURE_NAMES);
         return;
     case NAMED_FREE:
+        // The bitmap or the name is wrong: an inode in use, passed over, may hold blocks and names.
+        doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+        if (ino == ROOT_INO)
+            return;                             // said once, by its group
         problem(c, "directory %u: '%s' names inode %u, which is free", (unsigned)c->in.ino,
                 shown(s, name, len), (unsigned)ino);
         return;
     case NAMED_OK:
         break;
     }
+    named(c, ino, (mode & MODE_TYPE) == MODE_DIR, first, second);
+    if (e[DE_TYPE] == 2 && (mode & MODE_TYPE) != MODE_DIR)
+        doubt(c, FSCHECK_UNSURE_NAMES);         // a directory, maybe, whose names weren't read
     // A mode that is no type at all is the inode's own problem, said there.
-    if (type_of(mode) && e[DE_TYPE] != type_of(mode))
+    // Type 0 is ext4's "unknown", which e2fsck passes; lwext4 takes it for a file, right or not.
+    if (e[DE_TYPE] == 0 && type_of(mode) > 1)
+        problem(c, "directory %u: '%s' has no type, and its inode %u type %u: SOS takes it for a "
+                   "file", (unsigned)c->in.ino, shown(s, name, len), (unsigned)ino, type_of(mode));
+    else if (e[DE_TYPE] && type_of(mode) && e[DE_TYPE] != type_of(mode))
         problem(c, "directory %u: '%s' has type %u, its inode %u type %u", (unsigned)c->in.ino,
                 shown(s, name, len), (unsigned)e[DE_TYPE], (unsigned)ino, type_of(mode));
 }
 
 static void directory_block(fscheck_t *c, uint64_t lblk, uint64_t block, bool indexed) {
     uint8_t *b = c->buf->dir;
-    if (!read_block(c, block, b, "a directory's"))
+    if (!read_block(c, block, b, "a directory's")) {
+        doubt(c, FSCHECK_UNSURE_NAMES);
         return;
+    }
     uint32_t n = 0;
     bool dots = true;
     for (uint32_t at = 0; at < BLOCK; n++) {
@@ -518,6 +623,7 @@ static void directory_block(fscheck_t *c, uint64_t lblk, uint64_t block, bool in
         if (rec < 12 || rec % 4 || rec > BLOCK - at || DE_NAME + (uint32_t)e[DE_NAME_LEN] > rec) {
             problem(c, "directory %u: block %llu is damaged at byte %u", (unsigned)c->in.ino,
                     (unsigned long long)lblk, (unsigned)at);
+            doubt(c, FSCHECK_UNSURE_NAMES);
             return;
         }
         if (lblk == 0 && n < 2 && (e[DE_NAME_LEN] != n + 1 || memcmp(e + DE_NAME, "..", n + 1)))
@@ -529,6 +635,7 @@ static void directory_block(fscheck_t *c, uint64_t lblk, uint64_t block, bool in
     }
     if (lblk == 0 && (!dots || n < 2)) {
         problem(c, "directory %u: it doesn't start with '.' and '..'", (unsigned)c->in.ino);
+        doubt(c, FSCHECK_UNSURE_NAMES);
         return;
     }
     if (!indexed)
@@ -572,6 +679,8 @@ static bool claim(fscheck_t *c, uint64_t lblk, uint64_t block, uint64_t len, boo
                 (unsigned long long)(block + len - 1));
         return false;
     }
+    if (c->full)
+        hold(c, (uint32_t)block, (uint32_t)len);
     if (!data)
         return true;
     if (c->in.dir) {
@@ -596,7 +705,7 @@ static bool data_run(fscheck_t *c, uint64_t lblk, uint64_t block, uint64_t len, 
                      bool indexed) {
     if (!claim(c, lblk, block, len, true, written))
         return false;
-    for (uint64_t i = 0; c->in.dir && i < len; i++) {
+    for (uint64_t i = 0; c->in.dir && !c->naming && i < len; i++) {
         directory_block(c, lblk + i, block + i, indexed);
         if (!going(c))
             return false;
@@ -704,28 +813,37 @@ static bool block_map(fscheck_t *c, const uint8_t *ib, bool indexed) {
 
 // --- inodes ------------------------------------------------------------------------------------
 
-static void inode(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
+// False: damage hides some of its blocks, or a directory's names.
+static bool inode_check(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
     uint8_t in[I_BLOCKS_HI + 2];                // its block of the table may be read over below
     memcpy(in, raw, sizeof in);
     uint16_t mode = le16(in + I_MODE), links = le16(in + I_LINKS), type = mode & MODE_TYPE;
     uint32_t flags = le32(in + I_FLAGS);
     uint64_t size = le32(in + I_SIZE_LO) | (uint64_t)le32(in + I_SIZE_HI) << 32;
     uint64_t sectors = le32(in + I_BLOCKS_LO) | (uint64_t)le16(in + I_BLOCKS_HI) << 32;
-    if (ino < c->first_ino && ino != ROOT_INO && ino != JOURNAL_INO)
-        return;                                 // ext4's own, and unused here
-    c->inodes_used++;
     memset(&c->in, 0, sizeof c->in);
     c->in.ino = ino;
+    if (ino < c->first_ino && ino != ROOT_INO && ino != JOURNAL_INO)
+        return sectors == 0;                    // ext4's own, and unused here (e2fsck -c's list of
+                                                // bad blocks has some)
+    c->inodes_used++;
     c->in.dir = type == MODE_DIR;
     c->directories += c->in.dir;
+    if (c->full && !c->naming && ino != JOURNAL_INO) {      // which no directory names
+        c->links[ino - 1] = (uint16_t)(c->links[ino - 1] - links);
+        if (c->in.dir && !(c->unsure & FSCHECK_UNSURE_NAMES))
+            dir_slot(c, ino, true);
+    }
     if (!type_of(mode)) {
         problem(c, "inode %u: in use, with mode %06o, which is no kind of file", (unsigned)ino,
                 (unsigned)mode);
-        return;
+        doubt(c, FSCHECK_UNSURE_NAMES);         // it may have been a directory
+        return false;
     }
     if (ino == ROOT_INO && !c->in.dir) {
         problem(c, "the root directory (inode 2) is not a directory");
-        return;
+        doubt(c, FSCHECK_UNSURE_NAMES);
+        return false;
     }
     if (links == 0)
         problem(c, "inode %u: in use, with no links", (unsigned)ino);
@@ -741,14 +859,14 @@ static void inode(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
         if (type == MODE_LINK && (size == 0 || size >= I_BLOCK_SIZE))
             problem(c, "inode %u: a link of %llu bytes with no block", (unsigned)ino,
                     (unsigned long long)size);
-        return;
+        return sectors == 0;
     }
     if (c->in.dir) {
         c->in.dir_blocks = size / BLOCK;
         if (size == 0 || size % BLOCK || c->in.dir_blocks > DIR_BLOCKS_MAX) {
             problem(c, "directory %u: a size of %llu bytes", (unsigned)ino,
                     (unsigned long long)size);
-            return;
+            return false;
         }
     }
     bool indexed = c->in.dir && (flags & I_FLAG_INDEX), whole;
@@ -764,17 +882,25 @@ static void inode(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
         whole = block_map(c, ib, indexed);
     }
     if (!whole)
-        return;                                 // said, or stopped; its totals mean nothing
+        return false;                           // said, or stopped; its totals mean nothing
     uint64_t held = c->in.claimed * SPB;
     if (held != sectors)
         problem(c, "inode %u: %llu sectors in its blocks, %llu by its count", (unsigned)ino,
                 (unsigned long long)held, (unsigned long long)sectors);
-    if (c->in.dir && c->in.next != c->in.dir_blocks)
+    if (c->in.dir && c->in.next != c->in.dir_blocks) {
         problem(c, "directory %u: it has no block %llu", (unsigned)ino,
                 (unsigned long long)c->in.next);
-    else if (!c->in.dir && c->in.written > size / BLOCK + (size % BLOCK != 0))
+        return false;
+    }
+    if (!c->in.dir && c->in.written > size / BLOCK + (size % BLOCK != 0))
         problem(c, "inode %u: %llu bytes, with data up to block %llu", (unsigned)ino,
                 (unsigned long long)size, (unsigned long long)(c->in.written - 1));
+    return le32(in + I_FILE_ACL) == 0;          // (its block of attributes isn't followed)
+}
+
+static void inode(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
+    if (!inode_check(c, ino, raw))
+        doubt(c, FSCHECK_UNSURE_BLOCKS | (c->in.dir ? FSCHECK_UNSURE_NAMES : 0));
 }
 
 static void group_table(fscheck_t *c, uint32_t g, const group_t *gr) {
@@ -788,6 +914,7 @@ static void group_table(fscheck_t *c, uint32_t g, const group_t *gr) {
             continue;
         if (!read_block(c, (uint64_t)gr->inode_table + b, c->buf->table, "an inode table's")) {
             all = false;
+            doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
             if (!going(c))
                 return;
             continue;
@@ -817,6 +944,9 @@ static fscheck_result_t start(fscheck_t *c, uint8_t sb[SB_SIZE]) {
     c->groups = c->inodes_total = c->inodes_expected = c->inodes_used = c->directories = 0;
     c->blocks = 0;
     c->end = FSCHECK_DONE;
+    c->full = c->naming = false;
+    c->unsure = 0;
+    c->nshared = c->shared_more = 0;
     c->at_desc = c->at_named = c->at_bitmap = c->at_claimed = NOWHERE;
     c->part_start = 0;
     c->part_sectors = c->volume_sectors;
@@ -863,6 +993,178 @@ static fscheck_result_t start(fscheck_t *c, uint8_t sb[SB_SIZE]) {
     return FSCHECK_DONE;
 }
 
+// The groups, and every inode in use with what hangs from it. In the naming walk only the inodes'
+// blocks count.
+static void walk(fscheck_t *c) {
+    for (uint32_t g = 0; g < c->groups && going(c); g++) {
+        group_t gr;
+        if (!group_get(c, g, &gr)) {            // its descriptor can't be read: said
+            doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+            continue;
+        }
+        if (!gr.placed) {
+            problem(c, "group %u: its descriptor puts its bitmaps or inode table in a wrong place; "
+                       "its inodes aren't checked", (unsigned)g);
+            doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+            continue;
+        }
+        if (!c->naming)
+            group_blocks(c, g, &gr);
+        if (group_inodes(c, g, &gr))
+            group_table(c, g, &gr);
+        else
+            doubt(c, FSCHECK_UNSURE_BLOCKS | FSCHECK_UNSURE_NAMES);
+    }
+}
+
+// --- the full check ----------------------------------------------------------------------------
+
+// Blocks two inodes hold (or one inode twice).
+static void full_shared(fscheck_t *c) {
+    if (!c->nshared)
+        return;
+    uint32_t used = c->inodes_used, dirs = c->directories;
+    c->naming = true;
+    walk(c);
+    c->naming = false;
+    c->inodes_used = used;
+    c->directories = dirs;
+    // Said after a stop too, or a card that went: without the first holder where it wasn't reached.
+    for (uint32_t i = 0; i < c->nshared; i++) {
+        char first[32] = "";
+        if (c->shared[i].first)
+            snprintf(first, sizeof first, ", the first by inode %u", (unsigned)c->shared[i].first);
+        problem(c, "inode %u: %u of its blocks from %u on are held already%s",
+                (unsigned)c->shared[i].second, (unsigned)c->shared[i].len,
+                (unsigned)c->shared[i].start, first);
+    }
+    if (c->shared_more)
+        problem(c, "%u more blocks are held twice", (unsigned)c->shared_more);
+}
+
+// Blocks in use by the bitmaps that nothing holds.
+static void full_lost(fscheck_t *c) {
+    c->at_bitmap = NOWHERE;
+    for (uint32_t g = 0; g < c->groups && going(c); g++) {
+        group_t gr;
+        if (!group_get(c, g, &gr) || !read_block(c, gr.block_bitmap, c->buf->bitmap,
+                                                 "a block bitmap"))
+            continue;
+        uint32_t lost = 0, first = 0;
+        for (uint32_t i = gr.prefix; i < gr.blocks; i++) {
+            uint32_t b = (uint32_t)gr.first + i;
+            if (!bit_set(c->buf->bitmap, i) || bit_set(c->held, b) || b == gr.block_bitmap ||
+                b == gr.inode_bitmap || in_table(c, b, gr.inode_table))
+                continue;
+            if (lost++ == 0)
+                first = b;
+        }
+        if (lost)
+            problem(c, "group %u: %u blocks in use by its bitmap that nothing holds, from block %u",
+                    (unsigned)g, (unsigned)lost, (unsigned)first);
+    }
+}
+
+// Directories that a walk up from name to name doesn't bring to the root. Each is passed once.
+static void full_connected(fscheck_t *c) {
+    for (uint32_t i = 0; i < c->dir_slots; i++) {
+        fscheck_dir_t *d = &c->dirs[i];
+        if (i % 4096 == 0 && !going(c))
+            return;
+        if (d->ino == 0 || d->ino == ROOT_INO)
+            continue;
+        if (!d->named_by)
+            problem(c, "directory %u: no directory names it: it is cut off from the root",
+                    (unsigned)d->ino);
+        else if (d->dotdot && d->dotdot != d->named_by)
+            problem(c, "directory %u: its '..' is directory %u, and directory %u names it",
+                    (unsigned)d->ino, (unsigned)d->dotdot, (unsigned)d->named_by);
+        while (d && d->ino != ROOT_INO && !d->walk) {
+            d->walk = i + 1;
+            d = d->named_by ? dir_slot(c, d->named_by, false) : NULL;
+            if (d && d->walk == i + 1)
+                problem(c, "directory %u: it is below itself, in a loop cut off from the root",
+                        (unsigned)d->ino);
+        }
+    }
+}
+
+// Each inode's link count against the names found for it.
+static void full_links(fscheck_t *c) {
+    for (uint32_t ino = 1; ino <= c->inodes_total; ino++) {
+        if (ino % 4096 == 0 && !going(c))
+            return;
+        const uint16_t off = c->links[ino - 1];
+        if (!off)
+            continue;
+        const fscheck_dir_t *d = dir_slot(c, ino, false);
+        if (d && ino != ROOT_INO && !d->named_by && off == 0xFFFFu)
+            continue;                           // only the name it lacks, said already
+        if (c->listed >= FSCHECK_LINES_MAX) {
+            c->problems++;                      // not worth a read each
+            continue;
+        }
+        group_t gr;
+        uint32_t i = (ino - 1) % c->inodes_per_group;
+        if (!group_get(c, (ino - 1) / c->inodes_per_group, &gr) ||
+            !keep_block(c, (uint64_t)gr.inode_table + i / INODES_PER_BLOCK, c->buf->named,
+                        &c->at_named, "an inode table's")) {
+            if (!going(c))
+                return;
+            continue;
+        }
+        uint16_t links = le16(c->buf->named + i % INODES_PER_BLOCK * INODE_SIZE + I_LINKS);
+        uint16_t names = (uint16_t)(links + off);
+        if (!links)
+            continue;                           // said when it was checked
+        if (!names)
+            problem(c, "inode %u: in use, and no directory names it", (unsigned)ino);
+        else
+            problem(c, "inode %u: a link count of %u, and %u names found", (unsigned)ino,
+                    (unsigned)links, (unsigned)names);
+    }
+}
+
+// The tables' room without the directories'; start() has read the volume's sizes.
+static size_t tables_fixed(const fscheck_t *c) {
+    return (size_t)((c->blocks + 7) / 8 + 3) / 4 * 4 + ((size_t)c->inodes_total * 2 + 3) / 4 * 4;
+}
+
+#define DIR_SLOTS_SPARE 64u
+
+size_t fscheck_tables_bytes(fscheck_t *c) {
+    uint8_t sb[SB_SIZE];
+    fscheck_result_t r = start(c, sb);
+    c->at_desc = NOWHERE;
+    c->naming = true;                           // silent: the check itself will say what is wrong
+    uint64_t dirs = 0;
+    for (uint32_t g = 0; r == FSCHECK_DONE && g < c->groups && going(c); g++) {
+        group_t gr;
+        if (!group_get(c, g, &gr))
+            continue;
+        dirs += gr.used_dirs < c->inodes_per_group ? gr.used_dirs : c->inodes_per_group;
+    }
+    c->naming = false;
+    if (r != FSCHECK_DONE || c->end != FSCHECK_DONE)
+        return 0;
+    // Half as many slots again, so that a look-up ends soon.
+    uint64_t bytes = tables_fixed(c) + (dirs + dirs / 2 + DIR_SLOTS_SPARE) * sizeof(fscheck_dir_t);
+    return bytes < SIZE_MAX / 2 ? (size_t)bytes : SIZE_MAX / 2;
+}
+
+static void tables_set(fscheck_t *c) {
+    size_t fixed = tables_fixed(c);
+    if (!c->tables || c->tables_len < fixed + sizeof(fscheck_dir_t))
+        return;
+    size_t slots = (c->tables_len - fixed) / sizeof(fscheck_dir_t);
+    c->dirs = c->tables;
+    c->dir_slots = slots < c->inodes_total ? (uint32_t)slots : c->inodes_total;
+    c->links = (uint16_t *)(void *)(c->dirs + c->dir_slots);
+    c->held = (uint8_t *)c->links + ((size_t)c->inodes_total * 2 + 3) / 4 * 4;
+    memset(c->tables, 0, fixed + c->dir_slots * sizeof(fscheck_dir_t));
+    c->full = true;
+}
+
 fscheck_result_t fscheck_run(fscheck_t *c) {
     uint8_t sb[SB_SIZE];
     fscheck_result_t r = start(c, sb);
@@ -871,18 +1173,15 @@ fscheck_result_t fscheck_run(fscheck_t *c) {
     if (r != FSCHECK_DONE)
         return r;
     c->at_desc = NOWHERE;                       // the shape check read through its buffer
-    for (uint32_t g = 0; g < c->groups && going(c); g++) {
-        group_t gr;
-        if (!group_get(c, g, &gr))
-            continue;                           // its descriptor can't be read: said
-        if (!gr.placed) {
-            problem(c, "group %u: its descriptor puts its bitmaps or inode table in a wrong place; "
-                       "its inodes aren't checked", (unsigned)g);
-            continue;
-        }
-        group_blocks(c, g, &gr);
-        if (group_inodes(c, g, &gr))
-            group_table(c, g, &gr);
+    tables_set(c);
+    walk(c);
+    if (c->full)
+        full_shared(c);
+    if (c->full && !(c->unsure & FSCHECK_UNSURE_BLOCKS) && going(c))
+        full_lost(c);
+    if (c->full && !(c->unsure & FSCHECK_UNSURE_NAMES) && going(c)) {
+        full_connected(c);
+        full_links(c);
     }
     return c->end;
 }
