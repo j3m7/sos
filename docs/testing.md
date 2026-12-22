@@ -66,7 +66,8 @@ When there is one:
 - on the Release image, `build-release/sos.bin` (`just build release`), from a committed tree. The
   Debug image only when the PR says why.
 - holding the board's slot ([Boards and board slots](development.md#boards-and-board-slots)).
-- smoke plus the feature's own checks, from a checkout with current `main`'s `tools/board/`.
+- smoke plus the feature's own checks for a feature; for a fix, only the targeted run below. Either
+  from a checkout with current `main`'s `tools/board/`.
 
 **After fixing an issue** that shows on a board, a targeted run verifies the fix: reproduce what
 failed, and see that it no longer does. It checks that issue, not everything again.
