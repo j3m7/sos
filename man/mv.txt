@@ -26,6 +26,8 @@ DESCRIPTION
     only root moves anything into or out of /sys or /var/conf, or moves
     /var itself, since they are root's. A name already taken is refused
     ('already exists'): mv doesn't replace anything.
+    A directory with all the subdirectories it can hold (64997) takes no
+    more, and those in it can't be renamed ('the card is full').
 
 SEE ALSO
     cp, rm, ls
