@@ -1109,7 +1109,11 @@ static bool mount(shell_t *sh) {
         vol_bounce = NULL;
     }
     last_mount_us = time_us_64();
-    last_mount_no_card = open == CARD_NONE || (m == FS_MOUNT_FAILED && detect_says_empty());
+    // A card that doesn't answer is none, unless something else says that there is one: a stuck
+    // erase (sd trim), or the detect switch.
+    bool there = erase_stuck || (sdcard_detect_gpio() >= 0 && !detect_says_empty());
+    last_mount_no_card = (open == CARD_NONE && !there) ||
+                         (m == FS_MOUNT_FAILED && detect_says_empty());
     uint32_t ms = (uint32_t)((last_mount_us - t0) / 1000);
     if (m == FS_MOUNT_FAILED && detect_says_empty()) {
         // The switch already said so: no init was tried, so nothing failed (#451).
