@@ -298,6 +298,8 @@ TEST(a_directory_full_of_subdirectories) {
     CHECK_EQ(fs_mkdir(&FS_USER, "/big/last"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_USER, "/big/more"), FS_NOSPC);
     CHECK_EQ(fs_rename(&FS_USER, "/other", "/big/other", 0), FS_NOSPC);
+    // Within it too: the new name comes before the old one goes.
+    CHECK_EQ(fs_rename(&FS_USER, "/big/last", "/big/first", 0), FS_NOSPC);
     CHECK(!exists("/big/more") && !exists("/big/other") && exists("/other/in"));
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     CHECK_EQ(write_file("/big/file", "x", 1), FS_OK);           // a file isn't counted

@@ -266,8 +266,9 @@ A directory's link count is 2 and one for each subdirectory, in 16 bits. At 65,0
 which `sd format` leaves off and SOS's shape check refuses (docs/design/ext4.md §5.5): the next
 mount refused the whole card. Now a create or a rename that would take a directory's count
 there, or that finds it at 1, is `EMLINK` before anything changes (`ext4_room_for_subdir()`), as
-on Linux for a volume without the feature: 64,997 subdirectories at most. A rename within such a
-directory is refused too, since the new name is added before the old one goes. Offer upstream:
+on Linux for a volume without the feature: 64,997 subdirectories at most, one fewer than Linux
+allows, since lwext4 sets the feature on reaching 65,000 and Linux only past it. A subdirectory's
+rename within such a directory is refused too, since the new name is added before the old one goes. Offer upstream:
 the check for a volume without the feature. The test is `a_directory_full_of_subdirectories` in
 `tests/test_fs_ext4.c`.
 
