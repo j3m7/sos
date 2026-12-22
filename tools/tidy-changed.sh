@@ -6,8 +6,11 @@
 # include a changed header (tools/tidy.sh --including: src/, tools/host/, config/ and tests/
 # headers). All of them when the change can affect any file in a way the includes don't show:
 # a header removed or renamed or outside those folders, .clang-tidy, the tidy scripts, a CMake
-# file, lib/ (#1068). CI runs it on pull requests, with the PR's base; pushes to main and the
-# nightly run use the full `just tidy` (docs/development.md, "CI").
+# file, lib/ (#1068). In tests/CMakeLists.txt only a line that sets something for the whole file
+# (WHOLE below) counts so; one about a suite adds the sources of src/ it names, which the suite
+# may compile with other flags. In the top CMakeLists.txt a change to the list of sources alone
+# (LISTED) doesn't: it adds the sources it names. CI runs it on pull requests, with the PR's base; pushes to main
+# and the nightly run use the full `just tidy` (docs/development.md, "CI").
 #
 #   tools/tidy-changed.sh <base>      e.g. origin/main, or HEAD^1 in CI's merge commit
 #   tools/tidy-changed.sh --shard I/N <base>
@@ -38,12 +41,38 @@ base=${1:?usage: $0 [--shard I/N] <base commit>}
 # Without renames: a header moved is its old name removed and its new one added.
 mapfile -t changed < <(git diff --name-only --no-renames --diff-filter=d "$base" HEAD --)
 mapfile -t removed < <(git diff --name-only --no-renames --diff-filter=D "$base" HEAD -- '*.h')
+# Commands in tests/CMakeLists.txt that change how every host test compiles.
+WHOLE='^[-+][[:space:]]*(add_(compile_(options|definitions)|definitions)|include(_directories)?|set\(CMAKE_[A-Z_]+|option|project|cmake_minimum_required|find_package)\b'
+# Lines of the top CMakeLists.txt that only list sources, or say nothing.
+LISTED='^[-+][[:space:]]*(src/[A-Za-z0-9_/.-]+\.c[[:space:]]*)*(#.*)?$'
+# named <diff>: the sources of src/ its changed lines name, added to those to check.
+named() {
+    local s
+    while IFS= read -r s; do
+        # Not a file: one the change removes, or a dependency's (${SDCARD_DIR}/src/crc.c).
+        if [[ -f $s ]]; then sources+=("$s"); fi
+    done < <(grep -E '^[-+]' <<<"$1" | grep -oE 'src/[A-Za-z0-9_/.-]+\.c\b' | sort -u)
+}
 full='' how=changed
 [[ ${#removed[@]} -eq 0 ]] || full=${removed[0]} how=removed
 sources=() headers=()
 for f in "${changed[@]}"; do
     case $f in
-        .clang-tidy | tools/tidy.sh | tools/tidy-changed.sh | CMakeLists.txt | \
+        tests/CMakeLists.txt)
+            diff=$(git diff -U0 "$base" HEAD -- "$f")
+            if grep -qE "$WHOLE" <<<"$diff"; then
+                full=$f how="changed for every test"
+            else
+                named "$diff"
+            fi ;;
+        CMakeLists.txt)
+            diff=$(git diff -U0 "$base" HEAD -- "$f" | sed '1,/^+++ /d' | grep '^[-+]') || true
+            if grep -qvE "$LISTED" <<<"$diff"; then
+                full=$f how=changed
+            else
+                named "$diff"
+            fi ;;
+        .clang-tidy | tools/tidy.sh | tools/tidy-changed.sh | \
         */CMakeLists.txt | CMakePresets.json | cmake/* | lib/*)
             full=$f how=changed ;;
         src/*.h | tools/host/*.h | config/*.h | tests/*.h)
@@ -56,6 +85,11 @@ for f in "${changed[@]}"; do
             sources+=("$f") ;;
     esac
 done
+
+# A source both changed and named above, once.
+if ((${#sources[@]})); then
+    mapfile -t sources < <(printf '%s\n' "${sources[@]}" | sort -u)
+fi
 
 if [[ -n $full ]]; then
     echo "tidy-changed: $full $how, which can affect any source: all of them"

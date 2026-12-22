@@ -93,9 +93,10 @@ pr-ready: ready
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
   ext4 sweeps run only when the change reaches them ([testing.md](testing.md#the-slow-ext4-sweeps)).
 - **clang-tidy** on the C sources the branch changes and those that include a header it changes
-  (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file.
+  (`tools/tidy-changed.sh`), and on all of them when it changes the tidy setup or a CMake file
+  (but not for a suite added to `tests/CMakeLists.txt` or a source to the top `CMakeLists.txt`).
   Skipped when no C source or header changed.
-- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/` or `cmake/` changed:
+- **Fortify build** and **fuzz programs build**, when `src/`, `tests/`, `config/`, `lib/`, `cmake/` or `tools/host/` changed:
   what CI's Fortify job builds, not run here, each in a directory deleted after.
 - **features-fast**, when the branch changes firmware (`src/`, `config/`, CMake files, `lib/`).
   It waits for another run's lock.
@@ -1343,7 +1344,9 @@ fails here fails locally too. Its jobs, side by side:
   checked by the host test `man-bundle`. A file anywhere else, including a top-level or `src/`
   `README.md`, runs everything. Every other event (a push to `main` or `release/**`, the
   nightly run, a manual dispatch) runs everything, so the release gate never sees a skip. If
-  this job fails, the host tests run.
+  this job fails, the host tests run. The Fortify job is also skipped when the PR changes
+  only documents, manual pages, the justfile and scripts in `tools/` (not `tools/host/`, which is
+  C, nor `test-changed.py`, which that job runs): the scripts' tests run in the host job.
   The features and clang-tidy shards aren't skipped: a matrix job skipped by `if:` reports
   under its unexpanded name (`features ${{ matrix.shard }}/6`), so the required `features 1/6`
   would never report. On a docs PR they take about a minute and a half each (ccache, and no
@@ -1357,7 +1360,9 @@ fails here fails locally too. Its jobs, side by side:
   (`warning:` in the log, counted as `tools/features.sh` counts them; no `-Werror`, #195).
 - **clang-tidy 1/6 to 6/6, then clang-tidy:** on a pull request, `tools/tidy-changed.sh` checks
   the C sources the PR changes and those that include a header it changes, and all of them if it
-  removes a header or changes `.clang-tidy`, the tidy scripts or a CMake file. On `main` and in the nightly run, every source
+  removes a header or changes `.clang-tidy`, the tidy scripts or a CMake file (in
+  `tests/CMakeLists.txt`, only a line that sets something for every test; one about a suite checks
+  the sources it names; in the top `CMakeLists.txt`, any line but one listing sources). On `main` and in the nightly run, every source
   (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
   `tools/tidy-shard-check.sh` and `tools/tidy-including-check.sh`. The job **clang-tidy** after them passes only when every part
   did, and lists each part's result: it is the check branch protection requires, not the parts.
