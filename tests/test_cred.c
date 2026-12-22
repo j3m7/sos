@@ -42,6 +42,37 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 
 #include "shell_pipe_stub.h"
 
+// --- the configuration's groups (files_user_groups(), modes.c's on the board) --------------------
+
+#define FAKE_GROUPS_MAX FS_CRED_GROUPS_MAX     // every group there can be (CONFIG_MAX_GROUPS)
+
+static struct {
+    uint16_t gid;
+    uint16_t members[4];
+    unsigned nmembers;
+} fake_group[FAKE_GROUPS_MAX];
+static unsigned fake_groups;
+
+unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < fake_groups; i++)
+        for (unsigned m = 0; m < fake_group[i].nmembers; m++)
+            if (fake_group[i].members[m] == uid)
+                gids[n++] = fake_group[i].gid;      // like config_user_groups(): up to the groups
+    return n;
+}
+
+static void fake_reset(void) {
+    memset(fake_group, 0, sizeof(fake_group));
+    fake_groups = 0;
+}
+
+static void fake_add(uint16_t gid, uint16_t member) {
+    fake_group[fake_groups].gid = gid;
+    fake_group[fake_groups].members[0] = member;
+    fake_group[fake_groups++].nmembers = 1;
+}
+
 // --- the users of the tests ---------------------------------------------------------------------
 
 #define ALICE 1000
@@ -153,6 +184,170 @@ TEST(a_removed_users_record_becomes_nobodys) {
     files_cred_removed(SHELL_UID_NOBODY);
     CHECK(FS_ROOT.flags == FS_CRED_ROOT && FS_USER.uid == FS_UID_NOBODY);
     CHECK(files_cred_own(SHELL_UID_ROOT) == &FS_ROOT);
+}
+
+// --- groups (docs/design/groups.md §3.1) -----------------------------------------------------------
+
+#define GROUP_A 2000
+#define GROUP_B 2001
+
+// /var/inbox/g: root's, group GROUP_A, 0640 (the group reads it); the way to it is anybody's.
+static void group_file(void) {
+    fs_mem_put("/var/inbox/g", "grp", 3);
+    fs_set_owner(&FS_SYSTEM, "/var/inbox/g", 0, GROUP_A);
+    fs_set_mode(&FS_SYSTEM, "/var/inbox/g", 0640);
+}
+
+static fs_err_t read_as(const fs_cred_t *who, const char *path) {
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, who, path, FS_O_READ);
+    if (err == FS_OK)
+        fs_close(&f);
+    return err;
+}
+
+// A record is made with the user's groups; root's, nobody's and the system's have none.
+TEST(a_record_is_made_with_its_users_groups) {
+    fake_reset();
+    fake_add(GROUP_A, BOB);
+    fake_add(GROUP_B, BOB);
+    const fs_cred_t *bob = files_cred_own(BOB);             // made earlier: groups_changed()
+    files_cred_groups_changed();
+    CHECK(bob && bob == files_cred_of(BOB));
+    CHECK_EQ(bob->ngroups, 2);
+    CHECK_EQ(bob->groups[0], GROUP_A);
+    CHECK_EQ(bob->groups[1], GROUP_B);
+    CHECK_EQ(bob->gid, BOB);                                // the own gid stays its uid
+    // A new uid's record has them from the start, with no refresh.
+    fake_add(GROUP_B, 2010);
+    const fs_cred_t *fresh = files_cred_own(2010);
+    CHECK(fresh && fresh->ngroups == 1 && fresh->groups[0] == GROUP_B);
+    files_cred_groups_changed();
+    CHECK(files_cred_own(2010) == fresh && fresh->ngroups == 1);
+    // No one else: root, nobody and the system carry none, whatever the configuration says.
+    fake_add(GROUP_A, SHELL_UID_ROOT);
+    fake_add(GROUP_A, SHELL_UID_NOBODY);
+    files_cred_groups_changed();
+    CHECK_EQ(files_cred_own(SHELL_UID_ROOT)->ngroups, 0);
+    CHECK_EQ(files_cred_own(SHELL_UID_NOBODY)->ngroups, 0);
+    CHECK_EQ(FS_ROOT.ngroups, 0);
+    CHECK_EQ(FS_USER.ngroups, 0);
+    CHECK_EQ(FS_SYSTEM.ngroups, 0);
+    fake_reset();
+    files_cred_groups_changed();
+    CHECK_EQ(bob->ngroups, 0);
+    CHECK_EQ(bob->groups[0], 0);                            // and the slots are zero again
+    CHECK_EQ(fresh->ngroups, 0);
+}
+
+// A user in every group there can be fills the credential's room exactly, last slot included.
+TEST(a_credential_holds_every_group_there_is) {
+    fake_reset();
+    for (unsigned i = 0; i < FAKE_GROUPS_MAX; i++)
+        fake_add((uint16_t)(2100 + i), BOB);
+    files_cred_groups_changed();
+    const fs_cred_t *bob = files_cred_of(BOB);
+    CHECK_EQ(bob->ngroups, FS_CRED_GROUPS_MAX);
+    CHECK_EQ(bob->groups[FS_CRED_GROUPS_MAX - 1], 2100 + FS_CRED_GROUPS_MAX - 1);
+    fake_reset();
+    files_cred_groups_changed();
+    CHECK_EQ(bob->ngroups, 0);
+}
+
+// The changes of §3.1 and the answer of §6: a shell's credential (a pointer), the same record an
+// SFTP session and a script hold, sees a join, a leave and a deleted group at its next check; a
+// user outside the group never does.
+TEST(a_held_credential_sees_a_change_at_once) {
+    setup();
+    group_file();
+    fake_reset();
+    shell_t alice_sh = shell_as(&io_ssh, ALICE), bob_sh = shell_as(&io_ssh, BOB);
+    const fs_cred_t *alice = files_cred(&alice_sh), *bob = files_cred(&bob_sh);
+    CHECK_EQ(read_as(alice, "/var/inbox/g"), FS_ACCES);
+    CHECK_EQ(read_as(bob, "/var/inbox/g"), FS_ACCES);
+    // group join
+    fake_add(GROUP_A, ALICE);
+    files_cred_groups_changed();
+    CHECK(files_cred(&alice_sh) == alice);                  // the same record, changed in place
+    CHECK_EQ(read_as(alice, "/var/inbox/g"), FS_OK);
+    CHECK_EQ(read_as(bob, "/var/inbox/g"), FS_ACCES);       // a non-member, still refused
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, alice, "/var/inbox/g", FS_O_WRITE), FS_ACCES);   // 0640: no write
+    CHECK_EQ(read_as(&FS_USER, "/var/inbox/g"), FS_ACCES);
+    CHECK_EQ(read_as(&FS_ROOT, "/var/inbox/g"), FS_OK);
+    // The own gid still works: a file of alice's group, which is her uid.
+    fs_mem_put("/var/inbox/mine", "m", 1);
+    fs_set_owner(&FS_SYSTEM, "/var/inbox/mine", 0, ALICE);
+    fs_set_mode(&FS_SYSTEM, "/var/inbox/mine", 0640);
+    CHECK_EQ(read_as(alice, "/var/inbox/mine"), FS_OK);
+    // group leave
+    CHECK_EQ(fs_open(&f, alice, "/var/inbox/g", FS_O_READ), FS_OK);
+    fake_group[0].nmembers = 0;
+    files_cred_groups_changed();
+    CHECK_EQ(read_as(alice, "/var/inbox/g"), FS_ACCES);     // the next check
+    char buf[4];
+    size_t n = 0;
+    CHECK_EQ(fs_read(&f, buf, sizeof(buf), &n), FS_OK);     // an open file stays open
+    CHECK_EQ(n, 3);
+    fs_close(&f);
+    CHECK_EQ(read_as(alice, "/var/inbox/mine"), FS_OK);     // her own gid is untouched
+    // group join again, then group del: the group's access goes with it
+    fake_group[0].nmembers = 1;
+    files_cred_groups_changed();
+    CHECK_EQ(read_as(alice, "/var/inbox/g"), FS_OK);
+    fake_reset();
+    files_cred_groups_changed();
+    CHECK_EQ(read_as(alice, "/var/inbox/g"), FS_ACCES);
+    CHECK_EQ(alice->ngroups, 0);
+}
+
+// An SFTP session holds the same record: its next open follows the change.
+TEST(an_sftp_session_sees_a_change_at_its_next_open) {
+    setup();
+    group_file();
+    fake_reset();
+    fake_add(GROUP_A, ALICE);
+    files_cred_groups_changed();
+    sftp_fs_serving(ALICE, true);
+    int fd = sftp_fs_open("/var/inbox/g", SFTP_FS_READ);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    fake_reset();                                           // group leave
+    files_cred_groups_changed();
+    CHECK(sftp_fs_open("/var/inbox/g", SFTP_FS_READ) < 0);
+    fake_add(GROUP_A, ALICE);                               // group join
+    files_cred_groups_changed();
+    fd = sftp_fs_open("/var/inbox/g", SFTP_FS_READ);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+    sftp_fs_serving_end();
+    fake_reset();
+    files_cred_groups_changed();
+}
+
+// `user del` empties the removed user's groups with the rest of the record (files_cred_removed()),
+// and a later refresh doesn't bring them back, whatever the configuration still says.
+TEST(a_removed_user_loses_the_groups_for_good) {
+    setup();
+    group_file();
+    fake_reset();
+    fake_add(GROUP_A, 2004);
+    const fs_cred_t *dan = files_cred_own(2004);
+    files_cred_groups_changed();                            // `group join`
+    CHECK(dan && dan->ngroups == 1);
+    shell_t sh = shell_as(&io_ssh, 2004);
+    CHECK_EQ(read_as(files_cred(&sh), "/var/inbox/g"), FS_OK);
+    files_cred_removed(2004);
+    CHECK_EQ(dan->ngroups, 0);
+    CHECK_EQ(dan->groups[0], 0);
+    CHECK_EQ(read_as(dan, "/var/inbox/g"), FS_ACCES);
+    files_cred_groups_changed();                            // the stale configuration lists her
+    CHECK_EQ(dan->ngroups, 0);
+    CHECK_EQ(dan->uid, FS_UID_NOBODY);
+    CHECK_EQ(read_as(files_cred(&sh), "/var/inbox/g"), FS_ACCES);
+    CHECK(files_cred_own(2004) == NULL);
+    fake_reset();
+    files_cred_groups_changed();
 }
 
 // Users added and removed often enough to use up the table: the uids that have no room get the
@@ -467,6 +662,11 @@ TEST_MAIN(
     RUN(a_record_never_moves_or_changes_meaning);
     RUN(a_kept_record_outlives_its_shell);
     RUN(a_removed_users_record_becomes_nobodys);
+    RUN(a_record_is_made_with_its_users_groups);
+    RUN(a_credential_holds_every_group_there_is);
+    RUN(a_held_credential_sees_a_change_at_once);
+    RUN(an_sftp_session_sees_a_change_at_its_next_open);
+    RUN(a_removed_user_loses_the_groups_for_good);
     RUN(uid_0_alone_is_no_privilege);
     RUN(the_rule_of_where_root_may_act_is_one_function);
     RUN(only_root_may_change_a_root_owned_path);

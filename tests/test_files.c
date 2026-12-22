@@ -952,6 +952,15 @@ int config_group_find(const sos_config_t *cfg, const char *name) {
     return !strcmp(name, "dev") ? 1002 : -1;
 }
 
+// A user's groups, for a credential (files_user_groups() in modes.c): bob is in dev.
+unsigned config_user_groups(const sos_config_t *cfg, uint16_t uid, uint16_t *gids) {
+    (void)cfg;
+    if (uid != 1001)
+        return 0;
+    gids[0] = 1002;
+    return 1;
+}
+
 static fs_stat_t stat_at(const char *path) {
     fs_stat_t st = { 0 };
     CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
@@ -1611,6 +1620,28 @@ TEST(files_cred_follows_the_write_rule) {
     CHECK(files_cred(NULL) == &FS_USER);
 }
 
+// A user's credential carries the groups modes.c reads from the configuration, and the file layer
+// tests them (docs/design/groups.md §3.1): bob is in dev (1002), alice is not.
+TEST(a_credential_carries_the_users_groups) {
+    setup();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", 0755), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/d/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/d/f", 0, 1002), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/f", 0640), FS_OK);
+    files_cred_groups_changed();
+    const fs_cred_t *bob = files_cred_own(1001), *alice = files_cred_own(1000);
+    CHECK(bob && bob->ngroups == 1 && bob->groups[0] == 1002);
+    CHECK(alice && alice->ngroups == 0);
+    CHECK_EQ(fs_open(&f, bob, "/d/f", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_open(&f, bob, "/d/f", FS_O_WRITE), FS_ACCES);       // 0640: read only
+    CHECK_EQ(fs_open(&f, alice, "/d/f", FS_O_READ), FS_ACCES);
+}
+
 // files_make_dirs() as `who` (#1196): the layer's access test refuses what `who` may not make,
 // and nothing is made; a directory that is there already passes, whoever's it is, so a user may
 // make a directory below /var/inbox (open to all) as before.
@@ -1867,6 +1898,7 @@ TEST_MAIN(
     RUN(install_says_when_the_old_file_cant_be_removed);
     RUN(cp_keeps_the_old_destination_and_never_clobbers_a_part);
     RUN(files_cred_follows_the_write_rule);
+    RUN(a_credential_carries_the_users_groups);
     RUN(make_dirs_makes_as_its_cred);
     RUN(sync_if_due_syncs_a_layer_handle_once_a_second);
 )

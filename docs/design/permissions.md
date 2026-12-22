@@ -136,14 +136,16 @@ Unix's, cut down to what the board has.
   a file root copied from a user's would stay writable by that user (review, §17). There is
   no command to change the mask.
 - **Who asks is one of three classes**, tested in this order: the owner (the credential's uid
-  is the file's), the group (its gid is the file's), everyone else. Each class has its three
-  bits.
-- **A user's gid is their uid** (users.md §4.1). Groups exist ([groups.md](groups.md): `group`,
-  `chown x:<group>`), but the test above doesn't use them yet (step 2 of that note makes it
-  match the credential's groups too). The group bits therefore mean nothing on a file its
-  owner made. They mean one thing where root sets them:
+  is the file's), the group (the file's gid is the credential's own gid or one of its groups,
+  [groups.md](groups.md) §3.1), everyone else. Each class has its three bits.
+- **A user's gid is their uid** (users.md §4.1), and a user also belongs to the groups root
+  put them in (`group join`; [groups.md](groups.md)). The credential carries those gids, at most
+  8, and the group class matches them after the own gid. A change of membership counts at the next
+  check of a credential that is held (a shell, an SFTP session, a script), and a file that is
+  open stays open. The group bits of a file its owner made mean nothing until root puts someone
+  else in its group (`chown x:<group>`); on a file of root's they give it to a group:
   `chown root:alice` with mode 0640 gives a file of root's to alice to read and to nobody
-  else. That falls out of the test above and costs nothing.
+  else, and `chown root:dev` the same to every member of `dev`.
 - **What the bits mean:**
 
   | Bit | On a file | On a directory |
@@ -976,7 +978,7 @@ Then:
    `fs.c` that nothing else repeats (`fs_access_ok()`, `fs_sticky_ok()`, declared in
    `fs_backend.h`); every backend call takes the caller's credential (`who`, NULL for the
    firmware's own internal calls, which test nothing), the layer asks for the test before
-   `FS_BUSY`. Owner, group, others, with the gid equal to the uid and no supplementary groups;
+   `FS_BUSY`. Owner, group, others, with the gid equal to the uid (the group class also matches the groups the credential carries, groups.md §3.1);
    root (`FS_CRED_ROOT`, `FS_CRED_SYSTEM`; the flag, never the uid: an unflagged uid 0 matches
    nothing of root's) passes all but running a file with no execute bit at all. A sticky
    directory lets an entry go only for its owner, the directory's owner and root.

@@ -174,6 +174,11 @@ void files_cred_removed(uint16_t uid) {
     cred_removed_uid = uid;
     cred_removed_count++;
 }
+// Every change of groups has the credentials read their groups again (groups.md §3.1).
+static unsigned groups_changed_count;
+void files_cred_groups_changed(void) {
+    groups_changed_count++;
+}
 // files_cred_own(): a record for every uid but the one that has none (a uid a removed user had).
 static int no_record_uid = -1;
 const fs_cred_t *files_cred_own(uint16_t uid) {
@@ -945,9 +950,11 @@ TEST(group_lists_the_groups_to_everyone) {
 TEST(group_add_makes_a_group_from_the_uid_counter) {
     fresh(true);
     run("user", "add alice");
+    unsigned refreshed = groups_changed_count;
     run("group", "add dev");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "dev"));
     CHECK_EQ(config.groups[0].gid, 1001);
@@ -1028,15 +1035,18 @@ TEST(group_changes_are_root_only) {
 TEST(group_join_and_leave) {
     group_state();
     run("user", "add carol");
+    unsigned refreshed = groups_changed_count;
     run("group", "join dev bob carol");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.groups[0].member_count, 3);
     CHECK(said("bob,carol joined dev"));
     CHECK(strstr(logged, "config: group dev: joined by bob,carol, by root on the console\n"));
     run("group", "leave dev alice bob");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 2);
     CHECK_EQ(config.groups[0].member_count, 1);
     CHECK_EQ(config.groups[0].members[0], 1004);            // carol
     CHECK(said("alice,bob left dev"));
@@ -1057,6 +1067,7 @@ TEST(group_join_and_leave) {
         {"leave dev zed", "no user zed"},
         {"leave dev root", "root: root is in no group"},
     };
+    refreshed = groups_changed_count;
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         run("group", bad[i].args);
         CHECK(said("not changed: "));
@@ -1066,6 +1077,7 @@ TEST(group_join_and_leave) {
         CHECK_EQ(logged[0], 0);
         CHECK_EQ(config.groups[0].member_count, 1);
         CHECK_EQ(config.groups[0].members[0], 1004);
+        CHECK_EQ(groups_changed_count, refreshed);          // nothing changed, nothing refreshed
     }
     // A user in two groups: their own gid, then the groups in the order they were made.
     run("group", "join ops carol");
@@ -1076,9 +1088,11 @@ TEST(group_join_and_leave) {
 TEST(group_del_removes_the_group_and_keeps_the_files) {
     group_state();
     run("group", "join dev bob");
+    unsigned refreshed = groups_changed_count;
     run("group", "del dev");
     CHECK_EQ(failed, 0);
     CHECK_EQ(saved, 1);
+    CHECK_EQ(groups_changed_count, refreshed + 1);
     CHECK_EQ(config.group_count, 1);
     CHECK(!strcmp(config.groups[0].name, "ops"));
     CHECK(said("removed group dev"));
@@ -1095,8 +1109,10 @@ TEST(user_del_takes_the_user_out_of_every_group) {
     group_state();
     run("group", "join dev bob");
     run("group", "join ops alice bob");
+    unsigned refreshed = groups_changed_count;
     run("user", "del alice");
     CHECK_EQ(failed, 0);
+    CHECK_EQ(groups_changed_count, refreshed + 1);          // the credentials lose the gid at once
     CHECK_EQ(config.groups[0].member_count, 1);
     CHECK_EQ(config.groups[0].members[0], 1001);
     CHECK_EQ(config.groups[1].member_count, 1);

@@ -166,6 +166,13 @@ int files_group_gid(const char *name) {
     return gid >= 0 ? gid : config_group_find(settings(), name);
 }
 
+// The groups a credential carries (files.h, groups.md §3.1): the configuration's.
+_Static_assert(FS_CRED_GROUPS_MAX >= CONFIG_MAX_GROUPS, "a credential has room for every group");
+
+unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
+    return config_user_groups(settings(), uid, gids);
+}
+
 // A user's uid by name, or -1.
 static int user_uid(const char *name) {
     return files_user_uid(name);

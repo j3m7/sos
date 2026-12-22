@@ -15,10 +15,11 @@ DESCRIPTION
     members, users of this board ('user'). The configuration holds up to 8
     groups. Root is a member of nothing: it passes every check as root.
 
-    A group is not yet tested by the file system: a user's rights over a file
-    still count their own gid only (the access test of groups, a later step
-    of docs/design/groups.md). 'chown' already takes a group's name, and
-    'ls -l' shows it.
+    The file system tests groups: a user has the group bits of a file whose
+    group is one of theirs, as well as of a file whose group is their own
+    (their uid). 'chown' takes a group's name, and 'ls -l' shows it.
+    A change counts at once for the next file a command, an SFTP session or
+    a script opens; a file already open stays open.
 
     'group add <name>' makes a group with no members and the next id, from
     1000 up. Users and groups take their ids from one counter, so a gid is
@@ -36,7 +37,8 @@ DESCRIPTION
     'group join <group> <user>...' adds users to a group, and 'group leave'
     takes them out. Each user is given by name; all are checked before any
     is changed, so a refused command changes nothing. Removing a user
-    ('user del') takes them out of every group.
+    ('user del') takes them out of every group. 'group leave' and 'group
+    del' take the group's rights away from the next check on, too.
 
     Groups are kept in the saved configuration. Every change root makes is
     recorded in the auth log, as with 'user'.

@@ -3,13 +3,17 @@
 
 // The `group` and `id` commands (docs/design/groups.md §7). Groups are kept in the configuration
 // like users (config.c), and root alone changes them: the list and `id` are open to everyone.
-// Nothing tests a group yet: the file system's access test is step 2 of the design (§10).
+// The file system's access test counts a user's groups (§3.1): every change refreshes the
+// credentials in place (files_cred_groups_changed()), so it counts at the next check (§6).
 
 #include <stdio.h>
 #include <string.h>
 
 #include "core/config.h"
 #include "core/settings.h"
+#if SOS_HAVE_FILES
+#include "files/files.h"
+#endif
 #include "shell/shell.h"
 #include "ssh/ssh_cmd.h"
 
@@ -28,6 +32,13 @@ static void members_text(const sos_config_t *c, const config_group_t *g, char *b
         if (n >= buflen)
             n = buflen - 1;
     }
+}
+
+// A change of groups counts at once for every new check (§6): the credentials are read again.
+static void groups_changed(void) {
+#if SOS_HAVE_FILES
+    files_cred_groups_changed();
+#endif
 }
 
 static void group_list(shell_t *sh) {
@@ -56,6 +67,7 @@ static void group_add(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     shell_log_change(sh, "config: group added (%s, gid %u)", name, (unsigned)gid);
     shell_eprintf(sh, "added group %s (gid %u); 'group join %s <user>' adds members\n", name,
@@ -74,6 +86,7 @@ static void group_del(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     shell_log_change(sh, "config: group removed (%s, gid %d), %u member%s", name, gid, members,
                      members == 1 ? "" : "s");
@@ -123,6 +136,7 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
         shell_job_failed(sh);
         return;
     }
+    groups_changed();
     shell_save_settings(sh);
     char list[MEMBERS_TEXT_MAX];
     size_t at = 0;

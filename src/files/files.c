@@ -145,6 +145,9 @@ void files_note_change(shell_t *sh, const char *path) {
 // there is no record (permissions.md §8): a user must never act as "nobody". It takes more users than this ever to have logged in since
 // the board started (7 at a time, and a uid only comes back with `config reset`).
 //
+// A record also carries its user's groups (groups.md §3.1); files_cred_groups_changed() refreshes
+// them all in place.
+//
 // Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and lua_host.c for core
 // 1's script, whose file calls core 0 serves).
 #define CRED_TABLE_MAX 16
@@ -153,6 +156,18 @@ static fs_cred_t cred_table[CRED_TABLE_MAX];
 static uint16_t cred_uid[CRED_TABLE_MAX];       // whose each record is: kept when it is removed
 static bool cred_gone[CRED_TABLE_MAX];          // its user removed: the record is nobody's
 static unsigned cred_used;
+
+// The groups of the uid's record, from the configuration (files_user_groups()): at most
+// FS_CRED_GROUPS_MAX, whatever it answers. Only an ordinary user's record has any.
+static void cred_fill_groups(fs_cred_t *c) {
+    uint16_t gids[FS_CRED_GROUPS_MAX] = { 0 };
+    unsigned n = files_user_groups(c->uid, gids);
+    if (n > FS_CRED_GROUPS_MAX)
+        n = FS_CRED_GROUPS_MAX;
+    memset(c->groups, 0, sizeof(c->groups));
+    memcpy(c->groups, gids, n * sizeof(gids[0]));
+    c->ngroups = (uint8_t)n;
+}
 
 const fs_cred_t *files_cred_own(uint16_t uid) {
     if (shell_user_is_root(uid))
@@ -167,17 +182,30 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     cred_uid[cred_used] = uid;
     cred_gone[cred_used] = false;
     fs_cred_t *c = &cred_table[cred_used++];
-    // gid = uid: there are no groups (users.md §4.1). No flag: that is FS_ROOT's alone.
+    // gid = uid (users.md §4.1), and the groups it has now (groups.md §3.1). No flag: that is
+    // FS_ROOT's alone.
     *c = (fs_cred_t){ .uid = uid, .gid = uid, .flags = 0, .owner = FS_OWNER_CORE0 };
+    cred_fill_groups(c);
     return c;
+}
+
+// The groups changed (`group add`, `del`, `join`, `leave`, `user del`, groups.md §3.1): every
+// record is refreshed in place, so whatever holds a pointer to one (a shell, its jobs, an SFTP
+// session, a Lua script) tests the new groups at its next check. A removed user's record stays
+// empty. A copy taken by value (a stage) keeps what it had for its one operation.
+void files_cred_groups_changed(void) {
+    for (unsigned i = 0; i < cred_used; i++)
+        if (!cred_gone[i])
+            cred_fill_groups(&cred_table[i]);
 }
 
 void files_cred_removed(uint16_t uid) {
     for (unsigned i = 0; i < cred_used; i++)
         if (cred_uid[i] == uid && !cred_gone[i]) {
             cred_gone[i] = true;
+            // No groups either: the record is nobody's, and nobody is in none.
             cred_table[i] = (fs_cred_t){ .uid = FS_UID_NOBODY, .gid = FS_UID_NOBODY, .flags = 0,
-                                         .owner = FS_OWNER_CORE0 };
+                                         .owner = FS_OWNER_CORE0, .ngroups = 0 };
         }
 }
 
@@ -444,6 +472,13 @@ __attribute__((weak)) int files_user_uid(const char *name) {
 __attribute__((weak)) const char *files_group_name(uint16_t gid) {
     (void)gid;
     return NULL;
+}
+
+// The gids of the groups a user belongs to, for a credential (modes.c); none without it.
+__attribute__((weak)) unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
+    (void)uid;
+    (void)gids;
+    return 0;
 }
 
 __attribute__((weak)) int files_group_gid(const char *name) {
