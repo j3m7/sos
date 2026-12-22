@@ -276,7 +276,7 @@ sed -i 's/^features 3\/6\tcompleted\tsuccess$/features 3\/6\tcompleted\tfailure/
 check "one failed, one not there yet, a dry run" 1 --dry-run v0.2.0 "$c2"
 green
 sed -i '/^clang-tidy\t/d' "$tmp/runs"
-printf 'gate\tin_progress\t\nfuzz ssh\tqueued\t\n' >>"$tmp/runs"
+printf 'gate\tin_progress\t\nfuzz ssh\tqueued\t\nhost tests (MSan)\tin_progress\t\n' >>"$tmp/runs"
 check "never ran, only other workflows running" 1 --dry-run v0.2.0 "$c2"
 says "never ran, only other workflows running" "\"clang-tidy\" never ran"
 green

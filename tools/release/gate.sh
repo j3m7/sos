@@ -148,11 +148,12 @@ if ! runs=$(gh api --paginate "repos/$repo/commits/$full/check-runs?filter=lates
             -q '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"' 2>&1); then
     fail "can't read the checks of ${full:0:12}: $runs"
 else
-    # Is a CI job on the commit still to finish? Only ci.yml's jobs count: this gate's own job is on
-    # the commit too when a dry run is started by hand, and a fuzz run may be. CI's jobs appear as the ones they need finish
-    # (clang-tidy after its six parts), so until then a missing check may still come.
+    # Is a CI job on the commit still to finish? Those jobs appear as the ones they need finish
+    # (clang-tidy after its six parts), so until then a missing check may still come. Only ci.yml's
+    # count: a dry run started by hand has its own gate job on the commit, and a fuzz or MSan run
+    # may be there.
     running=false
-    awk -F'\t' '$1 ~ /^(what the PR changes$|host tests|clang-tidy|features)/ &&
+    awk -F'\t' '$1 ~ /^(what the PR changes$|host tests (and lint|\(Fortify\))$|clang-tidy|features)/ &&
                  $2 != "completed" { found = 1 } END { exit !found }' <<<"$runs" && running=true
     for name in "${REQUIRED[@]}"; do
         line=$(awk -F'\t' -v n="$name" '$1 == n' <<<"$runs" | head -1)
