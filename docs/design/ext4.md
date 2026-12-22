@@ -272,8 +272,8 @@ well as it can and asks again where one code hides two causes:
 Three messages change, each named in the pull request that moves its caller: an exFAT
 directory that can't take another entry reports `FS_NOSPC` ("the card is full"; in practice it
 is the card), a name too long says so instead of "invalid name", and a path with `:` or a
-control character is "invalid name" (`FS_INVAL`), where FatFs read the `:` as a drive prefix and
-cut the path at the control character (decision §12, 25). And one is new, over ext4 only:
+control character was "invalid name" (`FS_INVAL`), where FatFs read the `:` as a drive prefix and
+cut the path at the control character (decision §12, 25; since #1426 both are a name's bytes). And one is new, over ext4 only:
 `FS_ROFS`, "the card is read-only after an error: sd unmount, then sd mount" (decision §12,
 32). `FS_NOPATH` over ext4 costs one look at the parent, after a failure only.
 
@@ -1708,7 +1708,11 @@ Decided during phase 2 (2026-12-12):
 25. **A path with `:` or a control character is "invalid name"** (§4.2), a third named message
     change beside decision 16's two. FatFs read a `:` as a drive prefix (FR_INVALID_DRIVE, its
     own text about drives SOS doesn't have) and cut a path at a control character; the layer
-    refuses both names (`FS_INVAL`) in every module.
+    refuses both names (`FS_INVAL`) in every module. *Narrowed 2026-12-22* (the user's choice of
+    2026-12-18, #1426): names follow Linux's rules, any byte but `/` and NUL, at most 255 of them,
+    not `.` or `..`. The layer refuses only a path that isn't absolute. A name a remote server or
+    a sender suggests (a download's URL, a mail attachment, an IMAP folder) still can't hold a
+    control character (`path_remote_name_check()`).
 26. **`fs_dir_id()`** (§4.1), beside `fs_file_id()`: an open directory's identity, over FatFs
     its first cluster, over ext4 the inode and generation. Lua's held listings use it, and
     resume with `fs_dir_tell()`/`fs_dir_seek()` at the place after the entry last read.
@@ -2074,7 +2078,8 @@ backends.
   `fs_mem` that takes `test_tar`'s lookups from 124 (its bound is 132) to 244. #1268 measures
   it over ext4; either the layer looks up less, or the bound follows the figure. The log
   readers' rule is already the layer's (`fs_table_yield()`); over ext4 nothing else keeps it.
-- **Names.** The ext4 backend is case-sensitive (`name_fold` NULL). The path refusals of
+- **Names.** (As of phase 2; since #1426 only a path that isn't absolute is refused.) The ext4
+  backend is case-sensitive (`name_fold` NULL). The path refusals of
   decision 25 (`:`, control characters) and the rest FatFs makes (relative paths, `"*<>?|`) are
   in the FatFs and memory backends today; #1267 moves them into `fs.c`, so that every backend
   refuses alike. `\` stays a separator, as in both backends now, until phase 4 (§6); the ext4

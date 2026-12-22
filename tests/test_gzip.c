@@ -870,16 +870,17 @@ TEST(gunzip_and_gzip_change_a_protected_path_as_the_console) {
     check_released();
 }
 
-// Decision 25 (docs/design/ext4.md §12): a path with ':' (FatFs's drive prefix) or a control
-// character (where FatFs ended the path) is an invalid name, refused before the card is asked.
-TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+// ':' and control characters are a name's bytes (#1426), through both ways and `zcat`.
+TEST(a_colon_or_a_control_character_is_a_names_byte) {
     setup();
-    run("gunzip a:b.gz");
-    CHECK_HAS("gunzip: a:b.gz: invalid name\n");
+    card_put("/a:b\001", "text.txt");
+    run("gzip a:b\001");
+    CHECK(card_has("/a:b\001.gz") && !card_has("/a:b\001"));
+    CHECK(gunzips_to("/a:b\001.gz", "text.txt"));
+    run("gunzip a:b\001.gz");
+    CHECK(card_has("/a:b\001") && !card_has("/a:b\001.gz"));
     run("zcat a\001.gz");
-    CHECK_HAS("zcat: a\001.gz: invalid name\n");
-    run("gzip a:b");
-    CHECK_HAS("gzip: a:b: invalid name\n");
+    CHECK_HAS("zcat: a\001.gz: no such file\n");
     check_released();
 }
 
@@ -1173,7 +1174,7 @@ TEST_MAIN(
     RUN(gzip_does_not_replace_without_f);
     RUN(gzip_ctrl_c_and_card_full_leave_no_part);
     RUN(gunzip_and_gzip_change_a_protected_path_as_the_console);
-    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(gzip_of_the_root_says_what_it_said);
     RUN(gzip_memory_protection_and_usage);
     fs_mem_reset();

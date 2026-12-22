@@ -84,7 +84,7 @@ expanded only where a path is expected:
   - `tar`'s archive word, the word after a mode word that has `f` (`tar xf *.tar`,
     `tar czf b*.tar.gz dir`): `ambiguous archive: <pattern>` (§8, 11). An archive being
     created usually doesn't exist yet, so its pattern matches nothing and reaches `tar` as typed,
-    which refuses it as an invalid name;
+    a name like any other;
   - from #987, the destination of `cp` and `mv`, their last path word, even when it is the only
     one: `ambiguous destination: <pattern>` (§8, 12). The table flag `SHELL_GLOB_DEST` marks
     it (`shell_tables_check()` requires `SHELL_GLOB` with it). Without it, `cp *.txt` with two
@@ -142,11 +142,10 @@ This is §8, 1. POSIX expands every unquoted word of every command, which would 
 ### 3.4 No match, and errors (§8, 2)
 
 - **A pattern that matches nothing is passed on unchanged, as a plain word, as POSIX `sh`
-  does.** The rest of the line runs. No name can contain `*` or `?`, so the file layer refuses it
-  as an invalid name and the command fails as it would for any name it can't open
-  (`shell_job_failed()`): `cat *.log` says `cat: *.log: invalid name`, and `cat a.txt *.log`
+  does.** The rest of the line runs, and the command fails as it would for any name it can't open
+  (`shell_job_failed()`): `cat *.log` says `cat: *.log: no such file`, and `cat a.txt *.log`
   prints `a.txt`, then the error for `*.log`. A redirect or `tee` path that matches nothing
-  reaches the file layer as typed, which refuses it as an invalid name.
+  names a file as typed, as in `sh`: `*` and `?` are a name's bytes on ext4 (FatFs refused them).
 - No SD card: the expander mounts it, as the file commands do (`sdcard_mount()` says why it
   can't). If the mount fails, the line fails. Nothing could be matched or opened anyway.
 - A directory that doesn't exist or can't be read (`logs*/x` where `logs` is a file) gives no
@@ -450,8 +449,8 @@ by the read-only commands first.
 1. **Where patterns expand: path arguments only.** That means the arguments of `SHELL_GLOB`
    commands (`grep`'s text word excepted), plus `tee`'s and redirect paths (§3.1). Not POSIX's
    every word.
-2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as an
-   invalid name. Not zsh's refusal of the line.
+2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as
+   missing. Not zsh's refusal of the line.
 3. **Case: ignored**, folded the way FatFs folds when it opens a name (§3.2). *Overtaken
    2026-12-17* (the user's choice, ext4 phase 4, step 7): names are bytes; matching keeps case
    and the matches sort in byte order.

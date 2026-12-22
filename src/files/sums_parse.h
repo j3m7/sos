@@ -17,16 +17,14 @@
 
 // --- names as printed --------------------------------------------------------------------------
 
-// GNU's rule: a name holding '\n' or '\' is printed escaped ("\n", "\\") and its line marked
-// with a leading '\'. SOS adds: other control characters (escape sequences) never reach the
-// terminal; they are shown as '?', and a hash line isn't printed for such a name.
-#define SUMS_NAME_ESCAPED 1u    // has '\n' or '\': escaped, the line marked
-#define SUMS_NAME_CONTROL 2u    // has another control character (< 0x20, 0x7f)
-
-unsigned sums_name_flags(const char *name);
+// GNU's rule: a name holding '\n', '\r' or '\' is printed escaped ("\n", "\r", "\\") and its line
+// marked with a leading '\'. SOS adds: in a message or a -c result, another control character is
+// shown as '?'. In a hash line it is written as it is, so that the list names the file (the
+// terminal's own filter keeps it off the screen: docs/design/terminal-sink.md).
+bool sums_name_escaped(const char *name);
 
 // How the byte `c` of a name is shown: NULL for itself, else the text standing for it ("\\n",
-// "\\\\" or "?").
+// "\\r", "\\\\" or "?").
 const char *sums_name_char(char c);
 
 // The length of `name` as shown (each byte as sums_name_char() has it).
@@ -78,7 +76,7 @@ typedef struct {
 //   <hex>  <name>          GNU, text mode
 //   <hex> *<name>          GNU, binary mode (the same on SOS)
 //   <tag> (<name>) = <hex> BSD; another algorithm's tag is improperly formatted
-// either with a leading '\': the name is escaped ("\\" and "\n", nothing else). Hex in either
+// either with a leading '\': the name is escaped ("\\", "\n" and "\r", nothing else). Hex in either
 // case, exactly `size` bytes of it. A line holding a NUL byte is improperly formatted. The line
 // is changed in place, and line[len] must be writable (sums_lines_next() lines are).
 sums_line_kind_t sums_parse_line(char *line, size_t len, const char *tag, size_t size,
@@ -86,8 +84,7 @@ sums_line_kind_t sums_parse_line(char *line, size_t len, const char *tag, size_t
 
 // May a list name this file? Names are relative to the list's directory: refused are names
 // that are absolute ('/' first), that have a ".." component (split at '/': a name is its bytes,
-// so '\' and "..." or ".. " are a name's), and names with ':' or a control character (names the
-// layer refuses, decision 25).
+// so '\' and "..." or ".. " are a name's).
 bool sums_name_safe(const char *name);
 
 #endif

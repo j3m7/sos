@@ -522,8 +522,8 @@ size_t mime_hdr_token(const char *value, char *out, size_t cap) {
 
 // --- the name a part is saved under (§7) --------------------------------------------------------
 
-// The length of the UTF-8 sequence at s (n bytes left) if path_name_check() takes it as a
-// character (valid, not overlong, no surrogate, not a C1 control), else 0; its code point in *cp.
+// The length of the UTF-8 sequence at s (n bytes left) if it is a character a name may keep
+// (valid, not overlong, no surrogate, not a C1 control), else 0; its code point in *cp.
 static size_t good_seq(const uint8_t *s, size_t n, uint32_t *out) {
     uint8_t c = s[0];
     *out = c;
@@ -545,7 +545,7 @@ static size_t good_seq(const uint8_t *s, size_t n, uint32_t *out) {
     return len;
 }
 
-// src's n bytes into dst, made safe byte for byte (a control, DEL, a character FAT refused or a
+// src's n bytes into dst, made safe byte for byte (a control, DEL or a
 // byte of a bad sequence becomes '_'), whole characters only, at most `lim` bytes. A character
 // the terminal shows as '.' and the line editor won't take (bidi controls, zero-width ones:
 // termtext_hidden()) becomes one '_' (#529): "invoice<U+202E>fdp.exe" can't pass for another
@@ -563,7 +563,7 @@ static size_t map_name(const char *src, size_t n, char *dst, size_t lim) {
             i += len;
             continue;
         }
-        if (len == 1 && (s[i] < 0x20 || s[i] == 0x7f || strchr("\"*:<>?|", s[i])))
+        if (len == 1 && (s[i] < 0x20 || s[i] == 0x7f))
             len = 0;
         size_t take = len ? len : 1;
         if (o + take > lim)
@@ -627,7 +627,7 @@ static const struct {
 };
 
 void mime_save_name(const char *raw, const char *part, const char *type, char *out) {
-    if (raw && *raw && clean_name(raw, out) && !path_name_check(out))
+    if (raw && *raw && clean_name(raw, out) && !path_remote_name_check(out))
         return;
     const char *ext = "bin";
     for (size_t i = 0; type && i < sizeof(exts) / sizeof(exts[0]); i++) {

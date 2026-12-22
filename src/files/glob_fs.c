@@ -56,14 +56,6 @@ static bool too_slow(reader_t *r) {
     return true;
 }
 
-// Whether `path` holds a ':' or a control character, which the layer refuses as FS_INVAL.
-static bool odd_name(const char *path) {
-    for (const unsigned char *p = (const unsigned char *)path; *p; p++)
-        if (*p < 0x20 || *p == ':')
-            return true;
-    return false;
-}
-
 static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     reader_t *r = reader_of(fs);
     if (!resolve(r, path))
@@ -75,12 +67,6 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     r->open = err == FS_OK;
     if (err == FS_OK)
         return GLOB_OPEN_OK;
-    // A ':' (FatFs's drive prefix, FR_INVALID_DRIVE) or a control character (where FatFs cut the
-    // path) refused the line, and still does, in decision 25's words (ext4.md §12): "invalid name".
-    if (err == FS_INVAL && odd_name(r->path)) {
-        failed(r, fs_strerror(err));
-        return GLOB_OPEN_FAILED;
-    }
     // Not there, or a file, itself or on the way (FS_NOTDIR); or a name the layer refuses
     // (FS_INVAL, FS_NAMETOOLONG), as FatFs's FR_INVALID_NAME was taken.
     if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||

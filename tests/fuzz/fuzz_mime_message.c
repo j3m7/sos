@@ -19,7 +19,7 @@
 //   is valid UTF-8 with no byte below 0x20 but LF and TAB, no DEL, no C1 control (U+0080..9F);
 // - a part's type, charset and name, and mime_hdr_decode()/mime_hdr_param() results for the
 //   message's header lines, are valid UTF-8 with no control at all;
-// - mime_save_name() gives one path component that passes path_name_check(), at most
+// - mime_save_name() gives one path component that passes path_remote_name_check(), at most
 //   MIME_SAVE_NAME_MAX bytes;
 // - nothing reads past the message (ASan: it sits in a buffer of exactly its size).
 //
@@ -629,8 +629,8 @@ static void check_save_name(const mime_part_t *p) {
         FAIL("mime_save_name() longer than MIME_SAVE_NAME_MAX");
     if (out[0] == '\0' || strchr(out, '/') || strchr(out, '\\'))
         FAIL("mime_save_name() not one path component");
-    if (path_name_check(out))
-        FAIL("mime_save_name() fails path_name_check()");
+    if (path_remote_name_check(out))
+        FAIL("mime_save_name() fails path_remote_name_check()");
     if (!clean((const uint8_t *)out, (size_t)(z - out), false))
         FAIL("mime_save_name() not clean UTF-8");
 }

@@ -154,8 +154,9 @@ sha256sum -c <list>
 - GNU format, one line per file: `<hex>  <name>`, the name as given. `sha256sum f > f.sha256`
   makes a list `-c` reads.
 - A name with a newline or `\` is printed GNU's way: a leading `\` and the name escaped (`\n`,
-  `\\`). Control characters other than newline are refused for printing (`<name>: name has
-  control characters`), since the line goes to a terminal.
+  `\\`, and `\r` for a carriage return). Other control characters are written as they are, so
+  the list names the file; the terminal's own filter keeps them off the screen
+  ([terminal-sink.md](terminal-sink.md)). Messages and `-c` results show them as `?`.
 - An unreadable file: `sha256sum: <name>: <error>`, and the rest continue.
 - `sha1sum` exists for old published lists. Its man page says SHA-1 is broken for collisions and
   not to rely on it for files from others.
@@ -380,8 +381,8 @@ continues.
   With no links on FAT and `..` refused, that holds by construction; the check is still made
   (`path_resolve()` and a prefix compare).
 - *Since ext4 phase 4, step 7 (PR #1409):* names are their bytes. The two rules below were
-  FAT's: a component is now refused only for what the card's names can't hold, a `:` or a
-  control character (`<name>: not a valid name`), and the case rule is gone (an entry that
+  FAT's: a component is refused only when it is too long (`:`, control characters and invalid
+  UTF-8 are a name's bytes since #1426, as on Linux), and the case rule is gone (an entry that
   differs only in case is another file). The 64-bit hashes still let a file this run made be
   replaced without `-f`. Since step 9, a component is too long over 255 bytes, not 255 UTF-16
   units.

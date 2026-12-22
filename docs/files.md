@@ -250,8 +250,8 @@ gzip is recognised by its first bytes and decompressed in the same pass. GNU tar
 archives work, long names included. The listing goes through pipes (`tar tf x.tgz | grep src/`).
 Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) §6.
 
-- **Names are checked first.** A leading `/` is removed; names with `..`, names the card can't
-  store (a `:` or control characters), links, devices and FIFOs are skipped
+- **Names are checked first.** A leading `/` is removed; names with `..`, names over 255
+  bytes, links, devices and FIFOs are skipped
   with the reason, and the rest is extracted. A path you may not write (by its owner and
   mode) is skipped with `permission denied`, as for `cp`.
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
