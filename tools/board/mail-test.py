@@ -66,8 +66,8 @@ PROMPT = boardio.PROMPT_RE + r"$"
 # mail send's ("... to send (...)") and TLS's ("... for a TLS connection"). Not a failure of the
 # run (#712).
 REFUSED = re.compile(r"not enough free memory (?:for|to) [^\n(]*(?:\([^)\n]*\))?")
-# An admission's figures (mail_admission(), mail_cmd.c).
-FIGURES = re.compile(r"\((\d+) KB needed, (\d+) KB free[;)]")
+# An admission's figures (mail_admission(), mail_cmd.c): in all, or in one piece.
+FIGURES = re.compile(r"\((\d+) KB needed(?: in one piece)?, (\d+) KB (?:the largest )?free[;)]")
 EXIT_FAILED, EXIT_REFUSED = 1, 3
 
 

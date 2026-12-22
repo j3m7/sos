@@ -450,6 +450,14 @@ static __attribute__((noinline)) void draft_line(shell_t *sh, drafts_work_t *w,
 
 void mail_drafts_cmd(shell_t *sh, const char *account) {
     mail_ref_t ref;
+    // The listing's block, more than the account's before it; the pool's: only that one's asked.
+    size_t sram = mail_files_sram(sizeof(drafts_work_t));
+    char why[128];
+    if (sram && mail_admission(sram + heap_reserve(), sram, "to list the drafts", why,
+                               sizeof(why))) {
+        fail(sh, "mail drafts", NULL, why);
+        return;
+    }
     if (!account_there(sh, "mail drafts", account, &ref))
         return;
     const fs_cred_t *who = ref.who;

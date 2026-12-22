@@ -73,8 +73,9 @@ static unsigned free_kb;                    // when set: this much is free (what
 size_t heap_free(void) {
     return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
 }
+static unsigned largest_kb;                             // 0: all of heap_free() is one piece
 size_t heap_largest_free(void) {
-    return heap_free();
+    return largest_kb ? (size_t)largest_kb * 1024 : heap_free();
 }
 
 // The card: present or pulled out, and which one (files_card_last() is the one mounted last).
@@ -2637,6 +2638,49 @@ static void question_open(void) {
     CHECK(says("(y)es, (e)dit, (l)ater"));
 }
 
+// The room the pager is said to take (edit_view_file_need(), what `mail read` is admitted with) is
+// what it takes, of a text larger than its window.
+TEST(the_pager_takes_what_its_need_says) {
+    fresh();
+    static char text[20000];
+    memset(text, 'x', sizeof(text));
+    for (size_t i = 79; i < sizeof(text); i += 80)
+        text[i] = '\n';
+    CHECK_EQ(fs_mem_put("/long.txt", text, sizeof(text)), FS_OK);
+    size_t state, window;
+    edit_view_file_need(&state, &window);
+#ifdef SOS_MAIL_PSRAM
+    CHECK_EQ(window, 0);
+#else
+    CHECK_EQ(window, 16 * 1024);
+#endif
+    sh.uid = 0;
+    edit_view_file(&sh, "/long.txt", "more");
+    CHECK(shell_raw_mode(&sh));
+    size_t took = heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM);     // (the allocator rounds up)
+    CHECK(took >= state + window && took < state + window + 64);
+    keys("q");
+    CHECK(!shell_raw_mode(&sh));
+    nothing_left();
+}
+
+// A refusal too long for the row beside the draft's name is cut after what it needs (#1369).
+TEST(a_build_refused_for_one_piece_is_said_in_whole_words) {
+    fresh();
+    folder(3);
+    run_mail("mail");
+    keys("r");
+    keys(CTRLEND "text" CTRLS);
+    largest_kb = 2;
+    keys(CTRLQ);
+    job_ends();
+    CHECK(says(" KB needed); kept: mail send work draft-1"));
+    largest_kb = 0;
+    CHECK_EQ(dir_count(OUTDIR, NULL), 0u);
+    keys("q");
+    nothing_left();
+}
+
 // `mail send` at the prompt whose question is never answered (#1374): the message waiting for it
 // (8 KB) and its .eml go when the session ends or its line is given up, once, and another shell's
 // message waits on.
@@ -3323,6 +3367,8 @@ TEST_MAIN(
     RUN(m_writes_a_new_message_in_an_empty_folder_and_sends_it);
     RUN(later_keeps_the_draft_and_edit_opens_the_editor_again);
     RUN(an_editor_closed_without_saving_keeps_the_draft_and_sends_nothing);
+    RUN(the_pager_takes_what_its_need_says);
+    RUN(a_build_refused_for_one_piece_is_said_in_whole_words);
     RUN(a_send_question_goes_with_its_session);
     RUN(a_send_the_server_or_the_network_refuses_says_why_and_keeps_the_draft);
     RUN(a_reply_or_a_send_without_memory_or_with_the_lock_taken_says_so_and_keeps_the_draft);

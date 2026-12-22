@@ -908,8 +908,17 @@ static void say_kept(reader_t *r, const char *lead) {
 // send the draft kept.
 static void refused_kept(reader_t *r, const char *why) {
     char msg[PROMPT_MSG_MAX];
-    snprintf(msg, sizeof(msg), "%.60s; kept: mail send %.20s %.24s", why, r->account,
-             draft_name(r));
+    size_t n = strnlen(why, 60);
+    // An admission's words, longer than that: up to what it needs, which leaves an 80-column row
+    // the room for the draft's name.
+    static const char needed[] = " KB needed";
+    const char *figure = strstr(why, needed), *close = "";
+    if (why[n] && figure && (size_t)(figure - why) + sizeof(needed) - 1 <= n) {
+        n = (size_t)(figure - why) + sizeof(needed) - 1;
+        close = ")";
+    }
+    snprintf(msg, sizeof(msg), "%.*s%s; kept: mail send %.20s %.24s", (int)n, why, close,
+             r->account, draft_name(r));
     list_message(fslist_list(r->view), msg);
 }
 

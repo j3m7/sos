@@ -2485,6 +2485,12 @@ TEST(sync_takes_its_block_after_list) {
 
 // --- every command's admission (#1373) ----------------------------------------------------------
 
+static size_t memory_left;
+
+static void memory_goes(void) {
+    W.budget = memory_left;
+}
+
 static void emptied(void) {                 // the output so far, forgotten
     W.out_len = W.err_len = 0;
     W.out[0] = W.err[0] = '\0';
@@ -2511,7 +2517,7 @@ static const struct admitted {
     {synced_reading, 4, {"mail", "reply", ACCOUNT, "1"}, "to reply", false},
     {drafted, 4, {"mail", "send", ACCOUNT, "hello"}, "to send", false},
     {unsynced, 3, {"mail", "compose", ACCOUNT}, "to read the account", false},
-    {drafted, 3, {"mail", "drafts", ACCOUNT}, "to read the account", false},
+    {drafted, 3, {"mail", "drafts", ACCOUNT}, "to list the drafts", false},
     {synced_console, 4, {"mail", "sent", ALICES, "append"}, "to read the account", false},
 };
 #define ADMITTED (sizeof(admitted) / sizeof(admitted[0]))
@@ -2550,6 +2556,7 @@ TEST(every_command_says_what_it_needs) {
             CHECK_EQ(W.imap_opens, imap);
             CHECK_EQ(W.smtp_opens, 0u);
             CHECK_EQ(W.views, 0u);
+            CHECK_EQ(W.asked, 0u);          // mail add: before its eight questions
             CHECK_EQ(files_in(DRAFTS), drafts);
             CHECK_EQ(files_in(OUTDIR), 0u);
             CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
@@ -2560,6 +2567,54 @@ TEST(every_command_says_what_it_needs) {
     stub_done();
 }
 
+// `mail drafts` counts its own block, not only the account read before it.
+TEST(drafts_count_their_block) {
+    SRAM_EDGE_BEGIN;
+    drafted();
+    W.heap_free = HEAP_RESERVE + 4 * 1024;
+    CHECK(MAIL("mail", "drafts", ACCOUNT));
+    CHECK(stub_said("mail drafts: not enough free memory to list the drafts ("));
+    CHECK_EQ(W.failed, 1u);
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// `mail add` asks again once the password is in: the memory may have gone during the questions.
+TEST(add_says_the_memory_went_during_its_questions) {
+    adding();
+    memory_left = 40 * 1024;
+    W.before_answer = memory_goes;
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK_EQ(W.asked, 8u);
+    CHECK(stub_said("mail add: not enough free memory for the login ("));
+    CHECK_EQ(W.imap_opens, 0u);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    lock_is_free();
+    W.before_answer = NULL;
+    stub_done();
+}
+
+// The sync's second admission leaves room for another connection that started opening since the
+// first (#914), as the first does.
+TEST(sync_block_leaves_room_for_a_connection_opening) {
+    SRAM_EDGE_BEGIN;
+    for (unsigned opening = 0; opening < 2; opening++) {
+        unsynced();
+        emptied();
+        CHECK(!MAIL_STEPS(0, "mail", "sync", ACCOUNT));
+        W.heap_free = 90 * 1024;            // the block and the 32 KB kept; not 64 KB more
+        heap_reserve_opening(opening);
+        CHECK(stub_continue(100000));
+        heap_reserve_opening(0);
+        CHECK(stub_said("INBOX: 3 new") == !opening);
+        CHECK(stub_said("not enough free memory for a sync (") == (opening == 1));
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        lock_is_free();
+        stub_done();
+    }
+    SRAM_EDGE_END;
+}
+
 // The admission's figure is enough: at the smallest budget that admits a command, it runs through.
 TEST(every_admitted_command_runs_through) {
     SRAM_EDGE_BEGIN;
@@ -2567,6 +2622,8 @@ TEST(every_admitted_command_runs_through) {
         const struct admitted *c = &admitted[i];
         if (c->late)
             continue;
+        char refused[96];                   // the admission's words, not the pager's
+        snprintf(refused, sizeof(refused), "not enough free memory %s (", c->what);
         size_t lo = 32 * 1024, hi = 512 * 1024;
         while (hi - lo > 1024) {
             size_t mid = (lo + hi) / 2 / 1024 * 1024;
@@ -2622,8 +2679,6 @@ static bool answered_pushed(void) {
     return strstr(W.imap.log, "UID STORE 11 +FLAGS (\\Answered)") != NULL;
 }
 
-        char refused[96];                   // the admission's words, not the pager's
-        snprintf(refused, sizeof(refused), "not enough free memory %s (", c->what);
 // A reply sent at its admission's edge: its original is marked. Before #915 the mark was applied
 // with the SMTP connection still open, short of the reserve, and then deleted: \Answered lost.
 TEST(reply_marked_at_the_send_edge) {
@@ -3516,6 +3571,7 @@ TEST(entry_read_by_uid_renders_under_the_capture) {
 
 TEST(entry_read_admission_is_said_in_words) {
     char why[160];
+    SRAM_EDGE_BEGIN;
     CHECK(mail_read_admission(why, sizeof(why)) == NULL);
     W.heap_free = HEAP_RESERVE;
     const char *said = mail_read_admission(why, sizeof(why));
@@ -3523,6 +3579,7 @@ TEST(entry_read_admission_is_said_in_words) {
     CHECK(said && !strncmp(said, "not enough free memory to read this message (", 45));
     CHECK(said && strstr(said, " KB needed, 64 KB free; closing an SSH session may help)"));
     W.heap_free = 256 * 1024;
+    SRAM_EDGE_END;
 }
 
 // --- reply ---------------------------------------------------------------------------------------
@@ -3571,7 +3628,6 @@ TEST(entry_reply_hands_over_and_calls_done) {
     CHECK(strstr(W.cap_text, "draft draft-1") != NULL);     // what the command prints, captured
     CHECK_EQ(W.out_len, 0u);
     CHECK_EQ(W.views, 0u);                  // no pager, no editor: the reader opens its own
-    SRAM_EDGE_BEGIN;
     host_intact();
     lock_is_free();
     // The draft is the command's: addressed, subject, quoted, and its mark names the message.
@@ -3579,7 +3635,6 @@ TEST(entry_reply_hands_over_and_calls_done) {
     size_t got = 0;
     CHECK_EQ(fs_mem_get(DRAFTS "/draft-1", raw, sizeof(raw) - 1, &got), FS_OK);
     raw[got] = '\0';
-    SRAM_EDGE_END;
     CHECK(strstr(raw, "Subject: Re: Third of three") != NULL);
     CHECK(exists_on_card(DRAFTS "/draft-1.re"));
     // Reply to all, by the folder's shown name, another message.
@@ -4088,12 +4143,6 @@ TEST(send_job_ctrl_c_at_every_pass) {
 
 // `mail send` at the prompt: the question answered yes with memory short is refused in words,
 // before the lock, saying nothing was sent, and the built message goes.
-static size_t memory_left;
-
-static void memory_goes(void) {
-    W.budget = memory_left;
-}
-
 TEST(mail_send_at_the_prompt_says_its_memory_refusal) {
     // The second: not even the room to read the account again, refused in the same words (#1373).
     static const size_t left[] = {100 * 1024, 40 * 1024};
@@ -4211,6 +4260,9 @@ TEST_MAIN(
     FREED(RUN(sync_takes_its_block_after_list));
     FREED(RUN(every_command_says_what_it_needs));
     FREED(RUN(every_admitted_command_runs_through));
+    FREED(RUN(drafts_count_their_block));
+    FREED(RUN(add_says_the_memory_went_during_its_questions));
+    FREED(RUN(sync_block_leaves_room_for_a_connection_opening));
     FREED(RUN(reply_marked_at_the_send_edge));
     FREED(RUN(reply_mark_kept_when_short));
     FREED(RUN(reply_mark_dropped_when_final));

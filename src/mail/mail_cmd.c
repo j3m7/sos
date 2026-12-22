@@ -563,26 +563,32 @@ static void start_login(shell_t *sh, login_job_t *j) {
 
 // The job of a command that logs in, admitted first: itself, the TLS connection still to come (with
 // the room promised to others still opening, #914) and the largest block the command then takes
-// beside them, `extra` bytes of SRAM (0: none there, or none at all). NULL after saying why. With
-// `what` NULL the caller has its own admission to make, once it has read the account (mail sync).
+// beside them, `extra` bytes of SRAM (0: none there, or none at all). NULL after saying why
+// (job_admitted(): false, for a command that asks questions before its job, mail add). With `what` NULL the caller has its own admission to make, once it has read the account (mail sync).
 //
 // `extra` may be a HEAP_BULK block's fallback, which keeps the reserve: an admitted one finds it
 // inside the room counted for the connection. The sync's admission (sync_need()) leans on the same
 // room, with MAIL_HEAP_KEEP over it.
 _Static_assert(TLS_HEAP_NEEDED >= HEAP_RESERVE,
                "an admitted table's SRAM fallback keeps the reserve inside the connection's room");
-static login_job_t *new_job(shell_t *sh, const char *cmd, size_t extra, const char *what) {
+static bool job_admitted(shell_t *sh, const char *cmd, size_t extra, const char *what) {
     if (busy) {
         fail(sh, cmd, NULL, "busy: a mail command is running in another shell");
-        return NULL;
+        return false;
     }
     const size_t own = sizeof(login_job_t);
     char why[128];
     if (what && mail_admission(own + extra + TLS_HEAP_NEEDED + heap_reserve_opening_share(),
                                extra > own ? extra : own, what, why, sizeof(why))) {
         fail(sh, cmd, NULL, why);
-        return NULL;
+        return false;
     }
+    return true;
+}
+
+static login_job_t *new_job(shell_t *sh, const char *cmd, size_t extra, const char *what) {
+    if (!job_admitted(sh, cmd, extra, what))
+        return NULL;
     // secret (psram.md §3.3)
     login_job_t *j = heap_zalloc_in(HEAP_MAIL, HEAP_INTERNAL, sizeof(*j));
     if (!j) {
@@ -849,10 +855,9 @@ static void mail_add(shell_t *sh, const char *name) {
         fail(sh, "mail add", name, "the account exists (mail remove it first)");
         return;
     }
-    if (busy) {                                 // checked again when the password is in
-        fail(sh, "mail add", NULL, "busy: a mail command is running in another shell");
+    // Before the questions, and again when the password is in.
+    if (!job_admitted(sh, "mail add", sizeof(smtp_t), "for the login"))
         return;
-    }
     // One form, so one asker: with two shells a second `mail add` would write over the answers of
     // the first (users.md §8.1). One whose question was dropped holds nothing.
     static const shell_answer_fn steps[] = {got_host, got_port, got_user, got_from, got_smtp,
@@ -1450,16 +1455,17 @@ static void sync_log(const login_job_t *j, const sync_work_t *w, const sync_targ
             (unsigned)(meter.step_max_us / 1000));
 }
 
-// The folders' block, in the room LIST's table left: nothing has changed yet, on the card or the
-// server, so a refusal here only ends the sync. What it needs was counted at the admission
+// The folders' block, in the room LIST's table left: no folder is open and nothing was sent yet, so
+// a refusal here only ends the sync (kept \Answered marks it applied before the login stay in
+// their folders' pending changes, for the next one's push). What it needs was counted at the admission
 // (sync_need()), but others may have taken memory since, or left it in pieces: said with figures
 // again. False after saying why. On its own frame (noinline), as say_folder().
 static __attribute__((noinline)) bool sync_take_block(shell_t *sh, const login_job_t *j,
                                                       sync_work_t *w) {
     size_t n = mail_sync_size(j->a.cap), sram = mail_files_sram(n);
     char why[128];
-    const char *no = sram ? mail_admission(sram + MAIL_HEAP_KEEP, sram, "for a sync", why,
-                                           sizeof(why)) : NULL;
+    const char *no = sram ? mail_admission(sram + MAIL_HEAP_KEEP + heap_reserve_opening_share(), sram,
+                                           "for a sync", why, sizeof(why)) : NULL;
     // Embeds file handles (#1166). No reserve kept if it falls back to SRAM: the connection, up by
     // now, is in the room the reserve was counted in.
     if (!no && !(w->y = fs_files_zalloc(HEAP_MAIL, n)))

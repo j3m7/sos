@@ -130,9 +130,10 @@ pool while its largest free block holds them all, and the check then asks SRAM o
 connection, the 32 KB and the file system's small blocks; on a Pico 2 W they are SRAM's.
 
 The sync's own block comes after LIST, so it can be refused late, when other work took the memory
-or left it in pieces since the check. That is before any folder is opened and before anything is
-written or sent: the sync ends with the same message and its figures, and the next one starts
-afresh.
+or left it in pieces since the check. That is before any folder is opened, downloaded to or pushed:
+the sync ends with the same message and its figures. What it may have changed by then is the card's
+only: replies' kept `\Answered` marks (email-send.md §5.3) are applied before the login, and wait in
+their folders' pending changes for the next sync's push.
 
 ## 4. Maildir++ on the card
 
