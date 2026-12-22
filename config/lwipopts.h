@@ -14,7 +14,13 @@
 #define MEM_ALIGNMENT               4
 // Heap for outgoing TCP data (tcp_write copies): sized for one connection queuing TCP_SND_BUF
 // (fetch, mail, http) beside the SSH sessions, each held to PICO_SSHD_TCP_SND_BUF (below).
+// The web server's connections may have 4 segments queued, all together (httpd/httpd_tcp.c):
+// 4 x (1460 + 80) = 6,160 more when it is built.
+#if SOS_HAVE_HTTPD
+#define MEM_SIZE                    (32000 + 6160)
+#else
 #define MEM_SIZE                    32000
+#endif
 
 #define MEMP_NUM_TCP_SEG            48
 // Active TCP connections, one pool for all (about 200 bytes each): SSH sessions (3) and the
@@ -23,7 +29,12 @@
 // TIME_WAIT, which lwIP reuses when the pool runs out. It must not shrink without revisiting
 // #486: with 8, a SYN every 2.5 s to port 22 filled it with half-open connections (each lives
 // 20 s in SYN_RCVD), and nothing else could connect.
+// The web server adds its own: 4 served and 2 waiting or half-open (httpd/httpd_tcp.h).
+#if SOS_HAVE_HTTPD
+#define MEMP_NUM_TCP_PCB            18
+#else
 #define MEMP_NUM_TCP_PCB            12
+#endif
 // Half-open connections per listener capped at its backlog (the SSH server's: its 3 sessions):
 // without this lwIP ignores the backlog, and every SYN takes a pcb from the pool above (#486).
 #define TCP_LISTEN_BACKLOG          1
