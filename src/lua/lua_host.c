@@ -986,9 +986,9 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel);
 static bool repl_quit_step(shell_t *sh, void *arg, bool cancel);
 
 // The prompt's shell runs one of its jobs (a line, or the quitting), in the foreground or as a
-// background job (shell/shell.h: Ctrl-Z, `lua &`).
+// background job (shell/shell.h: Ctrl-Z, `lua &`). A job left of an earlier prompt isn't (#1046).
 static bool repl_job_runs(const shell_t *sh) {
-    return shell_job_is(sh, repl_step) || shell_job_is(sh, repl_quit_step);
+    return shell_job_is(sh, repl_step, JOB_ARG) || shell_job_is(sh, repl_quit_step, JOB_ARG);
 }
 // The prompt's own Up/Down and Ctrl-R history (shell_ask_history, #669): there while the prompt
 // is, wiped and freed with it in finish(); NULL if it couldn't be had (no history then).
@@ -1045,7 +1045,7 @@ static void finish(void) {
     lua_job.args = NULL;
     lua_job.args_len = 0;
     free_buffers();                     // core 1 is done with them: the task is CORE1_DONE
-    if (repl_hist && owner)             // (every path ends the question first: a guard), here
+    if (repl && owner)                  // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
     repl_hist_free();
     owner = NULL;
@@ -1796,6 +1796,8 @@ static bool is_exit(const char *s) {
 
 static void repl_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
+    if (owner != sh || !repl || job_state() == CORE1_IDLE)
+        return;                         // (the prompt has gone: a guard)
     if (answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
         lua_job.repl_quit = true;
         job_stop();                     // in case a line is still stopping

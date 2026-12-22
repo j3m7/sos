@@ -898,8 +898,9 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 // shell_cancel_question() does, and with it what was typed of an answer, which must not become
 // a command line; a stopped job's, which then ends if it has no job left.
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
-// True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
-bool shell_job_is(const shell_t *sh, shell_job_fn fn);
+// True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background
+// one, stopped too.
+bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg);
 
 // One question at a time (docs/design/users.md §8.1). A command whose question keeps its state in
 // one place (a static form, a prompt buffer, what is being asked about) used to have one asker,
