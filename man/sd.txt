@@ -160,9 +160,10 @@ DESCRIPTION
     say); the dump is there to be read by hand. Most consumer cards don't have
     the command: the card answers illegal command, nothing, or no data, or the
     data fails its CRC, and 'sd health' says 'the card doesn't answer CMD56
-    reads', then whether the card still reads (it checks sector 0, and starts
-    the card again if it doesn't). None of this counts as an error of the
-    card. Like 'sd scan' it runs on core 1 (a card that doesn't answer takes
+    reads', then whether the card still reads (it checks sector 0; if it
+    doesn't, the card is started again at the next 'sd mount'). None of this
+    counts as an error of the card. Like 'sd scan' it runs on core 1 (a card
+    that doesn't answer takes
     seconds to give up), root only, and afterwards the card stays unmounted
     until 'sd mount'. The vendors' layouts are not published by most makers;
     nothing here has been checked against a card of ours.

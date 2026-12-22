@@ -15,6 +15,7 @@
 #include "files/card_job.h"
 #include "files/cardhealth.h"
 #include "files/sdcard.h"
+#include "files/vendor_read.h"
 
 #define HEALTH_DEFAULT_ARG 0x00000001u      // SanDisk's, and the one most cards that have it use
 
@@ -29,45 +30,21 @@ static void decoded(void *ctx, const char *text) {
     card_job_say(ctx, "%s", text);
 }
 
-// What the card did after a failed read, for the verdict line.
-static const char *after(const sdcard_vendor_info_t *info) {
-    if (info->usable && info->reinit)
-        return "the card stopped reading, was started again, and reads again";
-    if (info->usable)
-        return "the card still reads";
-    return "the card no longer reads: take it out and put it in";
-}
-
 static void run(card_job_t *job) {
     health_work_t *w = job->work;
     sdcard_vendor_info_t info;
-    sdcard_vendor_t r = sdcard_hold_vendor_read(w->arg, w->block, &info);
-    char why[96];
-    switch (r) {
-    case SDCARD_VENDOR_OK:
-        break;
-    case SDCARD_VENDOR_ILLEGAL:
-        snprintf(why, sizeof(why), "answered illegal command (R1 0x%02x)", (unsigned)info.r1);
-        goto failed;
-    case SDCARD_VENDOR_NO_ANSWER:
-        if (info.r1 == 0xFF)
-            snprintf(why, sizeof(why), "gave no answer");
-        else
-            snprintf(why, sizeof(why), "answered (R1 0x%02x) but sent no data", (unsigned)info.r1);
-        goto failed;
-    case SDCARD_VENDOR_CRC:
-        snprintf(why, sizeof(why), "sent data that failed its CRC (R1 0x%02x)", (unsigned)info.r1);
-        goto failed;
-    case SDCARD_VENDOR_REJECTED:
-        snprintf(why, sizeof(why), "answered with an error (R1 0x%02x)", (unsigned)info.r1);
-        goto failed;
-    case SDCARD_VENDOR_REFUSED:
-        snprintf(job->summary, sizeof(job->summary), "not sent: this bus can't read CMD56 with "
-                 "argument 0x%08lx", (unsigned long)w->arg);
+    card_job_beat(job);
+    // A stop asked before the read is not sent; the hold's own stop (`config reset`) is said by
+    // the read's own result, in its words.
+    if (card_job_stop_asked() && !sdcard_hold_stopped()) {
+        snprintf(job->summary, sizeof(job->summary), "stopped before the read: nothing was sent");
         job->failed = true;
         return;
-    default:
-        snprintf(job->summary, sizeof(job->summary), "the card isn't up");
+    }
+    sdcard_vendor_t r = sdcard_hold_vendor_read(w->arg, w->block, &info);
+    if (r != SDCARD_VENDOR_OK) {
+        sdvendor_text(r, &info, w->arg, job->summary, sizeof(job->summary), job->verdict,
+                      sizeof(job->verdict));
         job->failed = true;
         return;
     }
@@ -87,12 +64,6 @@ static void run(card_job_t *job) {
     else
         snprintf(job->summary, sizeof(job->summary), "read 512 bytes: no recognised health "
                  "format%s", cardhealth_blank(w->block) ? " (the block is all 0x00 or 0xFF)" : "");
-    return;
-failed:
-    snprintf(job->summary, sizeof(job->summary), "the card doesn't answer CMD56 reads: it %s",
-             why);
-    snprintf(job->verdict, sizeof(job->verdict), "%s", after(&info));
-    job->failed = true;
 }
 
 static const card_job_ops_t health_ops = {

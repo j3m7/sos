@@ -121,7 +121,7 @@ struct sd_card_t {
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a vendor read. read_vendor() sends CMD56
     // (GEN_CMD) with `arg` and reads the 512-byte block it answers with, as a single-block read
     // does; `*r1` (or NULL) is the card's R1. `arg`'s bit 0 must be 1 (a read): with it clear
-    // the call is refused with SD_BLOCK_DEVICE_ERROR_PARAMETER and nothing is sent, so no CMD56
+    // the call is refused with SD_BLOCK_DEVICE_ERROR_REFUSED and nothing is sent, so no CMD56
     // write can be sent through it. NULL in a driver that has no such read (an SD-mode driver
     // sets its own).
     block_dev_err_t (*read_vendor)(sd_card_t *sd_card_p, uint32_t arg, uint8_t *buffer,

@@ -2537,59 +2537,32 @@ void sdcard_hold_pre_erase(uint32_t blocks) {
     card.pre_erase_blocks = holding ? blocks : 0;
 }
 
-// A sector read to see that the card still answers after a failed vendor read (sdcard.h).
+// `sd health`'s read (sdcard.h, files/vendor_read.h): the card's state and calls handed to it.
 static uint8_t vendor_probe[512] __attribute__((aligned(4)));
 
-static bool vendor_card_reads(void) {
-    return !(card.state.m_Status & STA_NOINIT) && card.state.sectors &&
-           card.read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1) {
+    (void)ctx;
+    return (int)card.read_vendor(&card, arg, buf, r1);
+}
+
+// Sector 0 through the library's own read: not read_blocks_logged(), so a card that was asked
+// what it may not know isn't counted as failing (sdstat, the log) or marked lost.
+static bool vendor_card_reads(void *ctx) {
+    (void)ctx;
+    return lib_read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, sdcard_vendor_info_t *info) {
-    *info = (sdcard_vendor_info_t){.r1 = 0xFF};
-    if (!holding || hold_stop || hold_mode != SDCARD_HOLD_RAW ||
-        (card.state.m_Status & STA_NOINIT) || erase_stuck)
-        return SDCARD_VENDOR_NOT_HELD;
-    // The driver refuses it too (bit 0 is CMD56's direction: 1 reads, 0 writes); here first.
-    if (!(arg & 1u) || !card.read_vendor)
-        return SDCARD_VENDOR_REFUSED;
-    block_dev_err_t r = card.read_vendor(&card, arg, buf, &info->r1);
-    info->err = (int)r;
-    if (r == SD_BLOCK_DEVICE_ERROR_NONE)
-        return SDCARD_VENDOR_OK;
-    sdcard_vendor_t how;
-    switch (r) {
-    case SD_BLOCK_DEVICE_ERROR_UNSUPPORTED:
-        how = SDCARD_VENDOR_ILLEGAL;
-        break;
-    case SD_BLOCK_DEVICE_ERROR_NO_RESPONSE:
-        how = SDCARD_VENDOR_NO_ANSWER;
-        break;
-    case SD_BLOCK_DEVICE_ERROR_CRC:
-        how = SDCARD_VENDOR_CRC;
-        break;
-    case SD_BLOCK_DEVICE_ERROR_PARAMETER:
-        // The driver refused before sending (not the card's): nothing to recover from.
-        if (info->r1 == 0xFF)
-            return SDCARD_VENDOR_REFUSED;
-        how = SDCARD_VENDOR_REJECTED;
-        break;
-    default:
-        how = SDCARD_VENDOR_REJECTED;
-        break;
-    }
-    // The card was sent a command it may not know: it must still be the card it was. If it
-    // doesn't read sector 0, it is started again (as a hold's begin does), then read again.
-    info->usable = vendor_card_reads();
-    if (!info->usable) {
-        info->reinit = true;
-        card.state.m_Status |= STA_NOINIT;
-        if (!(card_initialize() & STA_NOINIT)) {
-            crypt_off();
-            info->usable = vendor_card_reads();
-        }
-    }
-    return how;
+    sdvendor_card_t c = {
+        .holding = holding,
+        .raw = hold_mode == SDCARD_HOLD_RAW,
+        .stopped = hold_stop,
+        .stuck = erase_stuck,
+        .up = !(card.state.m_Status & STA_NOINIT),
+        .read = card.read_vendor ? vendor_driver_read : NULL,
+        .probe = vendor_card_reads,
+    };
+    return sdvendor_read(&c, arg, buf, info);
 }
 
 void sdcard_hold_end(void) {

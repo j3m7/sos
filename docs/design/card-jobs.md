@@ -612,8 +612,13 @@ command never sends.
 **Failure.** An illegal command, no answer, no data or a bad CRC is said plainly ("the card
 doesn't answer CMD56 reads"), the command fails, and none of it counts as an error of the card
 (no `sd-bus` counter, no health warning). After a failure that was sent, the hold's call reads
-sector 0, and starts the card again (CMD0 and on) if that fails, and says which: the card must
-still work for what follows.
+sector 0 through the library's own read (so it isn't counted as a failure), and says whether the
+card still reads. It never starts the card again: that would allocate and read the card's
+headers on core 1 (§4, rule 2). The hold's end marks the card to be initialized afresh, so the
+next mount (core 0) starts it; if that fails, the card is taken out and put in. The hold's states
+that send nothing (a stop by `config reset`, a card left by a stuck erase, a card not up, a
+refused argument) each have their own words; the logic and the words are `files/vendor_read.c`,
+host-tested (`tests/test_vendor_read.c`).
 
 ## 10. Size and cost
 

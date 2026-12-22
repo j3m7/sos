@@ -23,6 +23,7 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_PARAMETER = 1 << 2,
     SD_BLOCK_DEVICE_ERROR_NO_RESPONSE = 1 << 7,
     SD_BLOCK_DEVICE_ERROR_CRC = 1 << 8,
+    SD_BLOCK_DEVICE_ERROR_REFUSED = 1 << 14,
 } block_dev_err_t;
 typedef enum {
     CMD12_STOP_TRANSMISSION = 12,
@@ -64,6 +65,7 @@ static struct {
     uint8_t block[512];
     bool write_sent;                    // a CMD56 with bit 0 clear reached the card
     unsigned order[8];                  // the commands in the order sent
+    block_dev_err_t stop_fails;         // what stopping an open write answers (0: it works)
 } m;
 
 static void sd_acquire(sd_card_t *c) {
@@ -78,7 +80,7 @@ static void sd_release(sd_card_t *c) {
 static block_dev_err_t stop_wr_tran(sd_card_t *c) {
     m.stops++;
     c->spi_if_p->state.ongoing_mlt_blk_wrt = false;
-    return SD_BLOCK_DEVICE_ERROR_NONE;
+    return m.stop_fails;
 }
 
 static block_dev_err_t sd_cmd(sd_card_t *c, const cmdSupported cmd, uint32_t arg, bool acmd,
@@ -170,7 +172,7 @@ TEST(an_argument_with_bit_0_clear_is_refused_and_nothing_is_sent) {
         fresh(CARD_GOOD);
         uint8_t buf[512] = {0};
         uint32_t r1 = 0;
-        CHECK_EQ(sd_read_vendor(&sd, writes[i], buf, &r1), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+        CHECK_EQ(sd_read_vendor(&sd, writes[i], buf, &r1), SD_BLOCK_DEVICE_ERROR_REFUSED);
         CHECK_EQ(m.commands, 0);                // no command, so no CMD56 write
         CHECK(!m.write_sent);
         CHECK_EQ(m.acquires, 0);                // the bus not even taken
@@ -182,12 +184,12 @@ TEST(an_argument_with_bit_0_clear_is_refused_and_nothing_is_sent) {
     fresh(CARD_GOOD);
     spi_if.state.ongoing_mlt_blk_wrt = true;
     uint8_t buf[512];
-    CHECK_EQ(sd_read_vendor(&sd, 0x110005FAu, buf, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_read_vendor(&sd, 0x110005FAu, buf, NULL), SD_BLOCK_DEVICE_ERROR_REFUSED);
     CHECK(spi_if.state.ongoing_mlt_blk_wrt);
     CHECK_EQ(m.stops, 0);
     // And a NULL r1 is fine.
     fresh(CARD_GOOD);
-    CHECK_EQ(sd_read_vendor(&sd, 0x0, buf, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_read_vendor(&sd, 0x0, buf, NULL), SD_BLOCK_DEVICE_ERROR_REFUSED);
 }
 
 TEST(a_good_block_is_read_with_the_callers_argument) {
@@ -220,13 +222,28 @@ TEST(an_open_multi_block_write_ends_first) {
     CHECK_EQ(m.cmd56, 1);
 }
 
+// A stop of the open write that fails (here with a parameter error, as CMD13's R1 can say) is
+// the card's, after something was sent: not the refusal, which sends nothing; the CMD56 isn't
+// sent after it.
+TEST(a_failed_stop_of_an_open_write_is_not_a_refusal) {
+    fresh(CARD_GOOD);
+    spi_if.state.ongoing_mlt_blk_wrt = true;
+    m.stop_fails = SD_BLOCK_DEVICE_ERROR_PARAMETER;
+    uint8_t buf[512];
+    uint32_t r1 = 0;
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, &r1), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(m.stops, 1);
+    CHECK_EQ(m.cmd56, 0);
+    CHECK_EQ(m.acquires, m.releases);
+}
+
 TEST(a_card_that_isnt_up_is_refused_untouched) {
     fresh(CARD_GOOD);
     uint8_t buf[512];
     sd.state.m_Status = STA_NOINIT;
-    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_REFUSED);
     sd.state.m_Status = STA_NODISK;
-    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_PARAMETER);
+    CHECK_EQ(sd_read_vendor(&sd, 1, buf, NULL), SD_BLOCK_DEVICE_ERROR_REFUSED);
     CHECK_EQ(m.commands, 0);
     CHECK_EQ(m.acquires, 0);
 }
@@ -306,6 +323,7 @@ TEST_MAIN(
     RUN(an_argument_with_bit_0_clear_is_refused_and_nothing_is_sent);
     RUN(a_good_block_is_read_with_the_callers_argument);
     RUN(an_open_multi_block_write_ends_first);
+    RUN(a_failed_stop_of_an_open_write_is_not_a_refusal);
     RUN(a_card_that_isnt_up_is_refused_untouched);
     RUN(a_card_that_answers_illegal_command_is_reported_and_left_as_it_was);
     RUN(a_card_that_answers_nothing_is_a_no_response);

@@ -1708,6 +1708,12 @@ add_executable(test_cardhealth test_cardhealth.c ${SOS_ROOT}/src/files/cardhealt
 target_include_directories(test_cardhealth PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cardhealth COMMAND test_cardhealth)
 
+# src/files/vendor_read.c: the hold's side of `sd health`'s read (states, results, the check after
+# a failure, the words), against a fake card.
+add_executable(test_vendor_read test_vendor_read.c ${SOS_ROOT}/src/files/vendor_read.c)
+target_include_directories(test_vendor_read PRIVATE ${SOS_ROOT}/src ${SDCARD_DIR}/sd_driver)
+add_test(NAME vendor_read COMMAND test_vendor_read)
+
 # src/lua/lua_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).
