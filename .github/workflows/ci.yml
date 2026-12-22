@@ -40,6 +40,9 @@ jobs:
   # test-changed.py, which that job runs). The scripts' own tests run in the host job.
   # The clang-tidy parts are skipped when no file is one tools/tidy-changed.sh acts on (`tidy`):
   # the same, and the host tests' own sources, but not the tidy scripts.
+  # The features jobs build nothing when no file goes into the firmware or its build
+  # (`firmware`): not documents, tests/, the justfile or scripts, but man/ (the image holds the
+  # page archive's hash) and the scripts the build runs.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -48,6 +51,7 @@ jobs:
       code: ${{ steps.paths.outputs.code }}
       c: ${{ steps.paths.outputs.c }}
       tidy: ${{ steps.paths.outputs.tidy }}
+      firmware: ${{ steps.paths.outputs.firmware }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -57,12 +61,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          code=true c=true tidy=true
+          code=true c=true tidy=true firmware=true
           if [[ $EVENT == pull_request ]]; then
             # --no-renames: a file moved from src/ into docs/ lists both paths.
             mapfile -t files < <(git diff --no-renames --name-only HEAD^1 HEAD)
-            code=false c=false tidy=false
-            ((${#files[@]})) || code=true c=true tidy=true
+            code=false c=false tidy=false firmware=false
+            ((${#files[@]})) || code=true c=true tidy=true firmware=true
             for f in "${files[@]}"; do
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
@@ -78,10 +82,16 @@ jobs:
                 docs/* | man/* | tools/* | *.md | justfile | tests/*.c) ;;
                 *) tidy=true ;;
               esac
+              case $f in
+                tools/features.sh | tools/build-dir.sh | tools/preset-dir.py | \
+                tools/seal-check.sh) firmware=true ;;
+                docs/* | tests/* | tools/* | *.md | justfile) ;;
+                *) firmware=true ;;
+              esac
             done
             echo "${#files[@]} file(s) changed"
           fi
-          printf '%s\n' "code=$code" "c=$c" "tidy=$tidy" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "code=$code" "c=$c" "tidy=$tidy" "firmware=$firmware" | tee -a "$GITHUB_OUTPUT"
 
   host:
     name: host tests and lint
@@ -302,6 +312,10 @@ jobs:
 
   features:
     name: features ${{ matrix.shard }}/6
+    # Each is a required check by name, and a matrix job skipped by a job's `if` doesn't report
+    # under it: so the job always runs, and its steps are skipped instead.
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 60
@@ -310,19 +324,26 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
+      - name: nothing of the firmware changed
+        if: needs.changes.outputs.firmware == 'false'
+        run: echo "nothing of the firmware or its build changed: no combination is built"
       - name: git (for the checkout's submodules)
+        if: needs.changes.outputs.firmware != 'false'
         run: |
           pacman -Sy --noconfirm git >/dev/null
           git config --global init.defaultBranch main   # quiets git's hint in the checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.firmware != 'false'
         with:
           submodules: true
       - uses: ./.github/actions/setup
+        if: needs.changes.outputs.firmware != 'false'
         with:
           firmware: "true"
           ccache-key: features-${{ matrix.shard }}
       - name: tools/features.sh --shard ${{ matrix.shard }}/6
         # $GITHUB_WORKSPACE, not github.workspace: in a container only the first is its path.
+        if: needs.changes.outputs.firmware != 'false'
         run: |
           export SOS_CMAKE_ARGS="-DSOS_SIGN_KEY=$GITHUB_WORKSPACE/keys/dev-INSECURE-1.pem"
           tools/features.sh --shard ${{ matrix.shard }}/6

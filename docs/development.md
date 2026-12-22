@@ -1388,8 +1388,7 @@ warns about a few things GCC doesn't.
 compilers as the development machine (GCC, arm-none-eabi-gcc, clang-tidy), so a warning that
 fails here fails locally too. Its jobs, side by side:
 
-- **what the PR changes:** a few seconds; the host jobs and the clang-tidy parts wait for it, the features
-  shards don't. On a
+- **what the PR changes:** a few seconds; every other job waits for it. On a
   pull request whose every file is under `docs/`, the host job runs `just lint` but not
   `just test`, and the Fortify job is skipped (a skipped job satisfies a required check): such
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
@@ -1404,9 +1403,11 @@ fails here fails locally too. Its jobs, side by side:
   The clang-tidy parts are skipped when nothing clang-tidy checks changed (documents, manual
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
-  The features shards aren't skipped: a matrix job skipped by `if:` reports under its unexpanded
-  name (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report. On
-  a docs PR they take about a minute and a half each (ccache).
+  The features shards build nothing when no changed file goes into the firmware or its build
+  (documents, `tests/`, the justfile, scripts the build doesn't run; `man/` counts, as the image
+  holds the page archive's hash). They still start, and pass in seconds: each is a required
+  check, and a matrix job skipped by `if:` reports under its unexpanded name
+  (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,
