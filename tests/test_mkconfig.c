@@ -486,6 +486,13 @@ TEST(roots_file_pins_the_files_hash) {
     CHECK(!memcmp(cfg.certs_hash, none, sizeof(none)));
 }
 
+// Not `tls roots approve`'s check of each certificate: one that isn't a CA is taken, and the board
+// skips it when it loads the file (tests/test_certstore.c).
+TEST(roots_file_does_not_judge_certificates) {
+    sos_config_t cfg;
+    CHECK(!parse("roots_file = " CERTS_DIR "/leaf_a.pem\n", &cfg));
+}
+
 static const char *roots_of(const void *data, size_t len) {
     sos_config_t cfg;
     FILE *f = fopen("mkconfig-roots.tmp", "wb");
@@ -501,6 +508,11 @@ TEST(roots_file_refuses_what_the_board_would) {
     sos_config_t cfg;
     const char *e = parse("hostname = a\nroots_file = /nonexistent/roots.pem\n", &cfg);
     CHECK(e && strstr(e, "line 2: roots_file") && strstr(e, "/nonexistent/roots.pem"));
+    // A long path keeps its end, which names the file.
+    static char deep[400];
+    snprintf(deep, sizeof(deep), "roots_file = /%0200d/my-roots.pem\n", 0);
+    e = parse(deep, &cfg);
+    CHECK(e && strstr(e, "my-roots.pem: No such file"));
     CHECK(parse("roots_file =\n", &cfg) != NULL);
     CHECK(parse("roots_file = " CERTS_DIR "\n", &cfg) != NULL);      // a directory
     e = parse("roots_file = " CERTS_DIR "/root_a.pem\nroots_file = " CERTS_DIR "/root_b.pem\n",
@@ -526,6 +538,7 @@ TEST_MAIN(
     RUN(sha256_vectors);
     RUN(roots_file_pins_the_files_hash);
     RUN(roots_file_refuses_what_the_board_would);
+    RUN(roots_file_does_not_judge_certificates);
     RUN(sd_card_detect_line);
     RUN(time_zone_line);
     RUN(several_wifi_networks_in_order);

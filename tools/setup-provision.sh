@@ -209,6 +209,8 @@ if yes_no "More settings (Wi-Fi country, power saving, NTS server, DNS, a static
     while :; do
         ask v "File of trusted TLS roots to approve (\`just bundle-root-certs\` makes one; blank: none)"
         [[ -n $v ]] || break
+        # shellcheck disable=SC2088  # a typed ~/, which nothing has expanded
+        [[ $v != "~/"* ]] || v=$HOME/${v:2}
         [[ $v == /* ]] || v=$PWD/$v         # not beside the file, where a bare name would mean
         [[ -f $v && -r $v ]] && break
         say "No such file: $v"

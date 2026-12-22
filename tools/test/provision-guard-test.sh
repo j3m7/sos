@@ -139,6 +139,15 @@ printf '[%s]\nboard = pico_w\n' "$plus" > "$tmp/boards-bad.conf"
 run 1 "board: pico2_w or pimoroni_pico_plus2_w_rp2350" "a board type SOS doesn't build" \
     SOS_BOARDS_CONF="$tmp/boards-bad.conf" -- -s $plus
 
+# roots_file: a bare name is beside the provisioning file, wherever the script is run from, and
+# the hash it says is the file's.
+cp "$root/tests/data/certs/root_a.pem" "$tmp/roots.pem"
+printf 'hostname = sos-test\nroots_file = roots.pem\n' > "$tmp/provision.conf"
+sum=$(sha256sum "$tmp/roots.pem" | cut -c1-64 | tr a-f A-F | sed 's/../&:/g; s/:$//')
+run 0 "File SHA-256: $sum" "roots_file beside the file" SOS_BOARDS_CONF="$tmp/absent" --
+printf 'roots_file = gone.pem\n' > "$tmp/provision.conf"
+run 1 "gone.pem: No such file" "roots_file missing" SOS_BOARDS_CONF="$tmp/absent" --
+
 if [[ $failed -eq 0 ]]; then
     echo "provision guard: all checks passed"
 fi

@@ -46,7 +46,7 @@ ssh_key = root,alice ssh-ed25519 AAAA... user@host
 # tz = Europe/Madrid             (time zone `timectl` shows local time in, by IANA name, from
 #                                 tz/zones.bundle; default none: UTC only. Times kept stay UTC)
 # roots_file = roots.pem         (trust the root certificates in this file, beside this one or by a
-#                                 full path; `just bundle-root-certs` makes one. Only its SHA-256
+#                                 full path, without ~; `just bundle-root-certs` makes one. Only its SHA-256
 #                                 goes to the board, as `tls roots approve` saves it: put the file
 #                                 itself in /var/conf/tls/roots.pem on the card. Default: none
 #                                 approved, whatever was approved before)

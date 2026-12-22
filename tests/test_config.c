@@ -1372,6 +1372,7 @@ TEST(store_without_sealer_ignores_sealed_records) {
 static void plain_record(const char *ssid) {
     sos_config_t a;
     sample(&a, ssid);
+    memset(a.certs_hash, 0xa7, sizeof(a.certs_hash));     // roots_file's pin
     CHECK(config_save(&store, &a));
 }
 
@@ -1397,6 +1398,8 @@ TEST(plain_record_loads_then_is_sealed_and_erased) {
     CHECK(!slot_contains(1, "correct horse"));
     CHECK(config_load(&sealed_store, &b, &seq));
     CHECK_EQ(seq, 2);
+    CHECK_EQ(b.certs_hash[0], 0xa7);        // an approval made by provisioning is sealed too
+    CHECK_EQ(b.certs_hash[CONFIG_CERTS_HASH_LEN - 1], 0xa7);
     CHECK_MEM(&a, &b, sizeof(a));
     CHECK(config_scrub_plain(&sealed_store));
 }

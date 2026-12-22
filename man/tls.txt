@@ -114,6 +114,10 @@ DESCRIPTION
          certificate is refused, since as a root it would vouch for any host
          name. Add the CA that issued it instead.
 
+    A board set up from a provisioning file needs no step 3 when the file's
+    'roots_file' line names the same bundle: its SHA-256 is then approved
+    already.
+
     Only root can change anything under /var/conf, under any
     spelling. A changed file isn't used until approved again: TLS then logs
     a warning once and uses the built-in roots alone, as it does when the
