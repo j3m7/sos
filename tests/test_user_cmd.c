@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The `user` and `key` commands (src/ssh/ssh_cmd.c; docs/design/users.md §9) over the real
+// The `user`, `key`, `group` and `id` commands (src/ssh/ssh_cmd.c, group_cmd.c; docs/design/
+// users.md §9, groups.md §7) over the real
 // configuration code (src/core/config.c) and a stand-in shell that records what is said: the
 // forms and their output, the gate on every form that changes something (the real
 // shell_require_root(), src/shell/rights.c): run as the console, as a root shell over SSH and as
@@ -197,7 +198,7 @@ static void forget(void) {
     saved = failed = 0;
 }
 
-// Run a command line as the shell would: `cmd` is "user" or "key", `args` the rest (copied; the
+// Run a command line as the shell would: `cmd` is "user", "key", "group" or "id", `args` the rest (copied; the
 // handlers cut it into words).
 static void run_as(shell_t *sh, const char *cmd, const char *args) {
     char buf[512];
@@ -205,6 +206,10 @@ static void run_as(shell_t *sh, const char *cmd, const char *args) {
     snprintf(buf, sizeof(buf), "%s", args);
     if (!strcmp(cmd, "user"))
         user_command(sh, args[0] ? buf : NULL);
+    else if (!strcmp(cmd, "group"))
+        group_command(sh, args[0] ? buf : NULL);
+    else if (!strcmp(cmd, "id"))
+        id_command(sh, args[0] ? buf : NULL);
     else
         key_command(sh, args[0] ? buf : NULL);
 }
@@ -215,6 +220,7 @@ static void run(const char *cmd, const char *args) {
 }
 
 static bool said(const char *s) { return strstr(out, s) || strstr(errs, s); }
+#define CHECK_TEXT(got, want) CHECK(!strcmp((got), (want)))
 
 // --- user ---------------------------------------------------------------------------------------------
 
@@ -767,12 +773,19 @@ static const struct {
     {"key", "del 1"},
     {"key", "del 1 alice"},
     {"key", "del 1 root"},
+    {"group", "add web"},
+    {"group", "del dev"},
+    {"group", "join ops alice"},
+    {"group", "leave dev alice"},
 };
 
 static void gate_state(void) {
     fresh(true);
     run("user", "add alice");
     run("key", "add root,alice " KEY_A);
+    run("group", "add dev");
+    run("group", "add ops");
+    run("group", "join dev alice");
     forget();
     pending_answer = NULL;
 }
@@ -780,16 +793,19 @@ static void gate_state(void) {
 // A fingerprint of everything a command could change.
 static void snapshot(char *s, size_t n) {
     const config_key_t *k = &config.keys[0];
-    snprintf(s, n, "users %u keys %u first key: %u users, first uid %u", config.user_count,
-             config.key_count, config.key_count ? k->uid_count : 0u,
-             config.key_count ? k->uids[0] : 0u);
+    unsigned members = 0;
+    for (unsigned i = 0; i < config.group_count; i++)
+        members += config.groups[i].member_count;
+    snprintf(s, n, "users %u keys %u first key: %u users, first uid %u, groups %u with %u members",
+             config.user_count, config.key_count, config.key_count ? k->uid_count : 0u,
+             config.key_count ? k->uids[0] : 0u, config.group_count, members);
 }
 
 // The console and root over SSH do the same thing, to the same effect; an ordinary user is refused,
 // nothing changed, and nothing asked.
 TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
     for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
-        char before[160], after[160], console_after[160];
+        char before[200], after[200], console_after[200];
         gate_state();
         snapshot(before, sizeof(before));
         run_as(&console_sh, gated[i].cmd, gated[i].args);
@@ -835,6 +851,10 @@ TEST(reading_the_users_and_keys_is_open_to_every_shell) {
         CHECK(strstr(out, "alice"));
         run_as(shells[i], "key", "list");
         CHECK(strstr(out, "laptop"));
+        run_as(shells[i], "group", "");
+        CHECK(strstr(out, "dev") && strstr(out, "alice"));
+        run_as(shells[i], "id", "alice");
+        CHECK(strstr(out, "uid=1000(alice)"));
         CHECK_EQ(refusals(), 0);
         CHECK_EQ(failed, 0);
     }
@@ -884,6 +904,251 @@ TEST(a_shell_is_root_by_its_user_and_the_console_by_its_channel) {
     CHECK(!shell_is_root(NULL) && !shell_is_console(NULL) && shell_rights(NULL) == 0);
 }
 
+// --- group and id (docs/design/groups.md §7) ---------------------------------------------------------
+
+// Users alice (1000) and bob (1001) with groups dev (1002) and ops (1003): alice in dev.
+static void group_state(void) {
+    fresh(true);
+    run("user", "add alice");
+    run("user", "add bob");
+    run("group", "add dev");
+    run("group", "add ops");
+    run("group", "join dev alice");
+    forget();
+}
+
+TEST(group_lists_the_groups_to_everyone) {
+    fresh(false);
+    run("group", "");
+    CHECK(said("no groups"));
+    CHECK_EQ(failed, 0);
+    group_state();
+    run("group", "join dev bob");
+    shell_t *shells[] = {&console_sh, &ssh_root_sh, &ssh_user_sh};
+    for (unsigned i = 0; i < 3; i++) {
+        forget();
+        run_as(shells[i], "group", i == 1 ? "list" : "");
+        char want[64];
+        snprintf(want, sizeof(want), "%-12s %5u  alice,bob\n", "dev", 1002u);
+        CHECK(strstr(out, "group") && strstr(out, "gid") && strstr(out, "members"));
+        CHECK(strstr(out, want));
+        CHECK(strstr(out, "ops") && strstr(out, " 1003\n"));    // no members: nothing after it
+        CHECK(strstr(out, "dev") < strstr(out, "ops"));        // in the order they were made
+        CHECK_EQ(refusals(), 0);
+        CHECK_EQ(failed, 0);
+        CHECK_EQ(saved, 0);
+    }
+    run("group", "list now");
+    CHECK(said("usage: group") && failed == 1);
+}
+
+TEST(group_add_makes_a_group_from_the_uid_counter) {
+    fresh(true);
+    run("user", "add alice");
+    run("group", "add dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(saved, 1);
+    CHECK_EQ(config.group_count, 1);
+    CHECK(!strcmp(config.groups[0].name, "dev"));
+    CHECK_EQ(config.groups[0].gid, 1001);
+    CHECK_EQ(config.groups[0].member_count, 0);
+    CHECK(said("added group dev (gid 1001)"));
+    CHECK(strstr(logged, "config: group added (dev, gid 1001), by root on the console\n"));
+    run("user", "add bob");
+    CHECK_EQ(config.users[1].uid, 1002);                    // the next user takes the next id
+}
+
+TEST(group_add_refuses_what_the_rule_refuses) {
+    static const char *const bad[] = {"root", "Dev", "1dev", "console", "cron", "lua", "ssh1",
+                                      "ssh", "ssh-x", "ecdsa-sha2-x", "nobody", "a.b",
+                                      "abcdefghijklm", "alice"};
+    fresh(true);
+    run("user", "add alice");
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char args[64];
+        snprintf(args, sizeof(args), "add %s", bad[i]);
+        run("group", args);
+        CHECK(said("not added"));
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+        CHECK_EQ(config.group_count, 0);
+    }
+    run("group", "add dev");
+    run("group", "add dev");                                // twice
+    CHECK(said("there is a group with that name") && failed == 1 && config.group_count == 1);
+    for (int i = 0; i < 7; i++) {
+        char args[16];
+        snprintf(args, sizeof(args), "add g%d", i);
+        run("group", args);
+        CHECK_EQ(failed, 0);
+    }
+    CHECK_EQ(config.group_count, 8);
+    run("group", "add ninth");
+    CHECK(said("not added") && said("full") && failed == 1 && config.group_count == 8);
+    // The names are one space: a user can't take a group's, or "nobody".
+    run("user", "add dev");
+    CHECK(said("not added: there is a group with that name") && failed == 1);
+    run("user", "add nobody");
+    CHECK(said("not added") && failed == 1);
+    CHECK_EQ(config.user_count, 1);
+}
+
+TEST(group_usage) {
+    static const char *const bad[] = {"add", "add a b", "del", "del a b", "join", "join dev",
+                                      "leave", "leave dev", "frobnicate", "alice", "list x"};
+    group_state();
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        run("group", bad[i]);
+        CHECK(said("usage: group"));
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+        CHECK_EQ(refusals(), 0);
+    }
+    CHECK_EQ(config.group_count, 2);
+    CHECK_EQ(config.groups[0].member_count, 1);
+}
+
+TEST(group_changes_are_root_only) {
+    group_state();
+    is_admin = false;
+    static const char *const forms[] = {"add web", "del dev", "join dev bob", "leave dev alice"};
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        run("group", forms[i]);
+        CHECK_EQ(refusals(), 1);
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+    }
+    CHECK_EQ(config.group_count, 2);
+    CHECK_EQ(config.groups[0].member_count, 1);
+    run("group", "");                                       // reading needs no gate
+    CHECK_EQ(refusals(), 0);
+    CHECK(strstr(out, "dev"));
+}
+
+TEST(group_join_and_leave) {
+    group_state();
+    run("user", "add carol");
+    run("group", "join dev bob carol");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(saved, 1);
+    CHECK_EQ(config.groups[0].member_count, 3);
+    CHECK(said("bob,carol joined dev"));
+    CHECK(strstr(logged, "config: group dev: joined by bob,carol, by root on the console\n"));
+    run("group", "leave dev alice bob");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(saved, 1);
+    CHECK_EQ(config.groups[0].member_count, 1);
+    CHECK_EQ(config.groups[0].members[0], 1004);            // carol
+    CHECK(said("alice,bob left dev"));
+    CHECK(strstr(logged, "config: group dev: left by alice,bob, by root on the console\n"));
+    // Every refusal says why, changes nothing, saves nothing and logs nothing.
+    static const struct { const char *args, *why; } bad[] = {
+        {"join dev carol", "carol: already a member"},
+        {"join dev alice carol", "carol: already a member"},    // alice isn't added either
+        {"join nope alice", "no group nope (make one with 'group add')"},
+        {"join dev zed", "no user zed (make one with 'user add')"},
+        {"join dev alice zed", "no user zed"},
+        {"join dev root", "root: root is in no group"},
+        {"join dev alice alice", "alice: a user is named twice"},
+        {"join dev alice alice alice alice alice alice alice alice", "too many users"},
+        {"leave dev alice", "alice: not a member"},
+        {"leave dev carol alice", "alice: not a member"},       // carol isn't taken out either
+        {"leave nope alice", "no group nope"},
+        {"leave dev zed", "no user zed"},
+        {"leave dev root", "root: root is in no group"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        run("group", bad[i].args);
+        CHECK(said("not changed: "));
+        CHECK(said(bad[i].why));
+        CHECK_EQ(failed, 1);
+        CHECK_EQ(saved, 0);
+        CHECK_EQ(logged[0], 0);
+        CHECK_EQ(config.groups[0].member_count, 1);
+        CHECK_EQ(config.groups[0].members[0], 1004);
+    }
+    // A user in two groups: their own gid, then the groups in the order they were made.
+    run("group", "join ops carol");
+    run_as(&console_sh, "id", "carol");
+    CHECK_TEXT(out, "uid=1004(carol) gid=1004(carol) groups=1004(carol),1002(dev),1003(ops)\n");
+}
+
+TEST(group_del_removes_the_group_and_keeps_the_files) {
+    group_state();
+    run("group", "join dev bob");
+    run("group", "del dev");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(saved, 1);
+    CHECK_EQ(config.group_count, 1);
+    CHECK(!strcmp(config.groups[0].name, "ops"));
+    CHECK(said("removed group dev"));
+    CHECK(said("files kept: those with group dev are shown as gid 1002"));
+    CHECK(strstr(logged, "config: group removed (dev, gid 1002), 2 members, by root on the console\n"));
+    CHECK_EQ(config.user_count, 2);                         // the users stay
+    run("group", "del dev");
+    CHECK(said("not removed: there is no such group") && failed == 1 && saved == 0);
+    run("group", "add dev");                                // a new group, a new gid
+    CHECK_EQ(config.groups[1].gid, 1004);
+}
+
+TEST(user_del_takes_the_user_out_of_every_group) {
+    group_state();
+    run("group", "join dev bob");
+    run("group", "join ops alice bob");
+    run("user", "del alice");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.groups[0].member_count, 1);
+    CHECK_EQ(config.groups[0].members[0], 1001);
+    CHECK_EQ(config.groups[1].member_count, 1);
+    CHECK_EQ(config.groups[1].members[0], 1001);
+    run("group", "");
+    CHECK(!strstr(out, "alice"));
+    run("user", "add alice");                               // a new user: a new uid, no groups
+    CHECK_EQ(config.users[1].uid, 1004);
+    CHECK_EQ(config.groups[0].member_count, 1);
+}
+
+TEST(user_shows_each_users_groups) {
+    group_state();
+    run("group", "join ops alice");
+    run("user", "");
+    CHECK(strstr(out, "groups"));
+    CHECK(strstr(out, "  dev,ops\n"));                      // alice's
+    CHECK(strstr(out, "bob") && strstr(strstr(out, "bob"), "  0\n"));   // bob's: none
+    CHECK(strstr(out, "root") && strstr(strstr(out, "root"), "  0\n"));
+}
+
+// `id`: a user's uid, their own gid (which is their uid), and their groups; root has none.
+TEST(id_shows_the_uid_the_gid_and_the_groups) {
+    group_state();
+    run_as(&ssh_user_sh, "id", "");                         // alice, who is logged in
+    CHECK_TEXT(out, "uid=1000(alice) gid=1000(alice) groups=1000(alice),1002(dev)\n");
+    run_as(&console_sh, "id", "");
+    CHECK_TEXT(out, "uid=0(root) gid=0(root) groups=0(root)\n");
+    run_as(&ssh_user_sh, "id", "bob");                      // anyone may ask about anyone
+    CHECK_TEXT(out, "uid=1001(bob) gid=1001(bob) groups=1001(bob)\n");
+    run_as(&ssh_user_sh, "id", "root");
+    CHECK_TEXT(out, "uid=0(root) gid=0(root) groups=0(root)\n");
+    run("group", "join ops alice");
+    run_as(&ssh_user_sh, "id", "alice");
+    CHECK_TEXT(out, "uid=1000(alice) gid=1000(alice) groups=1000(alice),1002(dev),1003(ops)\n");
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(refusals(), 0);
+    // A shell with no user is "nobody", with no groups; one whose user is gone shows the numbers.
+    ssh_user_sh.uid = SHELL_UID_NOBODY;
+    run_as(&ssh_user_sh, "id", "");
+    CHECK_TEXT(out, "uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)\n");
+    ssh_user_sh.uid = 1234;
+    run_as(&ssh_user_sh, "id", "");
+    CHECK_TEXT(out, "uid=1234 gid=1234 groups=1234\n");
+    run_as(&ssh_user_sh, "id", "nobody");
+    CHECK(said("id: nobody: no such user") && failed == 1);
+    run_as(&ssh_user_sh, "id", "zed");
+    CHECK(said("id: zed: no such user") && failed == 1);
+    run_as(&ssh_user_sh, "id", "alice bob");
+    CHECK(said("usage: id [<user>]") && failed == 1);
+}
+
 TEST_MAIN(
     RUN(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused);
     RUN(reading_the_users_and_keys_is_open_to_every_shell);
@@ -913,6 +1178,16 @@ TEST_MAIN(
     RUN(key_del_removes_a_key);
     RUN(key_del_of_one_user);
     RUN(key_del_usage);
+    RUN(group_lists_the_groups_to_everyone);
+    RUN(group_add_makes_a_group_from_the_uid_counter);
+    RUN(group_add_refuses_what_the_rule_refuses);
+    RUN(group_usage);
+    RUN(group_changes_are_root_only);
+    RUN(group_join_and_leave);
+    RUN(group_del_removes_the_group_and_keeps_the_files);
+    RUN(user_del_takes_the_user_out_of_every_group);
+    RUN(user_shows_each_users_groups);
+    RUN(id_shows_the_uid_the_gid_and_the_groups);
     RUN(user_del_with_a_shared_key);
     RUN(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused);
 )

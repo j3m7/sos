@@ -31,6 +31,12 @@
 #define CONFIG_MAX_USERS     7
 #define CONFIG_KEY_USERS_MAX (1 + CONFIG_MAX_USERS)
 #define CONFIG_USER_NAME_MAX 16
+// Groups (docs/design/groups.md §3, §4): up to 8, with names of 1 to 12 characters and up to 7
+// members each. A group's gid comes from the same counter as the uids (next_uid), so it is never a
+// uid.
+#define CONFIG_MAX_GROUPS    8
+#define CONFIG_GROUP_NAME_MAX 12
+#define CONFIG_GROUP_MEMBERS_MAX CONFIG_MAX_USERS
 #define CONFIG_UID_ROOT      0
 #define CONFIG_UID_FIRST     1000       // the first uid given out
 #define CONFIG_UID_LAST      65533      // the last one: 65534 is "nobody" (users.md §7), 65535 no uid
@@ -101,6 +107,15 @@ typedef struct {
     char name[CONFIG_USER_NAME_MAX + 1];
 } config_user_t;
 
+// A group (docs/design/groups.md §3): a stable gid, a name (config_check_groupname()) and the uids of
+// its members, users other than root. A group may have no members.
+typedef struct {
+    uint16_t gid;                               // CONFIG_UID_FIRST.. from next_uid; 0 = unused entry
+    uint8_t member_count;                       // how many of members[] are used
+    char name[CONFIG_GROUP_NAME_MAX + 1];
+    uint16_t members[CONFIG_GROUP_MEMBERS_MAX]; // in the order they joined
+} config_group_t;
+
 // A Wi-Fi network: SSID (empty = unused entry) and passphrase (empty = open network).
 typedef struct {
     char ssid[CONFIG_SSID_MAX + 1];
@@ -125,6 +140,10 @@ typedef struct {
     uint8_t user_count;
     config_user_t users[CONFIG_MAX_USERS];
     uint16_t next_uid;
+    // The groups, in the order they were made; used entries come first. Edit them with the
+    // config_group_*() functions. A group's gid is taken from next_uid too (docs/design/groups.md §3).
+    uint8_t group_count;
+    config_group_t groups[CONFIG_MAX_GROUPS];
     uint16_t ntp_sync_hours;                    // periodic NTS sync interval; 0 = off
     char ntp_server[CONFIG_NTP_SERVER_MAX + 1]; // NTS-KE server; empty = build default (SOS_NTS_SERVER)
     // SHA-256 of the approved /certs/roots.pem (extra TLS roots on the SD card); all zero = none.
@@ -372,6 +391,8 @@ typedef struct {
     unsigned bad_users;         // user entries dropped: a bad or taken name or uid
     unsigned bad_keys;          // key entries dropped: malformed, twice, or left with no user
     unsigned bad_key_users;     // uids dropped from keys because no such user exists
+    unsigned bad_groups;        // group entries dropped: a bad or taken name, or a gid that isn't free
+    unsigned bad_group_members; // uids dropped from groups because no such user exists
 } config_dropped_t;
 
 // config_load_repaired(), and *dropped (if not NULL) says what was left out of the record.
@@ -470,17 +491,22 @@ bool config_wifi_prefer(sos_config_t *cfg, unsigned index);
 // docs/design/users.md §4.1. Root is always there with uid 0 and is not in the table.
 
 // NULL if name can be a user's: 1 to 16 characters, a lowercase letter and then lowercase
-// letters, digits, '_' or '-'. Refused: "root", the names the system shows for things that
-// aren't users (console, cron, lua, ssh, ssh and digits) and anything that starts as a key's
-// type does (config_key_type_word(), so that a key's type is never read as a user). Otherwise a
-// short reason.
+// letters, digits, '_' or '-'. Refused: "root", "nobody" (what `ls -l` shows for uid 65534), the
+// names the system shows for things that aren't users (console, cron, lua, ssh, ssh and digits)
+// and anything that starts as a key's type does (config_key_type_word(), so that a key's type is
+// never read as a user). Otherwise a short reason.
 const char *config_check_username(const char *name);
 
 // Does word start as a public key's type does ("ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-")?
 // No user's name does, so the first word of "<users> <key line>" is never taken for the other.
 bool config_key_type_word(const char *word);
 
-// The uid the next user would get, or 0 if there are no more to give out.
+// The same for a group's name: 1 to 12 characters, the same characters and the same refused names
+// (but "root" is refused as a user's name: config_group_add() does that). Whether a user or
+// another group has the name is for config_group_add() and config_user_add().
+const char *config_check_groupname(const char *name);
+
+// The uid or gid the next user or group would get, or 0 if there are no more to give out.
 unsigned config_next_uid(const sos_config_t *cfg);
 
 // The uid of the user called name ("root" is 0), or -1.
@@ -490,16 +516,49 @@ int config_user_find(const sos_config_t *cfg, const char *name);
 const char *config_user_name(const sos_config_t *cfg, uint16_t uid);
 
 // Make a user. NULL on success, with *uid (if not NULL) the new uid; otherwise a reason (a bad
-// or taken name, 7 users already, no uids left).
+// or taken name, a group's included, 7 users already, no ids left).
 const char *config_user_add(sos_config_t *cfg, const char *name, uint16_t *uid);
 
 // Remove a user: their uid goes from every key's list, and a key left with no user is removed
-// with it. *keys_removed (if not NULL) gets how many keys went. NULL on success, otherwise a
+// with it, and from every group's members. *keys_removed (if not NULL) gets how many keys went. NULL on success, otherwise a
 // reason (root, or no such user). The uid is not given out again.
 const char *config_user_remove(sos_config_t *cfg, const char *name, unsigned *keys_removed);
 
 // How many keys list uid.
 unsigned config_user_key_count(const sos_config_t *cfg, uint16_t uid);
+
+// --- groups -------------------------------------------------------------------------------------
+// docs/design/groups.md §3, §4. Root is a member of nothing: it passes the access test anyway.
+
+// The gid of the group called name, or -1.
+int config_group_find(const sos_config_t *cfg, const char *name);
+
+// The name of gid if it is a group's, or NULL.
+const char *config_group_name(const sos_config_t *cfg, uint16_t gid);
+
+// Is uid a member of g?
+bool config_group_has(const config_group_t *g, uint16_t uid);
+
+// The gids of the groups uid belongs to, in the order the groups were made, into gids (room for
+// CONFIG_MAX_GROUPS). Returns how many.
+unsigned config_user_groups(const sos_config_t *cfg, uint16_t uid, uint16_t *gids);
+
+// Make a group, with no members, and the next gid. NULL on success, with *gid (if not NULL) the new
+// gid; otherwise a reason (a bad name, one a user or a group has, 8 groups already, no ids left).
+const char *config_group_add(sos_config_t *cfg, const char *name, uint16_t *gid);
+
+// Remove a group. NULL on success, otherwise a reason (no such group). The gid is not given out
+// again; files that have it show the number.
+const char *config_group_remove(sos_config_t *cfg, const char *name);
+
+// Add the users uids[0..n) to a group, or take them out. All or nothing: NULL on success, otherwise
+// a reason and nothing changed (no such group; a uid that is no user, or is root; a user already a
+// member, or not one, or named twice; more than 7 members). *bad (if not NULL) is the index in
+// uids of the user the reason is about, n when it is about none.
+const char *config_group_join(sos_config_t *cfg, const char *name, const uint16_t *uids,
+                              unsigned n, unsigned *bad);
+const char *config_group_leave(sos_config_t *cfg, const char *name, const uint16_t *uids,
+                               unsigned n, unsigned *bad);
 
 // --- keys ---------------------------------------------------------------------------------------
 

@@ -1,7 +1,8 @@
 # Groups, and who may start a runtime: design note
 
-Status (2026-12-21): **a design, nothing built.** The user took decisions 1 to 3 of §2 on
-2026-12-21; 4 to 7 are open, with recommendations. It follows [permissions.md](permissions.md),
+Status (2026-12-21): **step 1 of §10 is built** (the record and the commands); steps 2 and 3 are
+not. The user took decisions 1 to 3 of §2 on 2026-12-21, and 4 to 7 as recommended. It follows
+[permissions.md](permissions.md),
 whose eight steps are built, and lifts the one thing that note and [users.md](users.md) §4.1 left
 out on purpose: groups. Its use is the runtimes: Lua today, and the WebAssembly runtime and native
 programs on core 1 that are planned, each a level of trust root should give per user (§5). One
@@ -29,12 +30,10 @@ same, with no rule beside owners, modes and the execute flag (permissions.md dec
 | 1 | How many groups, and how long a name | **Taken:** 8 groups, names of 1 to 12 characters (§4: the record's room) |
 | 2 | Where gids come from | **Taken:** the uid counter (`next_uid`): a group's gid is never a user's uid, and neither is given out twice |
 | 3 | How a runtime is gated | **Taken:** a file per runtime, `/sys/bin/<runtime>`: whoever may execute it may start the runtime (§5) |
-| 4 | Lua's gate | *Recommended:* `/sys/bin/lua`, made `root:root` 0755: open to all, as today, until root narrows it; open too where there is no gate to read (§5.2) |
-| 5 | A new runtime's gate | *Recommended:* made `root:root` 0700: root only until root gives it to a group; closed where there is no gate to read |
-| 6 | When a change of membership counts | *Recommended:* at once for every new check, a file opened or a runtime started after it; what runs keeps running (§6) |
-| 7 | Who manages groups | *Recommended:* root; the list (`group`) open to all, like `user` |
-
-The rest of the note is written as if 4 to 7 were taken as recommended.
+| 4 | Lua's gate | **Taken:** `/sys/bin/lua`, made `root:root` 0755: open to all, as today, until root narrows it; open too where there is no gate to read (§5.2) |
+| 5 | A new runtime's gate | **Taken:** made `root:root` 0700: root only until root gives it to a group; closed where there is no gate to read |
+| 6 | When a change of membership counts | **Taken:** at once for every new check, a file opened or a runtime started after it; what runs keeps running (§6) |
+| 7 | Who manages groups | **Taken:** root; the list (`group`) open to all, like `user` |
 
 ## 3. Groups
 
@@ -105,7 +104,8 @@ blob and comment do. The worst case of one entry, with the 4 bytes of tag and le
 The worst-case payload, `CONFIG_TLV_WORST_CASE`, is 3,735 bytes, and a sealed slot holds 4,032
 (`PAYLOAD_MAX`: 4,096 less the 36-byte header and the seal's 28): 297 are free, and groups leave
 **33**. With 16-character names they would leave 1, which is why decision 1 says 12. The 3,735
-include the 1,024 bytes kept for a newer firmware's fields (`CONFIG_CARRY_MAX`).
+include the 1,024 bytes kept for a newer firmware's fields (`CONFIG_CARRY_MAX`). Built: the
+worst case is 3,999, and a host test holds it there.
 `config_tlv_worst_case()` gains the list, and the `_Static_assert` in `config.c` keeps the bound
 true at build time.
 
@@ -237,7 +237,8 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
 ```
 
 - **`chown [-R] <user>[:<group>]`** takes a group's name after the colon, or a user's (their own
-  group), as now. `ls -l` and SFTP show a group's name where a gid is one.
+  group), as now. `ls -l` shows a group's name where a gid is one. SFTP can't: its attributes
+  carry the numbers only (permissions.md §10), for users as for groups.
 - **Root's changes are recorded** in the auth log (users.md §8.4): every `group` command but the
   list, and every `chmod` or `chown` of a gate (§5).
 - **`user`** shows each user's groups.
@@ -271,7 +272,12 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
 ## 10. Build plan
 
 1. **The record and the commands** (§4, §7): groups stored and listed, `id`, `chown` by group
-   name, `ls -l` names, `nobody` refused. Nothing tested by the file system yet.
+   name, `ls -l` names, `nobody` refused. Nothing tested by the file system yet. **Built.**
+   (`config.c`'s `config_group_*()`, `ssh/group_cmd.c`; `config_group_join()` and `leave` take
+   the users together and name the one a refusal is about. A group's members are users, and a
+   record holds 7 users, so the limit of 7 members can't be reached; the check stays, for a
+   later raise of the user limit. `group leave`'s word about a running script (§6) comes with
+   the runtime gates, step 3.)
 2. **The access test** (§3.1): credentials carry their groups, refreshed in place.
 3. **The gates** (§5, §6): `/sys/bin` in the layout, the gate step in `stage_make_layout()` and
    `repair_layout()`, the reset in `sd adopt`, the test in `start_job()`, and gate changes

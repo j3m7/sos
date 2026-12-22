@@ -1,0 +1,45 @@
+NAME
+    group - the groups of the board, and who is in them
+
+SYNOPSIS
+    group
+    group list
+    group add <name>                      (root)
+    group del <name>                      (root)
+    group join <group> <user>...          (root)
+    group leave <group> <user>...         (root)
+
+DESCRIPTION
+    'group' lists the groups with their gids and their members, in the order
+    the groups were made; any user may. A group is a name, a gid and up to 7
+    members, users of this board ('user'). The configuration holds up to 8
+    groups. Root is a member of nothing: it passes every check as root.
+
+    A group is not yet tested by the file system: a user's rights over a file
+    still count their own gid only (the access test of groups, a later step
+    of docs/design/groups.md). 'chown' already takes a group's name, and
+    'ls -l' shows it.
+
+    'group add <name>' makes a group with no members and the next id, from
+    1000 up. Users and groups take their ids from one counter, so a gid is
+    never a uid and an id is not given out twice while the configuration
+    lives. A name is 1 to 12 characters, as a user's name is otherwise: a
+    lowercase letter, then lowercase letters, digits, '_' or '-', and none
+    of the names refused for a user ('man user'), 'nobody' too. A group can't
+    be named as a user is, nor a user as a group is: 'chown x:alice' names
+    alice's own group, and a name is one or the other.
+
+    'group del <name>' removes a group. Its files stay and show the gid's
+    number in 'ls -l' from then on; root decides what becomes of them
+    ('chown -R'). The gid is not given out again.
+
+    'group join <group> <user>...' adds users to a group, and 'group leave'
+    takes them out. Each user is given by name; all are checked before any
+    is changed, so a refused command changes nothing. Removing a user
+    ('user del') takes them out of every group.
+
+    Groups are kept in the saved configuration. Every change root makes is
+    recorded in the auth log, as with 'user'.
+
+SEE ALSO
+    id, user, chown, ls

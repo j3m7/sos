@@ -32,7 +32,7 @@
 #define LINE_MAX  (PATH_LEN + 96)
 #define SPEC_MAX  32
 #define CHMOD_USAGE "chmod [-R] <mode> <path>..."
-#define CHOWN_USAGE "chown [-R] <user>[:<user>] <path>..."
+#define CHOWN_USAGE "chown [-R] <user>[:<group>] <path>..."
 
 // --- the mode -----------------------------------------------------------------------------------
 
@@ -152,6 +152,18 @@ const char *files_user_name(uint16_t uid) {
 
 int files_user_uid(const char *name) {
     return config_user_find(settings(), name);
+}
+
+// A gid's name: a user's own group has the user's name (a user's gid is their uid), else a
+// group's (docs/design/groups.md §3).
+const char *files_group_name(uint16_t gid) {
+    const char *name = files_user_name(gid);
+    return name ? name : config_group_name(settings(), gid);
+}
+
+int files_group_gid(const char *name) {
+    int gid = files_user_uid(name);
+    return gid >= 0 ? gid : config_group_find(settings(), name);
 }
 
 // A user's uid by name, or -1.
@@ -315,8 +327,9 @@ static void usage(shell_t *sh, const char *words) {
     shell_job_failed(sh);
 }
 
-// chown's <user>[:<user>]: the owner, the group, or both ("alice:" is alice's both, there being
-// no groups but the users: docs/design/users.md §4.1). False, said, if a name is no user.
+// chown's <user>[:<group>]: the owner, the group, or both ("alice:" is alice's both). A group is
+// named by its own name or by a user's, whose own group it is (docs/design/groups.md §3). False,
+// said, if a name is no user or no group.
 static bool owner_spec(shell_t *sh, char *spec, modes_job_t *j) {
     char *colon = strchr(spec, ':');
     char *owner = spec, *group = NULL;
@@ -337,9 +350,9 @@ static bool owner_spec(shell_t *sh, char *spec, modes_job_t *j) {
         j->set_uid = true;
     }
     if (group && *group) {
-        int gid = user_uid(group);
+        int gid = files_group_gid(group);
         if (gid < 0) {
-            shell_eprintf(sh, "chown: %s: no such user\n", group);
+            shell_eprintf(sh, "chown: %s: no such user or group\n", group);
             shell_job_failed(sh);
             return false;
         }

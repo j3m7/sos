@@ -89,6 +89,12 @@ const char *files_user_name(uint16_t uid);
 // other way. The same weak default (-1) in files.c.
 int files_user_uid(const char *name);
 
+// The same for a gid, for `ls -l`'s group column and chown's group: a user's own group has their
+// name, a group its own (docs/design/groups.md §3); 65534 is "nobody". NULL / -1 if none has it.
+// The weak defaults in files.c say NULL and -1.
+const char *files_group_name(uint16_t gid);
+int files_group_gid(const char *name);
+
 // Until a sync, what a writer wrote is only promised to reach the card within the backend's limits
 // (fs.h, fs_sync()), so a reset can lose it (#218; under FatFs `ls` also saw a new file at size 0
 // and date zero until then). Whoever writes a file for a while (tee and `>`, cp, SFTP uploads, tar,

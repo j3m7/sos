@@ -56,16 +56,20 @@ const config_tlv_field_t config_tlv_fields[] = {
     {34, CONFIG_TLV_USER, 0, F(users)},
     {35, CONFIG_TLV_U16, 0, F(next_uid)},
     {36, CONFIG_TLV_KEY, 0, F(keys)},
+    // Groups (docs/design/groups.md §4): added without a schema bump, older readers carry it.
+    {37, CONFIG_TLV_GROUP, 0, F(groups)},
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
 _Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 64,
                "the decoder's seen-mask has 64 bits");
 
 // Value bytes of one list entry at most: a key (blob length, blob, comment length, comment, its
-// uids), a user (uid, name), a network (SSID length, SSID, passphrase).
+// uids), a user (uid, name), a group (gid, name length, name, its members' uids), a network (SSID
+// length, SSID, passphrase).
 #define KEY_VALUE_MAX (1 + CONFIG_KEY_BLOB_MAX + 1 + CONFIG_KEY_COMMENT_MAX + \
                        2 * CONFIG_KEY_USERS_MAX)
 #define USER_VALUE_MAX (2 + CONFIG_USER_NAME_MAX)
+#define GROUP_VALUE_MAX (2 + 1 + CONFIG_GROUP_NAME_MAX + 2 * CONFIG_GROUP_MEMBERS_MAX)
 #define NET_VALUE_MAX (1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX)
 
 // May a field with this tag be stored in a record of this kind?
@@ -111,6 +115,7 @@ size_t config_tlv_worst_case(void) {
         case CONFIG_TLV_BYTES: n += 4 + (size_t)f->size; break;
         case CONFIG_TLV_KEY:   n += CONFIG_MAX_KEYS * (4 + KEY_VALUE_MAX); break;
         case CONFIG_TLV_USER:  n += CONFIG_MAX_USERS * (4 + USER_VALUE_MAX); break;
+        case CONFIG_TLV_GROUP: n += CONFIG_MAX_GROUPS * (4 + GROUP_VALUE_MAX); break;
         case CONFIG_TLV_NET:   n += CONFIG_WIFI_EXTRA * (4 + NET_VALUE_MAX); break;
         case CONFIG_TLV_RETIRED:
         case CONFIG_TLV_OLD_KEY: break;             // never written
@@ -159,7 +164,8 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
             return CONFIG_TLV_BAD;          // a known field under other flags
         size_t idx = (size_t)(f - config_tlv_fields);
         bool list = f->kind == CONFIG_TLV_KEY || f->kind == CONFIG_TLV_NET ||
-                    f->kind == CONFIG_TLV_USER || f->kind == CONFIG_TLV_OLD_KEY;
+                    f->kind == CONFIG_TLV_USER || f->kind == CONFIG_TLV_GROUP ||
+                    f->kind == CONFIG_TLV_OLD_KEY;
         if (!list) {
             if (seen & (1ull << idx))
                 return CONFIG_TLV_BAD;      // twice: which one?
@@ -201,6 +207,28 @@ int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c
             config_user_t *u = &c->users[c->user_count++];
             u->uid = get_u16(v);
             memcpy(u->name, v + 2, l - 2);
+            break;
+        }
+        case CONFIG_TLV_GROUP: {
+            if (c->group_count >= CONFIG_MAX_GROUPS)
+                return CONFIG_TLV_BAD;
+            // gid (u16), the name's length (u8, 1..12), the name, then the members' uids (u16
+            // each, up to 7). Whether the name, the gid and the members are allowed is for config.c
+            // (groups_repair), which sees users and groups together.
+            size_t nl = l >= 3 ? v[2] : 0;
+            size_t rest = l >= 3 + nl ? l - 3 - nl : 1;
+            if (nl < 1 || nl > CONFIG_GROUP_NAME_MAX || rest % 2 ||
+                rest / 2 > CONFIG_GROUP_MEMBERS_MAX || memchr(v + 3, 0, nl)) {
+                *repaired |= CONFIG_REPAIRED_FIELDS;
+                dropped->bad_groups++;
+                break;
+            }
+            config_group_t *g = &c->groups[c->group_count++];
+            g->gid = get_u16(v);
+            memcpy(g->name, v + 3, nl);
+            g->member_count = (uint8_t)(rest / 2);
+            for (unsigned i = 0; i < g->member_count; i++)
+                g->members[i] = get_u16(v + 3 + nl + 2 * i);
             break;
         }
         case CONFIG_TLV_KEY: {
@@ -329,6 +357,26 @@ size_t config_tlv_encode(const sos_config_t *c, bool sealed, uint8_t *out, size_
                     continue;
                 uint8_t uid[2] = { (uint8_t)u->uid, (uint8_t)(u->uid >> 8) };
                 put(&w, f->tag, uid, sizeof(uid), u->name, nl);
+            }
+            break;
+        case CONFIG_TLV_GROUP:
+            for (unsigned n = 0; n < c->group_count && n < CONFIG_MAX_GROUPS; n++) {
+                const config_group_t *g = &c->groups[n];
+                size_t nl = strnlen(g->name, CONFIG_GROUP_NAME_MAX);
+                if (!nl || g->member_count > CONFIG_GROUP_MEMBERS_MAX)
+                    continue;
+                uint8_t v[GROUP_VALUE_MAX];
+                size_t at = 0;
+                v[at++] = (uint8_t)g->gid;
+                v[at++] = (uint8_t)(g->gid >> 8);
+                v[at++] = (uint8_t)nl;
+                memcpy(v + at, g->name, nl);
+                at += nl;
+                for (unsigned m = 0; m < g->member_count; m++) {
+                    v[at++] = (uint8_t)g->members[m];
+                    v[at++] = (uint8_t)(g->members[m] >> 8);
+                }
+                put(&w, f->tag, v, at, NULL, 0);
             }
             break;
         case CONFIG_TLV_KEY:

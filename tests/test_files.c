@@ -941,6 +941,17 @@ int config_user_find(const sos_config_t *cfg, const char *name) {
                                                                                             : -1;
 }
 
+// And the groups (docs/design/groups.md §3): dev, gid 1002.
+const char *config_group_name(const sos_config_t *cfg, uint16_t gid) {
+    (void)cfg;
+    return gid == 1002 ? "dev" : NULL;
+}
+
+int config_group_find(const sos_config_t *cfg, const char *name) {
+    (void)cfg;
+    return !strcmp(name, "dev") ? 1002 : -1;
+}
+
 static fs_stat_t stat_at(const char *path) {
     fs_stat_t st = { 0 };
     CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
@@ -1034,6 +1045,12 @@ TEST(ls_long_shows_mode_owner_and_group) {
              "2 files, 1 directories, 6 bytes\n");
     run("ls -l /d/f");                          // a file alone: its line, dated too
     CHECK_OUT("-rw-------  alice     bob                  3  2026-11-27 17:42 UTC     f\n");
+    // A group's name where the gid is a group's; a removed group's gid (1003) shows as a number.
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1000, 1002), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/g", 4242, 1003), FS_OK);
+    run("ls -l /d/f /d/g");
+    CHECK_OUT("-rw-------  alice     dev                  3  2026-11-27 17:42 UTC     f\n"
+              "-rw-r--r--  4242      1003                 3  2026-11-27 17:42 UTC     g\n");
     run("ls /d/f");                             // without -l, as before
     CHECK_OUT("           3  f\n");
     run("ls -l -l -- /d/sub");
@@ -1150,10 +1167,33 @@ TEST(chown_is_roots_and_refuses_an_open_file) {
     run("chown carol /d/f");
     CHECK_OUT("chown: carol: no such user\n");
     run("chown alice:carol /d/f");
-    CHECK_OUT("chown: carol: no such user\n");
+    CHECK_OUT("chown: carol: no such user or group\n");
     CHECK_EQ(stat_at("/d/f").uid, 0);
     run("chown : /d/f");
-    CHECK_OUT("usage: chown [-R] <user>[:<user>] <path>...\n");
+    CHECK_OUT("usage: chown [-R] <user>[:<group>] <path>...\n");
+    // A group by its name: after the colon, with an owner or alone; a user's name is their own
+    // group; "nobody" and a group as an owner are refused, and nothing is changed.
+    logged_all[0] = '\0';
+    run("chown :dev /d/f");
+    CHECK_OUT("");
+    CHECK_EQ(stat_at("/d/f").uid, 0);
+    CHECK_EQ(stat_at("/d/f").gid, 1002);
+    CHECK(strstr(logged_all, "files: chown :1002 /d/f, by root on the console\n"));
+    run("chown alice:dev /d/f");
+    CHECK_EQ(stat_at("/d/f").uid, 1000);
+    CHECK_EQ(stat_at("/d/f").gid, 1002);
+    run("chown bob:alice /d/f");
+    CHECK_EQ(stat_at("/d/f").uid, 1001);
+    CHECK_EQ(stat_at("/d/f").gid, 1000);
+    run("chown :nobody /d/f");
+    CHECK_OUT("chown: nobody: no such user or group\n");
+    run("chown dev /d/f");
+    CHECK_OUT("chown: dev: no such user\n");
+    run("chown dev:dev /d/f");
+    CHECK_OUT("chown: dev: no such user\n");
+    CHECK_EQ(stat_at("/d/f").uid, 1001);
+    CHECK_EQ(stat_at("/d/f").gid, 1000);
+    run("chown root:alice /d/f");               // as it was
     // An open file is busy; the others still change.
     fs_file_t f;
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/d/f", FS_O_READ), FS_OK);

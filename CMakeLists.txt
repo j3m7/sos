@@ -408,6 +408,7 @@ set(SOS_SOURCES
     src/ssh/detach.c
     src/ssh/ssh_login.c
     src/ssh/ssh_cmd.c
+    src/ssh/group_cmd.c
     src/ssh/hostkey.c
     src/ssh/hostkey_check.c
     src/ssh/hostkey_record.c
