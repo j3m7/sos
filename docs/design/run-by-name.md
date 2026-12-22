@@ -1,11 +1,13 @@
 # Running a script by its name: design note
 
-Status (2026-12-21): **a design; steps 1 and 2 of §12 are built** (the lookup, the first line and the
+Status (2026-12-22): **a design; all four steps of §12 are built** (the lookup, the first line and the
 rewrite at the four "unknown command" places, `/var/bin` in the layout, Lua's line blanking:
 `src/shell/byname.c`, `src/files/byname_fs.c`, `byname_run()` in `shell_core.c`,
 `lua_script_load()`; the pipe, the script check and `cron add`'s refusal: `stage_script()` in
 `pipe.c`, `sub_check_name()` and `shell_line_unknown_word()` in `shell_core.c`, `add_check` in
-`cron.c`); steps 3 and 4 are not. It lets a Lua app or a shell script be started by
+`cron.c`; `which`, Tab and `help`: `byname_which()` and `byname_names()` in `byname.c`, the card's
+side in `byname_fs.c`, `complete.c`; step 4: `/var/apps` in the layout, `~/lib` in `lua_script_path()`
+and `job_home()` in `lua_host.c`). It lets a Lua app or a shell script be started by
 its name, as a command, instead of `lua /path/to/app.lua`. It builds on
 [permissions.md](permissions.md) (owners, modes and the execute flag, all built) and meshes with
 [groups.md](groups.md) (the runtime gates, a design): the first line that names Lua names Lua's
@@ -186,8 +188,9 @@ starter's credential. Once the gates are built:
 - **The gate is per runtime, not per app.** Root can't let a user run one Lua app without
   letting them run Lua: there is no set-gid (groups.md §8). An app can be narrower than Lua by
   its own file mode (`chmod 0750`, group `plotters`).
-- **Before the gates are built**, `#!/sys/bin/lua` is just the name that means Lua; nothing reads
-  the file, and the note works on its own.
+- **The gates are built** (groups.md §10, step 3): `BYNAME_LUA_PATH` is `CARD_GATE_LUA`, and the
+  refusal comes from `start_job()` for a by-name start as for any other. Before them,
+  `#!/sys/bin/lua` was just the name that means Lua; nothing read the file.
 
 ## 7. Apps of more than one file
 
@@ -236,9 +239,17 @@ return main(...)
   complete as file names (as after `lua`). After a `|`, Tab offers only the pipe-stage table
   today (`complete.c`), not even `lua`; offering Lua apps there is new code, and comes last.
 - **`help`** lists the commands as today, then `apps:` and the names found: new code beside
-  `cmd_help()`'s fixed list.
+  `cmd_help()`'s fixed list. Built: a line `apps:`, then the names sorted, two spaces before each,
+  in rows of 76 columns at most; `...` ends them when a directory was cut short.
 - **`which <name>...`** says what each name runs: `ls: built-in`, `plot: /var/bin/plot (lua)`,
-  `x: /home/alice/bin/x (sh)`, `y: not found`. Open to everyone; it answers for the caller.
+  `x: /home/alice/bin/x (sh)`, `y: not found`. Open to everyone; it answers for the caller. A file
+  that is found but may not run says why, in the short forms of the lookup's refusals: `(not marked
+  to run)`, `(unknown interpreter '/usr/bin/env lua')`, `(can't be read: <reason>)`, `(lua, not
+  allowed: ls -l /sys/bin/lua)`. The status is failed when a name is not found.
+  Reasons come in a run's order (the gate, then the execute mark), and a Lua app's mark is tested for
+  the credential it runs as ("nobody" for root's shell), as Tab and `help` do. Tab looks at 16 names
+  in all (`BYNAME_TAB_LIMIT`) and says "more" past them; `help`, an explicit command, looks at 64 a
+  directory.
 
 ## 9. What this doesn't do
 
@@ -279,9 +290,21 @@ return main(...)
 1. **The lookup, the first line and the rewrite** (§3, §4) at the four "unknown command" places,
    with `/var/bin` in the layout and Lua's line blanking. **Built.**
 2. **The pipe and the script check** (§5), and `cron add`'s refusal. **Built.**
-3. **`which`, Tab and `help`** (§8).
+3. **`which`, Tab and `help`** (§8). **Built.** `byname_which()` and `byname_names()`
+   (`byname.c`, pure over the card's callbacks) and the card's side (`byname_fs.c`:
+   `shell_which()`, `shell_byname_names()`, `shell_byname_lua_app()`, `shell_apps_help()`); Tab's
+   completer gets two callbacks (`complete_src_t.list_apps`, `.lua_app`); `help` ends with `apps:`.
+   After a `|` Tab offers Lua apps, which fell out of the same code.
 4. **Multi-file apps and users' modules** (§7): `/var/apps` in the layout, `~/lib` in a user's
-   `package.path`.
+   `package.path`. **Built.** `CARD_APPS` in `stage.c`'s layout (root 0755; the repair makes it on
+   a card without it). `lua_job.home` is `/home/<name>` of the user the script runs as when
+   that home is theirs (`files_home_dir()`, the rule `cd` and the search of `bin` use), else
+   empty; `job_home()` sets it at the start, `lua_script_path(L, path, home)` puts
+   `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route follows
+   `lua_script_uid()`: a user's shell (and its `lua -b`, and an `sh` script's `lua` line), a user's
+   task (`bg_name`) and a user's by-name start have it; root's, "nobody"'s and a start with no
+   channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
+   own, only `~/lib`, then the default).
 
 None depends on groups.md; when its gates are built, §6 holds with no change here.
 

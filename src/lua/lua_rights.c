@@ -31,3 +31,9 @@ uint16_t lua_script_uid(const shell_t *sh) {
         return SHELL_UID_NOBODY;
     return lua_script_uid_of(sh->uid);
 }
+
+uint16_t lua_gate_uid(const shell_t *sh, uint16_t bg_uid) {
+    if (sh)
+        return sh->io ? sh->uid : SHELL_UID_NOBODY;
+    return bg_uid == SHELL_UID_NOBODY ? SHELL_UID_ROOT : bg_uid;
+}

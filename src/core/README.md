@@ -161,7 +161,8 @@ Two layers:
 - **`config.c`, the record format (pure C, host tested).** `sos_config_t` holds the
   settings: up to 5 Wi-Fi networks (`wifi[0]` first), hostname, the users (root, uid 0, is
   implicit; up to 7 others with uids from 1000 that are never reused, `next_uid`), up to 8
-  trusted keys each listed for one or more users, the NTS settings, the approved root-certificate hash, the console password's verifier, the time zone,
+  groups (names, gids from the same counter, up to 7 members: `config_group_add()` and the
+  others), up to 8 trusted keys each listed for one or more users, the NTS settings, the approved root-certificate hash, the console password's verifier, the time zone,
   the calibrations, and so on. It also has the checks and parsers for each field, such as
   `config_key_parse()` for an `authorized_keys` line, `config_user_add()`/`config_user_remove()`
   and `config_key_add()`/`config_key_remove_user()` for the users and the keys' lists of them,

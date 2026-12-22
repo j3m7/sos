@@ -38,8 +38,26 @@ typedef enum {
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the erase.
     SD_BLOCK_DEVICE_ERROR_ERASE_LATE = 1 << 11,     /*!< An erase outlasted its time, then finished */
     SD_BLOCK_DEVICE_ERROR_ERASE_BUSY = 1 << 12,     /*!< An erase never finished: send nothing */
-    SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI = 1 << 13      /*!< Erase kind not available over SPI */
+    SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI = 1 << 13,     /*!< Erase kind not available over SPI */
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the vendor read.
+    SD_BLOCK_DEVICE_ERROR_REFUSED = 1 << 14         /*!< Refused before anything was sent */
 } block_dev_err_t;
+
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the vendor read's last resort, and what it did.
+// A caller that gives read_vendor() one asks for it: after a CMD56 that answered and sent no data
+// the driver sends the card one block of 0x00 with a deliberately wrong CRC16 (a card that
+// waits for the data of a write rejects it: nothing is written), then CMD13, then ends the data
+// phase and sends CMD0. All fields are written by the call (zeroed first).
+typedef struct {
+    bool refused_no_crc;    // the driver doesn't check CRCs: refused, nothing sent
+    bool sent;              // the block was sent
+    uint8_t response;       // the raw data response byte (0xFF: none came)
+    bool busy_timeout;      // the card was still busy when the wait for it ended
+    bool r2_valid;          // CMD13 was answered
+    uint32_t r2;            // its R2
+    bool cmd0_tried;        // CMD0 was sent at the end
+    uint32_t cmd0_r1;       // its R1 (0xFF: none)
+} sd_vendor_unstick_t;
 
 /** Represents the different SD/MMC card types  */
 typedef enum {

@@ -108,7 +108,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     sh->job.fn = step;
 }
 
-bool shell_job_is(const shell_t *sh, shell_job_fn fn) {
+bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
+    (void)arg;
     return sh->job.fn == fn;
 }
 

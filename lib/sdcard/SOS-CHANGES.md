@@ -62,6 +62,53 @@ card's choice.
 The file's debug lines print `__LINE__`, so the insertion moves them (the `sd-bus` counter,
 CMakeLists.txt).
 
+### `sd_driver/SPI/sd_card_spi.c`: a vendor read with CMD56 (`sd health`)
+
+Added, SOS's own: `sd_card_t` gains `read_vendor()`, set in `sd_spi_ctor()` with the other
+methods. It sends CMD56 (GEN_CMD) with the caller's argument and reads the 512-byte block the
+card answers with, as a single-block read does: R1, the start token, the data and its CRC16
+(when the driver checks them), through `sd_cmd()` and `read_bytes()`. `*r1` gives the card's R1
+(0xFF when it gave none). CMD56's bit 0 is its direction: 1 reads, 0 writes a block to the
+card, where a vendor command may change it. Only reads are sent: an argument with bit 0 clear is
+refused with `SD_BLOCK_DEVICE_ERROR_REFUSED` (added to `sd_card_constants.h`: refused before
+anything was sent) before anything is sent (no command, no bus taken), as is a card that isn't
+initialized; every other error, `_PARAMETER` too, is the card's, after something was sent. A card without the command answers illegal command
+(`_UNSUPPORTED`) or nothing (`_NO_RESPONSE`) and is left as it was; when the answer was taken
+and the data didn't come whole (no start token, a bad CRC) the call ends the data phase
+(`sd_vendor_recover()`, #1489): CMD12, as a failed read's retry does; a card that still holds DO
+after it is taken off the bus (CS high, 80 clocks, selected again); one that still does is
+reset with CMD0 and marked not initialized, so that the next mount runs the init (which returns
+early for a card the driver thinks is up). It sends nothing more, in no loop, and takes no
+memory (core 1). An open multi-block write is stopped first.
+
+`read_vendor()` takes a last argument, `sd_vendor_unstick_t *unstick` (in `sd_card_constants.h`),
+NULL by default and given only by `sd health --unstick` (#1489). After a CMD56 that answered and
+sent no start token, the call then sends the card one block of 0x00 with a CRC16 that is the
+correct one XOR 0xFFFF (`sd_vendor_unstick()`: a card that may be waiting for the data of a
+write rejects it, data response 0x0B), waits for its busy (bounded by `sd_command`), asks CMD13,
+ends the data phase as above and sends CMD0 (up to 3 times, until idle); `*unstick` records the
+raw data response, the R2 and CMD0's R1. A card that takes the block (0x05) has written it.
+Unless `crc_on` is set and the card accepted CMD59 at its init (`crc_card_on`, cleared by every
+CMD0 of the init) the call is refused (`_REFUSED`, `refused_no_crc`) before anything is sent,
+since the wrong CRC would not be noticed. Not for a bad CRC, illegal command or no answer.
+A driver for another bus (SD mode, #1471) sets its own `read_vendor()`; one that has none leaves
+it NULL, and `sdcard_hold_vendor_read()` (`src/files/sdcard.c`) refuses then, nothing sent. That
+call (its logic is `src/files/vendor_read.c`, host-tested) also checks, after a failure that
+was sent, that the card reads sector 0, through the library's own read so that it isn't counted
+as a failure; it never starts the card again (not for core 1): the hold's end leaves the card to
+be initialized afresh at the next mount.
+`tests/test_sd_vendor.c` runs the function against a card model, cut out of this file as for
+the erase: the refusal (`_REFUSED`) of bit 0 clear, a good block, illegal command, no answer, no data, a bad
+CRC, and the card working after each, and a card that holds DO after CMD12 (freed by the clocks,
+by CMD0, or by nothing). The file's debug lines print `__LINE__`, so the insertion
+moves them (the `sd-bus` counter, CMakeLists.txt).
+
+`in_sd_go_idle_state()` (the CMD0 retries of every start of the card) gains one line: after a
+CMD0 that got an answer other than idle (not "no response": the card is there, busy or in a
+transfer) it waits up to 100 ms for DO to be released before the next try, where the ten tries
+took about 10-20 ms in all (#1489). A card that holds DO low (or a socket whose MISO is pulled
+low) now takes up to 0.9 s to give up.
+
 ### `sd_driver/SPI/sd_card_spi.c`: ACMD23 before a multi-block write (`sd bench`)
 
 Upstream never sends ACMD23 (SET_WR_BLK_ERASE_COUNT), which tells the card how many blocks the

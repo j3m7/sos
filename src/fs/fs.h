@@ -69,12 +69,21 @@ typedef struct {
 // (docs/design/permissions.md §3, §4); FS_CRED_ROOT and FS_CRED_SYSTEM, the flags, never the uid,
 // pass every test but one (fs_access_ok()). A file or directory a call makes is the credential's:
 // its uid and gid, or 0 and 0 with either flag. `owner` says whose handles an open makes (§4.6
-// rule 4): core 0's for everything in phase 2.
+// rule 4): core 0's for everything in phase 2. `groups` are the gids of the groups the uid
+// belongs to besides its own gid, the first `ngroups` of them (docs/design/groups.md §3.1): the
+// group class of the access test matches them too. Only those slots count: a slot at or past
+// `ngroups` is never read, so a zeroed credential is in no group.
+#define FS_CRED_GROUPS_MAX 8            // CONFIG_MAX_GROUPS: a user may be in every group there is
+
 typedef struct {
     uint16_t uid, gid;
     uint8_t flags;                      // FS_CRED_*
     uint8_t owner;                      // FS_OWNER_*
+    uint8_t ngroups;                    // how many of groups[] are set (at most FS_CRED_GROUPS_MAX)
+    uint16_t groups[FS_CRED_GROUPS_MAX];
 } fs_cred_t;
+
+_Static_assert(sizeof(fs_cred_t) == 24, "a credential is 24 bytes (groups.md §3.1)");
 
 #define FS_CRED_ROOT    0x01            // root's: passes the access tests (users.md §7)
 #define FS_CRED_SYSTEM  0x02            // the firmware writing from fixed sources: the same

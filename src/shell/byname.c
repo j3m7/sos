@@ -22,6 +22,21 @@ bool byname_name_ok(const char *word) {
     return n <= BYNAME_NAME_MAX;
 }
 
+bool byname_prefix_ok(const char *prefix) {
+    if (!prefix || !*prefix)
+        return prefix != NULL;
+    if (*prefix == '-' || *prefix == '.')
+        return false;
+    size_t n = 0;
+    for (const char *p = prefix; *p; p++, n++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_' || c == '.'))
+            return false;
+    }
+    return n <= BYNAME_NAME_MAX;
+}
+
 static size_t blanks(const char *s, size_t i, size_t n) {
     while (i < n && (s[i] == ' ' || s[i] == '\t'))
         i++;
@@ -57,19 +72,33 @@ byname_kind_t byname_first_line(const char *head, size_t n, char *shown, size_t 
     return BYNAME_REFUSED;
 }
 
+// The file at `path`, by its first line: its kind. BYNAME_REFUSED with *why (the file system's
+// reason it can't be read) or, with *why NULL, `shown` the interpreter's line (byname_first_line()).
+static byname_kind_t kind_of(const byname_card_t *card, void *ctx, const char *path, char *shown,
+                             size_t ssize, const char **why) {
+    char head[BYNAME_READ_MAX];
+    *why = "can't be read";
+    int n = card->head(ctx, path, head, sizeof(head), why);
+    if (n < 0) {
+        if (ssize)
+            shown[0] = '\0';
+        return BYNAME_REFUSED;
+    }
+    *why = NULL;
+    return byname_first_line(head, (size_t)n, shown, ssize);
+}
+
 // What the file at `path` is, by its first line: its kind, or BYNAME_REFUSED with the reason in
 // `msg` (unreadable, another interpreter, words given to a shell script).
 static byname_kind_t classify(const char *word, int nwords, const byname_card_t *card, void *ctx,
                               const char *path, char *msg, size_t msize) {
-    char head[BYNAME_READ_MAX];
-    const char *why = "can't be read";
-    int n = card->head(ctx, path, head, sizeof(head), &why);
-    if (n < 0) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    const char *why;
+    byname_kind_t kind = kind_of(card, ctx, path, shown, sizeof(shown), &why);
+    if (why) {
         snprintf(msg, msize, "%.32s: %s", word, why);
         return BYNAME_REFUSED;
     }
-    char shown[BYNAME_SHOW_MAX + 1];
-    byname_kind_t kind = byname_first_line(head, (size_t)n, shown, sizeof(shown));
     if (kind == BYNAME_REFUSED)
         snprintf(msg, msize, "%.32s: unknown interpreter '%s' (#!" BYNAME_LUA_PATH " runs Lua)",
                  word, shown);
@@ -80,33 +109,171 @@ static byname_kind_t classify(const char *word, int nwords, const byname_card_t 
     return kind;
 }
 
-byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
-                          void *ctx, char *path, size_t psize, char *msg, size_t msize) {
-    if (!word || !card || !path || !psize || !msg || !msize)
-        return BYNAME_NOT;
-    path[0] = msg[0] = '\0';
+// Where the file `word` names is, in `path`: true; false if there is none. `*long_path` says a
+// word with '/' that doesn't fit.
+static bool locate(const char *word, const char *user, const byname_card_t *card, void *ctx,
+                   char *path, size_t psize, bool *long_path) {
+    *long_path = false;
+    path[0] = '\0';
     if (strchr(word, '/')) {
         if (!card->resolve(ctx, word, path, psize)) {
-            snprintf(msg, msize, "%.32s: path too long", word);
-            return BYNAME_REFUSED;
+            path[0] = '\0';
+            *long_path = true;
+            return false;
         }
         if (!card->is_file(ctx, path)) {
             path[0] = '\0';
-            return BYNAME_NOT;
+            return false;
         }
-        return classify(word, nwords, card, ctx, path, msg, msize);
+        return true;
     }
     if (!byname_name_ok(word))
-        return BYNAME_NOT;
+        return false;
     bool home = user && *user;                  // a user's own bin first; root's shell has none
     for (int i = home ? 0 : 1; i < 2; i++) {
         int n = i == 0
             ? snprintf(path, psize, BYNAME_HOME_DIR "/%s/" BYNAME_USER_BIN "/%s", user, word)
             : snprintf(path, psize, BYNAME_SYSTEM_DIR "/%s", word);
-        if (n < 0 || (size_t)n >= psize || !card->is_file(ctx, path))
-            continue;
-        return classify(word, nwords, card, ctx, path, msg, msize);
+        if (n >= 0 && (size_t)n < psize && card->is_file(ctx, path))
+            return true;
     }
     path[0] = '\0';
-    return BYNAME_NOT;
+    return false;
+}
+
+byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
+                          void *ctx, char *path, size_t psize, char *msg, size_t msize) {
+    if (!word || !card || !path || !psize || !msg || !msize)
+        return BYNAME_NOT;
+    path[0] = msg[0] = '\0';
+    bool long_path;
+    if (!locate(word, user, card, ctx, path, psize, &long_path)) {
+        if (long_path) {
+            snprintf(msg, msize, "%.32s: path too long", word);
+            return BYNAME_REFUSED;
+        }
+        return BYNAME_NOT;
+    }
+    return classify(word, nwords, card, ctx, path, msg, msize);
+}
+
+bool byname_which(const char *word, const char *user, const byname_card_t *card, void *ctx,
+                  char *out, size_t size) {
+    if (!out || !size)
+        return false;
+    snprintf(out, size, "not found");
+    if (!word || !card)
+        return false;
+    char path[BYNAME_PATH_MAX], shown[BYNAME_SHOW_MAX + 1];
+    bool long_path;
+    if (!locate(word, user, card, ctx, path, sizeof(path), &long_path)) {
+        if (long_path)
+            snprintf(out, size, "path too long");
+        return false;
+    }
+    const char *why;
+    byname_kind_t kind = kind_of(card, ctx, path, shown, sizeof(shown), &why);
+    if (why)
+        snprintf(out, size, "%s (can't be read: %s)", path, why);
+    else if (kind == BYNAME_REFUSED)
+        snprintf(out, size, "%s (unknown interpreter '%s')", path, shown);
+    else {
+        // A run's order: Lua's gate first (start_job()), then the execute mark, for the credential
+        // the script runs as.
+        const char *no = kind == BYNAME_LUA && card->lua_gate ? card->lua_gate(ctx) : NULL;
+        if (no)
+            snprintf(out, size, "%s (lua, not allowed: %s)", path, no);
+        else if (card->may_exec && !card->may_exec(ctx, path, kind))
+            snprintf(out, size, "%s (not marked to run)", path);
+        else
+            snprintf(out, size, "%s (%s)", path, kind == BYNAME_LUA ? "lua" : "sh");
+    }
+    return true;
+}
+
+// The path of `name` in directory `dir` (0: the user's bin, 1: the system's), or of the directory
+// itself for a NULL name.
+static bool dir_path(int dir, const char *user, const char *name, char *path, size_t size) {
+    int n = dir == 0 ? snprintf(path, size, BYNAME_HOME_DIR "/%s/" BYNAME_USER_BIN "%s%s", user,
+                                name ? "/" : "", name ? name : "")
+                     : snprintf(path, size, BYNAME_SYSTEM_DIR "%s%s", name ? "/" : "",
+                                name ? name : "");
+    return n >= 0 && (size_t)n < size;
+}
+
+// Sort `n` names (rows of the scratch's) by their bytes: n is BYNAME_TAB_MAX at most.
+static void sort_names(char (*names)[BYNAME_NAME_MAX + 1], size_t n) {
+    for (size_t i = 1; i < n; i++) {
+        char tmp[BYNAME_NAME_MAX + 1];
+        memcpy(tmp, names[i], sizeof(tmp));
+        size_t j = i;
+        for (; j > 0 && strcmp(names[j - 1], tmp) > 0; j--)
+            memcpy(names[j], names[j - 1], sizeof(tmp));
+        memcpy(names[j], tmp, sizeof(tmp));
+    }
+}
+
+size_t byname_names(const char *prefix, size_t limit, const char *user, const byname_card_t *card,
+                    void *ctx, byname_scratch_t *s, byname_name_fn fn, void *arg, bool *more) {
+    bool dummy;
+    if (!more)
+        more = &dummy;
+    *more = false;
+    if (!card || !card->list || !s || !fn)
+        return 0;
+    if (!prefix)
+        prefix = "";
+    if (!byname_prefix_ok(prefix))
+        return 0;
+    size_t plen = strlen(prefix);
+    bool home = user && *user;
+    size_t budget = limit ? limit : (size_t)-1;     // names still to look at, both directories
+    size_t given = 0;
+    bool gate_known = false;
+    const char *gate = NULL;
+    for (int dir = home ? 0 : 1; dir < 2; dir++) {
+        if (!dir_path(dir, user, NULL, s->path, sizeof(s->path)))
+            continue;
+        bool cut = false;
+        size_t room = budget < BYNAME_TAB_MAX ? budget : BYNAME_TAB_MAX;
+        size_t n = card->list(ctx, s->path, prefix, plen, s->name, room, &cut);
+        if (n > room)
+            n = room;
+        budget -= n;
+        *more |= cut;
+        sort_names(s->name, n);
+        for (size_t i = 0; i < n; i++) {
+            const char *name = s->name[i];
+            if (!byname_name_ok(name))
+                continue;
+            // The user's bin hides the system's: the lookup stops at its first regular file.
+            if (dir == 1 && home) {
+                if (dir_path(0, user, name, s->path, sizeof(s->path)) &&
+                    card->is_file(ctx, s->path))
+                    continue;
+            }
+            if (!dir_path(dir, user, name, s->path, sizeof(s->path)))
+                continue;
+            char shown[1];
+            const char *why;
+            byname_kind_t kind = kind_of(card, ctx, s->path, shown, sizeof(shown), &why);
+            if (why || (kind != BYNAME_LUA && kind != BYNAME_SH))
+                continue;
+            if (kind == BYNAME_LUA) {
+                if (!gate_known && card->lua_gate) {
+                    gate = card->lua_gate(ctx);
+                    gate_known = true;
+                }
+                if (gate)
+                    continue;
+            }
+            // Execute is asked for the credential the run will use: a Lua script's is not the
+            // starter's (root's Lua runs as "nobody").
+            if (card->may_exec && !card->may_exec(ctx, s->path, kind))
+                continue;
+            fn(name, kind, arg);
+            given++;
+        }
+    }
+    return given;
 }

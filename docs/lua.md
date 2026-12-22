@@ -40,8 +40,8 @@ At the prompt (`>`), each line runs as you enter it, in one Lua state for the wh
 variables and loaded modules stay. An expression's value is printed (`> 2^10` prints `1024.0`),
 and a statement that isn't finished continues on the next line (`>>`). Ctrl-C interrupts the
 running line, or drops an unfinished statement; Ctrl-D on an empty line, or `exit`, leaves. Lines
-typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\nexit\n' | ssh -T sos`
-works too. When the session's memory is full (128 KB, see
+typed or piped in while one runs wait their turn, so `printf 'lua\nprint(1)\n' | ssh -T sos`
+works too: the end of the input leaves the prompt, as Ctrl-D does. When the session's memory is full (128 KB, see
 [Limits and internals](#limits-and-internals)), a line that can't get room even for its own text
 prints "not enough memory" and the prompt goes on; while a variable keeps that memory, every line
 does, and leaving the prompt gives it all back.
@@ -54,6 +54,32 @@ as long as the prompt does, a detach and attach included, and is wiped when the 
 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
 session. One script runs at a time.
+
+## Who may start Lua
+
+`lua` may be refused by its gate: the file `/sys/bin/lua`, which `sd format` makes (and a mount
+makes again if it is missing), root's and 0755. Whoever may execute it may start Lua, by the file's
+owner, group and mode as for any file, and the user's groups count (`man group`). It is open as
+made, so every user starts Lua as before; root narrows it:
+
+```text
+sos> chown root:dev /sys/bin/lua
+sos> chmod 0750 /sys/bin/lua
+sos> group join dev alice
+```
+
+and anyone else is refused (`lua: not allowed (ls -l /sys/bin/lua)`). Every way of starting Lua
+asks, the same: `lua <file>`, `-e`, `-b` and the prompt, a script run by its name (its first
+line names this very file), a scheduled entry (tested as the entry's user, at each run) and the
+boot script. The test uses the credential of whoever *starts* the script, not the one it runs
+as: a script root starts runs as "nobody", but root passes, as long as the gate has an
+execute bit set (`chmod 0600 /sys/bin/lua` keeps root out too). A change of membership counts
+at the next start; a script that is running goes on until it ends or `lua stop`. Where there is no
+gate to read (no card, a card that isn't adopted, no such file, a read error, something that isn't
+a file) Lua is closed to everyone but root, and the refusal says why: on a board without a card,
+only root can use `lua -e` and the prompt. `sd adopt` puts the gate back to root:root 0755, since the group number it names may belong to
+another group after `config reset`; root's `chmod` and `chown` of it are recorded in the log of
+changes. The design is in `docs/design/groups.md` §5.
 
 ## Running by name
 
@@ -105,15 +131,76 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   name: give it the long form (`lua <file>`, `sh <file>`), as a schedule shouldn't change meaning
   when a file is added to a `bin`.
 - **`/var/bin`** is root's: `sd format` makes it, and only root puts files there. `/home/<name>/bin`
-  is made by its user. An app of several files, a user's own modules and Tab completion of
-  names are not built yet; `docs/design/run-by-name.md` has the plan.
+  is made by its user. An app of several files goes in a directory ([below](#apps-of-several-files)).
+
+### Apps of several files
+
+An app that is more than one file lives in a directory, with a short launcher in a `bin`. For root's
+apps, `sd format` makes `/var/apps` (root's, 0755); a user's own go in `~/apps`, which nothing makes:
+`mkdir apps` first.
+
+```text
+/var/apps/plot/main.lua      the app
+/var/apps/plot/axis.lua      its modules
+/var/bin/plot                the launcher:
+
+#!/sys/bin/lua
+package.path = "/var/apps/plot/?.lua;" .. package.path
+local main = assert(load(assert(sos.read("/var/apps/plot/main.lua")), "@/var/apps/plot/main.lua", "t"))
+return main(...)
+```
+
+- The launcher puts the app's directory on `package.path`, so `require "axis"` in `main.lua`
+  finds `axis.lua` beside it. `dofile` and `loadfile` don't exist in SOS: `load(sos.read(path))` is
+  how a file is run. `load` keeps `...` as the launcher's arguments, and `sos.read` gives the whole
+  file, or `nil` and a reason, which the inner `assert` shows. `main.lua` needs to be readable, not
+  executable.
+- **Root's apps run as "nobody"** (a script root starts does), so everything a root-installed app reads
+  must be readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The
+  default mask of 022 gives that; a `chmod` that narrows them breaks the app for everyone.
+- **The launcher needs `chmod +x`**: a new file is 0644, and without it the first run says
+  `lua: /var/bin/plot: not marked to run: chmod +x` (or `sh:`).
+- To install by hand: `tar xf` the archive into `/var/apps`, write the launcher, `chmod +x` it.
+
+### A user's own modules
+
+A script a user starts also searches the user's `~/lib`, so modules shared by their apps need no
+root: put them in `/home/<name>/lib` (`mkdir lib`) and `require` them by name. See
+[Modules](#modules) for the order.
+
+### Finding what is there
+
+```sh
+which plot ls nox y
+# plot: /var/bin/plot (lua)
+# ls: built-in
+# nox: /home/alice/bin/nox (not marked to run)
+# y: not found
+```
+
+- **`which <name>...`** says what each name runs, for whoever types it, with the lookup the
+  command line makes: `ls: built-in`, `plot: /var/bin/plot (lua)`, `x: /home/alice/bin/x (sh)`,
+  `y: not found`. A file that is found but may not run says why: `(not marked to run)` (`chmod
+  +x`), `(unknown interpreter '/usr/bin/env lua')`, `(can't be read: permission denied)`, and
+  `(lua, not allowed: ls -l /sys/bin/lua)` when Lua's gate refuses the caller (`man sd`). It
+  never mounts a card; with none, a name that isn't a built-in is `not found`. The status is
+  failed if any name is not found.
+- **Tab** on the first word completes the built-ins and the names in the caller's `bin`
+  directories that the caller may run: marked to run for them, and for a Lua app, passing Lua's
+  gate. After a Lua app's name, Tab completes file names, as after `lua`; after a `|`, it offers
+  the Lua apps. It reads at most 64 matching names out of the first 256 entries of each directory (Tab: 16
+  names in all, then it says there are more), only those that start with what is typed, and
+  never mounts a card.
+- **`help`** ends with `apps:` and the same names, sorted, a built-in's name left out. With no
+  card or no app, there is no such line.
 
 ## Background scripts and autorun
 
 `lua -b <file>` runs a script with no shell: its output goes to
 the log, a line at a time (`dmesg`; INFO, so not on the console), and its end is logged
 (finished, stopped, or failed with the error). `lua ps` shows the running script (its path and arguments only to whoever started it, and to root), and `lua stop`
-stops it, wherever it runs. At most 10 lines a second of a script's log lines (a background
+stops it, wherever it runs. What the script had printed has a second to reach its shell; if that
+shell's client has stopped reading, it is lost, and another script can start. At most 10 lines a second of a script's log lines (a background
 script's output and `sos.log`, together) reach the log; the rest are counted ("... N lines
 dropped"), so a chatty script can't push everything else out of the log history. If the card has `/var/lua/autorun.lua`, it starts in the background a few seconds
 after boot. After a crash or watchdog reset it's skipped (and that's logged), so a script that
@@ -262,8 +349,10 @@ if answer == "y" then print(sos.remove("/var/log/" .. name)) end
   is kept detached with its question open, as with any open question. [`attach`](../man/attach.txt)
   shows the question again, `lua stop` from another shell stops the script, and a detached
   shell nobody attaches to is ended after 30 minutes, the script with it. Until then no other
-  script can start. Piped input that runs out before the script's questions do
-  (`echo 'lua ask.lua' | ssh -T sos`) ends this way too.
+  script can start.
+- **Piped input that runs out** before the script's questions do (`echo 'lua ask.lua' | ssh -T
+  sos`) returns `nil`, as Ctrl-D does, and the script goes on to its end. If it asks again it is
+  stopped. A last answer without a newline is not used.
 - **An answer** is at most 256 bytes. A longer one is refused (`answer over 256 bytes; not
   used`) and the script stops.
 - **Nobody to ask** returns `nil` and why at once, and the script goes on: a background script
@@ -357,8 +446,16 @@ of those: `lua /apps/plot/main.lua` searches `/apps/plot/?.lua;/apps/plot/?/init
 wherever it is started from, so a program's modules can live beside it, and its own module wins
 over one of the same name in `/var/lua/lib`. (A directory with a `?` or a `;` in its name isn't
 added: a template can't name it. A template that gives a path over 255 bytes counts as no
-file there, and the search goes on.) `lua -e` and the prompt have the default alone. A script may
-change `package.path` before calling `require`.
+file there, and the search goes on.) A script that a user starts has the user's modules next,
+`/home/<name>/lib/?.lua;/home/<name>/lib/?/init.lua`, after its own directory and before the
+default, so a user keeps modules without root's help. That holds for any way the user starts Lua
+(their shell, `lua -b`, their scheduled entry, a script run by its name, a `lua` line in their
+`sh` script), and for `lua -e` and the prompt, which then have only these and the default. It
+holds only when `/home/<name>` is the user's own (as for `cd` and `~/bin`: a home left to someone
+else is root's to settle). Root's scripts, which run as "nobody", and the boot script have the
+default, with their own directory first: a root-installed app's modules go in its own directory
+or `/var/lua/lib`. Each module name tried in `~/lib` that isn't there is one more failed lookup on
+the card before `/var/lua/lib`. A script may change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
 

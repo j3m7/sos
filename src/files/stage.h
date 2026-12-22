@@ -111,7 +111,7 @@ fs_err_t stage_commit_new(stage_t *s);
 void stage_abort(stage_t *s);
 
 // The layout's directories (docs/design/permissions.md §5, fs-layout.md §2), with their modes,
-// all root's: / 0755, /home, /sys/{man,tz}, /var/{conf,conf/tls,mail,lua,lua/lib,man}
+// all root's: / 0755, /home, /sys/{bin,man,tz}, /var/{conf,conf/tls,mail,lua,lua/lib,man}
 // and /var/tmp 0755, /sys/log, /sys/tmp, /var/conf/mail, /var/conf/tmp and /lost+found 0700,
 // /var/inbox 1777. `made`: false for the top and lost+found, which a format makes.
 typedef struct {
@@ -120,6 +120,42 @@ typedef struct {
     bool made;
 } stage_layout_t;
 const stage_layout_t *stage_layout(size_t *n);
+
+// The runtimes' gates (docs/design/groups.md §5): one empty file per runtime in /sys/bin, root's,
+// whose mode says who may start the runtime. `mode` is its default (decisions 4 and 5): what
+// the layout and `sd adopt` give it. Where there is no gate to read, the runtime is root's alone. Lua's is 0755, open; a new runtime's is 0700.
+typedef struct {
+    const char *name;                   // the runtime: "lua"
+    const char *path;                   // CARD_SYS_BIN "/" name
+    uint16_t mode;
+} stage_gate_t;
+const stage_gate_t *stage_gates(size_t *n);
+const stage_gate_t *stage_gate_find(const char *name);     // NULL for none
+
+// What stage_gate_put() did.
+typedef enum {
+    STAGE_GATE_KEPT,                    // it was there: its owner and mode left alone (or already right)
+    STAGE_GATE_MADE,                    // it was missing: made, root's, at its default mode
+    STAGE_GATE_RESET,                   // `reset`: its owner or mode put back to the default
+} stage_gate_done_t;
+
+// Make the gate if it is missing (a regular file, root's at its default mode: a failure removes
+// what it made, so a half-made gate never narrows a runtime by accident). One that is there is
+// left as it is, its owner and mode being root's choice (§5.2); with `reset` they are put back
+// to the default (`sd adopt`). FS_EXIST for a gate that isn't a regular file (left as it is), or
+// the failure. `done`, if not NULL, says what was done. Made as `who` (the firmware's
+// FS_SYSTEM).
+fs_err_t stage_gate_put(const fs_cred_t *who, const stage_gate_t *g, bool reset,
+                        stage_gate_done_t *done);
+
+// Whether `starter` may start the runtime of gate `g` (§5): it may execute the file, by the access
+// test of permissions.md §3 with the credential's groups, root passing when at least one execute
+// bit is set. Read as the system, so a narrowed /sys/bin hides nothing. It never mounts a card.
+// A gate that isn't read from an adopted card is closed to everyone but root: false (true for
+// root), and *why says why: FS_NOCARD for no card mounted or one that isn't adopted (or a card
+// gone while asking), FS_NOENT or FS_NOPATH for no such file, FS_EXIST for not a regular file, or
+// the read's failure. Else *why is FS_OK. `why` may be NULL.
+bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why);
 
 // The directory `path` owned by `uid` (gid the same) and at `mode`, changed as `who` only where
 // it differs: FS_OK (and *changed, if not NULL, says whether anything was), FS_EXIST for a file

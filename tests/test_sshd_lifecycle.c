@@ -83,20 +83,25 @@ static void run_for(unsigned seconds) {
 }
 
 // F096: three clients take the three slots and say nothing. With nobody refused, the last one
-// keeps the 30 s login grace; once a fourth is refused, they have 5 s.
+// keeps the 30 s login grace; once a fourth is refused (they are too new for it to take the place
+// of one, #1448), they have 5 s.
 TEST(grace_short_only_when_someone_waits) {
     sh_begin(SH_FRESH);
     for (unsigned i = 0; i < 3; i++) {
         CHECK(fake_connect(IP4(10, 0, 1, 1 + i), (uint16_t)(41000 + i)) != NULL);
         sh_pass();
     }
-    run_for(10);
+    run_for(1);
     for (unsigned i = 0; i < 3; i++)
-        CHECK_EQ(cstate(i), CS_ACCEPT);             // 10 s in: still waiting to log in
+        CHECK_EQ(cstate(i), CS_ACCEPT);
     fake_conn_t *late = fake_connect(IP4(10, 0, 1, 9), 41009);
     sh_pass();
     CHECK(late != NULL && fake_conn_open(late));    // refused with the busy message
-    run_for(1);
+    CHECK_EQ(sh_server()->rejected_busy, 1u);
+    run_for(3);
+    for (unsigned i = 0; i < 3; i++)
+        CHECK_EQ(cstate(i), CS_ACCEPT);             // 4 s in: still waiting to log in
+    run_for(2);
     for (unsigned i = 0; i < 3; i++)
         CHECK(cstate(i) != CS_ACCEPT);              // past 5 s with someone waiting: dropped
     sh_destroy();
@@ -144,6 +149,282 @@ TEST(penalties_survive_rotation) {
     CHECK(ok != NULL && fake_conn_open(ok));        // another address still gets in
     sh_destroy();
     fake_lwip_reset(true);
+}
+
+// --- #1448: a new connection takes the slot of one that doesn't log in ----------------------
+
+static ssh_session_t *slot(unsigned i) {
+    return ssh_server_session(sh_server(), i);
+}
+
+// Three clients that say nothing in the three slots, a quarter of a second apart.
+static void fill_slots(uint8_t net, uint16_t port0, fake_conn_t *c[3]) {
+    sh_begin(SH_FRESH);
+    for (unsigned i = 0; i < 3; i++) {
+        c[i] = fake_connect(IP4(10, 0, net, 1 + i), (uint16_t)(port0 + i));
+        CHECK(c[i] != NULL);
+        sh_pass();
+        fake_time(250 * 1000);
+    }
+}
+
+static void take_down(void) {
+    sh_destroy();
+    fake_all_hang_up();
+    fake_irq();
+    fake_lwip_reset(true);
+}
+
+static bool told_busy(fake_conn_t *c) {
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(c, &len);
+    const uint8_t *nl = out ? memchr(out, '\n', len) : NULL;
+    return nl && len > (size_t)(nl + 1 - out) + 5 && nl[1 + 5] == 1;    // SSH_MSG_DISCONNECT
+}
+
+// The oldest goes (reset, not left half closed), the new one has its slot; the others stay.
+TEST(new_connection_takes_the_oldest_slot) {
+    fake_conn_t *c[3];
+    fill_slots(20, 50000, c);
+    run_for(3);
+    fake_conn_t *n = fake_connect(IP4(10, 0, 20, 9), 50009);
+    sh_pass();
+    CHECK(!fake_conn_open(c[0]) && fake_conn_aborted(c[0]));
+    CHECK(fake_conn_open(c[1]) && fake_conn_open(c[2]));
+    CHECK(fake_conn_open(n) && !told_busy(n));
+    CHECK_EQ(cstate(0), CS_ACCEPT);
+    CHECK_EQ(slot(0)->remote_ip.addr, IP4(10, 0, 20, 9));
+    CHECK_EQ(sh_server()->rejected_busy, 0u);
+    CHECK_EQ(sh_server()->dropped_stale, 1u);
+    CHECK(sh_server()->waiting == NULL);
+    // Two more take the other two; then all three are too new, and the next is refused.
+    for (unsigned k = 0; k < 2; k++) {
+        fake_connect(IP4(10, 0, 20, 10 + k), (uint16_t)(50010 + k));
+        sh_pass();
+    }
+    CHECK(!fake_conn_open(c[1]) && !fake_conn_open(c[2]));
+    fake_conn_t *r = fake_connect(IP4(10, 0, 20, 19), 50019);
+    sh_pass();
+    CHECK(fake_conn_open(r) && told_busy(r));
+    CHECK(fake_conn_open(n));
+    CHECK_EQ(sh_server()->rejected_busy, 1u);
+    CHECK_EQ(sh_server()->dropped_stale, 3u);
+    take_down();
+}
+
+// Nothing is given up while a slot is free.
+TEST(free_slot_ends_no_one) {
+    sh_begin(SH_FRESH);
+    fake_conn_t *a = fake_connect(IP4(10, 0, 21, 1), 51001);
+    sh_pass();
+    run_for(20);
+    fake_conn_t *b = fake_connect(IP4(10, 0, 21, 2), 51002);
+    sh_pass();
+    CHECK(fake_conn_open(a) && fake_conn_open(b));
+    CHECK_EQ(sh_server()->dropped_stale, 0u);
+    take_down();
+}
+
+// One that offered a listed key has 5 s, and goes after one that didn't; one whose login is
+// verified isn't given up at all.
+TEST(offered_and_verified_keys_are_kept) {
+    fake_conn_t *c[3];
+    fill_slots(22, 52000, c);
+    slot(0)->key_offered = true;
+    slot(1)->key_offered = true;
+    slot(2)->auth_key_len = 51;
+    run_for(3);
+    fake_conn_t *r = fake_connect(IP4(10, 0, 22, 9), 52009);
+    sh_pass();
+    CHECK(told_busy(r));                                // under 5 s, and a login
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(fake_conn_open(c[i]));
+    take_down();
+
+    fill_slots(22, 52100, c);
+    slot(0)->key_offered = true;
+    slot(2)->auth_key_len = 51;
+    run_for(7);
+    fake_conn_t *n = fake_connect(IP4(10, 0, 22, 9), 52109);
+    sh_pass();
+    CHECK(fake_conn_open(n) && !told_busy(n));
+    CHECK(fake_conn_open(c[0]) && !fake_conn_open(c[1]) && fake_conn_open(c[2]));
+    CHECK(!slot(1)->key_offered);                       // the new connection offered nothing yet
+    n = fake_connect(IP4(10, 0, 22, 10), 52110);
+    sh_pass();
+    CHECK(fake_conn_open(n) && !told_busy(n));
+    CHECK(!fake_conn_open(c[0]) && fake_conn_open(c[2]));
+    fake_conn_t *last = fake_connect(IP4(10, 0, 22, 11), 52111);
+    sh_pass();
+    CHECK(told_busy(last));                             // (c[2]'s own 5 s are over then, too)
+    take_down();
+}
+
+// What the new client sends before it has the slot isn't lost, and only one waits at a time.
+TEST(waiting_connection_keeps_its_input) {
+    static const uint8_t hello[] = "SSH-2.0-OpenSSH_9.9\r\n";
+    fake_conn_t *c[3];
+    fill_slots(23, 53000, c);
+    run_for(3);
+    fake_conn_t *n = fake_connect(IP4(10, 0, 23, 9), 53009);
+    fake_irq();
+    CHECK(sh_server()->waiting != NULL);
+    CHECK(fake_conn_open(c[0]));                        // not in the callback: in the next pass
+    fake_data(n, hello, sizeof(hello) - 1, 2);
+    fake_irq();
+    fake_conn_t *second = fake_connect(IP4(10, 0, 23, 10), 53010);
+    fake_irq();
+    CHECK(told_busy(second));
+    sh_pass();
+    CHECK(!fake_conn_open(c[0]) && fake_conn_open(n));
+    CHECK_EQ(slot(0)->rx_bytes, (uint32_t)sizeof(hello) - 1);
+    CHECK_EQ(fake_conn_window_max(n), (size_t)PICO_SSHD_TCP_WND_INITIAL);
+    for (int p = 0; p < 4; p++) {
+        fake_all_ack();
+        sh_pass();
+    }
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(n, &len);
+    CHECK(out && len > 200 && !memcmp(out, "SSH-2.0-", 8));    // our version and KEXINIT
+    CHECK(!told_busy(n));
+    take_down();
+}
+
+// The waiting client hangs up, or is reset, or the server is taken down: nothing is left of it,
+// and no one lost a slot for it.
+TEST(waiting_connection_that_goes) {
+    static const uint8_t hello[] = "SSH-2.0-x\r\n";
+    for (int how = BY_FIN; how <= BY_POLL; how++) {
+        fake_conn_t *c[3];
+        fill_slots(24, 54000, c);
+        run_for(3);
+        fake_conn_t *n = fake_connect(IP4(10, 0, 24, 9), 54009);
+        fake_irq();
+        fake_data(n, hello, sizeof(hello) - 1, 1);
+        fake_irq();
+        CHECK(sh_server()->waiting != NULL && sh_server()->waiting_held != NULL);
+        if (how == BY_POLL) {                           // the server goes first
+            take_down();
+            continue;
+        }
+        if (how == BY_FIN)
+            fake_fin(n);
+        else
+            fake_reset(n);
+        fake_irq();
+        CHECK(sh_server()->waiting == NULL && sh_server()->waiting_held == NULL);
+        CHECK(!fake_conn_open(n));
+        sh_pass();
+        for (unsigned i = 0; i < 3; i++)
+            CHECK(fake_conn_open(c[i]));
+        CHECK_EQ(sh_server()->dropped_stale, 0u);
+        take_down();
+    }
+}
+
+// The one to be given up logs in before the swap: it stays, and the new one is refused with the
+// message.
+TEST(login_before_the_swap_wins) {
+    static const uint8_t hello[] = "SSH-2.0-x\r\n";
+    fake_conn_t *c[3];
+    fill_slots(25, 55000, c);
+    run_for(3);
+    fake_conn_t *n = fake_connect(IP4(10, 0, 25, 9), 55009);
+    fake_irq();
+    fake_data(n, hello, sizeof(hello) - 1, 1);
+    fake_irq();
+    for (unsigned i = 0; i < 3; i++)
+        slot(i)->auth_key_len = 51;
+    sh_pass();
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(fake_conn_open(c[i]));
+    CHECK(fake_conn_open(n) && told_busy(n));
+    CHECK_EQ(sh_server()->rejected_busy, 1u);
+    fake_all_ack();
+    fake_fin(n);
+    fake_irq();
+    CHECK(!fake_conn_open(n) && !fake_conn_closed_with_rst(n));
+    take_down();
+}
+
+// An address that keeps a slot by reconnecting just before it could be taken is refused within a
+// minute, whether its old connection is ended by the swap or by itself: with every slot in use
+// each counts twice. The other two slots are two users'.
+static void renew_until_refused(uint8_t net, bool by_itself) {
+    fake_conn_t *c[3];
+    fill_slots(net, 56000, c);
+    slot(0)->auth_key_len = slot(1)->auth_key_len = 51;
+    uint32_t client = IP4(10, 0, net, 3);
+    fake_conn_t *held = c[2];
+    unsigned renewals = 0;
+    while (renewals < 40 && fake_conn_open(held)) {
+        // (the two users' own login grace isn't what this is about)
+        slot(0)->accept_start_us = slot(1)->accept_start_us = slot(2)->accept_start_us;
+        run_for(2);
+        if (by_itself) {
+            fake_fin(held);
+            for (int p = 0; p < 3; p++) {
+                fake_all_ack();
+                sh_pass();
+            }
+        } else {
+            fake_time(100 * 1000);
+        }
+        held = fake_connect(client, (uint16_t)(56100 + renewals));
+        sh_pass();
+        renewals++;
+        fake_forget_closed();
+    }
+    // 15 x 2 counts, in about 30 s. A swap ends the old one after the new one is let in: one more.
+    CHECK_EQ(renewals, by_itself ? 15u : 16u);
+    CHECK_EQ(sh_server()->rejected_penalty, 1u);
+    fake_conn_t *root = fake_connect(IP4(10, 0, net, 77), 56999);
+    sh_pass();
+    CHECK(fake_conn_open(root) && !told_busy(root));    // the slot is there for others
+    take_down();
+}
+
+TEST(renewing_a_slot_is_penalized) {
+    renew_until_refused(26, false);
+    renew_until_refused(27, true);
+}
+
+// The penalty's window starts at an address's first failure: one from 40 s earlier has
+// the count start again part way. The address is still refused, within a minute.
+TEST(renewing_after_an_earlier_failure_is_penalized) {
+    fake_conn_t *c[3];
+    fill_slots(28, 57000, c);
+    slot(0)->auth_key_len = slot(1)->auth_key_len = 51;
+    uint32_t client = IP4(10, 0, 28, 3);
+    fake_fin(c[2]);
+    sh_pass();
+    fake_conn_t *held = NULL;
+    unsigned renewals = 0;
+    for (unsigned s = 0; s < 40; s++) {
+        run_for(1);
+        slot(0)->accept_start_us += 1000 * 1000;    // (their own login grace doesn't matter here)
+        slot(1)->accept_start_us += 1000 * 1000;
+    }
+    while (renewals < 60) {
+        held = fake_connect(client, (uint16_t)(57100 + renewals));
+        sh_pass();
+        if (!fake_conn_open(held))
+            break;
+        renewals++;
+        slot(0)->accept_start_us = slot(1)->accept_start_us = slot(2)->accept_start_us;
+        run_for(2);
+        fake_fin(held);
+        for (int p = 0; p < 3; p++) {
+            fake_all_ack();
+            sh_pass();
+        }
+        fake_forget_closed();
+    }
+    CHECK_EQ(cstate(0), CS_ACCEPT);                     // every slot was in use throughout
+    CHECK_EQ(cstate(1), CS_ACCEPT);
+    CHECK(renewals > 15 && renewals < 30);              // under 15 before the reset, then 15
+    CHECK_EQ(sh_server()->rejected_penalty, 1u);
+    take_down();
 }
 
 // --- #678: a session's receive window ------------------------------------------------------
@@ -305,6 +586,14 @@ int main(void) {
     RUN(grace_short_only_when_someone_waits);
     RUN(grace_long_lets_a_slow_login_finish);
     RUN(penalties_survive_rotation);
+    RUN(new_connection_takes_the_oldest_slot);
+    RUN(free_slot_ends_no_one);
+    RUN(offered_and_verified_keys_are_kept);
+    RUN(waiting_connection_keeps_its_input);
+    RUN(waiting_connection_that_goes);
+    RUN(login_before_the_swap_wins);
+    RUN(renewing_a_slot_is_penalized);
+    RUN(renewing_after_an_earlier_failure_is_penalized);
     RUN(session_window_held_and_given_back);
     RUN(packet_before_login_is_held_to_the_limit);
     RUN(refused_client_that_stays_is_reset);

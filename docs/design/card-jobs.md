@@ -581,6 +581,62 @@ Written blocks the cleanup could not erase stay free to the file system and hold
 numbers are the driver's, not the bare card's: they include its per-block CRC, the CMD13 after
 every single-block write and its retries.
 
+### 9.2 `sd health` (experimental)
+
+`sd health [<hex argument>]` reads a card's vendor health block with CMD56 (GEN_CMD) on the
+unmounted card: the driver's `read_vendor()` (lib/sdcard/SOS-CHANGES.md), called through
+`sdcard_hold_vendor_read()` in a Raw-mode hold. **Read only:** CMD56's bit 0 is its direction (1
+reads, 0 writes a block to the card), and an argument with it clear is refused by the command, by
+the hold's call and by the driver, each before anything is sent. The default argument is 1
+(SanDisk industrial, Longsys); sdmon (github.com/Ognian/sdmon) uses `0x110005FB` for Micron and
+others for ADATA, Transcend, Innodisk and Swissbit, which the user may give.
+
+**Why a card job.** It is one 512-byte read, but a card that doesn't have the command makes the
+driver wait on its timeouts: 2 s for the card to be ready, 2 s for the start token, and a retry
+or a stop after them, which on a card that has stopped answering can add up to more than the
+watchdog's 8 s on core 0. On core 1 the frame holds the card from mounts and the other `sd`
+commands meanwhile and a cancel works. The job has no progress to show; it prints the card's line,
+the R1 and the block as hex and ASCII (32 lines through the report ring, which waits for room).
+
+**Decoding** (`files/cardhealth.c`): only when the block's first bytes are a signature known,
+and each decoding labelled "decoded per sdmon; unverified on this card": SanDisk (`D` then `S` or
+`W`: date made, health status in percent used, feature revision, generation, power-on count,
+product string), Longsys (`0x70 0x58`: bad blocks, spare blocks, wear, remaining life, TB
+written) and Micron (`M` `E`: percentage step, TLC and SLC utilization). The offsets and widths
+are sdmon's, which has them from cards and vendor notes; Micron's own TN-SD-02 could not be
+fetched when this was written, so nothing is decoded from it. Nothing is checked against a card
+of ours. The ADATA, Transcend, Innodisk and Swissbit layouts of sdmon, and its two-step method
+(a CMD56 write, then a read: Kingston, Apacer) are not done: the last needs a write, which this
+command never sends.
+
+**Failure.** An illegal command, no answer, no data or a bad CRC is said plainly ("the card
+doesn't answer CMD56 reads"), the command fails, and none of it counts as an error of the card
+(no `sd-bus` counter, no health warning). After a failure that was sent, the hold's call reads
+sector 0 through the library's own read (so it isn't counted as a failure), and says whether the
+card still reads. It never starts the card again: that would allocate and read the card's
+headers on core 1 (§4, rule 2). A failed probe marks the card not initialized (flags only), as the hold's end does, so the
+next mount (core 0) sends CMD0 and starts it; if that fails, the card is taken out and put in.
+
+**A card left wedged (#1489).** A card that answered CMD56 with R1 0x00 and never sent the
+start token was left so that every later mount failed ("card not ready"), until it was taken out
+and put in (dev-3, a SanDisk SK64G). The driver now ends the data phase (CMD12; if the card
+still holds DO, CS high and 80 clocks; if it still does, CMD0, and the card is marked not
+initialized), and the mount's CMD0 retries wait for a card that answered not-idle to release DO.
+Whether that gets such a card back is for a board to say: on dev-3's SK64G it did not (`sd mount`
+still failed "card not ready" after 21 ms, so the card ignored CMD0 with DO high). If the card is
+waiting for the data of a write, only data ends that, and the man page says a reseat may be
+needed. **`sd health --unstick`** is the opt-in last resort for it (never by default): after a
+CMD56 that answered and sent no data, the driver sends one block of 0x00 with a deliberately wrong
+CRC16 (the correct one XOR 0xFFFF), so that a card that checks CRCs rejects it with data response
+0x0B and writes nothing, then CMD13, the end of the data phase and CMD0. It is refused when the
+driver's CRC checking is off (the block would be written). The job prints the data response and
+its meaning, CMD13's R2 and whether CMD0 answered idle (`sdvendor_unstick_line()`). A card that
+answers 0x05 has taken the block as data. The
+hold's states
+that send nothing (a stop by `config reset`, a card left by a stuck erase, a card not up, a
+refused argument) each have their own words; the logic and the words are `files/vendor_read.c`,
+host-tested (`tests/test_vendor_read.c`).
+
 ## 10. Size and cost
 
 Estimates, not measurements:

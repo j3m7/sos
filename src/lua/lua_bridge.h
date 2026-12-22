@@ -22,9 +22,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/cardpaths.h"
 #include "core/config.h"
 
 #define LUA_PATH_MAX   256
+#define LUA_HOME_MAX   (sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX)   // "/home/<name>" and its NUL
 // What core 0 answers every file request with on a board with no card (SOS_HAVE_FILES 0): the
 // file functions stay, and fail as they do with the card taken out (lua_host.c, serve_file()).
 #define LUA_NO_CARD    "no card on this board"
@@ -45,6 +47,10 @@ typedef struct {
     const char *args;               // the words after it (`lua <file> <arg>...`, #1135), packed
     size_t args_len;                // by lua_script_pack() (core 0 owns them); NULL, 0: none
     char cwd[LUA_PATH_MAX];         // working directory for relative paths in the script
+    // A user's home ("/home/<name>"), whose lib directory is on the script's package.path
+    // (lua_script_path()): the user the script runs as, when the home is theirs. Empty: root's
+    // scripts, "nobody"'s, a card with no such home. Set by core 0 at the start.
+    char home[LUA_HOME_MAX];
     // The time zone when the script started (sos.localdate, sos.localtime, sos.zone; #240):
     // copied from the configuration here, so a change on core 0 meanwhile can't tear the rule
     // core 1 is reading. Empty: UTC.

@@ -141,6 +141,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `help`<br>`?` | any | list the commands this channel may use ([page](../man/help.txt)) |
+| `which <name>...` | any | say what a name runs ([page](../man/which.txt)) |
 | `clear` | any | clear the screen and the terminal's scrollback ([page](../man/clear.txt)) |
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
@@ -190,6 +191,8 @@ pasted are left out.
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |
 | `hostname`<br>`hostname <name>` *(root)* | any (marked forms: root) | show or set the board's hostname ([page](../man/hostname.txt)) |
 | `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
+| `group`<br>`group list`<br>`group add <name>` *(root)*<br>`group del <name>` *(root)*<br>`group join <group> <user>...` *(root)*<br>`group leave <group> <user>...` *(root)* | any (marked forms: root) | the groups of the board, and who is in them ([page](../man/group.txt)) |
+| `id [<user>]` | any | the uid, gid and groups of a user ([page](../man/id.txt)) |
 | `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 
 ## Wi-Fi
@@ -233,7 +236,7 @@ pasted are left out.
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |
-| `chown [-R] <user>[:<user>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
+| `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `echo <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
@@ -244,7 +247,7 @@ pasted are left out.
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
-| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(root to change)*<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, speed, unmounting, check, scan, probe, trim, bench, ([page](../man/sd.txt)) |
+| `sd`<br>`sd info`<br>`sd speed [<MHz>]` *(root to change)*<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [--unstick] [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, speed, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
 
 ## Editor
 

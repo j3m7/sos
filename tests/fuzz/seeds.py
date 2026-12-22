@@ -141,10 +141,22 @@ def config():
     rec = (field(3, b"fixture") + user(1000, b"alice") + user(1001, b"bob") +
            field(35, struct.pack("<H", 1002)) + key(ed, b"laptop", [0, 1000]) +
            key(ed[:-1] + b"\x7f", b"desk", [1001]) + key(ed[:-1] + b"\x7e", b"ghost", [4242]))
+    # Groups (docs/design/groups.md §4): tag 37, gid, name length, name, members' uids. One with
+    # two members, one with no members and one a user's name (dropped by itself), then a gid above
+    # the next uid (which is raised) and a member that is no user (dropped from the group).
+    def group(gid, name, members):
+        return field(37, struct.pack("<H", gid) + bytes([len(name)]) + name +
+                     b"".join(struct.pack("<H", m) for m in members))
+    grp = (field(3, b"fixture") + user(1000, b"alice") + user(1001, b"bob") +
+           field(35, struct.pack("<H", 1002)) + group(1002, b"dev", [1001, 1000]) +
+           group(1003, b"web", []) + group(1004, b"alice", [1000]) +
+           group(1500, b"ops", [1000, 4242]))
     # sel 0x20 (format 3, plain), shape 0x24 (schema 13, payload length from the input), then
     # the length, seq, the 8 writer bytes and the time saved, and the payload.
     write("config", "users-and-keys", bytes([0x20, 0x24]) + struct.pack(">I", len(rec)) +
           struct.pack(">I", 3) + b"seed".ljust(8, b"\0") + bytes(4) + rec)
+    write("config", "groups", bytes([0x20, 0x24]) + struct.pack(">I", len(grp)) +
+          struct.pack(">I", 4) + b"seed".ljust(8, b"\0") + bytes(4) + grp)
 
 
 # --- ping: [id 2] then the IPv4 packet ----------------------------------------------------------

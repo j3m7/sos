@@ -39,6 +39,8 @@ enum {
     CONFIG_TLV_OLD_KEY,     // tag 5, a trusted key from before users: counted and dropped
     CONFIG_TLV_NET,         // one extra Wi-Fi network per field: SSID length (u8), SSID, passphrase
     CONFIG_TLV_RETIRED,     // a field no longer used: skipped when read, never written
+    CONFIG_TLV_GROUP,       // one group per field: gid (u16), name length (u8), name (1..12), then
+                            // its members' uids (u16 each, 0..7)
 };
 // Whether a bytes field holds key material: every CONFIG_TLV_BYTES entry says one or the other
 // (a host test refuses 0), and every one that does must carry CONFIG_TAG_SECRET.
@@ -61,10 +63,10 @@ enum { CONFIG_TLV_OK, CONFIG_TLV_BAD, CONFIG_TLV_NO_ROOM };
 // don't fit). A field whose value has the wrong size or isn't a string of its field sets
 // CONFIG_REPAIRED_FIELDS in *repaired and stays at its default; a user or key entry that is
 // malformed is dropped by itself (and counted in *dropped, if not NULL, with the keys of tag 5,
-// which a record from before users holds). CONFIG_TLV_BAD: the list itself is malformed (a
-// length past the end, a known field twice or under other flags, more keys, users or networks
-// than there is room for). Values are not range-checked here (config.c does), and nor is
-// whether a key's uids are users'.
+// which a record from before users holds), a group entry likewise. CONFIG_TLV_BAD: the list itself
+// is malformed (a length past the end, a known field twice or under other flags, more keys, users,
+// groups or networks than there is room for). Values are not range-checked here (config.c does), and nor is
+// whether a key's uids or a group's members are users'.
 int config_tlv_decode(const uint8_t *p, size_t len, bool sealed, sos_config_t *c,
                       unsigned *repaired, config_dropped_t *dropped);
 
@@ -83,6 +85,7 @@ size_t config_tlv_worst_case(void);
      CONFIG_MAX_KEYS * (4 + 1 + CONFIG_KEY_BLOB_MAX + 1 + CONFIG_KEY_COMMENT_MAX +             \
                         2 * CONFIG_KEY_USERS_MAX) +                                             \
      CONFIG_MAX_USERS * (4 + 2 + CONFIG_USER_NAME_MAX) + (4 + 2) +                              \
+     CONFIG_MAX_GROUPS * (4 + 2 + 1 + CONFIG_GROUP_NAME_MAX + 2 * CONFIG_GROUP_MEMBERS_MAX) +   \
      (4 + 2) + (4 + CONFIG_NTP_SERVER_MAX) + (4 + CONFIG_CERTS_HASH_LEN) + (4 + 1) + (4 + 1) +  \
      (4 + 3) + (4 + CONFIG_OWNER_SECRET_LEN) + (4 + 4) + (4 + CONFIG_CONSOLE_SALT_LEN) +        \
      (4 + CONFIG_CONSOLE_VERIFIER_LEN) + (4 + CONFIG_CONSOLE_PW_MAX) + (4 + 1) + (4 + 2) +      \

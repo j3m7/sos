@@ -373,6 +373,7 @@ struct shell {
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
+    bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
     char cwd[SHELL_PATH_MAX];   // working directory for file commands ("/" after init)
@@ -522,6 +523,32 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
 // files/byname_fs.c; shell_core.c has a weak default, always BYNAME_NOT, for builds without files.
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
                            char *msg, size_t msize);
+
+// What `which` says of a word no command table knows (byname_which(): "/var/bin/plot (lua)",
+// "not found"...), for this shell, in `out` (`size` bytes, BYNAME_WHICH_MAX is enough); true when a
+// file was found. The same lookup as shell_byname(), and as it never mounts a card. Implemented by
+// files/byname_fs.c; shell_core.c has a weak default, always "not found".
+bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
+
+// Is `word` (a name, or a path) a Lua app that this shell would start by that name: Tab completes
+// file names after it, as after `lua`. Same implementation and default.
+bool shell_byname_lua_app(shell_t *sh, const char *word);
+
+// The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
+// (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the
+// most of a directory, BYNAME_TAB_MAX). *more: some limit cut the list short. Same implementation and
+// default (none).
+size_t shell_byname_names(shell_t *sh, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
+                          bool *more);
+
+// `which <name>...` and the apps `help` ends with (docs/design/run-by-name.md §8): files/byname_fs.c.
+void shell_which(shell_t *sh, int argc, char **argv);
+void shell_apps_help(shell_t *sh);
+
+// Is `name` a command of the tables, the first word that always runs a built-in whatever is on the
+// card (every table, whatever the console's lock or the shell's rights: they refuse, not the card's
+// file run in their place). shell_core.c.
+bool shell_is_builtin(const char *name);
 
 // Show `len` bytes of `text`, a HEAP_EDIT block that the callee owns from here on, in the pager
 // under `name` (`<command> | more`). Implemented by the command module (shell.c); shell_core.c
@@ -897,8 +924,9 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 // shell_cancel_question() does, and with it what was typed of an answer, which must not become
 // a command line; a stopped job's, which then ends if it has no job left.
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
-// True if `fn` runs as a job of this shell: the foreground's, or a background one, stopped too.
-bool shell_job_is(const shell_t *sh, shell_job_fn fn);
+// True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background
+// one, stopped too.
+bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg);
 
 // One question at a time (docs/design/users.md §8.1). A command whose question keeps its state in
 // one place (a static form, a prompt buffer, what is being asked about) used to have one asker,
@@ -952,6 +980,13 @@ void shell_end_foreground_because(shell_t *sh, const char *why);
 // shell_busy() without the background: a foreground job runs, or input typed ahead waits. What
 // an SSH client's EOF waits for (sshd.c): background jobs are ended then, not waited for.
 bool shell_fg_busy(const shell_t *sh);
+
+// No more input will come (an SSH client's EOF) and all of it has been read: an open question is
+// answered as from the keyboard, with SHELL_EOF if it takes one (shell_ask_eof()), else cancelled
+// as Ctrl-C does. A line cut short by the end is dropped, not used. `input_over` is set while the
+// answer's callback runs. False: nothing was asked, or a command still runs or has input waiting.
+// The callback may ask again: call it on each pass.
+bool shell_input_ended(shell_t *sh);
 
 // End this shell's background jobs (cancelled, their held output dropped), logged with `why`:
 // the second logout in a row, an SSH client's EOF. Not from inside a background step.

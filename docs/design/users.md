@@ -77,7 +77,10 @@ session has today.
   so a card written under the old configuration will name the wrong owners under the new one.
   Nothing checks owners yet; the later note has to solve it (an id for the configuration that
   the card records, for one).
-- There are no groups. A user's gid is their uid.
+- A user's gid is their uid. Groups exist since [groups.md](groups.md) (up to 8, named, kept in
+  tag 37 of the record, their gids from the same counter); a user's name can't be a group's,
+  and `nobody` is refused as the name of a user or a group. The file system tests them: a credential
+  carries its user's groups (groups.md §3.1).
 
 ### 4.2 Keys
 

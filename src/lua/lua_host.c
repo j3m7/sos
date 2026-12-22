@@ -37,6 +37,7 @@
 #include "files/files.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "files/stage.h"
 #include "fs/fs.h"
 #include "lua/lua_held.h"
 #endif
@@ -93,6 +94,7 @@ static bool stdin_piped;                // a pipe comes into the script (`<comma
 // the script's job runs until the answer starts one again (input_answer()). The prompt is the
 // shell's to redraw until then, so it is kept here.
 static bool input_asked;
+static bool input_over_told;    // the script has had nil because the shell's input is over (#1155)
 static char input_prompt[LUA_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
@@ -175,10 +177,39 @@ static int job_state(void) {
     return core1_kind() == &lua_kind ? core1_task.state : CORE1_IDLE;
 }
 
+// The script's shell jobs carry its number (job_gen) as their argument. `lua stop` can free the
+// script while the shell's output is stalled and none of its jobs run (stop_release(), #1046): a
+// job that then goes on must not take the next script, perhaps the same shell's, for its own.
+#define JOB_ARG ((void *)(uintptr_t)job_gen)
+
+static bool job_gone(const void *arg) {
+    return (uint32_t)(uintptr_t)arg != job_gen || job_state() == CORE1_IDLE;
+}
+
+// Such a job's end: said to its shell, unless it is being cancelled.
+static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
+    if (!cancel) {
+        shell_eprintf(sh, "lua: the %s was stopped ('lua stop')\n", what);
+        shell_job_failed(sh);
+    }
+    return false;
+}
+
 // Ask our script to stop (Ctrl-C, its shell gone, `lua stop`); nothing if core 1 runs none.
 static void job_stop(void) {
     if (job_state() != CORE1_IDLE)
         core1_stop();
+}
+
+// `lua stop` (or its user's removal) was asked: once core 1 is done, what the script printed has
+// this long to go out, then the script is freed without it (stop_release()).
+#define STOP_OUTPUT_US 1000000u
+static bool stop_elsewhere;             // asked, until finish()
+static uint64_t stop_free_at;           // when the script is freed; 0: core 1 isn't done yet
+
+static void job_stop_elsewhere(void) {
+    stop_elsewhere = true;
+    job_stop();
 }
 
 // The script may still act: its shell is there, or it runs in the background. A script whose
@@ -956,9 +987,9 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel);
 static bool repl_quit_step(shell_t *sh, void *arg, bool cancel);
 
 // The prompt's shell runs one of its jobs (a line, or the quitting), in the foreground or as a
-// background job (shell/shell.h: Ctrl-Z, `lua &`).
+// background job (shell/shell.h: Ctrl-Z, `lua &`). A job left of an earlier prompt isn't (#1046).
 static bool repl_job_runs(const shell_t *sh) {
-    return shell_job_is(sh, repl_step) || shell_job_is(sh, repl_quit_step);
+    return shell_job_is(sh, repl_step, JOB_ARG) || shell_job_is(sh, repl_quit_step, JOB_ARG);
 }
 // The prompt's own Up/Down and Ctrl-R history (shell_ask_history, #669): there while the prompt
 // is, wiped and freed with it in finish(); NULL if it couldn't be had (no history then).
@@ -1011,13 +1042,16 @@ static void finish(void) {
     if (input_asked && owner)           // (every path ends the question first: a guard)
         shell_question_drop(owner, input_answer);
     input_asked = false;
+    input_over_told = false;
     lua_job.args = NULL;
     lua_job.args_len = 0;
     free_buffers();                     // core 1 is done with them: the task is CORE1_DONE
-    if (repl_hist && owner)             // (every path ends the question first: a guard), here
+    if (repl && owner)                  // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
     repl_hist_free();
     owner = NULL;
+    stop_elsewhere = false;
+    stop_free_at = 0;
     repl = false;
     background = false;
     stdin_piped = false;
@@ -1116,6 +1150,27 @@ static void autorun_check(void);
 static uint64_t autorun_due(void);
 #endif
 
+static void screen_forget(void);
+
+// A stopped script is freed by its shell's job once its output is out. A shell whose client has
+// stopped reading (or whose job is paused) doesn't get there, and would hold the one script slot
+// until its connection ends: free the script here instead, its last output lost (#1046). The
+// shell's job says so when it goes on (job_gone()).
+static void stop_release(void) {
+    if (!stop_elsewhere || !owner || job_state() != CORE1_DONE)
+        return;
+    uint64_t now = time_us_64();
+    if (!stop_free_at)
+        stop_free_at = now + STOP_OUTPUT_US;
+    if (now < stop_free_at) {
+        loop_due(stop_free_at);
+        return;
+    }
+    lua_out.tail = lua_out.head;
+    screen_forget();
+    finish();
+}
+
 void lua_host_poll(bool main_loop) {
 #if SOS_HAVE_FILES
     autorun_check();                            // the card's autorun.lua
@@ -1172,6 +1227,8 @@ void lua_host_poll(bool main_loop) {
         finish();
         return;
     }
+    if (main_loop)                              // never under the shell's job, which goes on after
+        stop_release();
     if (background && job_state() != CORE1_IDLE) {
         bg_poll();
     } else if (!owner && job_state() != CORE1_IDLE) {
@@ -1261,11 +1318,22 @@ static bool serve_input(shell_t *sh) {
 
 // The person's answer: a line, Ctrl-D on an empty line (SHELL_EOF: the end of input, nil for the
 // script), or NULL for Ctrl-C at the question, which stops the script as it does while it runs.
+// When the input itself is over (sh->input_over: a piped `ssh -T`), the first question gets nil
+// and a script that asks again is stopped: it could go on asking for ever (#1155).
 static void input_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     input_asked = false;
     if (owner != sh || job_state() == CORE1_IDLE)
         return;                         // (the script has gone: a guard)
+    if (answer == SHELL_EOF && sh->input_over) {
+        if (input_over_told) {
+            shell_eprintf(sh, "lua: the script was stopped (it asked again after the input "
+                              "ended)\n");
+            shell_job_failed(sh);
+            answer = NULL;
+        }
+        input_over_told = true;
+    }
     if (!answer) {
         job_stop();
         owner = NULL;                   // lua_host_poll() answers the request and finishes up
@@ -1286,7 +1354,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
         lua_req.done = true;
         __sev();
     }
-    shell_run_job(sh, lua_step, NULL);
+    shell_run_job(sh, lua_step, JOB_ARG);
 }
 
 // Shell job: show the script's output; when it's done, say how it ended.
@@ -1305,6 +1373,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 typedef struct {
     screen_t scr;
     lsv_t v;
+    void *job;                          // its script's JOB_ARG (job_gone())
     bool sized;                         // the terminal has said its size
     bool opened;                        // the open has been answered
     uint64_t open_by;                   // ... at the latest then
@@ -1319,6 +1388,12 @@ static bool screen_interrupted;         // Ctrl-C on it: the script ends as a Ct
 
 static bool screen_view_open(void) {
     return lscr != NULL;
+}
+
+// The script is freed under an open screen: the view belongs to its shell, which closes it when
+// it goes on (lscr_step()); the next script may open its own.
+static void screen_forget(void) {
+    lscr = NULL;
 }
 
 static void put16(uint8_t *p, unsigned v) {
@@ -1361,7 +1436,8 @@ static void lscr_cursor(void *ctx, int *row, int *col, bool *shown) {
 static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
     if (key == 0x03) {                  // Ctrl-C: the script stops, as anywhere else
-        screen_interrupted = true;
+        if (!job_gone(s->job))
+            screen_interrupted = true;
         fshost_close(h, 0);
         return;
     }
@@ -1446,6 +1522,11 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
 
 static uint64_t lscr_step(fshost_t *h, void *self) {
     lscr_t *s = self;
+    if (job_gone(s->job)) {             // freed by `lua stop`: screen_then() says so
+        s->closing = true;
+        fshost_close(h, 0);
+        return FSHOST_NOW;
+    }
     lua_host_poll(false);               // the script's other requests (its files, the time)
     __dmb();
     uint32_t head = lua_out.head;
@@ -1502,18 +1583,17 @@ static const fsview_ops_t lscr_ops = {
 
 // The screen has closed: the script's own job again; or the session ended, and it stops.
 static bool screen_then(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    if (job_gone(arg))
+        return job_gone_say(sh, "script", cancel);
     bool interrupted = screen_interrupted;
     screen_interrupted = false;
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
-        lua_step(sh, NULL, true);
+        lua_step(sh, arg, true);
         return false;
     }
-    if (job_state() == CORE1_IDLE)
-        return false;                   // (the script was finished meanwhile: a guard)
-    shell_run_job(sh, lua_step, NULL);
+    shell_run_job(sh, lua_step, JOB_ARG);
     return true;
 }
 
@@ -1545,16 +1625,18 @@ static bool serve_screen_open(shell_t *sh) {
         return false;
     }
     screen_init(&s->scr, lscr_begin, lscr_render, lscr_cursor, s);
+    s->job = JOB_ARG;
     s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
     lscr = s;
     screen_interrupted = false;
-    fshost_then(h, screen_then, NULL);
+    fshost_then(h, screen_then, JOB_ARG);
     fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
     return true;
 }
 
 static bool lua_step(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    if (job_gone(arg))
+        return job_gone_say(sh, "script", cancel);
     if (cancel) {                               // Ctrl-C, or the session ended
         job_stop();
         owner = NULL;                           // lua_host_poll() finishes up
@@ -1649,7 +1731,8 @@ static bool repl_ended(shell_t *sh) {
 
 // Shell job: run one line on core 1 and show its output.
 static bool repl_step(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    if (job_gone(arg))
+        return job_gone_say(sh, "prompt", cancel);
     if (cancel) {           // Ctrl-C (or the session ended: then lua_host_poll() closes the prompt)
         job_stop();
         repl_reset_next = true;
@@ -1688,7 +1771,8 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
 
 // Shell job: wait for core 1 to close the session.
 static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    if (job_gone(arg))
+        return job_gone_say(sh, "prompt", cancel);
     if (cancel) {
         owner = NULL;                           // lua_host_poll() finishes up
         return false;
@@ -1713,11 +1797,13 @@ static bool is_exit(const char *s) {
 
 static void repl_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
+    if (owner != sh || !repl || job_state() == CORE1_IDLE)
+        return;                         // (the prompt has gone: a guard)
     if (answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
         lua_job.repl_quit = true;
         job_stop();                     // in case a line is still stopping
         __sev();
-        shell_run_job(sh, repl_quit_step, NULL);
+        shell_run_job(sh, repl_quit_step, JOB_ARG);
         return;
     }
     if (!answer) {                              // Ctrl-C at the prompt
@@ -1728,7 +1814,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     }
     snprintf(repl_pending, sizeof(repl_pending), "%s", answer);
     repl_sent = false;
-    shell_run_job(sh, repl_step, NULL);
+    shell_run_job(sh, repl_step, JOB_ARG);
 }
 
 // --- the lua command ---------------------------------------------------------------------------
@@ -1751,6 +1837,48 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
     snprintf(why, sizeof(why), "%s: %s", path, fs_strerror(err));
     return why;
 }
+
+// Whether Lua may be started by this start (docs/design/groups.md §5): NULL, or why not. The
+// gate is the file /sys/bin/lua, tested with the STARTER's credential, never the script's (root's
+// script runs as "nobody", and root starts it): the shell's, a user's task's, or root's for a start
+// that has no shell and no user (root's schedule, the boot script). Where there is no gate to
+// read (no card, one not adopted, the file missing, a read error) Lua is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
+static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
+    static char why[96];
+    const fs_cred_t *starter = files_cred_of(lua_gate_uid(sh, bg_uid));
+    const stage_gate_t *g = stage_gate_find("lua");
+    fs_err_t err = FS_OK;
+    if (!g || stage_gate_allows(starter, g, &err))
+        return NULL;
+    if (err == FS_OK)
+        return "not allowed (ls -l " CARD_GATE_LUA ")";
+    if (err == FS_EXIST)
+        return CARD_GATE_LUA " is not a regular file: only root may start Lua";
+    if (err == FS_NOCARD)
+        return "no adopted card to read " CARD_GATE_LUA " from: only root may start Lua";
+    snprintf(why, sizeof(why), "can't read " CARD_GATE_LUA " (%s): only root may start Lua",
+             fs_strerror(err));
+    return why;
+}
+#endif
+
+#if SOS_HAVE_FILES
+// The home whose lib directory is on the script's package.path (docs/design/run-by-name.md §7):
+// /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
+// search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
+// a shell with no channel), and for a user with no home of their own. A shell's start is its user's
+// (sh->user); a task's is the entry's (bg_name). Its own frame: the card's answer.
+static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
+    uint16_t uid = sh ? lua_script_uid(sh) : lua_script_uid_of(bg_uid);
+    const char *name = sh ? sh->user : bg_name;
+    char home[LUA_HOME_MAX];
+    out[0] = '\0';
+    if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
+        return;
+    files_home_dir(uid, name, home, sizeof(home));
+    if (home[1])                        // "/": none
+        snprintf(out, cap, "%s", home);
+}
 #endif
 
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
@@ -1762,6 +1890,13 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
                              bool psram, uint32_t limit) {
+#if SOS_HAVE_FILES
+    // First, for every form (-e, a file, the prompt, a task, the boot's script): the one place
+    // every start goes through.
+    const char *no_gate = gate_refusal(sh);
+    if (no_gate)
+        return no_gate;
+#endif
     if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
     // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
@@ -1823,6 +1958,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         snprintf(job_tag, sizeof(job_tag), "lua prompt");
     }
     snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
+#if SOS_HAVE_FILES
+    job_home(lua_job.home, sizeof(lua_job.home), sh);
+#endif
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
     // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM, 2 MB in PSRAM
@@ -2075,16 +2213,20 @@ static void lua_stop(shell_t *sh) {
     shell_eprintf(sh, "stopping %s\n", job_desc);
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line
-    job_stop();
+    job_stop_elsewhere();
+}
+
+bool lua_host_user_running(uint16_t uid) {
+    return job_state() != CORE1_IDLE && starter_uid == uid && !shell_user_is_root(uid) &&
+           uid != SHELL_UID_NOBODY;
 }
 
 bool lua_host_stop_user(uint16_t uid) {
-    if (job_state() == CORE1_IDLE || starter_uid != uid || shell_user_is_root(uid) ||
-        uid == SHELL_UID_NOBODY)
+    if (!lua_host_user_running(uid))
         return false;
     if (repl)
         lua_job.repl_quit = true;               // the prompt: leave it, not just the line
-    job_stop();
+    job_stop_elsewhere();
     return true;
 }
 
@@ -2209,5 +2351,5 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         repl_ask(sh);
         return;
     }
-    shell_run_job(sh, lua_step, NULL);
+    shell_run_job(sh, lua_step, JOB_ARG);
 }

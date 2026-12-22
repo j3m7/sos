@@ -203,6 +203,9 @@ static bool crc_on = true;
 #else
 static bool crc_on = false;
 #endif
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the card accepted CMD59 (CRC on) at its last init;
+// false before and after every CMD0. `crc_on` alone is the driver's wish, not the card's state.
+static bool crc_card_on = false;
 
 #define TRACE_PRINTF(fmt, args...)
 //#define TRACE_PRINTF DBG_PRINTF
@@ -1490,6 +1493,123 @@ static block_dev_err_t sd_erase_blocks(sd_card_t *sd_card_p, uint32_t first, uin
 }
 // End of SOS's erase.
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): a vendor read with CMD56 (GEN_CMD), for `sd health`.
+// Everything from here to the next marker is SOS's.
+
+// The card was sent CMD56 and answered, and the data did not come whole: end the data phase and
+// leave the card where the next start of it (CMD0 and the rest) will find it. CMD12 first, as a
+// failed read's retry does (R1b: sd_cmd() waits for the busy to end). A card that still holds DO
+// after it is taken off the bus (CS high, 80 clocks, as at power-up) and asked again; one that
+// still holds it is reset with CMD0 and marked not initialized, so that the next mount starts it
+// afresh (the driver's init returns early for a card it thinks is up). Sends no more than a few
+// commands and takes no memory: fine on core 1. A card that waits for the data of a write is
+// not helped by any of it (it is not written to): it needs to be taken out and put in.
+static void sd_vendor_recover(sd_card_t *sd_card_p) {
+    (void)sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
+    if (sd_wait_ready(sd_card_p, 0)) return;
+    uint8_t ones[10];
+    memset(ones, 0xFF, sizeof ones);
+    sd_spi_deselect(sd_card_p);
+    spi_transfer(sd_card_p->spi_if_p->spi, ones, NULL, sizeof ones);
+    sd_spi_select(sd_card_p);
+    if (sd_wait_ready(sd_card_p, 100)) return;
+    (void)sd_cmd(sd_card_p, CMD0_GO_IDLE_STATE, 0x0, false, NULL);
+    sd_card_p->state.m_Status |= STA_NOINIT;
+}
+
+// The last resort (an opt-in of `sd health --unstick`): a card that answered CMD56 with R1 and
+// then sent no start token may be waiting for the data of a write, and nothing but that data
+// frees it. One block of 0x00 is sent with a CRC16 that is the correct one XOR 0xFFFF, so a card
+// that checks CRCs (CMD59 on) answers "data rejected, CRC error" (0x0B) and writes nothing; one
+// that takes it (0x05) has written the block. `block` is a 512-byte scratch buffer (SRAM, it is
+// overwritten). Not sent at all when the driver doesn't check CRCs (the caller has refused it).
+// Then the card's busy is waited for (bounded), and CMD13's R2 is asked. All of it is recorded
+// in `u`; nothing is allocated or logged.
+static void sd_vendor_unstick(sd_card_t *sd_card_p, uint8_t *block, sd_vendor_unstick_t *u) {
+    memset(block, 0x00, 512);
+    uint16_t crc = (uint16_t)(crc16(block, 512) ^ 0xFFFFu);
+    u->sent = true;
+    for (int i = 0; i < 4; i++)
+        sd_spi_write(sd_card_p, SPI_FILL_CHAR);
+    sd_spi_write(sd_card_p, SPI_START_BLOCK);
+    if (sd_spi_transfer(sd_card_p, block, NULL, 512)) {
+        sd_spi_write(sd_card_p, (uint8_t)(crc >> 8));
+        sd_spi_write(sd_card_p, (uint8_t)crc);
+    }
+    u->response = SPI_FILL_CHAR;
+    for (int i = 0; i < 8 && SPI_FILL_CHAR == u->response; i++)
+        u->response = sd_spi_read(sd_card_p);
+    u->busy_timeout = !sd_wait_ready(sd_card_p, sd_timeouts.sd_command);
+    uint32_t r2 = 0;
+    // Only an R2 counts: sd_cmd() ends early, with R1 alone, for no answer, a CRC error or
+    // illegal command.
+    block_dev_err_t err = sd_cmd(sd_card_p, CMD13_SEND_STATUS, 0, false, &r2);
+    u->r2_valid = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE != err && SD_BLOCK_DEVICE_ERROR_CRC != err &&
+                  SD_BLOCK_DEVICE_ERROR_UNSUPPORTED != err;
+    if (u->r2_valid) u->r2 = r2;
+}
+
+// One 512-byte block from CMD56 with argument `arg`, read as CMD17's is (R1, the start token,
+// the data, its CRC16 when the driver checks them). CMD56's bit 0 is its direction: 1 reads, 0
+// writes a block to the card, where a vendor's own command may change the card. Only reads are
+// sent: an `arg` with bit 0 clear is refused with SD_BLOCK_DEVICE_ERROR_REFUSED before
+// anything is sent (no command, not a byte clocked); so is a card that isn't initialized. Any
+// other error, PARAMETER included (a failed stop of a write, an R1 address error), is the
+// card's, after something was sent. `*r1`, when given, is the card's R1 byte
+// (0xFF when it gave none). Over SPI a card that doesn't have the command answers illegal
+// command (SD_BLOCK_DEVICE_ERROR_UNSUPPORTED), or nothing (_NO_RESPONSE): the card is as it was.
+// After the answer was taken and the data didn't come whole (no start token, a bad CRC) the
+// card is brought out of the data phase (sd_vendor_recover()), so that it isn't left sending.
+// `unstick`, when not NULL, asks for more after a missing start token (sd_vendor_unstick() sends a
+// block): it is refused (_REFUSED, nothing sent) when the card doesn't check CRCs, since the
+// block's wrong CRC would then not be noticed and the block written (the card must have accepted
+// CMD59 at its init, not only the driver want it: crc_on && crc_card_on). After that block the card
+// is ended as above, then sent CMD0 (up to 3 times, until it answers idle), and marked not
+// initialized: what `unstick` says is the card's own (data response, R2, the CMD0's R1).
+static block_dev_err_t sd_read_vendor(sd_card_t *sd_card_p, uint32_t arg, uint8_t *buffer,
+                                      uint32_t *r1, sd_vendor_unstick_t *unstick) {
+    if (r1) *r1 = 0xFF;
+    if (unstick) memset(unstick, 0, sizeof *unstick);
+    if (!(arg & 1u)) return SD_BLOCK_DEVICE_ERROR_REFUSED;
+    if (sd_card_p->state.m_Status & (STA_NOINIT | STA_NODISK))
+        return SD_BLOCK_DEVICE_ERROR_REFUSED;
+    if (unstick && !(crc_on && crc_card_on)) {
+        unstick->refused_no_crc = true;
+        return SD_BLOCK_DEVICE_ERROR_REFUSED;
+    }
+    sd_acquire(sd_card_p);
+    // Stop any ongoing write transmission, as every other command does first.
+    block_dev_err_t status = SD_BLOCK_DEVICE_ERROR_NONE;
+    if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt)
+        status = stop_wr_tran(sd_card_p);
+    uint32_t resp = 0xFF;
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status)
+        status = sd_cmd(sd_card_p, CMD56_GEN_CMD, arg, false, &resp);
+    if (r1) *r1 = resp;
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status) {
+        status = read_bytes(sd_card_p, buffer, 512);
+        if (SD_BLOCK_DEVICE_ERROR_NONE != status) {
+            bool no_token = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE == status;
+            if (unstick && no_token)
+                sd_vendor_unstick(sd_card_p, buffer, unstick);
+            sd_vendor_recover(sd_card_p);
+            if (unstick && unstick->sent) {
+                unstick->cmd0_tried = true;
+                unstick->cmd0_r1 = 0xFF;
+                for (int i = 0; i < 3 && R1_IDLE_STATE != unstick->cmd0_r1; i++) {
+                    uint32_t r = 0xFF;
+                    (void)sd_cmd(sd_card_p, CMD0_GO_IDLE_STATE, 0x0, false, &r);
+                    unstick->cmd0_r1 = r;
+                }
+                sd_card_p->state.m_Status |= STA_NOINIT;
+            }
+        }
+    }
+    sd_release(sd_card_p);
+    return status;
+}
+// End of SOS's vendor read.
+
 /*!< Number of retries for sending CMDO */
 #define SD_CMD0_GO_IDLE_STATE_RETRIES 10
 
@@ -1514,6 +1634,7 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
      command.
      */
     sd_spi_go_low_frequency(sd_card_p);
+    crc_card_on = false;  // Changed by SOS: a reset card has its CRC check off
 
     uint32_t response = R1_NO_RESPONSE;
 
@@ -1544,6 +1665,10 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
         if (R1_IDLE_STATE == response) {
             break;
         }
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a card that answered, but not idle, is busy
+        // or in a transfer, not absent: it is given time to let go of DO before the next try.
+        if (R1_NO_RESPONSE != response && i + 1 < SD_CMD0_GO_IDLE_STATE_RETRIES)
+            sd_wait_ready(sd_card_p, 100);
     }
     return response;
 }
@@ -1608,6 +1733,7 @@ static block_dev_err_t sd_init_medium(sd_card_t *sd_card_p) {
             // Enable CRC
             status = sd_cmd(sd_card_p, CMD59_CRC_ON_OFF, 1, false, 0);
         } while (--retries && (SD_BLOCK_DEVICE_ERROR_NONE != status));
+        crc_card_on = SD_BLOCK_DEVICE_ERROR_NONE == status;  // Changed by SOS
     }
 
     // Read OCR - CMD58 Response contains OCR register
@@ -1896,6 +2022,7 @@ void sd_spi_ctor(sd_card_t *sd_card_p) {
     sd_card_p->sync = sd_sync;
     sd_card_p->erase = sd_erase_blocks;         // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
     sd_card_p->erase_info = sd_erase_info_get;
+    sd_card_p->read_vendor = sd_read_vendor;    // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
     sd_card_p->init = sd_card_spi_init;
     sd_card_p->deinit = sd_deinit;
     sd_card_p->get_num_sectors = sd_spi_sectors;

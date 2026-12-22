@@ -16,6 +16,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/config.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
@@ -32,7 +33,7 @@
 #define LINE_MAX  (PATH_LEN + 96)
 #define SPEC_MAX  32
 #define CHMOD_USAGE "chmod [-R] <mode> <path>..."
-#define CHOWN_USAGE "chown [-R] <user>[:<user>] <path>..."
+#define CHOWN_USAGE "chown [-R] <user>[:<group>] <path>..."
 
 // --- the mode -----------------------------------------------------------------------------------
 
@@ -154,6 +155,25 @@ int files_user_uid(const char *name) {
     return config_user_find(settings(), name);
 }
 
+// A gid's name: a user's own group has the user's name (a user's gid is their uid), else a
+// group's (docs/design/groups.md §3).
+const char *files_group_name(uint16_t gid) {
+    const char *name = files_user_name(gid);
+    return name ? name : config_group_name(settings(), gid);
+}
+
+int files_group_gid(const char *name) {
+    int gid = files_user_uid(name);
+    return gid >= 0 ? gid : config_group_find(settings(), name);
+}
+
+// The groups a credential carries (files.h, groups.md §3.1): the configuration's.
+_Static_assert(FS_CRED_GROUPS_MAX >= CONFIG_MAX_GROUPS, "a credential has room for every group");
+
+unsigned files_user_groups(uint16_t uid, uint16_t *gids) {
+    return config_user_groups(settings(), uid, gids);
+}
+
 // A user's uid by name, or -1.
 static int user_uid(const char *name) {
     return files_user_uid(name);
@@ -191,6 +211,13 @@ static const char *why_not(const modes_job_t *j, fs_err_t err) {
     return j->chown ? "only root changes owners" : "not the owner (or root)";
 }
 
+// Whether `path` (absolute, as path_resolve() leaves it) is /sys/bin or in it: the runtimes' gates
+// (groups.md §5), whose every change of mode or owner is recorded.
+static bool in_gates(const char *path) {
+    size_t n = sizeof(CARD_SYS_BIN) - 1;
+    return !strncmp(path, CARD_SYS_BIN, n) && (path[n] == '/' || path[n] == '\0');
+}
+
 // One entry changed; `st` its stat (kind and mode). Links and special files are passed over.
 static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_t *st) {
     if (st->kind != FS_KIND_FILE && st->kind != FS_KIND_DIR)
@@ -205,13 +232,14 @@ static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_
     if (err != FS_OK) {
         say(sh, j, path, why_not(j, err));
         j->failed = true;
-    } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0)) {
-        j->record = true;           // a change of owner, or root's of someone else's file
+    } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0) || in_gates(path)) {
+        j->record = true;           // a change of owner, root's of someone else's file, or a gate's
     }
 }
 
-// Root's changes are recorded (users.md §8.4): every chown, and a chmod by root that changed a
-// file that isn't root's; one line per argument, however many entries its walk changed.
+// Root's changes are recorded (users.md §8.4): every chown, a chmod by root that changed a file
+// that isn't root's, and any change of a gate's mode (groups.md §5: root opening its own gate is
+// the most sensitive one); one line per argument, however many entries its walk changed.
 static void record(shell_t *sh, modes_job_t *j) {
     if (!j->record)
         return;
@@ -315,8 +343,9 @@ static void usage(shell_t *sh, const char *words) {
     shell_job_failed(sh);
 }
 
-// chown's <user>[:<user>]: the owner, the group, or both ("alice:" is alice's both, there being
-// no groups but the users: docs/design/users.md §4.1). False, said, if a name is no user.
+// chown's <user>[:<group>]: the owner, the group, or both ("alice:" is alice's both). A group is
+// named by its own name or by a user's, whose own group it is (docs/design/groups.md §3). False,
+// said, if a name is no user or no group.
 static bool owner_spec(shell_t *sh, char *spec, modes_job_t *j) {
     char *colon = strchr(spec, ':');
     char *owner = spec, *group = NULL;
@@ -337,9 +366,9 @@ static bool owner_spec(shell_t *sh, char *spec, modes_job_t *j) {
         j->set_uid = true;
     }
     if (group && *group) {
-        int gid = user_uid(group);
+        int gid = files_group_gid(group);
         if (gid < 0) {
-            shell_eprintf(sh, "chown: %s: no such user\n", group);
+            shell_eprintf(sh, "chown: %s: no such user or group\n", group);
             shell_job_failed(sh);
             return false;
         }

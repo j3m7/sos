@@ -300,14 +300,15 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 32 | | `ext4_group_ms` | u16, 0 or 100..30000: a group's age limit in ms, 0 = the default, 1000 (#1324; added without a schema bump: older readers carry it) |
 | 33 | | `ext4_group_blocks` | u8, 0 or 4..64: the changed blocks a group may hold, 0 = the board's default, 16 on the Plus 2 W and 8 on the Pico 2 W (#1324; added without a schema bump: older readers carry it) |
 | 34 | | a user (repeated, ≤ 7) | uid (u16, 1000..65533), name (1..16 bytes: a lowercase letter, then lowercase letters, digits, `_` or `-`; not `root`, `console`, `cron`, `lua`, `ssh` and digits, or `ssh-` and anything) (schema 13; root is uid 0 and is not stored) |
-| 35 | | `next_uid` | u16: the uid the next user gets, never lower than 1000 or a stored user's uid plus one; 65534 means none are left (schema 13; 0 or absent: 1000) |
+| 35 | | `next_uid` | u16: the uid (or, for a group, the gid) the next user gets, never lower than 1000 or a stored user's uid or group's gid plus one; 65534 means none are left (schema 13; 0 or absent: 1000) |
 | 36 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment length (u8, ..40, no NUL), comment, then its users' uids (u16 each, 1..8, each a stored user or 0 for root, none twice) (schema 13) |
+| 37 | | a group (repeated, ≤ 8) | gid (u16, 1000..65533, below `next_uid`, never a user's uid), name length (u8, 1..12), name (as a user's, 1..12 bytes, and not `nobody` or a user's name), then its members' uids (u16 each, 0..7, each a stored user, none twice) ([groups.md](groups.md) §4; added without a schema bump: older readers carry it) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 
 - **The whole record is refused** (`INVALID`) for a malformed list: a length past the end, bytes
   left over that can't hold a tag and a length, a known id twice (lists aside) or under other
-  flags than the table's, more keys, users, networks or retired keys than there is room for.
+  flags than the table's, more keys, users, groups, networks or retired keys than there is room for.
 - **One field is set back to its default** (D6, `CONFIG_REPAIRED_FIELDS`, logged at boot) when
   its value has the wrong size, a string is too long or holds a NUL, a list entry doesn't parse,
   or a value is out of the range `config_check_*` and the limits allow. A network with no first
@@ -315,7 +316,11 @@ Strings are stored without a terminator and must not contain NUL. Reading:
   tables above, is dropped by itself (the other users and keys stay): a name that breaks the rule or
   is there twice, a uid that is out of range or there twice; a key with a bad blob, a bad comment,
   no uid left or the same blob as an earlier key, or a uid that no user has (that uid only is
-  dropped from the key's list). A `next_uid` that is out of range or lower than it may be is set
+  dropped from the key's list). A group entry is dropped by itself the same way (counted in
+  `bad_groups`): a name that breaks the rule, is a user's or another group's, or is `nobody`; a
+  gid that is out of range or a user's or another group's; a member that no user has or that is
+  there twice goes from the group alone (`bad_group_members`). A user that older firmware added
+  with a group's name keeps it, and the group goes. A gid raises `next_uid` above it. A `next_uid` that is out of range or lower than it may be is set
   to the lowest value that is allowed.
 - **A field of the wrong kind is dropped**: `SECRET` in a plain record, `PROVISION` in a sealed
   one. This replaces the `memset`s of the raw schemas (§4, option C).
@@ -354,7 +359,8 @@ keeps the record and starts unconfigured, as for any newer one. The new fields a
 (tags 30 to 33 were taken by ext4); tag 5 is retired. In memory the users are `users[7]` with
 `user_count` and `next_uid`; each key holds its `uids`. Two things about the numbers: the
 worst-case payload grows from 3,439 to 3,735 bytes of the 4,032 a sealed slot holds
-(`CONFIG_TLV_WORST_CASE`, checked at build time), and the test build `SOS_TEST_CONFIG_SCHEMA_BUMP`
+(`CONFIG_TLV_WORST_CASE`, checked at build time; groups, tag 37, added without a schema bump
+after this, make it 3,999: 8 entries of 33 bytes, [groups.md](groups.md) §4), and the test build `SOS_TEST_CONFIG_SCHEMA_BUMP`
 writes schema 14 with min_schema 14 (it was 13). A record saved from a schema 12 one goes through
 the migration chain (case 12, no change in memory): its tag-5 keys are dropped when read, with
 the count in the boot log, and the next save writes the record as schema 13. A record that carries a

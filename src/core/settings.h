@@ -69,6 +69,11 @@ bool settings_has_owner_secret(void);
 // then only be read with the key shown when each was formatted.
 bool settings_reset(void);
 
+// Has `config reset` run since the board started? The ids (uids and gids) start over after it
+// (config_next_uid()), so something that hands out an id must wait for the next restart: an id
+// that had an owner may still be on the card's files. Never cleared.
+bool settings_was_reset(void);
+
 // After `config reset`, the subsystems that hold something of the old owner's let it go: an
 // encrypted card is closed (files/), the SSH server stops and the host key is forgotten (ssh/).
 // Each subsystem adds its hook once at boot, so the core names none of them
