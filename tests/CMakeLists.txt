@@ -877,6 +877,9 @@ if (BASH_EXE)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
+    # tools/board/card-bench.py: its readers on a real transcript's lines, and whole runs against a
+    # fake board: the serial refusal, questions answered 'no', the clock and the mount put back.
+    add_test(NAME board_card_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/card-bench-test.sh)
     # Timed waits (queue order, a stopped waiter leaving): alone, not beside the heavy suites,
     # until the rare failure under full parallel load is understood (#399).
     set_tests_properties(board_lock PROPERTIES RUN_SERIAL TRUE)
@@ -2766,6 +2769,7 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
+target_sources(test_sums PRIVATE stub_shell_waits.c)
 target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar_psram PRIVATE stub_shell_waits.c)

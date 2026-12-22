@@ -127,7 +127,7 @@ static void say(shell_t *sh, const char *cmd, const char *name, const char *text
 // Room for a line of about `len` bytes (its "\n" becomes "\r\n").
 static bool room_for(shell_t *sh, size_t len) {
     size_t want = len + 2 < OUT_ROOM ? len + 2 : OUT_ROOM;
-    return shell_write_space(sh) >= (int)want;
+    return shell_has_room(sh, (int)want);
 }
 
 static void close_file(sums_job_t *j) {

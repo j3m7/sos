@@ -50,7 +50,7 @@ typedef struct {
     mime_qp_t qp;
     mime_b64_t b64;
     stage_t st;
-    bool werr;
+    fs_err_t werr;                      // the first write failure (FS_OK: none)
     uint8_t buf[MAIL_SAVE_STEP_BYTES];
     alignas(8) unsigned char walker[];  // mime_parse_size() bytes
 } save_t;
@@ -88,10 +88,11 @@ static void on_part(void *arg, const mime_part_t *p) {
 static void to_stage(void *arg, const uint8_t *b, size_t n) {
     save_t *s = arg;
     size_t w = 0;
-    if (s->werr)
+    if (s->werr != FS_OK)
         return;
-    if (fs_write(&s->st.f, b, n, &w) != FS_OK || w != n)
-        s->werr = true;
+    s->werr = fs_write(&s->st.f, b, n, &w);
+    if (s->werr == FS_OK && w != n)
+        s->werr = FS_NOSPC;                 // short: full
     s->written += w;
 }
 
@@ -113,6 +114,13 @@ static bool fail(save_t *s, const char *why) {
     shell_eprintf(s->sh, "mail save: %s\n", why);
     end_job(s, false);
     return false;
+}
+
+// The same for a file system call's failure, with its reason (#1371).
+static bool fail_fs(save_t *s, const char *what, fs_err_t err) {
+    char why[128];
+    snprintf(why, sizeof(why), "%s: %s", what, fs_strerror(err));
+    return fail(s, why);
 }
 
 static void size_text(uint64_t n, char *out, size_t cap) {
@@ -175,11 +183,12 @@ static bool start_copy(save_t *s) {
     }
     fs_err_t err = mail_make_dirs(s->who, s->dir);  // /var/mail/<uid>/_saved/<account>
     if (err != FS_OK)
-        return fail(s, "can't make the directory for saved parts");
+        return fail_fs(s, "can't make the directory for saved parts", err);
     if (!choose_target(s))
         return fail(s, "no free name for it (more than 99 with that name; -f replaces)");
-    if (stage_open(&s->st, s->who, s->target) != FS_OK)
-        return fail(s, "can't write on the card");
+    err = stage_open(&s->st, s->who, s->target);
+    if (err != FS_OK)
+        return fail_fs(s, "can't write on the card", err);
     s->staged = true;
     mime_qp_init(&s->qp);
     mime_b64_init(&s->b64);
@@ -220,8 +229,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         else
             to_stage(s, s->buf, got);
         s->pos += got;
-        if (s->werr)
-            return fail(s, "can't write on the card (is it full?)");
+        if (s->werr != FS_OK)
+            return fail_fs(s, "can't write on the card", s->werr);
         if (s->pos < s->end)
             return true;
     }
@@ -229,8 +238,8 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         mime_qp_end(&s->qp, to_stage, s);
     else if (s->part.cte == MIME_CTE_BASE64)
         mime_b64_end(&s->b64, to_stage, s);
-    if (s->werr)
-        return fail(s, "can't write on the card (is it full?)");
+    if (s->werr != FS_OK)
+        return fail_fs(s, "can't write on the card", s->werr);
     if (files_card_changed(s->card))    // (stage_commit checks too; this says why)
         return fail(s, FILES_CARD_CHANGED);
     // Without -f the name was free when chosen; a file made there since is kept (#556).
@@ -242,7 +251,7 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (err != FS_OK)
-        return fail(s, "can't write on the card");
+        return fail_fs(s, "can't write on the card", err);
     s->staged = false;
     char sz[24];
     size_text(s->written, sz, sizeof(sz));

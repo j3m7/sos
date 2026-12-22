@@ -51,8 +51,10 @@ its output in the log (#673). The design, with the decisions behind it, is
   numbers are the old configuration's); `user del` and `config reset`
   (`cron_user_removed()`) remove a user's entries and stop their running task.
 - **Output.** The channel's `write` gathers lines; a root entry's are logged at INFO on the
-  daemon facility, `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 0
-  while the second's quota is used up, so commands that pace themselves wait. Lines past the
+  daemon facility, `cron <n>: <line>`, ten a second at most (`log_quota_t`); `write_space` is 480
+  (four lines, `space_max`) while the second's quota has the lines that may take (five when a line
+  is begun), else 0, so commands that pace themselves wait. A command that asks for more room
+  (`cp`, `rm`) goes on at 480; a message longer than that can still lose its end. Lines past the
   quota are counted. A user's go to `cron.log` in their home through
   `cron_port_user_log(cred, home, line)` (`cron_file.c`: as the user, private, past 64 KB
   `cron.log.1`), and the board's log has the run's start and end only; a Lua task's prints and

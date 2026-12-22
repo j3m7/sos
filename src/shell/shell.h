@@ -38,6 +38,9 @@ typedef struct {
     bool console;                                       // the serial console (a fact about the channel)
     // Bytes write() can take now without waiting; NULL if it never waits for long.
     int (*write_space)(void *ctx);
+    // The most write_space() ever says, where that is less than SHELL_ROOM_MAX (cron's log): a job
+    // that wants more room goes on at this much (shell_has_room()). 0: SHELL_ROOM_MAX or more.
+    int space_max;
     // Output is still queued beyond what one step of a job may print, and going out: the
     // foreground job's next step waits (as input does), so a job that keeps printing doesn't
     // fill the channel's buffer and leave a write to wait under it. NULL: never.
@@ -790,7 +793,13 @@ void shell_job_wait_until(shell_t *sh, uint64_t at_us);
 void shell_job_wait_room(shell_t *sh, uint64_t until_us);
 // The longest wait without a timeout of the job's own (decision 7).
 #define SHELL_WAIT_MAX_US 1000000u
-// Room for `need` bytes? If not, the job waits for room (shell_job_wait_room(), up to
+// Room for `need` bytes, or as much of it as the output offers when nothing waits in it: a need
+// above SHELL_ROOM_MAX, or above the channel's space_max, would never be met, and the job would
+// wait for ever (#1377). Every output offers SHELL_ROOM_MAX when empty, unless its space_max says
+// less.
+#define SHELL_ROOM_MAX 1024
+bool shell_has_room(shell_t *sh, int need);
+// shell_has_room(), and if there is none the job waits for room (shell_job_wait_room(), up to
 // SHELL_WAIT_MAX_US) and the step returns true: `if (!shell_job_room(sh, LINE)) return true;`.
 bool shell_job_room(shell_t *sh, int need);
 // Until a wake of one of `classes` (core/loopwake.h's WAKE_*) comes, or `until_us`. The time is
