@@ -215,6 +215,12 @@ static void run(card_job_t *job) {
     card_job_say(job, "pattern                   cmds     rate         IOPS  latency per command "
                       "(1 MB = 32 calls of 32 KB)");
     bench_run_t r = bench_run(b);
+    // Errors over 25 MHz put the card back to it (`clocks sd`), before this run or in the middle of
+    // it: the result says so, with the clock the run ended at.
+    sdcard_counters_t bus;
+    sdcard_counters(&bus);
+    b->khz = bus.khz;
+    b->slowed = bus.slowed_from_khz != 0;
     progline_time(took, time_us_64() - t0);
     if (b->erased_first)
         card_job_say(job, "erase before the run: %s%s", progline_time(a, b->erase_us),

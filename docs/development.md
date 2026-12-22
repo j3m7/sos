@@ -753,7 +753,8 @@ tools/board/lock.sh release --who NAME
   `clocks sd` takes 1 to 75 MHz in tenths; the real rate is 150 MHz over an even divider, which the result's `khz=` shows) a
   `clocks sd` and an `sd bench`. The card stays unmounted for all of them, so `clocks sd` only sets
   the rate the next card initialization uses, which the bench does. A clock that is refused or a
-  run that is not whole (`run`, `bad` or `cleanup` of the result line) is written down as
+  run that is not whole (`run`, `bad` or `cleanup` of the result line; `run=slowed`: errors put the
+  card back to 25 MHz before or during it, and `khz` is what it ended at) is written down as
   failed, and the next clock goes on. At the end, also after a failure, a timeout or Ctrl-C: the
   board's own setting again (`clocks sd` saves it, so a run that is killed outright leaves its last
   clock: the script's last words, or `clocks sd default`), `sd mount` and `sd info`; the summary says whether the card is mounted,

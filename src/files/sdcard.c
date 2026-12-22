@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hardware/clocks.h"
 #include "hardware/spi.h"
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
@@ -193,14 +194,72 @@ static void card_timed(uint64_t t0) {
 #endif
 }
 
+// --- the card's clock ----------------------------------------------------------------------------
+
+static uint32_t clock_asked_khz(void) {
+    return settings()->sd_clock ? settings()->sd_clock * 100u : CLOCKS_LIMIT_SD_KHZ;
+}
+
+// What a card is started at: the clock asked for, or 25 MHz since an error over it.
+static uint32_t clock_khz(void) {
+    return sdstat.slowed_from_khz ? CLOCKS_LIMIT_SD_KHZ : clock_asked_khz();
+}
+
+// What the bus runs at now is over the SD standard's 25 MHz.
+static bool clock_is_over(void) {
+    return spi_get_baudrate(spi.hw_inst) > CLOCKS_LIMIT_SD_KHZ * 1000u;
+}
+
+static void clock_slowed(uint32_t from_khz, const char *why) {
+    sdstat.slowed_from_khz = from_khz;
+    spi.baud_rate = CLOCKS_LIMIT_SD_KHZ * 1000u;
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s at %lu kHz, over the SD standard's 25 MHz: at "
+           "25 MHz until the next boot or 'clocks sd'", why, (unsigned long)from_khz);
+}
+
+static uint32_t bus_errors(void) {
+    const sdcard_ctr_t *b = &sdstat.since_boot;
+    return b->crc + b->cmd + b->write + b->timeout;
+}
+
+// After a call of the driver's, over 25 MHz: did it have to retry, or fail? Then the clock is
+// blamed, and the card runs at 25 from here on, until the next boot or `clocks sd`. Between two of
+// the driver's calls, on the core that has the card, the bus is idle, and its divider can be
+// changed without starting the card again.
+//
+// A call that failed says nothing by its code: a card that was taken out and one that can't keep up
+// both give bad checksums or no answer. So the card is asked for its status, at 25 MHz: only one
+// that answers was failed by the clock. No answer: the clock is left as it was, for the next card.
+static void clock_judge(sd_card_t *c, uint32_t errors_before, block_dev_err_t r) {
+    if ((r == SD_BLOCK_DEVICE_ERROR_NONE && bus_errors() == errors_before) || !clock_is_over() ||
+        (c->state.m_Status & (STA_NOINIT | STA_NODISK)))
+        return;
+    uint32_t was = spi_get_baudrate(spi.hw_inst);
+    spi_set_baudrate(spi.hw_inst, CLOCKS_LIMIT_SD_KHZ * 1000u);
+    if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
+        if (c->spi_if_p->state.ongoing_mlt_blk_wrt)
+            c->sync(c);                     // a status command inside an open write is refused (#247)
+        DSTATUS st = c->state.m_Status;
+        bool there = c->sd_test_com(c);
+        c->state.m_Status = st;             // which it marks as not started, if it doesn't answer
+        if (!there) {
+            spi_set_baudrate(spi.hw_inst, was);
+            return;
+        }
+    }
+    clock_slowed(was / 1000, r != SD_BLOCK_DEVICE_ERROR_NONE ? "an error" : "a retried error");
+}
+
 // The driver's sync: closes a multi-block write it left open (CMD25) and waits for the card. A
 // write the layer was told worked may only be on the card once this succeeds (#247, #494), and
 // the read-ahead already holds its new sectors: if the sync fails, the card may still have the
 // old ones, so the held copies are dropped and the next read asks the card.
 static block_dev_err_t card_sync(sd_card_t *c) {
     uint64_t t0 = time_us_64();
+    uint32_t errors = bus_errors();
     block_dev_err_t r = c->sync(c);
     card_timed(t0);
+    clock_judge(c, errors, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE)
         readahead_drop(&ra);
     return r;
@@ -290,52 +349,12 @@ static void note_failure(block_dev_err_t r) {
         card_lost = true;
 }
 
-// --- the card's clock ----------------------------------------------------------------------------
-
-static uint32_t clock_asked_khz(void) {
-    return settings()->sd_clock ? settings()->sd_clock * 100u : CLOCKS_LIMIT_SD_KHZ;
-}
-
-// What a card is started at: the clock asked for, or 25 MHz since an error over it.
-static uint32_t clock_khz(void) {
-    return sdstat.slowed_from_khz ? CLOCKS_LIMIT_SD_KHZ : clock_asked_khz();
-}
-
-// Over the SD standard's 25 MHz, the first error puts the card back to it, until the next boot or
-// `clocks sd`. Between two of the driver's calls, on the core that has the card, the bus is idle
-// and its divider can be changed without starting the card again.
-static void clock_slow_down(const char *why) {
-    uint32_t from = spi.baud_rate / 1000;
-    if (from <= CLOCKS_LIMIT_SD_KHZ)
-        return;
-    sdstat.slowed_from_khz = from;
-    spi.baud_rate = CLOCKS_LIMIT_SD_KHZ * 1000u;
-    spi_set_baudrate(spi.hw_inst, spi.baud_rate);
-    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s at %lu kHz, over the SD standard's 25 MHz: at "
-           "25 MHz until the next boot or 'clocks sd'", why, (unsigned long)from);
-}
-
-static uint32_t bus_errors(void) {
-    const sdcard_ctr_t *b = &sdstat.since_boot;
-    return b->crc + b->cmd + b->write + b->timeout;
-}
-
-// After a read or write of the driver's: did it have to retry, or fail? A card that stopped
-// answering was most likely taken out, which says nothing about the clock.
-static void clock_judge(uint32_t errors_before, block_dev_err_t r) {
-    if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
-             SD_BLOCK_DEVICE_ERROR_NO_INIT))
-        return;
-    if (r != SD_BLOCK_DEVICE_ERROR_NONE || bus_errors() != errors_before)
-        clock_slow_down(r != SD_BLOCK_DEVICE_ERROR_NONE ? "an error" : "a retried error");
-}
-
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
     uint64_t t0 = time_us_64();
     uint32_t errors = bus_errors();
     block_dev_err_t r = lib_read_blocks(c, buf, sector, count);
-    clock_judge(errors, r);
+    clock_judge(c, errors, r);
     card_timed(t0);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
@@ -376,7 +395,7 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     uint64_t t0 = time_us_64();
     uint32_t errors = bus_errors();
     block_dev_err_t r = lib_write_blocks(c, buf, sector, count);
-    clock_judge(errors, r);
+    clock_judge(c, errors, r);
     card_timed(t0);
     io_stats.writes++;
     io_stats.sectors += count;
@@ -563,7 +582,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                (unsigned long)sector);
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
-        clock_judge(bus_errors(), SD_BLOCK_DEVICE_ERROR_CRC);   // as the card's own would be
+        clock_judge(c, bus_errors(), SD_BLOCK_DEVICE_ERROR_CRC);   // as the card's own would be
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
 #endif
@@ -790,15 +809,13 @@ static DSTATUS init_layer(sd_card_t *c) {
     // The driver goes to the card's clock only once the card has answered at 400 kHz. A start that
     // failed after that, over 25 MHz, failed at the clock: once more, at 25. If that fails too it
     // wasn't the clock, and the next start tries the clock asked for again.
-    if (!was_up && (st & STA_NOINIT) && !(st & STA_NODISK) &&
-        spi.baud_rate > CLOCKS_LIMIT_SD_KHZ * 1000u &&
-        spi_get_baudrate(spi.hw_inst) > 1000u * 1000u) {
-        uint32_t asked = spi.baud_rate;
+    if (!was_up && (st & STA_NOINIT) && !(st & STA_NODISK) && clock_is_over()) {
+        uint32_t asked = spi.baud_rate, was = spi_get_baudrate(spi.hw_inst);
         spi.baud_rate = CLOCKS_LIMIT_SD_KHZ * 1000u;
         st = lib_init(c);
         spi.baud_rate = asked;
         if (!(st & STA_NOINIT))
-            clock_slow_down("the card didn't start");
+            clock_slowed(was / 1000, "the card didn't start");
     }
     sdstat_initialising = false;
     if (!was_up) {
@@ -1704,7 +1721,8 @@ void sdcard_clock_set(shell_t *sh, unsigned tenths) {
     char asked[CLOCKS_MHZ_MAX], now[CLOCKS_MHZ_MAX];
     clocks_mhz(asked, sizeof(asked), clock_asked_khz());
     shell_log_change(sh, "config: sd clock %s%s", asked, tenths ? "" : " (default)");
-    if (clock_asked_khz() > CLOCKS_LIMIT_SD_KHZ)
+    uint32_t peri = clock_get_hz(clk_peri) / 1000;
+    if (clocks_divided(peri, clocks_spi_divider(peri, clock_asked_khz())) > CLOCKS_LIMIT_SD_KHZ)
         shell_printf(sh, "warning: over the SD standard's 25 MHz: an error puts the card back to "
                          "25 MHz until the next boot\n");
     fs_unmount();
@@ -1717,7 +1735,11 @@ void sdcard_clock_set(shell_t *sh, unsigned tenths) {
         return;
     }
     if (!mount(sh)) {
-        shell_printf(sh, "sd: %s from the next card that mounts\n", asked);
+        // Saved all the same. With no card there is nothing more to do; a card that is there and
+        // didn't mount fails the command, as mount() has said why.
+        shell_printf(sh, "sd: %s saved\n", asked);
+        if (!last_mount_no_card)
+            shell_job_failed(sh);
         return;
     }
     clocks_mhz(now, sizeof(now), spi_get_baudrate(spi.hw_inst) / 1000);
