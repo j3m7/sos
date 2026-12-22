@@ -2,8 +2,8 @@
 
 Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
 their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
-#1441 and the discussion of 2026-12-22, 8 to 10 and 12 as recommended. Decision 11 is this note's
-own. **Two questions are open (§15)**, for step 2. One independent review of step 1 and of this text
+#1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
+own. One independent review of step 1 and of this text
 against the code is folded in. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
@@ -33,6 +33,8 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
 | 11 | Open files | **This note's:** no file stays open between chunks (§6) |
 | 12 | Names starting with `.` | **Taken:** never served |
+| 13 | A home that group or others can write | **Taken:** its `public_html` isn't served. Otherwise a member of a group alice opens her home to could rename her `private` to `public_html`, and all of it, being hers, would pass §5 |
+| 14 | The `Host` header | **Taken:** a request is answered only when `Host` is an IPv4 address, the hostname, `<hostname>.local`, or a name the rules file adds (step 4); otherwise 421. Otherwise a website anywhere could point its own name at the board (DNS rebinding) and read what is published through a visitor's browser |
 
 ## 3. Shape
 
@@ -91,7 +93,10 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 - **Methods:** `GET` and `HEAD`; any other gets 405 with `Allow: GET, HEAD`. A request with a
   body (`Content-Length` above 0, or `Transfer-Encoding`) gets 400. So does a whole URL as the
   target (`GET http://sos/ ...`): RFC 9112 has servers take it, but only proxies are sent it.
-- **Versions:** HTTP/1.0 and 1.1; any other gets 505. `Host` is not used.
+- **Versions:** HTTP/1.0 and 1.1; any other gets 505.
+- **`Host`** (decision 14): any case, a port after it ignored. Two of them, or none in an HTTP/1.1
+  request, get 400 (RFC 9112 §3.2); none in an HTTP/1.0 request is let through, as no browser sends
+  that. The 421 page says which names work.
 - **The path**, in this order: cut at the first `?`; percent-decode once; refuse a NUL, a
   decoded `/`, a control character or a bad escape (400); split at `/`; refuse an empty
   segment, `.`, `..` and any segment starting with `.` (404). Decoding comes before the checks,
@@ -114,6 +119,7 @@ interface ([src/tls/tls.h](../../src/tls/tls.h)).
 |---|---|
 | 200, 301 | above |
 | 400, 405, 414, 431, 505 | a request it can't or won't read |
+| 421 | a `Host` that isn't the board's |
 | 404 | no such file; no such user; no `public_html`; refused by §5; not readable |
 | 408 | the head didn't arrive in time (§7) |
 | 503 | no card; no memory; too many files open; the file is being written (`Retry-After: 1`) |
@@ -133,8 +139,7 @@ For `/~<user>/<path>`:
 3. The home is `/home/<user>`, built here. **Not `files_home_dir()`**: without a usable home that
    returns `/`, and the server would look for `/public_html`.
 4. `fs_stat()` with the user's credential on the home, on `public_html`, on each directory below
-   it and on the file. Each must be the user's (`st.uid == uid`). From `public_html` down, none
-   may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
+   it and on the file. Each must be the user's (`st.uid == uid`), and none may have a write bit for group or others (`mode & 022`), sticky or not. A file must be
    a regular one with the read bit for others (decision 10). A target that is a directory
    passes the walk as one, then its `index.html` as a file, or gets the 301.
 5. `fs_open()` with the user's credential, in the same step of the main loop. Nothing on core 0
@@ -149,7 +154,8 @@ table (503): `FS_INVAL` too, which a name with a `:` gets. The full path can be 
 this test: it looks at the file and one directory only, accepts root's files and allows a sticky
 directory. #1441 wants the user's own files only, so that a stray copy isn't published.
 
-**The home's own mode isn't tested.** Homes are 0700, and the user's credential enters them.
+**The home is tested for its owner and for writers** (decision 13), not for who may read it: homes
+are 0700, and the user's credential enters them.
 
 **For every other path**, the same walk from `/var/www`: each part must be root's, with no
 write bit for group or others, and `FS_USER` does the reading (decision 9).
@@ -310,6 +316,7 @@ gzip    on
 - `header` refuses a name or value with a control character, and the names the server sets
   itself (`Content-Length`, `Connection`, `Transfer-Encoding`, `Location`).
 - `userdir` is one name: no `/`, not starting with `.`.
+- `host sos.lan` (repeated) adds a name to those the server answers to.
 - `connections` is 2 to 4.
 - `gzip on`: when the client accepts gzip and `<file>.gz` passes §5 as well, it is sent with
   `Content-Encoding: gzip` and the plain file's type. This is how `plotly.min.js` (3.5 MB, about
@@ -406,18 +413,3 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
 - **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).
-
-## 15. Open questions
-
-Both came out of the review and wait for the user. Step 1 doesn't depend on them.
-
-1. **A home that group or others can write.** §5 doesn't test the home's mode. If alice opens her
-   home to a group (`chmod 0770`), a member can rename her `private` to `public_html`; every file
-   in it is hers, so all of §5 passes and it is published. *Recommended:* the home gets the same
-   test as `public_html`: hers, with no write bit for group or others, as sshd's StrictModes has it.
-2. **The `Host` header.** With `Host` unused, a website anywhere can point its own name at the
-   board's address (DNS rebinding), and its script, in the browser of someone on this network, can
-   read what is published here. So "anyone who can reach the board" takes in websites those people
-   visit. *Recommended:* serve only when `Host` is an IP address, the hostname or
-   `<hostname>.local`, or a name the rules file adds; otherwise 421. A router that gives the
-   board another name (`sos.lan`) needs that name in the rules file, or the address.

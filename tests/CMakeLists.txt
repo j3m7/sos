@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL)
+foreach(f LUA MAIL HTTPD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -1104,6 +1104,20 @@ add_test(NAME http_req COMMAND test_http_req)
 add_executable(test_httpd_path test_httpd_path.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 target_include_directories(test_httpd_path PRIVATE ${SOS_ROOT}/src)
 add_test(NAME httpd_path COMMAND test_httpd_path)
+add_executable(test_httpd_host test_httpd_host.c ${SOS_ROOT}/src/httpd/httpd_host.c)
+target_include_directories(test_httpd_host PRIVATE ${SOS_ROOT}/src)
+add_test(NAME httpd_host COMMAND test_httpd_host)
+# What may be served (§5), over the file layer's card in memory, and over ext4 as its twin; and one
+# connection's life (§4, §6, §7) over a transport and a clock of the test's.
+foreach(t httpd_file httpd_conn)
+    add_executable(test_${t} test_${t}.c ${SOS_ROOT}/src/httpd/httpd_file.c
+        ${SOS_ROOT}/src/httpd/httpd_conn.c ${SOS_ROOT}/src/httpd/httpd_path.c
+        ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
+        ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+    target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    add_test(NAME ${t} COMMAND test_${t})
+endforeach()
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat ${SOS_ROOT}/src/shell/rights.c test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
@@ -2831,6 +2845,8 @@ sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
 sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
+sos_ext4_twin(test_httpd_file)
+sos_ext4_twin(test_httpd_conn)
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
     sos_ext4_twin(test_man_install)
