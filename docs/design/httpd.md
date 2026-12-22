@@ -274,8 +274,8 @@ server's connections together may have 4 segments queued (4 x 1,540 = 6,160 byte
 `MEM_SIZE` grows by that much. The budget is shared, so four downloads take no more than one.
 A connection gets one or two of its own full segments at a time, since a client may take its time to
 acknowledge a short one, and at most half the budget, also when it is alone: a client that goes away holds its
-share for up to 15 s, and would otherwise stop all who come after it. One with nothing on its
-way that finds no room gets the next.
+share for up to 15 s, and would otherwise stop all who come after it. The turn at the card goes round,
+so whoever waits for room comes before the one that had it last.
 
 | Memory | Pico 2 W and Plus 2 W |
 |---|---|

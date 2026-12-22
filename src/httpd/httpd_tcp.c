@@ -47,14 +47,9 @@ typedef struct {
 static slot_t slots[SLOTS];
 static struct tcp_pcb *listener;
 static uint32_t turned_away;
-// Has nothing on its way and found no room: the next room is this one's, or those who keep theirs
-// full could leave it none.
-static slot_t *next;
 
 // lwIP lock held. The pcb is lwIP's alone from here on.
 static void forget(slot_t *s) {
-    if (next == s)
-        next = NULL;
     tcp_arg(s->pcb, NULL);
     tcp_recv(s->pcb, NULL);
     tcp_sent(s->pcb, NULL);
@@ -124,8 +119,6 @@ static err_t on_sent(void *arg, struct tcp_pcb *pcb, u16_t len) {
 // acknowledged our side's end too.
 static void on_err(void *arg, err_t err) {
     slot_t *s = arg;
-    if (next == s)
-        next = NULL;
     s->pcb = NULL;
     s->lost = err != ERR_CLSD;
     loop_wake(WAKE_HTTPD);
@@ -340,7 +333,7 @@ static uint32_t space(const slot_t *s) {
 
 // lwIP lock held: may s queue n more bytes, in segments of this size?
 static bool fits(const slot_t *s, size_t n, uint32_t seg) {
-    if ((next && next != s) || tcp_sndbuf(s->pcb) < n)
+    if (tcp_sndbuf(s->pcb) < n)
         return false;
     uint32_t in = space(s), all = 0;
     uint32_t cost = n <= in ? 0 : (uint32_t)((n - in + seg - 1) / seg) * (seg + SEG_EXTRA);
@@ -363,12 +356,6 @@ static size_t io_room(void *io, size_t n) {
             some = n;
         if (some && fits(s, some, seg))
             give = some;
-    }
-    if (give) {
-        if (next == s)
-            next = NULL;
-    } else if (seg && !next && s->sent == s->acked) {
-        next = s;
     }
     cyw43_arch_lwip_end();
     return give;

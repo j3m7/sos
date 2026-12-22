@@ -82,6 +82,7 @@ typedef struct {
     bool open, fin, rst, quiet;         // quiet: it acknowledges nothing by itself
     unsigned owes;                      // segments that came and aren't acknowledged
     unsigned lag;                       // passes an acknowledgement takes to the board, more than 0
+    bool each;                          // acknowledges every segment at once
     uint64_t ack_at;
     uint64_t first_at, last_at;         // when the first and the last of the data came
     char data[70000];
@@ -123,7 +124,7 @@ static err_t nif_output(struct netif *n, struct pbuf *p, const ip4_addr_t *dst) 
     if (n_data || (flags & TCP_FIN)) {
         bool full = n_data >= (c->mss < c->wnd / 2 ? c->mss : c->wnd / 2);
         c->owes += full ? 1 : 0;
-        uint64_t at = fake_now + (c->owes >= 2 || (flags & TCP_FIN) ? 0 : 40000) + c->lag * 5000;
+        uint64_t at = fake_now + (c->owes >= (c->each ? 1 : 2) || (flags & TCP_FIN) ? 0 : 40000) + c->lag * 5000;
         if (!c->ack_at || at < c->ack_at)
             c->ack_at = at;
     }
@@ -476,8 +477,39 @@ TEST(everybody_gets_a_turn) {
     }
 }
 
-// Alone, no client waits for its own delayed acknowledgement but at the end of the file: 60 KB in
-// passes of 5 ms, a chunk in each other pass at worst.
+// The one that asks last sits among three that keep their share full, in each place, with each
+// timing, and with clients that acknowledge every segment or every second: its turn comes soon.
+TEST(the_last_to_ask_gets_its_turn) {
+    static const uint16_t mss[][3] = {{1460, 1460, 1460}, {1460, 1460, 536}, {1460, 536, 536}};
+    for (unsigned k = 0; k < 2 * 3 * 4 * 27; k++) {
+        unsigned last = k / 3 % 4, lags = k / 12 % 27;
+        begin();
+        for (int i = 0; i < 4; i++)
+            dial(i, i == (int)last ? 1460 : mss[k % 3][(i - (i > (int)last)) % 3], 65535);
+        passes(1);
+        for (int i = 0; i < 4; i++) {
+            if (i == (int)last)
+                continue;
+            cl[i].lag = 1 + lags % 3;
+            lags /= 3;
+            cl[i].each = k >= 3 * 4 * 27;
+            say(&cl[i], GET_BIG);
+            passes(1);
+        }
+        passes(8);
+        say(&cl[last], GET_BIG);
+        uint64_t asked = fake_now;
+        passes(120);
+        if (!cl[last].first_at || cl[last].first_at > asked + 150000)
+            fprintf(stderr, "case %u: %d ms\n", k,
+                    cl[last].first_at ? (int)((cl[last].first_at - asked) / 1000) : -1);
+        CHECK(cl[last].first_at && cl[last].first_at <= asked + 150000);
+        end();
+    }
+}
+
+// Alone, no client waits for its own delayed acknowledgement but at the end of the file, and not
+// after the head either: 60 KB in passes of 5 ms, a chunk in each.
 TEST(no_waiting_for_late_acknowledgements) {
     static const uint16_t mss[] = {1460, 1440, 1380, 1000, 536};
     for (size_t k = 0; k < sizeof(mss) / sizeof(*mss); k++) {
@@ -489,9 +521,9 @@ TEST(no_waiting_for_late_acknowledgements) {
         seconds(5);
         CHECK(got(&cl[0], "HTTP/1.1 200 ", big));
         uint64_t chunks = sizeof(big) / (2u * mss[k]) + 1;
-        if (cl[0].last_at - t0 > chunks * 10000 + 150000)
+        if (cl[0].last_at - t0 > chunks * 5000 + 30000)
             fprintf(stderr, "mss %u: %u ms\n", mss[k], (unsigned)((cl[0].last_at - t0) / 1000));
-        CHECK(cl[0].last_at - t0 <= chunks * 10000 + 150000);
+        CHECK(cl[0].last_at - t0 <= chunks * 5000 + 30000);
         end();
     }
 }
@@ -584,6 +616,7 @@ TEST_MAIN(
     RUN(waiting_with_many_buffers);
     RUN(small_segments);
     RUN(everybody_gets_a_turn);
+    RUN(the_last_to_ask_gets_its_turn);
     RUN(no_waiting_for_late_acknowledgements);
     RUN(one_gone_away);
     RUN(no_memory);
