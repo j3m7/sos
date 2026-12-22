@@ -552,6 +552,18 @@ the Wi-Fi chip's VBUS sense pin. Nothing else uses the ADC; each reading selects
 - `sensors.c` (the conversions, text, lowest and highest, when to log, the scratch register
   form) has no hardware in it and is unit tested on the host.
 
+## Clocks (`clocks.c`, `clocks_board.c`)
+`clocks` shows what every clock runs at, the most its chip is rated for, and what it is divided
+from (docs/design/clocks.md; step 1 of its §9: nothing is set here yet).
+
+- `clocks.c` is the text and the arithmetic, tested on the host (`tests/test_clocks.c`), with the
+  limits in `clocks.h`.
+- `clocks_board.c` reads the hardware: `sys`, `peri`, `usb` and `adc` through the frequency counter;
+  the flash's and the PSRAM's dividers from the QMI's timing registers, which the boot ROM and
+  `hardware_psram` set; the card's from `sdcard_counters()`; Wi-Fi's from the driver's build-time
+  divider, so a build that makes it dynamic or fractional stops here with an `#error`.
+- `ref` can't be measured: the counter counts against it.
+
 ## Pin owners (`pins.c`)
 
 Who uses each GPIO pin (#442), in one place: `pin` (`shell/pin_cmd.c`) shows each pin's owner

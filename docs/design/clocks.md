@@ -1,7 +1,9 @@
 # Clocks: one command for all of them: design note
 
-Status (2026-12-22): **proposed, nothing built.** §2 lists the decisions for the user. The figures
-in §3 are from test builds on dev-3 (a Pico Plus 2 W), at the stock 1.10 V.
+Status (2026-12-22): **decided; step 1 of §9 is built** (`clocks`, reading only, without the
+"asked" column, which comes with the first clock that can be set). The user took all of §2's
+decisions as recommended on 2026-12-22. The figures in §3 are from test builds on dev-3 (a Pico
+Plus 2 W), at the stock 1.10 V.
 
 ## 1. The problem
 
@@ -17,7 +19,7 @@ them, with one command to read and set them: `clocks`.
 
 ## 2. Decisions
 
-| # | Question | Recommended |
+| # | Question | Decision |
 |---|---|---|
 | 1 | What can be set | `sys`, `sd`, `psram`, `wifi`. The rest are shown only (§4) |
 | 2 | Which system clocks | A fixed list, 150, 200 and 218 MHz, on the Plus 2 W; 150 only on the Pico 2 W until it is tested. The voltage stays at 1.10 V and can't be set |

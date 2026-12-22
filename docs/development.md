@@ -468,7 +468,7 @@ tools/board/lock.sh release --who NAME
 checks the same, and refuses a test-account file others can read (chmod 600).
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
-  `net`, `temp`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
+  `net`, `temp`, `clocks`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
   `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
   `sos.http`).
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must

@@ -1,0 +1,31 @@
+NAME
+    clocks - what the chip, its memories, the card and Wi-Fi run at
+
+SYNOPSIS
+    clocks
+
+DESCRIPTION
+    One line for each clock: what it runs at now, the most its chip is rated
+    for, and what it comes from. A clock divided from another names it with the
+    divider: 'sys / 3'. One over its rating says 'OVER ITS LIMIT'.
+
+        sys     the processor cores and the chip's memory
+        flash   the bus to the flash chip, where the firmware is
+        psram   the bus to the PSRAM (Pico Plus 2 W only)
+        wifi    the bus to the Wi-Fi chip
+        peri    what the SD card's bus and the serial port are divided from
+        sd      the bus to the SD card; before a card has been started, the
+                most it will be given (a board with a card slot only)
+        usb     USB, always 48 MHz
+        adc     the analog inputs, always 48 MHz
+        ref     the crystal
+
+    sys, peri, usb and adc are measured against the crystal, which takes a few
+    milliseconds. The others can't be measured: they are worked out from the
+    divider in use. A crystal that is off shows in none of them; the 'clocks'
+    check of 'health' compares it with another oscillator.
+
+    'sd speed' changes the SD card's clock.
+
+SEE ALSO
+    health, sd, uptime, temp, power

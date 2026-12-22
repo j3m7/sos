@@ -329,6 +329,8 @@ set(SOS_SOURCES
     src/core/rngmaster.c
     src/core/rngmaster_board.c
     src/core/hwtest.c
+    src/core/clocks.c
+    src/core/clocks_board.c
     src/core/statecheck.c
     src/core/statecheck_board.c
     src/core/bgcheck.c
