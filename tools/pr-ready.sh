@@ -146,7 +146,7 @@ firmware=false tests=false csrc=false man=false
 for f in "${changed[@]}"; do
     case $f in
         src/* | config/* | CMakeLists.txt | cmake/* | lib/* | CMakePresets.json) firmware=true ;;&
-        src/* | tests/* | config/* | lib/* | cmake/*) tests=true ;;&
+        src/* | tests/* | config/* | lib/* | cmake/* | tools/host/*) tests=true ;;&
         src/*.c | src/*.h | tools/host/*.c) csrc=true ;;&
         man/*) man=true ;;
     esac

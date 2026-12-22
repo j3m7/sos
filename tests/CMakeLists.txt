@@ -42,7 +42,7 @@ endif()
 # memory); glibc's _FORTIFY_SOURCE=3 checks the copy against the field's size, and
 # -fsanitize=bounds checks indexes into arrays with a known size. -O2, because Fortify needs
 # the optimizer to know object sizes. Not with ASan: the two replace the same functions. CI runs
-# it on every PR (.github/workflows/ci.yml, job "fortify"); test_fortify checks it is active.
+# it on every PR that changes C or the build (.github/workflows/ci.yml, job "fortify"); test_fortify checks it is active.
 option(SOS_TEST_FORTIFY "Build with _FORTIFY_SOURCE=3 and -fsanitize=bounds (SOS_TEST_SANITIZE=OFF)" OFF)
 if (SOS_TEST_FORTIFY)
     if (SOS_TEST_SANITIZE)
@@ -863,6 +863,8 @@ if (BASH_EXE)
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
     # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
+    # tools/tidy-changed.sh: which sources a change checks.
+    add_test(NAME tidy_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-changed-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
