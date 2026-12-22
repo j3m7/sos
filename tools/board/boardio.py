@@ -142,7 +142,7 @@ def slot_holder_answer(who, board, lock=None, timeout=None):
         return f"lock.sh holder --board {board} didn't run: {e}", False
     if st.returncode == 3:
         return f"{board} is free: take the slot first: tools/board/lock.sh take --who {who!r} " \
-               "--expect <time>", True
+               "--expect <time> --note <test>", True
     holder = st.stdout.strip()
     if st.returncode != 0 and not holder:
         return f"lock.sh holder --board {board} failed (status {st.returncode}): " \
