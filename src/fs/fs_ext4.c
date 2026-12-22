@@ -1460,7 +1460,7 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
         if (err != FS_OK)
             return err;
         call_start();
-        group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
+        group_join(GROUP_FREES, FS_EXT4_RESERVE);   // it holds two blocks before it asks
         return call_end(group_joined(ext4_dir_rm(path_a), 0), true);
     }
     bool is_long = false;

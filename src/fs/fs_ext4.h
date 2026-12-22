@@ -90,12 +90,15 @@ uint32_t fs_ext4_removal_refused(void);
 // Pico 2 W's 64 KB, so there a group is committed before them: a mkdir in a full directory five
 // deep takes 53 KB, a create that splits a large directory's index between 53 and 57, and the
 // delete of a file spread over five block groups 48.5. Two kinds change few blocks whatever the
-// card holds, and may join a group that has left them less: a short write (26 KB measured, into a
-// fragmented file) and one inode's mode, owner or time (13 KB). With one reserve for all of them a
+// card holds, and may join a group that has left them less: a short write (39 KB on a full card
+// whose free blocks are scattered, into a file whose extent tree is two deep; 26 into a fragmented
+// file otherwise) and one inode's mode, owner or time (13 KB). An rmdir takes 44 KB but holds two
+// blocks before it asks, which with the largest reserve is past the 64 KB: it asks for
+// FS_EXT4_RESERVE. With one reserve for all of them a
 // group had no room there, and each 4 KB of a copy was committed by itself.
 // Tests: each_kind_of_call_fits_its_reserve, a_spread_file_is_removed_under_the_boards_budget.
 #define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
-#define FS_EXT4_RESERVE_WRITE (36u * 1024u)
+#define FS_EXT4_RESERVE_WRITE (44u * 1024u)
 #define FS_EXT4_RESERVE_INODE (24u * 1024u)
 #define FS_EXT4_SHORT_WRITE   8192u         // a longer write may take blocks from many groups
 

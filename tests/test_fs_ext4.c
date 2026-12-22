@@ -41,7 +41,7 @@
 #include "test.h"
 
 #define IMAGE_BYTES (16u << 20)         // one block group
-#define LARGE_BYTES (640u << 20)        // five: a_spread_file_is_removed_under_the_boards_budget
+#define LARGE_BYTES (640u << 20)        // five (large_card())
 
 static ramdisk_t rd;
 static uint8_t *formatted;
@@ -1667,7 +1667,7 @@ TEST(each_kind_of_call_fits_its_reserve) {
     kind_fits("rename", kind_rename, 200, FS_EXT4_RESERVE_JOIN);
     kind_fits("inode", kind_inode, 200, FS_EXT4_RESERVE_INODE);
     kind_fits("remove", kind_remove, 200, FS_EXT4_RESERVE_JOIN);
-    kind_fits("rmdir", kind_rmdir, 200, FS_EXT4_RESERVE_JOIN);
+    kind_fits("rmdir", kind_rmdir, 200, FS_EXT4_RESERVE);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -2894,10 +2894,45 @@ TEST(writes_share_commits_under_the_boards_budget) {
     CHECK_EQ(fsck(), 0);
 }
 
-// A file with a piece in each of five block groups, removed on the Pico 2 W's budget while a group
-// holds other changes: its blocks' bitmaps, one a group, are all changed in one transaction, 48.5
-// KB. With 40 KB set aside for a delete the card went read-only.
-TEST(a_spread_file_is_removed_under_the_boards_budget) {
+// Every call that joins a group has room for itself in the Pico 2 W's 64 KB, whatever it holds
+// when it asks: none is refused, with grouping on or off. (An rmdir holds two blocks by then, and
+// at 58 KB was refused every time.)
+static void joining_calls_have_room(fs_ext4_group_mode_t mode) {
+    setup_grouped(mode, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    fs_file_t f;
+    size_t n;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d/e"), FS_OK);
+    CHECK_EQ(fs_open(&f, &FS_USER, "/d/f", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&f, big, 4096, &n), FS_OK);
+    CHECK_EQ(fs_write(&f, big, 100000, &n), FS_OK);
+    CHECK_EQ(fs_seek(&f, 150000), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/d/f", 0600), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/d/f", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/d/f", 1600000000), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/d/f", "/d/g", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/d/e", "/h", 0), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/h"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/d/g"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/d"), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+TEST(no_joining_call_is_refused_under_the_boards_budget) {
+    joining_calls_have_room(FS_EXT4_GROUP_SYNC);
+    joining_calls_have_room(FS_EXT4_GROUP_OFF);
+}
+
+// A card of five block groups in place of the usual one, mounted, grouping off; the usual one's
+// for large_card_done().
+static ramdisk_t large_card(void) {
     setup();
     fill_big();
     fs_unmount();
@@ -2909,6 +2944,22 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
     fs_why_t why = { 0 };
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
     mount_or_die();
+    return small;
+}
+
+static void large_card_done(ramdisk_t small) {
+    ramdisk_close(&rd);
+    rd = small;
+    fs_ext4_device_t d = device(test_params);
+    fs_ext4_attach(&d);
+    mount_or_die();
+}
+
+// A file with a piece in each of five block groups, removed on the Pico 2 W's budget while a group
+// holds other changes: its blocks' bitmaps, one a group, are all changed in one transaction, 48.5
+// KB. With 40 KB set aside for a delete the card went read-only.
+TEST(a_spread_file_is_removed_under_the_boards_budget) {
+    ramdisk_t small = large_card();
     char path[32];
     fs_file_t log, fill;
     size_t n;
@@ -2939,11 +2990,62 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
     ext4_mem_set_budget(0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
-    ramdisk_close(&rd);
-    rd = small;
-    d = device(test_params);
-    fs_ext4_attach(&d);
-    mount_or_die();
+    large_card_done(small);
+}
+
+// A write of two blocks to a full card whose free blocks are one in each block group, into a file
+// of so many extents that their tree is two deep, joining a group of five changed blocks: 39 KB.
+// At 36 KB the card went read-only.
+TEST(a_scattered_write_fits_under_the_boards_budget) {
+    ramdisk_t small = large_card();
+    char path[32];
+    fs_file_t t, u, f;
+    size_t n;
+    CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&u, &FS_USER, "/u", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (int i = 0; i < 1359; i++) {
+        CHECK_EQ(fs_write(&t, big, 4096, &n), FS_OK);
+        CHECK_EQ(fs_write(&u, big, 4096, &n), FS_OK);
+    }
+    for (int i = 0; i < 80; i++) {
+        snprintf(path, sizeof path, "/s%03d", i);
+        CHECK_EQ(write_file(path, "", 0), FS_OK);
+    }
+    for (int k = 0; k < 5; k++) {
+        snprintf(path, sizeof path, "/hole%d", k);
+        CHECK_EQ(write_file(path, big, 4096), FS_OK);
+        snprintf(path, sizeof path, "/after%d", k);         // keeps the hole one block long
+        CHECK_EQ(write_file(path, big, 4096), FS_OK);
+        snprintf(path, sizeof path, "/fill%d", k);
+        CHECK_EQ(fs_open(&f, &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        for (int i = 0; i < 236 && k < 4; i++)
+            CHECK_EQ(fs_write(&f, big, sizeof big, &n), FS_OK);
+        for (size_t chunk = sizeof big; k == 4 && chunk >= 4096; chunk /= 2)
+            while (fs_write(&f, big, chunk, &n) == FS_OK)
+                ;
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+    for (int k = 0; k < 5; k++) {
+        snprintf(path, sizeof path, "/hole%d", k);
+        CHECK_EQ(fs_remove(&FS_USER, path), FS_OK);
+    }
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_SYNC, 256, FS_EXT4_GROUP_MS, 8 });
+    ext4_mem_set_budget(64u * 1024u);
+    for (int i = 0; i < 80; i += 16) {
+        snprintf(path, sizeof path, "/s%03d", i);
+        CHECK_EQ(fs_set_mode(&FS_USER, path, 0600), FS_OK);
+    }
+    CHECK_EQ(fs_write(&t, big, 8192, &n), FS_OK);
+    CHECK_EQ(n, 8192);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    CHECK_EQ(fs_close(&t), FS_OK);
+    CHECK_EQ(fs_close(&u), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
 }
 
 // decision 32's sweep again with calls that join: every allocation of each call and of the
@@ -3503,7 +3605,9 @@ TEST_MAIN(
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
+    RUN(no_joining_call_is_refused_under_the_boards_budget);
     RUN(a_spread_file_is_removed_under_the_boards_budget);
+    RUN(a_scattered_write_fits_under_the_boards_budget);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);
     RUN(grouped_commit_failing_at_a_nonjoining_calls_start);

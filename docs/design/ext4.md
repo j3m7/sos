@@ -1829,8 +1829,9 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       dev-1 ran at 91 KB/s, the speed with grouping off. And 48 KB was less than some calls
       need, found on the host: a `mkdir` in a full directory five deep (53 KB), a create that
       splits the index of a directory of 5,400 long names (53 to 57), the delete of a file
-      spread over five block groups (48.5). A call that joins now asks for 58 KB, but a write of
-      up to 8 KB asks for 36 (26 measured) and a mode, owner or time for 24 (13 measured), so a
+      spread over five block groups (48.5). A call that joins now asks for 58 KB, but an `rmdir` for 48
+      (it holds two blocks before it asks), a write of up to 8 KB for 44 (39 measured, on a
+      full card with its free blocks scattered) and a mode, owner or time for 24 (13 measured), so a
       file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
       from the group before it.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
