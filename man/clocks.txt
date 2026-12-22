@@ -14,8 +14,9 @@ DESCRIPTION
         psram   the bus to the PSRAM (Pico Plus 2 W only)
         wifi    the bus to the Wi-Fi chip; 'off' if the chip didn't start
         peri    what the SD card's bus and the serial port are divided from
-        sd      the bus to the SD card; with no card, what the next one gets (a
-                board with a card slot only)
+        sd      the bus to the SD card (a board with a card slot only). With
+                the card unmounted, what it last ran at; before the first one
+                since boot, what that one gets
         usb     USB, always 48 MHz
         adc     the analog inputs, always 48 MHz
         ref     the crystal

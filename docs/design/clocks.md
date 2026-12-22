@@ -122,9 +122,9 @@ flash:
 
 - **A trial passes** after 180 s up, the glitch detector's own measure of a stable run, if the Wi-Fi
   chip's driver started: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
-- **If the driver doesn't start** in a trial, the board resets at once, and so comes back at 150 MHz:
-  it would otherwise run on with no way in but the console. A network that can't be joined isn't
-  counted, as that is seldom the clock.
+- **If the driver doesn't start** at any clock but 150 MHz, in a trial or on a `good` one, `tried` is
+  saved and the board resets at once, and so comes back at 150 MHz: it would otherwise run on with no
+  way in but the console. A network that can't be joined isn't counted, as that is seldom the clock.
 - **`reboot` during a trial** saves `new` again: asked for, so not a failure.
 - **`tried` stays**, across reboots and power cycles, until `clocks sys` is given again. `clocks`
   and `health` show it: "sys: 218 MHz didn't pass its trial: running at 150".
