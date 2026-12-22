@@ -2,14 +2,14 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // An archive's entries made into files and directories on the card, for the commands that read
-// one (`tar x`, files/tar.c): docs/design/archives.md §6.3 to §6.5. The archive comes from
+// one (`tar x`, files/tar.c; `unzip`, files/unzip.c): docs/design/archives.md §6.3 to §6.5. The archive comes from
 // elsewhere, so what an entry may do is decided here, once: its name, what is in its way, its
 // .part file, its date and its mode. Reading the archive, listing it and the job are the caller's.
 //
 // A run: the extract_t zeroed in the caller's job, its fields up to the line filled in, and
 // extract_init(). For each entry that is a file or a directory: `entry` filled in, then
 // extract_entry(); if out_open is set the entry is a file to write: extract_write() for each
-// piece of its data, then extract_file_end().
+// piece of its data, then extract_file_end(), or extract_file_drop() if the data was bad.
 // extract_skip() says and counts an entry the caller won't extract. At the end, or a stop:
 // extract_end(), extract_summary(), extract_free().
 
@@ -58,7 +58,7 @@ typedef struct {
     bool dir;                       // a directory, else a regular file
     bool dated;                     // mtime is known (UTC seconds); else the extraction's time
     int64_t mtime;
-    uint16_t mode;                  // bits of 07777
+    uint16_t mode;                  // bits of 07777: the caller's default if the archive has none
 } extract_entry_t;
 
 typedef struct {
@@ -75,6 +75,7 @@ typedef struct {
     extract_entry_t entry;          // the current entry, set before extract_entry()
     unsigned files, dirs, skipped;
     uint64_t bytes;                 // file data written
+    uint64_t wrote;                 // of it, the current file's
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
@@ -109,6 +110,9 @@ const char *extract_write(extract_t *x, const void *data, size_t n);
 
 // The open file's data is all written: closed, dated and put in place, or skipped, saying why.
 void extract_file_end(shell_t *sh, extract_t *x);
+
+// The open file's data is bad: closed and deleted, and the entry skipped, saying why.
+void extract_file_drop(shell_t *sh, extract_t *x, const char *why);
 
 // "<cmd>: <name>: <why>", and the entry counted as skipped.
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);

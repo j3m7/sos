@@ -1587,7 +1587,8 @@ provisioning can write; the target writes a valid CRC around the fuzzed bytes), 
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
 tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
-each input is decoded in one piece and in pieces, which must agree) and `tar` (what `tar tf` and
+each input is decoded in one piece and in pieces, which must agree), `unzip` (the whole command,
+listing and extracting, on any archive) and `tar` (what `tar tf` and
 `tar xf` read, the same way; every name the extraction rules accept must stay under the target
 directory).
 

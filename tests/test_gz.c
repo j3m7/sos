@@ -367,6 +367,33 @@ TEST(output_names_follow_gnu_gunzip) {
     CHECK(!gz_output_name("123456789012.tgz", out, sizeof(out)));        // .tar doesn't fit
 }
 
+// Deflate data alone (a .zip entry's): it ends where it ends, what follows isn't taken, and a
+// reset starts the next stream.
+TEST(raw_deflate_ends_by_itself) {
+    static const uint8_t in[] = {0x4b, 0x4c, 0x4a, 0x06, 0x00, 'P', 'K'};     // "abc", then more
+    gz_t g;
+    CHECK(gz_init_raw(&g));
+    for (int pass = 0; pass < 2; pass++) {
+        const uint8_t *p = in;
+        size_t left = sizeof(in), n = 0;
+        uint8_t buf[16];
+        CHECK(gz_feed(&g, &p, &left, buf, sizeof(buf), &n));
+        CHECK(n == 3 && !memcmp(buf, "abc", 3));
+        CHECK_EQ(g.state, GZ_ENDED);
+        CHECK_EQ(left, 2);
+        CHECK(!gz_pending(&g));
+        CHECK(gz_finish(&g));
+        CHECK(gz_reset(&g));
+        p = in;
+        left = 3;
+        CHECK(gz_feed(&g, &p, &left, buf, sizeof(buf), &n));
+        CHECK(!gz_finish(&g));              // cut
+        CHECK(gz_reset(&g));
+    }
+    gz_end(&g);
+    CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);
+}
+
 TEST_MAIN(
     RUN(each_fixture_decodes_as_gnu_gzip_says_in_one_piece);
     RUN(every_piece_size_decodes_the_same);
@@ -377,4 +404,5 @@ TEST_MAIN(
     RUN(magic_split_across_calls_and_a_cut_magic);
     RUN(a_reset_decodes_the_same_again);
     RUN(output_names_follow_gnu_gunzip);
+    RUN(raw_deflate_ends_by_itself);
 )

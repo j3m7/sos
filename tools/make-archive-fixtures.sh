@@ -8,6 +8,8 @@
 # The tar fixtures in tests/data/archives/tar/, made with GNU tar and bsdtar when installed (each
 # skipped with a note when not) and python3's tarfile for what tar won't write: what
 # tests/test_tar_parse.c and tests/test_tar.c read (src/files/tar_parse.c, tar).
+# The zip fixtures in tests/data/archives/zip/, made with python3's zipfile and bsdtar: what
+# tests/test_unzip.c extracts, and the seeds of the unzip fuzz target.
 #
 #   tools/make-archive-fixtures.sh
 #
@@ -165,4 +167,41 @@ fi
 # documents each.
 python3 -I "$(pwd)/tools/craft-tar.py" "$tout"
 
-ls -l "$out" "$tout"
+# The same tree without its long names as .zip: python's zipfile into a file (sizes in the local
+# headers) and into a pipe (after the data, stream.zip), and bsdtar's.
+zout=$out/zip
+mkdir -p "$zout"
+python3 -I - "$out" "$zout" <<'EOF'
+import io, os, sys, zipfile
+src, zout = sys.argv[1:]
+text = open(os.path.join(src, "text.txt"), "rb").read()[:10000]
+rnd = open(os.path.join(src, "random.bin"), "rb").read()[:3000]
+class Pipe(io.RawIOBase):
+    def __init__(self): self.data = bytearray()
+    def writable(self): return True
+    def write(self, b): self.data += b; return len(b)
+def fill(z):
+    for name, data, how in (("dir/", b"", zipfile.ZIP_STORED),
+                            ("dir/lines.txt", text, zipfile.ZIP_DEFLATED),
+                            ("dir/random.bin", rnd, zipfile.ZIP_STORED),
+                            ("dir/sub/empty", b"", zipfile.ZIP_DEFLATED)):
+        i = zipfile.ZipInfo(name, (2026, 3, 4, 5, 6, 6))
+        i.create_system = 3
+        i.external_attr = (0o40755 << 16 | 16) if name.endswith("/") else 0o100644 << 16
+        i.compress_type = how
+        z.writestr(i, data)
+with zipfile.ZipFile(os.path.join(zout, "python.zip"), "w") as z:
+    fill(z)
+p = Pipe()
+with zipfile.ZipFile(p, "w") as z:
+    fill(z)
+open(os.path.join(zout, "stream.zip"), "wb").write(p.data)
+EOF
+if command -v bsdtar >/dev/null; then
+    (cd "$t" && TZ=UTC bsdtar --uid 0 --gid 0 --format=zip -cf - \
+        dir/lines.txt dir/random.bin dir/sub) > "$zout/bsdtar.zip"
+else
+    echo "make-archive-fixtures: bsdtar not installed: its zip fixture not made" >&2
+fi
+
+ls -l "$out" "$tout" "$zout"
