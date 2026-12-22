@@ -241,12 +241,30 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
 
 // --- helpers ---------------------------------------------------------------------------------
 
+void files_put_name(shell_t *sh, int err, const char *name) {
+    void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
+    for (const char *run = name;; run++) {
+        const char *p = run;
+        while (*p && (unsigned char)*p >= 0x20 && *p != 0x7f)
+            p++;
+        if (p > run)
+            put(sh, run, (size_t)(p - run));
+        if (!*p)
+            return;
+        put(sh, "?", 1);
+        run = p;
+    }
+}
+
 void files_say(shell_t *sh, int err, ...) {
     void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
     va_list ap;
     va_start(ap, err);
     for (const char *p; (p = va_arg(ap, const char *));)
-        put(sh, p, strlen(p));
+        if (!strcmp(p, "\n"))
+            put(sh, p, 1);
+        else
+            files_put_name(sh, err, p);
     va_end(ap);
     put(sh, "\n", 1);
 }

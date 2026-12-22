@@ -134,6 +134,12 @@ extern "C"
 #if SOS_HAVE_FILES
 #define WOLFSSH_SFTP
 #define WOLFSSH_USER_FILESYSTEM
+/* A path in SFTP is Linux's, as on the card (#1426): '/' alone separates and no name is a drive.
+ * wolfSSH's defaults also split at '\\' and take "a:x" for an absolute Windows path, which would
+ * put it in "/" and not in the user's home. */
+#define WOLFSSH_SFTP_DELIM "/"
+#define WOLFSSH_SFTP_IS_DELIM(x) ((x) == '/')
+#define WOLFSSH_SFTP_IS_WINPATH(x, y) 0
 #endif
 /* The largest file offset wolfSSH accepts. Its default is 2 GiB - 1 without SIZEOF_OFF_T 8, which
  * would refuse a SETSTAT size of 2 GiB or more (#676). SOS's file functions take the full 64-bit

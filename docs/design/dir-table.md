@@ -739,7 +739,7 @@ the end, so that is a second S: 2S, which is what #342's host counts show. dev-1
 one S.
 
 The difference is how the test directory was made. `tar xf` writes each file to `<name>.part`
-and renames it into place (`src/files/tar.c` `end_file()`). The first `.part` takes entries 0-4;
+and renames it into place (`src/files/extract.c` `extract_file_end()`). The first `.part` takes entries 0-4;
 its rename puts the name after it, at 5-9, and frees 0-4; the next `.part` takes the hole at 0-4
 again, and so on. After extraction, entries 0-4 are a free run (a 37-character name plus `.part`
 is 42 characters: still 5 entries). `echo x > new` needs 3 entries, `dir_alloc()` finds them in

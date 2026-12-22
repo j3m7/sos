@@ -397,15 +397,11 @@ TEST(a_hash_still_moves_while_someone_types) {
 }
 
 // A '\\' is a byte of a name, so 'a\\b' names the file a\b; the name is said escaped.
-TEST(names_with_backslash_are_escaped_and_control_characters_refused) {
+TEST(names_with_backslash_are_escaped) {
     setup();
     card_add("/a\\b", "abc");
     run("sha256sum 'a\\b'");
     CHECK_OUT("\\" ABC256 "  a\\\\b\n");
-    char line[64];
-    snprintf(line, sizeof(line), "sha256sum 'a%cb'", 0x1b);
-    run(line);
-    CHECK_OUT("sha256sum: a?b: name has control characters\n");
 }
 
 // #554 (F072): the setup's refusals fail the command, so `sha256sum -c missing | wc` stops its
@@ -448,18 +444,20 @@ TEST(files_are_opened_as_the_shell) {
     CHECK(cred_shell == &sh);
 }
 
-// Decision 25 (docs/design/ext4.md §12): a name with ':' is "invalid name", where FatFs read a
-// drive prefix and said its own text (FR_INVALID_DRIVE). The outcome is the same: the name is
-// said and not hashed, not counted missing, and a -c list that doesn't open fails the command.
-TEST(a_name_with_a_colon_is_an_invalid_name) {
+// ':' and control characters are a name's bytes (#1426): hashed, and the list made checks. The
+// list holds the name's bytes; a message or a -c result shows a control character as '?'.
+TEST(a_name_with_a_colon_or_a_control_character_is_hashed) {
     setup();
-    run("sha256sum a:b abc");
-    CHECK_OUT("sha256sum: a:b: invalid name\n" ABC256 "  abc\n");
-    setup();
-    failed_calls = 0;
-    run("sha256sum -c a:b");
-    CHECK_OUT("sha256sum: a:b: invalid name\n");
-    CHECK_EQ(failed_calls, 1);
+    card_add("/a:b", "abc");
+    card_add("/a\x1b\xff", "abc");
+    card_add("/a\rb", "abc");
+    run("sha256sum a:b a\x1b\xff");
+    CHECK_OUT(ABC256 "  a:b\n" ABC256 "  a\x1b\xff\n");
+    card_add("/L", ABC256 "  a:b\n" ABC256 "  a\x1b\xff\n\\" ABC256 "  a\\rb\n");
+    run("sha256sum -c L");
+    CHECK_OUT("a:b: OK\na?\xff: OK\n\\a\\rb: OK\n3 OK\n");
+    run("sha256sum x:\x1b");
+    CHECK_OUT("sha256sum: x:?: no such file\n");
 }
 
 TEST(a_read_error_is_said) {
@@ -724,7 +722,7 @@ TEST(check_escaped_names) {
     card_add("/a\\b", "abc");
     card_add("/SUMS", "\\" ABC256 "  a\\\\b\n\\" ABC256 "  new\\nline\n");
     run("sha256sum -c SUMS");
-    CHECK_OUT("\\a\\\\b: OK\n\\new\\nline: unsafe path\n1 OK, 1 unsafe\n");
+    CHECK_OUT("\\a\\\\b: OK\n\\new\\nline: missing\n1 OK, 1 missing\n");
 }
 
 TEST(check_long_lines_are_said) {
@@ -741,7 +739,7 @@ TEST(check_list_from_a_file_name_with_control_characters_is_shown_safely) {
     setup();
     card_add("/SUMS", ABC256 "  a\x1b[2Jb\n");
     run("sha256sum -c SUMS");
-    CHECK_OUT("a?[2Jb: unsafe path\n0 OK, 1 unsafe\n");
+    CHECK_OUT("a?[2Jb: missing\n0 OK, 1 missing\n");
 }
 
 TEST(check_ctrl_c_says_stopped) {
@@ -844,10 +842,10 @@ TEST_MAIN(
     RUN(ctrl_c_stops_hashing_a_pipe);
     RUN(a_big_file_is_hashed_over_many_steps);
     RUN(a_hash_still_moves_while_someone_types);
-    RUN(names_with_backslash_are_escaped_and_control_characters_refused);
+    RUN(names_with_backslash_are_escaped);
     RUN(a_read_error_is_said);
     RUN(files_are_opened_as_the_shell);
-    RUN(a_name_with_a_colon_is_an_invalid_name);
+    RUN(a_name_with_a_colon_or_a_control_character_is_hashed);
     RUN(setup_refusals_fail_the_command);
     RUN(output_waits_for_room);
     RUN(an_output_with_little_room_is_enough);

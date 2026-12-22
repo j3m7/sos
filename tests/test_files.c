@@ -1818,35 +1818,34 @@ TEST(the_commands_change_a_protected_path_as_the_console) {
     CHECK(!card_has("/sys/e"));
 }
 
-// Decision 25 (docs/design/ext4.md §4.2): a path with ':' or a control character is "invalid
-// name" from the layer, in every command, where FatFs read a ':' as a drive prefix (its own text
-// about drives) and ended the path at a control character. Nothing is made or changed.
-TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+// A name is its bytes, as on Linux (#1426): ':', control characters and invalid UTF-8 name files
+// and directories in every command. The shorter name FatFs cut such a path to is another file.
+TEST(a_colon_or_a_control_character_is_a_names_byte) {
     setup();
     failed_calls = 0;
     run("mkdir a:b");
-    CHECK_OUT("mkdir: a:b: invalid name\n");
-    CHECK(!card_has("/a:b"));
-    run("cat a:b");
-    CHECK_OUT("cat: a:b: invalid name\n");
-    run("ls a:b");
-    CHECK_OUT("ls: a:b: invalid name\n");
-    run("mv plain p:q");
-    CHECK_OUT("mv: plain to /p:q: invalid name\n");
-    CHECK(card_has("/plain"));
-    run("cp plain c:d");
-    CHECK_OUT("cp: c:d: invalid name\n");
-    CHECK(!card_has("/c:d.part") && !card_has("/c:d"));
-    run("cd a:b");
-    CHECK_OUT("cd: a:b: no such directory\n");
+    CHECK(card_has("/a:b"));
+    run("cp plain a:b/c:d");
+    CHECK(card_has("/a:b/c:d") && !card_has("/a:b/c:d.part"));
+    run("mv a:b/c:d p:q");
+    CHECK(card_has("/p:q") && !card_has("/a:b/c:d"));
     run("mkdir x\001y");
-    CHECK_OUT("mkdir: x\001y: invalid name\n");
-    CHECK(!card_has("/x") && !card_has("/x\001y"));
-    CHECK_EQ(failed_calls, 7);
-    const char *why = NULL;                 // `> a:b`
-    CHECK(pipe_file_open(&sh, "/a:b", false, fs_card_id(), &why) == NULL);
-    CHECK(why && !strcmp(why, "invalid name"));
-    CHECK(!card_has("/a:b"));
+    CHECK(card_has("/x\001y") && !card_has("/x"));
+    run("cp plain \xff\xc3");
+    CHECK(card_has("/\xff\xc3"));
+    run("cd a:b");
+    CHECK(!strcmp(sh.cwd, "/a:b"));
+    run("cd /");
+    CHECK_EQ(failed_calls, 0);
+    run("cat x:y");
+    CHECK_OUT("cat: x:y: no such file\n");
+    CHECK_EQ(failed_calls, 1);
+    const char *why = NULL;                 // `> r:s`
+    pipe_file_t *pf = pipe_file_open(&sh, "/r:s", false, fs_card_id(), &why);
+    CHECK(pf != NULL);
+    if (pf)
+        CHECK(pipe_file_close(pf) == NULL);
+    CHECK(card_has("/r:s"));
 }
 
 static char tab_names[8][32];
@@ -1887,7 +1886,7 @@ TEST(tab_lists_a_directory_through_the_layer) {
 
 TEST_MAIN(
     RUN(the_commands_change_a_protected_path_as_the_console);
-    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(tab_lists_a_directory_through_the_layer);
     RUN(file_command_errors_are_messages);
     RUN(shared_refusals_are_messages_and_fail_the_command);

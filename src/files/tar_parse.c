@@ -398,9 +398,8 @@ const char *tar_name_clean(const char *name, char *out, size_t n, bool *stripped
             return "name too long";
         memcpy(comp, start, clen);
         comp[clen] = '\0';
-        const char *why = path_name_check(comp);
-        if (why)
-            return strcmp(why, "too long") ? "not a valid name" : "name too long";
+        if (path_name_check(comp))
+            return "name too long";         // all it can say here: not empty, no '/', no dots
         if (len + (len ? 1 : 0) + clen + 1 > n)
             return "name too long";
         if (len)

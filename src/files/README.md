@@ -381,11 +381,11 @@ over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 
 ## `sums_parse.c`: checksum lists (pure C, host tested and fuzzed)
 
-How a name is shown (GNU's `\` escape for `\n` and `\\`; other control characters as `?`), a
-list split into lines of up to 4 KB (`line <n>: too long` beyond), each line parsed (GNU text and
+How a name is shown (GNU's `\` escape for `\n`, `\r` and `\\`; other control
+characters as `?`, but as they are in a hash line), a list split into lines of up to 4 KB (`line <n>: too long` beyond), each line parsed (GNU text and
 binary, the escape form, BSD with the command's own tag, hex of either case and the right
 length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/`; a name is its
-bytes, so `...` and `.. ` are names), no `:` or control character. `tests/test_sums_parse.c`; fuzz target `sums`.
+bytes, so `...` and `.. ` are names). `tests/test_sums_parse.c`; fuzz target `sums`.
 
 ## `gzip.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
 
@@ -433,7 +433,7 @@ includes, no SOS warnings).
   caller says so with `shell_bigjob_busy()` (`busy: <command> is running in another shell`, or
   `in job <n>` / `in the foreground` when one of this shell's jobs holds it).
 
-## `tar.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
+## `tar.c`, `extract.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
 
 [Design](../../docs/design/archives.md) §6.
 
@@ -450,8 +450,12 @@ includes, no SOS warnings).
   `tests/fuzz/fuzz_tar.c` checks that any input reads the same in pieces and that every name
   the rules accept stays under the target.
 - **`tar.c`:** the command, as a shell job: each step reads 4 KB, inflates into 4 KB when the
-  archive starts with gzip's magic (`gz.c`), feeds the parser, or writes an entry's data to its
-  `<name>.part`, until `STEP_US`. Each file is renamed into place by `files_install_part()`
+  archive starts with gzip's magic (`gz.c`), feeds the parser, or hands an entry or its data to
+  `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
+  over ext4.
+- **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, so
+  that `unzip` (#1505) can use the same rules; `tar x` is its one caller today. A file's data goes
+  to its `<name>.part`. Each file is renamed into place by `files_install_part()`
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
@@ -460,8 +464,8 @@ includes, no SOS warnings).
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
   dated a directory again afterwards, ext4.md decision 21). An entry whose date the parser
-  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
-  over the card in memory, and again over ext4.
+  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` tests it
+  through `tar x`.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back
@@ -602,12 +606,12 @@ when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 
   and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so
   `//sys/x` and `/docs/../sys/x` are protected. `..` is read both ways: as `path_resolve()` goes
   up and as FatFs stayed put on exFAT, which has no `..` entries; that only refuses more.
-- **Fails closed:** a path too long to check, or one with a `:` or a control character (names the
-  layer refuses), counts as protected.
-- **`path_name_check()`** checks one name that came from outside (the name a download's URL
-  suggests, each component of a name in a tar archive) before anything is created under it: not empty,
-  `.` or `..`, no `/`, `:` or control characters (C1 too), valid UTF-8, at most 255
-  bytes. `\`, `"*<>?|` and a space or dot at the end are a name's bytes like any other.
+- **Fails closed:** a path too long to check counts as protected.
+- **`path_name_check()`** checks one name a user or an archive gives (each component of a name in
+  a tar archive) before anything is created under it, by Linux's rules (#1426): not empty, `.` or
+  `..`, no `/`, at most 255 bytes. Every other byte is a name's.
+- **`path_remote_name_check()`** is for a name a server or a sender suggests (a download's URL, a
+  mail attachment, an IMAP folder): the same, and no control characters (C0, DEL, C1).
 
 ## `bigjob.c`: one archive job at a time (pure C, host tested)
 

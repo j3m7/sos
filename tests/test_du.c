@@ -443,22 +443,24 @@ TEST(du_big_slow_and_stopped) {
     big_and_stopped();
 }
 
-// Decision 25 (docs/design/ext4.md §12): a path with ':' or a control character is "invalid
-// name", over every backend (FatFs read a drive in the ':' and cut the path at the control
-// character). The argument fails as a missing one does.
+// ':' and control characters are a name's bytes (#1426): counted, and a missing one is missing.
 static void odd_names(void) {
     card();
-    dir("/d");
+    dir("/a:b");
+    put("/a:b/d\x01", 1000);
     run("du a:b");
-    CHECK_OUT("du: a:b: invalid name\n");
-    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(failed_calls, 0);
+    CHECK(strstr(out, "a:b") != NULL);
     run("du d\x01");
-    CHECK_OUT("du: d\x01: invalid name\n");
     CHECK_EQ(failed_calls, 1);
+    CHECK(strstr(out, "d?: ") != NULL && strstr(out, "invalid name") == NULL);
+    dir("/x\n4 KB\tetc");                    // can't pass for a line of its own
+    run("du /");
+    CHECK(strstr(out, "/x?4 KB?etc\n") != NULL);
     card_end();
 }
 
-TEST(du_a_colon_or_a_control_character_is_an_invalid_name) {
+TEST(du_a_colon_or_a_control_character_is_a_names_byte) {
     odd_names();
 }
 
@@ -470,5 +472,5 @@ TEST_MAIN(
     RUN(du_lines_and_arguments);
     RUN(du_reports_what_it_cannot_read);
     RUN(du_big_slow_and_stopped);
-    RUN(du_a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(du_a_colon_or_a_control_character_is_a_names_byte);
 )

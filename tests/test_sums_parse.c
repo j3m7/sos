@@ -29,8 +29,8 @@ static const uint8_t empty_digest[32] = {
 // --- names as printed --------------------------------------------------------------------------
 
 TEST(plain_names_are_shown_as_they_are) {
-    CHECK_EQ(sums_name_flags("pkg-1.2.tar.gz"), 0);
-    CHECK_EQ(sums_name_flags("dir/a file"), 0);
+    CHECK(!sums_name_escaped("pkg-1.2.tar.gz"));
+    CHECK(!sums_name_escaped("dir/a file"));
     CHECK_EQ(sums_name_len("dir/a file"), 10);
     CHECK(sums_name_char('a') == NULL);
     CHECK(sums_name_char(' ') == NULL);
@@ -38,20 +38,21 @@ TEST(plain_names_are_shown_as_they_are) {
 }
 
 TEST(newline_and_backslash_are_escaped) {
-    CHECK_EQ(sums_name_flags("a\nb"), SUMS_NAME_ESCAPED);
-    CHECK_EQ(sums_name_flags("a\\b"), SUMS_NAME_ESCAPED);
+    CHECK(sums_name_escaped("a\nb"));
+    CHECK(sums_name_escaped("a\rb"));
+    CHECK(sums_name_escaped("a\\b"));
+    CHECK(!strcmp(sums_name_char('\r'), "\\r"));
     CHECK(!strcmp(sums_name_char('\n'), "\\n"));
     CHECK(!strcmp(sums_name_char('\\'), "\\\\"));
     CHECK_EQ(sums_name_len("a\nb\\c"), 7);
 }
 
-TEST(other_control_characters_are_flagged_and_shown_as_marks) {
-    CHECK_EQ(sums_name_flags("a\x1b[2Jb"), SUMS_NAME_CONTROL);
-    CHECK_EQ(sums_name_flags("a\tb"), SUMS_NAME_CONTROL);
-    CHECK_EQ(sums_name_flags("a\x7f"), SUMS_NAME_CONTROL);
-    CHECK_EQ(sums_name_flags("\r\n"), SUMS_NAME_CONTROL | SUMS_NAME_ESCAPED);
+TEST(other_control_characters_are_shown_as_marks) {
+    CHECK(!sums_name_escaped("a\x1b[2Jb"));
+    CHECK(!sums_name_escaped("a\tb"));
+    CHECK(!sums_name_escaped("a\x7f"));
     CHECK(!strcmp(sums_name_char('\x1b'), "?"));
-    CHECK(!strcmp(sums_name_char('\r'), "?"));
+    CHECK(!strcmp(sums_name_char('\t'), "?"));
     CHECK_EQ(sums_name_len("\x1b[m"), 3);
 }
 
@@ -281,27 +282,27 @@ TEST(relative_names_are_safe) {
     CHECK(sums_name_safe("caf\xc3\xa9"));
 }
 
-TEST(absolute_dotdot_drive_and_control_names_are_unsafe) {
+TEST(absolute_and_dotdot_names_are_unsafe) {
     CHECK(!sums_name_safe("/etc/f"));
     CHECK(!sums_name_safe(".."));
     CHECK(!sums_name_safe("../f"));
     CHECK(!sums_name_safe("a/../../f"));
     CHECK(!sums_name_safe("a/.."));
-    CHECK(!sums_name_safe("0:/f"));
     // A name is its bytes: '\' is a name's, and so are "..." and ".. " (no dot or space dropped).
     CHECK(sums_name_safe("\\f"));
     CHECK(sums_name_safe("a\\..\\f"));
     CHECK(sums_name_safe("a/.. /f"));
     CHECK(sums_name_safe("..."));
     CHECK(sums_name_safe(". ./f"));
-    CHECK(!sums_name_safe("a\nb"));
-    CHECK(!sums_name_safe("a\x01"));
+    CHECK(sums_name_safe("0:/f"));
+    CHECK(sums_name_safe("a\nb"));
+    CHECK(sums_name_safe("a\x01"));
 }
 
 TEST_MAIN(
     RUN(plain_names_are_shown_as_they_are);
     RUN(newline_and_backslash_are_escaped);
-    RUN(other_control_characters_are_flagged_and_shown_as_marks);
+    RUN(other_control_characters_are_shown_as_marks);
     RUN(lines_split_at_newlines_in_any_block_size);
     RUN(an_empty_list_has_no_lines);
     RUN(a_line_of_the_limit_is_kept_and_a_longer_one_skipped);
@@ -316,5 +317,5 @@ TEST_MAIN(
     RUN(bsd_form_that_is_bad);
     RUN(a_line_of_the_limit_parses);
     RUN(relative_names_are_safe);
-    RUN(absolute_dotdot_drive_and_control_names_are_unsafe);
+    RUN(absolute_and_dotdot_names_are_unsafe);
 )

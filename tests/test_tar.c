@@ -838,7 +838,7 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
     CHECK_HAS("  /abs.txt\n");
-    CHECK_HAS("  ctl?.txt  (not a valid name)\n");
+    CHECK_HAS("  ctl?.txt\n");              // extracted by its bytes, shown safely
     CHECK_HAS("  cdev  (character device skipped)\n");
     CHECK_HAS("  bdev  (block device skipped)\n");
     CHECK_HAS("/../../long-up.txt  (unsafe path)\n");
@@ -877,9 +877,9 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: ../evil.txt: unsafe path\n");
     CHECK_HAS("tar: removing leading / from names\n");
     CHECK_HAS("tar: ok/../../up.txt: unsafe path\n");
-    CHECK_HAS("tar: bad:name.txt: not a valid name\n");
-    CHECK_HAS("tar: ctl?.txt: not a valid name\n");
-    CHECK_NOT("trail.");                    // a name is its bytes: a trailing dot is the name's,
+    CHECK_NOT("not a valid name");          // a name is its bytes: ':' and controls are the name's,
+    CHECK(card_has("/t/bad:name.txt"));
+    CHECK_NOT("trail.");                    // a trailing dot too,
     CHECK_NOT("slash.txt");                 // and '\' a byte of it ("back\..\slash.txt": one name)
     CHECK_HAS("tar: hl: link skipped (SOS makes no links)\n");
     CHECK_HAS("tar: sl: link skipped (SOS makes no links)\n");
@@ -888,7 +888,7 @@ TEST(xf_safety_rules) {
     CHECK_HAS("tar: fifo: FIFO skipped\n");
     CHECK_HAS("/../../long-up.txt: unsafe path\n");
     CHECK_NOT("README.TXT");
-    CHECK_HAS("9 files, 3 directories, 10 skipped: ");    // same.txt twice
+    CHECK_HAS("11 files, 3 directories, 8 skipped: ");    // same.txt twice
     CHECK(card_text("/t/README.TXT", "second\n"));
     CHECK(card_text("/t/abs.txt", "abs\n"));
     CHECK(card_text("/t/ok/x/y.txt", "y\n"));
@@ -1787,23 +1787,21 @@ TEST(x_and_c_change_a_protected_path_as_the_console) {
     check_released();
 }
 
-// Decision 25 (docs/design/ext4.md §12): a path with ':' (FatFs's drive prefix) or a control
-// character (where FatFs ended the path) is an invalid name, refused before the card is asked.
-TEST(a_colon_or_a_control_character_is_an_invalid_name) {
+// ':' and control characters are a name's bytes (#1426): the archive's own name, -C's, and the
+// names stored and extracted.
+TEST(a_colon_or_a_control_character_is_a_names_byte) {
     setup();
-    card_mk("/m.txt", false, "m", 1);
-    run("tar xf a:b.tar");
-    CHECK_HAS("tar: a:b.tar: invalid name\n");
+    card_mk("/Foo::Bar.3pm", false, "m", 1);
+    card_mk("/c\001\xff", false, "c", 1);
+    run("tar cf a:b.tar Foo::Bar.3pm c\001\xff");
+    CHECK(card_has("/a:b.tar") && !card_has_part());
+    card_mk("/out:x", true, "", 0);
+    run("tar xf a:b.tar -C out:x");
+    CHECK_HAS("2 files, 0 directories, 0 skipped: ");
+    CHECK(card_text("/out:x/Foo::Bar.3pm", "m"));
+    CHECK(card_text("/out:x/c\001\xff", "c"));
     run("tar tf a\001.tar");
-    CHECK_HAS("tar: a\001.tar: invalid name\n");
-    run("tar cf a:b.tar m.txt");
-    CHECK_HAS("tar: a:b.tar.part: invalid name\n");
-    CHECK(!card_has("/a:b.tar") && !card_has_part());
-    card_mk("/out", true, "", 0);
-    run("tar xf m.tar -C out:x");
-    CHECK_HAS("tar: out:x: no such directory\n");
-    run("tar cf m.tar -C out:x m.txt");
-    CHECK_HAS("tar: out:x: no such directory\n");
+    CHECK_HAS("tar: a\001.tar: no such file\n");
     check_released();
 }
 
@@ -2862,7 +2860,7 @@ TEST_MAIN(
     RUN(xf_ignores_an_mtime_past_the_cards_range);
     RUN(cf_stops);
     RUN(x_and_c_change_a_protected_path_as_the_console);
-    RUN(a_colon_or_a_control_character_is_an_invalid_name);
+    RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(xf_draws_a_progress_line_on_a_terminal);
     RUN(no_progress_line_without_a_terminal_with_v_into_a_pipe_or_listing);
     RUN(cf_draws_a_progress_line_and_says_its_rate);

@@ -367,16 +367,10 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
     return FS_OK;
 }
 
-// The paths every backend refuses alike (ext4.md §15, decision 25): one not absolute, and one
-// with a control character, DEL or ':' (FatFs read a ':' as a drive and cut a path at a control
-// character; the refusal stays). Every other byte is a name's: '/' alone separates.
+// The path every backend refuses alike (ext4.md §15, decision 25): one not absolute. Every byte
+// but '/' and the NUL is a name's, as on Linux (#1426).
 static bool path_ok(const char *path) {
-    if (*path != '/')
-        return false;
-    for (const unsigned char *p = (const unsigned char *)path; *p; p++)
-        if (*p < 0x20 || *p == 0x7F || *p == ':')
-            return false;
-    return true;
+    return *path == '/';
 }
 
 static bool flags_valid(unsigned flags) {

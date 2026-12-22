@@ -483,11 +483,11 @@ TEST(name_rules) {
         {"/../etc", NULL, "unsafe path", true},
         {"a/..", NULL, "unsafe path", false},
         {"...", "...", NULL, false},                         // a name is its bytes
-        {"a/b:c", NULL, "not a valid name", false},
+        {"a/b:c", "a/b:c", NULL, false},
         {"a\\..\\b", "a\\..\\b", NULL, false},                // one name: '\' isn't a separator
         {"trail ", "trail ", NULL, false},
-        {"x\x01", NULL, "not a valid name", false},
-        {"bad\xff", NULL, "not a valid name", false},
+        {"x\x01\n", "x\x01\n", NULL, false},
+        {"bad\xff", "bad\xff", NULL, false},
         {"q?", "q?", NULL, false},
         {"caf\xc3\xa9/ok", "caf\xc3\xa9/ok", NULL, false},
     };

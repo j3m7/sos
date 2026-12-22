@@ -273,16 +273,18 @@ TEST(open_errors) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/d", FS_O_WRITE | FS_O_CREATE), FS_ISDIR);
     CHECK_EQ(fs_open(&f, &FS_USER, "/", FS_O_READ), FS_INVAL);
     CHECK_EQ(fs_open(&f, &FS_USER, "d/f", FS_O_READ), FS_INVAL);      // not absolute
-    // The console: for FS_USER the write check refuses a path it can't read (FS_ACCES) first.
-    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a:b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x01b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    CHECK_EQ(fs_open(&f, &FS_ROOT, "/a\x7f" "b", FS_O_WRITE | FS_O_CREATE), FS_INVAL);
-    // A name is its bytes: dots alone, the characters FAT refused and '\' are names like others.
-    static const char *const plain[] = {"/...", "/a*b", "/\"<>?|", "/a\\b"};
+    // A name is its bytes, as on Linux (#1426): dots alone, the characters FAT refused, ':', '\',
+    // control characters and invalid UTF-8 are names like others.
+    static const char *const plain[] = {"/...", "/a*b", "/\"<>?|", "/a\\b", "/a:b", "/0:", "/a\x01" "b",
+                                        "/a\nb", "/a\x7f" "b", "/\xff\xc3", "/\xc2\x9b"};
     for (size_t i = 0; i < sizeof plain / sizeof plain[0]; i++) {
         CHECK_EQ(fs_open(&f, &FS_USER, plain[i], FS_O_WRITE | FS_O_CREATE), FS_OK);
         CHECK_EQ(fs_close(&f), FS_OK);
+        fs_stat_t st;                       // and listed as given
+        CHECK_EQ(fs_stat(&FS_USER, plain[i], &st), FS_OK);
+        CHECK(!strcmp(st.name, plain[i] + 1));
     }
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_NOENT);       // none was cut to "a"
     CHECK_EQ(fs_open(&f, &FS_USER, "\\a", FS_O_READ), FS_INVAL);      // not absolute
     char longname[300] = "/";
     memset(longname + 1, 'n', 256);
@@ -532,8 +534,8 @@ TEST(directories_named_by_themselves) {
     CHECK(!strcmp(st.name, "d") && st.id.ino == d.id.ino);
     CHECK_EQ(fs_stat(&FS_USER, "/x/..", &st), FS_NOPATH);
     CHECK_EQ(fs_stat(&FS_USER, "/d/f/..", &st), FS_NOTDIR);
-    CHECK_EQ(fs_stat(&FS_USER, "/a:b", &st), FS_INVAL);
-    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_NOENT);         // a name like any other
+    CHECK_EQ(fs_stat(&FS_USER, "/a:b", &st), FS_NOENT);         // names like any other
+    CHECK_EQ(fs_stat(&FS_USER, "/a*b", &st), FS_NOENT);
 }
 
 // An open to append without FS_O_CREATE: a missing file isn't made, a directory is refused, and

@@ -21,13 +21,16 @@ const char *path_basename(const char *path);
 // Append "/<name>" to the directory `dir` (absolute, normalized) in `out`; false if too long.
 bool path_join(const char *dir, const char *name, char *out, size_t n);
 
-// Check one file name (a single component, as UTF-8) that came from outside, such as the name a
-// download's URL suggests, before anything is created under it. Returns NULL if it can be
-// created as given, or why not: empty, "." or "..", a '/', a ':' or control characters (C1 too;
-// the layer refuses ':' and controls, decision 25), invalid UTF-8, or over 255 bytes (ext4's
-// limit, which the layer refuses as FS_NAMETOOLONG). A '\\', one of "*<>?| and a space or dot at
-// the end are a name's bytes like any other.
+// Check one file name (a single component) that a user or an archive gives, before anything is
+// created under it. Returns NULL if it can be created as given, or why not, by Linux's rules
+// (#1426): empty, "." or "..", a '/', or over 255 bytes (ext4's limit, which the layer refuses as
+// FS_NAMETOOLONG). Every other byte is a name's: ':', control characters, invalid UTF-8.
 const char *path_name_check(const char *name);
+
+// The same for a name a remote server or a sender suggests (a download's URL, a mail attachment,
+// an IMAP folder), which nobody here chose: control characters (C0, DEL, C1 as UTF-8 or as a
+// byte alone) are refused too, as wget and mail clients keep them out.
+const char *path_remote_name_check(const char *name);
 
 // The protected paths (docs/design/fs-layout.md §3, core/cardpaths.h), whose changes by root are
 // recorded (files_note_change(); permissions.md §7: a list of what to record, no longer a rule,
@@ -48,9 +51,8 @@ const char *path_name_check(const char *name);
 // path_resolve() would: '/' alone separates, "." is followed, ".." is taken both as going up
 // (path_resolve()) and as staying where it is (as FatFs read it on exFAT, which had no ".."
 // entries; kept to be conservative: "/sys/../x" is protected, refusing more, never less), and
-// names match byte for byte ("/SYS", "/sys." and "/sys\\a" are other names, not protected). Also
-// true (refuse) for paths too long to check, for any ':' and for any control character (names
-// the layer refuses, decision 25).
+// names match byte for byte ("/SYS", "/sys.", "/sys:", "/sys\\a" and "/sys\x01" are other names, not
+// protected). Also true (refuse) for paths too long to check.
 bool path_is_protected(const char *path);
 
 // Is `path` an entry in the log directory (/sys/log/<name>) as the card resolves it: the same
