@@ -131,8 +131,33 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   name: give it the long form (`lua <file>`, `sh <file>`), as a schedule shouldn't change meaning
   when a file is added to a `bin`.
 - **`/var/bin`** is root's: `sd format` makes it, and only root puts files there. `/home/<name>/bin`
-  is made by its user. An app of several files, a user's own modules and Tab completion of
-  names are not built yet; `docs/design/run-by-name.md` has the plan.
+  is made by its user. An app of several files and a user's own modules are not built yet;
+  `docs/design/run-by-name.md` has the plan.
+
+### Finding what is there
+
+```sh
+which plot ls nox y
+# plot: /var/bin/plot (lua)
+# ls: built-in
+# nox: /home/alice/bin/nox (not marked to run)
+# y: not found
+```
+
+- **`which <name>...`** says what each name runs, for whoever types it, with the lookup the
+  command line makes: `ls: built-in`, `plot: /var/bin/plot (lua)`, `x: /home/alice/bin/x (sh)`,
+  `y: not found`. A file that is found but may not run says why: `(not marked to run)` (`chmod
+  +x`), `(unknown interpreter '/usr/bin/env lua')`, `(can't be read: permission denied)`, and
+  `(lua, not allowed: ls -l /sys/bin/lua)` when Lua's gate refuses the caller (`man sd`). It
+  never mounts a card; with none, a name that isn't a built-in is `not found`. The status is
+  failed if any name is not found.
+- **Tab** on the first word completes the built-ins and the names in the caller's `bin`
+  directories that the caller may run: marked to run for them, and for a Lua app, passing Lua's
+  gate. After a Lua app's name, Tab completes file names, as after `lua`; after a `|`, it offers
+  the Lua apps. It reads at most 64 names of each directory, only those that start with what
+  is typed, and never mounts a card.
+- **`help`** ends with `apps:` and the same names, sorted, a built-in's name left out. With no
+  card or no app, there is no such line.
 
 ## Background scripts and autorun
 

@@ -11,5 +11,13 @@ DESCRIPTION
     SSH session) are not listed. For the full story on a command, 'man
     <command>'.
 
+    The list ends with "apps:" and the names of the scripts you may run by
+    their name ('man intro'): those in /home/<you>/bin and /var/bin that are
+    marked to run for you, and for a Lua script, that Lua's gate lets you
+    start. They are sorted, and a name that is also a built-in is left out.
+    With no card, or no script, there is no "apps:" line. At most 64 names
+    of each directory are looked at; a longer list ends in "...". 'which
+    <name>' says what a name runs. Tab completes the same names.
+
 SEE ALSO
-    intro, man
+    intro, man, which
