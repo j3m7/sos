@@ -341,7 +341,7 @@ static void show(shell_t *sh) {
 static void set_sys(shell_t *sh, unsigned mhz) {
     sos_config_t *c = settings();
     c->sys_clock = clocks_sys_store(mhz, CLOCKS_NEW);
-    if (running_mhz == mhz && settled && !on_trial)
+    if (running_mhz == mhz && settled && !on_trial && wifi_chip_up())
         c->sys_clock = clocks_sys_store(mhz, CLOCKS_GOOD);      // it is running, and passed
     on_trial = on_trial && running_mhz == mhz;
     shell_save_settings(sh);

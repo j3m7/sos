@@ -130,7 +130,8 @@ flash:
 - **If the chip hasn't started** after 180 s at any clock but 150 MHz, in a trial or on a `good` one,
   after the retries `net/wifi.c` makes, `tried` is saved and the board resets, and so comes back at 150 MHz: it would otherwise run on with no
   way in but the console. A network that can't be joined isn't counted, as that is seldom the clock.
-- **`reboot` or `poweroff` during a trial** saves `new` again: asked for, so not a failure.
+- **`reboot` or `poweroff` during a trial** saves `new` again: asked for, so not a failure. After a
+  plain `poweroff` the board may run on; that run is no longer judged, and the next boot is the trial.
 - **`tried` stays**, across reboots and power cycles, until `clocks sys` is given again. `clocks`
   ("218 MHz failed"), the `clocks` check of `health` (WARN) and the log show it. The first boot after
   the failure also logs why, from the marker below.
