@@ -60,6 +60,7 @@ The Hazard3 RISC-V core is documented in the RP2350 datasheet (Processor subsyst
 | PCF8523-datasheet.pdf | NXP PCF8523 real-time clock (I2C) | Adafruit-hosted copy |
 | adalogger-pcb/Adafruit PiCowbell Adalogger.sch | Eagle schematic | https://github.com/adafruit/Adafruit-PiCowbell-Adalogger-PCB |
 | CYW43439-datasheet.pdf | Infineon/Cypress CYW43439 Wi-Fi/Bluetooth chip (002-30348 Rev *B; newer revisions may exist) | https://www.farnell.com/datasheets/3758304.pdf |
+| APS6404L-3SQR-datasheet.pdf | AP Memory APS6404L-3SQR 8 MB quad-SPI PSRAM (Rev. 2.7, 2024-01-05), the chip on the Pico Plus 2 W (its schematic: APS6404L-3SQR-ZR): commands, timing; at 3.3 V the clock limit is 109 MHz, 84 MHz for bursts that cross a 1 KB page | https://www.apmemory.com/cn/downloadFiles/032411212009597427 |
 
 ## Not included (registration or click-through required)
 - Armv8-M Architecture Reference Manual (Arm DDI0553): https://developer.arm.com/documentation/ddi0553/latest

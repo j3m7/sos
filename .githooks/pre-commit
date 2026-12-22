@@ -23,8 +23,8 @@ if ! bash "$(git rev-parse --show-toplevel)/tools/lint-keys.sh" --cached; then
     exit 1
 fi
 
-# The manual pages: man/pages.tar.gz and docs/commands.md are built from man/*.txt by
-# tools/man-bundle.sh, and `man install` downloads the archive from GitHub as committed.
+# The manual pages: they are well formed, and docs/commands.md is what tools/man-bundle.sh builds
+# from man/*.txt. (man/pages.tar.gz is rebuilt for a release only.)
 if grep -qE '^(man/|docs/commands\.md$|tools/man-bundle\.sh$|tools/man-docs\.py$)' <<<"$staged"; then
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
@@ -33,8 +33,8 @@ if grep -qE '^(man/|docs/commands\.md$|tools/man-bundle\.sh$|tools/man-docs\.py$
     if ! out=$(bash "$tmp/tools/man-bundle.sh" --check 2>&1); then
         echo "$out" >&2
         echo >&2
-        echo "pre-commit: the manual pages' generated files don't match the staged pages." >&2
-        echo "Run tools/man-bundle.sh, then git add man/pages.tar.gz docs/commands.md." >&2
+        echo "pre-commit: the manual pages are wrong, or docs/commands.md doesn't match them." >&2
+        echo "Run tools/man-bundle.sh, then git add docs/commands.md." >&2
         exit 1
     fi
 fi

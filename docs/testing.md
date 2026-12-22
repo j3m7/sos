@@ -95,13 +95,12 @@ If `main` has moved since that CI run, look at what it gained (`git log -p HEAD.
 
 - **Unrelated:** merge. Neither side changes a function, type, format or build setting the other
   uses, and no file is changed on both sides. `main`'s own CI run tests the result.
-- **The same file on both sides, in `tests/`, `tools/`, `docs/`, the justfile or a `.md` outside
-  `src/`, `config/` and `lib/`:** merge on the CI run you have if git merges it without a
-  conflict, you have read both edits and neither depends on the other, and the affected tests
-  pass on the merged result. For that, merge `main` in locally, run them
-  (`just test -R '<names>'`), and don't push the merge.
-- **The same file on both sides, anywhere else** (`src/`, `config/`, `lib/`, the build files), or
-  a conflict: related.
+- **The same file on both sides, in `tests/`, `tools/`, `docs/`, the justfile or any `.md`:**
+  merge on the CI run you have if git merges it without a conflict, you have read both edits and
+  neither depends on the other, and the affected tests pass on the merged result. For that, merge
+  `main` in locally, run them (`just test -R '<names>'`), and don't push the merge.
+- **The same file on both sides, anywhere else** (sources, configuration, libraries, the build
+  files), or a conflict: related.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
 
 `just pr-ready` warns when `main` has moved, and fails on a conflict or a file changed on both

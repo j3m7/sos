@@ -252,6 +252,8 @@ static void check_line(void *ctx, const char *text)
     }
 }
 
+bool ramdisk_check_light;
+
 int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len)
 {
     static fscheck_t c;
@@ -268,7 +270,17 @@ int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len)
     c.buf = &buf;
     c.volume_sectors = rd->bytes / 512;
     c.force = force;
+    c.tables = NULL;
+    c.tables_len = 0;
+    if (!ramdisk_check_light) {
+        size_t need = fscheck_tables_bytes(&c);
+        c.tables = need ? malloc(need) : NULL;
+        if (c.tables)
+            memset(c.tables, 0xA5, need);
+        c.tables_len = c.tables ? need : 0;
+    }
     fscheck_result_t r = fscheck_run(&c);
+    free(c.tables);
     if (r == FSCHECK_REFUSED)
         check_line(&ctx, c.why);
     return r == FSCHECK_DONE ? (int)c.problems : -1;

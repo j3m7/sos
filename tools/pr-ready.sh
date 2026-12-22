@@ -148,7 +148,6 @@ else
     while IFS= read -r f; do
         both+=" $f"
         case $f in
-            src/* | config/* | lib/*) strict+=" $f" ;;
             tests/* | tools/* | docs/* | *.md | justfile) ;;
             *) strict+=" $f" ;;
         esac
@@ -216,7 +215,7 @@ else
     note SKIP "features-fast" "no firmware change"
 fi
 if $man; then
-    step "man archive" tools/man-bundle.sh --check
+    step "man pages" tools/man-bundle.sh --check
 fi
 
 # 3. What comes next.

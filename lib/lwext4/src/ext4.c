@@ -233,6 +233,16 @@ static int ext4_room_to_add(struct ext4_fs *fs, uint32_t inodes,
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether `dir` can count another
+ * subdirectory: EMLINK when that would reach EXT4_LINK_MAX, where
+ * ext4_fs_inode_links_count_inc() sets the volume's dir_nlink feature, which
+ * SOS's volumes don't have. A count of 1 is that feature's "too many". */
+static int ext4_room_for_subdir(struct ext4_inode_ref *dir)
+{
+	uint32_t links = ext4_inode_get_links_cnt(dir->inode);
+	return links == 1 || links + 1 >= EXT4_LINK_MAX ? EMLINK : EOK;
+}
+
 /* Changed by SOS: the path's components from here on (a create makes each
  * one that is missing). */
 static uint32_t ext4_path_parts(const char *path)
@@ -1302,6 +1312,8 @@ static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
 			if (!room_checked) {
 				uint32_t n = ext4_path_parts(path);
 				r = ext4_room_to_add(fs, n, n);
+				if (r == EOK && (!is_goal || ftype == EXT4_DE_DIR))
+					r = ext4_room_for_subdir(&ref);
 				if (r != EOK)
 					break;
 				room_checked = true;
@@ -1526,6 +1538,9 @@ static int ext4_create_hardlink(const char *path,
 
 			/* Changed by SOS: as at a create. */
 			r = room ? ext4_room_to_add(&mp->fs, 0, 1) : EOK;
+			if (r == EOK && ext4_inode_is_type(sb, child_ref->inode,
+						EXT4_INODE_MODE_DIRECTORY))
+				r = ext4_room_for_subdir(&ref);
 			if (r != EOK)
 				break;
 

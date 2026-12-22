@@ -270,6 +270,57 @@ TEST(stale_directory_size) {
     fs_closedir(&d);
 }
 
+// The link count of the inode `ino`, in the image of an unmounted card.
+static uint8_t *links_of(uint32_t ino) {
+    const uint8_t *sb = rd.image + 1024;
+    uint32_t per, table, block = 4096;
+    memcpy(&per, sb + 0x28, 4);
+    memcpy(&table, rd.image + block + (ino - 1) / per * 32 + 8, 4);
+    return rd.image + (uint64_t)table * block + (ino - 1) % per * 256 + 0x1A;
+}
+
+static void set_links(const char *path, uint16_t links) {
+    uint32_t ino = 0;
+    struct ext4_inode inode;
+    CHECK_EQ(ext4_raw_inode_fill(path, &ino, &inode), EOK);
+    fs_unmount();
+    memcpy(links_of(ino), &links, 2);
+    mount_or_die();
+}
+
+// A directory with all the subdirectories its link count can hold takes no more, made or moved
+// there: one more would set the volume's dir_nlink flag, and the next mount refuse the card. The
+// count is written into the image: 65,000 real ones take long.
+TEST(a_directory_full_of_subdirectories) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/other"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/other/in"), FS_OK);
+    set_links("/big", EXT4_LINK_MAX - 2);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big/last"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big/more"), FS_NOSPC);
+    CHECK_EQ(fs_rename(&FS_USER, "/other", "/big/other", 0), FS_NOSPC);
+    // Within it too: the new name comes before the old one goes.
+    CHECK_EQ(fs_rename(&FS_USER, "/big/last", "/big/first", 0), FS_NOSPC);
+    CHECK(!exists("/big/more") && !exists("/big/other") && exists("/other/in"));
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(write_file("/big/file", "x", 1), FS_OK);           // a file isn't counted
+    CHECK_EQ(write_file("/f", "x", 1), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/f", "/big/f", 0), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big/last/below"), FS_OK);     // another directory's count
+    CHECK_EQ(fs_remove(&FS_USER, "/big/last/below"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/big/last"), FS_OK);          // and one gone makes room for one
+    CHECK_EQ(fs_rename(&FS_USER, "/other", "/big/other", 0), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big/more"), FS_NOSPC);
+    fs_unmount();
+    mount_or_die();                                             // the card is still SOS's
+    // 1 is ext4's "more than can be counted".
+    set_links("/big", 1);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/big/more"), FS_NOSPC);
+    fs_unmount();
+    mount_or_die();
+}
+
 // --- read-only after an error ---------------------------------------------------------------
 
 // A card that stops taking writes in the middle of a call: the call fails, the card is
@@ -4096,6 +4147,7 @@ TEST_MAIN(
     RUN(failed_extension_keeps_position);
     RUN(the_layer_reports_ext4s_growth);
     RUN(stale_directory_size);
+    RUN(a_directory_full_of_subdirectories);
     RUN(readonly_after_write_failure);
     RUN(readonly_close_of_written_handle);
     RUN(readonly_reads_go_on);

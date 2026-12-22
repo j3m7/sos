@@ -45,7 +45,9 @@ int ramdisk_e2fsck(const ramdisk_t *rd, char *out, size_t out_len);
 bool ramdisk_have_e2fsck(void);
 
 // SOS's own check over the image: the problems it found, or -1 when it refused it or didn't
-// finish. With `out` set, its lines go there (or why it refused).
+// finish. With `out` set, its lines go there (or why it refused). The full check, unless
+// ramdisk_check_light is set.
+extern bool ramdisk_check_light;
 int ramdisk_check(const ramdisk_t *rd, bool force, char *out, size_t out_len);
 
 // The allocator's backend (src/fs/ext4_mem.h) in the tests: every allocation counted in

@@ -6,8 +6,18 @@
 # `man install` downloads from GitHub (#991): a gzipped ustar archive of <topic>.txt files at its
 # top level, as `tar tzf man/pages.tar.gz` lists.
 #
-#   tools/man-bundle.sh          check the pages, rebuild the archive and docs/commands.md
-#   tools/man-bundle.sh --check  check the pages and that both are current (a host test)
+#   tools/man-bundle.sh                  check the pages, rebuild docs/commands.md
+#   tools/man-bundle.sh --check          check the pages and that docs/commands.md is current (a
+#                                        host test); an archive older than the pages is only noted
+#   tools/man-bundle.sh --archive        check the pages, rebuild both: for a release
+#   tools/man-bundle.sh --check-archive  --check, and the archive must be current: the release gate
+#   tools/man-bundle.sh --out FILE       check the pages, write their archive to FILE and change
+#                                        nothing here (tools/man-install.sh)
+#
+# The committed archive is rebuilt for a release only (docs/releasing.md, step 0), not with every
+# page: it is binary, so any two branches that rebuilt it would conflict. In between, `man install`
+# gives the pages as last rebuilt; the firmware has the hash of the archive at its own commit, so
+# the download is accepted all the same.
 #
 # docs/commands.md is generated from the pages by tools/man-docs.py (see there).
 #
@@ -26,15 +36,23 @@
 # built, and the firmware is built with the archive's hash. While the pages are what the
 # archive holds, its date is kept and a rebuild changes nothing; --check reads the date from
 # the archive, needs no git (the pre-commit hook runs it on a copy of the staged files), and
-# refuses an archive with no date (0, as it was built before).
+# --check-archive refuses an archive with no date (0, as it was built before).
 
 set -euo pipefail
+[[ ${1:-} != --out || ${2:-} == /* ]] || set -- --out "$PWD/${2:-}"
 cd "$(dirname "$0")/.."
 # The pages in byte order, whatever the locale (en_US and C sort log.txt and log-*.txt apart).
 export LC_COLLATE=C
 
-check=false
-[[ ${1:-} == --check ]] && check=true
+mode=docs out=''
+case ${1:-} in
+    '') ;;
+    --check) mode=check ;;
+    --check-archive) mode=check-archive ;;
+    --archive) mode=archive ;;
+    --out) mode=out out=${2:?--out needs a file} ;;
+    *) sed -n '/^#   tools\/man-bundle.sh /,/^#$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
 
 status=0
 fail() { echo "$1" >&2; status=1; }
@@ -46,17 +64,35 @@ names=()
 for f in man/*.txt; do
     [[ -e $f ]] || { fail "no pages in man/"; break; }
     [[ $f == man/index.txt ]] && continue       # the sections of docs/commands.md, not a page
-    t=$(basename "$f" .txt)
-    [[ $t =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || fail "$f: the topic must be a command name"
-    [[ $(sed -n 1p "$f") == NAME ]] || fail "$f: line 1 must be NAME"
-    [[ $(sed -n 2p "$f") == "    $t - "?* ]] || fail "$f: line 2 must be '    $t - <description>'"
-    [[ $(tail -c 1 "$f" | od -An -c | tr -d ' ') == '\n' ]] || fail "$f: must end with a newline"
-    LC_ALL=C.UTF-8 awk -v f="$f" '
-        length($0) > 80 { print f ": line " NR " is longer than 80 columns" > "/dev/stderr"; bad = 1 }
-        /\t/            { print f ": line " NR " has a tab" > "/dev/stderr"; bad = 1 }
-        END { exit bad }' "$f" || status=1
-    names+=("$t.txt")
+    names+=("${f#man/}")
 done
+# Every page in one process: a few for each of 80-odd pages took seconds.
+((${#names[@]} == 0)) || python3 -I -c '
+import re, sys
+bad = False
+def fail(text):
+    global bad
+    bad = True
+    print(text, file=sys.stderr)
+for name in sys.argv[1:]:
+    f, t = "man/" + name, name[:-4]
+    if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", t):
+        fail(f"{f}: the topic must be a command name")
+    text = open(f, encoding="utf-8", errors="replace", newline="").read()
+    lines = text.split("\n")
+    if lines[0] != "NAME":
+        fail(f"{f}: line 1 must be NAME")
+    if len(lines) < 2 or not re.match(f"    {re.escape(t)} - .", lines[1]):
+        fail(f"{f}: line 2 must be \x27    {t} - <description>\x27")
+    if not text.endswith("\n"):
+        fail(f"{f}: must end with a newline")
+    for i, line in enumerate(lines, 1):
+        if len(line) > 80:
+            fail(f"{f}: line {i} is longer than 80 columns")
+        if "\t" in line:
+            fail(f"{f}: line {i} has a tab")
+sys.exit(bad)
+' "${names[@]}" || status=1
 n=${#names[@]}
 
 # `man install` tells pages apart by a 32-bit FNV-1a hash of the topic (topic_hash() in
@@ -87,6 +123,7 @@ build() {
 # header), which every entry has. Nothing when there is no archive or it can't be read.
 archive_date() {
     local field
+    gzip -t man/pages.tar.gz 2>/dev/null || return 0
     field=$(gzip -dc man/pages.tar.gz 2>/dev/null | head -c 148 | tail -c 12 | tr -d '\0 ') || true
     [[ $field =~ ^[0-7]+$ ]] && echo $((8#$field))
     return 0
@@ -114,25 +151,36 @@ if ((n)) && [[ -n $date && $date -gt 0 ]]; then
     gzip -dc man/pages.tar.gz 2>/dev/null | cmp -s - "$tmp/pages.tar" && current=true
 fi
 
-if $check; then
-    if [[ $date == 0 ]]; then
-        fail "man/pages.tar.gz has no date: run tools/man-bundle.sh and commit it"
-    elif ! $current; then
-        fail "man/pages.tar.gz is out of date: run tools/man-bundle.sh and commit it"
+if [[ $mode == check* ]]; then
+    if [[ -z $date ]]; then
+        fail "man/pages.tar.gz is missing or damaged: run tools/man-bundle.sh --archive and commit it"
+    elif [[ $date == 0 ]]; then
+        fail "man/pages.tar.gz has no date: run tools/man-bundle.sh --archive and commit it"
+    elif [[ $mode == check-archive ]] && ! $current; then
+        fail "man/pages.tar.gz is out of date: run tools/man-bundle.sh --archive and commit it"
     fi
-    [[ $status == 0 ]] && echo "man: $n pages, archive current (dated $(day "$date"))"
+    if [[ $status == 0 ]] && $current; then
+        echo "man: $n pages, archive current (dated $(day "$date"))"
+    elif [[ $status == 0 ]]; then
+        echo "man: $n pages; the archive is older than they are (a release rebuilds it)"
+    fi
     python3 -I tools/man-docs.py --check || status=1
-else
-    [[ $status == 0 ]] || { echo "not rebuilt: fix the pages first" >&2; exit 1; }
-    if $current; then
-        echo "man/pages.tar.gz: $n pages, unchanged (dated $(day "$date"))"
-    else
-        date=$(new_date) || exit 1
-        build "$date"
-        gzip -9n < "$tmp/pages.tar" > "$tmp/pages.tar.gz"
-        mv "$tmp/pages.tar.gz" man/pages.tar.gz
-        echo "man/pages.tar.gz: $n pages, $(wc -c < man/pages.tar.gz) bytes, dated $(day "$date")"
-    fi
-    python3 -I tools/man-docs.py || status=1
+    exit $status
 fi
+[[ $status == 0 ]] || { echo "not rebuilt: fix the pages first" >&2; exit 1; }
+if [[ $mode == out ]]; then
+    $current || { date=$(new_date) && build "$date"; } || exit 1
+    gzip -9n < "$tmp/pages.tar" > "$out"
+    exit 0
+fi
+if [[ $mode == archive ]] && $current; then
+    echo "man/pages.tar.gz: $n pages, unchanged (dated $(day "$date"))"
+elif [[ $mode == archive ]]; then
+    date=$(new_date) || exit 1
+    build "$date"
+    gzip -9n < "$tmp/pages.tar" > "$tmp/pages.tar.gz"
+    mv "$tmp/pages.tar.gz" man/pages.tar.gz
+    echo "man/pages.tar.gz: $n pages, $(wc -c < man/pages.tar.gz) bytes, dated $(day "$date")"
+fi
+python3 -I tools/man-docs.py || status=1
 exit $status

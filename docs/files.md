@@ -26,6 +26,7 @@ shell, SSH included, and each shell has its own working directory:
 | `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
+| `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
@@ -39,7 +40,7 @@ to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the comma
 writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 [Pipes of bytes](#pipes-of-bytes).
 
-- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip` and `tar` do a
+- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip`, `tar` and `unzip` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole (an
@@ -286,6 +287,17 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
   existing archive is replaced only with `-f`.
 - **Memory:** about 15 KB, plus 56 KB with `z`.
 
+## Zip archives
+
+`unzip -l x.zip` lists an archive and `unzip x.zip` extracts it into the working directory, or into
+`-d <dir>`. An existing file is skipped unless `-o`. The archive must be a file on the card, not a
+pipe: its directory is at its end. That directory is checked before anything is written, so a
+download cut short or an archive whose entries overlap is refused whole; then each file's size and
+CRC-32 are checked, and one that is wrong is deleted while the rest are extracted. Names, links,
+dates and modes follow `tar x`'s rules. Encrypted entries, compression other than deflate, Zip64 and
+archives in several files aren't supported (`man unzip`;
+[design](design/archives.md#11-unzip)).
+
 ## Checking the card
 
 `sd check` (root) checks the file system of a card unmounted with `sd unmount`, on core 1, so
@@ -302,9 +314,15 @@ the card stays unmounted: 'sd mount' mounts it again
 
 It reads what is in use and judges one structure at a time: the groups' counts and bitmaps, every
 inode and where its blocks lie, every directory and the inodes its entries name. Each problem is a
-line (50 at most, then a count) and the command fails. It doesn't find a block two files claim,
-space nothing uses, wrong link counts or a directory cut off from the root: `e2fsck` on a computer
-does. A card whose journal has changes to replay is refused (`sd mount` replays them);
+line (50 at most, then a count) and the command fails. That is the light check, on both boards.
+
+On the Pico Plus 2 W it is the **full check**, and its summary says so. It also finds blocks two files
+hold (and names them), space in use that nothing holds, wrong link counts, files no directory
+names, and directories cut off from the root. It keeps tables for the whole card in PSRAM, about
+2.5 MB for 64 GB; when they don't fit it says so and makes the light check. On the Pico 2 W
+`e2fsck` on a computer finds those.
+
+A card whose journal has changes to replay is refused (`sd mount` replays them);
 `sd check force` checks it as it is, for a card that can't be mounted. The `sd-check` row of
 `health full` repeats the last result.
 

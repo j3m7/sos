@@ -332,8 +332,8 @@ where 0x9B is CSI on 8-bit terminals, and U+0080–U+009F in UTF-8) and invalid 
 ## `shell.c`: the commands
 
 `shell_execute()` looks the command up in the tables `command_tables[]` lists (`shell_cmd_t`,
-shell.h): `commands[]` here, then `files_commands[]`, `sums_commands[]`, `gzip_commands[]` and
-`tar_commands[]` (`files/`), and runs it with its arguments: its words (`runv`) or their join
+shell.h): `commands[]` here, then `files_commands[]`, `sums_commands[]`, `gzip_commands[]`,
+`tar_commands[]` and `unzip_commands[]` (`files/`), and runs it with its arguments: its words (`runv`) or their join
 (`run`). Each entry also lists the words Tab offers after the name. Tab offers commands in
 table order, so `commands[]` is one list in a chosen order, even for commands whose code is
 elsewhere (docs/design/build-features.md §4.1).

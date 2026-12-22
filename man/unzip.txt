@@ -1,0 +1,82 @@
+NAME
+    unzip - list and extract .zip archives on the card
+
+SYNOPSIS
+    unzip -l <archive>
+    unzip [-o] <archive> [-d <dir>]
+
+DESCRIPTION
+    'unzip -l' lists an archive; 'unzip' extracts it into the working
+    directory, or into <dir> with -d (which must exist). Reading never
+    changes the archive.
+
+    The archive is a file on the card: a .zip is read from its directory,
+    which is at its end, so it can't come from a pipe. Save it first:
+
+      sos> fetch https://example.org/pkg.zip
+      sos> unzip -l pkg.zip
+      sos> unzip pkg.zip -d /apps
+
+    Files stored as they are and deflated ones are read, which is what
+    almost every .zip holds. SOS makes no .zip archives; see 'man tar'.
+
+    'unzip -l' prints a line per entry: its type (- file, d directory, l
+    symlink), size, date (in the board's time zone, named, as 'ls' shows
+    dates) and name. An entry that would be skipped has the reason after
+    it in brackets.
+
+OPTIONS
+    -l    list, extract nothing
+    -o    replace existing files. Without it such an entry is skipped with
+          'exists (-o replaces it)'. The old file is moved aside to
+          '<name>.old' until the new one has its name.
+    -d    the directory to extract into
+    -f means something else in other unzips, so it is refused: 'use -o to
+    overwrite'.
+
+SAFETY
+    The whole directory of the archive is checked before anything is
+    created. These are refused, with nothing written:
+    - 'not a zip archive, or its end is missing': a download cut short
+    - 'damaged: ...': an entry outside the archive, a directory that can't
+      be read, or entries that say they hold more data than the archive has
+      (some share theirs, as in a small file made to unpack into a huge one)
+    - archives split over several files
+    - 'Zip64 archives are not supported': a size of 4 GB or more, or more
+      than 65534 entries
+
+    Then each entry follows the rules of 'tar x' (see 'man tar'): names
+    stay under the target directory ('unsafe path' for one with '..', a
+    leading / removed), links are skipped, and files are written to
+    '<name>.part' and renamed at their end. Encrypted entries and other
+    compression methods are skipped, saying so.
+
+    Each file's size and CRC-32 are checked. One that doesn't match is
+    deleted and skipped with the reason, the rest are extracted, and the
+    line counts as failed. A CRC finds damage, not tampering: compare the
+    archive's own checksum for that (see 'man sha256sum').
+
+NAMES AND DATES
+    A name is its bytes. One in an old DOS character set, not UTF-8, is
+    kept as it is and may not show right.
+
+    An entry's date is its UTC time when the archive has one. Otherwise it
+    has only the clock time where it was made, which is read as the
+    board's time zone ('timectl'). An entry with no valid date gets the
+    time of extraction, and unzip says so once.
+
+    Files get the archive's Unix permissions, less group and others' write
+    and any set-uid or set-gid bit; without any, 0644, and directories
+    0755. The owner is whoever extracts.
+
+MEMORY
+    About 62 KB of heap while it extracts, and 8 bytes for each path it
+    makes. It is refused when that would leave less than 64 KB free. One
+    archive command runs at a time across all shells.
+
+    On a terminal one line shows the progress. Ctrl-C, a read error or a
+    full card stops it with the counts so far, then 'stopped: <why>': the
+    current .part is removed and what was extracted stays.
+
+SEE ALSO
+    tar, gunzip, fetch, sha256sum, ls, timectl

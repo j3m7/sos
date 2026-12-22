@@ -26,6 +26,15 @@ q() { "$@" >/dev/null 2>&1; }
 repo=$tmp/repo
 mkdir -p "$repo/tools/release" "$tmp/bin"
 cp "$root/tools/release/gate.sh" "$repo/tools/release/"
+# The pages' check, stood in for: it refuses a commit that has man/stale.
+mkdir -p "$repo/man" "$repo/docs"
+touch "$repo/man/a.txt" "$repo/docs/commands.md" "$repo/tools/man-docs.py"
+cat >"$repo/tools/man-bundle.sh" <<'BUNDLE'
+[[ $1 == --check-archive ]] || exit 2
+[[ ! -e $(dirname "$0")/../man/stale ]] || {
+    echo "man/pages.tar.gz is out of date"; echo "man-docs: docs/commands.md current"; exit 1; }
+echo "man: 1 pages, archive current"
+BUNDLE
 q git init -q "$repo"
 command -v ssh-keygen >/dev/null || { echo "FAIL: release gate test needs ssh-keygen"; exit 1; }
 # Two signing keys: "release", named in main's keys/allowed_signers, and "other", not.
@@ -263,6 +272,22 @@ says "a check still running, a dry run" "not judged in a dry run"
 green
 sed -i 's/^clang-tidy\tcompleted\tsuccess$/clang-tidy\tqueued\t/' "$tmp/runs"
 check "a check queued, a dry run" 0 --dry-run v0.2.0 "$c2"
+# A check that isn't there yet, as clang-tidy until its parts finish: a dry run waits for no one,
+# a real tag is refused; and a check that failed still fails the dry run.
+green
+sed -i '/^clang-tidy\t/d' "$tmp/runs"
+printf 'clang-tidy 1/6\tcompleted\tsuccess\nclang-tidy 2/6\tin_progress\t\n' >>"$tmp/runs"
+check "a check not there yet, a dry run" 0 --dry-run v0.2.0 "$c2"
+says "a check not there yet, a dry run" "\"clang-tidy\" not there yet"
+check "a check not there yet, a real tag" 1 v0.2.0 "$c2"
+says "a check not there yet, a real tag" "\"clang-tidy\" never ran"
+sed -i 's/^features 3\/6\tcompleted\tsuccess$/features 3\/6\tcompleted\tfailure/' "$tmp/runs"
+check "one failed, one not there yet, a dry run" 1 --dry-run v0.2.0 "$c2"
+green
+sed -i '/^clang-tidy\t/d' "$tmp/runs"
+printf 'gate\tin_progress\t\nfuzz ssh\tqueued\t\nhost tests (MSan)\tin_progress\t\n' >>"$tmp/runs"
+check "never ran, only other workflows running" 1 --dry-run v0.2.0 "$c2"
+says "never ran, only other workflows running" "\"clang-tidy\" never ran"
 green
 sed -i 's/^clang-tidy\tcompleted\tsuccess$/clang-tidy\tcompleted\tfailure/' "$tmp/runs"
 check "a failed check, a dry run" 1 --dry-run v0.2.0 "$c2"
@@ -273,6 +298,19 @@ touch "$tmp/runs.error"
 check "the checks can't be read" 1 --dry-run v0.2.0 "$c2"
 says "the checks can't be read" "can't read the checks"
 rm "$tmp/runs.error"
+
+# The manual pages' archive, as the tagged commit has it; a dry run doesn't ask.
+green
+touch "$repo/man/stale"
+cm=$(commit stale-pages)
+g update-ref refs/remotes/origin/main "$cm"
+signed_tag v0.7.0 "$cm" "SOS v0.7.0" "" "Upgrade notes: none."
+check "a page archive out of date" 1 v0.7.0 "$cm"
+says "a page archive out of date" "man/pages.tar.gz is out of date"
+says "a page archive out of date" "(docs/releasing.md, step 0)"
+check "the same, a dry run" 0 --dry-run v0.7.0 "$cm"
+rm "$repo/man/stale"
+check "the working tree's pages don't count" 1 v0.7.0 "$cm"
 
 check "no arguments" 2
 check "one argument" 2 v0.1.0
