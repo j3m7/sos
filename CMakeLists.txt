@@ -492,6 +492,8 @@ set(SOS_SOURCES_FILES
     src/files/tar.c
     src/files/tar_create.c
     src/files/tar_parse.c
+    src/files/unzip.c
+    src/files/zip_parse.c
     src/files/tar_write.c
     # Used only by the card code above (man install, glob, the zone and root bundles, the
     # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).

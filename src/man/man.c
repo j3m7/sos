@@ -15,17 +15,18 @@
 //
 // `man install` fetches one file, man/pages.tar.gz, built from the repository's pages by
 // tools/man-bundle.sh: a gzipped tar of <topic>.txt files (#991). It is taken from the commit the
-// firmware was built from, so the pages match the running firmware; a build that isn't a pushed
-// commit has none to download. The download goes to the card first, and nothing is installed from
-// it until it is complete and the connection is closed: then it is read twice, once to check all
-// of it (gzip's CRC, the tar, each entry against a whitelist) and once to install the pages. A
-// download or an archive that fails installs nothing. Each page is staged in /sys/tmp and moved
-// into place when it is complete (files/stage.h), so a card error or Ctrl-C while the pages are
-// written leaves those before it new and the rest old, and a power cut leaves each page old or
-// new. A complete install keeps the archive as /sys/man.tgz and counts the pages in /sys/man the
-// archive didn't have (a command removed or renamed since, #747). It removes none (#979): `man
-// install --clean`, as root, lists them and removes them once the answer is 'yes'. A
-// partial install neither keeps the archive nor counts or removes anything.
+// firmware was built from: a release's pages match it, and between releases, when the archive
+// isn't rebuilt, they can be older. A build that isn't a pushed commit has none to download. The
+// download goes to the card first, and nothing is installed from it until it is complete and the
+// connection is closed: then it is read twice, once to check all of it (gzip's CRC, the tar, each
+// entry against a whitelist) and once to install the pages. A download or an archive that fails
+// installs nothing. Each page is staged in /sys/tmp and moved into place when it is complete
+// (files/stage.h), so a card error or Ctrl-C while the pages are written leaves those before it
+// new and the rest old, and a power cut leaves each page old or new. A complete install keeps the
+// archive as /sys/man.tgz and counts the pages in /sys/man the archive didn't have (a command
+// removed or renamed since, #747). It removes none (#979): `man install --clean`, as root, lists
+// them and removes them once the answer is 'yes'. A partial install neither keeps the archive nor
+// counts or removes anything.
 
 #include "man/man.h"
 

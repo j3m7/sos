@@ -37,7 +37,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
   - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
-  - `gzip`, `gunzip`, `zcat` and `tar`, to make and extract archives on the card.
+  - `gzip`, `gunzip`, `zcat` and `tar`, to make and extract archives on the card, and `unzip`.
 
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,

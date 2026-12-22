@@ -90,6 +90,7 @@
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
+#include "files/unzip.h"
 #include "man/man.h"
 #endif
 #if SOS_HAVE_LUA
@@ -369,6 +370,7 @@ static void cmd_help(shell_t *sh) {
     files_help(sh);
     gzip_help(sh);
     tar_help(sh);
+    unzip_help(sh);
 #endif
 #if SOS_HAVE_MAIL
     mail_help(sh);
@@ -3183,6 +3185,7 @@ static const shell_cmd_t *const command_tables[] = {commands,
                                                       sums_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
+                                                      unzip_commands,
 #endif
 #if SOS_HAVE_MAIL
                                                       mail_commands,

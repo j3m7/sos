@@ -8,7 +8,7 @@ Wi-Fi: wifi ping
 Time and TLS: timectl nts tls
 HTTPS: http fetch httpd
 Mail: mail
-Files and SD card: ls cd pwd cat cp mv rm mkdir chmod chown du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar sd
+Files and SD card: ls cd pwd cat cp mv rm mkdir chmod chown du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
 Editor: edit
 Pager and pipes: more watch grep head tail tee wc
 Manual pages: man
