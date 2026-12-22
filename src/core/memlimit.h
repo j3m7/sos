@@ -24,7 +24,7 @@
 typedef enum {
     MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
     MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (`lua -p`, psram.md §6)
-    MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/tar.c), a multiple of 512
+    MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/extract.h), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
     MEMLIMIT_EXT4_CACHE,    // lwext4's cache threshold in blocks, read at mount (fs/ext4_card.c)
@@ -41,8 +41,9 @@ typedef enum {
 // Per board (#1171): the Pico 2 W keeps 4,096 (32 KB of SRAM while a run lasts); on the Plus 2 W
 // the blocks are HEAP_BULK, in PSRAM, and 16,384 (128 KB of PSRAM) is the user's pick from dev-3's
 // figures: 16,384 paths cost no time against 4,096 (psram.md §8.1). Past it the card's own file
-// count is the limit: SOS's ext4 has an inode per 256 KB, about 30,000 on an 8 GB card. tar.c
-// sizes its array of blocks for the board's default (a test build: for MEMLIMIT_TAR_PATHS_MAX).
+// count is the limit: SOS's ext4 has an inode per 256 KB, about 30,000 on an 8 GB card.
+// files/extract.h sizes its array of blocks for the board's default (a test build: for
+// MEMLIMIT_TAR_PATHS_MAX).
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
 #define MEMLIMIT_TAR_PATHS_DEFAULT    16384u
 #else

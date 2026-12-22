@@ -68,7 +68,8 @@ typedef struct {
     files_hold_t hold;              // the files hold (files.h) of the caller's job
     uint64_t start_us;              // when the job started, for the summary's time and rate
     progline_t prog;                // on a terminal, without `verbose` (#679)
-    // --- the caller sets what is above; below, it reads the counts and out_open
+    // --- the caller sets what is above. Below, it sets `entry`, reads the counts and out_open,
+    // and may use the counts, `rel` and `line` itself in a run that only lists.
     const char *cmd;                // the command's name, for messages
     const char *force_flag;         // the option that replaces existing files, for messages
     extract_entry_t entry;          // the current entry, set before extract_entry()

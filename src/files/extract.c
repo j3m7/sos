@@ -77,7 +77,7 @@ void extract_add(extract_t *x, size_t *len, const char *s, bool name) {
     x->line[*len] = '\0';
 }
 
-// "<cmd>: <name>: [<other> ]<why>\n", the names in full (shell_printf() cuts at 255 bytes; 
+// "<cmd>: <name>: [<other> ]<why>\n", the names in full (shell_printf() cuts at 255 bytes;
 // EXTRACT_LINE_MAX holds two). `other`, a second name (a .part's), may be NULL.
 static void say_with(shell_t *sh, extract_t *x, const char *name, const char *other,
                      const char *why) {
