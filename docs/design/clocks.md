@@ -24,7 +24,7 @@ them, with one command to read and set them: `clocks`.
 | 1 | What can be set | `sys`, `sd`, `psram`, `wifi`. The rest are shown only (§4) |
 | 2 | Which system clocks | A fixed list, 150, 200 and 218 MHz, on the Plus 2 W; 150 only on the Pico 2 W until it is tested. The voltage stays at 1.10 V and can't be set |
 | 3 | When a new system clock takes effect | At the next boot, not while running (§6) |
-| 4 | If the board fails at a new system clock | It goes back to 150 MHz by itself (§7) |
+| 4 | If the board fails at a new system clock | It goes back to 150 MHz by itself, until the clock is set again (§7) |
 | 5 | Is the SD clock saved | Yes. Over 25 MHz it is allowed with a warning; an error that had to be retried puts the card back to 25 MHz until the next boot or `clocks sd` |
 | 6 | `sd speed` | Removed: `clocks sd` replaces it. `sd` still shows the card's clock |
 
@@ -108,27 +108,51 @@ the glitch detector would all have to stop and start around it.
 
 ## 7. Going back by itself
 
-A board that can't run at its saved clock must not need a cable to recover:
+A board that can't run at its saved clock must not need a cable to recover. No register can carry
+that alone: the `powman` scratch registers survive a watchdog or glitch detector reset, but not a
+brownout, the reset button or a power cycle (RP2350 datasheet, table 560), and a clock that browns
+the supply out would then fail for ever. So the setting itself says how far it has been proven, in
+flash:
 
-- Before switching, boot writes a trial marker, with the clock, to `powman` scratch register 6
-  (free, and kept across every reset but a power cycle).
-- After 180 s up, the glitch detector's own measure of a stable run, the marker is cleared. An
-  ordinary `reboot` clears it too.
-- A boot that finds the marker after a watchdog, fault or glitch reset stays at 150 MHz, logs why,
-  and `clocks` and `health` show it: "sys: 218 MHz failed (watchdog, 12 s up): running at 150". The
-  setting is kept but not tried again until `clocks sys` is given again or the board is
-  power-cycled.
+| State saved with `sys` | At boot |
+|---|---|
+| `new`: just set | save `tried`, then switch: this run is the trial |
+| `tried`: a trial began and never passed | stay at 150 MHz, and say so |
+| `good`: a trial passed | switch |
+
+- **A trial passes** after 180 s up, the glitch detector's own measure of a stable run, if the Wi-Fi
+  chip's driver started: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
+- **If the driver doesn't start** in a trial, the board resets at once, and so comes back at 150 MHz:
+  it would otherwise run on with no way in but the console. A network that can't be joined isn't
+  counted, as that is seldom the clock.
+- **`reboot` during a trial** saves `new` again: asked for, so not a failure.
+- **`tried` stays**, across reboots and power cycles, until `clocks sys` is given again. `clocks`
+  and `health` show it: "sys: 218 MHz didn't pass its trial: running at 150".
+- **A `good` clock that starts to fail** (a hotter room, a weaker supply): a marker in `powman`
+  scratch register 6, written before the switch and cleared after 180 s or by `reboot`. A boot that
+  finds it after a watchdog, fault or glitch detector reset stays at 150 MHz, saves `tried`, and logs
+  why. A reset by the debugger or the USB loader doesn't count. A brownout isn't caught here.
+
+That is two flash writes for each change of `sys`, and none at an ordinary boot. Register 6 is the
+SDK's `pico_low_power`'s, which SOS doesn't link; step 3 updates the list in `glitchdet.c`.
 
 What this can't catch: a clock that is only slightly too fast, which corrupts data without a
 reset. The fixed list, tested in advance, is the guard against that.
 
 ## 8. The record
 
-Four fields, `CONFIG_TLV_U16` in tenths of a MHz, 0 for the default: tags 38 to 41, 24 bytes. The
-longest record is 3,999 of 4,032 bytes today, so 9 stay free. That is little: storing `sys`, `psram`
-and `wifi` in one byte each (whole MHz) leaves 12. The next setting after this one needs room made
-first, most simply from the 1,024 bytes kept for unknown fields. No schema bump: older firmware
-carries the fields, as it did for groups.
+Tags 39 to 42 (38 is the web server's, [httpd.md](httpd.md) §8):
+
+| Field | Stored as | Bytes |
+|---|---|---|
+| `sys` | u8: its place in the list, and its state (§7) | 5 |
+| `psram`, `wifi` | u8 each: whole MHz, 0 for the default | 10 |
+| `sd` | u16: tenths of a MHz, 0 for the default | 6 |
+
+The longest record is 3,999 of 4,032 bytes today, 4,004 with the web server's field and 4,025 with
+these: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
+bytes kept for unknown fields. No schema bump: older firmware carries the fields, as it did for
+groups.
 
 ## 9. Steps
 

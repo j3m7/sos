@@ -35,6 +35,10 @@ const char *clocks_format(char *out, size_t cap, const clocks_row_t *row);
 // A clock divided from another, in kHz, rounded to the nearest; 0 if the divider is 0.
 uint32_t clocks_divided(uint32_t source_khz, unsigned divider);
 
+// The divider the SPI block uses for at most `want_khz`: the smallest even one that doesn't pass it
+// (spi_set_baudrate()). 0 if either is 0.
+unsigned clocks_spi_divider(uint32_t source_khz, uint32_t want_khz);
+
 // Over its limit by more than measuring it can explain (0.1 %).
 bool clocks_over(const clocks_row_t *row);
 

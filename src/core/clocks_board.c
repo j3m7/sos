@@ -11,6 +11,7 @@
 #include "hardware/structs/qmi.h"
 #include "pico/cyw43_driver.h"
 
+#include "core/board.h"
 #include "shell/shell.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
@@ -62,14 +63,17 @@ void clocks_command(shell_t *sh, char *args) {
     }
 #endif
     div = CYW43_PIO_CLOCK_DIV_INT * WIFI_CYCLES_PER_BIT;
-    row(sh, "wifi", clocks_divided(sys, div), CLOCKS_LIMIT_WIFI_KHZ, "sys", div);
+    row(sh, "wifi", board_radio_ok() ? clocks_divided(sys, div) : 0, CLOCKS_LIMIT_WIFI_KHZ, "sys",
+        div);
     row(sh, "peri", peri, 0, "sys", 0);
 #if SOS_HAVE_FILES
-    // Before the card has been started, the clock it will be given: the most asked for.
+    // Before a card has been started, card.khz is the most asked for (`sd speed`), which the SPI
+    // block may not be able to give: show what it would come to.
     sdcard_counters_t card;
     sdcard_counters(&card);
-    row(sh, "sd", card.khz, CLOCKS_LIMIT_SD_KHZ, "peri",
-        card.khz ? (clock_get_hz(clk_peri) / 1000u + card.khz / 2u) / card.khz : 0);
+    uint32_t from = clock_get_hz(clk_peri) / 1000u;
+    div = clocks_spi_divider(from, card.khz);
+    row(sh, "sd", clocks_divided(from, div), CLOCKS_LIMIT_SD_KHZ, "peri", div);
 #endif
     row(sh, "usb", measured(clk_usb, CLOCKS_FC0_SRC_VALUE_CLK_USB), 0, "crystal, USB PLL", 0);
     row(sh, "adc", measured(clk_adc, CLOCKS_FC0_SRC_VALUE_CLK_ADC), 0, "crystal, USB PLL", 0);

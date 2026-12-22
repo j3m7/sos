@@ -19,6 +19,15 @@ uint32_t clocks_divided(uint32_t source_khz, unsigned divider) {
     return source_khz / divider + (source_khz % divider >= divider - divider / 2u);
 }
 
+unsigned clocks_spi_divider(uint32_t source_khz, uint32_t want_khz) {
+    if (!source_khz || !want_khz)
+        return 0;
+    // source / d <= want, in whole kHz as spi_get_baudrate() / 1000 gives them, so that a clock read
+    // back from the block gives the divider it came from.
+    unsigned d = source_khz / (want_khz + 1u) + 1u;
+    return d + (d & 1u);
+}
+
 bool clocks_over(const clocks_row_t *row) {
     return row->limit_khz && row->khz > row->limit_khz + row->limit_khz / 1000u;
 }

@@ -46,6 +46,22 @@ TEST(division) {
     CHECK_EQ(clocks_divided(150000, 0), 0u);
 }
 
+TEST(spi_divider) {
+    CHECK_EQ(clocks_spi_divider(150000, 25000), 6u);
+    CHECK_EQ(clocks_spi_divider(150000, 30000), 6u);    // asked for, not reachable: 25
+    CHECK_EQ(clocks_spi_divider(150000, 40000), 4u);    // 37.5
+    CHECK_EQ(clocks_spi_divider(150000, 75000), 2u);
+    CHECK_EQ(clocks_spi_divider(150000, 150000), 2u);   // never 1
+    CHECK_EQ(clocks_spi_divider(218000, 25000), 10u);
+    CHECK_EQ(clocks_spi_divider(218000, 0), 0u);
+    CHECK_EQ(clocks_spi_divider(0, 25000), 0u);
+    // A clock read back, cut to whole kHz, gives its own divider again.
+    static const uint32_t source[] = {150000, 200000, 218000};
+    for (unsigned i = 0; i < 3; i++)
+        for (unsigned d = 2; d <= source[i] / 1000; d += 2)
+            CHECK_EQ(clocks_spi_divider(source[i], source[i] / d), d);
+}
+
 TEST(over_its_limit) {
     clocks_row_t r = {"sys", 150000, 150000, "", 0};
     CHECK(!clocks_over(&r));
@@ -61,5 +77,6 @@ TEST_MAIN(
     RUN(lines);
     RUN(the_widest_line_fits);
     RUN(division);
+    RUN(spi_divider);
     RUN(over_its_limit);
 )
