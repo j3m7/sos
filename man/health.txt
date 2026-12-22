@@ -144,9 +144,12 @@ DESCRIPTION
                     script's own 'lua -m'), left free and untested so such a
                     script can run; SKIP when that is all the free memory.
                     Holds no gate
-        sd-check    SKIP, 'not checked: not in the ext4 build yet': the check
-                    of the card's file system on the board is still to come
-                    ('sd check' reports what the mount found)
+        sd-check    what the last 'sd check' of the unmounted card found and
+                    how long ago: PASS, FAIL with the number of problems, or
+                    WARN for the volume's error flag alone. SKIP when there
+                    was none since boot, or since a format or another card
+                    was started. It reads nothing itself, so after a swap
+                    it is the old card's until the new one is mounted
 
     A change of status is logged (facility kern): a FAIL at err, a WARN at
     warning, the way back to PASS at notice. A board that stays healthy logs

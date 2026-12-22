@@ -44,8 +44,9 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   afterwards `card_read()` reads the volume, decrypted on an encrypted card. These helpers
   (`card_status()`, `card_initialize()`, `card_read()`, `card_write()`) call the driver and the
   block hooks directly, as the library's glue does, so sdcard.c includes no `diskio.h`.
-- **`sd check`** (`cmd_check()`, docs/design/ext4.md §7): root's. It mounts the card
-  if it can (not one unmounted by hand) and reports what the mount found
+- **`sd check`** (`cmd_check()`, docs/design/ext4.md §7): root's. On a card unmounted by hand,
+  and with `force`, it is the file system's check, a card job (`fscheck.c` below). Else it
+  mounts the card if it can and reports what the mount found
   (`fs_ext4_mount_info()`: the journal replayed or not, the superblock's error flag) and
   whether it is read-only after an error (`fs_ext4_read_only()`); a read-only card or the error
   flag fails the command. `sd check fix` says it isn't implemented yet. The exFAT checker and
@@ -233,6 +234,17 @@ The directory seek (#1036, `ffx_dir_seek()`) and the fix for an exFAT directory 
 clusters at once (#1083) were SOS's changes to FatFs's `ff.c`. They went with the FatFs backend
 and `lib/fatfs` in ext4 phase 4 (docs/design/ext4.md §17, steps 5 and 6); over ext4 a listing
 goes back to its place with `fs_dir_seek()` (`src/fs`).
+
+## `fscheck.c`, `sd_check.c`: `sd check` on an unmounted card (card-jobs.md §8; `fscheck.c` pure C, host tested and fuzzed)
+
+- **`fscheck.c`** reads an ext4 volume of SOS's shape over a block-read callback, never lwext4,
+  and says what is wrong, one structure at a time (`fscheck.h` lists what it judges and what it
+  can't). Nothing is written. Every loop ends, and asks for a stop at each read: an inode's blocks may not add up
+  to more than it has, and the nodes of an extent tree lie in disjoint ranges.
+- **`sd_check.c`** runs it on core 1 through the card-job frame, with about 31 KB of SRAM, and
+  leaves the result for the `sd-check` health row (`fullcheck_sd_set()`).
+- **Tests:** `tests/test_fscheck.c` damages one structure at a time with `e2fsck -fn` as the judge;
+  `ramdisk_e2fsck()` runs the check on every image of every ext4 test; `fuzz_fscheck`.
 
 ## `files.c`: the file commands
 
@@ -636,9 +648,8 @@ result.
 - **`sd-bus`** (`sdbus_check_step()`, background, every 10 minutes; `core/countcheck.c`
   judges): the counters `sdcard.c` and `sdstat.c` keep in RAM since the last initialization
   (failed reads and writes, retries, timeouts, the clock). Nothing is sent to the card.
-- **`sd-check`** is in `core/` now (`fullcheck_sd_step()`, `fullcheck_judge_sd()`): a SKIP,
-  `not checked: not in the ext4 build yet`, until the on-board check (docs/design/ext4.md,
-  decision §12, 48). The exFAT checker's run of it went with the checker (§17, step 3).
+- **`sd-check`** is in `core/` (`fullcheck_sd_step()`, `fullcheck_judge_sd()`): what
+  `sd_check.c` last left there with `fullcheck_sd_set()`.
 - **Test builds** (`SOS_TEST_COMMANDS`): `card_check_dump()` and `sdbus_check_dump()` give
   `health state-dump` the lines the two background checks read.
 

@@ -31,7 +31,7 @@ shell, SSH included, and each shell has its own working directory:
 | `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | root: mount the card again after `sd unmount` or a card job |
-| `sd check` | root: report what the mount of an ext4 card found: the journal replayed or not, read-only after an error, the volume's error flag |
+| `sd check [force]` | root: check the file system of an unmounted card, reading only; on a mounted card, report what the mount found: the journal replayed or not, read-only after an error, the volume's error flag |
 | `sd check fix` | root: not implemented yet (it says so); a plain card is repaired with `e2fsck` on a computer |
 
 Several of these also work in a pipe, on bytes: `fetch <url> -`, `gzip -c` and `gunzip -c` write
@@ -288,23 +288,41 @@ card's UTC dates), so `tar xf` on a computer reads it after an SFTP download.
 
 ## Checking the card
 
-`sd check` (root) reports what the mount of an ext4 card found (design:
-[ext4.md §7](design/ext4.md#7-checking-a-card)), mounting the card first if it isn't mounted
-(not one unmounted by hand: `sd mount` first):
+`sd check` (root) checks the file system of a card unmounted with `sd unmount`, on core 1, so
+the board goes on working meanwhile (design: [card-jobs.md §8](design/card-jobs.md)):
+
+```
+sd unmount
+unmounted; safe to remove the card
+sd check
+checking the card's file system; nothing is written
+light check: no damage found; 1204 inodes in use checked, 97 of them directories, in 4 s
+the card stays unmounted: 'sd mount' mounts it again
+```
+
+It reads what is in use and judges one structure at a time: the groups' counts and bitmaps, every
+inode and where its blocks lie, every directory and the inodes its entries name. Each problem is a
+line (50 at most, then a count) and the command fails. It doesn't find a block two files claim,
+space nothing uses, wrong link counts or a directory cut off from the root: `e2fsck` on a computer
+does. A card whose journal has changes to replay is refused (`sd mount` replays them);
+`sd check force` checks it as it is, for a card that can't be mounted. The `sd-check` row of
+`health full` repeats the last result.
+
+On a mounted card, or one it can mount, `sd check` reports what the mount found (design:
+[ext4.md §7](design/ext4.md#7-checking-a-card)):
 
 ```
 sd check
 sd check: ext4, mounted clean
 sd check: writable
+sd check: this is the mount's state: 'sd unmount', then 'sd check' checks the file system
 ```
 
 The first line says `mounted after replaying the journal (the board reset or the card came out
 while writing)` instead when the mount replayed the journal; the second says `read-only until
 the next mount: <why>` after an error; and a third, `sd check: the volume's error flag is set:
 ...`, comes when the file system recorded an error. A read-only card or the error flag fails the
-command. Nothing else of the card is read: there is no check of the file system on the board yet
-(it comes as a card job on core 1, [card-jobs.md](design/card-jobs.md)). `sd check fix` says
-it isn't implemented yet; a plain card is checked and repaired with `e2fsck` on a computer
+command. `sd check fix` says it isn't implemented yet; a plain card is checked and repaired with `e2fsck` on a computer
 (`man sd`, REPAIRS AND RECOVERY). The exFAT checker and its repair, which ran on an unmounted
 card, went in ext4 phase 4 ([ext4.md](design/ext4.md) §17, step 3; their design is history in
 [sd-check.md](design/sd-check.md)).

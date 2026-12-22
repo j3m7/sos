@@ -865,6 +865,8 @@ if (BASH_EXE)
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
     add_test(NAME tidy_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/tidy-changed-test.sh)
+    # tools/pr-ready.sh: what it says when main has moved.
+    add_test(NAME pr_ready_main COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/pr-ready-main-test.sh)
     # tools/seal-check.sh: a signed build seals again when picotool's seal wrote a bad signature.
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
@@ -2596,7 +2598,8 @@ endif()
 add_library(lwext4_host STATIC ${LWEXT4_SOURCES})
 target_include_directories(lwext4_host SYSTEM PUBLIC ${LWEXT4_INCLUDES})
 target_compile_options(lwext4_host PRIVATE -w)
-add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workload.c)
+add_library(sos_ext4_host STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c ext4_workload.c
+    ${SOS_ROOT}/src/files/fscheck.c)     # ramdisk_e2fsck() holds it to e2fsck's word
 target_include_directories(sos_ext4_host PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(sos_ext4_host PUBLIC lwext4_host)
 add_executable(test_ext4 test_ext4.c)
@@ -2629,6 +2632,12 @@ add_test(NAME fs_layer_ext4 COMMAND test_fs_layer_ext4)
 add_executable(test_trim test_trim.c ${SOS_ROOT}/src/files/trim.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_trim PRIVATE sos_ext4_host)
 add_test(NAME trim COMMAND test_trim)
+# src/files/fscheck.c: `sd check`'s reading and judging, over damaged volumes; e2fsck is the
+# judge (test_fscheck.c). --random <seeds> [<from>] by hand for longer runs of the random damage.
+add_executable(test_fscheck test_fscheck.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_fscheck PRIVATE sos_ext4_host)
+sos_split_test(fscheck test_fscheck damaged=damaged random_0=random_places
+    random_1=random_places_more)
 # src/files/bench.c: `sd bench`'s patterns, histogram, verify, erase and result line, over a card
 # in memory holding an ext4 volume made as test_trim.c makes it (test_bench.c).
 add_executable(test_bench test_bench.c ${SOS_ROOT}/src/files/bench.c ${SOS_ROOT}/src/files/trim.c
@@ -2700,17 +2709,22 @@ add_test(NAME ext4_journal_nomem COMMAND test_ext4_journal_nomem)
 # libFuzzer program links its own lwext4 and SOS ext4 code, built for coverage, so that the
 # fuzzer steers by the paths taken inside them.
 sos_fuzz(ext4)
+sos_fuzz(fscheck)                                 # `sd check`'s parser (src/files/fscheck.c)
+sos_fuzz_use(fscheck INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(replay_fscheck PRIVATE sos_ext4_host)
 sos_fuzz_use(ext4 INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(replay_ext4 PRIVATE sos_ext4_host)
 if (SOS_FUZZ)
     add_library(lwext4_fuzz STATIC ${LWEXT4_SOURCES})
     target_include_directories(lwext4_fuzz SYSTEM PUBLIC ${LWEXT4_INCLUDES})
     target_compile_options(lwext4_fuzz PRIVATE -w -fsanitize=fuzzer-no-link)
-    add_library(sos_ext4_fuzz STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c)
+    add_library(sos_ext4_fuzz STATIC ${SOS_EXT4_SOURCES} ext4_ramdisk.c
+        ${SOS_ROOT}/src/files/fscheck.c)
     target_include_directories(sos_ext4_fuzz PUBLIC ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(sos_ext4_fuzz PRIVATE -fsanitize=fuzzer-no-link)
     target_link_libraries(sos_ext4_fuzz PUBLIC lwext4_fuzz)
     target_link_libraries(fuzz_ext4 PRIVATE sos_ext4_fuzz)
+    target_link_libraries(fuzz_fscheck PRIVATE sos_ext4_fuzz)
 endif()
 
 get_property(sos_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
