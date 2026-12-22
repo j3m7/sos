@@ -31,7 +31,8 @@ mkdir -p "$repo/man" "$repo/docs"
 touch "$repo/man/a.txt" "$repo/docs/commands.md" "$repo/tools/man-docs.py"
 cat >"$repo/tools/man-bundle.sh" <<'BUNDLE'
 [[ $1 == --check-archive ]] || exit 2
-[[ ! -e $(dirname "$0")/../man/stale ]] || { echo "man/pages.tar.gz is out of date"; exit 1; }
+[[ ! -e $(dirname "$0")/../man/stale ]] || {
+    echo "man/pages.tar.gz is out of date"; echo "man-docs: docs/commands.md current"; exit 1; }
 echo "man: 1 pages, archive current"
 BUNDLE
 q git init -q "$repo"
@@ -289,7 +290,8 @@ cm=$(commit stale-pages)
 g update-ref refs/remotes/origin/main "$cm"
 signed_tag v0.7.0 "$cm" "SOS v0.7.0" "" "Upgrade notes: none."
 check "a page archive out of date" 1 v0.7.0 "$cm"
-says "a page archive out of date" "man/pages.tar.gz is out of date (docs/releasing.md, step 0)"
+says "a page archive out of date" "man/pages.tar.gz is out of date"
+says "a page archive out of date" "(docs/releasing.md, step 0)"
 check "the same, a dry run" 0 --dry-run v0.7.0 "$cm"
 rm "$repo/man/stale"
 check "the working tree's pages don't count" 1 v0.7.0 "$cm"

@@ -172,9 +172,9 @@ if ! $dry; then
             tar -x -C "$pages"; then
         fail "can't read the manual pages of ${full:0:12}"
     elif out=$(bash "$pages/tools/man-bundle.sh" --check-archive 2>&1); then
-        ok "$(tail -1 <<<"$out")"
+        ok "the manual pages and their archive are current"
     else
-        fail "the manual pages of ${full:0:12}: $(tail -1 <<<"$out") (docs/releasing.md, step 0)"
+        fail "the manual pages of ${full:0:12} (docs/releasing.md, step 0):"$'\n'"$out"
     fi
 fi
 

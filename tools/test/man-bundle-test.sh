@@ -104,6 +104,16 @@ else
     echo "note: no git on this host: the commit's date isn't checked"
 fi
 
+# A damaged archive, and none: --check refuses both.
+cp man/pages.tar.gz "$tmp/good.tgz"
+head -c 5000 "$tmp/good.tgz" > man/pages.tar.gz
+out=$(bundle --check) && fail "--check passed a damaged archive"
+[[ $out == *"missing or damaged"* ]] || fail "a damaged archive: $out"
+rm man/pages.tar.gz
+out=$(bundle --check) && fail "--check passed with no archive"
+[[ $out == *"missing or damaged"* ]] || fail "no archive: $out"
+cp "$tmp/good.tgz" man/pages.tar.gz
+
 # An archive with no date, as it was built before: refused, and a rebuild dates it.
 export LC_COLLATE=C                     # the pages in byte order, as the script takes them
 pages=()

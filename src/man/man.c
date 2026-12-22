@@ -15,8 +15,8 @@
 //
 // `man install` fetches one file, man/pages.tar.gz, built from the repository's pages by
 // tools/man-bundle.sh: a gzipped tar of <topic>.txt files (#991). It is taken from the commit the
-// firmware was built from, so the pages match the running firmware; a build that isn't a pushed
-// commit has none to download. The download goes to the card first, and nothing is installed from
+// firmware was built from: a release's pages match it, and between releases, when the archive isn't
+// rebuilt, they can be older. A build that isn't a pushed commit has none to download. The download goes to the card first, and nothing is installed from
 // it until it is complete and the connection is closed: then it is read twice, once to check all
 // of it (gzip's CRC, the tar, each entry against a whitelist) and once to install the pages. A
 // download or an archive that fails installs nothing. Each page is staged in /sys/tmp and moved

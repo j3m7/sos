@@ -123,6 +123,7 @@ build() {
 # header), which every entry has. Nothing when there is no archive or it can't be read.
 archive_date() {
     local field
+    gzip -t man/pages.tar.gz 2>/dev/null || return 0
     field=$(gzip -dc man/pages.tar.gz 2>/dev/null | head -c 148 | tail -c 12 | tr -d '\0 ') || true
     [[ $field =~ ^[0-7]+$ ]] && echo $((8#$field))
     return 0
@@ -150,32 +151,27 @@ if ((n)) && [[ -n $date && $date -gt 0 ]]; then
     gzip -dc man/pages.tar.gz 2>/dev/null | cmp -s - "$tmp/pages.tar" && current=true
 fi
 
-case $mode in
-    check)
-        if [[ $status == 0 ]]; then
-            if $current; then
-                echo "man: $n pages, archive current (dated $(day "$date"))"
-            else
-                echo "man: $n pages; the archive is older than they are (a release rebuilds it)"
-            fi
-        fi
-        python3 -I tools/man-docs.py --check || status=1
-        exit $status ;;
-    check-archive)
-        if [[ $date == 0 ]]; then
-            fail "man/pages.tar.gz has no date: run tools/man-bundle.sh --archive and commit it"
-        elif ! $current; then
-            fail "man/pages.tar.gz is out of date: run tools/man-bundle.sh --archive and commit it"
-        fi
-        [[ $status == 0 ]] && echo "man: $n pages, archive current (dated $(day "$date"))"
-        python3 -I tools/man-docs.py --check || status=1
-        exit $status ;;
-esac
+if [[ $mode == check* ]]; then
+    if [[ -z $date ]]; then
+        fail "man/pages.tar.gz is missing or damaged: run tools/man-bundle.sh --archive and commit it"
+    elif [[ $date == 0 ]]; then
+        fail "man/pages.tar.gz has no date: run tools/man-bundle.sh --archive and commit it"
+    elif [[ $mode == check-archive ]] && ! $current; then
+        fail "man/pages.tar.gz is out of date: run tools/man-bundle.sh --archive and commit it"
+    fi
+    if [[ $status == 0 ]] && $current; then
+        echo "man: $n pages, archive current (dated $(day "$date"))"
+    elif [[ $status == 0 ]]; then
+        echo "man: $n pages; the archive is older than they are (a release rebuilds it)"
+    fi
+    python3 -I tools/man-docs.py --check || status=1
+    exit $status
+fi
 [[ $status == 0 ]] || { echo "not rebuilt: fix the pages first" >&2; exit 1; }
 if [[ $mode == out ]]; then
     $current || { date=$(new_date) && build "$date"; } || exit 1
     gzip -9n < "$tmp/pages.tar" > "$out"
-    exit
+    exit 0
 fi
 if [[ $mode == archive ]] && $current; then
     echo "man/pages.tar.gz: $n pages, unchanged (dated $(day "$date"))"
