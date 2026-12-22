@@ -1080,6 +1080,7 @@ static bool mount(shell_t *sh) {
     card_open_t open = card_open(sh);
     if (open == CARD_REFUSED) {
         last_mount_us = time_us_64();
+        last_mount_no_card = false;         // there is one: not the last mount's answer
         return false;
     }
     // No card: no fs_mount(), so that no volume is left for a later path call (SFTP, Lua, a
