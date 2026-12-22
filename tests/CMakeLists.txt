@@ -86,8 +86,8 @@ function(sos_split_test name exe)
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
 endfunction()
 
-# The slow sweeps over the ext4 RAM disk: a workload cut after every write, or with every
-# allocation failed, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
+# The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with
+# every allocation failed) and the three longest suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
 # the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
 # when a change touches nothing they are built from; `just test`, main and the nightly run them.
 #   sos_sweep(<ctest name regex>...)      at the end of this file: the tests must exist
@@ -2850,6 +2850,8 @@ sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
-# fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change.
+# fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
+# are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
-    "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$")
+    "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
+    "^fs_ext4$" "^mail_sync_ext4$" "^stage_ext4$")

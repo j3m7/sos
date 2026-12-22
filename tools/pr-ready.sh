@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# The checks before a pull request, in one command (`just pr-ready`): is current main merged,
+# The checks before a pull request, in one command (`just pr-ready`): has main moved,
 # then the host tests (tools/test-changed.py: the slow ext4 sweeps only when the change reaches
 # them), lint, clang-tidy on the changed sources and, when C code changed, the builds whose
 # warnings fail CI: Fortify, the fuzz programs and, for firmware, a few feature combinations.
@@ -135,8 +135,16 @@ fi
 if git merge-base --is-ancestor origin/main HEAD; then
     note PASS "main merged" "origin/main $(git rev-parse --short=12 origin/main) is in $branch"
 else
+    # docs/testing.md, "Merging": unrelated commits on main don't hold a branch up. The same file
+    # changed on both sides is related; the rest is for whoever merges to judge.
     behind=$(git rev-list --count HEAD..origin/main)
-    note FAIL "main merged" "$behind commit(s) of origin/main missing: git merge origin/main"
+    both=$(comm -12 <(git diff --name-only origin/main...HEAD | sort) \
+                    <(git diff --name-only HEAD...origin/main | sort) | paste -sd' ')
+    if [[ -n $both ]]; then
+        note FAIL "main merged" "$behind commit(s) of origin/main missing, and both changed $both: git merge origin/main"
+    else
+        note WARN "main merged" "$behind commit(s) of origin/main missing, in other files: merge them only if related (docs/testing.md)"
+    fi
 fi
 
 # What the branch changes, against where it left main.

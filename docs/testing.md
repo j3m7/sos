@@ -33,8 +33,9 @@ this one, this one holds.
 
 ## The slow ext4 sweeps
 
-37 host tests cut the power after every write of a workload, or fail every allocation in it.
-They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
+40 host tests are slow: the sweeps, which cut the power after every write of a workload or fail
+every allocation in it, and the three longest ext4 suites (`fs_ext4`, `mail_sync_ext4`,
+`stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).
 
 - `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
@@ -45,7 +46,8 @@ They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
   What a pull request can miss is a sweep broken through a header outside `src/fs`,
   `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
   merge. A red `main` is fixed or reverted before anything else merges.
-- One sweep, `fs_ext4_cuts_staged`, and every other ext4 test run on every change.
+- One sweep, `fs_ext4_cuts_staged`, and every other ext4 test (the file layer's, and each
+  command's run over ext4) run on every change.
 - `just test` runs everything; `just test -LE sweep` leaves the sweeps out.
 - A new test that takes over about 20 s of a core by sweeping gets the label (`sos_sweep()`).
 
@@ -79,6 +81,7 @@ If `main` has moved since that CI run, look at what it gained (`git log -p HEAD.
 
 - **Unrelated:** merge. Its commits change no file the PR changes, and neither side changes a
   function, type, format or build setting the other uses. `main`'s own CI run tests the result.
+  `just pr-ready` warns when `main` has moved, and fails only when both changed the same file.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
 
 Watch `main`'s run after merging: a failure there comes first.
