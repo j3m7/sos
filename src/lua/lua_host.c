@@ -1781,8 +1781,10 @@ static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
         return NULL;
     if (err == FS_OK)
         return "not allowed (ls -l " CARD_GATE_LUA ")";
-    snprintf(why, sizeof(why), CARD_GATE_LUA " %s: only root may start Lua",
-             err == FS_EXIST ? "is not a regular file" : fs_strerror(err));
+    if (err == FS_EXIST)
+        return CARD_GATE_LUA " is not a regular file: only root may start Lua";
+    snprintf(why, sizeof(why), "can't read " CARD_GATE_LUA " (%s): only root may start Lua",
+             fs_strerror(err));
     return why;
 }
 #endif

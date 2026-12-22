@@ -159,9 +159,14 @@ lowest store in `flashlayout.h` and double `config.c`'s two slot-sized buffers.
   unrecorded. `record()` also records any `chmod` or `chown` under `/sys/bin`. Removing,
   renaming or overwriting a gate (which a mount then makes again with its default) is a change
   under `/sys`, and is recorded only as far as `files_note_change()` records such changes today.
-- **A gate that can't be read** on an adopted card (a read error, the card going) refuses
-  everyone but root, for every runtime, Lua included, and says why; only a card that isn't
-  there or isn't adopted gets the defaults below. As built, the same holds for a gate that is
+- **A gate that can't be read** on an adopted card (a read error, no memory to read it)
+  refuses everyone but root, for every runtime, Lua included, and says why; only a card that
+  isn't there or isn't adopted gets the defaults below. A card that goes between the two
+  questions counts as not there: the defaults. So while there is no card to read (before the
+  mount at boot, a card fault until the retry mounts it again, a mount that failed), Lua's
+  default holds, open, even where root narrowed the gate on the card; with no card, `lua
+  <file>` has no file to read, and `lua -e` and the prompt are what is left. A user can't bring
+  any of those about (`sd unmount` is root's). As built, the same holds for a gate that is
   not a regular file (a directory put in its place): it is closed to all but root, and the
   repair says so and leaves it. A gate that is *missing* on an adopted card (root removed it
   after the mount, or `/sys/bin` is gone) is its default, as a card with no gate to read is;
@@ -186,10 +191,11 @@ but it is root who starts it:
 - **Not with the script's credential.** `start_job()`'s `cred` is already the script's, root's
   turned into "nobody"; testing the gate with it would refuse root's own boot script and Lua
   tasks as soon as a gate is narrowed. The starter's is its own: the shell's credential
-  (`files_cred(sh)`) when there is a shell, otherwise root's for a start whose `bg_uid` is
-  "nobody" (root's schedule and the boot script, the same sign `sched_started` reads) and
-  `files_cred_own(bg_uid)` for a user's.
-- **A shell with no channel** (`files_cred(sh)` with no `sh->io`) is tested as "nobody", as
+  when there is a shell, otherwise root's for a start whose `bg_uid` is "nobody" (root's
+  schedule and the boot script, the same sign `sched_started` reads) and the user's for a
+  user's: `lua_gate_uid()` ([src/lua/lua_rights.c](../../src/lua/lua_rights.c)) picks the uid
+  and `files_cred_of()` gives its credential, with its groups as they are now.
+- **A shell with no channel** (no `sh->io`) is tested as "nobody", as
   `lua_script_uid()` already treats it.
 - **A script never gets root's.** A runtime started from inside a script (if one ever may) is
   tested as the script runs: "nobody" for root's.
