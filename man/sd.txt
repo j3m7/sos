@@ -1,11 +1,10 @@
 NAME
-    sd - the SD card: info, speed, unmounting, check, scan, probe, trim, health,
+    sd - the SD card: info, unmounting, check, scan, probe, trim, health,
     bench, test, format, adopt
 
 SYNOPSIS
     sd
     sd info
-    sd speed [<MHz>]                      (change: root)
     sd unmount                            (root)
     sd mount                              (root)
     sd check [force]                      (root)
@@ -35,9 +34,7 @@ DESCRIPTION
     OWNERS below). On an ext4 card its 'memory:' line is the file system's own:
     what it holds of its budget, its small blocks now and at most since boot,
     and the SRAM it may still take, which mail counts before a sync or a send.
-    'sd speed' shows the SPI clock, set and actual; 'sd speed <MHz>' sets it (1
-    to 75) and reinitializes the card; not saved. Above 25 MHz, the SD
-    standard's limit, any error the driver has to retry is a health warning.
+    'clocks sd <MHz>' sets the SPI clock (see 'man clocks').
 
     'sd unmount' unmounts the card before it is taken out; refused while a
     file is open. The card then stays unmounted until 'sd mount' (root
@@ -45,7 +42,7 @@ DESCRIPTION
     SFTP, a Lua script, mail, a TLS connection or the log files. They fail
     meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' as
     root mounts it again', and 'sd' says 'unmounted by hand'.
-    'sd speed <MHz>' sets the clock for the next mount; 'sd format' still
+    'clocks sd <MHz>' sets the clock for the next mount; 'sd format' still
     asks, and mounts the card it formatted. No card-detect switch is wired
     by default, so the board doesn't notice a swap: unmount, swap, then
     'sd mount'. Open files are a file command's, an SFTP transfer's, the

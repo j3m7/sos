@@ -13,22 +13,52 @@
 static const char *line(const char *name, uint32_t khz, uint32_t limit, const char *source,
                         unsigned divider) {
     static char out[CLOCKS_LINE_MAX];
-    clocks_row_t r = {name, khz, limit, source, divider};
+    clocks_row_t r = {.name = name, .khz = khz, .limit_khz = limit, .source = source,
+                      .divider = divider};
     return clocks_format(out, sizeof(out), &r);
 }
 
 TEST(lines) {
     char out[CLOCKS_LINE_MAX];
-    CHECK_STR(clocks_heading(out, sizeof(out)), "clock          now       limit  from");
+    CHECK_STR(clocks_heading(out, sizeof(out)), "clock        asked         now       limit  from");
     CHECK_STR(line("sys", 150000, 150000, "crystal, system PLL", 0),
-              "sys      150.0 MHz   150.0 MHz  crystal, system PLL");
+              "sys              -   150.0 MHz   150.0 MHz  crystal, system PLL");
     CHECK_STR(line("sd", 36333, 25000, "peri", 6),
-              "sd        36.3 MHz    25.0 MHz  peri / 6  OVER ITS LIMIT");
+              "sd               -    36.3 MHz    25.0 MHz  peri / 6  OVER ITS LIMIT");
     CHECK_STR(line("usb", 48000, 0, "crystal, USB PLL", 0),
-              "usb       48.0 MHz           -  crystal, USB PLL");
-    CHECK_STR(line("adc", 0, 0, "crystal", 0), "adc            off           -  crystal");
-    CHECK_STR(line("x", 149950, 0, "y", 0), "x        150.0 MHz           -  y");     // rounded
-    CHECK_STR(line("x", 149949, 0, "y", 0), "x        149.9 MHz           -  y");
+              "usb              -    48.0 MHz           -  crystal, USB PLL");
+    CHECK_STR(line("adc", 0, 0, "crystal", 0), "adc              -         off           -  crystal");
+    CHECK_STR(line("x", 149950, 0, "y", 0), "x                -   150.0 MHz           -  y");     // rounded
+    CHECK_STR(line("x", 149949, 0, "y", 0), "x                -   149.9 MHz           -  y");
+}
+
+TEST(asked_and_notes) {
+    char out[CLOCKS_LINE_MAX];
+    clocks_row_t r = {.name = "sd", .khz = 25000, .limit_khz = 25000, .source = "peri",
+                      .divider = 6, .asked_khz = CLOCKS_ASKED_DEFAULT};
+    CHECK_STR(clocks_format(out, sizeof(out), &r),
+              "sd         default    25.0 MHz    25.0 MHz  peri / 6");
+    r.asked_khz = 40000;
+    r.note = "slowed after errors";
+    CHECK_STR(clocks_format(out, sizeof(out), &r),
+              "sd        40.0 MHz    25.0 MHz    25.0 MHz  peri / 6  slowed after errors");
+    r.khz = 9999999;                    // the longest, with both remarks
+    r.divider = 65535;
+    CHECK(strlen(clocks_format(out, sizeof(out), &r)) < CLOCKS_LINE_MAX - 1);
+}
+
+TEST(parsing) {
+    unsigned v = 0;
+    CHECK(clocks_parse("37.5", 10, 750, &v) && v == 375);
+    CHECK(clocks_parse("1", 10, 750, &v) && v == 10);
+    CHECK(clocks_parse("75", 10, 750, &v) && v == 750);
+    CHECK(clocks_parse("12.50", 10, 750, &v) && v == 125);
+    v = 7;
+    static const char *const bad[] = {"", "0", "0.9", "75.1", "12.55", "-5", "25MHz", "fast",
+                                      "99999999999"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(!clocks_parse(bad[i], 10, 750, &v));
+    CHECK_EQ(v, 7u);                    // left alone
 }
 
 TEST(the_widest_line_fits) {
@@ -63,7 +93,7 @@ TEST(spi_divider) {
 }
 
 TEST(over_its_limit) {
-    clocks_row_t r = {"sys", 150000, 150000, "", 0};
+    clocks_row_t r = {.name = "sys", .khz = 150000, .limit_khz = 150000, .source = ""};
     CHECK(!clocks_over(&r));
     r.khz = 150150;                     // the counter's own error isn't over
     CHECK(!clocks_over(&r));
@@ -75,6 +105,8 @@ TEST(over_its_limit) {
 
 TEST_MAIN(
     RUN(lines);
+    RUN(asked_and_notes);
+    RUN(parsing);
     RUN(the_widest_line_fits);
     RUN(division);
     RUN(spi_divider);

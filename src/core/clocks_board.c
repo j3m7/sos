@@ -7,11 +7,14 @@
 
 #include "core/clocks.h"
 
+#include <string.h>
+
 #include "hardware/clocks.h"
 #include "hardware/structs/qmi.h"
 #include "pico/cyw43_driver.h"
 
 #include "core/board.h"
+#include "core/settings.h"
 #include "shell/shell.h"
 #if SOS_HAVE_FILES
 #include "files/sdcard.h"
@@ -36,19 +39,18 @@ static unsigned qmi_divider(uint32_t timing) {
     return d ? d : 256u;
 }
 
-static void row(shell_t *sh, const char *name, uint32_t khz, uint32_t limit_khz, const char *source,
-                unsigned divider) {
+static void put(shell_t *sh, const clocks_row_t *r) {
     char line[CLOCKS_LINE_MAX];
-    clocks_row_t r = {name, khz, limit_khz, source, divider};
-    shell_printf(sh, "%s\n", clocks_format(line, sizeof(line), &r));
+    shell_printf(sh, "%s\n", clocks_format(line, sizeof(line), r));
 }
 
-void clocks_command(shell_t *sh, char *args) {
-    if (args) {
-        shell_eprintf(sh, "usage: clocks\n");
-        shell_job_failed(sh);
-        return;
-    }
+static void row(shell_t *sh, const char *name, uint32_t khz, uint32_t limit_khz, const char *source,
+                unsigned divider) {
+    put(sh, &(clocks_row_t){.name = name, .khz = khz, .limit_khz = limit_khz, .source = source,
+                            .divider = divider});
+}
+
+static void show(shell_t *sh) {
     char line[CLOCKS_LINE_MAX];
     uint32_t sys = measured(clk_sys, CLOCKS_FC0_SRC_VALUE_CLK_SYS);
     uint32_t peri = measured(clk_peri, CLOCKS_FC0_SRC_VALUE_CLK_PERI);
@@ -67,15 +69,49 @@ void clocks_command(shell_t *sh, char *args) {
         div);
     row(sh, "peri", peri, 0, "sys", 0);
 #if SOS_HAVE_FILES
-    // Before a card has been started, card.khz is the most asked for (`sd speed`), which the SPI
-    // block may not be able to give: show what it would come to.
+    // Before a card has been started, card.khz is the most it will be given, which the SPI block may
+    // not be able to make: show what it would come to.
     sdcard_counters_t card;
     sdcard_counters(&card);
     uint32_t from = clock_get_hz(clk_peri) / 1000u;
     div = clocks_spi_divider(from, card.khz);
-    row(sh, "sd", clocks_divided(from, div), CLOCKS_LIMIT_SD_KHZ, "peri", div);
+    put(sh, &(clocks_row_t){.name = "sd", .khz = clocks_divided(from, div),
+                            .limit_khz = CLOCKS_LIMIT_SD_KHZ, .source = "peri", .divider = div,
+                            .asked_khz = settings()->sd_clock ? settings()->sd_clock * 100u
+                                                              : CLOCKS_ASKED_DEFAULT,
+                            .note = card.slowed_from_khz ? "slowed after errors" : NULL});
 #endif
     row(sh, "usb", measured(clk_usb, CLOCKS_FC0_SRC_VALUE_CLK_USB), 0, "crystal, USB PLL", 0);
     row(sh, "adc", measured(clk_adc, CLOCKS_FC0_SRC_VALUE_CLK_ADC), 0, "crystal, USB PLL", 0);
     row(sh, "ref", clock_get_hz(clk_ref) / 1000u, 0, "crystal", 0);
+}
+
+void clocks_command(shell_t *sh, char *args) {
+    char *name = args ? strtok(args, " ") : NULL;
+    char *value = name ? strtok(NULL, " ") : NULL;
+    bool more = value && strtok(NULL, " ");
+    if (!name) {
+        show(sh);
+        return;
+    }
+#if SOS_HAVE_FILES
+    // `clocks default` is every clock that can be set: the card's is the only one so far.
+    unsigned tenths = 0;
+    if (!strcmp(name, "default") && !value) {
+        sdcard_clock_set(sh, 0);
+        return;
+    }
+    if (!strcmp(name, "sd") && value && !more &&
+        (!strcmp(value, "default") ||
+         clocks_parse(value, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX, &tenths))) {
+        sdcard_clock_set(sh, tenths);
+        return;
+    }
+    shell_eprintf(sh, "usage: clocks [sd <MHz, 1 to 75, at most one decimal> | sd default | "
+                      "default]\n");
+#else
+    (void)more;
+    shell_eprintf(sh, "usage: clocks\n");
+#endif
+    shell_job_failed(sh);
 }

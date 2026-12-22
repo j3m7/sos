@@ -689,13 +689,13 @@ TEST(no_card_retries_every_minute) {
     CHECK_EQ(retries, 2);
 }
 
-// A failed mount by someone else (`sd speed 75`: about 4 s on a card that won't initialise) must
+// A failed mount by someone else (at 75 MHz: about 4 s on a card that won't initialise) must
 // not be followed by the quiet retry in the same main-loop pass: the two made 8 s, the watchdog's
 // limit, on dev-1. The retry waits LOGFILE_RETRY_MS after any mount attempt.
 TEST(no_retry_right_after_another_mount) {
     reset();
     now = 10 * LOGFILE_RETRY_MS * 1000ull;  // long after boot: a retry would be due
-    card = false;                           // the card just went (sd speed's failed mount)
+    card = false;                           // the card just went (the failed mount)
     mount_tried = now;                      // ...which has just ended
     logfile_poll();
     CHECK_EQ(retries, 0);

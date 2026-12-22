@@ -58,6 +58,8 @@ const config_tlv_field_t config_tlv_fields[] = {
     {36, CONFIG_TLV_KEY, 0, F(keys)},
     // Groups (docs/design/groups.md §4): added without a schema bump, older readers carry it.
     {37, CONFIG_TLV_GROUP, 0, F(groups)},
+    // 38 is kept for the web server (docs/design/httpd.md §8).
+    {39, CONFIG_TLV_U16, 0, F(sd_clock)},                // docs/design/clocks.md §8
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
 _Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 64,

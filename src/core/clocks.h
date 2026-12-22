@@ -24,9 +24,20 @@ typedef struct {
     uint32_t limit_khz;                 // what it may run at; 0: none of its own
     const char *source;                 // the clock it is divided from, or where it comes from
     unsigned divider;                   // from `source`; 0: not a division
+    uint32_t asked_khz;                 // what `clocks <name>` asked for; 0: can't be set
+    const char *note;                   // said at the end of the line; NULL: nothing
 } clocks_row_t;
 
-#define CLOCKS_LINE_MAX 80
+#define CLOCKS_ASKED_DEFAULT UINT32_MAX // asked_khz: it can be set, and isn't
+#define CLOCKS_LINE_MAX 96
+#define CLOCKS_MHZ_MAX 20
+
+// "36.3 MHz". Returns out.
+const char *clocks_mhz(char *out, size_t cap, uint32_t khz);
+
+// "37.5" as tenths of a MHz: 375. False if it isn't a number with at most one decimal, or is
+// outside min to max (tenths).
+bool clocks_parse(const char *s, unsigned min, unsigned max, unsigned *tenths);
 
 // The table's heading, and a clock's line, without a newline. Returns out.
 const char *clocks_heading(char *out, size_t cap);

@@ -75,7 +75,7 @@ typedef struct {
     // A failed mount can hold the main loop for seconds (a card that won't initialise: about 4 s
     // at 75 MHz, two driver inits of one 2 s timeout each), so the quiet retry waits
     // LOGFILE_RETRY_MS after any attempt, not only its own: a retry in the same main-loop pass
-    // as `sd speed`'s failed mount made 8 s, the watchdog's limit, and reset the board.
+    // as a failed mount at 75 MHz made 8 s, the watchdog's limit, and reset the board.
     uint64_t (*last_mount_us)(void);
     // True if the last failed append, rotate_file or save_rotated failed only for a while
     // (memory short, the file in use, no lock entry, the card full), so trying again later may

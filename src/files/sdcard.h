@@ -21,6 +21,9 @@
 // test, speed <MHz>, format, mount, unmount, check and a change with group need a root shell.
 // While a card job holds the card (docs/design/card-jobs.md §5.6), the others refuse.
 void sdcard_command(shell_t *sh, char *args);
+// `clocks sd`: the most the card's SPI clock may be, in tenths of a MHz (0: the default), saved, and
+// the card mounted again at it. Root's; says what came of it.
+void sdcard_clock_set(shell_t *sh, unsigned tenths);
 
 // Mount the card if it isn't yet (initializing the driver first). Says why on failure: to `sh`,
 // or in the log when `sh` is NULL. Never while a card job holds the card, nor after `sd unmount`

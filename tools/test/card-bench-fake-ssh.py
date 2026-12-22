@@ -20,7 +20,8 @@
 #   FAKE_BUSY_MOUNTS=<n>       the first n `sd mount` say the card is in use
 #   FAKE_FORMAT_CRYPT=plain    `sd format` makes this kind whatever it was asked
 #   FAKE_SPLIT_QUESTION=1      every question's ": " comes 0.4 s after the rest (a split read)
-#   FAKE_SPEED_WRONG=<MHz>:<kHz>  `sd speed <MHz>` says it set <kHz> instead (and sets it)
+#   FAKE_SPEED_WRONG=<MHz>:<kHz>  `clocks sd <MHz>` says it set <kHz> instead (and sets it)
+#   FAKE_ASKED=<MHz>              the clock saved before the run (default: none, "default")
 
 import json
 import os
@@ -46,7 +47,7 @@ def load():
         return json.load(open(STATE))
     except FileNotFoundError:
         return {"mounted": not ENV.get("FAKE_UNMOUNTED"), "by_hand": bool(ENV.get("FAKE_UNMOUNTED")),
-                "khz": 25000, "crypt": "encrypted", "busy_mounts": int(ENV.get("FAKE_BUSY_MOUNTS", "0"))}
+                "khz": 25000, "asked": ENV.get("FAKE_ASKED", "default"), "crypt": "encrypted", "busy_mounts": int(ENV.get("FAKE_BUSY_MOUNTS", "0"))}
 
 
 def save(st):
@@ -207,24 +208,27 @@ def main():
         st = load() if os.path.exists(STATE) else st
         if words[:2] == ["sd", "info"] or words == ["sd"]:
             out(info_text(st))
-        elif words == ["sd", "speed"]:
-            out(f"SPI clock: {st['khz']} kHz set, {st['khz']} kHz actual\n")
-        elif words[:2] == ["sd", "speed"] and len(words) == 3:
+        elif words == ["clocks"]:
+            asked = "default" if st["asked"] == "default" else f"{float(st['asked']):.1f} MHz"
+            out("clock        asked         now       limit  from\n"
+                "sys              -   150.0 MHz   150.0 MHz  crystal, system PLL\n"
+                f"sd     {asked:>11} {st['khz'] / 1000:>7.1f} MHz    25.0 MHz  peri / 6\n")
+        elif words[:2] == ["clocks", "sd"] and len(words) == 3:
             try:
-                khz = round(float(words[2]) * 1000)
+                khz = 25000 if words[2] == "default" else round(float(words[2]) * 1000)
             except ValueError:
                 khz = 0
-            if not 1000 <= khz <= 75000:
-                out("usage: sd speed [MHz], 1 to 75\n")
+            if not 1000 <= khz <= 75000 or khz % 100:
+                out("usage: clocks [sd <MHz, 1 to 75, at most one decimal> | sd default | default]\n")
             else:
                 wrong = ENV.get("FAKE_SPEED_WRONG", ":").split(":")
                 if words[2] == wrong[0]:
                     khz = int(wrong[1])
-                st["khz"] = khz
+                st["khz"], st["asked"] = khz, words[2]
                 if st["by_hand"]:
-                    out(f"SPI clock: {khz} kHz from the next mount ('sd mount')\n")
+                    out(f"sd: {khz / 1000:.1f} MHz from the next mount ('sd mount')\n")
                 else:
-                    out(f"SPI clock: {khz} kHz (asked for {khz})\n")
+                    out(f"sd: {khz / 1000:.1f} MHz (asked for {khz / 1000:.1f} MHz)\n")
         elif words == ["sd", "unmount"]:
             st.update(mounted=False, by_hand=True)
             out("unmounted; safe to remove the card\n")

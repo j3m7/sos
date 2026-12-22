@@ -29,6 +29,7 @@
 #include <wolfssl/wolfcrypt/random.h>
 
 #include "core/cardpaths.h"
+#include "core/clocks.h"
 #include "core/core1.h"
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
@@ -78,7 +79,7 @@ static spi_t spi = {
     .miso_gpio = PINS_SD_MISO,
     // 25 MHz: the SD spec's maximum in SPI mode. Measured with a 64 GB SDXC card: about
     // 2.2 MB/s write, 1.75 MB/s read (12.5 MHz: 1.2 / 1.0). 37.5 MHz also worked on that card
-    // (3.1 / 2.3 MB/s) but is out of spec; 75 MHz fails card init. `sd speed` changes it.
+    // (3.1 / 2.3 MB/s) but is out of spec; 75 MHz fails card init. `clocks sd` changes it.
     .baud_rate = 25000 * 1000,
 };
 
@@ -289,10 +290,52 @@ static void note_failure(block_dev_err_t r) {
         card_lost = true;
 }
 
+// --- the card's clock ----------------------------------------------------------------------------
+
+static uint32_t clock_asked_khz(void) {
+    return settings()->sd_clock ? settings()->sd_clock * 100u : CLOCKS_LIMIT_SD_KHZ;
+}
+
+// What a card is started at: the clock asked for, or 25 MHz since an error over it.
+static uint32_t clock_khz(void) {
+    return sdstat.slowed_from_khz ? CLOCKS_LIMIT_SD_KHZ : clock_asked_khz();
+}
+
+// Over the SD standard's 25 MHz, the first error puts the card back to it, until the next boot or
+// `clocks sd`. Between two of the driver's calls, on the core that has the card, the bus is idle
+// and its divider can be changed without starting the card again.
+static void clock_slow_down(const char *why) {
+    uint32_t from = spi.baud_rate / 1000;
+    if (from <= CLOCKS_LIMIT_SD_KHZ)
+        return;
+    sdstat.slowed_from_khz = from;
+    spi.baud_rate = CLOCKS_LIMIT_SD_KHZ * 1000u;
+    spi_set_baudrate(spi.hw_inst, spi.baud_rate);
+    sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: %s at %lu kHz, over the SD standard's 25 MHz: at "
+           "25 MHz until the next boot or 'clocks sd'", why, (unsigned long)from);
+}
+
+static uint32_t bus_errors(void) {
+    const sdcard_ctr_t *b = &sdstat.since_boot;
+    return b->crc + b->cmd + b->write + b->timeout;
+}
+
+// After a read or write of the driver's: did it have to retry, or fail? A card that stopped
+// answering was most likely taken out, which says nothing about the clock.
+static void clock_judge(uint32_t errors_before, block_dev_err_t r) {
+    if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
+             SD_BLOCK_DEVICE_ERROR_NO_INIT))
+        return;
+    if (r != SD_BLOCK_DEVICE_ERROR_NONE || bus_errors() != errors_before)
+        clock_slow_down(r != SD_BLOCK_DEVICE_ERROR_NONE ? "an error" : "a retried error");
+}
+
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
     uint64_t t0 = time_us_64();
+    uint32_t errors = bus_errors();
     block_dev_err_t r = lib_read_blocks(c, buf, sector, count);
+    clock_judge(errors, r);
     card_timed(t0);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
@@ -331,7 +374,9 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     }
 #endif
     uint64_t t0 = time_us_64();
+    uint32_t errors = bus_errors();
     block_dev_err_t r = lib_write_blocks(c, buf, sector, count);
+    clock_judge(errors, r);
     card_timed(t0);
     io_stats.writes++;
     io_stats.sectors += count;
@@ -518,6 +563,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                (unsigned long)sector);
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
+        clock_judge(bus_errors(), SD_BLOCK_DEVICE_ERROR_CRC);   // as the card's own would be
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
 #endif
@@ -737,9 +783,23 @@ static DSTATUS init_layer(sd_card_t *c) {
         memset(&sdstat.since_init, 0, sizeof(sdstat.since_init));
         sdstat.inits++;
         sdstat.init_at_s = (uint32_t)(time_us_64() / 1000000);
+        spi.baud_rate = clock_khz() * 1000u;
     }
     sdstat_initialising = true;
     DSTATUS st = lib_init(c);
+    // The driver goes to the card's clock only once the card has answered at 400 kHz. A start that
+    // failed after that, over 25 MHz, failed at the clock: once more, at 25. If that fails too it
+    // wasn't the clock, and the next start tries the clock asked for again.
+    if (!was_up && (st & STA_NOINIT) && !(st & STA_NODISK) &&
+        spi.baud_rate > CLOCKS_LIMIT_SD_KHZ * 1000u &&
+        spi_get_baudrate(spi.hw_inst) > 1000u * 1000u) {
+        uint32_t asked = spi.baud_rate;
+        spi.baud_rate = CLOCKS_LIMIT_SD_KHZ * 1000u;
+        st = lib_init(c);
+        spi.baud_rate = asked;
+        if (!(st & STA_NOINIT))
+            clock_slow_down("the card didn't start");
+    }
     sdstat_initialising = false;
     if (!was_up) {
         sdstat.last_init_failed = (st & STA_NOINIT) != 0;
@@ -1621,48 +1681,48 @@ bool sdcard_mount(shell_t *sh) {
     return ok;
 }
 
-// --- SPI clock -----------------------------------------------------------------------------------
+// --- SPI clock (`clocks sd`, docs/design/clocks.md) ----------------------------------------------
 
-// Set the clock used after card initialization (the driver starts at 400 kHz) and reinitialize the
-// card so it takes effect. The SPI divider gives clk_peri (150 MHz) / even numbers; the actual
-// rate is shown by `sd`.
-static void cmd_speed(shell_t *sh, const char *mhz) {
-    if (!mhz) {
-        shell_printf(sh, "SPI clock: %lu kHz set, %lu kHz actual\n",
-                     (unsigned long)(spi.baud_rate / 1000),
-                     (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
+void sdcard_clock_set(shell_t *sh, unsigned tenths) {
+    if (!shell_require_root(sh))
         return;
-    }
-    // No C library float parsing: newlib's is core 1's (Lua), core/decimal.h (#512).
-    uint32_t khz;
-    if (!decimal_milli(mhz, 75000, &khz) || khz < 1000) {
-        shell_eprintf(sh, "usage: sd speed [MHz], 1 to 75\n");
+    if (checking) {                         // a card job holds the card
+        shell_eprintf(sh, "%s\n", busy_msg());
         shell_job_failed(sh);
         return;
     }
-    if (!shell_is_root(sh)) {
-        shell_refuse_root(sh, "sd speed");
+    if (!driver_init()) {
+        shell_eprintf(sh, "sd: driver init failed\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_in_use(sh))
         return;
-    shell_log_change(sh, "sd: SPI clock set to %lu kHz (the card is mounted again at it)",
-                     (unsigned long)khz);
+    settings()->sd_clock = (uint16_t)tenths;
+    shell_save_settings(sh);
+    sdstat.slowed_from_khz = 0;             // asked for again: tried again
+    char asked[CLOCKS_MHZ_MAX], now[CLOCKS_MHZ_MAX];
+    clocks_mhz(asked, sizeof(asked), clock_asked_khz());
+    shell_log_change(sh, "config: sd clock %s%s", asked, tenths ? "" : " (default)");
+    if (clock_asked_khz() > CLOCKS_LIMIT_SD_KHZ)
+        shell_printf(sh, "warning: over the SD standard's 25 MHz: an error puts the card back to "
+                         "25 MHz until the next boot\n");
     fs_unmount();
     card.state.mounted = false;
     crypt_off();
-    card.state.m_Status |= STA_NOINIT;      // next mount initializes the card at the new rate
+    card.state.m_Status |= STA_NOINIT;      // the next mount starts the card at the new clock
     card.state.sectors = 0;                 // and stores its size again
-    spi.baud_rate = (uint)khz * 1000u;
-    if (unmounted_by_hand) {                // set, but the card stays unmounted (#766)
-        shell_printf(sh, "SPI clock: %lu kHz from the next mount ('sd mount')\n",
-                     (unsigned long)(spi.baud_rate / 1000));
+    if (unmounted_by_hand) {                // the card stays unmounted (#766)
+        shell_printf(sh, "sd: %s from the next mount ('sd mount')\n", asked);
         return;
     }
-    if (mount(sh))
-        shell_printf(sh, "SPI clock: %lu kHz (asked for %lu)\n",
-                     (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000),
-                     (unsigned long)(spi.baud_rate / 1000));
+    if (!mount(sh)) {
+        shell_printf(sh, "sd: %s from the next card that mounts\n", asked);
+        return;
+    }
+    clocks_mhz(now, sizeof(now), spi_get_baudrate(spi.hw_inst) / 1000);
+    shell_printf(sh, "sd: %s (asked for %s)%s\n", now, asked,
+                 sdstat.slowed_from_khz ? ": slowed after errors" : "");
 }
 
 // --- format --------------------------------------------------------------------------------------
@@ -3137,8 +3197,6 @@ void sdcard_command(shell_t *sh, char *args) {
         cmd_info(sh);
     else if (!strcmp(sub, "test"))
         cmd_test(sh, arg, arg2);
-    else if (!strcmp(sub, "speed"))
-        cmd_speed(sh, arg);
     else if (!strcmp(sub, "format")) {
         // [plain] [inodes <KB>]: three words, and a fourth to refuse.
         const char *w[4] = { arg, arg2 };
@@ -3207,7 +3265,7 @@ void sdcard_command(shell_t *sh, char *args) {
         sdcard_unmount_by_hand("sd unmount");   // no quiet remount under the hand
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
-        shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|speed [MHz]|format [plain]|"
+        shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|format [plain]|"
                           "adopt|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
@@ -3258,11 +3316,11 @@ void sdcard_counters(sdcard_counters_t *out) {
             break;
         memcpy(out, &again, sizeof(*out));
     }
-    out->khz_set = spi.baud_rate / 1000;
+    out->khz_set = clock_asked_khz();
     // The SPI block's divider, once the driver has set it up (a block still in reset isn't read);
-    // after a failed initialisation, the clock asked for.
+    // after a failed initialisation, or before the first, the one a card would be started at.
     out->khz = sdstat.inits && !sdstat.last_init_failed ? spi_get_baudrate(spi.hw_inst) / 1000
-                                                  : out->khz_set;
+                                                  : clock_khz();
 }
 
 void sdcard_health_state(sdcard_health_t *out) {

@@ -90,7 +90,7 @@ DESCRIPTION
                     WARN on a read or write that failed after the driver's
                     retries ('sd check' it), FAIL at 10; WARN when a start
                     failed after one had worked, on a timeout, and on errors
-                    the driver retried: any above 25 MHz ('sd speed'), else
+                    the driver retried: any above 25 MHz ('clocks sd'), else
                     3 or more and one per 10 MB. SKIP with no card. 'sd' gives
                     the counts
         net-pools   lwIP's packet pool, segment pool and heap: WARN on any

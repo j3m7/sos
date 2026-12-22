@@ -1,12 +1,16 @@
 NAME
-    clocks - what the chip, its memories, the card and Wi-Fi run at
+    clocks - what the chip, its memories, the SD card and Wi-Fi run at
 
 SYNOPSIS
     clocks
+    clocks sd <MHz>          (root)
+    clocks sd default        (root)
+    clocks default           (root)
 
 DESCRIPTION
-    One line for each clock: what it runs at now, the most its chip is rated
-    for, and what it comes from. A clock divided from another names it with the
+    One line for each clock: what was asked for ('default' if nothing was, '-'
+    if it can't be set), what it runs at now, the most its chip is rated for,
+    and what it comes from. A clock divided from another names it with the
     divider: 'sys / 3'. One over its rating says 'OVER ITS LIMIT'.
 
         sys     the processor cores and the chip's memory
@@ -26,7 +30,22 @@ DESCRIPTION
     divider in use. A crystal that is off shows in none of them; the 'clocks'
     check of 'health' compares it with another oscillator.
 
-    'sd speed' changes the SD card's clock.
+    'clocks sd <MHz>' sets the most the SD card's bus may run at, 1 to 75 with
+    at most one decimal, and saves it. The card is mounted again at once, so no
+    file may be open; one unmounted by hand stays unmounted. The bus runs at
+    what 'peri' divided by an even number gives, at or below what was asked:
+    from 150 MHz that is 75, 37.5, 25, 18.8 and so on. The answer says which.
+    The default is 25 MHz.
+
+    25 MHz is the SD standard's limit. Many cards run faster, so more is
+    allowed, with a warning. The first error above it, even one that a second
+    try put right, puts the card back to 25 MHz until the next boot or the next
+    'clocks sd'; so does a card that doesn't start at the clock asked for.
+    'clocks' then says 'slowed after errors', the log says why, and the sd-bus
+    check of 'health' warns. A card that was pulled out doesn't count.
+
+    'clocks sd default' goes back to 25 MHz. 'clocks default' puts every clock
+    that can be set back to its default: so far that is the card's alone.
 
 SEE ALSO
     health, sd, uptime, temp, power

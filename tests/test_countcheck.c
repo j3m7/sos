@@ -297,7 +297,20 @@ TEST(sd_retried_fast) {
     in.crc = 2;
     countcheck_judge_sd(&in, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
-    CHECK(is("2 retried at 37.5 MHz, over SD's 25 MHz: sd speed 25"));
+    CHECK(is("2 retried at 37.5 MHz, over SD's 25: clocks sd default"));
+}
+
+TEST(sd_slowed) {
+    countcheck_sd_t in = card();
+    in.slowed_from_khz = 37500;
+    in.crc = 1;
+    in.timeouts = 1;
+    countcheck_judge_sd(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("errors at 37.5 MHz, over SD's 25: at 25 now (clocks sd)"));
+    in.failed_reads = 1;                // a failed read leads
+    countcheck_judge_sd(&in, &r);
+    CHECK(is("1 failed read since init: sd check"));
 }
 
 TEST(sd_failed) {
@@ -437,6 +450,7 @@ TEST_MAIN(
     RUN(sd_pass_fast_clock);
     RUN(sd_retried);
     RUN(sd_retried_fast);
+    RUN(sd_slowed);
     RUN(sd_failed);
     RUN(sd_init_and_timeouts);
     RUN(sd_kinds);

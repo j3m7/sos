@@ -261,13 +261,18 @@ void countcheck_judge_sd(const countcheck_sd_t *in, health_result_t *out) {
         set(out, HEALTH_WARN, "card no longer initialises at %s (removed?)", clk);
         return;
     }
+    if (in->slowed_from_khz) {
+        mhz(clk, sizeof(clk), in->slowed_from_khz);
+        set(out, HEALTH_WARN, "errors at %s, over SD's 25: at 25 now (clocks sd)", clk);
+        return;
+    }
     if (in->timeouts) {
         set(out, HEALTH_WARN, "card timed out %lux since init (2 s each); %s",
             (unsigned long)in->timeouts, clk);
         return;
     }
     if (fast && retried) {
-        set(out, HEALTH_WARN, "%lu retried at %s, over SD's 25 MHz: sd speed 25", retried, clk);
+        set(out, HEALTH_WARN, "%lu retried at %s, over SD's 25: clocks sd default", retried, clk);
         return;
     }
     if (retried >= COUNTCHECK_SD_RETRY_MIN &&

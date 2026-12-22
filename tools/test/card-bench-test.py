@@ -103,19 +103,20 @@ check(cb.format_question_ok(plain_q, 0x5948, False) and not cb.format_question_o
       "the plain format's question is not the encrypted one's")
 check(not cb.format_question_ok(enc_q, 0x7, True), "a format question for another card")
 
-check([cb.mhz_arg(k) for k in (25000, 1000, 75000, 12500, 1001, 10050)] ==
-      ["25", "1", "75", "12.5", "1.001", "10.05"], "sd speed's MHz word")
+check([cb.mhz_arg(k) for k in (25000, 1000, 75000, 12500, 10100)] ==
+      ["25", "1", "75", "12.5", "10.1"], "clocks sd's MHz word")
+check(cb.parse_clocks("1001")[0] is None, "clocks sd takes tenths of a MHz only")
 check(cb.parse_clocks("10000, 50000,10000") == ([10000, 50000], None), "clocks")
 check(cb.parse_clocks("")[0] == [] and cb.parse_clocks("999")[0] is None
       and cb.parse_clocks("75001")[0] is None and cb.parse_clocks("fast")[0] is None, "clock limits")
 
 # the restore's clock check: what the reply says is the clock asked, not just some clock
-check(cb.clock_set_ok("SPI clock: 18750 kHz (asked for 20000)\n", 20000), "asked-for form: the asked rate counts")
-check(not cb.clock_set_ok("SPI clock: 25000 kHz (asked for 10000)\n", 25000), "asked-for form: another asked rate")
-check(not cb.clock_set_ok("SPI clock: 25000 kHz (asked for 125000)\n", 25000), "asked-for form: no prefix match")
-check(cb.clock_set_ok("SPI clock: 25000 kHz from the next mount ('sd mount')\n", 25000), "next-mount form")
-check(not cb.clock_set_ok("SPI clock: 12000 kHz from the next mount ('sd mount')\n", 25000), "next-mount form: another rate")
-check(not cb.clock_set_ok("SPI clock: 125000 kHz from the next mount\n", 25000), "next-mount form: no suffix match")
+check(cb.clock_set_ok("sd: 18.8 MHz (asked for 20.0 MHz)\n", 20000), "asked-for form: the asked rate counts")
+check(not cb.clock_set_ok("sd: 25.0 MHz (asked for 10.0 MHz)\n", 25000), "asked-for form: another asked rate")
+check(not cb.clock_set_ok("sd: 25.0 MHz (asked for 125.0 MHz)\n", 25000), "asked-for form: no prefix match")
+check(cb.clock_set_ok("warning: over\nsd: 37.5 MHz from the next mount ('sd mount')\n", 37500), "next-mount form")
+check(not cb.clock_set_ok("sd: 12.0 MHz from the next mount ('sd mount')\n", 25000), "next-mount form: another rate")
+check(not cb.clock_set_ok("sd: 125.0 MHz from the next mount\n", 25000), "next-mount form: no suffix match")
 check(not cb.clock_set_ok("sd: the card is in use by sd format\n", 25000), "no clock line")
 
 # the question is the whole prompt: a read that ends inside it isn't one
@@ -222,7 +223,7 @@ def commands(r):
     return [l for l in r.sent if not l.startswith(("ANSWER", "CTRL-C")) and l != "logout"]
 
 
-def ends_restored(r, clock="sd speed 25"):
+def ends_restored(r, clock="clocks sd default"):
     c = commands(r)
     return c[-3:] == [clock, "sd mount", "sd info"]
 
@@ -256,7 +257,7 @@ plan = {
     "no-default": dict(args=["--no-default", "--clocks", "10000", "--swap"]),
     "no-default-own": dict(args=["--no-default", "--clocks", "25000"]),
     "no-default-both": dict(args=["--no-default", "--clocks", "25000,10000"]),
-    "clock-back": dict(env={"FAKE_SPEED_WRONG": "25:12000"}),
+    "clock-back": dict(env={"FAKE_SPEED_WRONG": "default:12000"}),
     "split-question": dict(env={"FAKE_SPLIT_QUESTION": "1"}, args=["--format", "plain", "--mb", "16"]),
     "hup": dict(env={"FAKE_HANG": "1"}, interrupt=signal.SIGHUP, broken_stdout=True, args=["--clocks", "10000"]),
     "term": dict(env={"FAKE_HANG": "1"}, interrupt=signal.SIGTERM, broken_stdout=True, args=["--clocks", "10000"]),
@@ -274,9 +275,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=len(plan)) as ex:
 r = R["good"]
 check(r.status == 0, f"good run: status {r.status}: {r.output[-600:]}")
 c = commands(r)
-check(c[:3] == ["sd info", "sd speed", "sd format"] and "sd format plain" not in c, f"good run's start: {c[:5]}")
+check(c[:3] == ["sd info", "clocks", "sd format"] and "sd format plain" not in c, f"good run's start: {c[:5]}")
 check(c[3:6] == ["sd info", "sd unmount", "sd bench 64"], f"good run's middle: {c[3:8]}")
-check(c[6:] == ["sd speed 10", "sd bench 64", "sd speed 12.5", "sd bench 64", "sd speed 25", "sd mount", "sd info"],
+check(c[6:] == ["clocks sd 10", "sd bench 64", "clocks sd 12.5", "sd bench 64", "clocks sd default", "sd mount", "sd info"],
       f"good run's clocks (25000 is the default: no run of its own), then back: {c[6:]}")
 check(r.sent.count("ANSWER yes") == 4 and "ANSWER no" not in r.sent, f"answers: {r.sent}")
 d = card_dir(r)
@@ -298,7 +299,7 @@ check("format encrypted: 12.3 s" in r.output and "mounted, writable, 0 errors si
       and "SDU1 0x00005948" in r.output, f"summary: {r.output[-700:]}")
 
 r = R["plain"]
-check(r.status == 0 and commands(r)[:3] == ["sd info", "sd speed", "sd format plain"]
+check(r.status == 0 and commands(r)[:3] == ["sd info", "clocks", "sd format plain"]
       and "sd bench 16" in commands(r) and ends_restored(r), f"plain format: {r.status} {commands(r)}")
 
 # a different card in the board: refused after `sd info`, nothing sent, nothing written
@@ -326,15 +327,15 @@ check(r.status == 1 and [x["khz_asked"] for x in rs] == ["", "10000", "50000"]
 check("PROBLEM: 10000 kHz" in r.output, "the failed clock is in the summary")
 
 r = R["hang"]
-check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "clocks sd 10" not in r.sent
       and [x["status"].startswith("FAILED") for x in rows(r)] == [True], f"a bench that never ends: {r.status} {r.sent} {r.output[-300:]}")
 
 r = R["ctrl-c"]
-check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "clocks sd 10" not in r.sent
       and r.sent.count("ANSWER yes") == 1 and "interrupted" in r.output, f"Ctrl-C: {r.status} {r.sent} {r.output[-400:]}")
 
 r = R["busy"]
-check(r.status == 0 and commands(r)[-5:] == ["sd speed 25", "sd mount", "sd mount", "sd mount", "sd info"],
+check(r.status == 0 and commands(r)[-5:] == ["clocks sd default", "sd mount", "sd mount", "sd mount", "sd info"],
       f"a card still in use at the end: tried again until it mounted: {r.status} {commands(r)}")
 r = R["wrong-kind"]
 check(r.status == 1 and "crypt: none" in r.output.replace("crypt: plain", "crypt: none") or "asked encrypted" in r.output,
@@ -368,25 +369,25 @@ check(r.status != 0 and "the bench ran on card 0x00007777" in r.output, f"bench-
 # --no-default runs only the --clocks; --swap ends with the card unmounted, after the mount check
 r = R["no-default"]
 c = commands(r)
-check(r.status == 0 and c.count("sd bench 64") == 1 and c[-4:] == ["sd speed 25", "sd mount", "sd info", "sd unmount"]
+check(r.status == 0 and c.count("sd bench 64") == 1 and c[-4:] == ["clocks sd default", "sd mount", "sd info", "sd unmount"]
       and "safe to swap" in r.output, f"no-default + swap: {r.status} {c} {r.output[-300:]}")
 r = scenario("no-default-alone", who="Alice", args=["--no-default"])
 check(r.status == 2 and "--no-default needs --clocks" in r.output and not r.sent, f"--no-default alone: {r.status} {r.output}")
 
 # --no-default never skips a clock; its own clock alone is the default run: refused, nothing changed
 r = R["no-default-own"]
-check(r.status == 2 and "drop --no-default" in r.output and commands(r) == ["sd info", "sd speed"]
+check(r.status == 2 and "drop --no-default" in r.output and commands(r) == ["sd info", "clocks"]
       and not rows(r), f"--no-default with the board's own clock only: {r.status} {commands(r)} {r.output[-300:]}")
 r = R["no-default-both"]
 c = commands(r)
-check(r.status == 0 and c.count("sd bench 64") == 2 and "sd speed 25" in c[:8] and "sd speed 10" in c
+check(r.status == 0 and c.count("sd bench 64") == 2 and "clocks sd 25" in c[:8] and "clocks sd 10" in c
       and [x["khz"] for x in rows(r)] == ["25000", "10000"] and [x["khz_asked"] for x in rows(r)] == ["25000", "10000"]
       and ends_restored(r), f"--no-default with the board's own clock and another: {r.status} {c}")
 
 # a board that says another clock than the one asked at the end: said, and exit 1
 r = R["clock-back"]
 check(r.status == 1 and "PROBLEM: the clock wasn't put back to 25000 kHz" in r.output
-      and commands(r)[-3:] == ["sd speed 25", "sd mount", "sd info"], f"clock not put back: {r.status} {r.output[-400:]}")
+      and commands(r)[-3:] == ["clocks sd default", "sd mount", "sd info"], f"clock not put back: {r.status} {r.output[-400:]}")
 
 # a question that arrives in two reads waits for its end: one 'yes' for the format, none 'no'
 r = R["split-question"]
@@ -397,7 +398,7 @@ check(r.status == 0 and "ANSWER no" not in r.sent and r.sent.count("ANSWER yes")
 # the exit is 1 (not Python's 120 for a stdout that can't be flushed)
 for name in ("hup", "term"):
     r = R[name]
-    check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "sd speed 10" not in r.sent
+    check(r.status == 1 and "CTRL-C" in r.sent and ends_restored(r) and "clocks sd 10" not in r.sent
           and [x["status"].startswith("FAILED") for x in rows(r)] == [True],
           f"{name} with a broken stdout: {r.status} {r.sent}")
 r = R["term-ok"]

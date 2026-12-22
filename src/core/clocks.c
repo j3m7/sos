@@ -7,10 +7,20 @@
 
 #include <stdio.h>
 
-// "36.3 MHz", one decimal.
-static void format_mhz(char *out, size_t cap, uint32_t khz) {
+#include "core/decimal.h"
+
+const char *clocks_mhz(char *out, size_t cap, uint32_t khz) {
     uint32_t tenths = khz / 100u + (khz % 100u >= 50u);
     snprintf(out, cap, "%u.%u MHz", (unsigned)(tenths / 10u), (unsigned)(tenths % 10u));
+    return out;
+}
+
+bool clocks_parse(const char *s, unsigned min, unsigned max, unsigned *tenths) {
+    uint32_t khz;
+    if (!decimal_milli(s, max * 100u, &khz) || khz % 100u || khz < min * 100u)
+        return false;
+    *tenths = khz / 100u;
+    return true;
 }
 
 uint32_t clocks_divided(uint32_t source_khz, unsigned divider) {
@@ -33,21 +43,27 @@ bool clocks_over(const clocks_row_t *row) {
 }
 
 const char *clocks_heading(char *out, size_t cap) {
-    snprintf(out, cap, "%-6s %11s %11s  %s", "clock", "now", "limit", "from");
+    snprintf(out, cap, "%-6s %11s %11s %11s  %s", "clock", "asked", "now", "limit", "from");
     return out;
 }
 
 const char *clocks_format(char *out, size_t cap, const clocks_row_t *row) {
-    char now[20] = "off", limit[20] = "-", from[32];
+    char asked[CLOCKS_MHZ_MAX] = "-", now[CLOCKS_MHZ_MAX] = "off", limit[CLOCKS_MHZ_MAX] = "-";
+    char from[32];
+    if (row->asked_khz == CLOCKS_ASKED_DEFAULT)
+        snprintf(asked, sizeof(asked), "default");
+    else if (row->asked_khz)
+        clocks_mhz(asked, sizeof(asked), row->asked_khz);
     if (row->khz)
-        format_mhz(now, sizeof(now), row->khz);
+        clocks_mhz(now, sizeof(now), row->khz);
     if (row->limit_khz)
-        format_mhz(limit, sizeof(limit), row->limit_khz);
+        clocks_mhz(limit, sizeof(limit), row->limit_khz);
     if (row->divider)
         snprintf(from, sizeof(from), "%s / %u", row->source, row->divider);
     else
         snprintf(from, sizeof(from), "%s", row->source);
-    snprintf(out, cap, "%-6s %11s %11s  %s%s", row->name, now, limit, from,
-             clocks_over(row) ? "  OVER ITS LIMIT" : "");
+    snprintf(out, cap, "%-6s %11s %11s %11s  %s%s%s%s", row->name, asked, now, limit, from,
+             clocks_over(row) ? "  OVER ITS LIMIT" : "", row->note ? "  " : "",
+             row->note ? row->note : "");
     return out;
 }

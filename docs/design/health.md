@@ -2335,12 +2335,12 @@ reads and writes and the initialisation.
 
 **Where the counters live:** `sdcard.c`, beside `io_stats` (which a format resets, so it isn't
 reused), read with a new `sdcard_counters()` that copies them and reads the SPI clock
-(`spi.baud_rate` as set, `spi_get_baudrate()` from the SPI block's two divider registers). It
+(as asked for, and `spi_get_baudrate()` from the SPI block's two divider registers). It
 never calls the driver, mounts nothing and doesn't wait: so it is safe while `sd check` or a
 format runs, and both count like any other traffic.
 
 **The window is since the card's last initialisation** (each real one, in `init_layer()`: a
-mount after `sd unmount`, `sd speed`, a format, `sd check`'s opening, a quiet remount). A new
+mount after `sd unmount`, `clocks sd`, a format, `sd check`'s opening, a quiet remount). A new
 card, or the same card at a new clock, is a new situation; errors from before would only blur
 it. Totals since boot go to `health state-dump`.
 
@@ -2352,8 +2352,9 @@ it. Totals since boot go to `health state-dump`.
 | FAIL | 10 or more failed reads and writes since the init | `12 failed reads/writes since init: card or bus failing` |
 | WARN | a failed read or write since the init | `2 failed writes, 1 failed read since init: sd check` |
 | WARN | the last initialisation failed, after one had worked since boot | `card no longer initialises at 75.0 MHz (removed?)` |
+| WARN | errors above 25 MHz put the card back to 25 ([clocks.md](clocks.md)), until the next boot or `clocks sd` | `errors at 37.5 MHz, over SD's 25: at 25 now (clocks sd)` |
 | WARN | a timeout since the init (level B) | `card timed out 2x since init (2 s each); 25.0 MHz` |
-| WARN | above 25 MHz, any retried error (level B) | `2 retried at 37.5 MHz, over SD's 25 MHz: sd speed 25` |
+| WARN | above 25 MHz, any retried error the card wasn't slowed for (level B) | `2 retried at 37.5 MHz, over SD's 25: clocks sd default` |
 | WARN | 3 or more retried errors, and 1 or more per 10 MB moved (level B) | `25.0 MHz; 14 retried in 31 MB: over 1 per 10 MB` |
 | SKIP | no initialisation has worked since boot | `no card initialised since boot` |
 
@@ -2371,11 +2372,12 @@ The first matching row wins, in this order (FAIL, then the WARNs as listed). The
 - **Any timeout.** Each one holds the main loop for up to 2 s (`sd_timeouts.sd_command`), and
   three in a row (one read's retries) come near the 8 s watchdog. Rare on a working card.
 - **Above 25 MHz, no rate.** `sdcard.c` notes 25 MHz as the SD spec's maximum in SPI mode; the
-  SPI block divides 150 MHz by even numbers, so `sd speed` can give 75, 37.5 or 25 MHz and less.
+  SPI block divides 150 MHz by even numbers, so `clocks sd` can give 75, 37.5 or 25 MHz and less.
   37.5 MHz worked on one card. Running there is the person's choice and not a finding by itself
   (decided on review): the PASS text names the clock (`at 37.5 MHz`). But an error there is put
   down to the clock at once, without waiting for a rate, and the text says how to go back.
-  `sd speed` isn't saved, so a reboot goes back to 25 MHz.
+  Since `clocks sd` (saved, unlike `sd speed` before it), the card goes back to 25 MHz by itself
+  then, and the check says so until the next boot or the next `clocks sd`.
 - **No card is SKIP**, not a finding: there is no card-detect pin, so a missing card and a dead
   one look the same until one has worked. The WARN for a card that stopped initialising covers
   the second.
@@ -2452,7 +2454,7 @@ question; if they don't, only the packet pool is judged.
 - **USB CDC:** TinyUSB keeps no error counters; output dropped because the host isn't reading
   isn't a fault.
 - **SD re-initialisations as a count:** without card detect, the board initialises the card
-  only when SOS asks (a mount, `sd speed`, a format, `sd check`, the quiet remount), so the count
+  only when SOS asks (a mount, `clocks sd`, a format, `sd check`, the quiet remount), so the count
   measures commands. Only the failed one after a working one is judged.
 
 #### Test commands and tests
@@ -2563,8 +2565,8 @@ the card's counters in `files/sdcard.c` (`sdcard_counters()`), the read fault in
   the driver's `init`. A real initialisation (the card not up before) zeroes the window first,
   so its own errors are in the new window; `init_fails` and `last_init_failed` say how it ended.
 - **The clock** in the texts is the SPI block's (`spi_get_baudrate()`), read only once the
-  driver has set it up and the last initialisation worked; otherwise the one set by `sd speed`
-  (after `sd speed 50`, the block runs at 37.5 MHz, which the text names).
+  driver has set it up and the last initialisation worked; otherwise the one asked for
+  (after `clocks sd 50`, the block runs at 37.5 MHz, which the text names).
 - **An injected write** (`sd fault fail`) counts as a failed write, and an injected read
   (`sd fault read`) as a failed read: what FatFs saw.
 - **`wifi fault drop`** calls `cyw43_wifi_leave()` (the disassociation the design names) while
