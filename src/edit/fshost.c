@@ -51,6 +51,10 @@ static void push(fshost_t *h, const fsview_ops_t *ops, void *self, screen_t *scr
     h->depth = at + 1;
 }
 
+size_t fshost_size(void) {
+    return sizeof(fshost_t) + SCREEN_ROW_BYTES_FOR(FSHOST_COLS);
+}
+
 fshost_t *fshost_new(void) {
     fshost_t *h = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(fshost_t));
     if (!h)

@@ -251,6 +251,11 @@ static pager_source_t file_source(view_t *v) {
                              .internal = v->internal };
 }
 
+void edit_view_file_need(size_t *state, size_t *window) {
+    *state = sizeof(view_t) + fshost_size();
+    *window = heap_bulk_sram(PAGER_WINDOW);
+}
+
 void edit_view_file(shell_t *sh, const char *path, const char *name) {
     // `name` heads the error messages and the status row (the path itself for `more`).
     // SRAM: small (1.9 KB) and read on every key and redraw (the pager's screen state; psram.md

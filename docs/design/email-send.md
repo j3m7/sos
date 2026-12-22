@@ -231,9 +231,13 @@ state removes the kept marks with it.
 
 ### 5.4 Resources
 
-- **Heap:** one TLS connection (64 KB free to start a handshake, as for `mail sync`), about
-  1.5 KB of SMTP state, and a 512-byte read buffer for the `.eml`. Building the `.eml` streams
-  from the draft to the file in 512-byte pieces, so a 256 KB body never sits in RAM.
+- **Heap:** the build takes 28.5 KB, given back before the question but for the 8 KB of the
+  message waiting for its answer. The send takes one TLS connection (64 KB free to start a
+  handshake, as for `mail sync`), its job (4 KB) and 3.3 KB of SMTP state, and for a copy that
+  SOS adds itself an IMAP session (7 KB) once SMTP's is closed. Building the `.eml` streams from
+  the draft to the file in small pieces, so a 256 KB body never sits in RAM. Each of the two is
+  admitted first, in words with figures (#1373): the build before the lock, the send when the
+  question is answered yes.
 - **Big-job slot:** `send` takes it for the whole job, build included (email.md §4).
 - **The mail lock:** `send` takes `mail_lock_take()` like `sync`, so a send and a sync of the
   same board don't interleave on the card.

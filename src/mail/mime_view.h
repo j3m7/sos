@@ -36,10 +36,10 @@ typedef enum {
     MIME_VIEW_FAILED,               // said why (shell_eprintf) and called shell_job_failed()
 } mime_view_status_t;
 
-// Runs when the job ends, in its last step, with the mail lock already released. `out_path` is
-// the file written (a copy the callback may use until it returns). It may start another job (the
-// pager, the editor) only when the render is no part of a line with stages (shell_output_piped()
-// false, or the output captured for a view by shell_capture_call(), which is no line: `mail
+// Runs when the job ends, in its last step, with the mail lock already released and the render's
+// memory given back. `out_path` is the file written (a copy the callback may use until it
+// returns). It may start another job (the pager, the editor; never another render) only when the
+// render is no part of a line with stages (shell_output_piped() false, or the output captured for a view by shell_capture_call(), which is no line: `mail
 // reply` made for the reader) and the status isn't MIME_VIEW_STOPPED: the render's step then
 // hands the shell over to it (under a capture, the capture steps the job started).
 typedef void (*mime_view_done_fn)(shell_t *sh, mime_view_status_t status, const char *out_path,

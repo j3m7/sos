@@ -14,6 +14,7 @@
 #include "test.h"
 
 static draft_t d;
+static draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
 static char body[1 << 16];
 static size_t body_len;
 
@@ -29,7 +30,7 @@ static void on_body(void *ctx, const char *data, size_t n, bool eol) {
 
 // Parse s in pieces of `piece` bytes (0: whole). The error, or NULL.
 static const char *parse_in(const char *s, size_t n, size_t piece) {
-    draft_init(&d, on_body, NULL);
+    draft_init(&d, rcpt, DRAFT_RCPT_MAX, on_body, NULL);
     body_len = 0;
     size_t i = 0;
     while (i < n) {
@@ -184,6 +185,31 @@ TEST(addresses) {
     refused(many, 3, "more than 20");
 }
 
+// With two slots (`mail drafts`): the first recipient stays, all are counted, and one that isn't an
+// address, or a 21st, is refused as ever.
+TEST(recipients_past_the_slots_are_counted) {
+    static draft_rcpt_t two[3];
+    memset(&two[2], 0x5a, sizeof(two[2]));
+    draft_init(&d, two, 2, NULL, NULL);
+    const char *s = "To: Ana <ana@example.com>, b@example.com\n"
+                    "Cc: c@example.com, d@example.com\n\n";
+    CHECK(draft_feed(&d, s, strlen(s)) && draft_end(&d));
+    CHECK_EQ(d.nrcpt, 4);
+    CHECK(!strcmp(d.rcpt[0].addr, "ana@example.com") && !strcmp(d.rcpt[0].name, "Ana"));
+    CHECK_EQ(d.rcpt[0].kind, DRAFT_TO);
+    CHECK_EQ((unsigned char)two[2].addr[0], 0x5a);
+    draft_init(&d, two, 2, NULL, NULL);
+    s = "To: a@example.com, b@example.com, c@example.com, not one\n\n";
+    CHECK(!draft_feed(&d, s, strlen(s)));
+    CHECK(strstr(d.error, "not an address") != NULL);
+    draft_init(&d, two, 2, NULL, NULL);
+    CHECK(draft_feed(&d, "To: a@example.com", 17));
+    for (int i = 0; i < 19; i++)
+        CHECK(draft_feed(&d, ", a@example.com", 15));
+    CHECK(!draft_feed(&d, ", a@example.com\n", 16));
+    CHECK(strstr(d.error, "more than 20") != NULL);
+}
+
 TEST(body_refusals) {
     const char nul[] = "To: a@example.com\n\nok\nnul\0here\n";
     CHECK(parse_in(nul, sizeof(nul) - 1, 0) != NULL);
@@ -206,11 +232,11 @@ TEST(caps_stop_early) {
     static char big[DRAFT_HEADER_MAX + 64];
     memset(big, 'x', sizeof(big));
     memcpy(big, "Subject: ", 9);
-    draft_init(&d, NULL, NULL);
+    draft_init(&d, rcpt, DRAFT_RCPT_MAX, NULL, NULL);
     CHECK(!draft_feed(&d, big, sizeof(big)));
     CHECK(strstr(d.error, "4 KB") != NULL);
     // The body: 256 KB at most; the parser stops there, whatever follows.
-    draft_init(&d, NULL, NULL);
+    draft_init(&d, rcpt, DRAFT_RCPT_MAX, NULL, NULL);
     CHECK(draft_feed(&d, "To: a@example.com\n\n", 19));
     static char line[1024];
     memset(line, 'b', sizeof(line) - 1);
@@ -240,6 +266,7 @@ TEST_MAIN(
     RUN(reply_fields);
     RUN(header_refusals);
     RUN(addresses);
+    RUN(recipients_past_the_slots_are_counted);
     RUN(body_refusals);
     RUN(caps_stop_early);
     RUN(the_body_goes_out_in_pieces);

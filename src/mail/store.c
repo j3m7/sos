@@ -41,8 +41,10 @@ const char mail_store_oom[] = "out of memory";
 #define TEXT_SIZE (MAIL_ACCOUNT_FILE_MAX + 1)
 
 static char *text_take(void) {
-    // DMA target: fs_read's buffer (psram.md §3.2); wiped (§3.3)
-    return heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_INTERNAL, TEXT_SIZE);
+    // DMA target: fs_read's buffer (psram.md §3.2); wiped (§3.3). 1 KB, given back before the call
+    // returns, so no reserve kept: a command short of memory then gets as far as its admission,
+    // which says what it needs (#1106).
+    return heap_alloc_in(HEAP_MAIL, HEAP_INTERNAL, TEXT_SIZE);
 }
 
 static void text_give(char *text) {

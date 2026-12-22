@@ -45,6 +45,7 @@ static bool no_controls(const char *s) {
 }
 
 static draft_t whole, cut, again;
+static draft_rcpt_t whole_to[DRAFT_RCPT_MAX], cut_to[DRAFT_RCPT_MAX], again_to[DRAFT_RCPT_MAX];
 static char msg[DRAFT_BODY_MAX * 3 + 65536];
 static size_t msg_len;
 
@@ -88,7 +89,7 @@ static void check_message(const uint8_t *data, size_t size) {
     msg_len = 0;
     if (!mail_msg_begin(&m, &o, &whole, collect, NULL))
         return;                             // a name or subject that doesn't fit: refused
-    draft_init(&again, mail_msg_body, &m);
+    draft_init(&again, again_to, DRAFT_RCPT_MAX, mail_msg_body, &m);
     if (!draft_feed(&again, (const char *)data, size) || !draft_end(&again) ||
         !mail_draft_same(&whole, &again))
         abort();
@@ -128,8 +129,9 @@ static void check_message(const uint8_t *data, size_t size) {
 
 static char body_a[DRAFT_BODY_MAX + 2], body_b[DRAFT_BODY_MAX + 2];
 
-static bool run(draft_t *d, sink_t *s, const uint8_t *data, size_t size, size_t piece) {
-    draft_init(d, on_body, s);
+static bool run(draft_t *d, draft_rcpt_t *to, sink_t *s, const uint8_t *data, size_t size,
+                size_t piece) {
+    draft_init(d, to, DRAFT_RCPT_MAX, on_body, s);
     size_t i = 0;
     while (i < size) {
         size_t k = size - i < piece ? size - i : piece;
@@ -143,8 +145,8 @@ static bool run(draft_t *d, sink_t *s, const uint8_t *data, size_t size, size_t 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t piece = 1 + fuzz_byte(&data, &size) % 64;
     sink_t a = {body_a, 0, sizeof(body_a)}, b = {body_b, 0, sizeof(body_b)};
-    bool ok = run(&whole, &a, data, size, size ? size : 1);
-    bool ok2 = run(&cut, &b, data, size, piece);
+    bool ok = run(&whole, whole_to, &a, data, size, size ? size : 1);
+    bool ok2 = run(&cut, cut_to, &b, data, size, piece);
     if (ok != ok2 || strcmp(whole.error, cut.error) || whole.error_line != cut.error_line)
         abort();
     if (!ok)

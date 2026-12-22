@@ -418,6 +418,10 @@ typedef struct {
 static void head_write(const mail_reply_src_t *src, buf_t *b, mail_reply_info_t *info,
                        head_work_t *w);
 
+size_t mail_reply_head_size(void) {
+    return sizeof(head_work_t);
+}
+
 size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
                        mail_reply_info_t *info) {
     memset(info, 0, sizeof(*info));

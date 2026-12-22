@@ -141,7 +141,7 @@ Microsoft is in (§5).
 | Flash | ~40-60 KB (IMAP + parser ~25, SMTP ~5, MIME + charsets ~10, commands/UI ~10) | comparable subsystems; 4 MB flash, size isn't pressing (build-features.md) |
 | Main loop | non-blocking state machine, like `http.c`; long fetches are shell jobs with Ctrl-C | the 8 s watchdog |
 | Connection slots | IMAP + SMTP at once take both user slots, so `fetch`/`http` are refused meanwhile | `TLS_MAX_USER_CONNS 2` |
-| Big-job slot | `mail sync`, `send` and `save` take the one big-job slot (`files/bigjob.h`), so a sync and a `fetch` or `tar` don't starve the heap together; the API gains an owner in #320 phase 1 | `bigjob_try_begin()` |
+| Big-job slot | only `mail send` takes the one big-job slot (`files/bigjob.h`). `mail sync` runs for minutes and would hold up `fetch` and `tar`, so it checks its memory instead (email-sync.md §3) | `bigjob_try_begin()` |
 
 Main risk: holding an IMAP connection open (for `IDLE`, or a long reading session) keeps one
 slot and its heap all the time, while SSH sessions, Lua and the editor also need heap. The
@@ -327,7 +327,7 @@ separator problem were solved) uses its default `maildir:` location.
 - **Names carry the IMAP UID** (`<time>.U<uid>.sos;2,<flags>`), so a sync matches local files
   to server messages without opening them. If `UIDVALIDITY` changes, the folder is
   re-downloaded.
-- **`mail sync [folder]`** (a shell job, Ctrl-C safe, big-job slot): fetch messages with UIDs
+- **`mail sync [folder]`** (a shell job, Ctrl-C safe): fetch messages with UIDs
   above the last one seen, update flags for the rest (`UID FETCH 1:* (FLAGS)`, or `CONDSTORE`
   where offered), remove local files for messages expunged on the server. Local flag changes
   and deletes are sent first.
