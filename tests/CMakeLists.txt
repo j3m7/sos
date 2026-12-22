@@ -885,6 +885,8 @@ if (BASH_EXE)
     # tools/board/boardio.py and mail-test.py: the slot check by exact name, the account
     # file's mode (#550).
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
+    # tools/board/provision-board.py against a board in memory: what it sends, refuses and trusts.
+    add_test(NAME provision_board COMMAND python3 ${SOS_ROOT}/tools/test/provision-board-test.py)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against

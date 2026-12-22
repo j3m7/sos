@@ -276,3 +276,27 @@ See [Trusted root certificates](tls.md#trusted-root-certificates).
   which board you are provisioning before you do.
 - Like the console, this needs physical access, which already allows reflashing. Nothing on
   the network can provision a board.
+
+#### The whole board in one go
+
+You have a board on USB with firmware on it, and a card in it. These steps give it its
+configuration and the files its card needs.
+
+1. Write the provisioning file: `just setup-provision`. This needs a Wi-Fi network, a key for
+   `root` and a console password. For more trusted roots, run `just bundle-root-certs` and add
+   `roots_file = roots.pem`.
+2. Run `just provision-all <preset>` (then a serial, a file and an SSH host, each optional). It
+   shows what it would write and asks. It waits for the board to join the network, compares the
+   SSH host key the network offers with the one on the board's console, and asks before it
+   changes your `known_hosts`. **Stop** if it says the keys differ.
+3. A card that was used before, or a new one, stops it: `The card isn't ready for this
+   configuration`. As root on the board, run `sd adopt` to keep a plain card's files, or
+   `sd format` to erase it. Then run `just provision-files <host>`.
+
+You should see `the card has this checkout's files` at the end.
+
+`just provision-files <host>` is also the step after flashing newer firmware: it compares the
+card's roots, manual pages and time zones with this checkout and sends only what differs. With
+`--check` it only compares, and fails if something differs. It needs a login as root.
+
+A shared board's slot must be yours for the whole run (`SOS_BOARD_WHO`).
