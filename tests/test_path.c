@@ -245,7 +245,7 @@ TEST(name_check) {
     static const char *const control[] = {
         "a\x01", "\x1b[2J", "a\x7f", "a\nb", "\t", "\r",
         "\xc2\x80", "\xc2\x9b" "x", "a\xc2\x9f",      // C1, UTF-8-encoded (9b: CSI)
-        "a\x9b" "b", "\x80", "\xc3\xa9\x9b", "\xe9x\x9b",      // C1 as a byte in no sequence
+        "a\x9b" "b", "\x80", "\xc3\xa9\x9b", "\xe9x\x9b", "\xff\x9b",      // C1 as a byte in no sequence
     };
     for (size_t i = 0; i < sizeof(control) / sizeof(control[0]); i++) {
         CHECK(path_name_check(control[i]) == NULL);

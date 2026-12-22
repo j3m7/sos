@@ -156,7 +156,7 @@ const char *path_remote_name_check(const char *name) {
         if ((*p & 0xc0) == 0x80)
             more -= more > 0;
         else
-            more = *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc2 ? 1 : 0;
+            more = *p > 0xf4 ? 0 : *p >= 0xf0 ? 3 : *p >= 0xe0 ? 2 : *p >= 0xc2 ? 1 : 0;
     }
     return path_name_check(name);
 }
