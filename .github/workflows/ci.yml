@@ -283,7 +283,7 @@ jobs:
           TIDY: ${{ needs.changes.outputs.tidy }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Skipped passes only when the job "changes" asked for it, not after a cancel.
+          # Skipped passes only when the job "changes" found nothing to check.
           if [[ $RESULT == skipped && $TIDY == false ]]; then
             echo "nothing clang-tidy checks changed: the parts were skipped"
             exit 0

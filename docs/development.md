@@ -1368,7 +1368,7 @@ fails here fails locally too. Its jobs, side by side:
   the sources it names; in the top `CMakeLists.txt`, any line but one listing sources). On `main` and in the nightly run, every source
   (`tools/tidy.sh`). The work is split over six jobs (`--shard I/6`, #1068); part 1 also runs
   `tools/tidy-shard-check.sh` and `tools/tidy-including-check.sh`. The job **clang-tidy** after them passes only when every part
-  did, and lists each part's result: it is the check branch protection requires, not the parts.
+  did, or when they were skipped as above, and lists each part's result: it is the check branch protection requires, not the parts.
   `tools/tidy-changed.sh origin/main` does the PR check locally.
 - **features 1/6 to 6/6:** `tools/features.sh --shard I/6`, together every `just features`
   combination and the cache check: the debug preset with each option off, plus the
