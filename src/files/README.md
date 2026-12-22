@@ -434,7 +434,7 @@ includes, no SOS warnings).
   caller says so with `shell_bigjob_busy()` (`busy: <command> is running in another shell`, or
   `in job <n>` / `in the foreground` when one of this shell's jobs holds it).
 
-## `tar.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
+## `tar.c`, `extract.c`, `tar_parse.c`, `tar_create.c`, `tar_write.c`: tar t, x and c, to and from pipes
 
 [Design](../../docs/design/archives.md) §6.
 
@@ -451,8 +451,12 @@ includes, no SOS warnings).
   `tests/fuzz/fuzz_tar.c` checks that any input reads the same in pieces and that every name
   the rules accept stays under the target.
 - **`tar.c`:** the command, as a shell job: each step reads 4 KB, inflates into 4 KB when the
-  archive starts with gzip's magic (`gz.c`), feeds the parser, or writes an entry's data to its
-  `<name>.part`, until `STEP_US`. Each file is renamed into place by `files_install_part()`
+  archive starts with gzip's magic (`gz.c`), feeds the parser, or hands an entry or its data to
+  `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
+  over ext4.
+- **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, so
+  that `unzip` (#1505) can use the same rules; `tar x` is its one caller today. A file's data goes
+  to its `<name>.part`. Each file is renamed into place by `files_install_part()`
   (`-f`: the old one moved aside first). The joined path is checked again with
   `path_resolve()`, every create is tested by the layer, and the archive itself
   is never a target. The paths this run created are kept as sorted 64-bit hashes, so a file it
@@ -461,8 +465,8 @@ includes, no SOS warnings).
   failures worded as before. Dates: a file's as its `.part` closes (`fs_close_at()`, no second
   lookup of the name, #681), a directory's as it is made (`fs_set_times()`; over FatFs nothing
   dated a directory again afterwards, ext4.md decision 21). An entry whose date the parser
-  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` runs it
-  over the card in memory, and again over ext4.
+  can't read keeps the extraction's, said once an archive (#1330). `tests/test_tar.c` tests it
+  through `tar x`.
 - **`tar t`/`tar x` from a pipe** ([binary-pipes.md](../../docs/design/binary-pipes.md) phase 3;
   #347): the mode word without `f`, or `f -`, after a `|` (`from_pipe`; refused with `tar: no
   archive` when nothing is piped in). The step reads with `shell_read_in()` (0 bytes: come back

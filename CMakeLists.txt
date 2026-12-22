@@ -488,6 +488,7 @@ set(SOS_SOURCES_FILES
     src/files/gz.c
     src/files/gzip.c
     src/files/gzw.c
+    src/files/extract.c
     src/files/tar.c
     src/files/tar_create.c
     src/files/tar_parse.c

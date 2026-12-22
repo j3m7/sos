@@ -412,7 +412,7 @@ the source constants):
 | Lua | the script's state (`lua_mem.c`, one `lua_Alloc`) | up to 128 KB in SRAM; 2 MB with `lua -p` (#1169), 16 KB to 8 MB with `lua -m` | bulk (§6) |
 | Lua | core 1's stack; the 6 KB request/output block shared with core 0 | 32 KB; 6 KB | fast |
 | zlib | the inflate window and state (`files/gz.c`, one `zalloc`); the deflate encoder (`gzw.h`) | about 40 KB; about 54 KB | the inflate window bulk, its state fast; **deflate fast** (measured below, #1125) |
-| tar, gzip | the remembered paths (`tar.c`); `tar c`'s and gzip's name lists | up to 32 KB (Pico 2 W) or 128 KB (Plus 2 W, #1171); grow with the file count | bulk |
+| tar, gzip | the remembered paths (`extract.c`); `tar c`'s and gzip's name lists | up to 32 KB (Pico 2 W) or 128 KB (Plus 2 W, #1171); grow with the file count | bulk |
 | tar | the job structures (`tarjob_t` 24 KB, `tarc_t` 13 KB) | | `FS_HEAP_FILES` (`fs/fs.h`, phase 4, #1168): bulk on the Plus 2 W, internal on the Pico 2 W; moved whole, their admission counting SRAM's part (`heap_bulk_sram()`) |
 | gzip | the job structure (`gzjob_t` 9 KB: two handles, the buffers, the coder's state) | | fast, its admission counting all of it: the coder's state is touched for every byte (§3.4); in the pool `zcat \| sha256sum` was 22 % slower (§8.1, phase 4) |
 | Directory tables | all of it (`dirtable_board.c`'s allocator) | 32 KB budget | bulk (§7 phase 2) |
@@ -734,7 +734,7 @@ moves. Judged for the last PR (2026-12-18), each measured on dev-3 before the us
 (2026-12-19, §8.1):
 
 - **tar's remembered paths** (#1171): the Plus 2 W gets a default of its own in `memlimit.h`
-  (the Pico 2 W keeps 4,096, 32 KB of SRAM); its blocks are `HEAP_BULK`, in the pool. `tar.c`
+  (the Pico 2 W keeps 4,096, 32 KB of SRAM); its blocks are `HEAP_BULK`, in the pool. `extract.h`
   sizes its array of blocks for the board's default (a test build: for the ceiling, 65,536,
   128 pointers, 512 bytes of the job); a lookup searches every block, so the cost per entry
   grows with the count, which the measurement shows. Measured with a test build at 4,096,
