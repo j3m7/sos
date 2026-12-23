@@ -174,6 +174,20 @@ provision preset="debug" serial="" file="":
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not provisioned"; exit 1; }
     cmake --build "$dir" --target provision
 
+# Set up a board on USB whole: `just provision`, then its card's roots, manual pages and time zones over SSH (host: how ssh reaches it; default its boards.conf host, else its address)
+provision-all preset="debug" serial="" file="" host="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=(--preset {{ quote(preset) }})
+    [[ -z {{ quote(serial) }} ]] || args+=(--serial {{ quote(serial) }})
+    [[ -z {{ quote(file) }} ]] || args+=(--conf {{ quote(file) }})
+    [[ -z {{ quote(host) }} ]] || args+=(--host {{ quote(host) }})
+    tools/board/provision-board.py all "${args[@]}"
+
+# Bring a running board's card up to this checkout: roots, manual pages, time zones; sends what differs (`--check`: only compares)
+provision-files host *opts:
+    tools/board/provision-board.py files {{ opts }} {{ quote(host) }}
+
 # The boards on USB: serial, running or BOOTSEL, name in boards.conf, console device; touches no board
 show-connected-boards:
     tools/board/connected.sh
