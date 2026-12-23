@@ -19,10 +19,10 @@
 //     key;
 //   - a login: a session in a slot gets the login name, and the key and user the application's
 //     auth_verified_cb makes of them (as pico-sshd's user_auth_result_cb records them: the same
-//     decision, so it must agree with the check above), or sometimes a key and user no check
-//     made, and sshd_poll() starts its shell and registers it with chat; then sshd_session() and
-//     sshd_status() show it. What reaches chat and the session info must be terminated and
-//     printable;
+//     decision, so it must agree with the check above, but the last session is kept for root), or
+//     sometimes a key and user no check made, and sshd_poll() starts its shell and registers it
+//     with chat; then sshd_session() and sshd_status() show it. What reaches chat and the session
+//     info must be terminated and printable;
 //   - sshd_fingerprint() over a key blob: "SHA256:" and 43 characters of base64.
 // Every buffer comes from the input at its exact size, so ASan sees a read past it.
 
@@ -304,6 +304,17 @@ static bool listed(const uint8_t *blob, size_t len, int uid) {
     return false;
 }
 
+// Whether a login as `uid` may have a session: root always, any other user only while it leaves
+// one that no user but root holds.
+static bool room_for(int uid) {
+    unsigned others = 0;
+    for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++)
+        if (sessions[i].auth_key_len && sessions[i].auth_user &&
+            (sessions[i].cstate == CS_ACCEPT || sessions[i].cstate == CS_CONNECT))
+            others++;
+    return uid == 0 || others < SOS_SSH_MAX_SESSIONS - 1;
+}
+
 static void read_keys(const uint8_t **data, size_t *size) {
     memset(&cfg, 0, sizeof(cfg));
     cfg.user_count = fuzz_byte(data, size) % (CONFIG_MAX_USERS + 1);
@@ -410,10 +421,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             ss->auth_user = 0;
             uint16_t user = 0;
             bool fits = key_len <= sizeof(ss->auth_key);
+            int uid = name_uid(login, login_len);
+            bool want = fits && listed(key, key_len, uid) && room_for(uid);
             bool ok = fits && server->auth_verified_cb(server->auth_cb_ctx, login,
                                                        (word32)login_len, key, (word32)key_len,
                                                        &user);
-            if (ok != (fits && listed(key, key_len, name_uid(login, login_len))))
+            if (ok != want || (ok && user != uid))
                 abort();
             if (ok || ((step & 0x20) && fits)) {
                 // (Or, sometimes, a record that no check made: the start check ends the session.)
