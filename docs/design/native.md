@@ -83,13 +83,14 @@ flash and write and execute all of the programs' memory: its box is wider than t
   enters the program by returning from an exception: it makes a supervisor call of its own, and
   the handler builds the program's first frame, drops the privilege and returns to it. Dropping
   it in the runner's own code would fault at the next instruction, which is in the flash.
-- **No way out through the Non-secure state.** The boot ROM leaves the security attribution unit
-  (SAU) on, with a Non-secure region over the ROM (datasheet §10.2.2), and neither the SDK's
-  startup nor SOS changes it. A branch to Non-secure code asks for no privilege, by Arm's guide,
-  and that state has a privilege level, an interrupt mask and an MPU of its own, which this
-  section's rules don't reach. So before a program starts, core 1 must have no Non-secure memory
-  at all: its SAU off, with everything Secure. To be checked: that nothing core 1 runs needs that
-  region, and what core 1's SAU holds after its launch.
+- **No way out through the Non-secure state.** A branch to Non-secure code asks for no privilege,
+  by Arm's guide, and that state has a privilege level, an interrupt mask and an MPU of its own,
+  which this section's rules don't reach. Turning the security attribution unit off isn't enough:
+  the first part of the boot ROM is exempt, open to code in either state (datasheet §10.2.2). So
+  before a program starts, core 1's **Non-secure MPU** is on with no region and no default map:
+  the first instruction fetched in that state faults, wherever it is. Its unprivileged bit
+  (`CONTROL_NS`) is set as well. The fault handler takes a fault that came from the Non-secure
+  state as the program's, and reads no frame for it.
 - **The regions are a list of what is allowed.** Everything else faults: core 0's memory, the
   flash with the boot ROM, the peripherals, the MPU's own registers, PSRAM's uncached address.
 
@@ -145,6 +146,11 @@ the program. It isn't done inside the handler, because a wait there would hold o
 exceptions. Both ways have to handle an exception frame with floating point registers and one
 without. This switch is small, all assembly, and the part most worth testing.
 
+**Who is calling.** The program can execute any `svc` with any number. The handler tells the
+runner's own calls ("enter", "go back") from the program's by where the exception came from, the
+stack and mode in `EXC_RETURN`, never by a number or a register. Otherwise a program could have
+its own frame resumed with the runner's privilege.
+
 **The rules:**
 
 - **The mailbox and its 4 KB of data are in SRAM outside the program's regions.** The program
@@ -161,7 +167,7 @@ without. This switch is small, all assembly, and the part most worth testing.
 
 | Group | Calls | Served by |
 |---|---|---|
-| The program | `exit`; its arguments and an environment are on its stack at the start | runner |
+| The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
 | Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
@@ -212,8 +218,11 @@ so a damaged or hostile file can only hurt its own program.
   none, so it can be read-only from the start.
 - **The fork can't yet, from its source.** It switches position independent programs off for this
   target on purpose, a static ELF program gets fixed addresses, and it finds data through a base
-  register where the ELF way needs addresses relative to the code. It has an option for those
-  (`-fpic`), which its own self-compile doesn't use. So its linker needs work, or a converter.
+  register where the ELF way needs addresses relative to the code. It can make those too, but only
+  built for a target other than YasOS, which isn't how it compiles itself today. So its linker
+  needs work, or a converter.
+- **YAFF has a gap too:** the fork refuses `-static` for it. A program with no shared library would
+  be one linked against archives only, which phase 0 has to show.
 
 **Recommended: aim for ELF, and let phase 0 decide**, on how much the fork's linker needs. If it
 is more than a small patch SOS can carry, take YAFF, without its shared libraries.
@@ -223,8 +232,9 @@ For either:
 - **The image is one piece**: code, then data, `.bss`, heap, and the stack at the end. No two
   regions share 32 bytes, the MPU's grain. GNU ld doesn't see to that by itself (the test file's
   data starts at 0x168), so a linker script does, and the runner refuses a file that breaks it.
-- **If the fix-up touches code**, code is writable until it is done, and a system call then makes
-  it read-only and executable, once.
+- **If the fix-up touches code**, that code is writable and not executable until it is done, and a
+  system call ("seal") then makes it read-only and executable, once. The code doing the fix-up is
+  in a region of its own, read-only and executable from the start.
 - **Sizes:** a note in the file may ask for an arena size; without one the default is 2 MB, as for
   a script, and an option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
@@ -279,11 +289,12 @@ Each ends with something that can be judged, and a reason to stop.
    ELF needs of its linker; list the steps of its own build, which also makes and runs small
    programs, makes headers and archives, and builds a floating point library.
    *Stop if* the compiler, with its largest file or its own link, can't fit an arena of about 6 MB,
-   or if neither format of §6 works without a fork of our own to maintain.
+   or if neither format of §6 works with no more than a small patch SOS can carry.
 1. **lua-arena.md's steps 1 to 4.**
 2. **The box** (§4), in test builds, with small hand-made programs and only `exit` and `write`.
    Programs that try to get out, one per way: read core 0's memory, the flash, a peripheral, the
-   MPU; branch to Non-secure code; drive a pin through the coprocessor; run their data; overflow
+   MPU; branch to Non-secure code, in
+   both parts of the boot ROM; make the runner's own supervisor calls; drive a pin through the coprocessor; run their data; overflow
    the stack; point the stack at core 0 and wait for an interrupt; loop for ever; pass bad
    pointers; use the floating point unit and exit.
    *Stop if* any of them does anything but end itself.
@@ -310,7 +321,6 @@ host like the rest of SOS.
    *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
 6. **Is phase 0 wanted now?** It is PC work that changes nothing in SOS and answers the question
    that could end the project.
-
 7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
    what a compiler is for. It means any program can, as a Lua script can't today.
 
@@ -320,8 +330,7 @@ host like the rest of SOS.
 - **Speed here.** YasOS places code, caches and clocks differently, and its times may not carry
   over. #700's estimate for a different compiler, interpreted, was 6 to 45 minutes.
 - **The MPU, privilege and coprocessor rules** are from Arm's and Raspberry Pi's documents.
-- **The Non-secure way out** (§4) and its remedy are from reading; what core 1's SAU holds was not
-  looked at on a board.
+- **The Non-secure way out** (§4) and its remedy are from reading; nothing was tried on a board.
 - **What the fork's linker needs for §6** is from reading its source.
 - **Atomics:** that the fork's mode leaves no exclusive access in the compiler or its library.
 - **The double coprocessor:** whether anything privileged on core 1 uses it.
