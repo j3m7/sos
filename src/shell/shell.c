@@ -88,6 +88,7 @@
 #include "files/sdcard.h"
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
+#include "fs/fs.h"
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -2413,7 +2414,7 @@ static void crash_brownout(shell_t *sh) {
             "above the core supply");
 #if SOS_HAVE_FILES
     logfile_flush();
-    (void)sdcard_commit();              // over ext4 the lines wait in the open group until this
+    (void)fs_sync_for_reset();          // over ext4 the lines wait in the open group until this
 #endif
     // Holds the main loop on purpose, as wdog_reboot() does: the lines above reach the console
     // before the reset.
@@ -2438,7 +2439,7 @@ static void crash_canary(shell_t *sh) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
 #if SOS_HAVE_FILES
     logfile_flush();
-    (void)sdcard_commit();
+    (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
     fault_test_canary();

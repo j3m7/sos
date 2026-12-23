@@ -225,7 +225,7 @@ void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,
  * (BC_DROP). Unreferenced buffers are taken one at a time from the LRU
  * tree rather than walked, so that a callback can't pull one from under
  * the walk. The caller clears `drained` to have it done again. */
-static void ext4_block_drain(struct ext4_blockdev *bdev)
+void ext4_block_drain(struct ext4_blockdev *bdev)
 {
 	struct ext4_buf *buf;
 	ext4_bcache_mark_drop(bdev->bc);

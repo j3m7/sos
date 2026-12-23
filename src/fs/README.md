@@ -150,7 +150,12 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   the most one transaction takes over a workload through the layer, from a cold cache: what
   only saves a read is given back (`ext4_cache_trim()`): the cache's clean blocks before any
   request the budget would refuse, and those and the blocks waiting for their checkpoint (written
-  to their places first) at the start of a call, before the reserve.
+  to their places first) at the start of a call, before the reserve. The heap must be able to give
+  the same reserve (`ext4_mem_heap_room()`): blocks may use what `heap_reserve()` keeps for
+  others, and what they took of it goes back at the end of the layer's call (`fs_leave()`, the
+  backend's `call_done`). The commit of an open group asks the heap for
+  `FS_EXT4_RESERVE_COMMIT`; refused, the group stays open (`fs_ext4_group_late()` once past its
+  age). `fs_sync_for_reset()` and an unmount don't ask.
 - **Write grouping** (§16, decisions 35 to 46; #1324): calls that write share one journal
   transaction, a group, instead of each paying a commit's 11 card writes. A write, a create, a
   time stamp, `mkdir`, the removal of a short file or an empty directory and a plain rename
@@ -238,7 +243,8 @@ An image with a card gives `fs_init()` the ext4 backend; one with no carrier has
     dropped unwritten while read-only, a removal held back.
   - A buffer in PSRAM goes through SRAM in the layer (`files/bounce.h`).
 - **`ext4_mem_board.c`:** lwext4's allocator on the SOS heap under its own tag, `ext4` in `mem`
-  (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`), and its asserts on SOS's fatal path.
+  (`HEAP_EXT4`; block-sized blocks `HEAP_BULK`, from the heap's reserve only when nothing else is
+  left), and its asserts on SOS's fatal path.
 
 ## `fs_mem.c`: the backend in memory (host tests only)
 

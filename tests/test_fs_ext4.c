@@ -102,6 +102,7 @@ static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB, 
 static void setup(void) {
     fs_ext4_group_set(&group_off);
     ext4_mem_set_budget(0);
+    ramdisk_heap = ramdisk_heap_runs = 0;
     ramdisk_alloc_fail_at = 0;
     rd.fail_write_from = rd.fail_write_count = 0;
     flush_fails = false;
@@ -612,7 +613,7 @@ TEST(allocation_failures) {
             cases++;
             if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
                 read_only++;
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
                 if (err == FS_OK)
                     fprintf(stderr, "%s, allocation %llu: FS_OK while read-only\n", ops[i].name,
                             (unsigned long long)k);
@@ -699,7 +700,7 @@ static void two_allocation_failures(unsigned part) {
                 ramdisk_alloc_fail_at = ramdisk_alloc_fail_also = 0;
                 cases++;
                 CHECK(err != FS_OK);
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
                 press_cache();
                 CHECK(rd.bd.drained);           // emptied again after the call
                 CHECK_EQ(cache_differs(), 0);
@@ -1670,14 +1671,32 @@ static fs_err_t kind_write(int i) {
     return fs_write(i & 1 ? &kind_file : &kind_other, big, 4096, &n);
 }
 
+// The heap left with the least that ext4_mem_heap_room(need) says yes to, in bytes and in runs of
+// a block's length: found by asking it, a block and then a KB at a time.
+static void heap_just_has(size_t need) {
+    ext4_cache_trim("/", true);
+    size_t left = 0;
+    unsigned runs = 1;
+    ramdisk_heap = 0;
+    while (ramdisk_heap_runs = ramdisk_heap_bigs + runs, !ext4_mem_heap_room(need))
+        runs++;
+    while (ramdisk_heap = ramdisk_heap_used + left + 1, !ext4_mem_heap_room(need))
+        left += 1024;
+}
+
+static void heap_has_all(void) {
+    ramdisk_heap = ramdisk_heap_runs = 0;
+}
+
 // The budget each transaction starts with: what is held then, with the cache given back, and
-// `kind_room` more. The backend's own hook, which would refuse the start, is not asked.
+// `kind_room` more, and the heap no more than its own check asks. The backend's own hook, which would refuse the start, is not asked.
 static size_t kind_room;
 
 static int kind_hook(void) {
     ext4_mem_set_budget(0);
     ext4_cache_trim("/", true);
     ext4_mem_set_budget(held() + kind_room);
+    heap_just_has(kind_room);
     return EOK;
 }
 
@@ -1693,6 +1712,7 @@ static void kind_fits(const char *name, fs_err_t (*op)(int), int n, size_t reser
         done++;
     ext4_trans_start_hook = backend_hook;
     ext4_mem_set_budget(0);
+    heap_has_all();
     if (done < n)
         fprintf(stderr, "%s: call %d failed with %zu bytes of room\n", name, done, reserve);
     CHECK_EQ(done, n);
@@ -3035,9 +3055,11 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
         snprintf(path, sizeof path, "/s%03d", i);
         CHECK_EQ(fs_set_mode(&FS_USER, path, 0600), FS_OK);
     }
+    heap_just_has(FS_EXT4_RESERVE_JOIN);
     CHECK_EQ(fs_remove(&FS_USER, "/log"), FS_OK);
     CHECK_EQ(fs_sync_all(), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    heap_has_all();
     ext4_mem_set_budget(0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
@@ -3087,10 +3109,12 @@ TEST(a_scattered_write_fits_under_the_boards_budget) {
         snprintf(path, sizeof path, "/s%03d", i);
         CHECK_EQ(fs_set_mode(&FS_USER, path, 0600), FS_OK);
     }
+    heap_just_has(FS_EXT4_RESERVE_WRITE);
     CHECK_EQ(fs_write(&t, big, 8192, &n), FS_OK);
     CHECK_EQ(n, 8192);
     CHECK_EQ(fs_sync_all(), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    heap_has_all();
     ext4_mem_set_budget(0);
     CHECK_EQ(fs_close(&t), FS_OK);
     CHECK_EQ(fs_close(&u), FS_OK);
@@ -3121,7 +3145,7 @@ TEST(grouped_allocation_failures) {
             cases++;
             if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
                 read_only++;
-                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
                 if (err == FS_OK)
                     fprintf(stderr, "%s, allocation %llu: FS_OK while read-only\n", ops[i].name,
                             (unsigned long long)k);
@@ -3585,6 +3609,536 @@ TEST(a_read_in_a_call_finds_room_in_the_clean_cache) {
     CHECK_EQ(fsck(), 0);
 }
 
+// --- the heap short, not the budget (decision 33) -------------------------------------------
+
+// From here the heap has `left` bytes free; 0: as many as asked for, as heap_has_all().
+static void heap_leaves(size_t left) {
+    ramdisk_heap = left ? ramdisk_heap_used + left : 0;
+}
+
+static fs_err_t replace_with(const char *path, const char *text) {
+    fs_file_t f;
+    size_t put;
+    fs_err_t err = fs_open(&f, &FS_USER, "/d/state.part", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (err != FS_OK)
+        return err;
+    err = fs_write(&f, text, strlen(text), &put);
+    if (err == FS_OK)
+        err = fs_sync(&f);
+    fs_err_t closed = fs_close(&f);
+    if (err == FS_OK)
+        err = closed;
+    return err == FS_OK ? fs_rename(&FS_USER, "/d/state.part", path, FS_RENAME_REPLACE) : err;
+}
+
+static fs_err_t short_append(void) {
+    fs_file_t f;
+    size_t put;
+    fs_err_t err = fs_open(&f, &FS_USER, "/d/log", FS_O_WRITE | FS_O_APPEND);
+    if (err != FS_OK)
+        return err;
+    err = fs_write(&f, big, 6000, &put);
+    fs_err_t closed = fs_close(&f);
+    return err == FS_OK ? closed : err;
+}
+
+static fs_err_t short_create(void) { return write_file("/d/new", big, 9000); }
+static fs_err_t short_mkdir(void) { return fs_mkdir(&FS_USER, "/d/newdir"); }
+static fs_err_t short_save(void) { return replace_with("/d/state", "after"); }
+static fs_err_t short_remove(void) { return fs_remove(&FS_USER, "/d/log"); }
+static fs_err_t short_over(void) {
+    return fs_rename(&FS_USER, "/d/log", "/d/state", FS_RENAME_REPLACE);
+}
+static fs_err_t short_cut(void) {               // doesn't join: commits the group at its start
+    fs_file_t f;
+    fs_err_t err = fs_open(&f, &FS_USER, "/d/log", FS_O_READ | FS_O_WRITE);
+    if (err != FS_OK)
+        return err;
+    err = fs_seek(&f, 100);
+    if (err == FS_OK)
+        err = fs_truncate(&f);
+    fs_err_t closed = fs_close(&f);
+    return err == FS_OK ? closed : err;
+}
+static fs_err_t short_age(void) {               // a group's age: fs_background() commits it
+    bool more;
+    ticks_now += 5000;
+    return fs_background(&more);
+}
+
+static const struct {
+    const char *name;
+    fs_err_t (*run)(void);
+} short_ops[] = {
+    { "append", short_append }, { "create", short_create }, { "mkdir", short_mkdir },
+    { "state save", short_save }, { "remove", short_remove }, { "rename over", short_over },
+    { "cut", short_cut }, { "sync", fs_sync_all }, { "age", short_age },
+};
+
+// One call and a sync, with a group open and the cache full, on a heap short in bytes (`left`) or
+// in runs of a block's length (`runs`): done, or refused with the card still writable, the group
+// kept and the volume clean. True if the call went through.
+static bool heap_short_case(size_t op, size_t left, unsigned runs) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    ext4_mem_set_budget(64u * 1024u);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+    CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(write_file("/g", big, 3000), FS_OK);       // the open group
+    CHECK(ext4_trans_group_blocks("/") > 0);
+    heap_leaves(left);
+    ramdisk_heap_runs = runs ? ramdisk_heap_bigs + runs - 1 : 0;
+    fs_err_t err = short_ops[op].run();
+    fs_err_t sync = fs_sync_all();
+    bool good = fs_ext4_read_only() == FS_EXT4_WRITABLE && (err == FS_OK || err == FS_NOMEM) &&
+                (sync == FS_OK || sync == FS_NOMEM);
+    if (!good)
+        fprintf(stderr, "%s, %zu bytes, %u runs: %s, then %s, read-only %d\n", short_ops[op].name,
+                left, runs, fs_strerror(err), fs_strerror(sync), (int)fs_ext4_read_only());
+    CHECK(good);
+    heap_has_all();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    mount_or_die();
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_USER, "/g", &st) == FS_OK && st.size == 3000);    // nothing of it lost
+    return err == FS_OK;
+}
+
+TEST(a_short_heap_refuses_a_call_at_its_start) {
+    fill_big();
+    for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
+        size_t from = 0;
+        for (size_t kb = 1; kb <= 81; kb += 8) {
+            bool ok = heap_short_case(op, kb * 1024, 0);
+            if (!ok)
+                from = kb + 8;
+        }
+        // At the reserve and above every call goes through, as with a heap that has no end.
+        printf("  %s: goes through from %zu KB free\n", short_ops[op].name, from);
+        CHECK(from <= 65);
+        for (unsigned runs = 1; runs <= 16; runs += 3)
+            heap_short_case(op, 0, runs);
+        CHECK(heap_short_case(op, 0, 17));
+    }
+}
+
+// A tree for the cases below, committed, and the heap at its reserve with the cache given back; what
+// lwext4 then holds.
+static size_t at_the_reserve(void) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d/empty"), FS_OK);
+    CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+    CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    size_t idle = held_trimmed();
+    heap_leaves(ramdisk_heap_reserve);
+    return idle;
+}
+
+static void reserve_done(void) {
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// What a call took of the heap's reserve is back when it returns, whatever it left in the cache
+// and whatever it says: calls that write, names that are missing or there already, a handle's
+// size, a directory's own.
+TEST(the_heaps_reserve_is_given_back_after_a_call) {
+    size_t idle = at_the_reserve();
+    for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
+        if (!exists("/d/log"))
+            CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+        CHECK_EQ(short_ops[op].run(), FS_OK);
+        CHECK(held() <= idle + 1024);
+    }
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    reserve_done();
+
+    idle = at_the_reserve();
+    fs_file_t f;
+    fs_dir_t d;
+    fs_stat_t st;
+#define BACK(call, want) do { CHECK_EQ((call), (want)); CHECK(held() <= idle + 1024); } while (0)
+    BACK(fs_stat(&FS_USER, "/d/none", &st), FS_NOENT);
+    BACK(fs_stat(&FS_USER, "/d/none/x", &st), FS_NOPATH);
+    BACK(fs_stat(&FS_USER, "/d/log/x", &st), FS_NOTDIR);
+    BACK(fs_open(&f, &FS_USER, "/d/none", FS_O_READ), FS_NOENT);
+    BACK(fs_remove(&FS_USER, "/d/none"), FS_NOENT);
+    BACK(fs_mkdir(&FS_USER, "/d/empty"), FS_EXIST);
+    BACK(fs_opendir(&d, &FS_USER, "/d/none"), FS_NOPATH);
+    BACK(fs_remove(&FS_USER, "/d/empty"), FS_OK);
+    BACK(fs_open(&f, &FS_USER, "/d/log", FS_O_READ), FS_OK);
+    BACK(fs_size(&f), 5000);
+    BACK(fs_seek(&f, 100), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    BACK(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    BACK(fs_dir_size(&d), 8192);
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+#undef BACK
+    reserve_done();
+}
+
+// Once an error has left the card read-only, what the call holds of the reserve goes too, unwritten.
+TEST(the_heaps_reserve_is_given_back_by_a_read_only_card) {
+    size_t idle = at_the_reserve();
+    card_fails_writes();
+    CHECK(short_save() != FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    printf("  %zu bytes held read-only, %zu before\n", held(), idle);
+    CHECK(held() <= idle + 2048);                       // and the lost transaction's records
+    CHECK_EQ(cache_differs(), 0);
+    CHECK(exists("/d/state"));                          // reads go on
+    CHECK(held() <= idle + 2048);
+    card_works();
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    recover_and_check();
+}
+
+// A listing on a heap at its reserve keeps what one call read for the rest of that call.
+TEST(a_listing_at_the_heaps_reserve_reads_little_twice) {
+    at_the_reserve();
+    heap_has_all();
+    char path[32];
+    for (int i = 0; i < 60; i++) {
+        snprintf(path, sizeof path, "/d/n%02d", i);
+        CHECK_EQ(write_file(path, "x", 1), FS_OK);
+    }
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    held_trimmed();
+    heap_leaves(ramdisk_heap_reserve);
+    uint64_t reads = rd.reads;
+    fs_dir_t d;
+    fs_stat_t st;
+    unsigned names = 0;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    while (fs_readdir(&d, &st) == FS_OK && st.name[0])
+        names++;
+    CHECK_EQ(fs_closedir(&d), FS_OK);
+    printf("  %u names, %u card reads\n", names, (unsigned)(rd.reads - reads));
+    CHECK_EQ(names, 63);
+    CHECK(rd.reads - reads <= 6 * names);
+    reserve_done();
+}
+
+// A heap with no room for the open group's commit: a sync says so and the group stays, its age
+// starts again and fs_ext4_group_late() says it waits, once per wait; before a reset the commit
+// is tried all the same, and here what it takes is there.
+TEST(a_group_waits_for_room_but_not_before_a_reset) {
+    at_the_reserve();
+    heap_has_all();
+    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", 1600000000), FS_OK);
+    held_trimmed();
+    uint32_t before = commits();
+    heap_leaves(10 * 1024);
+    CHECK_EQ(fs_sync_all(), FS_NOMEM);
+    CHECK(!fs_ext4_group_late());                       // not past its age
+    CHECK_EQ(short_age(), FS_NOMEM);
+    CHECK(fs_ext4_group_late());
+    CHECK(fs_ext4_group_wait_ms() > 0);                 // asked again an age later
+    CHECK_EQ(commits(), before);
+    heap_has_all();
+    CHECK_EQ(short_age(), FS_OK);
+    CHECK(!fs_ext4_group_late());
+    CHECK_EQ(fs_set_times(&FS_USER, "/d/log", 1600000001), FS_OK);
+    CHECK(!fs_ext4_group_late());
+    held_trimmed();
+    heap_leaves(10 * 1024);
+    CHECK_EQ(fs_sync_all(), FS_NOMEM);
+    CHECK_EQ(fs_sync_for_reset(), FS_OK);
+    CHECK_EQ(commits(), before + 2);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    power_cut();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/d/log", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1600000001);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// A file's writes still share commits while the heap keeps its reserve: with 40 KB above it.
+TEST(writes_share_commits_above_the_heaps_reserve) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    held_trimmed();
+    for (size_t above = 0; above <= 40; above += 10) {
+        heap_leaves(ramdisk_heap_reserve + above * 1024);
+        uint32_t before = commits();
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_USER, "/copy", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+        for (int i = 0; i < 128; i++) {
+            size_t n = 0;
+            CHECK_EQ(fs_write(&f, big, 4096, &n), FS_OK);
+        }
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        printf("  %zu KB above the reserve: %u commits for 128 writes\n", above,
+               (unsigned)(commits() - before));
+        if (above == 40)
+            CHECK(commits() - before <= 8);
+    }
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The soak's mix with another amount of heap free before every call, as other users of it come
+// and go, down to none.
+TEST(soak_mix_on_a_heap_that_comes_and_goes) {
+    static soak_t k;
+    unsigned ok = 0, refused = 0;
+    for (uint32_t seed = 1; seed <= 3; seed++) {
+        setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+        fill_big();
+        ext4_mem_set_budget(64u * 1024u);
+        CHECK_EQ(fs_mkdir(&FS_ROOT, "/soak"), FS_OK);
+        memset(&k, 0, sizeof k);
+        k.rnd = seed;
+        k.nd = 1;
+        strcpy(k.dirs[0], "/soak");
+        for (unsigned i = 0; i < 1500; i++) {
+            heap_leaves(1 + soak_rand(&k) % (100u * 1024u));
+            fs_err_t err = soak_call(&k, i);
+            heap_leaves(1 + soak_rand(&k) % (100u * 1024u));
+            if (i % 7 == 6)
+                ticks_now += 1100;
+            bool more;
+            fs_err_t then = i % 5 == 4 ? fs_sync_all() : fs_background(&more);
+            CHECK(then == FS_OK || then == FS_NOMEM);
+            ok += err == FS_OK;
+            refused += err == FS_NOMEM;
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+                fprintf(stderr, "seed %u, call %u: the card went read-only\n", seed, i);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+                break;
+            }
+        }
+        heap_has_all();
+        ext4_mem_set_budget(0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+    printf("  %u calls went through, %u refused\n", ok, refused);
+    CHECK(ok > 1000 && refused > 100);
+}
+
+// Random work on files whose every word names the file and its version, with another heap (bytes, or
+// runs of a block's length) before each call and between a file's open, write and close, in groups of
+// several sizes and two budgets, cut after a random write: the card never goes read-only, what a sync
+// had put on it is there, no file holds another's data, and the volume is clean.
+enum { MIX_FILES = 12, MIX_CALLS = 400, MIX_WORDS = 5000 };
+
+typedef struct {
+    bool there, touched;                // touched: changed since the last sync
+    uint32_t version;
+    uint64_t size;
+} mix_file_t;
+
+static mix_file_t mix_now[MIX_FILES], mix_synced[MIX_FILES];
+static mix_file_t mix_cut_now[MIX_FILES], mix_cut_synced[MIX_FILES];
+static uint8_t *mix_image;              // the card at the cut
+static uint64_t mix_writes_left;        // to the cut; 0: made
+static soak_t mix_rnd;
+
+static void mix_cut(void) {
+    memcpy(mix_image, rd.image, IMAGE_BYTES);
+    memcpy(mix_cut_now, mix_now, sizeof mix_now);
+    memcpy(mix_cut_synced, mix_synced, sizeof mix_synced);
+    mix_writes_left = 0;
+}
+
+static void mix_on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
+    (void)ctx;
+    (void)sector;
+    (void)count;
+    (void)buf;
+    if (mix_writes_left == 1)
+        mix_cut();
+    else if (mix_writes_left)
+        mix_writes_left--;
+}
+
+static void mix_heap(void) {
+    heap_has_all();
+    if (soak_rand(&mix_rnd) % 4 == 0)
+        ramdisk_heap_runs = ramdisk_heap_bigs + 1 + soak_rand(&mix_rnd) % 19;
+    else
+        heap_leaves(1 + soak_rand(&mix_rnd) % (110u * 1024u));
+}
+
+static unsigned mix_ok, mix_refused;
+
+static fs_err_t mixed(fs_err_t err) {
+    mix_ok += err == FS_OK;
+    mix_refused += err == FS_NOMEM;
+    CHECK(err == FS_OK || err == FS_NOMEM || err == FS_NOENT || err == FS_NOSPC);
+    return err;
+}
+
+// `n` of words of the file's version written at `path`, each step on another heap.
+static fs_err_t mix_write(const char *path, unsigned flags, unsigned n, uint32_t version, bool sync) {
+    static uint32_t words[MIX_WORDS];
+    size_t count = 1 + soak_rand(&mix_rnd) % MIX_WORDS, put = 0;
+    for (size_t i = 0; i < count; i++)
+        words[i] = (0xA00u | n) << 20 | version;
+    fs_file_t f;
+    fs_err_t err = mixed(fs_open(&f, &FS_ROOT, path, FS_O_WRITE | FS_O_CREATE | flags));
+    if (err != FS_OK)
+        return err;
+    mix_heap();
+    err = mixed(fs_write(&f, words, count * sizeof words[0], &put));
+    mix_heap();
+    if (err == FS_OK && sync)
+        err = mixed(fs_sync(&f));
+    mix_heap();
+    fs_err_t closed = mixed(fs_close(&f));
+    return err != FS_OK ? err : closed;
+}
+
+static void mix_look(unsigned n, const char *path, uint32_t version) {
+    fs_stat_t st;
+    heap_has_all();
+    mix_now[n].there = fs_stat(&FS_ROOT, path, &st) == FS_OK;
+    if (mix_now[n].there) {
+        mix_now[n].size = st.size;
+        mix_now[n].version = version;
+    }
+}
+
+static void mix_call(unsigned i, uint32_t *versions) {
+    unsigned n = soak_rand(&mix_rnd) % MIX_FILES, kind = soak_rand(&mix_rnd) % 8;
+    char path[32];
+    snprintf(path, sizeof path, "/n%02u", n);
+    uint32_t version = mix_now[n].version;
+    mix_heap();
+    if (kind <= 2) {                            // an append, or a file made
+        mix_now[n].touched = true;
+        if (!mix_now[n].there)
+            version = ++versions[n];
+        mix_write(path, FS_O_APPEND, n, version, false);
+        mix_look(n, path, version);
+    } else if (kind <= 4) {
+        mix_now[n].touched = true;
+        mixed(fs_remove(&FS_ROOT, path));
+        mix_look(n, path, version);
+    } else if (kind == 5) {                     // staged, and renamed over
+        version = ++versions[n];
+        mixed(fs_remove(&FS_ROOT, "/part"));
+        mix_heap();
+        bool sync = soak_rand(&mix_rnd) & 1;
+        if (mix_write("/part", FS_O_TRUNC, n, version, sync) != FS_OK)
+            return;
+        mix_now[n].touched = true;
+        bool moved = mixed(fs_rename(&FS_ROOT, "/part", path, FS_RENAME_REPLACE)) == FS_OK;
+        mix_look(n, path, moved ? version : mix_now[n].version);
+    } else if (kind == 6) {
+        if (mixed(fs_sync_all()) == FS_OK)
+            for (unsigned k = 0; k < MIX_FILES; k++) {
+                mix_now[k].touched = false;
+                mix_synced[k] = mix_now[k];
+            }
+    } else {
+        bool more;
+        ticks_now += soak_rand(&mix_rnd) % 1500;
+        mixed(fs_background(&more));
+        mix_heap();
+        snprintf(path, sizeof path, "/dir%u", i);
+        mixed(fs_mkdir(&FS_ROOT, path));
+    }
+}
+
+static const char *mix_wrong(unsigned n) {
+    static uint32_t words[512u << 10];
+    const mix_file_t *synced = &mix_cut_synced[n];
+    bool same = !mix_cut_now[n].touched;        // as at the last sync
+    char path[32];
+    fs_stat_t st;
+    snprintf(path, sizeof path, "/n%02u", n);
+    bool there = fs_stat(&FS_ROOT, path, &st) == FS_OK;
+    if (same && (there != synced->there || (there && st.size != synced->size)))
+        return "not as synced";
+    if (!there || !st.size)
+        return NULL;
+    fs_file_t f;
+    size_t got = 0;
+    if (fs_open(&f, &FS_ROOT, path, FS_O_READ) != FS_OK)
+        return "doesn't open";
+    fs_err_t err = fs_read(&f, words, st.size < sizeof words ? st.size : sizeof words, &got);
+    fs_close(&f);
+    if (err != FS_OK)
+        return "doesn't read";
+    for (size_t i = 0; i < got / sizeof words[0]; i++)
+        if (words[i] != words[0] || words[i] >> 20 != (0xA00u | n))
+            return "another's data";
+    return same && (words[0] & 0xFFFFFu) != synced->version ? "an older version" : NULL;
+}
+
+static bool mix_run(uint32_t seed) {
+    static const uint32_t blocks[] = { 4, 8, 16, 64 };
+    uint32_t versions[MIX_FILES] = { 0 };
+    mix_rnd.rnd = seed;
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, blocks[soak_rand(&mix_rnd) % 4]);
+    ext4_mem_set_budget(soak_rand(&mix_rnd) & 1 ? 64u * 1024u : 512u * 1024u);
+    memset(mix_now, 0, sizeof mix_now);
+    memset(mix_synced, 0, sizeof mix_synced);
+    mix_writes_left = 1 + soak_rand(&mix_rnd) % 1500;
+    rd.on_write = mix_on_write;
+    bool writable = true;
+    for (unsigned i = 0; i < MIX_CALLS && mix_writes_left && writable; i++) {
+        mix_call(i, versions);
+        writable = fs_ext4_read_only() == FS_EXT4_WRITABLE;
+        if (!writable)
+            fprintf(stderr, "seed %u, call %u: the card went read-only\n", seed, i);
+    }
+    CHECK(writable);
+    if (mix_writes_left)
+        mix_cut();                              // the workload's end
+    rd.on_write = NULL;
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    memcpy(rd.image, mix_image, IMAGE_BYTES);
+    fs_ext4_device_t d = device(test_params);
+    fs_ext4_attach(&d);
+    mount_or_die();
+    for (unsigned n = 0; n < MIX_FILES; n++) {
+        const char *wrong = mix_wrong(n);
+        if (wrong)
+            fprintf(stderr, "seed %u: /n%02u: %s\n", seed, n, wrong);
+        CHECK(!wrong);
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    return writable;
+}
+
+TEST(random_calls_and_a_cut_on_a_changing_heap) {
+    enum { SEEDS = 80 };
+    unsigned read_only = 0;
+    mix_image = malloc(IMAGE_BYTES);
+    CHECK(mix_image != NULL);
+    mix_ok = mix_refused = 0;
+    for (uint32_t seed = 1; seed <= SEEDS; seed++)
+        read_only += !mix_run(seed);
+    free(mix_image);
+    printf("  %d runs: %u calls went through, %u refused, %u runs left the card read-only\n", SEEDS,
+           mix_ok, mix_refused, read_only);
+    CHECK(mix_refused > 100);
+}
+
 TEST_MAIN(
     if (argc > 1 && !strcmp(argv[1], "--reserve")) {
         printf("%zu\n", measure_reserve());
@@ -3667,4 +4221,12 @@ TEST_MAIN(
     RUN(grouped_call_refused_for_room_leaves_the_group);
     RUN(grouped_one_failure_in_a_nonjoining_calls_commit);
     RUN(grouped_allocation_failures);
+    RUN(a_short_heap_refuses_a_call_at_its_start);
+    RUN(the_heaps_reserve_is_given_back_after_a_call);
+    RUN(the_heaps_reserve_is_given_back_by_a_read_only_card);
+    RUN(a_listing_at_the_heaps_reserve_reads_little_twice);
+    RUN(a_group_waits_for_room_but_not_before_a_reset);
+    RUN(writes_share_commits_above_the_heaps_reserve);
+    RUN(soak_mix_on_a_heap_that_comes_and_goes);
+    RUN(random_calls_and_a_cut_on_a_changing_heap);
 )
