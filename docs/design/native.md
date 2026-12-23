@@ -1,0 +1,337 @@
+# Native programs on core 1, up to a C compiler that compiles itself: design note
+
+Status (2026-12-22): **a draft for discussion; nothing is built, nothing was run on a board.** One
+independent review against the code, the datasheet and the compiler's source is folded in. It
+pins down the work between today's firmware and the user's goal: compiled programs as a kind of
+core 1 task, and in the end a C compiler on the board that compiles itself. It builds on
+[lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
+[groups.md](groups.md) §5 kept for a `native` runtime. §10 has the questions for the user; §11
+says what is not verified.
+
+## 1. The goal, and what is not in it
+
+- **The end state:** on a Pico Plus 2 W with a card, `cc -o hello hello.c` and then `native hello`
+  (or `hello`, from a `bin` directory: §8), with the compiler itself built by the compiler, on the
+  board, to the same bytes twice.
+- **Plus 2 W only.** The compiler needs PSRAM, and so does the arena (lua-arena.md §4).
+- **Not in it:** several programs at once, threads, `fork`, shared libraries, a debugger, network
+  access from programs, a `make`. One program runs at a time, as one script does today, and Lua
+  can't run beside it: core 1 is one.
+
+## 2. What rests on what
+
+| Piece | Where | Needs |
+|---|---|---|
+| A. The runner's arena, MPU table, contained fault, hard stop | lua-arena.md §8, steps 1, 3, 4 | |
+| B. The box: unprivileged code (§4) | this note | A |
+| C. System calls (§5) | this note | B |
+| D. The program file and its loader (§6) | this note | B |
+| E. The C library and headers (§7) | the card | C, D |
+| F. Starting programs from the shell (§8) | this note | C, D |
+| G. The compiler (§3) | the card | E, F |
+
+lua-arena.md's step 2 is needed only in part. Its float conversions are Lua's alone: a native
+program brings its own C library. But its sleeping without the SDK's alarm pool, the timer alarm
+claimed by core 0, and core 0's own copies of what core 1 can write are what the contained fault
+and the hard stop rest on, for any kind.
+
+## 3. The compiler
+
+It decides what the rest has to offer, so it comes first here though it is built last.
+
+| | Output | C | Compiles itself | Licence |
+|---|---|---|---|---|
+| [matgla/tinycc](https://github.com/matgla/tinycc) | Thumb-2 objects and programs, own linker | TinyCC's, close to full C; tested with GCC's torture tests | yes, on an RP2350 under its author's YasOS, by its documentation | LGPL-2.1 |
+| [pshell](https://github.com/lurk101/pshell)'s, also in Picoware | Thumb-2 in memory, run at once | a subset: `int`, `float`, `char`, pointers, structs; one scope per function in Picoware's guide | not claimed | GPL-2.0 |
+| TinyCC upstream | ARM, not Thumb-2 for a Cortex-M | close to full C | not for this chip | LGPL-2.1 |
+| [xcc](https://github.com/tyfkda/xcc), to WebAssembly | wasm | nearly full C | yes, as wasm (#700) | MIT |
+
+**Recommended: matgla/tinycc.** It is the only one that already does the last step on this chip.
+pshell's is a good small compiler for one-file programs and a dead end for this goal. xcc belongs
+to the other route (#700), where a sandbox comes with the runtime and the code runs interpreted.
+
+What its documentation says of size and time, under YasOS on a board with PSRAM:
+
+| | |
+|---|---|
+| The compiler without its optimizer | 0.91 MB built by the PC's cross at `-O2`; 1.27 MB built by itself |
+| The full compiler | 1.85 MB and 2.49 MB, likewise |
+| Building itself on the board | about 1 minute at `-O0`, about 15 at `-O2` |
+| The largest single block while linking itself | 1.24 MB (`-O2`) to 1.40 MB (`-O0`), by a commit's message (#20) |
+
+These are for YasOS's way of building programs (its own file format, data found through a base
+register), which §6 may not be able to keep.
+
+- **The compiler without its optimizer** is the one to start with: half the size, and its `-O0`
+  code is the same.
+- **Total memory is the open figure.** The code, the data and the peak heap must fit one arena of
+  a pool a little under 8 MB. It is measured on the PC first (§9, phase 0).
+- **It is one program**: preprocessor, compiler, assembler and linker in one process. So it needs
+  no way for a program to start another.
+- **It moves fast** and has one main author. SOS pins a commit, as for its other dependencies.
+- **It is a program on the card, not in the firmware**: updated without flashing, and boxed like
+  any other program.
+
+## 4. The box
+
+A native program is not trusted. groups.md §5 sets the bar: a member of `native` must not be
+able to get out of it any more than another user could. YasOS runs its programs on this chip
+unprivileged too, with the default map for its kernel only, but it lets them read all of the
+flash and write and execute all of the programs' memory: its box is wider than this one.
+
+- **Unprivileged, on the process stack.** The runner stays privileged on the main stack. It
+  enters the program by returning from an exception: it makes a supervisor call of its own, and
+  the handler builds the program's first frame, drops the privilege and returns to it. Dropping
+  it in the runner's own code would fault at the next instruction, which is in the flash.
+- **No way out through the Non-secure state.** A branch to Non-secure code asks for no privilege,
+  by Arm's guide, and that state has a privilege level, an interrupt mask and an MPU of its own,
+  which this section's rules don't reach. Turning the security attribution unit off isn't enough:
+  the first part of the boot ROM is exempt, open to code in either state (datasheet §10.2.2). So
+  before a program starts, core 1's **Non-secure MPU** is on with no region and no default map:
+  the first instruction fetched in that state faults, wherever it is. Its unprivileged bit
+  (`CONTROL_NS`) is set as well. The fault handler takes a fault that came from the Non-secure
+  state as the program's, and reads no frame for it.
+- **The regions are a list of what is allowed.** Everything else faults: core 0's memory, the
+  flash with the boot ROM, the peripherals, the MPU's own registers, PSRAM's uncached address.
+
+  | Region | Contents | Unprivileged access |
+  |---|---|---|
+  | 0 | code and constants | read, execute |
+  | 1 | data, heap, stack | read, write, no execute |
+  | 2 | optional: a block of SRAM for the stack or hot data | read, write, no execute |
+
+  Nothing is both writable and executable, so a program that makes code in memory and runs it
+  (TinyCC's `-run`) doesn't work. A compiler that writes files doesn't need it.
+- **The stack grows down onto a limit** (`PSPLIM`), set by the runner; unprivileged code can't
+  change it.
+- **Coprocessors** (`CPACR`): the floating point unit is open, the double coprocessor (4) too if
+  nothing on core 1's privileged side uses it meanwhile. GPIO (0) and redundancy (7) are closed to
+  unprivileged code (lua-arena.md §13).
+- **Nothing left over is readable.** A program can read memory it never wrote, which a Lua script
+  can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
+  last user left: mail, another user's file), and every register, the floating point unit's and
+  the double coprocessor's included. When a system call returns, the registers a call must
+  preserve get the program's own values back, and the others are cleared. What clearing several
+  MB of PSRAM costs is to be measured.
+- **Nothing of the program outlives it.** The floating point unit saves its registers late, into
+  the stack frame of the code that was interrupted. Left pending when a program ends, that write
+  could land in memory given to someone else. So core 1 is reset after every native program,
+  however it ended, before its arena is freed.
+- **Interrupts go on.** Unprivileged Secure code can't mask them, so the pause a flash write asks
+  of core 1 still works. If the program's stack pointer is bad at that moment, the pause becomes a
+  fault instead, and lua-arena.md §5.6's rule for a fault during a flash write covers it.
+- **No exclusive accesses in PSRAM.** The SDK sends every exclusive access to the chip's global
+  monitor, which covers SRAM only; anywhere else they always report failure, and a loop around
+  one never ends (datasheet §2.1.6.2). The compiler and the library must not use them for a
+  program's atomics. The fork has a mode for that ("user atomics without exclusives", its #21).
+- **Stopping it is the hard stop** (lua-arena.md §5.7) at once, without 10 s of patience: the
+  program holds no lock and no memory but its own. What it left open on core 0 is closed by the
+  end-of-task path.
+- **A fault ends the program** with its address and what it tried, by lua-arena.md §5.6. It is
+  the program's mistake, not the firmware's, so it doesn't raise the `core1` health warning.
+- **A fault in the runner's own code**, while it serves a system call, is ours: it resets the
+  chip, as today.
+
+**What the box doesn't stop:** using all of core 1; slowing core 0, by filling the cache the two
+cores share (psram.md §8.1, M4) and with a flood of requests; filling the card, as any user can.
+Timing the cache is not considered.
+
+## 5. System calls
+
+**The path.** The program executes `svc` with the call's number and up to four words. The handler
+saves the program's registers and returns into the runner instead: privileged, in thread mode, on
+the main stack. The runner checks the arguments, passes a request to core 0 through a mailbox and
+waits for the answer, as Lua's `sos.*` calls do; a supervisor call of its own then goes back into
+the program. It isn't done inside the handler, because a wait there would hold off other
+exceptions. Both ways have to handle an exception frame with floating point registers and one
+without. This switch is small, all assembly, and the part most worth testing.
+
+**Who is calling.** The program can execute any `svc` with any number. The handler tells the
+runner's own calls ("enter", "go back") from the program's by where the exception came from, the
+stack and mode in `EXC_RETURN`, never by a number or a register. Otherwise a program could have
+its own frame resumed with the runner's privilege.
+
+**The rules:**
+
+- **The mailbox and its 4 KB of data are in SRAM outside the program's regions.** The program
+  can't see or change a request, and it isn't running while one is served.
+- **Every pointer is checked by the runner** against the program's own regions, whole ranges, with
+  no overflow, and readable or writable as the call needs. Paths and data are copied into the
+  mailbox before core 0 sees them. Core 0 never follows a pointer of the program's.
+- **Core 0 trusts the runner, not the values.** Lengths, handles and flags are checked there too.
+- **Every file call carries the starter's credential**, held by core 0, and goes through the same
+  checks as a script's (`files_write_allowed()`, owners, modes). Root's programs run as "nobody",
+  as root's scripts do (question 1).
+
+**The calls**, sized by what a compiler and ordinary command-line programs use:
+
+| Group | Calls | Served by |
+|---|---|---|
+| The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
+| Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
+| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir` | core 0 |
+| Directories | `opendir`, `readdir`, `closedir` | core 0 |
+| Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
+| Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
+| Paths | `getcwd`; `realpath` in the library | runner, told at the start |
+
+The compiler's source also calls `getenv`, `getpid` (for names of temporary files), `dup` and
+`mmap`; the library answers those itself, or the compiler is patched. The full list comes from
+phase 0.
+
+- **Open files are new.** Lua's calls name a path each time; a compiler reads, seeks and patches.
+  Core 0 keeps a table of the program's open files. Its size is a limit to set from what TinyCC
+  opens at once, and by default it keeps temporary files beside its output, open for reading and
+  writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
+  its append and rename aren't POSIX's: the differences are settled call by call.
+- **A program must be able to make a program.** A new file is made 0644, and running one needs its
+  `x` bit. So `open` takes the mode of the file it makes, within what `chmod` would let the same
+  user set (question 7).
+- **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
+  slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
+  tuned.
+- **The numbers and structures are a promise**: programs on the card outlive a firmware update.
+  Numbers are never reused, structures carry their size, and an unknown call returns an error.
+- **Not offered:** starting a program, running a shell line (the user decided the same for Lua,
+  #415), network, GPIO, `chmod` and `chown`, signals. Each can be added later by its own
+  decision.
+
+## 6. The program file
+
+The arena is wherever the pool has room, and an MPU doesn't translate addresses. So a program has
+to run at any address.
+
+**The principle: a file is untrusted, so it is taken apart inside the box.** The runner copies
+bytes into the arena and sets regions. Fixing addresses up is done by code running unprivileged,
+so a damaged or hostile file can only hurt its own program.
+
+| | For | Against |
+|---|---|---|
+| **1. ELF, position independent, linked statically; its startup code relocates it** | standard tools read it, and GCC makes it; the runner copies segments and nothing more | the fork doesn't make it today |
+| **2. YAFF, the fork's format; a small loader of ours, copied into the box, relocates it** | what the compiler makes and compiles itself with | a loader to write (YasOS's, with shared libraries, is about 5,000 lines); GCC can't make it; the format is at version 6 and moving |
+
+**What is known of ELF:**
+
+- **GCC can do it.** Tried on the PC with SOS's toolchain (GCC 16.2, GNU ld, a 10-line program
+  with a table of strings and a function pointer): `-fPIE` and `-pie` give two loadable segments,
+  with `R_ARM_RELATIVE` as the only kind of relocation, all of it in the data. The code needs
+  none, so it can be read-only from the start.
+- **The fork can't yet, from its source.** It switches position independent programs off for this
+  target on purpose, a static ELF program gets fixed addresses, and it finds data through a base
+  register where the ELF way needs addresses relative to the code. It can make those too, but only
+  built for a target other than YasOS, which isn't how it compiles itself today. So its linker
+  needs work, or a converter.
+- **YAFF has a gap too:** the fork refuses `-static` for it. A program with no shared library would
+  be one linked against archives only, which phase 0 has to show.
+
+**Recommended: aim for ELF, and let phase 0 decide**, on how much the fork's linker needs. If it
+is more than a small patch SOS can carry, take YAFF, without its shared libraries.
+
+For either:
+
+- **The image is one piece**: code, then data, `.bss`, heap, and the stack at the end. No two
+  regions share 32 bytes, the MPU's grain. GNU ld doesn't see to that by itself (the test file's
+  data starts at 0x168), so a linker script does, and the runner refuses a file that breaks it.
+- **If the fix-up touches code**, that code is writable and not executable until it is done, and a
+  system call ("seal") then makes it read-only and executable, once. The code doing the fix-up is
+  in a region of its own, read-only and executable from the start.
+- **Sizes:** a note in the file may ask for an arena size; without one the default is 2 MB, as for
+  a script, and an option on the command line gives another.
+- **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
+  nothing asking to be both writable and executable, and a mark with the version of §5's calls.
+
+## 7. The C library
+
+| | For | Against |
+|---|---|---|
+| **[yasos_libc](https://github.com/matgla/yasos_libc)** (from neatlibc, with parts of musl) | made for this compiler and compiled by it; its system calls are one thin file | young; larger than we need; its licences (ISC and MIT) to be checked file by file |
+| newlib, from the toolchain | already here | its library isn't position independent (its objects hold about 90,000 absolute addresses), and the compiler can't be expected to build it |
+| One of our own | exactly the calls of §5 | weeks of work, and every bug ours |
+
+**Recommended: yasos_libc**, cut down to what §5 can serve, with its system calls replaced. It has
+to be compiled by the compiler on the board too: "compiles itself" means little if the library
+needs a PC. Its `malloc` takes its memory from `mmap`, which §5 doesn't have, so it gets one that
+works over a fixed heap. All of it is built the way §6 ends up needing. The library, its headers
+and the startup code live on the card, under `/var` like other installed files; where exactly is
+settled with the layout (fs-layout.md).
+
+## 8. Starting a program
+
+- **The gate:** `/sys/bin/native`, made `root:root` 0700, so only root may start programs until
+  root gives it to a group. groups.md §5 is built for it.
+- **The long form** is `native [-m <size>] <file> [<arg>...]`.
+- **By name:** a file that starts with the format's magic bytes is a native program, found in the
+  same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
+  file without `#!` is a shell script, at each place that asks (the pipe, a script's check, `which`).
+  The working directory is never searched, so what `cc` just made in it runs as `native hello`.
+- **Like a script otherwise:** Ctrl-C, `&`, pipes, `>`, `time`, and `native ps` and `native stop`,
+  or one command for whatever core 1 runs (question 5). A program's exit status other than 0 fails
+  the command. A pipe joins a program and a built-in command, not two programs or a program and a
+  script: core 1 runs one of them.
+- **The `core1` health check** warns today when a task shows no progress. A native program shows
+  none outside its system calls, so its kind says that this is normal.
+- **The compiler** is then nothing special: `cc` is a program in `/var/bin`. Building something of
+  several files is an `sh` script of `cc` lines, each within the shell's 256 bytes and 32 words;
+  TinyCC can take its options from a file.
+- **Not at first:** cron and start at boot.
+
+**On a secured board** the firmware is signed and programs on the card are not. That is the point
+of the box: the signature covers the code that enforces it. Whether a secured board allows native
+programs at all is question 2.
+
+## 9. Phases
+
+Each ends with something that can be judged, and a reason to stop.
+
+0. **On the PC, no firmware.** Build the fork's cross compiler. Compile a few programs and the
+   compiler itself. Measure the total memory of a self-compile as 32-bit code, file by file and at
+   the link; list the system calls it makes and the most files open at once; find out what §6's
+   ELF needs of its linker; list the steps of its own build, which also makes and runs small
+   programs, makes headers and archives, and builds a floating point library.
+   *Stop if* the compiler, with its largest file or its own link, can't fit an arena of about 6 MB,
+   or if neither format of §6 works with no more than a small patch SOS can carry.
+1. **lua-arena.md's steps 1 to 4.**
+2. **The box** (§4), in test builds, with small hand-made programs and only `exit` and `write`.
+   Programs that try to get out, one per way: read core 0's memory, the flash, a peripheral, the
+   MPU; branch to Non-secure code, in both parts of the boot ROM; make the runner's own supervisor
+   calls; drive a pin through the coprocessor; run their data; overflow the stack; point the stack
+   at core 0 and wait for an interrupt; loop for ever; pass bad pointers; use the floating point
+   unit and exit.
+   *Stop if* any of them does anything but end itself.
+3. **System calls, the loader, the library, the shell** (§5 to §8). Programs built on the PC.
+   *Measured:* a system call's cost, a program's start, core 0's slowdown beside one.
+4. **The compiler built on the PC runs on the board** and compiles small programs.
+   *Stop if* a small program takes minutes, or SSH is unusable beside it.
+5. **It compiles its library, then itself**; the result does it again, and the two are identical.
+
+The checks of pointers, ELF headers and handles are pure functions, tested and fuzzed on the
+host like the rest of SOS.
+
+## 10. Questions for the user
+
+1. **Who does a program run as?** *Recommended:* as scripts do: a user's as the user, root's as
+   "nobody". Root then compiles in a directory "nobody" may write, or as a user.
+2. **Does a secured board run native programs?** *Recommended:* yes, behind the gate, root only by
+   default, once phase 2 has passed.
+3. **The compiler:** the TinyCC fork, pinned, without its optimizer at first? *Recommended:* yes.
+4. **Where do the compiler, its library and the example programs live?** *Recommended:* a repo of
+   their own, so SOS's holds the firmware and the call numbers. Where it is public, the LGPL
+   source of the compiler is there with it.
+5. **One command for core 1's task?** `lua ps`, `lua stop` and now `native ps`, `native stop`.
+   *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
+6. **Is phase 0 wanted now?** It is PC work that changes nothing in SOS and answers the question
+   that could end the project.
+7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
+   what a compiler is for. It means any program can, as a Lua script can't today.
+
+## 11. Not verified
+
+- **The compiler's figures and claims** are its documentation's. Nothing of it was built or run.
+- **Speed here.** YasOS places code, caches and clocks differently, and its times may not carry
+  over. #700's estimate for a different compiler, interpreted, was 6 to 45 minutes.
+- **The MPU, privilege and coprocessor rules** are from Arm's and Raspberry Pi's documents.
+- **The Non-secure way out** (§4) and its remedy are from reading; nothing was tried on a board.
+- **What the fork's linker needs for §6** is from reading its source.
+- **Atomics:** that the fork's mode leaves no exclusive access in the compiler or its library.
+- **The double coprocessor:** whether anything privileged on core 1 uses it.
+- **Licences** of the library's files, one by one.
