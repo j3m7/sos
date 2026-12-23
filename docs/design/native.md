@@ -341,7 +341,9 @@ host like the rest of SOS.
    as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
 2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
    only by default, and not before phase 2's escape tests have all passed.
-3. **The compiler:** the TinyCC fork, pinned, without its optimizer at first? *Recommended:* yes.
+3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
+   optimizer at first. SOS probably carries one small patch, which cuts out the ownership checks of
+   the fork's own C dialect to save memory (§3).
 4. **Where do the compiler, its library and the example programs live?** *Recommended:* a repo of
    their own, so SOS's holds the firmware and the call numbers. Where it is public, the LGPL
    source of the compiler is there with it.
