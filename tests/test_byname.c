@@ -364,12 +364,15 @@ TEST(a_lua_first_line_may_give_luas_options) {
     CHECK_EQ(first("#!/sys/bin/lua -p\0x\n", 20, shown), BYNAME_REFUSED);  // a NUL ends no word
     CHECK_EQ(first("#!/sys/bin/lua\0\n", 16, shown), BYNAME_REFUSED);
     CHECK_EQ(first("#!/sys/bin/lua -p\rx\n", 20, shown), BYNAME_REFUSED);
-    // The options are in the 64 bytes: a size the read may have cut is not taken.
+    // The options are in the 64 bytes: a line the read may have cut is not taken, though what was
+    // read of it would pass.
     char text[BYNAME_READ_MAX + 1];
     memset(text, ' ', sizeof(text));
     memcpy(text, "#!/sys/bin/lua", 14);
-    memcpy(text + BYNAME_READ_MAX - 5, "-m 16K", 6);
+    memcpy(text + BYNAME_READ_MAX - 6, "-m 16K", 6);
     CHECK_EQ(first(text, BYNAME_READ_MAX, shown), BYNAME_REFUSED);
+    text[BYNAME_READ_MAX - 7] = '\n';                       // ended before it: whole
+    CHECK_EQ(first(text, BYNAME_READ_MAX, shown), BYNAME_LUA);
 }
 
 TEST(no_shebang_is_a_shell_script) {

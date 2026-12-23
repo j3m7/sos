@@ -105,8 +105,8 @@ read fails here, with the file system's reason):
 | no `#!` | `sh <file>`; words after the name are refused: `backup: a shell script takes no words` (`sh` has no arguments, `man sh`) |
 | any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)` |
 
-- **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, any spaces or tabs, an optional CR,
-  then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
+- **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, `-p` and `-m <size>` or neither (below),
+  any spaces or tabs, an optional CR, then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
   first line longer than 64 bytes is an unknown interpreter (the message shows the first 40).
   The read takes 65 bytes, so as to see the end of a line of exactly 64: that one is accepted,
   and only a longer one refused.
