@@ -245,11 +245,18 @@ picotool load -v --ignore-partitions sos-config.bin -t bin -o 103fd000 -F --ser 
 SOS_FLASH_SERIAL=<serial> tools/flash.sh <the older firmware's sos.bin>
 ```
 
+Use the newer checkout's `tools/flash.sh`. If the board is in your `boards.conf` with a
+`min-image` newer than the older firmware, the script refuses it: change that line before you
+load the copy.
+
 - The copy works only on the board it came from: another board can't open it. It's no use either
-  after that board's whole flash has been erased, unless its root secret is in OTP
-  (`version` says where it is).
+  after that board's whole flash has been erased, or after `rootsecret forget`, unless its root
+  secret is in OTP (`version` says where it is).
 - It replaces everything saved since, so a key removed or a password changed after the copy was
   made is back to what it was.
+- If the board was set up again after the copy was made (`config reset`, or provisioning), cards
+  encrypted since then are locked once the copy is back. Only the key shown when each was
+  formatted opens them, on a PC. Copy their files off first.
 - The older firmware also has to be able to read the card: v0.1.0 can't read an ext4 card.
 
 ### Provisioning
