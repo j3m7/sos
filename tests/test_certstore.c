@@ -38,6 +38,9 @@
 #include "tls/certbundle.h"
 #include "tls/certstore.h"
 #include "tls/trust.h"
+#include "../tools/host/mkconfig.h"     // the provisioning tool's copy of the file's limit
+
+_Static_assert(MKCONFIG_ROOTS_MAX == CERTSTORE_FILE_MAX, "mkconfig takes what the board reads");
 #include "test.h"
 #include "shell_nth_stub.h"
 #include "cert_tags.h"
