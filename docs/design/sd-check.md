@@ -74,7 +74,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
   on the card in the socket clears the flag: `sd mount` (console only), a card put in
   (card detect: out, then in), or a confirmed `sd format` (its question names the card by
   initializing it, without mounting; the flag is cleared once the format succeeded, so a
-  refused or failed format leaves the card unmounted). `sd speed <MHz>` sets the clock for
+  refused or failed format leaves the card unmounted). `clocks sd <MHz>` sets the clock for
   the next mount without mounting.
   `files_busy()` counts `files_hold()` holders (files/holds.h): file commands, SFTP handles,
   the pager, `sos.hashfile`, a staged write from `stage_open()` until its `.new` closes, and
@@ -98,7 +98,7 @@ Revised after Reviewer's review of #212: §2, §4, §5 and §10.2.
 3. **A `checking` flag** in `sdcard.c`, set for the whole check. While it is set:
    - `sdcard_mount()` and `sdcard_mount_retry()` return false without touching the card. With
      a shell, `sdcard_mount()` prints `the card is being checked (sd check)`.
-   - `sd`/`sd info` (`cmd_info()` mounts), `sd format`, `sd test`, `sd speed` and `sd unmount`
+   - `sd`/`sd info` (`cmd_info()` mounts), `sd format`, `sd test`, `clocks sd` and `sd unmount`
      refuse with the same message.
    - `sdcard_owner_gone()` (run by `config reset`) turns the layer off (`crypt_off()`). After
      that the checker would read ciphertext. Under a check it doesn't refuse: the

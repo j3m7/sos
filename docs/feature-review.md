@@ -1069,8 +1069,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 
 1. **[console]** `sd` (`sd info` is the same)
    You should see: card size, file system, encrypted or not, SPI clock.
-2. `sd speed`
-   You should see: the SPI clock the card runs at. Don't change it.
+2. `clocks`
+   You should see: every clock, the card's in the `sd` line, none over its limit. Don't change it.
 3. `sd test 1024`
    You should see: write and read rates (about 1 MB/s on an encrypted card); everything else
    waits meanwhile. The test file is removed.

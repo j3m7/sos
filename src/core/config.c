@@ -635,7 +635,8 @@ bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
         c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
-        !config_sd_card_detect_ok(c->sd_card_detect) || !config_ext4_group_ok(c))
+        !config_sd_card_detect_ok(c->sd_card_detect) || !config_ext4_group_ok(c) ||
+        !unset_or_within(c->sd_clock, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX))
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -769,6 +770,10 @@ static unsigned repair_values(sos_config_t *c) {
     if (!unset_or_within(c->ext4_group_blocks, CONFIG_EXT4_GROUP_BLOCKS_MIN,
                          CONFIG_EXT4_GROUP_BLOCKS_MAX)) {
         c->ext4_group_blocks = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->sd_clock, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX)) {
+        c->sd_clock = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX) {

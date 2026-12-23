@@ -747,7 +747,8 @@ target_link_libraries(test_hwtest PRIVATE m)
 add_test(NAME hwtest COMMAND test_hwtest)
 
 # src/core/clocks.c: `clocks`, its lines and arithmetic (docs/design/clocks.md).
-add_executable(test_clocks test_clocks.c ${SOS_ROOT}/src/core/clocks.c)
+add_executable(test_clocks test_clocks.c ${SOS_ROOT}/src/core/clocks.c
+    ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_clocks PRIVATE ${SOS_ROOT}/src)
 add_test(NAME clocks COMMAND test_clocks)
 

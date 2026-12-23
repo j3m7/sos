@@ -65,7 +65,7 @@ SSH_STEPS = [
     ("net", "net", [r"wifi: +up", r"ip: +\d+\.\d+\.\d+\.\d+",
                     r"dns: +\d+\.\d+\.\d+\.\d+.* \(dhcp\)", r"\d+ hits, \d+ misses"]),
     ("temp", "temp", [r"chip temperature: -?[\d.]+ C"]),
-    ("clocks", "clocks", [r"^sys +[\d.]+ MHz", r"^wifi +[\d.]+ MHz +50\.0 MHz +sys / \d+$"]),
+    ("clocks", "clocks", [r"^sys +\S+ +[\d.]+ MHz", r"^wifi +\S+ +[\d.]+ MHz +50\.0 MHz +sys / \d+$"]),
     ("power", "power", [r"supply \(VSYS\): [\d.]+ V"]),
     ("timectl", "timectl", [r"^time: +\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC", r"^rtc: "]),
     ("timectl zone", lambda ssh: zone_step(ssh), None),

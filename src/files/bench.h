@@ -144,6 +144,7 @@ typedef struct {
     // Found by bench_run().
     bench_res_t res[BENCH_PATTERNS];
     bench_run_t result;
+    bool slowed;                        // the card fell back to 25 MHz: no figure for the clock asked
     bool erased_first;
     bool erase_failed;                  // the erase before the run (an erase that failed)
     uint64_t erase_us;                  // ...and how long it took

@@ -554,7 +554,8 @@ the Wi-Fi chip's VBUS sense pin. Nothing else uses the ADC; each reading selects
 
 ## Clocks (`clocks.c`, `clocks_board.c`)
 `clocks` shows what every clock runs at, the most its chip is rated for, and what it is divided
-from (docs/design/clocks.md; step 1 of its §9: nothing is set here yet).
+from; `clocks sd` sets the SD card's, saved (docs/design/clocks.md; the system clock is step 3 of
+its §9).
 
 - `clocks.c` is the text and the arithmetic, tested on the host (`tests/test_clocks.c`), with the
   limits in `clocks.h`.
@@ -562,6 +563,8 @@ from (docs/design/clocks.md; step 1 of its §9: nothing is set here yet).
   the flash's and the PSRAM's dividers from the QMI's timing registers, which the boot ROM and
   `hardware_psram` set; the card's from `sdcard_counters()`; Wi-Fi's from the driver's build-time
   divider, so a build that makes it dynamic or fractional stops here with an `#error`.
+- The card's clock is set, and slowed after an error over 25 MHz, in `files/sdcard.c`
+  (`sdcard_clock_set()`, `clock_judge()`): it has the bus.
 - `ref` can't be measured: the counter counts against it.
 
 ## Pin owners (`pins.c`)

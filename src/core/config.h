@@ -56,6 +56,8 @@
 #define CONFIG_RTC_OFFSET_MAX 63
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
                                             // calibration is at most 15.0 degrees either way
+#define CONFIG_SD_CLOCK_MIN 10              // sd_clock: 1 to 75 MHz, in tenths
+#define CONFIG_SD_CLOCK_MAX 750
 #define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
 // Write grouping over ext4 (docs/design/ext4.md §16; fs/fs_ext4.h has the same ranges, which
 // fs/ext4_card.c checks). The mode as stored: 0 = not chosen (the default, which is
@@ -220,6 +222,9 @@ typedef struct {
     uint8_t ext4_group_blocks;
     uint16_t ext4_group_kb;
     uint16_t ext4_group_ms;
+    // The most the SD card's SPI clock may be, in tenths of a MHz (`clocks sd`,
+    // docs/design/clocks.md): 0 = not set, the default of 25 MHz.
+    uint16_t sd_clock;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them

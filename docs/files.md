@@ -29,7 +29,8 @@ shell, SSH included, and each shell has its own working directory:
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
-| `sd test [KB [keep]]`, `sd speed [MHz]` | root: write/read benchmark (everything else waits meanwhile); SPI clock |
+| `sd test [KB [keep]]` | root: write/read benchmark (everything else waits meanwhile) |
+| `clocks sd <MHz>`, `clocks sd default` | root: the most the card's SPI clock may be, saved (default 25; `man clocks`) |
 | `sd unmount` | root: unmount the card, to remove it; it stays unmounted until `sd mount` |
 | `sd mount` | root: mount the card again after `sd unmount` or a card job |
 | `sd check [force]` | root: check the file system of an unmounted card, reading only; on a mounted card, report what the mount found: the journal replayed or not, read-only after an error, the volume's error flag |

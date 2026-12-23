@@ -275,7 +275,7 @@ The hold's ext4-test calls become general, outside `SOS_EXT4_TEST`:
   `crypt_off()` until the job's end (§5.5). It doesn't wait: it runs inside `config reset`,
   next to a flash erase, and a wait of seconds there would come close to the watchdog. The
   key stays in RAM until the job stops, at most one driver call later.
-- `sd speed <MHz>` and `sd fault` are refused while the card is held, as every `sd`
+- `clocks sd <MHz>` and `sd fault` are refused while the card is held, as every `sd`
   subcommand is already. An `sd fault` armed before the job is refused at its start (§5.1).
 
 The SPI driver polls its DMA and takes no interrupts (`lib/sdcard/sd_driver/SPI/my_spi.c`).

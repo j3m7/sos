@@ -749,13 +749,15 @@ tools/board/lock.sh release --who NAME
   mount check, so it can be taken out for the next one. The run exits 1 if no bench ran.
 - Steps: `sd info`, the serial check, `sd format` (timed; its `sd info` must show the card
   mounted, writable and of the asked kind), `sd unmount`, `sd bench <MB>` at the board's own SPI
-  clock (`sd speed` says it), and for each of `--clocks` (kHz, 1000 to 75000: `sd speed` takes 1 to
-  75 MHz, and the real rate is 150 MHz over an even divider, which the result's `khz=` shows) an
-  `sd speed` and an `sd bench`. The card stays unmounted for all of them, so `sd speed` only sets
+  clock (`clocks` says it), and for each of `--clocks` (kHz, 1000 to 75000, a multiple of 100, as
+  `clocks sd` takes 1 to 75 MHz in tenths; the real rate is 150 MHz over an even divider, which the result's `khz=` shows) a
+  `clocks sd` and an `sd bench`. The card stays unmounted for all of them, so `clocks sd` only sets
   the rate the next card initialization uses, which the bench does. A clock that is refused or a
-  run that is not whole (`run`, `bad` or `cleanup` of the result line) is written down as
+  run that is not whole (`run`, `bad` or `cleanup` of the result line; `run=slowed`: errors put the
+  card back to 25 MHz before or during it, and `khz` is what it ended at) is written down as
   failed, and the next clock goes on. At the end, also after a failure, a timeout or Ctrl-C: the
-  board's own clock again, `sd mount` and `sd info`; the summary says whether the card is mounted,
+  board's own setting again (`clocks sd` saves it, so a run that is killed outright leaves its last
+  clock: the script's last words, or `clocks sd default`), `sd mount` and `sd info`; the summary says whether the card is mounted,
   writable and without an error since its init. A bench takes about 13 minutes (64 MB, SPI
   25 MHz) and each long command may take 45; a Ctrl-C asks the running command to stop and puts
   the card back, a second one ends the script at once. SIGTERM and SIGHUP do what the first Ctrl-C

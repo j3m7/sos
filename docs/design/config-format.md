@@ -303,6 +303,7 @@ low 14 bits are the field's id; bit 15 is `SECRET` (sealed records only), bit 14
 | 35 | | `next_uid` | u16: the uid (or, for a group, the gid) the next user gets, never lower than 1000 or a stored user's uid or group's gid plus one; 65534 means none are left (schema 13; 0 or absent: 1000) |
 | 36 | | a trusted key (repeated, ≤ 8) | blob length (u8, 1..128), blob, comment length (u8, ..40, no NUL), comment, then its users' uids (u16 each, 1..8, each a stored user or 0 for root, none twice) (schema 13) |
 | 37 | | a group (repeated, ≤ 8) | gid (u16, 1000..65533, below `next_uid`, never a user's uid), name length (u8, 1..12), name (as a user's, 1..12 bytes, and not `nobody` or a user's name), then its members' uids (u16 each, 0..7, each a stored user, none twice) ([groups.md](groups.md) §4; added without a schema bump: older readers carry it) |
+| 39 | | `sd_clock` | u16, 0 or 10..750: the most the SD card's SPI clock may be, in tenths of a MHz (`clocks sd`, [clocks.md](clocks.md) §8), 0 = the default, 25 MHz (added without a schema bump: older readers carry it). 38 is kept for the web server ([httpd.md](httpd.md) §8) |
 
 Strings are stored without a terminator and must not contain NUL. Reading:
 

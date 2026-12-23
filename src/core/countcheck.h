@@ -106,6 +106,7 @@ typedef struct {
     bool ever_ok;                       // an initialisation has worked since boot
     bool last_init_failed;
     uint32_t khz;                       // the SPI clock in use
+    uint32_t slowed_from_khz;           // errors at this clock put it back to 25 MHz; 0: none
     uint64_t bytes;                     // read and written since the last initialisation
     uint32_t failed_reads, failed_writes;   // after the driver's retries (level A)
     uint32_t crc, cmd, write;           // retried errors (level B)
