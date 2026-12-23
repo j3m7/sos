@@ -1,6 +1,7 @@
 # A script's own memory on the Plus 2 W: an arena, the MPU on core 1, a fault that ends the script
 
-Status (2026-12-19): draft, reviewed by an independent agent, whose findings are folded in.
+Status (2026-12-22): reviewed by an independent agent on 2026-12-19, whose findings are folded in;
+amended on 2026-12-22 so that native programs on core 1 can use the same parts later (§13).
 Nothing is built. The user's decisions are in §4 and §10; no question is open. Input to #415
 (the Lua security model); prompted by #1442.
 
@@ -53,7 +54,8 @@ anywhere in the heap, between core 0's blocks. With `lua -p` it is the same in t
 which the file jobs, the editor and the directory tables share. No set of 8 ranges separates a
 script's blocks from the rest.
 
-**3.2 The statics core 1 writes are scattered through `.bss`.** From the image's symbols:
+**3.2 The statics core 1 writes are scattered through `.bss`.** From the image's symbols (at
+52481a9a; `lua_job` has grown since, and step 2 lists them again):
 
 | Where | Statics core 1 writes | Bytes |
 |---|---|---|
@@ -111,6 +113,11 @@ On the Plus 2 W each script gets one block, the arena, and a private TLSF over i
 already in the Plus 2 W image for the pool). `lua_mem_alloc()` allocates from that TLSF and from
 nowhere else.
 
+- **The runner owns the block, Lua what is in it.** `core/core1.c` takes the arena for a task
+  (its size, SRAM or PSRAM, its alignment, the check that it fits in one piece) and frees it when
+  the task has been collected, however it ended. It knows nothing of the TLSF, which is
+  `lua_mem.c`'s. The size and its default come from the task's kind and its client, not from a
+  constant in the runner: another kind may want more than a script's 2 MB (§13).
 - **Size:** the script's limit. `-m <size>` is the arena's size for one run.
 - **Where:** the PSRAM pool by default; the heap for an SRAM script, taken with
   `heap_alloc_reserved()` so the 64 KB reserve stays.
@@ -238,7 +245,10 @@ its own PR, with the heap tests if the wraps go in.
   terminated, the output ring's indexes, the job's settings, and the task's state itself. Core 0
   keeps its own copies of what it set (the block's pointers, the job's settings, the state it
   last saw) outside the section, checks that a pointer core 1 hands over lies
-  inside core 1's stack or arena, and bounds every length, string and index before use. This is
+  inside core 1's stack or arena, and bounds every length, string and index before use. It copies
+  what it is about to check once, checks the copy and uses only the copy: a word read twice from
+  memory core 1 can write may differ the second time. The checks assume hostile values, not just
+  a slip's, so that a later kind can rest on them (§13). This is
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
@@ -260,6 +270,10 @@ are spare.
 - **The runner owns it** (`core/core1.c`). A task kind says it keeps to its box and names its
   writable ranges; the runner programs the regions just before the kind's entry and turns the
   MPU off when the entry returns. Other kinds (`psram test`, the card jobs) run without.
+- **The table is a list of regions with their permissions**, made by a pure function: ranges in,
+  regions out. Lua's kind asks for "everything read-only but these ranges", as above. The
+  function takes the other form too, "these ranges, each with its own permissions" (read, write,
+  execute, and whether unprivileged code has them), which a native kind needs (§13).
 - **Alignment:** core 1's stack, the script's block and the arena are allocated on 32-byte
   boundaries, so a window is exactly the block.
 - **Memory attributes** are set for ordinary memory (`MPU_MAIR0`); left at reset they would mark
@@ -286,6 +300,11 @@ resetting stays the right answer.
   For this the entry code passes on where the fault came from (`EXC_RETURN`), and each core gets
   its own handler stack: today both share `fault_stack`, and core 0 may fault while core 1 sits
   in its loop.
+  `EXC_RETURN` also says which stack holds the exception frame. Today's entry takes the main
+  stack's pointer and nothing else, which is right while all code runs there. The handler picks
+  the main or the process stack by it, and reads the frame only if all of it lies in the memory
+  that stack may use (today's check is all of SRAM): a fault inside the hard fault handler locks
+  the core up.
 - **A panic, a failed assertion or a failed stack canary** on core 1, in the same kind and from
   thread mode, takes the same way out. Today all three reset. They are ordinary calls, made with
   the protection still on, so they can't write the record's statics themselves: each puts what
@@ -344,7 +363,9 @@ The arena removes both: core 1 holds no allocator lock, and the script's memory 
 RAM, checked as in §5.6.)
 The reset is §5.6's path with no fault: `lua stop` on a script that ignored the stop for 10 s
 (`BGCHECK_CORE1_STOP_US`) resets core 1 and reports it. lua-stop.md's B.3 to B.5 stand as
-written. Optional, and last.
+written. How long a stop may be ignored belongs to the task's kind: 10 s is Lua's, whose hook
+sees the stop by itself in all but long C calls. It is built with the contained fault (§8, step
+3), being mostly the same code.
 
 ## 6. What it doesn't cover
 
@@ -386,9 +407,9 @@ Each is one PR; each stands alone.
    2 W as the control.
 2. **Float conversions** (§5.3, its own PR), and **the section, the tick, sleeping and what core
    0 trusts** (§5.4).
-3. **The MPU and the contained fault, in test builds** (§5.5, §5.6), until dev-3 runs quiet.
-4. **Both in release builds**, together (§10, answer 5).
-5. **The hard stop** (§5.7), if wanted.
+3. **The MPU, the contained fault and the hard stop, in test builds** (§5.5 to §5.7), until dev-3
+   runs quiet. The hard stop may be a PR of its own, right after the other two.
+4. **All of it in release builds**, together (§10, answer 5).
 
 Steps 1 and 2 change no behaviour on a fault. The protection arrives with step 3 and reaches
 people with step 4.
@@ -425,6 +446,8 @@ Asked after the review, one at a time.
 
 1. **The SRAM arena's default: 64 KB.** It starts in every state there are figures for (§5.2).
    What the scripts in use peak at was not measured first; step 1 measures it for the record.
+   Step 1 also measures §5.2's heap figures again: they predate the web server (#1441) and the
+   heap ext4 now keeps for a write (#1514).
 2. **Autorun on the Plus 2 W: PSRAM, with the default.** It takes no options, as before (§5.2).
 3. **An autorun script that faults: left as it is.** It is contained and runs again at the next
    boot; contained faults are not counted towards skipping it (§5.6).
@@ -464,3 +487,29 @@ Asked after the review, one at a time.
   same, so it can follow once write protection has run quiet.
 - **Core 1 unprivileged, or in the non-secure state.** A real boundary: every `sos` request
   becomes a call across it. For the security model (#415), not for this.
+
+## 13. Later: native programs on core 1
+
+The user's long-term goal (2026-12-22) is to run compiled programs on core 1, and in the end a C
+compiler that compiles itself on the board. That is a project of its own, with its own note; none
+of it is built by this one. It is why some parts above are kept general:
+
+| Part | Lua | A native program |
+|---|---|---|
+| The arena (§5.1) | TLSF over it, 2 MB by default | code, data, heap and stack; more for a compiler |
+| The MPU (§5.5) | privileged, read-only but for its ranges | unprivileged: only the ranges listed |
+| The contained fault (§5.6) | on the main stack | on the process stack, which it can point anywhere |
+| The hard stop (§5.7) | the fallback after 10 s | the usual way: a native loop polls nothing |
+| Core 0's checks (§5.4) | against a slip in C code | against code that means it |
+
+What a native kind needs besides, from reading the documentation and the SDK (nothing was run):
+
+- **It runs unprivileged.** The default map serves privileged code only (`PRIVDEFENA`), so for
+  an unprivileged program an address in no region faults: core 0's memory, the flash, the
+  peripherals and PSRAM's uncached address are out of reach without a region each.
+- **It asks through a supervisor call.** The handler on core 1 is privileged and passes the
+  request to core 0; the program is stopped meanwhile, so it can't change what is being checked.
+- **Coprocessors are outside the MPU.** The SDK turns them on per core (`CPACR`). The GPIO
+  coprocessor (0) would let an unprivileged program drive pins. A failed check of the redundancy
+  coprocessor (7) raises the non-maskable interrupt on both cores, until a reset. Both are closed
+  to unprivileged code before a native program starts.
