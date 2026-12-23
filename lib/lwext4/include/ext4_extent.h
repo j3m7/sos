@@ -67,6 +67,24 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
  * inode's last extent, 0 with none. */
 int ext4_extent_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an extent, unwritten or not: its
+ * first logical block, its length and its first physical block; and the n_tree
+ * blocks of the tree that are empty, and freed, once it and all after it are
+ * cut. */
+#define EXT4_EXTENT_TREE_MAX 5
+struct ext4_extent_run {
+	ext4_lblk_t first;
+	uint32_t len;
+	ext4_fsblk_t pblock;
+	uint32_t n_tree;
+	ext4_fsblk_t tree[EXT4_EXTENT_TREE_MAX];
+};
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the extent that holds logical
+ * block iblock, or else the last one before it; len is 0 when there is none. */
+int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
+			     ext4_lblk_t iblock, struct ext4_extent_run *run);
+
 
 #ifdef __cplusplus
 }

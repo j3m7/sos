@@ -249,6 +249,15 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size);
  * damaged inode can set far beyond its blocks. */
 int ext4_fs_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): how far one transaction may cut
+ * a file or directory on its way to new_size: CONFIG_MAX_TRUNCATE_SIZE from its
+ * last mapped block, and less when those blocks lie in so many block groups
+ * that their bitmaps and descriptors pass EXT4_TRUNCATE_STEP_META blocks. *to
+ * is new_size when one transaction does it all. */
+#define EXT4_TRUNCATE_STEP_META 4
+int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
+			  uint64_t *to);
+
 /**@brief Compute 'goal' for inode index
  * @param inode_ref Reference to inode, to allocate block for
  * @return goal

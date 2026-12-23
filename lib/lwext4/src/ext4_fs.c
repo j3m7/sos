@@ -1385,6 +1385,134 @@ int ext4_fs_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end)
 	return EOK;
 }
 
+#define STEP_SEEN (EXT4_TRUNCATE_STEP_META + EXT4_EXTENT_TREE_MAX + 1)
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the block groups a truncation
+ * step frees blocks in, and the blocks their descriptors are in. */
+struct ext4_fs_step {
+	uint32_t groups[STEP_SEEN];
+	uint32_t tables[STEP_SEEN];
+	uint32_t n_groups, n_tables;
+};
+
+static void ext4_fs_step_add(uint32_t *seen, uint32_t *n, uint32_t v)
+{
+	for (uint32_t i = 0; i < *n; i++)
+		if (seen[i] == v)
+			return;
+	if (*n < STEP_SEEN)
+		seen[(*n)++] = v;
+}
+
+/* Block blk freed too: false when the step then changes more blocks than one
+ * may. */
+static bool ext4_fs_step_frees(struct ext4_sblock *sb, struct ext4_fs_step *s,
+			       ext4_fsblk_t blk)
+{
+	uint32_t bg = ext4_balloc_get_bgid_of_block(sb, blk);
+	ext4_fs_step_add(s->groups, &s->n_groups, bg);
+	ext4_fs_step_add(s->tables, &s->n_tables,
+			 bg / (ext4_sb_get_block_size(sb) /
+			       ext4_sb_get_desc_size(sb)));
+	return s->n_groups + s->n_tables <= EXT4_TRUNCATE_STEP_META;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the run of blocks that holds
+ * logical block at, or the hole there (pblock 0). A block map gives one block
+ * at a time, and not its indirect blocks. */
+static int ext4_fs_run_at(struct ext4_inode_ref *inode_ref, ext4_lblk_t at,
+			  struct ext4_extent_run *run)
+{
+	int r;
+#if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
+	if (ext4_sb_feature_incom(&inode_ref->fs->sb, EXT4_FINCOM_EXTENTS) &&
+	    ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS)) {
+		r = ext4_extent_at_or_before(inode_ref, at, run);
+		if (r == EOK && at - run->first >= run->len) {
+			run->first += run->len;
+			run->pblock = 0;
+			run->n_tree = 0;
+		}
+		return r;
+	}
+#endif
+	memset(run, 0, sizeof *run);
+	run->first = at;
+	r = ext4_fs_get_inode_dblk_idx(inode_ref, at, &run->pblock, true);
+	return r;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_fs.h. */
+int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
+			  uint64_t *to)
+{
+	struct ext4_sblock *sb = &inode_ref->fs->sb;
+	uint32_t block_size = ext4_sb_get_block_size(sb);
+	*to = new_size;
+
+	/* A symbolic link's target can be where a file's map is. */
+	if (!ext4_inode_is_type(sb, inode_ref->inode, EXT4_INODE_MODE_FILE) &&
+	    !ext4_inode_is_type(sb, inode_ref->inode,
+				EXT4_INODE_MODE_DIRECTORY))
+		return EOK;
+
+	uint64_t end;
+	int r = ext4_fs_mapped_end(inode_ref, &end);
+	if (r != EOK)
+		return r;
+	uint64_t size = ext4_inode_get_size(sb, inode_ref->inode);
+	uint64_t size_end = size / block_size + (size % block_size != 0);
+	if (end > size_end)
+		end = size_end;		/* damage: each step must lower the size */
+	uint64_t keep = new_size / block_size + (new_size % block_size != 0);
+	if (end <= keep)
+		return EOK;
+
+	uint64_t low = keep;
+	if (end - keep > CONFIG_MAX_TRUNCATE_SIZE / block_size)
+		low = end - CONFIG_MAX_TRUNCATE_SIZE / block_size;
+
+	/* b: the first block cut so far. Whatever its last block takes, a step
+	 * cuts that one. */
+	struct ext4_fs_step s = {.n_groups = 0};
+	struct ext4_extent_run run;
+	uint64_t b = end;
+	while (b > low) {
+		r = ext4_fs_run_at(inode_ref, (ext4_lblk_t)(b - 1), &run);
+		if (r != EOK)
+			return r;
+		uint64_t first = run.first > low ? run.first : low;
+		while (run.pblock && b > first) {
+			ext4_fsblk_t last = run.pblock + (b - run.first) - 1;
+			if (!ext4_fs_step_frees(sb, &s, last) && b < end)
+				goto stop;
+			/* On to the group before, or the run's start. */
+			ext4_fsblk_t group = ext4_balloc_get_block_of_bgid(sb,
+				ext4_balloc_get_bgid_of_block(sb, last));
+			uint64_t next = group > run.pblock ?
+				run.first + (group - run.pblock) : run.first;
+			b = next > first ? next : first;
+		}
+		b = first;
+		if (first > run.first)
+			break;
+		/* The run's first block goes last, with the blocks of the tree
+		 * it empties: left for the next step if they are too many. */
+		bool fits = true;
+		for (uint32_t i = 0; i < run.n_tree; i++)
+			fits = ext4_fs_step_frees(sb, &s, run.tree[i]);
+		if (!fits) {
+			if (b + 1 < end)
+				b++;
+			goto stop;
+		}
+	}
+stop:
+	if (b > keep)
+		*to = b * block_size;
+	return EOK;
+}
+
 int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 {
 	struct ext4_sblock *sb = &inode_ref->fs->sb;

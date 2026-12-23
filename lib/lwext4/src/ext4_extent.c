@@ -1756,6 +1756,8 @@ static bool ext4_ext_more_to_rm(struct ext4_extent_path *path, ext4_lblk_t to)
 	return true;
 }
 
+static ext4_lblk_t ext4_ext_next_allocated_block(struct ext4_extent_path *path);
+
 int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 			     ext4_lblk_t to)
 {
@@ -1773,12 +1775,25 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 		goto out;
 	}
 
-	bool in_range = IN_RANGE(from, to_le32(path[depth].extent->first_block),
-				 ext4_ext_get_actual_len(path[depth].extent));
-
-	if (!in_range) {
-		ret = EOK;
-		goto out;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): from in a hole starts at
+	 * the next extent. Upstream freed nothing then, so that a sparse file
+	 * kept its blocks, or leaked them when it was removed. */
+	if (!IN_RANGE(from, to_le32(path[depth].extent->first_block),
+		      ext4_ext_get_actual_len(path[depth].extent))) {
+		ext4_lblk_t next = to_le32(path[depth].extent->first_block);
+		if (next < from)
+			next = ext4_ext_next_allocated_block(path);
+		if (next == EXT_MAX_BLOCKS || next > to || next < from)
+			goto out;
+		from = next;
+		ret = ext4_find_extent(inode_ref, from, &path, 0);
+		if (ret != EOK)
+			goto out;
+		if (!path[depth].extent ||
+		    to_le32(path[depth].extent->first_block) != from) {
+			ret = EIO;	/* an index that isn't its leaf's */
+			goto out;
+		}
 	}
 
 	/* If we do remove_space inside the range of an extent */
@@ -2093,6 +2108,34 @@ int ext4_extent_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end)
 	if (ex)
 		*end = (uint64_t)to_le32(ex->first_block) +
 		       ext4_ext_get_actual_len(ex);
+	ext4_ext_drop_refs(inode_ref, path, 0);
+	ext4_free(path);
+	return EOK;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
+int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
+			     ext4_lblk_t iblock, struct ext4_extent_run *run)
+{
+	struct ext4_extent_path *path = NULL;
+	memset(run, 0, sizeof *run);
+	int err = ext4_find_extent(inode_ref, iblock, &path, 0);
+	if (err != EOK)
+		return err;
+	int32_t depth = ext_depth(inode_ref->inode);
+	struct ext4_extent *ex = path[depth].extent;
+	if (ex && to_le32(ex->first_block) <= iblock) {
+		run->first = to_le32(ex->first_block);
+		run->len = ext4_ext_get_actual_len(ex);
+		run->pblock = ext4_ext_pblock(ex);
+		bool only = ex == EXT_FIRST_EXTENT(path[depth].header);
+		for (int32_t i = depth;
+		     only && i > 0 && run->n_tree < EXT4_EXTENT_TREE_MAX; i--) {
+			run->tree[run->n_tree++] = path[i].block.lb_id;
+			only = path[i - 1].index ==
+			       EXT_FIRST_INDEX(path[i - 1].header);
+		}
+	}
 	ext4_ext_drop_refs(inode_ref, path, 0);
 	ext4_free(path);
 	return EOK;

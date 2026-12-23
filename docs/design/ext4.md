@@ -1844,8 +1844,23 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       measured, on a full card with its free blocks scattered) and a mode, owner or time for 24 (13 measured), so a
       file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
       from the group before it. These figures are from cards of one group-descriptor block (up to
-      16 GB): on a larger one a call that takes or frees blocks far apart changes more of them,
-      and can need more than any reserve here.
+      16 GB): on a larger one a call that takes blocks far apart changes more of them.
+      *Also 2026-12-22 (#1513):* freeing blocks is bounded by the block groups they lie in as well
+      as by 1 MB. Each group adds its bitmap to the transaction (4.4 KB), and each 128 groups (16
+      GB) a block of descriptors: a file with pieces in eight groups, or a directory of a few
+      hundred names whose blocks were scattered, couldn't be removed in 64 KB, and the card went
+      read-only until the next mount (nothing was lost). `ext4_fs_truncate_step()` ends a step
+      before it passes four such blocks, those of the extent tree's own freed blocks counted. A
+      file that takes more than one step is removed in the background (29). A step asks for 58
+      KB: one block whose removal also empties two blocks of the tree, each in a group of its
+      own, takes that much, and with less free the step waits. A file scattered block by block
+      over a 40 GB card goes two or three blocks a step. A cut in place (`fs_truncate()`, a file
+      with a second name emptied) makes its steps in the call, each a call to lwext4 of its own,
+      so that a refusal between two leaves a shorter file and the card writable. An empty
+      directory whose blocks take more than one step goes to the removal directory too, and is
+      shortened there: from the first step on it has no index, and lwext4 refuses a name in one
+      of over 64 blocks without it, so it can't stay where it was. On a full card, where the
+      move has no room, its removal is `FS_NOSPC`.
       *Also 2026-12-22:* the heap is asked as well as the budget, and a block may use the heap's
       reserve (`heap_reserve()`, 64 KB and as much again for each TLS connection opening).
       - The order for a block: the PSRAM pool, SRAM above the reserve, the same after the
