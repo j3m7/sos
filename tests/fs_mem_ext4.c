@@ -178,7 +178,7 @@ static void ledger(uint64_t before, uint64_t after) {
 static fs_err_t w_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
                        fs_key_t *key) {
     fs_err_t err;
-    if (flags & ~FS_O_READ)
+    if (flags & ~(FS_O_READ | FS_O_EXEC | FS_O_YIELD))
         write_opens++;
     if (hit(FS_MEM_OPEN, &err))
         return err;
@@ -280,8 +280,8 @@ static fs_err_t w_sync(fs_file_store_t *f) {
     return hit(FS_MEM_SYNC, &err) ? err : fs_ext4_backend.sync(f);
 }
 
-static fs_err_t w_sync_all(void) {
-    return fs_ext4_backend.sync_all();
+static fs_err_t w_sync_all(bool reset) {
+    return fs_ext4_backend.sync_all(reset);
 }
 
 static fs_err_t w_close(fs_file_store_t *f, const int64_t *mtime) {
@@ -478,6 +478,10 @@ static void w_card_event(fs_card_event_t e) {
     fs_ext4_backend.card_event(e);
 }
 
+static void w_call_done(void) {
+    fs_ext4_backend.call_done();
+}
+
 const fs_backend_t fs_mem_backend = {
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
     .size = w_size, .file_id = w_file_id, .truncate = w_truncate, .sync = w_sync,
@@ -490,7 +494,7 @@ const fs_backend_t fs_mem_backend = {
     .space = w_space, .card_id = w_card_id, .key_of = w_key_of,
     .kind = "ext4", .format_work = 0, .no_card = { "card not ready", 19 },
     .mount = w_mount, .unmount = w_unmount, .format = w_format, .volume = w_volume,
-    .card_event = w_card_event, .background = w_background,
+    .card_event = w_card_event, .background = w_background, .call_done = w_call_done,
 };
 
 // --- the image --------------------------------------------------------------------------------
@@ -602,7 +606,7 @@ void fs_mem_ext4_record(void) {
         fprintf(stderr, "fs_mem_ext4: a record starts on a mounted card\n");
         exit(1);
     }
-    if (fs_ext4_backend.sync_all() != FS_OK) {
+    if (fs_ext4_backend.sync_all(false) != FS_OK) {
         fprintf(stderr, "fs_mem_ext4: the sync before the record failed\n");
         exit(1);
     }
@@ -678,7 +682,7 @@ uint64_t fs_mem_ext4_blocks(const char *path) {
     uint32_t ino = 0;
     struct ext4_inode inode;
     struct ext4_sblock *sb = NULL;
-    if (fs_ext4_backend.sync_all() != FS_OK || ext4_raw_inode_fill(path, &ino, &inode) != EOK ||
+    if (fs_ext4_backend.sync_all(false) != FS_OK || ext4_raw_inode_fill(path, &ino, &inode) != EOK ||
         ext4_get_sblock("/", &sb) != EOK) {
         fprintf(stderr, "fs_mem_ext4: %s's blocks can't be read\n", path);
         exit(1);
@@ -689,7 +693,7 @@ uint64_t fs_mem_ext4_blocks(const char *path) {
 unsigned fs_mem_ext4_removing(void) {
     ext4_dir d;
     unsigned n = 0;
-    if (fs_ext4_backend.sync_all() != FS_OK)
+    if (fs_ext4_backend.sync_all(false) != FS_OK)
         goto fail;
     int r = ext4_dir_open(&d, "/.removing");
     if (r == ENOENT)
@@ -709,7 +713,7 @@ fail:
 
 uint64_t fs_mem_ext4_free_bytes(void) {
     uint64_t total = 0, free_bytes = 0;
-    if (fs_ext4_backend.sync_all() != FS_OK || fs_ext4_backend.space(&total, &free_bytes) != FS_OK) {
+    if (fs_ext4_backend.sync_all(false) != FS_OK || fs_ext4_backend.space(&total, &free_bytes) != FS_OK) {
         fprintf(stderr, "fs_mem_ext4: the free space can't be read\n");
         exit(1);
     }

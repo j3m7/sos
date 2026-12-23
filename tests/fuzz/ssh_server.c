@@ -34,10 +34,11 @@ static void send_and_serve(const uint8_t *p, size_t n) {
 }
 
 // Passes until the replies to everything sent have gone out, then how far it got; then the
-// checks and the server taken down.
+// checks and the server taken down. Before the login the server takes a message only once its
+// last reply is acknowledged: an ACK for each of a login's.
 static ssh_served_t finish(void) {
-    static const uint8_t passes[] = {0x70, 15}, ack[] = {0x40, 0xff, 0xff};
-    for (int i = 0; i < 4; i++) {
+    static const uint8_t passes[] = {0x70, 3}, ack[] = {0x40, 0xff, 0xff};
+    for (int i = 0; i < 24; i++) {
         event(passes, sizeof(passes));
         event(ack, sizeof(ack));
     }

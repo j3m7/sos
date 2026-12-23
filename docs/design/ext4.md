@@ -303,6 +303,10 @@ FatFs would allow. Over lwext4 the table is all there is.
   first time one forgot it. Over FatFs the link-time wraps go on doing the work for every
   reader, moved or not, until phase 4 deletes them with FatFs (§6); over lwext4 the rule is the
   table's alone.
+- **A reader may offer to give way** (`FS_O_YIELD`, for the web server: httpd.md §6). It never makes
+  anyone else's call `FS_BUSY`. A writer's open, a remove or a rename that goes ahead revokes it, as
+  a log's rotation does, and it can open the name again. This is a courtesy, asked for by the
+  reader, and the log's rule doesn't rest on it.
 - **The card changing** (taken out, formatted, `sd unmount`): every handle goes stale and its
   next call returns `FS_STALE`. The layer keeps the mount count (`sdcard_generation()` today,
   which every mount moves on, the same card's too), records it in each handle at open, and
@@ -1842,6 +1846,31 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       from the group before it. These figures are from cards of one group-descriptor block (up to
       16 GB): on a larger one a call that takes or frees blocks far apart changes more of them,
       and can need more than any reserve here.
+      *Also 2026-12-22:* the heap is asked as well as the budget, and a block may use the heap's
+      reserve (`heap_reserve()`, 64 KB and as much again for each TLS connection opening).
+      - The order for a block: the PSRAM pool, SRAM above the reserve, the same after the
+        cache's clean blocks are given back, then the reserve. Within a call that took from the
+        reserve already the give-back comes last, so that a path or a listing isn't read again
+        at each block.
+      - The budget bounds what is taken: with the Pico 2 W's default of 64 KB, and the 4 KB
+        held when idle, 60 KB at most within one call; a larger `ext4-budget` (`mem limit`, a
+        test build's) allows more. On the Plus 2 W blocks come from the pool, and only a full
+        one makes them SRAM's.
+      - What came from the reserve goes back at the end of the layer's call, whatever it
+        returned (`fs_leave()`, the backend's `call_done`): a group with a block from it is
+        committed in the call, and the cache's blocks are dropped, those waiting for their
+        checkpoint written first; on a card gone read-only, unwritten. A handshake's steps run
+        between calls. The cost is a commit a call, and a cold cache at each, while the heap is
+        that short.
+      - A call starts only if the heap can give its reserve now, the heap's own included, in
+        runs of a block's length (`ext4_mem_heap_room()`; the blocks tried are in no figure of
+        `mem`): `FS_NOMEM` otherwise, nothing changed.
+      - The commit of an open group asks for 12 KB first, since others may have used the heap
+        since its last call. Refused, the group stays open and is tried again: a sync says
+        `FS_NOMEM`, `fs_background()` waits another age (one log line when that begins), a call
+        that doesn't join is refused (`ext4_trans_group_hook`). An unmount, and a sync before a
+        reset (`fs_sync_for_reset()`), try it whatever the heap has.
+      - A call's later transactions are not asked about the heap once one has changed something.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.
@@ -2167,6 +2196,9 @@ the open group first: a replace, a truncation, an emptying open, `fs_set_mode()`
 - the freed-blocks rule (below);
 - the budget: a joined call asks for the reserve at its own start, as any transaction does
   (decision 33), so a group that left less than the reserve is committed before the call;
+- the heap: a call that took blocks from the heap's reserve commits the group at its end
+  (decision 33). A heap too short for the commit itself leaves the group open, past its age if
+  need be, until there is room; an unmount and a reset don't wait for it;
 - unmount, `sd unmount`, `poweroff` and `reboot`. `reboot` flushed the logs and reset 100 ms
   later; it now commits between the two.
 

@@ -187,6 +187,7 @@ static const count_t expected[] = {
     {"ssh/ssh_cmd.c", 3, 0, 0, 0, 0},              // user and key add and del
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
+    {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start` and `stop`; `check` of others' pages, and help
     {"time/time_cmd.c", 8, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 10, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
@@ -250,6 +251,7 @@ static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
     {"shell/shell.c", 46, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
+    {"httpd/httpd_cmd.c", 2, 0, 0},                // httpd start and stop
     {"time/time_cmd.c", 6, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},

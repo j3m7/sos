@@ -36,6 +36,13 @@ static int status(const char *s) {
     return status_n(s, strlen(s));
 }
 
+// The same for a request line and headers that would be complete but for their Host.
+static int with_host(const char *line, const char *headers) {
+    char s[512];
+    snprintf(s, sizeof(s), "%s HTTP/1.1\r\nHost: sos\r\n%s\r\n", line, headers);
+    return status(s);
+}
+
 TEST(a_browsers_get) {
     CHECK_EQ(status("GET /~alice/?f=vlm.json HTTP/1.1\r\nHost: sos\r\nUser-Agent: X/1 (a; b)\r\n"
                     "Accept: */*\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n"), 200);
@@ -102,9 +109,9 @@ TEST(refused_heads) {
 }
 
 TEST(blank_lines_first) {
-    CHECK_EQ(status("\r\nGET / HTTP/1.1\r\n\r\n"), 200);
-    CHECK_EQ(status("\r\n\r\nGET / HTTP/1.1\r\n\r\n"), 200);
-    CHECK_EQ(status("\n\n\n\nGET / HTTP/1.1\r\n\r\n"), 200);
+    CHECK_EQ(status("\r\nGET / HTTP/1.0\r\n\r\n"), 200);
+    CHECK_EQ(status("\r\n\r\nGET / HTTP/1.0\r\n\r\n"), 200);
+    CHECK_EQ(status("\n\n\n\nGET / HTTP/1.0\r\n\r\n"), 200);
     CHECK_EQ(status("\n\n\n\n\nGET / HTTP/1.1\r\n\r\n"), 400);
     CHECK_EQ(status("\r\n\r\n\r\n"), 400);
 }
@@ -118,24 +125,36 @@ TEST(bad_headers) {
     CHECK_EQ(status("GET / HTTP/1.1\r\nA: \x01\r\n\r\n"), 400);
     static const char nul[] = "GET / HTTP/1.1\r\nContent-Length: 0\0" "5\r\n\r\n";
     CHECK_EQ(status_n(nul, sizeof(nul) - 1), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nA:\r\nB:\tx\ty \r\nC: caf\xc3\xa9\r\n\r\n"), 200);
+    CHECK_EQ(with_host("GET /", "A:\r\nB:\tx\ty \r\nC: caf\xc3\xa9\r\n"), 200);
 }
 
 TEST(no_bodies) {
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0\r\n\r\n"), 200);
-    CHECK_EQ(status("GET / HTTP/1.1\r\ncontent-length:00 \r\n\r\n"), 200);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 5\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 05\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0, 0\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: -1\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length:\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: 9\r\n\r\n"), 400);
-    CHECK_EQ(status("GET / HTTP/1.1\r\nTRANSFER-ENCODING: chunked\r\n\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length: 0\r\n"), 200);
+    CHECK_EQ(with_host("GET /", "content-length:00 \r\n"), 200);
+    CHECK_EQ(with_host("GET /", "Content-Length: 5\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length: 05\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length: 0, 0\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length: -1\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length:\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Content-Length: 0\r\nContent-Length: 9\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "TRANSFER-ENCODING: chunked\r\n"), 400);
+}
+
+TEST(the_host) {
+    CHECK_EQ(status("GET / HTTP/1.1\r\n\r\n"), 400);           // required
+    CHECK_EQ(status("GET / HTTP/1.0\r\n\r\n"), 200);
+    CHECK(!strcmp(r.host, ""));
+    CHECK_EQ(status("GET / HTTP/1.1\r\nhOST:\t sos.local:80 \t\r\nA: b\r\n\r\n"), 200);
+    CHECK(!strcmp(r.host, "sos.local:80"));
+    CHECK(!strcmp(r.target, "/"));
+    CHECK_EQ(status("GET / HTTP/1.1\r\nHost:\r\n\r\n"), 400);
+    CHECK_EQ(with_host("GET /", "Host: sos\r\n"), 400);         // twice, even the same
+    CHECK_EQ(with_host("GET /", "Host: evil.example\r\n"), 400);
 }
 
 TEST(what_follows_is_left) {
-    static const char two[] = "GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\n";
-    CHECK_EQ(feed(two, sizeof(two) - 1, sizeof(two) - 1), strlen("GET /a HTTP/1.1\r\n\r\n"));
+    static const char two[] = "GET /a HTTP/1.0\r\n\r\nGET /b HTTP/1.0\r\n\r\n";
+    CHECK_EQ(feed(two, sizeof(two) - 1, sizeof(two) - 1), strlen("GET /a HTTP/1.0\r\n\r\n"));
     CHECK_EQ(r.state, HTTP_REQ_DONE);
     CHECK(!strcmp(r.target, "/a"));
     CHECK_EQ(http_req_feed(&r, (const uint8_t *)"x", 1), 0);
@@ -146,14 +165,14 @@ TEST(limits) {
     static char s[HTTP_REQ_HEAD_MAX + 64];
     // A head of exactly the limit is taken; one byte more isn't.
     for (int over = 0; over < 2; over++) {
-        int n = snprintf(s, sizeof(s), "GET / HTTP/1.1\r\nA: ");
+        int n = snprintf(s, sizeof(s), "GET / HTTP/1.0\r\nA: ");
         memset(s + n, 'x', sizeof(s) - (size_t)n);
         size_t end = HTTP_REQ_HEAD_MAX - 4 + (size_t)over;
         memcpy(s + end, "\r\n\r\n", 4);
         CHECK_EQ(status_n(s, end + 4), over ? 431 : 200);
     }
     // Empty lines before it don't count towards it.
-    int b = snprintf(s, sizeof(s), "\r\n\r\nGET / HTTP/1.1\r\nA: ");
+    int b = snprintf(s, sizeof(s), "\r\n\r\nGET / HTTP/1.0\r\nA: ");
     memset(s + b, 'x', sizeof(s) - (size_t)b);
     memcpy(s + HTTP_REQ_HEAD_MAX, "\r\n\r\n", 4);
     CHECK_EQ(status_n(s, HTTP_REQ_HEAD_MAX + 4), 200);
@@ -172,6 +191,7 @@ TEST_MAIN(
     RUN(blank_lines_first);
     RUN(bad_headers);
     RUN(no_bodies);
+    RUN(the_host);
     RUN(what_follows_is_left);
     RUN(limits);
 )

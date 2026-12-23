@@ -166,6 +166,7 @@ typedef struct ssh_session_t {
 	volatile bool send_blocked;        /* the last send was refused with nothing of the session
 	                                      queued in TCP (lwIP's heap short): no sent callback
 	                                      will come, so the poll retries it (#1225) */
+	bool held_back;                    /* before the login, waiting to take more input */
 	volatile bool peer_closed;         /* (irq) client closed or connection failed */
 	volatile bool setup_pending;       /* (irq) accepted; wolfSSH session not created yet */
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
@@ -203,11 +204,13 @@ typedef struct ssh_session_t {
 
 
 
-/* A refused connection still open (busy_pcb_t.pcb), and its server: the lwIP callbacks' arg, so
+/* A connection with no session still open (busy_pcb_t.pcb): a refused one, or one that ended
+   before its login. And its server: the lwIP callbacks' arg, so
    ssh_server_close() can find and abort it before the server is freed (#485). */
 typedef struct {
 	struct ssh_server_t *st;
 	struct tcp_pcb *pcb;               /* NULL: slot free */
+	bool ended;                        /* not a refused one: makes room for one */
 } busy_pcb_t;
 
 /* SSH Server Instance */
@@ -222,7 +225,7 @@ struct ssh_server_t {
 	/* Statistics */
 	uint32_t logins;                   /* successful logins */
 	volatile uint32_t rejected_busy;   /* (irq) connections refused because all slots were in use */
-	uint8_t busy_pending;              /* refused connections still being closed (irq only) */
+	uint8_t busy_pending;              /* connections with no session still being closed */
 	busy_pcb_t busy[SSH_BUSY_MAX_PENDING];  /* (irq) those connections */
 	struct tcp_pcb *volatile waiting;  /* (irq) a new connection about to take the slot of one that
 	                                      hasn't logged in (#1448); NULL: none */

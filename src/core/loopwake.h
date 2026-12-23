@@ -48,7 +48,11 @@
 // The loop's own work made room or data appear: a background or detached shell's ring drained,
 // background output shown, a chat post, a job ended.
 #define WAKE_LOOP (1u << (5 + 2 * WAKE_SSH_SLOTS))
-#define WAKE_CLASSES (6 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+// The web server: a connection opened, data in, acknowledged or lost. Strangers cause them, so they
+// keep the gap as WAKE_SSH_PRE does.
+#define WAKE_HTTPD (1u << (6 + 2 * WAKE_SSH_SLOTS))
+#define WAKE_STRANGERS (WAKE_SSH_PRE | WAKE_HTTPD)
+#define WAKE_CLASSES (7 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 

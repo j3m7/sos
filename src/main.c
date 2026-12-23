@@ -56,6 +56,9 @@
 #include "fs/fs.h"
 #include "fs/fs_ext4.h"
 #endif
+#if SOS_HAVE_HTTPD
+#include "httpd/httpd.h"
+#endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
@@ -426,7 +429,7 @@ int main(void) {
         // The wakes before this pass: its polls find their work.
         uint32_t woke = loop_pass_begin();
         load_pass_begin(&sos_load, time_us_64());
-        if (woke == WAKE_SSH_PRE)       // a peer not logged in drives the loop (decision 5)
+        if (woke && !(woke & ~WAKE_STRANGERS))  // a peer not logged in drives it (decision 5)
             load_pass_peer(&sos_load);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
@@ -515,6 +518,10 @@ int main(void) {
         chat_poll();                    // the message ring back to the heap once it's unused
         POLL_MARK("sshd");
         sshd_poll();
+#if SOS_HAVE_HTTPD
+        POLL_MARK("httpd");
+        httpd_poll();                   // the web server: a chunk of a file at most
+#endif
 #if SOS_HAVE_LUA
         POLL_MARK("lua");
         lua_host_poll(true);            // requests from a Lua script on core 1

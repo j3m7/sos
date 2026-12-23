@@ -45,7 +45,7 @@ void wdog_reboot(void) {
     // Those lines, and every write a group still holds back (docs/design/ext4.md §16): without
     // this the reset would lose up to the group's limits of what calls had been told was
     // written. A failure is the card's (read-only, or gone), which the reset is about to end.
-    (void)fs_sync_all();
+    (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
     watchdog_reboot(0, 0, 0);

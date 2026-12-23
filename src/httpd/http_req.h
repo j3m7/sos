@@ -28,10 +28,12 @@ typedef struct {
     bool head;                          // the line starts "HEAD ": the answer has no body, a
                                         //   refusal's neither, whatever is wrong with the rest
     const char *target;                 // the request target, in buf: printable ASCII, no spaces
+    const char *host;                   // the Host header's value, in buf ("": an HTTP/1.0 request without)
     uint16_t len;                       // bytes of buf used
     uint16_t line;                      // where the line being read starts
     uint8_t blanks;                     // bytes of empty lines before the request line
     bool in_headers;                    // the request line is complete
+    bool http11;                        // HTTP/1.1: a Host header is required
     char buf[HTTP_REQ_HEAD_MAX + 1];
 } http_req_t;
 

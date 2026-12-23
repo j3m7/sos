@@ -581,6 +581,17 @@ set(SOS_SOURCES_MAIL
     src/mail/summary.c
     src/mail/sync.c
 )
+# HTTPD: the web server (docs/design/httpd.md).
+set(SOS_SOURCES_HTTPD
+    src/httpd/http_req.c
+    src/httpd/httpd.c
+    src/httpd/httpd_cmd.c
+    src/httpd/httpd_conn.c
+    src/httpd/httpd_file.c
+    src/httpd/httpd_host.c
+    src/httpd/httpd_path.c
+    src/httpd/httpd_tcp.c
+)
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)

@@ -114,6 +114,11 @@ typedef struct ext4_dir {
  * transaction (docs/design/ext4.md §12, 33). NULL: none. */
 extern int (*ext4_trans_start_hook)(void);
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): called before a call that
+ * doesn't join commits the group left open; a result other than EOK
+ * (ENOMEM) refuses the call, and the group stays open. NULL: none. */
+extern int (*ext4_trans_group_hook)(void);
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a transaction held open across
  * calls, a group (docs/design/ext4.md §16). Every writing call here starts a
  * transaction and stops it. While the hold is on, a start joins the transaction
@@ -134,6 +139,11 @@ void ext4_trans_group_abort(const char *mount_point);
  * holds from the cache (ext4_bcache_trim()); the number dropped. The
  * budget's reserve is asked for after this (docs/design/ext4.md §12, 33). */
 size_t ext4_cache_trim(const char *mount_point, bool write_home);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): while the device refuses writes,
+ * the whole cache emptied, unwritten, as the first read that needs room
+ * empties it (ext4_block_cache_shake()). Nothing otherwise, or once done. */
+void ext4_cache_drain(const char *mount_point);
 
 /********************************MOUNT OPERATIONS****************************/
 
