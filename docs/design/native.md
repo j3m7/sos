@@ -10,8 +10,9 @@ says what is not verified.
 
 ## 1. The goal, and what is not in it
 
-- **The end state:** on a Pico Plus 2 W with a card, `cc -o hello hello.c` and then
-  `native hello` (or `hello`, from a `bin` directory: §8), with the compiler itself built by the compiler, on the board, to the same bytes twice.
+- **The end state:** on a Pico Plus 2 W with a card, `cc -o hello hello.c` and then `native hello`
+  (or `hello`, from a `bin` directory: §8), with the compiler itself built by the compiler, on the
+  board, to the same bytes twice.
 - **Plus 2 W only.** The compiler needs PSRAM, and so does the arena (lua-arena.md §4).
 - **Not in it:** several programs at once, threads, `fork`, shared libraries, a debugger, network
   access from programs, a `make`. One program runs at a time, as one script does today, and Lua
@@ -237,11 +238,12 @@ For either:
 | newlib, from the toolchain | already here | its library isn't position independent (its objects hold about 90,000 absolute addresses), and the compiler can't be expected to build it |
 | One of our own | exactly the calls of §5 | weeks of work, and every bug ours |
 
-**Recommended: yasos_libc**, cut down to what §5 can serve, with its system calls replaced. It
-has to be compiled by the compiler on the board too: "compiles itself" means little if the library
+**Recommended: yasos_libc**, cut down to what §5 can serve, with its system calls replaced. It has
+to be compiled by the compiler on the board too: "compiles itself" means little if the library
 needs a PC. Its `malloc` takes its memory from `mmap`, which §5 doesn't have, so it gets one that
-works over a fixed heap. All of it is built the way §6 ends up needing. The library, its headers and the startup code live on the card, under `/var` like
-other installed files; where exactly is settled with the layout (fs-layout.md).
+works over a fixed heap. All of it is built the way §6 ends up needing. The library, its headers
+and the startup code live on the card, under `/var` like other installed files; where exactly is
+settled with the layout (fs-layout.md).
 
 ## 8. Starting a program
 
