@@ -193,6 +193,13 @@ directory (two entries with one name) the name finds the other entry, and the wa
 back to this one and free its inode again. After the unlink, the entry under the walk must show
 inode 0 (the removal clears it in the cached block both share); otherwise `EIO`.
 
+### `src/ext4.c`: only an empty directory is removed
+
+SOS's rule (docs/design/ext4.md §5.2). `ext4_dir_rm()` returns `ENOTEMPTY`, before it changes
+anything, for a directory with an entry other than `.` and `..`; upstream's removes the tree under
+it. `ext4_dir_is_empty()` gives the same answer by inode number, for the file layer to ask first.
+The walk of the tree is left as it was, and no longer goes down.
+
 ### `src/ext4_balloc.c`, `src/ext4_ialloc.c`: freeing what is free is EIO
 
 Found by fuzzing, with the changes above; offer upstream.

@@ -238,8 +238,8 @@ static bool start_and_stop(const uint8_t *formatted, unsigned *starts_failed)
 }
 
 // A call that fails inside its transaction, then the mount let go without writing
-// (ext4_umount_drop()): a directory's removal, with each of its allocations failed in turn.
-// The removal keeps write-back on, so its earlier transactions are still in memory, sharing
+// (ext4_umount_drop()): the removal of a directory and its files, with each of its allocations
+// failed in turn. Write-back is on throughout, so the earlier transactions are still in memory, sharing
 // block records with the one that fails; a failed rollback must leave them intact (ASan). Then
 // the next mount's recovery leaves a clean volume.
 static bool aborts(const uint8_t *formatted, unsigned *calls_failed, unsigned *refusing)
@@ -272,7 +272,17 @@ static bool aborts(const uint8_t *formatted, unsigned *calls_failed, unsigned *r
         }
         ramdisk_allocs = 0;
         ramdisk_alloc_fail_at = n;
-        r = ext4_dir_rm(MP "d");
+        r = ext4_cache_write_back(MP, true);
+        for (int i = 0; r == EOK && i < 8; i++) {
+            char path[64];
+            snprintf(path, sizeof path, MP "d/f%d", i);
+            r = ext4_fremove(path);
+        }
+        if (r == EOK)
+            r = ext4_dir_rm(MP "d");
+        int wb = ext4_cache_write_back(MP, false);
+        if (r == EOK)
+            r = wb;
         bool reached = ramdisk_allocs >= n;
         ramdisk_alloc_fail_at = 0;
         // A call can return EOK after a change it made was refused (lwext4 drops some

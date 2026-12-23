@@ -3641,6 +3641,23 @@ int ext4_dir_rm(const char *path)
 	len = ext4_path_check(path, &is_goal);
 	inode_current = f.inode;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): only an empty directory
+	 * is removed, so the walk below never goes down. */
+	r = ext4_fs_get_inode_ref(fs, inode_current, &act);
+	if (r == EOK) {
+		r = ext4_has_children(&has_children, &act);
+		if (r == EOK && has_children)
+			r = ENOTEMPTY;
+		if (r == EOK)
+			r = ext4_fs_put_inode_ref(&act);
+		else
+			ext4_fs_put_inode_ref(&act);
+	}
+	if (r != EOK) {
+		EXT4_MP_UNLOCK(mp);
+		return r;
+	}
+
 	ext4_block_cache_write_back(mp->fs.bdev, 1);
 
 	do {
@@ -4152,6 +4169,37 @@ Put:
 		r = ext4_fs_put_inode_ref(&ref);
 	else
 		ext4_fs_put_inode_ref(&ref);
+Unlock:
+	EXT4_MP_UNLOCK(mp);
+	return r;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
+int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, bool *empty)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	struct ext4_inode_ref ref;
+	bool has_children = true;
+	int r;
+
+	*empty = false;
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	r = ext4_fs_get_inode_ref(&mp->fs, dir_ino, &ref);
+	if (r != EOK)
+		goto Unlock;
+	if (!ext4_inode_is_type(&mp->fs.sb, ref.inode,
+				EXT4_INODE_MODE_DIRECTORY))
+		r = ENOTDIR;
+	else
+		r = ext4_has_children(&has_children, &ref);
+	if (r == EOK)
+		r = ext4_fs_put_inode_ref(&ref);
+	else
+		ext4_fs_put_inode_ref(&ref);
+	if (r == EOK)
+		*empty = !has_children;
 Unlock:
 	EXT4_MP_UNLOCK(mp);
 	return r;
