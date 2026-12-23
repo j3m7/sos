@@ -1,12 +1,12 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
-Status (2026-12-22): **a draft for discussion; nothing is built, nothing was run on a board.** One
-independent review against the code, the datasheet and the compiler's source is folded in. It
-pins down the work between today's firmware and the user's goal: compiled programs as a kind of
-core 1 task, and in the end a C compiler on the board that compiles itself. It builds on
-[lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
-[groups.md](groups.md) §5 kept for a `native` runtime. §10 has the questions for the user; §11
-says what is not verified.
+Status (2026-12-22): **a draft for discussion; no firmware is built, nothing was run on a board.**
+Phase 0 (§9), the compiler measured on a PC, is done. One independent review against the code, the
+datasheet and the compiler's source is folded in. It pins down the work between today's firmware
+and the user's goal: compiled programs as a kind of core 1 task, and in the end a C compiler on
+the board that compiles itself. It builds on [lua-arena.md](lua-arena.md) (its §13 lists what the
+two share) and takes the place [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
+questions for the user; §11 says what is not verified.
 
 ## 1. The goal, and what is not in it
 
@@ -50,22 +50,33 @@ It decides what the rest has to offer, so it comes first here though it is built
 pshell's is a good small compiler for one-file programs and a dead end for this goal. xcc belongs
 to the other route (#700), where a sandbox comes with the runtime and the code runs interpreted.
 
-What its documentation says of size and time, under YasOS on a board with PSRAM:
+**Measured on the PC** (phase 0, 2026-12-22, commit c79fd48; how, and what it leaves out, in §11).
+Sizes are in MB of 1,048,576 bytes. "Loaded" is code, constants, data and `.bss`, linked from
+static libraries only. "Together" is what that compiler needs to build the next one, with 32 KB of
+stack:
 
-| | |
-|---|---|
-| The compiler without its optimizer | 0.91 MB built by the PC's cross at `-O2`; 1.27 MB built by itself |
-| The full compiler | 1.85 MB and 2.49 MB, likewise |
-| Building itself on the board | about 1 minute at `-O0`, about 15 at `-O2` |
-| The largest single block while linking itself | 1.24 MB (`-O2`) to 1.40 MB (`-O0`), by a commit's message (#20) |
+| The compiler without its optimizer | Loaded | Pool it needs to link the self-built compiler | Together |
+|---|---|---|---|
+| Built by the PC's cross at `-O2` | 1.33 | 4.34 | 5.70 |
+| Built by itself, so at `-O0`, its libraries too | 1.83 | 4.34 | **6.20** |
+| The same with the ownership checks of the fork's own C dialect cut out | 1.64 | 4.25 | 5.93 |
 
-These are for YasOS's way of building programs (its own file format, data found through a base
-register), which §6 may not be able to keep.
+- **The link is the peak.** Of the compiler's own files the largest needs 2.6 MB of pool. The C
+  library's files take at most 1.1 MB, the other libraries' 0.25 MB, and a hello world linked
+  statically 0.3 MB. The largest single block is 0.54 MB in the link, 0.72 MB in the C library.
+- **The full compiler** built at `-O2` is 2.25 MB loaded. Its peak is a compile, not the link: its
+  largest file needs 4.4 MB of pool at `-O2`, its link 4.0 MB.
+- **The fork has grown past its documentation**, which gives 0.91 and 1.27 MB for the first two
+  rows. With shared libraries, as YasOS builds it, they are 1.16 and 1.64 MB now.
+- **`--disable-optimizer` has no effect** for this target at that commit: `configure` writes the
+  setting where the target's own flags skip it. `-DCONFIG_TCC_O0_ONLY` works.
+- **Time on the board** is still its documentation's: about 1 minute at `-O0`, 15 at `-O2`.
 
 - **The compiler without its optimizer** is the one to start with: half the size, and its `-O0`
   code is the same.
-- **Total memory is the open figure.** The code, the data and the peak heap must fit one arena of
-  a pool a little under 8 MB. It is measured on the PC first (§9, phase 0).
+- **Memory is tight, not hopeless.** The first compiler on the board can build the second in an
+  arena of 5.70 MB. The second needs 6.20 MB to build the third, or 5.93 MB with the checks cut
+  out, of a pool a little under 8 MB. So a self-compile needs a board with little else in PSRAM.
 - **It is one program**: preprocessor, compiler, assembler and linker in one process. So it needs
   no way for a program to start another.
 - **It moves fast** and has one main author. SOS pins a commit, as for its other dependencies.
@@ -175,13 +186,17 @@ its own frame resumed with the runner's privilege.
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
 | Paths | `getcwd`; `realpath` in the library | runner, told at the start |
 
-The compiler's source also calls `getenv`, `getpid` (for names of temporary files), `dup` and
-`mmap`; the library answers those itself, or the compiler is patched. The full list comes from
-phase 0.
+**What the compiler calls**, counted while it built itself and the C library: `open`, `close`,
+`read`, `write`, `lseek`, `fcntl`, `isatty`, `stat`, `unlink`, `getdents`, `getcwd`, `getpid` (for
+names of temporary files), `gettimeofday`, `exit`, and `mmap`, `munmap` and `mremap` from the
+library's `malloc`. The library maps `getdents` to `readdir` and `gettimeofday` to `time` and
+`clock`, and answers `fcntl` and `getpid` itself. The `mmap` calls go away with a `malloc` over a
+fixed heap (§7). The rest are in the table. At most **10 files** were open at once beyond the
+standard three.
 
 - **Open files are new.** Lua's calls name a path each time; a compiler reads, seeks and patches.
-  Core 0 keeps a table of the program's open files. Its size is a limit to set from what TinyCC
-  opens at once, and by default it keeps temporary files beside its output, open for reading and
+  Core 0 keeps a table of the program's open files. It has room for at least the 10 TinyCC opens
+  at once. By default TinyCC keeps temporary files beside its output, open for reading and
   writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
   its append and rename aren't POSIX's: the differences are settled call by call.
 - **A program must be able to make a program.** A new file is made 0644, and running one needs its
@@ -207,8 +222,8 @@ so a damaged or hostile file can only hurt its own program.
 
 | | For | Against |
 |---|---|---|
-| **1. ELF, position independent, linked statically; its startup code relocates it** | standard tools read it, and GCC makes it; the runner copies segments and nothing more | the fork doesn't make it today |
-| **2. YAFF, the fork's format; a small loader of ours, copied into the box, relocates it** | what the compiler makes and compiles itself with | a loader to write (YasOS's, with shared libraries, is about 5,000 lines); GCC can't make it; the format is at version 6 and moving |
+| **1. ELF, position independent, linked statically; its startup code relocates it** | standard tools read it, and GCC makes it; the runner copies segments and nothing more | the fork's ELF leaves out relocations it would need |
+| **2. YAFF, the fork's format; a small loader of ours, copied into the box, relocates it** | what the compiler makes and compiles itself with | a loader to write (YasOS's, with shared libraries, is about 5,000 lines; without them far less is needed); GCC can't make it; the format is at version 6 and moving |
 
 **What is known of ELF:**
 
@@ -216,25 +231,30 @@ so a damaged or hostile file can only hurt its own program.
   with a table of strings and a function pointer): `-fPIE` and `-pie` give two loadable segments,
   with `R_ARM_RELATIVE` as the only kind of relocation, all of it in the data. The code needs
   none, so it can be read-only from the start.
-- **The fork can't yet, from its source.** It switches position independent programs off for this
-  target on purpose, a static ELF program gets fixed addresses, and it finds data through a base
-  register where the ELF way needs addresses relative to the code. It can make those too, but only
-  built for a target other than YasOS, which isn't how it compiles itself today. So its linker
-  needs work, or a converter.
-- **YAFF has a gap too:** the fork refuses `-static` for it. A program with no shared library would
-  be one linked against archives only, which phase 0 has to show.
+- **The fork can't yet.** Tried: its static ELF program has fixed addresses and no relocations at
+  all. Its other ELF output has some, but none for pointers in initialised data (a table of
+  strings, a function pointer). `-pie` isn't an option it knows. So its linker needs work.
 
-**Recommended: aim for ELF, and let phase 0 decide**, on how much the fork's linker needs. If it
-is more than a small patch SOS can carry, take YAFF, without its shared libraries.
+**What is known of YAFF:** the fork refuses `-static` for it, but a program linked against archives
+only works without it: no shared library in the file. The whole compiler links that way. Its code
+finds data through a base register (r9) and needs no fixing up, so it can be read-only from the
+start. The compiler has about 900 relocations, all in its data and its table of addresses. YAFF
+also takes 0.3 MB less than ELF to link.
+
+**Recommended: YAFF, without its shared libraries.** It needs no change to the fork's linker. The
+price is a loader of ours that runs in the box, and a format whose version is checked and which
+moves with the pinned commit. ELF comes back if programs made by GCC are wanted.
 
 For either:
 
 - **The image is one piece**: code, then data, `.bss`, heap, and the stack at the end. No two
   regions share 32 bytes, the MPU's grain. GNU ld doesn't see to that by itself (the test file's
-  data starts at 0x168), so a linker script does, and the runner refuses a file that breaks it.
-- **If the fix-up touches code**, that code is writable and not executable until it is done, and a
-  system call ("seal") then makes it read-only and executable, once. The code doing the fix-up is
-  in a region of its own, read-only and executable from the start.
+  data starts at 0x168), so for ELF a linker script does. The fork's YAFF doesn't either, so its
+  loader places the data at an aligned address, which it can since code finds data through r9. The
+  runner refuses a layout that breaks the rule.
+- **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
+  it is done, and a system call ("seal") then makes it read-only and executable, once. The code
+  doing the fix-up is in a region of its own, read-only and executable from the start.
 - **Sizes:** a note in the file may ask for an arena size; without one the default is 2 MB, as for
   a script, and an option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
@@ -283,13 +303,21 @@ programs at all is question 2.
 
 Each ends with something that can be judged, and a reason to stop.
 
-0. **On the PC, no firmware.** Build the fork's cross compiler. Compile a few programs and the
-   compiler itself. Measure the total memory of a self-compile as 32-bit code, file by file and at
-   the link; list the system calls it makes and the most files open at once; find out what §6's
-   ELF needs of its linker; list the steps of its own build, which also makes and runs small
-   programs, makes headers and archives, and builds a floating point library.
+0. **On the PC, no firmware. Done 2026-12-22**, results in §3, §5 and §6.
+   Build the fork's cross compiler. Compile a few programs and the compiler itself. Measure the
+   total memory of a self-compile as 32-bit code, file by file and at the link; list the system
+   calls it makes and the most files open at once; find out what §6's ELF needs of its linker;
+   list the steps of its own build, which also makes and runs small programs, makes headers and
+   archives, and builds a floating point library.
    *Stop if* the compiler, with its largest file or its own link, can't fit an arena of about 6 MB,
    or if neither format of §6 works with no more than a small patch SOS can carry.
+   *Result:* YAFF needs no patch. The first compiler fits in 5.70 MB; the one it builds needs
+   6.20 MB for its own link, a little over the line.
+   *Its own build* is 77 compiles and a link for the compiler alone, after three small programs that
+   make headers. Those can run on the PC, and their output be shipped with the source. The C
+   library, the floating point library and the compiler's own runtime come on top. It makes
+   archives too; a list of object files should replace those it makes of its own code (not tried).
+   Its command lines are longer than the shell takes, so they come from option files.
 1. **lua-arena.md's steps 1 to 4.**
 2. **The box** (§4), in test builds, with small hand-made programs and only `exit` and `write`.
    Programs that try to get out, one per way: read core 0's memory, the flash, a peripheral, the
@@ -319,19 +347,27 @@ host like the rest of SOS.
    source of the compiler is there with it.
 5. **One command for core 1's task?** `lua ps`, `lua stop` and now `native ps`, `native stop`.
    *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
-6. **Is phase 0 wanted now?** It is PC work that changes nothing in SOS and answers the question
-   that could end the project.
+6. **Is phase 0 wanted now?** *Answered:* yes, 2026-12-22, and done (§9).
 7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
    what a compiler is for. It means any program can, as a Lua script can't today.
 
 ## 11. Not verified
 
-- **The compiler's figures and claims** are its documentation's. Nothing of it was built or run.
+- **How phase 0 measured.** The fork's sources were built with GCC as a 32-bit x86 program, on
+  yasos_libc with its system calls replaced, all memory coming from a pool of a fixed size. It
+  compiled and linked the on-board compiler with the fork's own Makefile, against shared libraries,
+  and each result was byte for byte what the fork's normal 64-bit cross makes. The static links
+  behind the table weren't compared that way. "Pool" is the smallest one that worked, within
+  32 KB; the libraries' figures are the peak in use. A program on the board may need a little more
+  or less: its stack frames and its `malloc` (§7) differ, and the margin at 6 MB is about nothing.
+- **No program the fork made was run.** There is no ARM emulator on the PC, and nothing went to a
+  board. That the compiler works on this chip is still its author's claim.
 - **Speed here.** YasOS places code, caches and clocks differently, and its times may not carry
   over. #700's estimate for a different compiler, interpreted, was 6 to 45 minutes.
 - **The MPU, privilege and coprocessor rules** are from Arm's and Raspberry Pi's documents.
 - **The Non-secure way out** (§4) and its remedy are from reading; nothing was tried on a board.
-- **What the fork's linker needs for §6** is from reading its source.
-- **Atomics:** that the fork's mode leaves no exclusive access in the compiler or its library.
+- **The YAFF loader:** that so little is needed is from the file's tables. None was written.
+- **Atomics:** a search of the compiler, linked with its library, found no exclusive access. What
+  the fork makes of a program's own atomics wasn't tried.
 - **The double coprocessor:** whether anything privileged on core 1 uses it.
 - **Licences** of the library's files, one by one.
