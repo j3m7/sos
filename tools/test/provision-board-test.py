@@ -375,17 +375,26 @@ class HostKey(Case):
         self.go(new, new, "y")
         self.assertEqual(self.finds("[board]:2222"), [new])
 
-    def test_hashed_names_and_a_file_ssh_keygen_refuses(self):
+    def test_hashed_names_and_a_line_ssh_keygen_cant_read(self):
         old, new = self.keys
         subprocess.run(["ssh-keygen", "-H", "-f", self.known], check=True, capture_output=True)
         self.go(new, new, "y")
         self.assertEqual((self.finds("board"), self.finds("other")), ([new], [old]))
         self.cfg["userknownhostsfile"] = "none"
         self.stops(1, "UserKnownHostsFile", self.go, new, new, "y")
-        self.write("known_hosts", "board not a key\n")
+        stray = "x,10.0.0.1 10.0.0.1:22 SSH-2.0-picoSSH\n"      # ssh-keygen -R refuses this file
+        before = f"other {old}\n{stray}board {old}\nlast {old}\nboard {old}\n"
+        self.write("known_hosts", before)
+        os.chmod(self.known, 0o644)
         self.cfg["userknownhostsfile"] = self.known
-        self.stops(1, "ssh-keygen couldn't", self.go, new, new, "y")
-        self.assertEqual(self.read(), "board not a key\n")
+        self.go(new, new, "y")
+        self.assertEqual(self.read(), f"other {old}\n{stray}last {old}\nboard {new}\n")
+        self.assertEqual(os.stat(self.known).st_mode & 0o777, 0o644)
+        with open(self.known + ".old", encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(sorted(os.listdir(self.dir)),
+                         sorted(["known_hosts", "known_hosts.old", "new", "new.pub", "old", "old.pub",
+                                 "roots.pem"]))
 
     def test_another_key_or_a_no_changes_nothing(self):
         old, new = self.keys

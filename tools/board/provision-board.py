@@ -338,6 +338,37 @@ def known_hosts_file(cfg):
     return path
 
 
+def replace_known(known, name, line):
+    """`line` in place of the file's lines for `name`, the old file kept as <known>.old. ssh-keygen
+    finds them (hashed names too), but its -R isn't used: it refuses a file with any line it can't
+    read, which ssh itself passes over."""
+    known = os.path.realpath(known)
+    old = b""
+    os.makedirs(os.path.dirname(known), mode=0o700, exist_ok=True)
+    if os.path.exists(known):
+        with open(known, "rb") as f:
+            old = f.read()
+    found = subprocess.run(["ssh-keygen", "-F", name, "-f", known], capture_output=True,
+                           text=True).stdout if old else ""
+    drop = {int(n) for n in re.findall(r"^# Host .* found: line (\d+)", found, re.M)}
+    lines = [ln for n, ln in enumerate(old.split(b"\n"), 1) if n not in drop]
+    if lines[-1]:                           # no newline after the last: ours would join it
+        lines.append(b"")
+    if old:
+        with open(os.open(known + ".old", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(old)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(known), prefix=".known_hosts.")
+    try:
+        with open(fd, "wb") as f:           # made 0600
+            f.write(b"\n".join(lines) + line)
+        if old:
+            os.chmod(tmp, os.stat(known).st_mode & 0o777)
+        os.replace(tmp, known)
+    except OSError:
+        os.unlink(tmp)
+        raise
+
+
 def trust_host_key(host, fingerprint, ask=input, clock=time.monotonic, sleep=time.sleep):
     """known_hosts gets the key `host` offers, only if it is the console's, and after a yes."""
     cfg = ssh_settings(host)
@@ -362,17 +393,7 @@ def trust_host_key(host, fingerprint, ask=input, clock=time.monotonic, sleep=tim
     answer = ask(f"Replace what {known} has for {as_known} with it? [y/N] ")
     if answer.strip().lower() not in ("y", "yes"):
         raise Stop("known_hosts not changed, and ssh needs the board's key there")
-    ends_open = False                       # a last line without its newline would join ours
-    if os.path.exists(known):
-        p = subprocess.run(["ssh-keygen", "-R", as_known, "-f", known], capture_output=True,
-                           text=True)
-        if p.returncode:
-            raise Stop(f"ssh-keygen couldn't change {known}: {p.stderr.strip()}")
-        with open(known, "rb") as f:
-            ends_open = not (b"\n" + f.read()).endswith(b"\n")
-    os.makedirs(os.path.dirname(known), mode=0o700, exist_ok=True)
-    with open(known, "a", encoding="utf-8") as f:
-        f.write("\n" * ends_open + f"{as_known} {offered[0].split(' ', 1)[1]}\n")
+    replace_known(known, as_known, f"{as_known} {offered[0].split(' ', 1)[1]}\n".encode())
 
 
 def everything(args):
