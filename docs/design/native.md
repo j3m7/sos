@@ -344,9 +344,11 @@ host like the rest of SOS.
 3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
    optimizer at first. SOS probably carries one small patch, which cuts out the ownership checks of
    the fork's own C dialect to save memory (§3).
-4. **Where do the compiler, its library and the example programs live?** *Recommended:* a repo of
-   their own, so SOS's holds the firmware and the call numbers. Where it is public, the LGPL
-   source of the compiler is there with it.
+4. **Where do the compiler, its library and the example programs live?** *Decided 2026-12-22:* in a
+   repo of their own, private at first, made when there is code for it. SOS's repo holds the
+   firmware and the list of calls; a program carries the version it was built for. Whoever gets a
+   built compiler must be able to get its LGPL source, our patch included, so the repo goes public
+   when one is first shared.
 5. **One command for core 1's task?** `lua ps`, `lua stop` and now `native ps`, `native stop`.
    *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
 6. **Is phase 0 wanted now?** *Answered:* yes, 2026-12-22, and done (§9).
