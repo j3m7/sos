@@ -337,8 +337,8 @@ host like the rest of SOS.
 
 ## 10. Questions for the user
 
-1. **Who does a program run as?** *Recommended:* as scripts do: a user's as the user, root's as
-   "nobody". Root then compiles in a directory "nobody" may write, or as a user.
+1. **Who does a program run as?** *Decided 2026-12-22:* as scripts do: a user's as the user, root's
+   as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
 2. **Does a secured board run native programs?** *Recommended:* yes, behind the gate, root only by
    default, once phase 2 has passed.
 3. **The compiler:** the TinyCC fork, pinned, without its optimizer at first? *Recommended:* yes.
