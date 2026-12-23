@@ -91,6 +91,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_fremove(MP "frag-a");
             ext4_fremove(MP "many/a-rather-long-name-to-fill-blocks-001");
             ext4_dir_mk(MP "etc/made");
+            ext4_dir_rm(MP "etc/deep");             // refused: not empty
+            ext4_dir_rm(MP "etc/deep/er");          // empty once its leaf has moved
             ext4_dir_rm(MP "etc/deep");
         }
         // As the backend does (lib/lwext4/SOS-CHANGES.md): after a failed recovery or journal

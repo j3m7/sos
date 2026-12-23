@@ -54,8 +54,8 @@
 //     key, 64 bits. "." and ".." are not listed.
 //   - A seek past the end of a file open to write extends it with zeros (lwext4 refuses one), a
 //     block at a time from a block the allocator lends; open only to read, it stops at the end.
-//   - Removing a directory: only an empty one (§5.2's rule: ext4_dir_rm() removes a whole tree
-//     in one transaction). One whose blocks take more than a step is removed in
+//   - Removing a directory: only an empty one (ext4_dir_is_empty(), and ext4_dir_rm() refuses
+//     any other, §5.2). One whose blocks take more than a step is removed in
 //     the background, as a large file is (dir_far()).
 //   - Removing a large file (decision 29, §4.6 rule 5): one whose blocks take more than one
 //     truncation step (FS_EXT4_STEP, 1 MB, or less when they lie in several block groups, whose
@@ -1349,21 +1349,10 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
 
 // Whether directory `ino` has an entry besides "." and "..".
 static fs_err_t dir_empty(uint32_t ino) {
-    char *name = path_b;                        // free: only a rename uses it
-    uint64_t off = 0;
-    for (;;) {
-        uint32_t e = 0;
-        uint8_t type = 0;
-        call_start();
-        int r = ext4_dir_entry_at(MP, ino, &off, &e, &type, name);
-        if (r == ENOENT)
-            return FS_OK;
-        fs_err_t err = call_end(r, true);       // inside a removal: a call that writes
-        if (err != FS_OK)
-            return err;
-        if (strcmp(name, ".") && strcmp(name, ".."))
-            return FS_NOTEMPTY;
-    }
+    bool empty = false;
+    call_start();
+    fs_err_t err = call_end(ext4_dir_is_empty(MP, ino, &empty), true);    // a call that writes
+    return err != FS_OK ? err : empty ? FS_OK : FS_NOTEMPTY;
 }
 
 // --- the background removal (decision 29) ---------------------------------------------------

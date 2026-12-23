@@ -1197,6 +1197,66 @@ TEST(blocks_past_the_size_are_damage) {
     }
 }
 
+// Damages a directory's entry `from` on the unmounted card: a name nothing writes, and inode
+// `ino` unless that is 0.
+static void odd_name(const char from[2], uint32_t ino) {
+    unsigned found = 0;
+    for (size_t i = 8; i + 2 <= IMAGE_BYTES; i++) {
+        uint8_t *p = rd.image + i;
+        if (p[-2] != 2 || p[-1] != EXT4_DE_DIR || memcmp(p, from, 2))
+            continue;
+        memcpy(p, ".", 2);
+        if (ino)
+            memcpy(p - 8, &ino, 4);
+        found++;
+    }
+    CHECK(found > 0);
+}
+
+static uint32_t inode_of(const char *path) {
+    ext4_dir d;
+    CHECK_EQ(ext4_dir_open(&d, path), EOK);
+    uint32_t ino = d.f.inode;
+    ext4_dir_close(&d);
+    return ino;
+}
+
+// Whatever the name of a directory's only entry, the directory isn't empty: refused, with
+// nothing changed. Also when that entry is the directory itself, and in the removal directory,
+// where it is passed over.
+TEST(directory_with_an_odd_name_is_not_empty) {
+    for (int itself = 0; itself < 2; itself++) {
+        for (int queued = 0; queued < 2; queued++) {
+            const char *dir = queued ? "/.removing/d" : "/d";
+            char sub[32], file[40];
+            snprintf(sub, sizeof sub, "%s/qz", dir);
+            snprintf(file, sizeof file, "%s/f", sub);
+            setup();
+            if (queued)
+                ext4_dir_mk("/.removing");      // there already, or made here
+            CHECK_EQ(ext4_dir_mk(dir), EOK);
+            CHECK_EQ(ext4_dir_mk(sub), EOK);
+            ext4_file f;
+            CHECK_EQ(ext4_fopen(&f, file, "wb"), EOK);
+            CHECK_EQ(ext4_fclose(&f), EOK);
+            uint32_t ino = inode_of(dir);
+            fs_unmount();
+            odd_name("qz", itself ? ino : 0);
+            mount_or_die();
+            uint64_t before = free_now();
+            if (queued)
+                CHECK_EQ(run_background(), 0);
+            else
+                CHECK_EQ(fs_remove(&FS_SYSTEM, dir), FS_NOTEMPTY);
+            CHECK_EQ(ext4_dir_rm(dir), ENOTEMPTY);
+            CHECK_EQ(inode_of(dir), ino);
+            CHECK_EQ(free_now(), before);
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            fs_unmount();
+        }
+    }
+}
+
 // A file with another name is only unlinked: its blocks stay with the other name.
 TEST(linked_file_is_unlinked) {
     setup();
@@ -4426,6 +4486,7 @@ TEST_MAIN(
     RUN(linked_file_is_unlinked);
     RUN(queue_goes_past_an_entry_it_cannot_cut);
     RUN(blocks_past_the_size_are_damage);
+    RUN(directory_with_an_odd_name_is_not_empty);
     RUN(replace_displaces_to_the_background);
     RUN(long_truncating_open_swaps);
     RUN(swap_with_files_open);

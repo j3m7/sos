@@ -129,7 +129,7 @@ What it lacks or does differently, and who supplies it:
   - removing or truncating a large file: in transactions of 16 MB (`CONFIG_MAX_TRUNCATE_SIZE`),
     all in one call;
   - the block allocator on a nearly full card: it can visit every group;
-  - `ext4_dir_rm()` on a tree: not used; SOS walks trees itself (`walk.c`).
+  - `ext4_dir_rm()` on a tree: refused (§5.2); SOS walks trees itself (`walk.c`).
 - **DMA and PSRAM** (psram.md §3.2). A write's DMA must never read PSRAM. Reads into PSRAM
   passed on a plain card and are not decided. Decision §12, 4: lwext4's buffers in PSRAM go
   through SRAM in both directions.
@@ -532,9 +532,10 @@ up. Of the ones expected before it:
    the caller's uid, gid and permission bits in the transaction that makes the inode, through
    `ext4_fopen_owned()` and `ext4_dir_mk_owned()`.
 
-Not a patch, a rule for the layer: **`ext4_dir_rm()` removes a whole tree in one transaction**
-(28 KB of small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it
-stayed allocated until unmount). `fs_remove()` checks that a directory is empty first.
+11. **`ext4_dir_rm()` removes only an empty directory.** Upstream's removes a whole tree (28 KB of
+   small allocations for 550 entries in the host run, and at 1 KB blocks 57 KB of it stayed
+   allocated until unmount). `fs_remove()` checks that a directory is empty first, with
+   `ext4_dir_is_empty()`, which reads it as `ext4_dir_rm()` does.
 
 Each patch is offered upstream where it is general.
 

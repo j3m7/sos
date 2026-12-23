@@ -657,12 +657,20 @@ int ext4_removexattr(const char *path, const char *name, size_t name_len);
 
 /*********************************DIRECTORY OPERATION***********************/
 
-/**@brief   Recursive directory remove.
+/**@brief   Remove an empty directory.
+ *
+ * Changed by SOS (lib/lwext4/SOS-CHANGES.md): upstream removes a whole tree.
  *
  * @param   path Directory path to remove
  *
- * @return  Standard error code.*/
+ * @return  Standard error code: ENOTEMPTY, with nothing changed, if it has an
+ *          entry other than "." and "..".*/
 int ext4_dir_rm(const char *path);
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether directory `dir_ino` has
+ * no entry other than "." and "..", as ext4_dir_rm() finds it. The directory is
+ * read up to the first other entry. ENOTDIR if the inode isn't a directory. */
+int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, bool *empty);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): one step of shortening directory
  * `index`, which the caller knows to be empty, to the two blocks its removal
