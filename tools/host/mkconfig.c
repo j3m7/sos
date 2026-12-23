@@ -102,7 +102,7 @@ static const char *apply_roots(sos_config_t *cfg, const char *value, char *msg, 
         return "the path is too long";
     FILE *f = fopen(path, "rb");
     if (!f) {
-        snprintf(msg, msglen, "%s: %.50s", path_end(path), strerror(errno));
+        snprintf(msg, msglen, "%.90s: %.50s", path_end(path), strerror(errno));
         return msg;
     }
     static uint8_t file[MKCONFIG_ROOTS_MAX + 1], der[MKCONFIG_ROOTS_MAX];
@@ -110,7 +110,7 @@ static const char *apply_roots(sos_config_t *cfg, const char *value, char *msg, 
     bool failed = ferror(f);
     fclose(f);
     if (failed) {
-        snprintf(msg, msglen, "%s: can't be read", path_end(path));
+        snprintf(msg, msglen, "%.90s: can't be read", path_end(path));
         return msg;
     }
     if (len > MKCONFIG_ROOTS_MAX)
@@ -118,7 +118,7 @@ static const char *apply_roots(sos_config_t *cfg, const char *value, char *msg, 
     certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
     const char *why = "no certificates";
     if (!certbundle_parse(file, len, der, sizeof(der), certs, CERTBUNDLE_MAX_CERTS, &why)) {
-        snprintf(msg, msglen, "%s: %.50s", path_end(path), why);
+        snprintf(msg, msglen, "%.90s: %.50s", path_end(path), why);
         return msg;
     }
     _Static_assert(CONFIG_CERTS_HASH_LEN == 32, "certs_hash holds a SHA-256");
