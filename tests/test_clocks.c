@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/clocks.h"
+#include "core/config.h"
 #include "test.h"
 
 #define CHECK_STR(actual, expected) CHECK(strcmp((actual), (expected)) == 0)
@@ -103,6 +104,97 @@ TEST(over_its_limit) {
     CHECK(!clocks_over(&r));
 }
 
+TEST(sys_setting) {
+    CHECK(clocks_sys_ok(0) && clocks_sys_mhz(0) == 150);
+    CHECK_EQ(clocks_sys_store(150, CLOCKS_GOOD), 0);    // the default has no proof to keep
+    static const unsigned mhz[] = {200, 218};
+    for (unsigned i = 0; i < 2; i++)
+        for (unsigned p = CLOCKS_NEW; p <= CLOCKS_GOOD; p++) {
+            uint8_t v = clocks_sys_store(mhz[i], (clocks_proof_t)p);
+            CHECK(clocks_sys_ok(v) && v != 0);
+            CHECK_EQ(clocks_sys_mhz(v), mhz[i]);
+            CHECK_EQ(clocks_sys_proof(v), p);
+        }
+    CHECK_EQ(clocks_sys_store(233, CLOCKS_NEW), CLOCKS_SYS_NONE);
+    // What config.c lets through is what this module writes, and nothing else runs a clock.
+    for (unsigned v = 0; v < 256; v++) {
+        bool ok = v == 0 || ((v & 15u) >= 1 && (v & 15u) <= CONFIG_SYS_CLOCK_LAST && (v >> 4) <= 2);
+        CHECK_EQ(clocks_sys_ok((uint8_t)v), ok);
+        if (!ok)
+            CHECK_EQ(clocks_sys_mhz((uint8_t)v), 150u);
+    }
+}
+
+TEST(sys_pll) {
+    static const unsigned mhz[] = {150, 200, 218};
+    for (unsigned i = 0; i < 3; i++) {
+        uint32_t vco = 0;
+        unsigned d1 = 0, d2 = 0;
+        CHECK(clocks_sys_pll(mhz[i], &vco, &d1, &d2));
+        CHECK_EQ(vco / (d1 * d2), mhz[i] * 1000000u);
+        CHECK(vco >= 750000000u && vco <= 1600000000u && vco % 12000000u == 0);
+        CHECK(d1 >= d2 && d1 <= 7 && d2 >= 1);
+    }
+    uint32_t vco;
+    unsigned d1, d2;
+    CHECK(!clocks_sys_pll(233, &vco, &d1, &d2));
+}
+
+static bool decides(uint8_t stored, unsigned marker, bool crashed, unsigned mhz, uint8_t store,
+                    bool trial, bool failed) {
+    clocks_boot_t b = clocks_boot_decide(stored, marker, crashed);
+    return b.mhz == mhz && b.store == store && b.trial == trial && b.failed_now == failed;
+}
+
+TEST(boot_decisions) {
+    const uint8_t fresh = clocks_sys_store(218, CLOCKS_NEW), tried = clocks_sys_store(218, CLOCKS_TRIED),
+                  good = clocks_sys_store(218, CLOCKS_GOOD);
+    // The default never switches, whatever the last run left.
+    CHECK(decides(0, 0, false, 150, 0, false, false));
+    CHECK(decides(0, 218, true, 150, 0, false, false));
+    // Just set: a trial, recorded as tried first. What ended the run before it doesn't matter.
+    CHECK(decides(fresh, 0, false, 218, tried, true, false));
+    CHECK(decides(fresh, 218, true, 218, tried, true, false));
+    // A trial that never passed: 150 MHz from then on, whatever ended it.
+    CHECK(decides(tried, 218, true, 150, tried, false, false));
+    CHECK(decides(tried, 0, false, 150, tried, false, false));      // a power cut, a brownout
+    // Good: it runs; given up only for a crash soon after a boot at this very clock.
+    CHECK(decides(good, 0, false, 218, good, false, false));
+    CHECK(decides(good, 0, true, 218, good, false, false));         // a crash after a stable run
+    CHECK(decides(good, 218, false, 218, good, false, false));      // the debugger, the USB loader
+    CHECK(decides(good, 200, true, 218, good, false, false));       // another clock's crash
+    CHECK(decides(good, 218, true, 150, tried, false, true));
+    // A byte this firmware doesn't write.
+    CHECK(decides(0x37, 0, false, 150, 0x37, false, false));
+}
+
+// A whole life: set, a trial that crashes, given up over any number of boots, set again, passed.
+TEST(a_failed_trial_is_not_repeated) {
+    uint8_t s = clocks_sys_store(218, CLOCKS_NEW);
+    clocks_boot_t b = clocks_boot_decide(s, 0, false);
+    CHECK(b.trial && b.mhz == 218);
+    for (int boot = 0; boot < 5; boot++) {
+        b = clocks_boot_decide(b.store, boot ? 0 : 218, boot == 0);
+        CHECK(b.mhz == 150 && !b.trial);
+    }
+    b = clocks_boot_decide(clocks_sys_store(218, CLOCKS_NEW), 0, false);
+    CHECK(b.trial && b.mhz == 218);
+    b = clocks_boot_decide(clocks_sys_store(218, CLOCKS_GOOD), 0, false);
+    CHECK(!b.trial && b.mhz == 218);
+}
+
+TEST(wifi_divider) {
+    CHECK_EQ(clocks_wifi_divider(150, 40), 2u);         // 37.5
+    CHECK_EQ(clocks_wifi_divider(200, 40), 3u);         // 33.3
+    CHECK_EQ(clocks_wifi_divider(218, 40), 3u);         // 36.3
+    CHECK_EQ(clocks_wifi_divider(200, 50), 2u);         // 50, exactly
+    CHECK_EQ(clocks_wifi_divider(218, 50), 3u);
+    CHECK_EQ(clocks_wifi_divider(150, 5), 15u);
+    for (unsigned max = 5; max <= 50; max++)
+        for (unsigned sys = 150; sys <= 218; sys++)
+            CHECK(sys <= 2 * max * clocks_wifi_divider(sys, max));
+}
+
 TEST_MAIN(
     RUN(lines);
     RUN(asked_and_notes);
@@ -111,4 +203,9 @@ TEST_MAIN(
     RUN(division);
     RUN(spi_divider);
     RUN(over_its_limit);
+    RUN(sys_setting);
+    RUN(sys_pll);
+    RUN(boot_decisions);
+    RUN(a_failed_trial_is_not_repeated);
+    RUN(wifi_divider);
 )

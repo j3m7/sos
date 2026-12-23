@@ -126,6 +126,18 @@ bool config_ext4_group_ok(const sos_config_t *c) {
                            CONFIG_EXT4_GROUP_BLOCKS_MAX);
 }
 
+// The clock's place in core/clocks.c's list (low half), and how far it is proven (0 to 2).
+static bool sys_clock_ok(uint8_t v) {
+    return v == 0 || ((v & 0x0fu) >= 1 && (v & 0x0fu) <= CONFIG_SYS_CLOCK_LAST && (v >> 4) <= 2);
+}
+
+bool config_clocks_ok(const sos_config_t *c) {
+    return sys_clock_ok(c->sys_clock) &&
+           unset_or_within(c->psram_clock, CONFIG_PSRAM_CLOCK_MIN, CONFIG_PSRAM_CLOCK_MAX) &&
+           unset_or_within(c->wifi_clock, CONFIG_WIFI_CLOCK_MIN, CONFIG_WIFI_CLOCK_MAX) &&
+           unset_or_within(c->sd_clock, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX);
+}
+
 bool config_sd_card_detect_ok(unsigned stored) {
     return stored == 0 ||
            (stored <= CONFIG_SD_CARD_DETECT_MAX && !pins_reserved(stored - 1));
@@ -636,7 +648,7 @@ bool config_contents_valid(const sos_config_t *c) {
         c->log_rotate_days > CONFIG_LOG_ROTATE_DAYS_MAX ||
         c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX || c->key_count > CONFIG_MAX_KEYS ||
         !config_sd_card_detect_ok(c->sd_card_detect) || !config_ext4_group_ok(c) ||
-        !unset_or_within(c->sd_clock, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX))
+        !config_clocks_ok(c))
         return false;
     if (!terminated(c->ntp_server, sizeof(c->ntp_server)) ||
         (c->ntp_server[0] && config_check_ntp_server(c->ntp_server)) ||
@@ -774,6 +786,18 @@ static unsigned repair_values(sos_config_t *c) {
     }
     if (!unset_or_within(c->sd_clock, CONFIG_SD_CLOCK_MIN, CONFIG_SD_CLOCK_MAX)) {
         c->sd_clock = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!sys_clock_ok(c->sys_clock)) {
+        c->sys_clock = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->psram_clock, CONFIG_PSRAM_CLOCK_MIN, CONFIG_PSRAM_CLOCK_MAX)) {
+        c->psram_clock = 0;
+        r = CONFIG_REPAIRED_FIELDS;
+    }
+    if (!unset_or_within(c->wifi_clock, CONFIG_WIFI_CLOCK_MIN, CONFIG_WIFI_CLOCK_MAX)) {
+        c->wifi_clock = 0;
         r = CONFIG_REPAIRED_FIELDS;
     }
     if (c->log_rotate_minute > CONFIG_LOG_ROTATE_MINUTE_MAX) {

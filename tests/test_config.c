@@ -3052,6 +3052,45 @@ TEST(tlv_sd_clock) {
     }
 }
 
+// The other clocks (tags 40 to 42, a byte each): the same, and none takes the others with it.
+TEST(tlv_other_clocks) {
+    static tlv_buf_t t;
+    sos_config_t c, d;
+    bool loaded;
+    static const struct {
+        uint8_t sys, psram, wifi;
+        bool sys_ok, psram_ok, wifi_ok;
+    } v[] = {
+        {0x01, CONFIG_PSRAM_CLOCK_MIN, CONFIG_WIFI_CLOCK_MIN, true, true, true},
+        {0x22, CONFIG_PSRAM_CLOCK_MAX, CONFIG_WIFI_CLOCK_MAX, true, true, true},
+        {0x03, 75, 25, false, true, true},                      // no such clock
+        {0x32, 75, 25, false, true, true},                      // no such state
+        {0x10, 75, 25, false, true, true},                      // the default with a state
+        {0x12, CONFIG_PSRAM_CLOCK_MAX + 1, 25, true, false, true},
+        {0x12, 75, CONFIG_WIFI_CLOCK_MAX + 1, true, true, false},
+        {0xff, 1, 1, false, false, false},
+    };
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        bool all = v[i].sys_ok && v[i].psram_ok && v[i].wifi_ok;
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, 40, &v[i].sys, 1);
+        tlv_add(&t, 41, &v[i].psram, 1);
+        tlv_add(&t, 42, &v[i].wifi, 1);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), all ? 0 : CONFIG_REPAIRED_FIELDS);
+        CHECK(loaded);
+        CHECK_EQ(c.sys_clock, v[i].sys_ok ? v[i].sys : 0);
+        CHECK_EQ(c.psram_clock, v[i].psram_ok ? v[i].psram : 0);
+        CHECK_EQ(c.wifi_clock, v[i].wifi_ok ? v[i].wifi : 0);
+        blank_flash();
+        config_defaults(&d);
+        d.sys_clock = v[i].sys;
+        d.psram_clock = v[i].psram;
+        d.wifi_clock = v[i].wifi;
+        CHECK_EQ(config_save(&store, &d), all);
+    }
+}
+
 // Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
 // and not used. In a record of this firmware's own schema they make it invalid.
 TEST(tlv_carry_overflow) {
@@ -3912,10 +3951,10 @@ TEST(users_worst_case_size) {
     CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
     // docs/design/users.md §4.3 and config-format.md: 3,735 of the 4,032 a sealed slot holds
     // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's
-    // length), and with 8 groups of 33 bytes 3,999 (groups.md §4). The SD
-    // card's clock adds 6 (clocks.md §8): 27 are free.
-    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33 + 6);
-    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 27);
+    // length), and with 8 groups of 33 bytes 3,999 (groups.md §4). The four
+    // clocks add 21 (clocks.md §8): 12 are free.
+    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33 + 21);
+    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 12);
     // The terms this step added, by themselves: 7 users (tag, length, uid, name), the next uid, and
     // 8 keys with 8 uids each.
     static sos_config_t a;
@@ -4769,6 +4808,7 @@ TEST_MAIN(
     RUN(tlv_sd_card_detect);
     RUN(tlv_ext4_group);
     RUN(tlv_sd_clock);
+    RUN(tlv_other_clocks);
     RUN(tlv_carry_overflow);
     RUN(tlv_newer_record_not_taken_exactly_is_kept);
     RUN(tlv_verifier_fields_come_together);

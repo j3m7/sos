@@ -1,6 +1,6 @@
 # Clocks: one command for all of them: design note
 
-Status (2026-12-22): **decided; steps 1 and 2 of §9 are built** (`clocks`, and `clocks sd`). The user took all of §2's
+Status (2026-12-22): **decided and built**, all three steps of §9. The user took all of §2's
 decisions as recommended on 2026-12-22. The figures in §3 are from test builds on dev-3 (a Pico
 Plus 2 W), at the stock 1.10 V.
 
@@ -94,10 +94,13 @@ A new module, `core/clocks.c` (the arithmetic, tested on the host) and `core/clo
 hardware):
 
 1. **Boot** starts at 150 MHz, as now: the settings aren't readable yet.
-2. **Right after `settings_init()`**, `clocks_apply()` switches: the system PLL and `clk_peri`, then
+2. **Right after `settings_init()`**, `clocks_boot()` switches: the system PLL and `clk_peri`, then
    the UART console's baud rate, then the PSRAM's timing. This is before the glitch detector is
-   armed, which could take the switch for an attack, and before Wi-Fi and the card start. Going up,
-   the PSRAM is slowed first; it already holds the heap pool.
+   armed, which could take the switch for an attack, and before Wi-Fi and the card start. The PSRAM
+   is slowed first, to a timing that holds at every clock on the way; it already holds the heap
+   pool. The RTC's I2C bus, set up earlier, gets its 100 kHz again, and the TRNG the same time
+   between two samples as at 150 MHz, where its entropy was measured. Then the `clocks`, `psram` and
+   `trng` checks run again: one that fails ends the trial there.
 3. **Wi-Fi's divider** is given to the driver before it starts (`CYW43_PIO_CLOCK_DIV_DYNAMIC`).
 4. **`clocks sd`** acts at once, by mounting the card again. The way back to 25 MHz is in `sdcard.c`,
    around the driver's calls: a read or write over 25 MHz that failed or was retried, on a card that
@@ -123,27 +126,29 @@ flash:
 | `good`: a trial passed | switch |
 
 - **A trial passes** after 180 s up, the glitch detector's own measure of a stable run, if the Wi-Fi
-  chip's driver started: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
-- **If the driver doesn't start** at any clock but 150 MHz, in a trial or on a `good` one, `tried` is
-  saved and the board resets at once, and so comes back at 150 MHz: it would otherwise run on with no
+  chip has started by then: `good` is saved. Any reset before that, whatever its cause, leaves `tried`.
+- **If the chip hasn't started** after 180 s at any clock but 150 MHz, in a trial or on a `good` one,
+  after the retries `net/wifi.c` makes, `tried` is saved and the board resets, and so comes back at 150 MHz: it would otherwise run on with no
   way in but the console. A network that can't be joined isn't counted, as that is seldom the clock.
-- **`reboot` during a trial** saves `new` again: asked for, so not a failure.
+- **`reboot` or `poweroff` during a trial** saves `new` again: asked for, so not a failure. After a
+  plain `poweroff` the board may run on; that run is no longer judged, and the next boot is the trial.
 - **`tried` stays**, across reboots and power cycles, until `clocks sys` is given again. `clocks`
-  and `health` show it: "sys: 218 MHz didn't pass its trial: running at 150".
+  ("218 MHz failed"), the `clocks` check of `health` (WARN) and the log show it. The first boot after
+  the failure also logs why, from the marker below.
 - **A `good` clock that starts to fail** (a hotter room, a weaker supply): a marker in `powman`
-  scratch register 6, written before the switch and cleared after 180 s or by `reboot`. A boot that
+  scratch register 6, written before the switch and cleared after 180 s, or by `reboot` or `poweroff`. A boot that
   finds it after a watchdog, fault or glitch detector reset stays at 150 MHz, saves `tried`, and logs
   why. A reset by the debugger or the USB loader doesn't count. A brownout isn't caught here.
 
 That is two flash writes for each change of `sys`, and none at an ordinary boot. Register 6 is the
-SDK's `pico_low_power`'s, which SOS doesn't link; step 3 updates the list in `glitchdet.c`.
+SDK's `pico_low_power`'s, which SOS doesn't link.
 
 What this can't catch: a clock that is only slightly too fast, which corrupts data without a
 reset. The fixed list, tested in advance, is the guard against that.
 
 ## 8. The record
 
-Tag 39 is `sd`, 40 to 42 are for `sys`, `psram` and `wifi` (38 is the web server's, [httpd.md](httpd.md) §8):
+Tag 39 is `sd`, 40 to 42 are `sys`, `psram` and `wifi` (38 is the web server's, [httpd.md](httpd.md) §8):
 
 | Field | Stored as | Bytes |
 |---|---|---|
@@ -151,8 +156,8 @@ Tag 39 is `sd`, 40 to 42 are for `sys`, `psram` and `wifi` (38 is the web server
 | `psram`, `wifi` | u8 each: whole MHz, 0 for the default | 10 |
 | `sd` | u16: tenths of a MHz, 0 for the default | 6 |
 
-The longest record was 3,999 of 4,032 bytes before `sd`, and is 4,005 with it. With the web server's
-field and the other three it comes to 4,025: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
+The longest record was 3,999 of 4,032 bytes before these, and is 4,020 with them. With the web
+server's field it comes to 4,025: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
 bytes kept for unknown fields. No schema bump: older firmware carries the fields, as it did for
 groups.
 

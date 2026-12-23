@@ -1,11 +1,11 @@
 NAME
-    clocks - what the chip, its memories, the SD card and Wi-Fi run at
+    clocks - what the chip, its memories, the SD card and Wi-Fi run at; set it
 
 SYNOPSIS
     clocks
-    clocks sd <MHz>          (root)
-    clocks sd default        (root)
-    clocks default           (root)
+    clocks <name> <MHz>       (root)
+    clocks <name> default     (root)
+    clocks default            (root)
 
 DESCRIPTION
     One line for each clock: what was asked for ('default' if nothing was, '-'
@@ -30,6 +30,43 @@ DESCRIPTION
     divider in use. A crystal that is off shows in none of them; the 'clocks'
     check of 'health' compares it with another oscillator.
 
+    'clocks <name> <MHz>' sets one of these and saves it; 'default' in place of
+    a number goes back to its default, and 'clocks default' puts all of them
+    back. The rest can't be set.
+
+        sys     150 (the default), 200 or 218; a Pico Plus 2 W only
+        psram   the most it may run at, 32 to 109 (the default); a Pico Plus 2 W
+                only
+        wifi    the most it may run at, 5 to 50; the default is 40
+        sd      the most it may run at, 1 to 75; the default is 25
+
+    psram, wifi and sd run at what their source divided by a whole number gives,
+    at or below what was asked; for wifi and sd it is an even number. 'sd' is
+    used at once. The others are used from the next boot on: 'clocks' says so
+    until then.
+
+THE SYSTEM CLOCK
+    The chip is rated for 150 MHz. 200 and 218 are over that: they were tried on
+    a Pico Plus 2 W at the standard core voltage, which SOS never changes, and
+    another board may not run at them. 218 is the clock at which the PSRAM runs
+    at its own limit, 109 MHz. A faster clock also draws more power.
+
+    The first boot at a new clock is a trial. It passes after 3 minutes. If the
+    board resets before that, for whatever reason, or its Wi-Fi chip or a boot
+    check fails, the board goes back to 150 MHz by itself and stays there, also
+    after a power cycle, until 'clocks sys' is given again. 'clocks', the
+    'clocks' check of 'health' and the log say so. 'reboot' or 'poweroff' within
+    the 3 minutes isn't a failure: the trial starts over at the next boot.
+
+    The Wi-Fi chip is judged at the end of the 3 minutes: if it doesn't start,
+    the board resets then. A network that can't be joined doesn't count.
+
+    A clock that passed is given up in the same way if a later run crashes
+    within 3 minutes of its boot, or its Wi-Fi chip doesn't start.
+
+    If the board can't be reached at all, a power cycle ends the trial.
+
+THE SD CARD
     'clocks sd <MHz>' sets the most the SD card's bus may run at, 1 to 75 with
     at most one decimal, and saves it. The card is mounted again at once, so no
     file may be open; one unmounted by hand stays unmounted. The bus runs at
@@ -43,9 +80,6 @@ DESCRIPTION
     'clocks sd'; so does a card that doesn't start at the clock asked for.
     'clocks' then says 'slowed after errors', the log says why, and the sd-bus
     check of 'health' warns. A card that was pulled out doesn't count.
-
-    'clocks sd default' goes back to 25 MHz. 'clocks default' puts every clock
-    that can be set back to its default: so far that is the card's alone.
 
 SEE ALSO
     health, sd, uptime, temp, power

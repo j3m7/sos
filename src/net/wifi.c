@@ -88,6 +88,10 @@ static bool sta_up(void) {
     return (cyw43_state.itf_state & (1u << CYW43_ITF_STA)) != 0;
 }
 
+bool wifi_chip_up(void) {
+    return board_radio_ok() && sta_up();
+}
+
 // The hostname sent with DHCP: lwIP keeps the pointer and reads it from its timer, so a copy
 // here, written under the lock, not the live setting `hostname set` rewrites (#535, F158).
 static char dhcp_hostname[sizeof(((sos_config_t *)0)->hostname)];

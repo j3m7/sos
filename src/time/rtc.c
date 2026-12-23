@@ -40,6 +40,7 @@ _Static_assert(SOS_RTC_LOAD_DPF == RTC_LOAD_7PF || SOS_RTC_LOAD_DPF == RTC_LOAD_
                "the PCF8523 has 7 pF and 12.5 pF");
 
 static bool present;
+static bool bus_ready;
 static uint8_t load_found, load_now;    // RTC_LOAD_*: at boot, and in force (0: absent)
 
 static uint8_t load_of(uint8_t c1) {
@@ -88,9 +89,16 @@ bool rtc_bus_pulled_up(void) {
     return bus_pulled_up;
 }
 
+void rtc_clock_changed(void) {
+    if (!bus_ready)                     // no carrier: the bus was never set up
+        return;
+    i2c_set_baudrate(RTC_I2C, RTC_BAUD);
+}
+
 bool rtc_init(void) {
     bus_pulled_up = check_pull_ups();
     i2c_init(RTC_I2C, RTC_BAUD);
+    bus_ready = true;
     gpio_set_function(RTC_SDA_PIN, GPIO_FUNC_I2C);
     gpio_set_function(RTC_SCL_PIN, GPIO_FUNC_I2C);
     // The Adalogger has 10k pull-ups; the internal ones only help if it's missing.

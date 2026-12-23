@@ -205,6 +205,7 @@ static const count_t expected[] = {
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
+    {"core/clocks_board.c", 4, 0, 0, 0, 0},
     // The file credential: files_cred() gives the user to files_cred_of(), which asks
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
@@ -248,7 +249,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 43, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
+    {"shell/shell.c", 46, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"httpd/httpd_cmd.c", 2, 0, 0},                // httpd start and stop
     {"time/time_cmd.c", 6, 0, 0},
@@ -342,6 +343,7 @@ static const char *const fn_files[] = {
 };
 
 static const fn_gate_t fn_expected[] = {
+    {"core/clocks_board.c", "clocks_command", 4, 0, 0, 0},
     {"core/psramtest_board.c", "psram_command", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_adopt", 0, 0, 1, 0},
     {"files/sdcard.c", "cmd_check", 0, 0, 1, 0},
@@ -665,7 +667,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"sd", "sd check fix", "root"}, {"sd", "sd scan", "root"}, {"sd", "sd probe", "root"},
         {"sd", "sd trim", "root"}, {"sd", "sd bench", "root"}, {"sd", "sd health", "root"}, {"sd", "sd test", "root"},
         {"sd", "sd format", "root"}, {"sd", "sd group default", "root"},
-        {"clocks", "clocks sd <MHz>", "root"}, {"clocks", "clocks default", "root"},
+        {"clocks", "clocks <name> <MHz>", "root"}, {"clocks", "clocks default", "root"},
         {"sd", "sd detect", "change"},
         // the log levels and rotation, the pins, the glitch detector, the calibrations
         {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},

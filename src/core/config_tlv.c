@@ -60,6 +60,9 @@ const config_tlv_field_t config_tlv_fields[] = {
     {37, CONFIG_TLV_GROUP, 0, F(groups)},
     // 38 is kept for the web server (docs/design/httpd.md §8).
     {39, CONFIG_TLV_U16, 0, F(sd_clock)},                // docs/design/clocks.md §8
+    {40, CONFIG_TLV_U8, 0, F(sys_clock)},
+    {41, CONFIG_TLV_U8, 0, F(psram_clock)},
+    {42, CONFIG_TLV_U8, 0, F(wifi_clock)},
 };
 const size_t config_tlv_field_count = sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]);
 _Static_assert(sizeof(config_tlv_fields) / sizeof(config_tlv_fields[0]) <= 64,

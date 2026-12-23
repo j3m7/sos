@@ -773,6 +773,11 @@ target_compile_definitions(sos PRIVATE
     # counted for the `wifi` health check and its warnings logged, never printed
     # (config/cyw43_sos.h).
     CYW43_CONFIG_FILE="cyw43_sos.h"
+    # The clocks set at boot (core/clocks_board.c): the Wi-Fi bus's divider, and clk_peri, which
+    # goes with clk_sys; the PSRAM's limit at 3.3 V instead of the SDK's 133 MHz (for 3.0 V).
+    CYW43_PIO_CLOCK_DIV_DYNAMIC=1
+    PICO_CLOCK_ADJUST_PERI_CLOCK_WITH_SYS_CLOCK=1
+    PICO_DEFAULT_PSRAM_MAX_FREQ=109000000
     # pico_cyw43_arch's own debug output goes straight to printf in debug builds: off, so
     # nothing of the radio's reaches a locked console's port (#543; its messages are about
     # connect failures, which wifi.c logs itself).

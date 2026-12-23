@@ -6,6 +6,7 @@
 
 #include "core/trng_raw.h"
 
+#include "hardware/clocks.h"
 #include "hardware/resets.h"
 #include "hardware/structs/trng.h"
 #include "hardware/sync.h"
@@ -19,7 +20,10 @@ void trng_raw_collect(const trng_cfg_t *cfg, unsigned max_blocks, uint32_t timeo
     uint32_t save = spin_lock_blocking(lock);
     reset_unreset_block_num_wait_blocking(RESET_TRNG);
     trng_hw->trng_config = 0;
-    trng_hw->sample_cnt1 = cfg->sample;
+    // The samples were chosen, and their entropy measured, at 150 MHz: a faster clk_sys (`clocks
+    // sys`) takes more cycles for the same time between two, rounded up.
+    trng_hw->sample_cnt1 = (uint32_t)(((uint64_t)cfg->sample * clock_get_hz(clk_sys) + 149999999u) /
+                                      150000000u);
     uint32_t bypass = 0;
     if (!cfg->vn)
         bypass |= TRNG_TRNG_DEBUG_CONTROL_VNC_BYPASS_BITS;
