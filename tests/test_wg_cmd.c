@@ -317,6 +317,27 @@ TEST(status) {
     CHECK(!strstr(out, priv));
 }
 
+TEST(line_in_net) {
+    fresh();
+    set_up();
+    out[0] = '\0';
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, ""));                            // off: no interface
+    on = true;
+    st.t.state = WG_IF_UP;
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    10.99.0.2/24, up\n"));
+    out[0] = '\0';
+    st.t.state = WG_IF_DOWN;
+    st.waiting = "for the Wi-Fi network";
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    10.99.0.2/24, waiting: for the Wi-Fi network\n"));
+    out[0] = '\0';
+    load_err = "the saved settings don't open";
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    waiting: for the Wi-Fi network\n"));
+}
+
 TEST_MAIN(RUN(rights_and_usage); RUN(setup); RUN(setup_again_keeps_what_is_there);
           RUN(setup_that_ends_early); RUN(settings_that_do_not_open_can_be_replaced);
-          RUN(on_and_off); RUN(status);)
+          RUN(on_and_off); RUN(status); RUN(line_in_net);)

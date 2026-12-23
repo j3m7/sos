@@ -65,6 +65,19 @@ static void state_line(shell_t *sh, const wg_status_t *s) {
     shell_printf(sh, "%s\n", say ? say : "unknown");
 }
 
+void wg_net_line(shell_t *sh) {
+    wg_status_t s;
+    wg_status(&s);
+    if (!s.on)
+        return;
+    wg_conf_t c;
+    shell_printf(sh, "wg:    ");
+    if (!wg_load(&c) && c.prefix)
+        shell_printf(sh, "%u.%u.%u.%u/%u, ", c.addr[0], c.addr[1], c.addr[2], c.addr[3], c.prefix);
+    wg_forget(&c);
+    state_line(sh, &s);
+}
+
 static void status(shell_t *sh) {
     wg_conf_t c;
     wg_status_t s;
