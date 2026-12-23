@@ -104,6 +104,12 @@ File SHA-256: 2F:7B:75:FF:74:B2:1B:DF:8C:D8:E3:40:DB:46:32:EC:3B:E8:06:50:7D:78:
 - **Putting it on the board:** the three steps below. `tls roots approve` prints `File
   SHA-256:` before it asks: type `yes` only if it's the line the tool printed. That one
   comparison covers every certificate in the file.
+- **Or approve it when you provision.** `roots_file = roots.pem` in `provision.conf` puts the
+  file's SHA-256 in the board's configuration, so step 3 below goes: the board uses the file as
+  soon as it is in place. The tool prints the same `File SHA-256:` line. It refuses a file the
+  board couldn't read, but it doesn't list the certificates or say which ones TLS can't use:
+  read what `tools/root-bundle.sh` printed, or run `root_bundle_check` (below). The board skips
+  those it can't use, a certificate that isn't a CA among them.
 - **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
   `/var/conf/tls/roots.pem`, `rm` it first (as root); roots added there with `tls roots
   add` go with it, unless your list names them.

@@ -258,6 +258,14 @@ new password the first time its console is used. **Provisioning makes the board 
 `config reset`, it locks the SD cards the board encrypted before (see
 [Encrypted cards](files.md#encrypted-cards)); `provision.sh` says so when it finishes.
 
+A `roots_file = roots.pem` line approves a file of trusted root certificates (a path beside the
+provisioning file, or a full one). Only the file's SHA-256 goes into the record, the same thing
+`tls roots approve` saves after `yes`, so the board uses that exact file and no other: once
+provisioned, put it in `/var/conf/tls/roots.pem` as root, and there is nothing to approve.
+Unlike `approve`, this doesn't check that TLS can use each certificate; the board skips those it
+can't use, such as one that isn't a CA. Without the line no file is approved, and one that was approved before has to be again.
+See [Trusted root certificates](tls.md#trusted-root-certificates).
+
 - `ninja flash` doesn't touch the configuration, so provisioning is needed once per board, and
   again after `config reset`, a full flash erase, or to put a board into a known state for a
   test.

@@ -20,13 +20,21 @@
 
 #include "core/pins.h"
 #include "core/sensors.h"
+#include "hostsha256.h"
 #include "time/timeconv.h"
 #include "time/tzbundle.h"
+#include "tls/certbundle.h"
 
 static const char *bundle_path;                 // mkconfig_set_bundle()
 
 void mkconfig_set_bundle(const char *path) {
     bundle_path = path;
+}
+
+static const char *conf_dir;                    // mkconfig_set_dir()
+
+void mkconfig_set_dir(const char *dir) {
+    conf_dir = dir;
 }
 
 static bool read_file(void *ctx, char *buf, size_t cap) {
@@ -66,6 +74,55 @@ static const char *apply_zone(sos_config_t *cfg, const char *value, char *msg, s
     memset(cfg->tz_rule, 0, sizeof(cfg->tz_rule));
     snprintf(cfg->tz_name, sizeof(cfg->tz_name), "%s", found.name);
     snprintf(cfg->tz_rule, sizeof(cfg->tz_rule), "%s", found.rule);
+    return NULL;
+}
+
+// A path's last 90 characters: a message has room for so much, and the end names the file.
+static const char *path_end(const char *path) {
+    size_t n = strlen(path);
+    return n > 90 ? path + n - 90 : path;
+}
+
+// roots_file = <path>: the SHA-256 of the file as it is, which is what `tls roots approve` saves
+// after 'yes'. The board uses /var/conf/tls/roots.pem only while it has this hash, so the file
+// itself can follow by any way. Read with the board's own limits and parser: a file it couldn't
+// read is refused here. Unlike `approve`, this doesn't check that TLS can use each certificate (that
+// needs wolfSSL): the board skips those it can't use when it loads the file (certstore_load()).
+static const char *apply_roots(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {
+    static const uint8_t none[CONFIG_CERTS_HASH_LEN];
+    if (memcmp(cfg->certs_hash, none, sizeof(none)))
+        return "given twice: the board has one roots file";
+    if (!*value)
+        return "needs a file";
+    char path[1024];
+    bool relative = value[0] != '/' && conf_dir;
+    int n = snprintf(path, sizeof(path), "%s%s%s", relative ? conf_dir : "", relative ? "/" : "",
+                     value);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        return "the path is too long";
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(msg, msglen, "%.90s: %.50s", path_end(path), strerror(errno));
+        return msg;
+    }
+    static uint8_t file[MKCONFIG_ROOTS_MAX + 1], der[MKCONFIG_ROOTS_MAX];
+    size_t len = fread(file, 1, sizeof(file), f);
+    bool failed = ferror(f);
+    fclose(f);
+    if (failed) {
+        snprintf(msg, msglen, "%.90s: can't be read", path_end(path));
+        return msg;
+    }
+    if (len > MKCONFIG_ROOTS_MAX)
+        return "the file is over 64 KB, the most a board reads";
+    certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
+    const char *why = "no certificates";
+    if (!certbundle_parse(file, len, der, sizeof(der), certs, CERTBUNDLE_MAX_CERTS, &why)) {
+        snprintf(msg, msglen, "%.90s: %.50s", path_end(path), why);
+        return msg;
+    }
+    _Static_assert(CONFIG_CERTS_HASH_LEN == 32, "certs_hash holds a SHA-256");
+    hostsha256(file, len, cfg->certs_hash);
     return NULL;
 }
 
@@ -191,6 +248,8 @@ static const char *apply(sos_config_t *cfg, const char *name, const char *value,
                          size_t msglen) {
     if (!strcmp(name, "tz"))
         return apply_zone(cfg, value, msg, msglen);
+    if (!strcmp(name, "roots_file"))
+        return apply_roots(cfg, value, msg, msglen);
     if (!strcmp(name, "hostname"))
         return set_text(cfg->hostname, sizeof(cfg->hostname), value, config_check_hostname);
     if (!strcmp(name, "ssh_user"))
@@ -402,6 +461,17 @@ int main(int argc, char **argv) {
     }
     if (argc == 4)
         mkconfig_set_bundle(argv[3]);
+    static char dir[1024];
+    const char *slash = strrchr(argv[1], '/');
+    if (slash) {
+        size_t n = slash == argv[1] ? 1 : (size_t)(slash - argv[1]);
+        if (n >= sizeof(dir)) {
+            fprintf(stderr, "%s: the path is too long\n", argv[1]);
+            return 1;
+        }
+        memcpy(dir, argv[1], n);
+        mkconfig_set_dir(dir);
+    }
     FILE *in = fopen(argv[1], "rb");
     if (!in) {
         perror(argv[1]);
@@ -445,6 +515,17 @@ int main(int argc, char **argv) {
     if (cfg.tz_name[0])
         printf(", time zone %s", cfg.tz_name);
     printf("\n");
+    // As `tls roots approve` and tools/root-bundle.sh print it, to compare.
+    static const uint8_t none[CONFIG_CERTS_HASH_LEN];
+    if (memcmp(cfg.certs_hash, none, sizeof(none))) {
+        printf("trusted roots: the board will use /var/conf/tls/roots.pem only with\nFile SHA-256: ");
+        for (unsigned i = 0; i < sizeof(cfg.certs_hash); i++)
+            printf("%s%02X", i ? ":" : "", cfg.certs_hash[i]);
+        printf("\nnote: whether TLS can use its certificates wasn't checked (docs/tls.md, "
+               "root_bundle_check)\n");
+    } else {
+        printf("trusted roots: none approved (no roots_file)\n");
+    }
     return 0;
 }
 #endif
