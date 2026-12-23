@@ -59,15 +59,16 @@
 //     the background, as a large file is (dir_far()).
 //   - Removing a large file (decision 29, §4.6 rule 5): one whose blocks take more than one
 //     truncation step (FS_EXT4_STEP, 1 MB, or less when they lie in several block groups, whose
-//     bitmaps one transaction would all hold: ext4_fs_truncate_step()) is renamed into the removal directory, /.removing, and the call
-//     returns; fs_background() then cuts it a step at a time, one transaction each, until it is
-//     gone. A replace on rename (fs_rename()'s FS_RENAME_REPLACE, ext4_frename_replace()) moves
-//     the file it displaces there too, and removes a short one at once. Every mount looks in the
-//     directory again, so a reset only delays what was queued. The directory is the backend's
-//     own: left out of the root's listing, and every path into it is FS_ACCES. On a full card the
-//     rename can't take a name (ENOSPC, ext4_room_to_add()), so the file is cut by one step in the
-//     call, and then moved. The space comes back as the steps run: until then fs_space() doesn't count it,
-//     and a write may say FS_NOSPC.
+//     bitmaps one transaction would all hold: ext4_fs_truncate_step()) is renamed into the
+//     removal directory, /.removing, and the call returns; fs_background() then cuts it a step at
+//     a time, one transaction each, until it is gone. A replace on rename (fs_rename()'s
+//     FS_RENAME_REPLACE, ext4_frename_replace()) moves the file it displaces there too, and
+//     removes a short one at once. Every mount looks in the directory again, so a reset only
+//     delays what was queued. The directory is the backend's own: left out of the root's listing,
+//     and every path into it is FS_ACCES. On a full card the rename can't take a name (ENOSPC,
+//     ext4_room_to_add()), so the file is cut by one step in the call, and then moved. The space
+//     comes back as the steps run: until then fs_space() doesn't count it, and a write may say
+//     FS_NOSPC.
 //   - Emptying a long file (#1297): an FS_O_TRUNC open of a file of one name whose blocks reach
 //     past a step swaps in a new empty file (swap_empty()) with the old one's mode, owner and
 //     time, and the old one goes to the removal directory: the call stays short, and the file's
@@ -968,8 +969,8 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
             in_place = false;                   // path_a names an empty file now
         else if (err != FS_OK && (err != FS_NOSPC || ro))
             return err;
-        // FS_NOSPC: still no room for a second inode, so the file is cut in the call; unless the refusal came partway through a transaction and left the card
-        // read-only.
+        // FS_NOSPC: still no room for a second inode, so the file is cut in the call; unless the
+        // refusal came partway through a transaction and left the card read-only.
     }
     if (in_place) {
         err = cut_path_steps();                 // all but the last step, which the open makes
@@ -1397,9 +1398,9 @@ static __attribute__((noinline)) int inode_reach(uint32_t ino, uint64_t to, uint
 }
 
 // Whether removing file `ino` takes more than one step: a file with this one name whose blocks
-// reach past FS_EXT4_STEP or lie in more block groups than a step takes. One whose flags keep it from being cut isn't: lwext4 refuses its
-// removal in the call, as before, rather than queueing what no step could remove. Inside the
-// caller's call_start().
+// reach past FS_EXT4_STEP or lie in more block groups than a step takes. One whose flags keep it
+// from being cut isn't: lwext4 refuses its removal in the call, as before, rather than queueing
+// what no step could remove. Inside the caller's call_start().
 static int long_removal(uint32_t ino, bool *is_long) {
     uint64_t mapped = 0, size = 0;
     uint32_t links = 0;
