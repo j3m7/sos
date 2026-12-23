@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""src/net/wg_proto.c against Linux's own WireGuard (docs/design/wireguard.md).
+"""SOS's WireGuard against Linux's own (docs/design/wireguard.md).
 
-  tools/test/wg-interop.py <tests/wg_interop's program>
+  tools/test/wg-interop.py <tests/wg_interop's program>        the protocol, src/net/wg_proto.c
+  tools/test/wg-interop.py --tcp <tests/wg_lwip's program>     TCP through src/net/wg_if.c and lwIP
 
 Needs no root: it runs in a user and network namespace of its own and leaves nothing behind.
-Takes about 20 s, most of it Linux waiting for an answer. Exits 77 (skipped) where the kernel has
+The first takes about 20 s, most of it Linux waiting for an answer. Exits 77 (skipped) where the kernel has
 no WireGuard or doesn't let users make namespaces.
 """
 import os
@@ -15,6 +16,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 SKIP = 77
@@ -76,7 +78,36 @@ def ip(*args):
     return subprocess.run(["ip", *args], capture_output=True, text=True)
 
 
-def inside(program):
+def tcp_servers():
+    """10.99.0.1: port 5001 sends a pattern, 5002 checks one and says how much came."""
+    pattern = bytes(i % 251 for i in range(251 * 64))
+
+    def send(c):
+        with c:
+            size = int(c.recv(16))
+            at = 0
+            while at < size:
+                at += c.send(pattern[at % 251:][:size - at])
+
+    def check(c):
+        with c:
+            at = 0
+            while data := c.recv(65536):
+                if data != (pattern * (len(data) // len(pattern) + 2))[at % 251:][:len(data)]:
+                    return                      # closed without an answer: the test fails
+                at += len(data)
+            c.sendall(b"%d" % at)
+
+    def serve(port, answer):
+        with socket.create_server(("10.99.0.1", port)) as s:
+            while True:
+                answer(s.accept()[0])
+
+    for port, answer in ((5001, send), (5002, check)):
+        threading.Thread(target=serve, args=(port, answer), daemon=True).start()
+
+
+def inside(program, tcp):
     ip("link", "set", "lo", "up")
     r = ip("link", "add", "wg0", "type", "wireguard")
     if r.returncode:
@@ -90,6 +121,8 @@ def inside(program):
     for args in (("addr", "add", "10.99.0.1/24", "dev", "wg0"), ("link", "set", "wg0", "up")):
         if ip(*args).returncode:
             sys.exit("ip " + " ".join(args) + " failed")
+    if tcp:
+        tcp_servers()
     with subprocess.Popen([program, "run", board.hex(), pub(linux), psk.hex()],
                           stdout=subprocess.PIPE, text=True) as p:
         for line in p.stdout:
@@ -107,16 +140,21 @@ def inside(program):
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--inside":
-        inside(sys.argv[2])
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    nested = args[:1] == ["--inside"]
+    args = args[nested:]
+    tcp = args[:1] == ["--tcp"]
+    args = args[tcp:]
+    if len(args) != 1:
         sys.exit(__doc__)
+    if nested:
+        inside(args[0], tcp)
     if not shutil.which("unshare") or not shutil.which("ip"):
         skip("needs unshare and ip")
     if subprocess.run(["unshare", "-Urn", "true"], capture_output=True).returncode:
         skip("no user namespaces here")
-    os.execvp("unshare", ["unshare", "-Urn", sys.executable, os.path.abspath(__file__),
-                          "--inside", os.path.abspath(sys.argv[1])])
+    os.execvp("unshare", ["unshare", "-Urn", sys.executable, os.path.abspath(__file__), "--inside",
+                          *(["--tcp"] if tcp else []), os.path.abspath(args[0])])
 
 
 if __name__ == "__main__":

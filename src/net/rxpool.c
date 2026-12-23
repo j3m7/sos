@@ -55,6 +55,16 @@ int sos_ip4_input(struct pbuf *p, struct netif *inp) {
     if (!(inp->flags & NETIF_FLAG_ETHARP) || p->len < IP_HLEN)
         return 0;
     const struct ip_hdr *ip = p->payload;
+    // lwIP takes a packet for any interface's address from any of them. The tunnel's
+    // (net/wg_if.h) is only for what came through it.
+    const struct netif *n;
+    NETIF_FOREACH(n) {
+        if (n != inp && IPH_V(ip) == 4 && !ip4_addr_isany(netif_ip4_addr(n)) &&
+            ip->dest.addr == netif_ip4_addr(n)->addr) {
+            pbuf_free(p);
+            return 1;
+        }
+    }
     unsigned hlen = IPH_HL_BYTES(ip);
     if (IPH_V(ip) != 4 || hlen < IP_HLEN || p->len <= hlen || IPH_PROTO(ip) != IP_PROTO_ICMP ||
         ((const u8_t *)p->payload)[hlen] != ICMP_ECHO)

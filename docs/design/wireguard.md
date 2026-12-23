@@ -1,7 +1,7 @@
 # WireGuard: design note
 
-Status (2026-12-23): phase 1 is written (`src/net/wg_proto.c`, host tested, not in the firmware
-yet); the rest is a proposal, and nothing here has run on a board. The queue results come from a
+Status (2026-12-23): phases 1 and 2 are written (`src/net/wg_proto.c`, `src/net/wg_if.c`; host
+tested, not in the firmware yet); the rest is a proposal, and nothing here has run on a board. The queue results come from a
 host prototype, the CPU figures from instruction counts; §3 says how far each can be trusted. §8
 lists what the user has decided and still has to.
 
@@ -78,7 +78,10 @@ charged 0.35 ms. One run per cell, KB/s received:
 | 16 | 16 segments | 939 | 851 | 651 |
 
 - **The receive queue must hold a TCP window.** One that is smaller collapses when the loop is
-  busy. 8 packets fit the window every connection but `fetch` uses (`SOS_TCP_WND_SMALL`).
+  busy. The window every connection but `fetch` uses (`SOS_TCP_WND_SMALL`) is 11,680 bytes: 9 of
+  the tunnel's 1,380-byte segments, not 8. With `src/net/wg_if.c` and no delay on the network,
+  1.5 MB from Linux at a pass of 1 ms took 1.0 to 3.8 s with 8 packets of queue, some of them
+  dropped, and 0.92 to 0.97 s with 10, none dropped (three runs each). 12 were no better.
 - Sending is less sensitive: 4 and 8 packets both gave about 410 KB/s at 5 ms, 235 and 375 at
   20 ms. lwIP keeps what the queue refuses and tries again.
 - The host's Wi-Fi, SD card and TLS costs are zero, so these compare settings; they do not
@@ -89,7 +92,7 @@ charged 0.35 ms. One run per cell, KB/s received:
 | | |
 |---|---|
 | Static RAM | under 0.5 KB |
-| Heap while the tunnel is up | about 19 KB: 8 packets in and 4 out at 1.5 KB, 1 KB of state |
+| Heap while the tunnel is up | about 22 KB: 10 packets in and 4 out at 1.5 KB, 1 KB of state |
 | Heap while it is down | none |
 | Stack | crypto peaks at about 0.8 KB below its caller |
 | Flash | 20-30 KB (estimate) |
@@ -113,8 +116,13 @@ replaced; what is left is small. It stays useful as a reference.
 - **Receive callback (interrupt):** check length and type, copy into the receive queue, wake the
   loop. A full queue drops the packet and counts it.
 - **Interface output (thread or interrupt):** copy into the send queue, or `ERR_MEM` when full.
-- **`wg_poll()` (main loop, after `wifi_poll()`):** opens and seals packets, hands the inner ones
-  to lwIP under its lock, runs the timers. A handshake does one X25519 a pass.
+- **`wg_if_poll()` (main loop, after `wifi_poll()`):** opens and seals packets, hands the inner ones
+  to lwIP under its lock, runs the timers. A handshake does one X25519 a pass. It returns when it
+  wants to be called next: at once, or in 250 ms for the timers.
+
+This is `src/net/wg_if.c`. Packets wait in the send queue while a handshake is under way, and are
+dropped when the peer is given up or Wi-Fi is down, not sent late. The interface stays up without
+a session: were it down, lwIP would send the tunnel's packets out over Wi-Fi in the clear.
 
 The crypto can't run in an interrupt even if the time were acceptable: with
 `WOLFSSL_SMALL_STACK`, wolfCrypt allocates from the heap for every packet.
@@ -136,7 +144,10 @@ the peer is reset. The remedy is on the server; the man page must say so.
 
 The tunnel's subnet goes to the tunnel, everything else to Wi-Fi: lwIP does this with no hook. A
 subnet that overlaps the Wi-Fi network's is refused, as lwIP would pick one of them by list order.
-WireGuard's own UDP is tied to the Wi-Fi interface (`udp_bind_netif`).
+WireGuard's own UDP is tied to the Wi-Fi interface (`udp_bind_netif`). If the Wi-Fi network comes
+to overlap later, with a new lease, the tunnel stops until it no longer does.
+
+lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one: phase 3 raises it.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
 DNS and DHCP. Left for later.
@@ -204,6 +215,10 @@ key). Changes are root's, as for the other network settings (users.md §8.1).
 ### 5.7 Security
 
 - The tunnel is one more way in for packets, not a login: SSH keys are still required.
+- lwIP takes a packet for any interface's address from any interface, so anyone on the Wi-Fi network
+  could reach the tunnel's address without the key, and was answered in the clear.
+  `sos_ip4_input()` (`src/net/rxpool.c`) drops those.
+- An inner packet must come from the tunnel's subnet and be for the board's address in it.
 - Anything that isn't a valid packet from the peer is dropped silently. The board answers no
   handshake it didn't start, so a stranger can't make it do X25519.
 - What reaches the parser before authentication is a fixed header and a length. It gets a fuzzer.
@@ -216,7 +231,7 @@ key). Changes are root's, as for the other network settings (users.md §8.1).
 |---|---|
 | Cycles per instruction, flash cache misses | phase 0, on a board |
 | Main loop held for tens of ms by other work | measured in phase 3; §3.3 shows the effect |
-| 19 KB beside three SSH sessions and `mail sync` | admission check; refused up front, as TLS is |
+| 22 KB beside three SSH sessions and `mail sync` | admission check; refused up front, as TLS is |
 | lwIP's 12 receive buffers and 32 KB heap shared with TCP | `wifi stats` in phase 3 |
 
 ## 7. Phases
@@ -225,7 +240,7 @@ key). Changes are root's, as for the other network settings (users.md §8.1).
 |---|---|---|
 | 0 | A test build that times a packet and an X25519, and reads the stack | yes |
 | 1 | `wg_proto.c`, host tests, the kernel interoperation test, a fuzzer: **written** | no |
-| 2 | Queues, interface, `wg_poll()`; host test with lwIP and the kernel | no |
+| 2 | Queues, interface, `wg_if_poll()`; host test with lwIP and the kernel: **written** | no |
 | 3 | The feature records (§5.5), `wg` command, admission check, man page | to finish |
 | 4 | Board runs: SSH and SFTP through the tunnel, reconnects, a night of rekeys | yes |
 
@@ -244,6 +259,6 @@ assembly goes in, not the structure.
 Wanted, by the phase that needs them:
 
 4. `fetch` through the tunnel: held to the 8-segment window (recommended), or 16 packets of
-   receive queue for another 12 KB (phase 2).
+   receive queue for another 12 KB (phase 3).
 5. Off by default until it has run for a while (recommended), or built by default.
 6. "SSH only through the tunnel": later (recommended), or in version 1.

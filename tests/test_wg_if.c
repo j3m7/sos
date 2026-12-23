@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/net/wg_if.c, the WireGuard tunnel as an lwIP interface, in the real lwIP with
+// config/lwipopts.h: a Wi-Fi interface that keeps what is sent, and the tests' own peer
+// (wg_peer.h) behind it. (tools/test/wg-interop.py runs it against Linux.)
+
+#include "test.h"
+#include "wg_lwip_port.h"
+#include "wg_peer.h"
+
+#include "lwip/icmp.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/init.h"
+#include "lwip/ip4.h"
+#include "lwip/prot/icmp.h"
+#include "lwip/prot/ip4.h"
+#include "lwip/raw.h"
+#include "lwip/stats.h"
+#include "lwip/udp.h"
+#include "net/wg_if.h"
+
+static uint64_t now;
+u32_t sys_now(void) {
+    return (u32_t)now;
+}
+
+static struct netif wifi;
+static wg_peer_t peer;
+static bool clock_ok;
+static unsigned wakes;
+static struct {
+    size_t len;
+    uint8_t ip[1600];                       // the whole IP packet
+} sent[32];
+static unsigned sent_n;
+
+static err_t wifi_output(struct netif *n, struct pbuf *p, const ip4_addr_t *to) {
+    (void)n;
+    (void)to;
+    CHECK(lwip_locked > 0);
+    if (sent_n < 32) {
+        sent[sent_n].len = p->tot_len;
+        pbuf_copy_partial(p, sent[sent_n++].ip, 1600, 0);
+    }
+    return ERR_OK;
+}
+
+static err_t wifi_arp(struct netif *n, struct pbuf *p) {
+    (void)n;
+    (void)p;                                // the announcement of a new address
+    return ERR_OK;
+}
+
+static err_t wifi_init(struct netif *n) {
+    n->output = wifi_output;
+    n->linkoutput = wifi_arp;
+    n->hwaddr_len = 6;
+    n->flags = NETIF_FLAG_ETHARP | NETIF_FLAG_BROADCAST;
+    n->mtu = 1500;
+    n->name[0] = 'w';
+    n->name[1] = 'l';
+    return ERR_OK;
+}
+
+static bool fake_random(void *ctx, uint8_t *out, size_t len) {
+    static uint8_t n;
+    (void)ctx;
+    CHECK_EQ(lwip_locked, 0);               // no protocol work under lwIP's lock
+    memset(out, ++n, len);
+    return true;
+}
+
+static bool fake_clock(uint64_t *s, uint32_t *ns) {
+    *s = 1800000000 + now / 1000;
+    *ns = 0;
+    return clock_ok;
+}
+
+static void fake_wake(void) {
+    wakes++;
+}
+
+static const wg_if_hooks_t hooks = {fake_random, NULL, fake_clock, fake_wake};
+static wg_if_config_t conf;
+
+static void wifi_address(unsigned a, unsigned b, unsigned c, unsigned d) {
+    ip4_addr_t ip, mask, gw;
+    IP4_ADDR(&ip, a, b, c, d);
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, a, b, c, 1);
+    netif_set_addr(&wifi, &ip, &mask, &gw);
+}
+
+static void setup(void) {
+    static bool started;
+    if (!started) {
+        ip4_addr_t none = {0};
+        lwip_init();
+        netif_add(&wifi, &none, &none, &none, NULL, wifi_init, ip4_input);
+        netif_set_default(&wifi);
+        started = true;
+    }
+    wg_if_down();
+    netif_set_up(&wifi);
+    netif_set_link_up(&wifi);
+    wifi_address(192, 168, 1, 50);
+    wgp_init(&peer, 0x22, NULL);
+    memset(&conf, 0, sizeof(conf));
+    memset(conf.priv, 0x11, sizeof(conf.priv));
+    memcpy(conf.peer_pub, peer.pub, sizeof(conf.peer_pub));
+    IP4_ADDR(&conf.endpoint, 203, 0, 113, 7);
+    conf.port = 51820;
+    IP4_ADDR(&conf.addr, 10, 99, 0, 2);
+    conf.prefix = 24;
+    clock_ok = true;
+    sent_n = 0;
+    wakes = 0;
+    now += 1000000;                         // nothing left over from the last test
+}
+
+static void up(void) {
+    const char *err = wg_if_up(&conf, &hooks, &wifi, now);
+    CHECK(!err);
+    CHECK_EQ(lwip_locked, 0);
+}
+
+static wg_if_stats_t stats(void) {
+    wg_if_stats_t s;
+    wg_if_stats(&s, now);
+    return s;
+}
+
+// The WireGuard message in what was sent last.
+static uint8_t *sent_msg(unsigned i, size_t *len) {
+    *len = sent[i].len - 28;
+    CHECK_EQ(sent[i].ip[9], IP_PROTO_UDP);
+    CHECK_MEM(sent[i].ip + 16, "\xcb\x00\x71\x07", 4);
+    CHECK_EQ(sent[i].ip[22] << 8 | sent[i].ip[23], 51820);
+    return sent[i].ip + 28;
+}
+
+// A UDP packet from the peer's address to the port we sent from.
+static void from_network(const uint8_t *msg, size_t len, uint8_t last_octet) {
+    static uint8_t b[1700];
+    static uint8_t port[2];
+    if (sent_n)
+        memcpy(port, sent[0].ip + 20, 2);
+    memset(b, 0, 28);
+    b[0] = 0x45;
+    b[2] = (uint8_t)((28 + len) >> 8);
+    b[3] = (uint8_t)(28 + len);
+    b[8] = 64;
+    b[9] = IP_PROTO_UDP;
+    memcpy(b + 12, "\xcb\x00\x71", 3);
+    b[15] = last_octet;
+    memcpy(b + 16, netif_ip4_addr(&wifi), 4);
+    uint16_t c = inet_chksum(b, 20);
+    memcpy(b + 10, &c, 2);
+    b[20] = 51820 >> 8;
+    b[21] = 51820 & 255;
+    memcpy(b + 22, port, 2);
+    b[24] = (uint8_t)((8 + len) >> 8);
+    b[25] = (uint8_t)(8 + len);
+    memcpy(b + 28, msg, len);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)(28 + len), PBUF_POOL);
+    CHECK(p != NULL);
+    if (!p)
+        return;
+    pbuf_take(p, b, (u16_t)(28 + len));
+    lwip_locked++;
+    if (ip4_input(p, &wifi) != ERR_OK)
+        pbuf_free(p);
+    lwip_locked--;
+}
+
+static void drain(void) {
+    for (int i = 0; i < 20 && wg_if_poll(now) == 0; i++) {
+    }
+    CHECK_EQ(lwip_locked, 0);
+}
+
+static void answer_handshake(void) {
+    size_t n;
+    uint8_t m[92];
+    const uint8_t *init = sent_msg(sent_n - 1, &n);
+    CHECK_EQ(n, 148);
+    CHECK(wgp_initiation(&peer, init));
+    wgp_response(&peer, m, 77, 0x33);
+    from_network(m, sizeof(m), 7);
+    drain();
+    CHECK_EQ(stats().state, WG_IF_UP);
+}
+
+// An echo request inside the tunnel.
+static size_t echo(uint8_t *p, const char *from, const char *to, size_t data) {
+    memset(p, 0, 28 + data);
+    p[0] = 0x45;
+    p[2] = (uint8_t)((28 + data) >> 8);
+    p[3] = (uint8_t)(28 + data);
+    p[8] = 64;
+    p[9] = IP_PROTO_ICMP;
+    memcpy(p + 12, from, 4);
+    memcpy(p + 16, to, 4);
+    uint16_t c = inet_chksum(p, 20);
+    memcpy(p + 10, &c, 2);
+    p[20] = ICMP_ECHO;
+    p[27] = 1;
+    c = inet_chksum(p + 20, (u16_t)(8 + data));
+    memcpy(p + 22, &c, 2);
+    return 28 + data;
+}
+
+static uint64_t peer_counter;
+static void inside(const uint8_t *p, size_t len) {
+    uint8_t m[1600];
+    from_network(m, wgp_data(&peer, m, peer_counter++, p, len), 7);
+}
+
+// Send a packet of our own to 10.99.0.1, as lwIP's users do.
+static err_t send_inside(void) {
+    ip4_addr_t to;
+    IP4_ADDR(&to, 10, 99, 0, 1);
+    struct pbuf *p = pbuf_alloc(PBUF_IP, 40, PBUF_RAM);
+    memset(p->payload, 0x5a, 40);
+    lwip_locked++;
+    err_t e = ip4_output(p, NULL, &to, 64, 0, 253);
+    lwip_locked--;
+    pbuf_free(p);
+    return e;
+}
+
+static void connected(void) {
+    setup();
+    up();
+    peer_counter = 0;
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    answer_handshake();
+    sent_n = 1;                             // keeps the port; the rest starts at 1
+}
+
+#define PEER "\x0a\x63\x00\x01"
+#define US   "\x0a\x63\x00\x02"
+
+TEST(refusals) {
+    setup();
+    conf.prefix = 31;
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    conf.prefix = 7;
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    conf.prefix = 24;
+    IP4_ADDR(&conf.addr, 10, 99, 0, 0);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    IP4_ADDR(&conf.addr, 10, 99, 0, 255);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    IP4_ADDR(&conf.addr, 10, 99, 0, 2);
+    IP4_ADDR(&conf.endpoint, 10, 99, 0, 1);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    IP4_ADDR(&conf.endpoint, 203, 0, 113, 7);
+    memset(conf.peer_pub, 0, 32);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    memcpy(conf.peer_pub, peer.pub, 32);
+    CHECK_EQ(stats().state, WG_IF_DOWN);
+    CHECK_EQ(wg_if_poll(now), UINT32_MAX);
+    up();
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+}
+
+TEST(first_packet_brings_the_session) {
+    setup();
+    up();
+    CHECK_EQ(stats().state, WG_IF_IDLE);
+    drain();
+    CHECK_EQ(sent_n, 0);
+    CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(wakes, 1);
+    CHECK_EQ(wg_if_poll(now), 0);           // one X25519 a call
+    CHECK_EQ(sent_n, 0);
+    drain();
+    CHECK_EQ(sent_n, 1);
+    CHECK_EQ(stats().state, WG_IF_TRYING);
+    answer_handshake();
+    // The keepalive or the waiting packet opens the session; the packet is in one of them.
+    size_t n;
+    uint8_t out[64];
+    bool found = false;
+    CHECK(sent_n >= 2);
+    for (unsigned i = 1; i < sent_n; i++) {
+        const uint8_t *m = sent_msg(i, &n);
+        CHECK(wgp_open(out, peer.recv, m[8], m + 16, n - 32, (const uint8_t *)"", 0));
+        found = found || (n == 32 + 64 && out[9] == 253 && out[20] == 0x5a &&
+                          !memcmp(out + 12, US PEER, 8));
+    }
+    CHECK(found);
+    CHECK_EQ(stats().tx_packets, 1);
+    CHECK_EQ(stats().tx_bytes, 60);
+}
+
+TEST(ping_from_the_peer) {
+    connected();
+    uint8_t p[1600], out[1600];
+    static const size_t sizes[] = {0, 56, WG_IF_MTU - 28};
+    for (unsigned i = 0; i < 3; i++) {
+        size_t n, len = echo(p, PEER, US, sizes[i]);
+        sent_n = 1;
+        inside(p, len);
+        drain();
+        CHECK_EQ(sent_n, 2);
+        const uint8_t *m = sent_msg(1, &n);
+        uint64_t counter = m[8];
+        CHECK(wgp_open(out, peer.recv, counter, m + 16, n - 32, (const uint8_t *)"", 0));
+        CHECK_EQ(out[20], ICMP_ER);
+        CHECK_EQ(out[2] << 8 | out[3], len);
+        CHECK_MEM(out + 12, US PEER, 8);
+    }
+    CHECK_EQ(stats().rx_packets, 3);
+    CHECK_EQ(stats().rx_bad, 0);
+}
+
+TEST(only_the_tunnels_addresses) {
+    connected();
+    uint8_t p[128];
+    inside(p, echo(p, "\x08\x08\x08\x08", US, 8));              // not of the subnet
+    inside(p, echo(p, PEER, "\xc0\xa8\x01\x32", 8));            // our Wi-Fi address
+    inside(p, echo(p, PEER, "\x0a\x63\x00\xff", 8));            // broadcast
+    inside(p, echo(p, US, US, 8));                              // from ourselves
+    drain();
+    CHECK_EQ(stats().rx_bad, 4);
+    size_t len = echo(p, PEER, US, 8);
+    p[3] = 200;                                                 // longer than it is
+    inside(p, len);
+    p[3] = 10;                                                  // shorter than its header
+    inside(p, len);
+    p[0] = 0x65;                                                // IPv6
+    inside(p, len);
+    p[0] = 0x44;                                                // a header too short
+    inside(p, len);
+    inside(p, 5);
+    drain();
+    CHECK_EQ(stats().rx_bad, 9);
+    CHECK_EQ(stats().rx_packets, 0);
+    CHECK_EQ(sent_n, 1);
+}
+
+TEST(strangers) {
+    connected();
+    uint8_t p[128], m[256], big[1500] = {4};
+    size_t n = wgp_data(&peer, m, peer_counter, p, echo(p, PEER, US, 8));
+    from_network(m, n, 8);                  // another address: never queued
+    CHECK_EQ(stats().rx_bad, 0);
+    CHECK_EQ(wg_if_poll(now), 250);
+    from_network(big, 1460, 7);             // longer than any message
+    from_network(big, 31, 7);
+    CHECK_EQ(stats().rx_bad, 2);
+    from_network(big, 1452, 7);             // rubbish of a good length
+    drain();
+    CHECK_EQ(stats().rx_bad, 3);
+}
+
+TEST(queues_fill) {
+    connected();
+    uint8_t p[128];
+    size_t len = echo(p, PEER, US, 8);
+    for (unsigned i = 0; i < WG_IF_RX + 3; i++)
+        inside(p, len);
+    CHECK_EQ(stats().rx_full, 3);
+    drain();
+    CHECK_EQ(stats().rx_packets, WG_IF_RX);
+    inside(p, len);
+    drain();
+    CHECK_EQ(stats().rx_packets, WG_IF_RX + 1);
+
+    connected();
+    for (unsigned i = 0; i < WG_IF_TX; i++)
+        CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(send_inside(), ERR_MEM);
+    CHECK_EQ(stats().tx_full, 1);
+    drain();
+    CHECK_EQ(sent_n, 1 + WG_IF_TX);
+    CHECK_EQ(send_inside(), ERR_OK);
+}
+
+TEST(waits_for_the_clock) {
+    setup();
+    clock_ok = false;
+    conf.keepalive_s = 25;
+    up();
+    for (int i = 0; i < 1000; i++, now += 250)
+        wg_if_poll(now);
+    CHECK_EQ(sent_n, 0);
+    CHECK_EQ(stats().state, WG_IF_NO_CLOCK);
+    clock_ok = true;
+    drain();
+    CHECK_EQ(sent_n, 1);
+    CHECK_EQ(stats().state, WG_IF_TRYING);
+}
+
+TEST(given_up_packets_are_dropped) {
+    setup();
+    up();
+    CHECK_EQ(send_inside(), ERR_OK);
+    for (int i = 0; i < 400; i++, now += 250)
+        drain();
+    CHECK(sent_n > 10);
+    CHECK_EQ(stats().state, WG_IF_IDLE);
+    sent_n = 0;
+    drain();
+    CHECK_EQ(sent_n, 0);
+    for (unsigned i = 0; i < WG_IF_TX; i++)
+        CHECK_EQ(send_inside(), ERR_OK);    // the old one is gone: there's room for all
+}
+
+TEST(wifi_goes_and_comes) {
+    connected();
+    netif_set_link_down(&wifi);
+    CHECK_EQ(send_inside(), ERR_OK);        // still the tunnel's, not another interface's
+    drain();
+    CHECK_EQ(stats().state, WG_IF_NO_LINK);
+    CHECK_EQ(sent_n, 1);
+    netif_set_link_up(&wifi);
+    drain();
+    CHECK_EQ(sent_n, 1);                    // what was sent meanwhile isn't sent late
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 2);
+    // A network with the tunnel's own addresses.
+    wifi_address(10, 99, 0, 60);
+    CHECK_EQ(stats().state, WG_IF_NO_LINK);
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 2);
+}
+
+TEST(nothing_in_the_clear) {
+    setup();
+    up();
+    for (int i = 0; i < 6; i++)
+        send_inside();
+    drain();
+    for (unsigned i = 0; i < sent_n; i++)
+        CHECK_EQ(sent[i].ip[9], IP_PROTO_UDP);
+    CHECK_EQ(sent_n, 1);
+}
+
+// Whoever is on the Wi-Fi network can send to the tunnel's address without the key.
+TEST(not_past_the_tunnel) {
+    connected();
+    uint8_t b[64];
+    static const char *const from[] = {PEER, "\xc0\xa8\x01\x09"};
+    for (unsigned i = 0; i < 2; i++) {
+        size_t len = echo(b, from[i], US, 8);
+        struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_POOL);
+        pbuf_take(p, b, (u16_t)len);
+        lwip_locked++;
+        if (ip4_input(p, &wifi) != ERR_OK)
+            pbuf_free(p);
+        lwip_locked--;
+        drain();
+        CHECK_EQ(sent_n, 1);                // no answer, through the tunnel or past it
+    }
+    CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
+}
+
+TEST(down_gives_everything_back) {
+    connected();
+    for (int i = 0; i < 20; i++) {
+        wg_if_down();
+        CHECK_EQ(stats().state, WG_IF_DOWN);
+        CHECK_EQ(lwip_stats.memp[MEMP_UDP_PCB]->used, 0);
+        CHECK(netif_list == &wifi && !wifi.next);
+        CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
+        CHECK_EQ(lwip_stats.memp[MEMP_PBUF]->used, 0);
+        up();
+        send_inside();
+        wg_if_poll(now);
+    }
+    wg_if_down();
+    wg_if_down();
+}
+
+TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the_peer);
+          RUN(only_the_tunnels_addresses); RUN(strangers); RUN(queues_fill);
+          RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
+          RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
+          RUN(down_gives_everything_back); wg_if_down();)

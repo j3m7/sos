@@ -2944,6 +2944,25 @@ sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
+# src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
+if (TARGET lwip_host AND TARGET wolfcrypt_host)
+    add_executable(test_wg_if test_wg_if.c ${SOS_ROOT}/src/net/wg_if.c
+        ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/core/heaptag.c)
+    # wolfcrypt_host's user_settings.h before the firmware's, which lwip_host's config/ brings.
+    target_include_directories(test_wg_if BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_if PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_if COMMAND test_wg_if)
+    # TCP both ways through it and Linux's WireGuard, where a user may make a namespace.
+    add_executable(wg_lwip wg_lwip.c ${SOS_ROOT}/src/net/wg_if.c ${SOS_ROOT}/src/net/wg_proto.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(wg_lwip BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(wg_lwip PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_lwip COMMAND python3 ${SOS_ROOT}/tools/test/wg-interop.py --tcp
+        $<TARGET_FILE:wg_lwip>)
+    set_tests_properties(wg_lwip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+endif()
 # The web server whole, over the real lwIP above.
 if (TARGET lwip_host)
     add_executable(test_httpd_tcp test_httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd.c
