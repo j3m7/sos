@@ -209,8 +209,8 @@ it, never reads or writes it.
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
 `FLASHLAYOUT_SECTOR_FROM_END(n)` in `flashlayout.h`, so a new store moves the limit. It prints
-the headroom (`image: 1919 KB of 4068 KB before the flash stores at 0x3f9000 (2148 KB free)`
-for the debug build on 2026-12-21). An image that
+the headroom (`image: 2020 KB of 4068 KB before the flash stores at 0x3f9000 (2047 KB free)`
+for the debug build on 2026-12-23). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
@@ -220,7 +220,7 @@ The core 0 stack is placed in the two scratch banks by the linker script overrid
 stack is discarded: a `multicore_launch_core1()`, which would use it, fails the link.
 Interrupt handlers, including lwIP/CYW43 network processing, share it. The `mem` shell command
 reports the stack high-water mark; after SSH logins it peaks at about 3.3 KB in the debug build
-and 3.8 KB in the minsize build (2026-12-02), and 3.7 KB in the release build (2026-12-05).
+and 3.8 KB in the minsize build (2026-12-02), and 3.7 KB in the release build (2026-12-23).
 Nested scripts go deeper: a line's output passes up through each script level. Over SSH,
 `sh s1.sh | grep . > f &` with four scripts nested, each line piped through `grep .`, peaks at
 3.3 KB in the debug build since #819 (4.8 KB before, 2026-12-03). The deepest chain the limits
@@ -241,14 +241,14 @@ core 1's stack.
 
 ## What runs together in the heap
 
-The heap is 386,824 bytes (378 KB) in the debug build of main 212d2bc2 (387,184 release, 388,020
-minsize; 2026-12-05), as `mem` shows (its last figure; it moves a little with each build's static
+The heap is 375,508 bytes (367 KB) in the debug build for v0.2.0 (375,868 release, 376,740
+minsize; 2026-12-23), as `mem` shows (its last figure; it moves a little with each build's static
 data), shared by everything on both cores. These are the figures measured on dev-1 for #687 and
-#707, the fresh boot and SSH lines again on 2026-12-05 (KB = 1024 bytes):
+#707, the fresh boot and SSH lines again on 2026-12-23 (KB = 1024 bytes):
 
 | What | Heap it takes |
 |---|---|
-| A fresh boot | 11 KB in use with no SSH session, about 42 KB with one shell |
+| A fresh boot | 28 KB in use with no SSH session (20 KB of it the ext4 cache, with a card in), about 58 KB with one shell |
 | Each SSH session | a shell about 31 KB idle (92 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers (dev-2 and dev-3, 2026-12-19). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
 | A big `tar x` of a gzipped archive | its job about 21 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |

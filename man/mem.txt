@@ -24,7 +24,7 @@ DESCRIPTION
     couldn't meet them. Each feature then has two columns, its bytes in the heap
     (sram) and in the pool (psram); the peak counts both, and 'other' is
     the heap's alone. 'shell' is the
-    SSH sessions' shells, about 4.2 KB for each login. 'chat' is the wall
+    SSH sessions' shells, about 4.5 KB for each login. 'chat' is the wall
     and chat messages, about 6 KB, held only while chat is in use. A build
     without Lua or mail leaves their tags out ('version' shows the features
     line).
@@ -33,7 +33,7 @@ DESCRIPTION
     stack is heap, counted under 'core1' while a task runs and for 30 s
     after; then core 1 is parked and the 32 KB come back.
 
-    The heap is about 380 KB and is shared: a shell's SSH session takes
+    The heap is about 370 KB and is shared: a shell's SSH session takes
     about 31 KB, an SFTP session about 73 KB while transferring, a TLS
     handshake needs about 64 KB free, a Lua script may take 128 KB, the
     editor takes the file plus 32 KB of room, gunzip or zcat about 50 KB,

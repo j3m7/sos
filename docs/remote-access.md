@@ -151,7 +151,7 @@ Rules:
   running  fetch https://...`, the command only to the console and to the same user with the same
   key), and `who` shows them as `  d1 <user>  (detached 12m)`. In Lua,
   `sos.ssh.status()` has a `detached` field with their number.
-- Each login's shell takes about 4.2 KB of heap, shown as the `shell` line of `mem`. A detached
+- Each login's shell takes about 4.5 KB of heap, shown as the `shell` line of `mem`. A detached
   shell adds its 4 KB of kept output there.
 
 Example: start a download, close the laptop, and pick it up again later.

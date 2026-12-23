@@ -72,22 +72,22 @@ cmake --build --preset debug  # produces build/sos.uf2 and build/sos.elf
 ```
 
 The three presets differ in how the compiler optimises (`build/`, `build-release/` and
-`build-minsize/`). The image sizes are from the build's size check on main 51ffe359
-(2026-12-21). The `release` row's stack peak was measured on 2026-12-05 on main e509709e (the
+`build-minsize/`). The image sizes are from the build's size check for v0.2.0
+(2026-12-23). The `release` row's stack peak was measured on 2026-12-05 on main e509709e (the
 v0.1.0 candidate) and its handshakes on 2026-12-04 on main b1b4473d (the v0.1.0-rc.2 candidate);
 the rest on 2026-12-02 on main 5a1879e1, each image signed with the development key and run on
 dev-1:
 
 | Preset | Compiler | Image | SSH login handshake | TLS handshake | Stack peak |
 |---|---|---|---|---|---|
-| `debug` (the default) | `-Og` | 1,919 KB | 155 to 181 ms (one 360) | 283 to 293 ms | 3,368 B |
-| `minsize` | `-Os` | 1,718 KB | 145 to 177 ms | 286 to 295 ms | 3,784 B |
-| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 2,003 KB | 136 to 196 ms (one 574, one 1,324) | 284 to 293 ms | 3,744 B |
+| `debug` (the default) | `-Og` | 2,020 KB | 155 to 181 ms (one 360) | 283 to 293 ms | 3,368 B |
+| `minsize` | `-Os` | 1,807 KB | 145 to 177 ms | 286 to 295 ms | 3,784 B |
+| `release` | `-O2` (`-O3` until v0.1.0-rc.1) | 2,107 KB | 136 to 196 ms (one 574, one 1,324) | 284 to 293 ms | 3,744 B |
 
 The image is `sos.bin` as the build's size check prints it. The SSH figure is the board's `ssh`
 command ("last handshake") after each of five logins, the TLS one is `nts` after each of three
 `nts ke`, and the stack peak is core 0's of 8,192 bytes after those logins (`mem`). The
-handshakes are the same for all three within the spread. `minsize` is 201 KB smaller than
+handshakes are the same for all three within the spread. `minsize` is 213 KB smaller than
 `debug`; the optimised builds go a little deeper into the stack. `debug` remains the default.
 The release preset's speed on longer jobs is below.
 
