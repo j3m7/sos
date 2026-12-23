@@ -52,8 +52,9 @@ typedef struct fs_backend {
     fs_err_t (*truncate)(fs_file_store_t *f);
     fs_err_t (*sync)(fs_file_store_t *f);
     // fs_sync_all(): everything written so far put on the card, with no handle. NULL in a
-    // backend that holds nothing back outside its handles (fs_mem): then FS_OK.
-    fs_err_t (*sync_all)(void);
+    // backend that holds nothing back outside its handles (fs_mem): then FS_OK. `reset`: a reset
+    // follows (fs_sync_for_reset()).
+    fs_err_t (*sync_all)(bool reset);
     fs_err_t (*close)(fs_file_store_t *f, const int64_t *mtime);
 
     // Names and directories.
@@ -107,6 +108,8 @@ typedef struct fs_backend {
     // fs_background(): one bounded step of work left from earlier calls; *more when there is
     // more. NULL in a backend that leaves none.
     fs_err_t (*background)(bool *more);
+    // At the end of every call of the layer, whatever it returned (fs_leave()). NULL: nothing.
+    void (*call_done)(void);
     // fs_heap_growth(): the SRAM the backend may still take for itself (ext4_mem_sram_growth()).
     // NULL in a backend that takes none of its own.
     size_t (*heap_growth)(size_t pool_taken);

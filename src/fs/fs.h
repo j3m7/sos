@@ -265,6 +265,9 @@ fs_err_t fs_sync(fs_file_t *f);
 // command, `poweroff`, a reboot). FS_NOCARD when nothing is mounted; FS_ROFS while the card is
 // read-only after an error, when nothing more reaches it.
 fs_err_t fs_sync_all(void);
+// fs_sync_all() just before a reset, which ends what isn't on the card: tried whatever the heap
+// has, where fs_sync_all() says FS_NOMEM and leaves it for later.
+fs_err_t fs_sync_for_reset(void);
 fs_err_t fs_close(fs_file_t *f);
 // Closed with this modification time (UTC seconds), for a handle opened to write, written or
 // not; a handle opened only to read closes as fs_close() does.

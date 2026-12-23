@@ -153,6 +153,7 @@ struct ext4_blockdev {
  *          flush. A dirty one of the volume is counted in dropped_dirty.
  * @param   bdev block device descriptor
  * @param   buf buffer*/
+void ext4_block_drain(struct ext4_blockdev *bdev);	/* the whole cache so */
 void ext4_block_drop_unwritten(struct ext4_blockdev *bdev,
 			       struct ext4_buf *buf);
 
