@@ -191,7 +191,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     foreach(f acd autoip dhcp etharp icmp igmp ip4_addr ip4 ip4_frag)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
-    add_library(lwip_host STATIC ${LWIP_HOST_SRC})
+    add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c)   # its hooks
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
     target_compile_options(lwip_host PRIVATE -w)    # lwIP's own code, not ours to warn about
@@ -206,6 +206,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_executable(test_lwip_reuse test_lwip_reuse.c)
     target_link_libraries(test_lwip_reuse PRIVATE lwip_host)
     add_test(NAME lwip_reuse COMMAND test_lwip_reuse)
+    # src/net/rxpool.c, lwIP's hooks for what stays in the receive pool.
+    add_executable(test_rxpool test_rxpool.c)
+    target_include_directories(test_rxpool PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_rxpool PRIVATE lwip_host)
+    add_test(NAME rxpool COMMAND test_rxpool)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()

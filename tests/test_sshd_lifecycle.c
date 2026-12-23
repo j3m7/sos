@@ -168,6 +168,12 @@ static void fill_slots(uint8_t net, uint16_t port0, fake_conn_t *c[3]) {
     }
 }
 
+static size_t sent_to(const fake_conn_t *c) {
+    size_t len = 0;
+    fake_conn_output(c, &len);
+    return len;
+}
+
 static void take_down(void) {
     sh_destroy();
     fake_all_hang_up();
@@ -287,6 +293,47 @@ TEST(waiting_connection_keeps_its_input) {
     const uint8_t *out = fake_conn_output(n, &len);
     CHECK(out && len > 200 && !memcmp(out, "SSH-2.0-", 8));    // our version and KEXINIT
     CHECK(!told_busy(n));
+    take_down();
+}
+
+// Input a connection sends before its session can take it stays in two packet buffers here,
+// whatever the sizes it comes in; the rest is left with lwIP and follows, in order.
+TEST(early_input_holds_two_buffers) {
+    static const uint8_t hello[] = "SSH-2.0-OpenSSH_9.9\r\n";
+    fake_conn_t *c[3];
+    fill_slots(25, 55000, c);
+    run_for(3);
+    fake_conn_t *n = fake_connect(IP4(10, 0, 25, 9), 55009);
+    fake_irq();
+    CHECK(sh_server()->waiting != NULL);
+    for (unsigned i = 0; i < sizeof(hello) - 1; i++) {
+        fake_data(n, hello + i, 1, 1);
+        fake_irq();
+        CHECK(pbuf_clen(sh_server()->waiting_held) <= 2);
+    }
+    for (int p = 0; p < 10; p++) {
+        sh_pass();
+        fake_all_ack();
+    }
+    CHECK(fake_conn_open(n));
+    CHECK_EQ(slot(0)->rx_bytes, (uint32_t)sizeof(hello) - 1);
+    CHECK(sent_to(n) > 200);                            // our version and KEXINIT
+    take_down();
+
+    // And with a slot, before its session is set up.
+    sh_begin(SH_FRESH);
+    n = fake_connect(IP4(10, 0, 25, 1), 55100);
+    for (unsigned i = 0; i < sizeof(hello) - 1; i++) {
+        fake_data(n, hello + i, 1, 1);
+        fake_irq();
+        CHECK(pbuf_clen(slot(0)->rx_held) <= 2);
+    }
+    for (int p = 0; p < 10; p++) {
+        sh_pass();
+        fake_all_ack();
+    }
+    CHECK_EQ(slot(0)->rx_bytes, (uint32_t)sizeof(hello) - 1);
+    CHECK(fake_conn_open(n) && sent_to(n) > 200);
     take_down();
 }
 
@@ -582,12 +629,6 @@ TEST(refusal_carries_reason_12) {
 // --- segment sizes, and connections that end without a login ------------------------------
 
 static const uint8_t version_line[] = "SSH-2.0-OpenSSH_9.9\r\n";
-
-static size_t sent_to(const fake_conn_t *c) {
-    size_t len = 0;
-    fake_conn_output(c, &len);
-    return len;
-}
 
 // A client whose segments would be under 536 bytes, by its MSS or by half its window, is reset
 // at accept; from 536 bytes up it is served.
@@ -903,6 +944,34 @@ TEST(extensions_are_sent_with_small_segments) {
     }
 }
 
+// A login raises the connection's priority, by which it may hold more receive buffers.
+TEST(login_raises_the_priority) {
+    static uint8_t in[16384];
+    char path[512];
+    snprintf(path, sizeof path, "%s/seed-login-shell", SSH_SEEDS);
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    size_t n = fread(in, 1, sizeof in, f);
+    fclose(f);
+    sh_begin(SH_FRESH);
+    fake_conn_t *c = fake_connect(IP4(10, 0, 74, 1), 59000);
+    CHECK_EQ(slot(0)->client->prio, TCP_PRIO_NORMAL);
+    // A little at a time: the recording goes on to end the session.
+    for (size_t at = 0; at < n && slot(0)->cstate == CS_ACCEPT; at += 64) {
+        fake_data(c, in + at, n - at < 64 ? n - at : 64, 1);
+        for (int p = 0; p < 3 && slot(0)->cstate == CS_ACCEPT; p++) {
+            sh_pass();
+            fake_all_ack();
+        }
+    }
+    CHECK_EQ(slot(0)->cstate, CS_CONNECT);
+    if (slot(0)->client)
+        CHECK(slot(0)->client->prio > TCP_PRIO_NORMAL);
+    take_down();
+}
+
 // A recorded OpenSSH login (tests/fuzz/corpus/ssh) whose client acknowledges a little at a
 // time: it gets there. The logged-in session takes the rest of the recording with output
 // unacknowledged, and ending so is closed, not reset.
@@ -949,6 +1018,7 @@ int main(void) {
     RUN(free_slot_ends_no_one);
     RUN(offered_and_verified_keys_are_kept);
     RUN(waiting_connection_keeps_its_input);
+    RUN(early_input_holds_two_buffers);
     RUN(waiting_connection_that_goes);
     RUN(login_before_the_swap_wins);
     RUN(renewing_a_slot_is_penalized);
@@ -966,6 +1036,7 @@ int main(void) {
     RUN(input_before_login_waits_for_acks);
     RUN(connections_before_login_share_a_bound);
     RUN(extensions_are_sent_with_small_segments);
+    RUN(login_raises_the_priority);
     RUN(slow_acks_still_log_in_and_a_session_is_closed);
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

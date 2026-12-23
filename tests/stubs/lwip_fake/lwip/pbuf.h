@@ -24,3 +24,4 @@ struct pbuf {
 u8_t pbuf_free(struct pbuf *p);
 // Append t to h: h's chain takes over t's reference (lwIP's pbuf_cat).
 void pbuf_cat(struct pbuf *h, struct pbuf *t);
+u16_t pbuf_clen(const struct pbuf *p);

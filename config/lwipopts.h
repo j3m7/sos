@@ -42,7 +42,7 @@
 // Buffers for received frames, about 1.5 KB each. A frame is copied out of its buffer and the
 // buffer freed as soon as it is delivered, so few are in use at once: 2 or 3 under SSH and SFTP
 // tests on dev-1, 7 during 10 MB fetches (`wifi stats` shows it). They pile up only when lwIP
-// must hold segments that arrived out of order, capped below at 6 per connection (the fetch
+// must hold segments that arrived out of order, capped below (6 per connection, the fetch
 // peak fits that cap and a frame in flight). 12 covers it with room for the rest in passing;
 // when the pool is empty a received frame is dropped and TCP sends it again (`wifi stats`
 // counts it as a failure).
@@ -51,11 +51,20 @@
 // src/net/patches/lwip-init-pool-check.patch (#789), whose comment says why and when to revisit
 // it, e.g. if a receive path starts keeping pbufs or the windows or the cap below change.
 #define PBUF_POOL_SIZE              12
-// Two things that could otherwise pin most of the pool:
-// - Segments queued out of order are capped per connection, so several connections losing
-//   packets at once can't take every buffer between them. Past the cap a segment is dropped
-//   and sent again, which a loss needs anyway.
+// What could otherwise pin most of the pool:
+// - Segments queued out of order are capped, per connection and for all of them together, and
+//   lower for connections others open and haven't logged in on (src/net/rxpool.h). Past the
+//   cap a segment is dropped and sent again, which a loss needs anyway.
 #define TCP_OOSEQ_MAX_PBUFS         6
+struct tcp_pcb;
+unsigned short sos_ooseq_limit(const struct tcp_pcb *pcb);
+#define TCP_OOSEQ_PBUFS_LIMIT(pcb)  sos_ooseq_limit(pcb)
+// - A reply waiting for its host's link address: a ping from a host not yet known is left
+//   unanswered and the address asked for (src/net/rxpool.h).
+struct pbuf;
+struct netif;
+int sos_ip4_input(struct pbuf *p, struct netif *inp);
+#define LWIP_HOOK_IP4_INPUT(p, inp) sos_ip4_input(p, inp)
 // What the removed lwIP check is traded for (src/net/patches/lwip-init-pool-check.patch, #789):
 // out-of-order segments capped, and one connection's cap within half the pool.
 #if TCP_OOSEQ_MAX_PBUFS == 0 || 2 * TCP_OOSEQ_MAX_PBUFS > PBUF_POOL_SIZE
