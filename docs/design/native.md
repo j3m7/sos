@@ -284,9 +284,9 @@ settled with the layout (fs-layout.md).
   same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
   file without `#!` is a shell script, at each place that asks (the pipe, a script's check, `which`).
   The working directory is never searched, so what `cc` just made in it runs as `native hello`.
-- **Like a script otherwise:** Ctrl-C, `&`, pipes, `>`, `time`, and `native ps` and `native stop`,
-  or one command for whatever core 1 runs (question 5). A program's exit status other than 0 fails
-  the command. A pipe joins a program and a built-in command, not two programs or a program and a
+- **Like a script otherwise:** Ctrl-C, `&`, pipes, `>` and `time`; `core1` shows it and `core1 stop`
+  stops it, as whatever core 1 runs (question 5). A program's exit status other than 0 fails the
+  command. A pipe joins a program and a built-in command, not two programs or a program and a
   script: core 1 runs one of them.
 - **The `core1` health check** warns today when a task shows no progress. A native program shows
   none outside its system calls, so its kind says that this is normal.
@@ -349,8 +349,13 @@ host like the rest of SOS.
    firmware and the list of calls; a program carries the version it was built for. Whoever gets a
    built compiler must be able to get its LGPL source, our patch included, so the repo goes public
    when one is first shared.
-5. **One command for core 1's task?** `lua ps`, `lua stop` and now `native ps`, `native stop`.
-   *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
+5. **One command for core 1's task?** *Decided 2026-12-22:* yes, since more payloads are to come
+   (MicroPython, say). `core1` shows what runs: its kind, whose it is, for how long, its memory
+   limit if it has one. `core1 stop` asks it to stop, and says so when a card job can't be stopped
+   part way (a format). They replace `lua ps` and `lua stop`, which go. Starting stays with each
+   payload (`lua`, `native`). The rights stay as permissions.md §8 has them for scripts: everyone
+   sees that something runs and whose it is; its path, its arguments and the stop are for its
+   starter and root. It needs nothing of native code, so it can be a step of its own before it.
 6. **Is phase 0 wanted now?** *Answered:* yes, 2026-12-22, and done (§9).
 7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
    what a compiler is for. It means any program can, as a Lua script can't today.
