@@ -4,7 +4,7 @@
 #
 # Card benchmark on a dev board, one SD card for each run (docs/development.md, "Card benchmark
 # run"): `sd info` and a serial check, an optional `sd format`, `sd unmount`, `sd bench` at the
-# board's own SPI clock and again at each --clocks value (`sd speed`), then the default clock back,
+# board's own SPI clock and again at each --clocks value (`clocks sd`), then its own clock back,
 # `sd mount` and `sd info`, whatever happened in between. It drives the board's root shell over
 # `ssh -T` as tools/board/smoke.py does, and answers a question only when it is the one the
 # command is expected to ask, for the card named by --card:
@@ -39,14 +39,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 LONG_S = 45 * 60            # a bench takes about 13 minutes, a format on a big card longer
-SHORT_S = 180               # sd info, sd speed, sd mount, sd unmount
+SHORT_S = 180               # sd info, clocks sd, sd mount, sd unmount
 QUIET_S = 0.3               # output that stops this long after a prompt is the end of the command
 IDLE_QUESTION_S = 5.0       # a line ending "? " or ": " with nothing after it this long: a question
 STOP_WAIT_S = 120           # after Ctrl-C or a timeout: how long the prompt may take to come back
 REFUSE_WAIT_S = 60          # after answering 'no': the same
 RESTORE_WAIT_S = 900        # how long the end waits for a card job still holding the card
 
-CLOCK_MIN_KHZ, CLOCK_MAX_KHZ = 1000, 75000      # `sd speed [MHz]`: 1 to 75 (src/files/sdcard.c)
+CLOCK_MIN_KHZ, CLOCK_MAX_KHZ = 1000, 75000      # `clocks sd <MHz>`: 1 to 75 (src/core/config.h)
+DEFAULT_KHZ = 25000         # what `clocks sd default` comes to
 
 # The patterns of `sd bench`, as src/files/bench.c names them (the reported ones), by their label.
 PATTERNS = [
@@ -261,17 +262,18 @@ def result_problem(res):
 
 
 def mhz_arg(khz):
-    """`sd speed`'s argument for a clock in kHz: MHz with up to three decimals ("12.5")."""
+    """`clocks sd`'s argument for a clock in kHz, a multiple of 100: "25", "12.5"."""
     whole, frac = divmod(khz, 1000)
-    return str(whole) if not frac else f"{whole}.{frac:03d}".rstrip("0")
+    return str(whole) if not frac else f"{whole}.{frac // 100}"
 
 
 def clock_set_ok(out, khz):
-    """True when `sd speed <MHz>`'s reply says the clock now asked for is `khz`: "(asked for N)"
-    after a mount (the first number is the rate the divider gives), "N kHz from the next mount"
+    """True when `clocks sd`'s reply says the clock now asked for is `khz`: "(asked for N MHz)"
+    after a mount (the first number is the rate the divider gives), "N MHz from the next mount"
     when the card is unmounted by hand."""
-    return re.search(rf"SPI clock: \d+ kHz \(asked for {khz}\)|SPI clock: {khz} kHz from the next "
-                     r"mount", out) is not None
+    mhz = re.escape(f"{khz // 1000}.{khz % 1000 // 100} MHz")
+    return re.search(rf"^sd: [\d.]+ MHz \(asked for {mhz}\)|^sd: {mhz} from the next mount",
+                     out, re.M) is not None
 
 
 def bench_question_ok(text, serial):
@@ -511,7 +513,8 @@ class CardBench:
         self.t = Transcript()
         self.io = io or Board(host, self.t, {"idle": args.idle_question}, lambda: self.stop)
         self.info = {}
-        self.default_khz = None
+        self.default_khz = None         # the board's own clock
+        self.default_arg = "default"    # and `clocks sd`'s word for it
         self.touched = False
         self.runs = []                      # one dict for each bench run
         self.fmt_s = None                   # the format's own time (s), or None
@@ -566,12 +569,14 @@ class CardBench:
                     f"{self.a.mb} MB")
 
     def read_default_clock(self, info):
-        out, _ = self.cmd("sd speed")
-        m = re.search(r"SPI clock: (\d+) kHz set", out)
-        khz = int(m[1]) if m else info.get("clock_khz")
-        if not khz or not CLOCK_MIN_KHZ <= khz <= CLOCK_MAX_KHZ:
-            raise Refused("can't tell the board's SPI clock (`sd speed` says "
-                          f"{scrub(out.strip()[:100])!r}): it couldn't be put back")
+        out, _ = self.cmd("clocks")
+        m = re.search(r"^sd +(default|([\d.]+) MHz) ", out, re.M)
+        if not m:
+            raise Refused("can't tell the board's SPI clock (`clocks` says "
+                          f"{scrub(out.strip()[-100:])!r}): it couldn't be put back")
+        # `clocks sd` saves: what is put back is the setting, "default" if there is none.
+        self.default_arg = "default" if m[1] == "default" else m[2]
+        khz = DEFAULT_KHZ if m[1] == "default" else round(float(m[2]) * 1000)
         return khz
 
     # step 2
@@ -608,7 +613,7 @@ class CardBench:
 
     # steps 3 and 4
     def bench_run(self, khz):
-        """One `sd bench`, at the clock the board has (khz None) or after `sd speed khz`."""
+        """One `sd bench`, at the clock the board has (khz None) or after `clocks sd`."""
         self.slot_ok()
         self.check_stop()
         label = "default clock" if khz is None else f"{khz} kHz"
@@ -623,9 +628,9 @@ class CardBench:
 
     def bench_at(self, run, khz):
         if khz is not None:
-            out, _ = self.cmd(f"sd speed {mhz_arg(khz)}")
-            if not re.search(r"SPI clock: \d+ kHz", out):
-                self.fail_run(run, f"sd speed {mhz_arg(khz)} refused: {scrub(out.strip()[:150])!r}")
+            out, _ = self.cmd(f"clocks sd {mhz_arg(khz)}")
+            if not clock_set_ok(out, khz):
+                self.fail_run(run, f"clocks sd {mhz_arg(khz)} refused: {scrub(out.strip()[:150])!r}")
                 return
         out, yes = self.cmd(f"sd bench {self.a.mb}", self.a.timeout,
                             lambda text: bench_question_ok(text, self.serial))
@@ -636,7 +641,7 @@ class CardBench:
             with open(os.path.join(self.card_dir, "results.txt"), "a") as f:
                 f.write(line + "\n")
         if res and khz is not None and res.get("khz") and int(res["khz"]) != khz:
-            # the divider gives 150 MHz / even numbers only: `sd speed` rounds down
+            # the divider gives 150 MHz / even numbers only, rounded down
             run["label"] = f"{khz} kHz (ran at {res['khz']})"
             self.say(f"asked for {khz} kHz; the card ran at {res['khz']} kHz")
         why = result_problem(res)
@@ -691,7 +696,7 @@ class CardBench:
 
         if self.default_khz:
             try:
-                out = retry(f"sd speed {mhz_arg(self.default_khz)}")
+                out = retry(f"clocks sd {self.default_arg}")
                 if not clock_set_ok(out, self.default_khz):
                     self.problems.append(f"the clock wasn't put back to {self.default_khz} kHz: "
                                          f"{scrub(out.strip()[:150])!r}")
@@ -775,7 +780,7 @@ class CardBench:
                 self.problems.append(f"putting the card back failed: {e}")
         if self.touched and (self.hard_stop or self.final is None):
             self.say("the card may be left unmounted or at another clock: on the board, "
-                     f"`sd speed {mhz_arg(self.default_khz or 25000)}` and `sd mount`")
+                     f"`clocks sd {self.default_arg}` and `sd mount`")
         try:
             self.io.close()
         except OSError:
@@ -816,13 +821,14 @@ class CardBench:
 
 
 def parse_clocks(text):
-    """--clocks: kHz values separated by commas or spaces, each in the range `sd speed` takes
-    (1 to 75 MHz). Returns (list, None) or (None, why)."""
+    """--clocks: kHz values separated by commas or spaces, each one `clocks sd` takes
+    (1 to 75 MHz, in tenths). Returns (list, None) or (None, why)."""
     out = []
     for w in re.split(r"[,\s]+", text.strip()) if text and text.strip() else []:
-        if not w.isdigit() or not CLOCK_MIN_KHZ <= int(w) <= CLOCK_MAX_KHZ:
-            return None, (f"--clocks: {w!r} is not a clock in kHz from {CLOCK_MIN_KHZ} to "
-                          f"{CLOCK_MAX_KHZ} (`sd speed` takes 1 to 75 MHz)")
+        if not w.isdigit() or not CLOCK_MIN_KHZ <= int(w) <= CLOCK_MAX_KHZ \
+                or int(w) % 100:
+            return None, (f"--clocks: {w!r} is not a multiple of 100 kHz from {CLOCK_MIN_KHZ} to "
+                          f"{CLOCK_MAX_KHZ} (`clocks sd` takes 1 to 75 MHz, in tenths)")
         if int(w) not in out:
             out.append(int(w))
     return out, None

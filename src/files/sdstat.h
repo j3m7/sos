@@ -36,7 +36,8 @@ typedef struct {
     bool last_init_failed;
     uint32_t init_at_s;                 // the last one's uptime
     int last_error;                     // the driver's code for the last failed read or write
-    uint32_t khz_set;                   // `sd speed`, as set
+    uint32_t slowed_from_khz;           // errors at this clock put the card back to 25 MHz; 0: none
+    uint32_t khz_set;                   // the clock asked for (`clocks sd`), or the default
     uint32_t khz;                       // in use: the SPI block's, once the driver has set it up
 } sdcard_counters_t;
 

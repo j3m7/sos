@@ -1,7 +1,6 @@
 # Clocks: one command for all of them: design note
 
-Status (2026-12-22): **decided; step 1 of §9 is built** (`clocks`, reading only, without the
-"asked" column, which comes with the first clock that can be set). The user took all of §2's
+Status (2026-12-22): **decided; steps 1 and 2 of §9 are built** (`clocks`, and `clocks sd`). The user took all of §2's
 decisions as recommended on 2026-12-22. The figures in §3 are from test builds on dev-3 (a Pico
 Plus 2 W), at the stock 1.10 V.
 
@@ -100,7 +99,10 @@ hardware):
    armed, which could take the switch for an attack, and before Wi-Fi and the card start. Going up,
    the PSRAM is slowed first; it already holds the heap pool.
 3. **Wi-Fi's divider** is given to the driver before it starts (`CYW43_PIO_CLOCK_DIV_DYNAMIC`).
-4. **`clocks sd`** acts at once, by mounting the card again, as `sd speed` does. `sys`, `psram` and
+4. **`clocks sd`** acts at once, by mounting the card again. The way back to 25 MHz is in `sdcard.c`,
+   around the driver's calls: a read or write over 25 MHz that failed or was retried, on a card that
+   still answers, changes the SPI divider before the next one; a card that answered at 400 kHz and
+   didn't start at the clock asked for is started once more at 25. `sys`, `psram` and
    `wifi` are saved and wait for a reboot, and the command says so.
 
 Not switching `sys` while running is what keeps this small: otherwise the card, Wi-Fi, core 1 and
@@ -141,7 +143,7 @@ reset. The fixed list, tested in advance, is the guard against that.
 
 ## 8. The record
 
-Tags 39 to 42 (38 is the web server's, [httpd.md](httpd.md) §8):
+Tag 39 is `sd`, 40 to 42 are for `sys`, `psram` and `wifi` (38 is the web server's, [httpd.md](httpd.md) §8):
 
 | Field | Stored as | Bytes |
 |---|---|---|
@@ -149,8 +151,8 @@ Tags 39 to 42 (38 is the web server's, [httpd.md](httpd.md) §8):
 | `psram`, `wifi` | u8 each: whole MHz, 0 for the default | 10 |
 | `sd` | u16: tenths of a MHz, 0 for the default | 6 |
 
-The longest record is 3,999 of 4,032 bytes today, 4,004 with the web server's field and 4,025 with
-these: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
+The longest record was 3,999 of 4,032 bytes before `sd`, and is 4,005 with it. With the web server's
+field and the other three it comes to 4,025: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
 bytes kept for unknown fields. No schema bump: older firmware carries the fields, as it did for
 groups.
 

@@ -54,6 +54,8 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   segments of lwIP's heap (13,860 of 32,000 bytes): one that would pass it waits, and a refused
   one gets no message. The version line is read a byte at a time, so wolfSSH takes nothing
   behind it in with it.
+- **Input ahead of its session** (a connection waiting for a slot, or one whose session isn't
+  set up yet): once two packet buffers of it are held (`SSH_HELD_PBUFS`), lwIP keeps the rest.
 - **Ending without a login:** our side is shut down and the connection is kept like a refused
   one: closed once the client has closed too and taken everything, reset after 2 s. When both
   such entries are taken (`SSH_BUSY_MAX_PENDING`) it is reset at once; a client to be refused

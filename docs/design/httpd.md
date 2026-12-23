@@ -266,10 +266,9 @@ again if bytes come after it; the browser would then lose the 405 or 414 it was 
 
 So a pcb of the server's is in a slot, waiting, half-open, or in a state lwIP reclaims.
 
-**Packet buffers.** The pool has 12, and lwIP lets one connection hold 6 for segments out of
-order, however small. So a hostile client can empty the pool, as one can today through SSH
-before its login; received packets are then dropped and sent again. Step 2 measures it. If it
-shows, the remedy is a lower cap for this server's connections, a small patch to lwIP.
+**Packet buffers.** The pool has 12. Connections that others open and haven't logged in on, the
+web server's among them, keep at most 3 of them together for segments out of order, 2 each
+([src/net/README.md](../../src/net/README.md)). A waiting connection adds the one above.
 
 **TCP connections in lwIP.** `MEMP_NUM_TCP_PCB` is 12 for the whole board, and SSH, its refused and
 half-open connections and the board's own already account for 11

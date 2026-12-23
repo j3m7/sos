@@ -337,6 +337,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "temp cal          chip temperature calibration\n");
     shell_printf(sh, "power             supply voltage (VSYS) and USB power\n");
     shell_printf(sh, "clocks            what the chip, its memories, the card and Wi-Fi run at\n");
+#if SOS_HAVE_FILES
+    shell_printf(sh, "clocks sd <MHz>   the SD card's clock, saved (default: 25)\n");
+#endif
     shell_printf(sh, "version           firmware commit, board serial, chip revision, secure boot\n");
     shell_printf(sh, "timectl [sync]    date and time (UTC) / set clock and RTC from NTS\n");
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
@@ -369,7 +372,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
-    shell_printf(sh, "sd [info]         SD card status (also: sd speed)\n");
+    shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
     files_help(sh);
     gzip_help(sh);
     tar_help(sh);
@@ -1868,6 +1871,8 @@ static void cmd_config(shell_t *sh, char *args) {
         shell_printf(sh, "card detect:   GPIO%u\n", c->sd_card_detect - 1u);
     else
         shell_printf(sh, "card detect:   off\n");
+    shell_printf(sh, "sd clock:      %u.%u MHz%s\n", c->sd_clock ? c->sd_clock / 10u : 25u,
+                 c->sd_clock % 10u, c->sd_clock ? "" : " (default)");
     // Write grouping (`sd group`): the four settings, or the board's defaults.
     fs_ext4_group_t wg = ext4_card_group(c);
     bool wg_set = c->ext4_group_mode || c->ext4_group_kb || c->ext4_group_ms ||
@@ -2950,6 +2955,12 @@ static const shell_word_t facilities[] = {
 static const shell_word_t temp_words[] = {
     {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     END};
+static const shell_word_t clocks_words[] = {
+#if SOS_HAVE_FILES
+    {"sd", (const shell_word_t[]){W("default"), END}, SHELL_ROOT},
+    {"default", NULL, SHELL_ROOT},
+#endif
+    END};
 static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
 static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
 static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
@@ -2983,7 +2994,6 @@ static const shell_word_t sd_group_words[] = {
     END};
 static const shell_word_t sd_words[] = {
     W("info"),
-    W("speed"),
     {"test", NULL, SHELL_ROOT},
     {"format", (const shell_word_t[]){
         {"plain", (const shell_word_t[]){W("inodes"), END}, 0}, W("inodes"), END}, SHELL_ROOT},
@@ -3098,7 +3108,7 @@ static const shell_cmd_t commands[] = {
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
-    {"clocks", clocks_command, NULL, NULL, 0},
+    {"clocks", clocks_command, NULL, clocks_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},

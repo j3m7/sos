@@ -1513,6 +1513,12 @@ TEST(the_table_row_and_the_line_of_a_real_run_are_whole) {
     CHECK(strstr(joined, " bus=spi khz=25000 fw=0123456789ab enc=plain mode=free ") != NULL);
     CHECK(strstr(joined, " erase=1 ") != NULL);
     CHECK(strstr(joined, " cleanup=ok bad=0 run=ok ") != NULL);
+    b.slowed = true;                    // errors put the card back to 25 MHz: no whole run
+    pieces_fit = true;
+    bench_summary(&b, collect, NULL);
+    CHECK(pieces_fit && strstr(joined, " cleanup=ok bad=0 run=slowed ") != NULL);
+    b.slowed = false;
+    bench_summary(&b, collect, NULL);
     CHECK(strstr(joined, "seq_w_512_iops=9090 ") != NULL);
     CHECK(strstr(joined, "rnd_w_4k_a23_max=") != NULL);
     // The read-backs that only verify are not in it.

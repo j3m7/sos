@@ -4,6 +4,23 @@
 CYW43 driver come from the Pico SDK (`pico_cyw43_arch_lwip_threadsafe_background`: network
 processing runs in interrupt context). Their options are in `config/lwipopts.h`.
 
+## Receive buffers
+
+Received frames go into a pool of 12 buffers (`PBUF_POOL_SIZE`), and nearly all are free again
+once the frame has been handled. `rxpool.c` bounds what stays, through two lwIP hooks:
+
+| Held in the pool | All connections | One |
+|---|---|---|
+| segments out of order | 8 | 6 |
+| of those, on connections others opened and haven't logged in on | 3 | 2 |
+
+A connection is in the second row if it was accepted by a listener and its priority is
+`TCP_PRIO_NORMAL` or lower; sshd raises it at the login, so uploads over SFTP are in the first,
+as downloads are. Data a connection has refused counts against both totals, but isn't bounded
+itself: lwIP keeps it until the connection takes it. A segment over the bound is dropped and sent again. A ping from a host whose
+link address isn't known is left unanswered and the address asked for, so that no reply waits in
+its buffer for it.
+
 ## Connection state machine
 
 `wifi_poll()` moves through `W_OFF → W_SCANNING → W_CONNECTING → W_UP`, or `→ W_WAIT` after a

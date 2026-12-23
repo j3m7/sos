@@ -3013,6 +3013,45 @@ TEST(tlv_ext4_group) {
     CHECK_EQ(c.ext4_group_kb, 512);
 }
 
+// The SD card's clock (tag 39, tenths of a MHz): absent means the default; its range's ends load
+// and save; one outside it isn't saved, and in a record goes back to unset alone.
+TEST(tlv_sd_clock) {
+    static tlv_buf_t t;
+    sos_config_t c, d;
+    bool loaded;
+    blank_flash();
+    tlv_base(&t);
+    CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+    CHECK(loaded && c.sd_clock == 0);
+    static const uint16_t ok[] = {CONFIG_SD_CLOCK_MIN, 375, CONFIG_SD_CLOCK_MAX};
+    for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
+        uint8_t v[2] = {(uint8_t)ok[i], (uint8_t)(ok[i] >> 8)};
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, 39, v, 2);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), 0);
+        CHECK(loaded && c.sd_clock == ok[i]);
+        sealed_start();
+        CHECK(config_save(&sealed_store, &c));
+        CHECK(config_load(&sealed_store, &d, NULL));
+        CHECK_EQ(d.sd_clock, ok[i]);
+    }
+    static const uint16_t bad[] = {1, CONFIG_SD_CLOCK_MIN - 1, CONFIG_SD_CLOCK_MAX + 1, 65535};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        blank_flash();
+        config_defaults(&c);
+        c.sd_clock = bad[i];
+        CHECK(!config_save(&store, &c));
+        uint8_t v[2] = {(uint8_t)bad[i], (uint8_t)(bad[i] >> 8)}, mode = CONFIG_EXT4_GROUP_CLOSE;
+        blank_flash();
+        tlv_base(&t);
+        tlv_add(&t, 30, &mode, 1);
+        tlv_add(&t, 39, v, 2);
+        CHECK_EQ(load_tlv(&store, &t, &c, &loaded), CONFIG_REPAIRED_FIELDS);
+        CHECK(loaded && c.sd_clock == 0 && c.ext4_group_mode == CONFIG_EXT4_GROUP_CLOSE);
+    }
+}
+
 // Newer firmware's fields that don't fit in carry[] can't be written back: the record is kept
 // and not used. In a record of this firmware's own schema they make it invalid.
 TEST(tlv_carry_overflow) {
@@ -3873,9 +3912,10 @@ TEST(users_worst_case_size) {
     CHECK(config_tlv_worst_case() <= CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD);
     // docs/design/users.md §4.3 and config-format.md: 3,735 of the 4,032 a sealed slot holds
     // (296 more than before users: 7 users, the next uid, 8 keys with 8 uids and a comment's
-    // length), and with 8 groups of 33 bytes 3,999: 33 are free (groups.md §4).
-    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33);
-    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 33);
+    // length), and with 8 groups of 33 bytes 3,999 (groups.md §4). The SD
+    // card's clock adds 6 (clocks.md §8): 27 are free.
+    CHECK_EQ(config_tlv_worst_case(), 3735 + 8 * 33 + 6);
+    CHECK_EQ(CONFIG_SLOT_SIZE - F3_HEADER - SEALER_OVERHEAD - config_tlv_worst_case(), 27);
     // The terms this step added, by themselves: 7 users (tag, length, uid, name), the next uid, and
     // 8 keys with 8 uids each.
     static sos_config_t a;
@@ -4728,6 +4768,7 @@ TEST_MAIN(
     RUN(tlv_unknown_fields_are_carried);
     RUN(tlv_sd_card_detect);
     RUN(tlv_ext4_group);
+    RUN(tlv_sd_clock);
     RUN(tlv_carry_overflow);
     RUN(tlv_newer_record_not_taken_exactly_is_kept);
     RUN(tlv_verifier_fields_come_together);

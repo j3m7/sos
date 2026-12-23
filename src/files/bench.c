@@ -520,7 +520,7 @@ void bench_summary(const bench_t *b, void (*emit)(void *arg, const char *piece, 
              b->fw ? b->fw : "unknown", b->encrypted ? "encrypted" : "plain",
              b->whole ? "whole" : "free", (unsigned long long)(b->region_len / 2048));
     sink_put(&s, piece);
-    const char *run = b->result == BENCH_RUN_OK ? "ok"
+    const char *run = b->result == BENCH_RUN_OK ? (b->slowed ? "slowed" : "ok")
                     : b->result == BENCH_RUN_STOPPED ? "stopped" : "failed";
     uint64_t region_at = b->region_first + b->card_offset;
     snprintf(piece, sizeof piece, "region_at=%llu erase=%u erase_ms=%llu cleanup=%s bad=%u run=%s ",

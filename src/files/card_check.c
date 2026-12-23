@@ -203,6 +203,7 @@ static void sd_gather(countcheck_sd_t *in, sdcard_counters_t *c) {
         .ever_ok = c->ever_ok,
         .last_init_failed = c->last_init_failed,
         .khz = c->khz,
+        .slowed_from_khz = c->slowed_from_khz,
         .bytes = (i->sectors_read + i->sectors_written) * 512,
         .failed_reads = i->failed_reads,
         .failed_writes = i->failed_writes,
@@ -266,10 +267,10 @@ void sdbus_check_dump(health_print_fn print, void *arg) {
     sdcard_counters_t c;
     sd_gather(&sd, &c);
     dump(print, arg, "sd-bus: inits %lu (failed %lu), ever ok %d, last failed %d, %lu s ago; clock "
-         "%lu kHz set, %lu in use; last error %d", (unsigned long)c.inits,
+         "%lu kHz set, %lu in use, slowed from %lu; last error %d", (unsigned long)c.inits,
          (unsigned long)c.init_fails, c.ever_ok, c.last_init_failed,
          (unsigned long)(c.inits ? now - c.init_at_s : 0), (unsigned long)c.khz_set,
-         (unsigned long)c.khz, c.last_error);
+         (unsigned long)c.khz, (unsigned long)c.slowed_from_khz, c.last_error);
     dump_ctr(print, arg, "since init", &c.since_init);
     dump_ctr(print, arg, "since boot", &c.since_boot);
 }
