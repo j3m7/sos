@@ -6,7 +6,7 @@ datasheet and the compiler's source is folded in. It pins down the work between 
 and the user's goal: compiled programs as a kind of core 1 task, and in the end a C compiler on
 the board that compiles itself. It builds on [lua-arena.md](lua-arena.md) (its §13 lists what the
 two share) and takes the place [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
-questions for the user; §11 says what is not verified.
+user's answers to its questions; §11 says what is not verified.
 
 ## 1. The goal, and what is not in it
 
@@ -180,7 +180,7 @@ its own frame resumed with the runner's privilege.
 |---|---|---|
 | The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
-| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir` | core 0 |
+| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
@@ -200,15 +200,15 @@ standard three.
   writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
   its append and rename aren't POSIX's: the differences are settled call by call.
 - **A program must be able to make a program.** A new file is made 0644, and running one needs its
-  `x` bit. So `open` takes the mode of the file it makes, within what `chmod` would let the same
-  user set (question 7).
+  `x` bit. So `open` takes the mode of the file it makes, and `chmod` changes a file's mode later.
+  Both do what the shell's `chmod` lets the program's user do, no more and no less (question 7).
 - **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
   slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
   tuned.
 - **The numbers and structures are a promise**: programs on the card outlive a firmware update.
   Numbers are never reused, structures carry their size, and an unknown call returns an error.
 - **Not offered:** starting a program, running a shell line (the user decided the same for Lua,
-  #415), network, GPIO, `chmod` and `chown`, signals. Each can be added later by its own
+  #415), network, GPIO, `chown`, signals. Each can be added later by its own
   decision.
 
 ## 6. The program file
@@ -335,7 +335,7 @@ Each ends with something that can be judged, and a reason to stop.
 The checks of pointers, ELF headers and handles are pure functions, tested and fuzzed on the
 host like the rest of SOS.
 
-## 10. Questions for the user
+## 10. Questions for the user, all answered
 
 1. **Who does a program run as?** *Decided 2026-12-22:* as scripts do: a user's as the user, root's
    as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
@@ -357,8 +357,11 @@ host like the rest of SOS.
    sees that something runs and whose it is; its path, its arguments and the stop are for its
    starter and root. It needs nothing of native code, so it can be a step of its own before it.
 6. **Is phase 0 wanted now?** *Answered:* yes, 2026-12-22, and done (§9).
-7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
-   what a compiler is for. It means any program can, as a Lua script can't today.
+7. **May a program make an executable file?** *Decided 2026-12-22:* yes, with no limits of its own:
+   it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
+   is what a compiler is for. It means any program can, as a Lua script can't today, so one can
+   leave a runnable file among its user's own; run later, that file has the rights of whoever runs
+   it (a shell script run by root has root's).
 
 ## 11. Not verified
 
