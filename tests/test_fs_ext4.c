@@ -21,10 +21,12 @@
 #include <string.h>
 
 #include <ext4.h>
+#include <ext4_balloc.h>
 #include <ext4_bcache.h>
 #include <ext4_blockdev.h>
 #include <ext4_dir.h>
 #include <ext4_dir_idx.h>
+#include <ext4_extent.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
 #include <ext4_journal.h>
@@ -42,6 +44,7 @@
 
 #define IMAGE_BYTES (16u << 20)         // one block group
 #define LARGE_BYTES (640u << 20)        // five (large_card())
+#define GROUPS8_BYTES (1024u << 20)     // eight
 
 static ramdisk_t rd;
 static uint8_t *formatted;
@@ -847,12 +850,9 @@ TEST(budget_refuses_partway) {
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
     CHECK_EQ(ext4_flink("/big", "/big2"), EOK);
     CHECK_EQ(refused_at(2, empty_big), FS_NOMEM);
-    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_REFUSED_PARTWAY);
-    writes_refused();
-    uint64_t writes = rd.writes;
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);    // each step is a call of its own (#1513)
     fs_unmount();
-    CHECK_EQ(rd.writes, writes);
-    recover_and_check();
+    CHECK_EQ(fsck(), 0);
     mount_or_die();
     CHECK_EQ(fs_stat(&FS_USER, "/big", &st), FS_OK);    // part done: still there, shorter
     CHECK(st.size < sizeof mb3);
@@ -916,7 +916,7 @@ static unsigned run_background(void) {
         CHECK_EQ(fs_background(&more), FS_OK);
         if (more)
             steps++;
-        if (steps > 100) {
+        if (steps > 5000) {
             CHECK(!"fs_background() without end");
             break;
         }
@@ -1065,8 +1065,8 @@ static void fill_card(void) {
 }
 
 // On a full card the rename into the removal directory can't take a name, nor the directory be
-// made: the file is removed in the call, as before.
-TEST(full_card_removes_in_the_call) {
+// made: one step is cut in the call, and the space it frees lets the rest go to the background.
+TEST(full_card_removes_a_step_in_the_call) {
     for (int made = 0; made <= 1; made++) {
         setup();
         if (made) {                             // the removal directory there already
@@ -1079,8 +1079,9 @@ TEST(full_card_removes_in_the_call) {
         uint64_t free1 = free_now();
         CHECK_EQ(fs_remove(&FS_USER, "/big"), FS_OK);
         CHECK(!exists("/big"));
-        CHECK(free_now() >= free1 + sizeof mb3);        // freed in the call
-        CHECK_EQ(run_background(), 0);
+        CHECK(free_now() >= free1 + FS_EXT4_STEP - 8192);       // less the directory's block
+        CHECK_EQ(run_background(), 2);
+        CHECK(free_now() >= free1 + sizeof mb3 - 8192);
         fs_unmount();
         CHECK_EQ(fsck(), 0);
     }
@@ -1363,8 +1364,8 @@ TEST(short_or_linked_truncating_open_cuts_in_place) {
     CHECK_EQ(fsck(), 0);
 }
 
-// On a full card there is no room for the new inode: the file is cut in the call, as before.
-TEST(full_card_truncates_in_the_call) {
+// On a full card there is no room for the new inode: one step is cut in the call, which makes it.
+TEST(full_card_truncates_a_step_in_the_call) {
     memset(mb3, 0x5A, sizeof mb3);
     setup();
     CHECK_EQ(write_file("/big", mb3, sizeof mb3), FS_OK);
@@ -1376,10 +1377,12 @@ TEST(full_card_truncates_in_the_call) {
     CHECK_EQ(fs_open(&f, &FS_USER, "/big", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
     fs_id_t id;
     CHECK_EQ(fs_file_id(&f, &id), FS_OK);
-    CHECK(id.ino == before.id.ino && id.gen == before.id.gen);
+    CHECK(id.ino != before.id.ino || id.gen != before.id.gen);
+    CHECK_EQ(fs_size(&f), 0);
     CHECK_EQ(fs_close(&f), FS_OK);
-    CHECK(free_now() >= free1 + sizeof mb3);    // freed in the call
-    CHECK_EQ(run_background(), 0);
+    CHECK(free_now() >= free1 + FS_EXT4_STEP - 8192);
+    CHECK_EQ(run_background(), 2);
+    CHECK(free_now() >= free1 + sizeof mb3 - 8192);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -3001,14 +3004,14 @@ TEST(no_joining_call_is_refused_under_the_boards_budget) {
     joining_calls_have_room(FS_EXT4_GROUP_OFF);
 }
 
-// A card of five block groups in place of the usual one, mounted, grouping off; the usual one's
-// for large_card_done().
-static ramdisk_t large_card(void) {
+// A card of `bytes` in place of the usual one, mounted, grouping off; the usual one's for
+// large_card_done().
+static ramdisk_t card_of(uint32_t bytes) {
     setup();
     fill_big();
     fs_unmount();
     ramdisk_t small = rd;
-    if (!ramdisk_open(&rd, LARGE_BYTES))
+    if (!ramdisk_open(&rd, bytes))
         exit(1);
     fs_ext4_device_t d = device(test_params);
     fs_ext4_attach(&d);
@@ -3016,6 +3019,11 @@ static ramdisk_t large_card(void) {
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
     mount_or_die();
     return small;
+}
+
+// One of five block groups.
+static ramdisk_t large_card(void) {
+    return card_of(LARGE_BYTES);
 }
 
 static void large_card_done(ramdisk_t small) {
@@ -3064,6 +3072,257 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
     fs_unmount();
     CHECK_EQ(fsck(), 0);
     large_card_done(small);
+}
+
+// Where new blocks go while `scatter` is set: each into a block group picked at random, as on a
+// card that has been in use for long. The linker sends lwext4's calls here (tests/CMakeLists.txt).
+static bool scatter;
+static uint32_t scatter_rand;
+int __real_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
+                                   ext4_fsblk_t *block);
+int __wrap_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
+                                   ext4_fsblk_t *block);
+int __wrap_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
+                                   ext4_fsblk_t *block) {
+    if (scatter) {
+        uint32_t per = ext4_get32(&ref->fs->sb, blocks_per_group);
+        uint32_t groups = (uint32_t)(ext4_sb_get_blocks_cnt(&ref->fs->sb) / per);
+        scatter_rand = scatter_rand * 1103515245u + 12345u;
+        goal = (ext4_fsblk_t)((scatter_rand >> 16) % groups) * per + 3000 +
+               (scatter_rand >> 8) % (per / 2);
+    }
+    return __real_ext4_balloc_alloc_block(ref, goal, block);
+}
+
+// `path`, `blocks` long, each block in a group of its own choosing.
+static void write_scattered(const char *path, unsigned blocks) {
+    fs_file_t f;
+    size_t n;
+    CHECK_EQ(fs_open(&f, &FS_USER, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+    scatter = true;
+    for (unsigned i = 0; i < blocks; i++)
+        CHECK_EQ(fs_write(&f, big + (i % 64) * 512, 4096, &n), FS_OK);
+    scatter = false;
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// The calls that free a scattered file's or directory's blocks, on a card of eight block groups
+// and the Pico 2 W's budget: the bitmap of each group is a block of the transaction, so that one
+// of a megabyte's blocks took over 64 KB and left the card read-only (#1513). The larger file's
+// extent tree is two deep: its last steps free blocks of the tree too.
+TEST(scattered_blocks_are_freed_under_the_boards_budget) {
+    ramdisk_t small = card_of(GROUPS8_BYTES);
+    static const unsigned blocks[] = { 40, 1500 };
+    char path[64];
+    fs_file_t f;
+    for (uint32_t seed = 1; seed <= 6; seed++) {
+        scatter_rand = seed;
+        for (unsigned k = 0; k < sizeof blocks / sizeof blocks[0]; k++) {
+            write_scattered("/rm", blocks[k]);
+            write_scattered("/empty", blocks[k]);
+            write_scattered("/old", blocks[k]);
+            CHECK_EQ(write_file("/new", "new", 3), FS_OK);
+            write_scattered("/cut", 200);
+            CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+            scatter = true;
+            for (int i = 0; i < 700; i++) {
+                snprintf(path, sizeof path, "/dir/a-name-as-long-as-a-message's-%03d", i);
+                CHECK_EQ(write_file(path, "", 0), FS_OK);
+            }
+            scatter = false;
+            for (int i = 0; i < 700; i++) {
+                snprintf(path, sizeof path, "/dir/a-name-as-long-as-a-message's-%03d", i);
+                CHECK_EQ(fs_remove(&FS_USER, path), FS_OK);
+            }
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            ext4_mem_set_budget(64u * 1024u);
+            CHECK_EQ(fs_remove(&FS_USER, "/rm"), FS_OK);
+            CHECK_EQ(fs_open(&f, &FS_USER, "/empty", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+            CHECK_EQ(fs_size(&f), 0);
+            CHECK_EQ(fs_close(&f), FS_OK);
+            CHECK_EQ(fs_rename(&FS_USER, "/new", "/old", FS_RENAME_REPLACE), FS_OK);
+            CHECK_EQ(fs_open(&f, &FS_USER, "/cut", FS_O_READ | FS_O_WRITE), FS_OK);
+            CHECK_EQ(fs_seek(&f, 5000), FS_OK);
+            CHECK_EQ(fs_truncate(&f), FS_OK);
+            CHECK_EQ(fs_size(&f), 5000);
+            CHECK_EQ(fs_close(&f), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+            CHECK(run_background() > 0);
+            CHECK_EQ(fs_ext4_removal_refused(), 0);
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            CHECK(!exists("/rm") && !exists("/dir"));
+            ext4_mem_set_budget(0);
+            CHECK_EQ(fs_remove(&FS_USER, "/empty"), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/old"), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/cut"), FS_OK);
+        }
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// /dir, empty, its blocks as many as `names` long names took, each in a group of its own choosing.
+static void empty_scattered_dir(unsigned names) {
+    char path[64];
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+    for (int gone = 0; gone <= 1; gone++) {
+        scatter = !gone;
+        for (unsigned i = 0; i < names; i++) {
+            snprintf(path, sizeof path, "/dir/a-name-as-long-as-a-message's-%05u", i);
+            CHECK_EQ(gone ? fs_remove(&FS_USER, path) : write_file(path, "", 0), FS_OK);
+        }
+    }
+    scatter = false;
+    CHECK_EQ(fs_sync_all(), FS_OK);
+}
+
+// A directory of thousands of names once, emptied and removed, with grouping and without: it is
+// moved to the removal directory in one transaction and shortened there (#1513), also after a
+// power cut or a refusal between two steps, and its name can be used again at once.
+TEST(a_large_scattered_directory_is_removed_under_the_boards_budget) {
+    ramdisk_t small = card_of(GROUPS8_BYTES);
+    scatter_rand = 1;
+    for (int grouped = 0; grouped <= 1; grouped++)
+        for (int cut = 0; cut <= 1; cut++) {
+            fs_ext4_group_set(&(fs_ext4_group_t){ grouped ? FS_EXT4_GROUP_SYNC : FS_EXT4_GROUP_OFF,
+                                                  256, FS_EXT4_GROUP_MS, 8 });
+            empty_scattered_dir(5000);
+            fs_stat_t st;
+            CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
+            ext4_mem_set_budget(64u * 1024u);
+            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+            CHECK(!exists("/dir"));
+            CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+            CHECK_EQ(write_file("/dir/new", "x", 1), FS_OK);
+            if (cut) {
+                bool more = false;
+                CHECK_EQ(fs_background(&more), FS_OK);
+                CHECK(more);
+                ext4_mem_set_budget(1);
+                CHECK_EQ(fs_background(&more), FS_NOMEM);
+                ext4_mem_set_budget(0);
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+                mount_or_die();
+                ext4_mem_set_budget(64u * 1024u);
+            }
+            CHECK(run_background() > 5);
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            CHECK(exists("/dir/new"));
+            CHECK_EQ(fs_remove(&FS_USER, "/dir/new"), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+            ext4_mem_set_budget(0);
+            struct ext4_inode_ref ref;          // and the old one is gone
+            CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+            CHECK_EQ(ext4_inode_get_links_cnt(ref.inode), 0);
+            CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+            mount_or_die();
+        }
+    large_card_done(small);
+}
+
+// `flag` set on or cleared from directory `ino`, as another system could.
+static void dir_flag(uint32_t ino, uint32_t flag, bool on) {
+    struct ext4_inode_ref ref;                  // outside the journal, then written at once
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), ino, &ref), EOK);
+    if (on)
+        ext4_inode_set_flag(ref.inode, flag);
+    else
+        ext4_inode_clear_flag(ref.inode, flag);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+}
+
+// A directory its flags keep from being changed isn't removed or queued, small or large; one that
+// got such a flag in the removal directory stays there and holds nothing up, whatever the mount.
+TEST(a_directory_whose_flags_forbid_it_is_not_removed) {
+    ramdisk_t small = card_of(GROUPS8_BYTES);
+    fs_stat_t st;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/small"), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_stat(&FS_USER, "/small", &st), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, true);
+    CHECK_EQ(fs_remove(&FS_USER, "/small"), FS_ACCES);
+    CHECK(exists("/small"));
+    scatter_rand = 1;
+    empty_scattered_dir(1500);
+    CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_APPEND, true);
+    CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_ACCES);
+    CHECK(exists("/dir"));
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_APPEND, false);
+    CHECK_EQ(fs_remove(&FS_USER, "/dir"), FS_OK);
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, true);
+    for (int mounts = 0; mounts < 2; mounts++) {
+        write_scattered("/file", 40);
+        CHECK_EQ(fs_remove(&FS_USER, "/file"), FS_OK);
+        CHECK(run_background() > 0);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+        mount_or_die();
+    }
+    dir_flag(st.id.ino, EXT4_INODE_FLAG_IMMUTABLE, false);
+    CHECK(run_background() > 0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// Blocks `from` to `to` of `path`, one extent, freed and its size kept: a sparse file, as other
+// systems make. A range inside an extent lwext4 only unmaps, so its blocks are freed here.
+static void punch(const char *path, uint32_t from, uint32_t to) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    struct ext4_inode_ref ref;
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    ext4_fsblk_t block = 0;
+    CHECK_EQ(ext4_fs_get_inode_dblk_idx(&ref, from, &block, true), EOK);
+    CHECK_EQ(ext4_extent_remove_space(&ref, from, to), EOK);
+    if (from)
+        CHECK_EQ(ext4_balloc_free_blocks(&ref, block, to - from + 1), EOK);
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);         // outside a transaction: straight to the card
+}
+
+// Sparse files removed, emptied and cut where a step ends in a hole or the file starts with one:
+// lwext4 freed nothing from a cut that began in a hole, so that the blocks past it leaked, or the
+// removal's next step took them for damage and the card went read-only.
+TEST(sparse_files_are_removed_whole) {
+    static const struct { uint32_t size, from, to; } holes[] = {
+        { 701, 100, 599 }, { 701, 0, 9 }, { 701, 300, 500 }, { 20, 0, 9 }, { 20, 5, 9 },
+    };
+    fs_file_t f;
+    for (unsigned k = 0; k < sizeof holes / sizeof holes[0]; k++)
+        for (int how = 0; how <= 2; how++) {
+            if (how == 2 && holes[k].size - holes[k].to > FS_EXT4_STEP / 4096)
+                continue;                       // refused: more than a megabyte
+            setup();
+            memset(mb3, 0x5A, sizeof mb3);
+            CHECK_EQ(write_file("/s", mb3, holes[k].size * 4096u), FS_OK);
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            punch("/s", holes[k].from, holes[k].to);
+            if (how == 0) {
+                CHECK_EQ(fs_remove(&FS_USER, "/s"), FS_OK);
+            } else if (how == 1) {
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+                CHECK_EQ(fs_close(&f), FS_OK);
+            } else {                            // a cut that starts in the hole
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_READ | FS_O_WRITE), FS_OK);
+                CHECK_EQ(fs_seek(&f, holes[k].to * 4096u), FS_OK);
+                CHECK_EQ(fs_truncate(&f), FS_OK);
+                CHECK_EQ(fs_size(&f), holes[k].to * 4096u);
+                CHECK_EQ(fs_close(&f), FS_OK);
+            }
+            run_background();
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
 }
 
 // A write of two blocks to a full card whose free blocks are one in each block group, into a file
@@ -3574,7 +3833,7 @@ TEST(commits_that_checkpoint_under_a_tight_budget) {
     }
     ext4_mem_set_budget(0);
     printf("  %u calls ok of 3000, %u remounts after a read-only\n", ok, remounts);
-    CHECK(ok > 1000);
+    CHECK(ok > 900);                            // 997: a cut asks for 58 KB, so most are refused
     CHECK_EQ(fs_sync_all(), FS_OK);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
@@ -4162,7 +4421,7 @@ TEST_MAIN(
     RUN(long_removal_in_the_background);
     RUN(removal_directory_is_hidden);
     RUN(removal_goes_on_after_a_mount);
-    RUN(full_card_removes_in_the_call);
+    RUN(full_card_removes_a_step_in_the_call);
     RUN(refused_steps_back_off);
     RUN(linked_file_is_unlinked);
     RUN(queue_goes_past_an_entry_it_cannot_cut);
@@ -4171,7 +4430,7 @@ TEST_MAIN(
     RUN(long_truncating_open_swaps);
     RUN(swap_with_files_open);
     RUN(short_or_linked_truncating_open_cuts_in_place);
-    RUN(full_card_truncates_in_the_call);
+    RUN(full_card_truncates_a_step_in_the_call);
     RUN(long_cut_is_refused);
     RUN(truncating_open_is_journalled);
     RUN(damage_in_a_call_that_writes);
@@ -4213,6 +4472,10 @@ TEST_MAIN(
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(no_joining_call_is_refused_under_the_boards_budget);
     RUN(a_spread_file_is_removed_under_the_boards_budget);
+    RUN(scattered_blocks_are_freed_under_the_boards_budget);
+    RUN(a_large_scattered_directory_is_removed_under_the_boards_budget);
+    RUN(a_directory_whose_flags_forbid_it_is_not_removed);
+    RUN(sparse_files_are_removed_whole);
     RUN(a_scattered_write_fits_under_the_boards_budget);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);

@@ -178,21 +178,26 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   entry that a creation moves to another block keeps its key, so a listing open across
   creations gives each entry that was there once. `fs_dir_tell()` is the key (64 bits). Only an
   empty directory is removed.
-- **A long removal in the background** (decision 29): a file whose blocks reach past 1 MB
-  (`FS_EXT4_STEP`) is renamed into `/.removing` and the call returns; `fs_background()`, from
-  the card poll, cuts it 1 MB a call until it is gone, and every mount looks there again. The
+- **A long removal in the background** (decision 29): a file whose blocks take more than one
+  step is renamed into `/.removing` and the call returns; `fs_background()`, from
+  the card poll, cuts it a step a call until it is gone, and every mount looks there again. The
   directory is the backend's: out of the root's listing, every path into it `FS_ACCES`. Its
   space comes back as the steps run. A step refused backs off (2 calls, doubling to 64), and
-  `fs_ext4_removal_refused()` counts the refusals in a row for the card's log line.
+  `fs_ext4_removal_refused()` counts the refusals in a row for the card's log line. A step
+  (`ext4_fs_truncate_step()`) is 1 MB (`FS_EXT4_STEP`), or less when the blocks lie in several
+  block groups: each group's bitmap is one more block in the transaction, and the Pico 2 W's
+  memory holds few (#1513). An empty directory of many scattered blocks goes to
+  `/.removing` too.
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
   transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
   removed at once when it is short. `fs_mem` replaces too (there is nothing to displace
   later).
 - **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
-  reach past 1 MB makes a new empty file with its mode, owner and time, and replaces it in one
+  take more than one step makes a new empty file with its mode, owner and time, and replaces it in one
   transaction; the old one goes to `/.removing`. The file's identity changes (a new inode), and
-  its directory's time moves. On a full card, or a file with a second name or flags that keep it
-  from being cut (append-only, immutable), it is cut in the call as before. `fs_truncate()`
+  its directory's time moves. On a full card the first step is cut in the call, for a
+  removal too, which makes the room for the rest. A file with a second name, or with flags that
+  keep it from being cut (append-only, immutable), is cut in the call. `fs_truncate()`
   refuses a cut that would free more than 1 MB (`FS_INVAL`): a cut keeps the identity, so it
   can't swap.
 

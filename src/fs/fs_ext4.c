@@ -55,17 +55,20 @@
 //   - A seek past the end of a file open to write extends it with zeros (lwext4 refuses one), a
 //     block at a time from a block the allocator lends; open only to read, it stops at the end.
 //   - Removing a directory: only an empty one (§5.2's rule: ext4_dir_rm() removes a whole tree
-//     in one transaction).
-//   - Removing a large file (decision 29, §4.6 rule 5): one whose blocks reach past one truncation
-//     step (FS_EXT4_STEP, 1 MB) is renamed into the removal directory, /.removing, and the call
-//     returns; fs_background() then cuts it a step at a time, one transaction each, until it is
-//     gone. A replace on rename (fs_rename()'s FS_RENAME_REPLACE, ext4_frename_replace()) moves
-//     the file it displaces there too, and removes a short one at once. Every mount looks in the
-//     directory again, so a reset only delays what was queued. The directory is the backend's
-//     own: left out of the root's listing, and every path into it is FS_ACCES. On a full card the
-//     rename can't take a name (ENOSPC, ext4_room_to_add()), so the file is removed in the call,
-//     as before. The space comes back as the steps run: until then fs_space() doesn't count it,
-//     and a write may say FS_NOSPC.
+//     in one transaction). One whose blocks take more than a step is removed in
+//     the background, as a large file is (dir_far()).
+//   - Removing a large file (decision 29, §4.6 rule 5): one whose blocks take more than one
+//     truncation step (FS_EXT4_STEP, 1 MB, or less when they lie in several block groups, whose
+//     bitmaps one transaction would all hold: ext4_fs_truncate_step()) is renamed into the
+//     removal directory, /.removing, and the call returns; fs_background() then cuts it a step at
+//     a time, one transaction each, until it is gone. A replace on rename (fs_rename()'s
+//     FS_RENAME_REPLACE, ext4_frename_replace()) moves the file it displaces there too, and
+//     removes a short one at once. Every mount looks in the directory again, so a reset only
+//     delays what was queued. The directory is the backend's own: left out of the root's listing,
+//     and every path into it is FS_ACCES. On a full card the rename can't take a name (ENOSPC,
+//     ext4_room_to_add()), so the file is cut by one step in the call, and then moved. The space
+//     comes back as the steps run: until then fs_space() doesn't count it, and a write may say
+//     FS_NOSPC.
 //   - Emptying a long file (#1297): an FS_O_TRUNC open of a file of one name whose blocks reach
 //     past a step swaps in a new empty file (swap_empty()) with the old one's mode, owner and
 //     time, and the old one goes to the removal directory: the call stays short, and the file's
@@ -170,6 +173,7 @@ static char path_a[FS_EXT4_PATH_MAX], path_b[FS_EXT4_PATH_MAX];
 
 // The background removal (decision 29).
 static bool rm_pending;                 // the removal directory may hold a file; set at mount
+static uint32_t rm_empty;               // the directory there last found empty (rm_first()), or 0
 static uint32_t rm_seq;                 // the next name tried in it
 static uint32_t rm_refused;             // steps refused in a row
 static uint32_t rm_wait;                // fs_background() calls to let pass before the next try
@@ -898,10 +902,13 @@ static fs_err_t commit_and_flush(bool reset) {
 // --- files ----------------------------------------------------------------------------------
 
 // The background removal's, below.
-static int inode_reach(uint32_t ino, uint64_t *mapped, uint64_t *size, uint32_t *links,
-                       bool *fixed);
+static int inode_reach(uint32_t ino, uint64_t to, uint64_t *mapped, uint64_t *size,
+                       uint32_t *links, bool *fixed, uint64_t *step);
 static int long_removal(uint32_t ino, bool *is_long);
 static fs_err_t swap_empty(uint32_t old);
+static fs_err_t cut_step(uint32_t ino);
+static fs_err_t cut_steps(ext4_file *f, uint64_t to);
+static fs_err_t cut_path_steps(void);
 
 // What a create by `who` gives its inode, in lwext4's terms (ext4_fopen_owned()).
 static struct ext4_inode_owner made_by(const fs_cred_t *who, bool dir, unsigned flags) {
@@ -950,15 +957,25 @@ static fs_err_t e_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         bool is_long = false;
         call_start();
         err = call_end(long_removal(at.ino, &is_long), true);
-        if (err == FS_OK && is_long)
+        if (err == FS_OK && is_long) {
             err = swap_empty(at.ino);
+            if (err == FS_NOSPC && !ro) {       // a full card: one step makes the room
+                err = cut_step(at.ino);
+                if (err == FS_OK)
+                    err = swap_empty(at.ino);
+            }
+        }
         if (err == FS_OK && is_long)
             in_place = false;                   // path_a names an empty file now
         else if (err != FS_OK && (err != FS_NOSPC || ro))
             return err;
-        // FS_NOSPC: a full card has no room for a second inode, so the file is cut in the call,
-        // as before; unless the refusal came partway through a transaction and left the card
-        // read-only.
+        // FS_NOSPC: still no room for a second inode, so the file is cut in the call; unless the
+        // refusal came partway through a transaction and left the card read-only.
+    }
+    if (in_place) {
+        err = cut_path_steps();                 // all but the last step, which the open makes
+        if (err != FS_OK)
+            return err;
     }
     int of = !(flags & FS_O_WRITE) ? O_RDONLY : (flags & FS_O_READ) ? O_RDWR : O_WRONLY;
     if (!at.ino)
@@ -1105,18 +1122,23 @@ static fs_err_t e_truncate(fs_file_store_t *s) {
         return FS_ROFS;
     if (h->f.fpos >= size_now(h))
         return FS_OK;                           // nothing cut: no change to stamp, as FatFs did
-    uint64_t mapped = 0, size = 0;
+    uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
     bool fixed = false;
     call_start();
-    fs_err_t err = call_end(inode_reach(h->f.inode, &mapped, &size, &links, &fixed), false);
+    fs_err_t err = call_end(inode_reach(h->f.inode, h->f.fpos, &mapped, &size, &links, &fixed,
+                                        &step), false);
     if (err != FS_OK)
         return err;
     if (mapped > h->f.fpos && mapped - h->f.fpos > FS_EXT4_STEP)
         return FS_INVAL;
-    call_start();
-    int r = ext4_ftruncate(&h->f, h->f.fpos);
     h->written = true;
+    err = cut_steps(&h->f, h->f.fpos);
+    if (err != FS_OK)
+        return err;
+    call_start();
+    call_reserve = FS_EXT4_RESERVE_JOIN;        // as cut_steps()'s
+    int r = ext4_ftruncate(&h->f, h->f.fpos);
     return call_end(r, true);
 }
 
@@ -1347,9 +1369,12 @@ static fs_err_t dir_empty(uint32_t ino) {
 // --- the background removal (decision 29) ---------------------------------------------------
 
 // The bytes an inode's blocks reach to (ext4_fs_mapped_end()), its size and its link count;
-// `fixed` when its flags (append-only, immutable: set by another system) keep it from being cut.
-static __attribute__((noinline)) int inode_reach(uint32_t ino, uint64_t *mapped,
-                                                 uint64_t *size, uint32_t *links, bool *fixed) {
+// `fixed` when its flags (append-only, immutable: set by another system) keep it from being cut;
+// `step`, the size the first step of a cut to size `to` leaves (ext4_fs_truncate_step()), `to` when
+// one step does it.
+static __attribute__((noinline)) int inode_reach(uint32_t ino, uint64_t to, uint64_t *mapped,
+                                                 uint64_t *size, uint32_t *links, bool *fixed,
+                                                 uint64_t *step) {
     struct ext4_fs *fs = ext4_mount_fs(MP);
     if (!fs)
         return ENODEV;
@@ -1364,21 +1389,25 @@ static __attribute__((noinline)) int inode_reach(uint32_t ino, uint64_t *mapped,
     uint64_t end = 0;
     r = ext4_inode_is_type(&fs->sb, ref.inode, EXT4_INODE_MODE_FILE)
             ? ext4_fs_mapped_end(&ref, &end) : EOK;
+    *step = to;
+    if (r == EOK)
+        r = ext4_fs_truncate_step(&ref, to, step);
     *mapped = end * block_size;
     int put = ext4_fs_put_inode_ref(&ref);
     return r != EOK ? r : put;
 }
 
 // Whether removing file `ino` takes more than one step: a file with this one name whose blocks
-// reach past FS_EXT4_STEP. One whose flags keep it from being cut isn't: lwext4 refuses its
-// removal in the call, as before, rather than queueing what no step could remove. Inside the
-// caller's call_start().
+// reach past FS_EXT4_STEP or lie in more block groups than a step takes. One whose flags keep it
+// from being cut isn't: lwext4 refuses its removal in the call, as before, rather than queueing
+// what no step could remove. Inside the caller's call_start().
 static int long_removal(uint32_t ino, bool *is_long) {
     uint64_t mapped = 0, size = 0;
     uint32_t links = 0;
     bool fixed = false;
-    int r = inode_reach(ino, &mapped, &size, &links, &fixed);
-    *is_long = r == EOK && links == 1 && !fixed && mapped > FS_EXT4_STEP;
+    uint64_t step = 0;
+    int r = inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step);
+    *is_long = r == EOK && links == 1 && !fixed && (step || mapped > FS_EXT4_STEP);
     return r;
 }
 
@@ -1423,7 +1452,8 @@ static fs_err_t rm_free_name(uint32_t dir, char *buf) {
     }
 }
 
-// `path_a`, a file of one name with more than one step to free, to the removal directory.
+// `path_a`, a file of one name or an empty directory with more than one step to free, to the
+// removal directory.
 // FS_NOSPC: no room for its name there (a full card); nothing was changed.
 static fs_err_t to_background(void) {
     char to[RM_PATH_MAX];
@@ -1511,6 +1541,20 @@ static fs_err_t swap_empty(uint32_t old) {
     return call_end(ext4_frename_replace(made, path_a, to), true);
 }
 
+// Whether directory `ino`'s removal takes more than one step: lwext4 removes one in a single
+// transaction, so such a one is moved to the removal directory first, whole, and shortened there,
+// where no name can be looked up in it (ext4_dir_cut()). On a full card the move is FS_NOSPC, and
+// so is the removal. One whose flags keep it from being cut is FS_ACCES, before anything changes.
+static fs_err_t dir_far(uint32_t ino, bool *far) {
+    uint64_t mapped = 0, size = 0, step = 0;
+    uint32_t links = 0;
+    bool fixed = false;
+    call_start();
+    fs_err_t err = call_end(inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step), true);
+    *far = err == FS_OK && step > 0;
+    return err == FS_OK && fixed ? FS_ACCES : err;
+}
+
 static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
     at_t at;
     fs_err_t err = walk(who, path, path_a, &at, true);
@@ -1529,6 +1573,10 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
         err = dir_empty(at.ino);
         if (err != FS_OK)
             return err;
+        bool far = false;
+        err = dir_far(at.ino, &far);
+        if (err != FS_OK || far)
+            return err != FS_OK ? err : to_background();
         call_start();
         group_join(GROUP_FREES, FS_EXT4_RESERVE);   // it holds two blocks before it asks
         return call_end(group_joined(ext4_dir_rm(path_a), 0), true);
@@ -1540,13 +1588,19 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
         return err;
     if (is_long) {
         err = to_background();
+        if (err == FS_NOSPC && !ro) {           // a full card: one step makes the room
+            err = cut_step(at.ino);
+            if (err == FS_OK)
+                err = to_background();
+        }
         if (err != FS_NOSPC || ro)
             return err;
-        // A full card: no name to spare, so the file goes in this call, as lwext4 removes it.
+        // Still no name to spare (no inode for the directory): the file goes in this call.
+        err = cut_path_steps();
+        if (err != FS_OK)
+            return err;
     }
     call_start();
-    if (is_long)                                // the full card's case: steps of its own
-        return call_end(ext4_fremove(path_a), true);
     group_join(GROUP_FREES, FS_EXT4_RESERVE_JOIN);
     return call_end(group_joined(ext4_fremove(path_a), 0), true);
 }
@@ -1651,11 +1705,13 @@ static fs_err_t e_replace(const fs_cred_t *who, const char *from, const char *to
 }
 
 // The first file in the removal directory: its inode, into `ino`, and its path, into `path_a`;
-// *ino 0 when there is none. Left there, so that one entry can't hold up the rest: directories
-// (the backend puts none there) and files whose flags keep them from being cut (set since they
-// were queued, by another system).
-static fs_err_t rm_first(uint32_t *ino) {
+// *ino 0 when there is none; `dir`, an empty directory. Left there, so that one entry can't hold up
+// the rest: directories with entries (the backend puts none there) and what its flags keep
+// from being cut (set since it was queued, by another system). A directory is read whole to see
+// that it is empty, once: nothing can be made in it there (rm_empty).
+static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
     *ino = 0;
+    *is_dir = false;
     uint32_t dir = 0;
     uint8_t type = 0;
     call_start();
@@ -1672,50 +1728,140 @@ static fs_err_t rm_first(uint32_t *ino) {
         if (r == ENOENT)
             return call_end(EOK, false);
         err = call_end(r, true);
-        if (err != FS_OK || type == EXT4_DE_DIR || !strcmp(name, ".") || !strcmp(name, "..") ||
+        if (err != FS_OK || !strcmp(name, ".") || !strcmp(name, "..") ||
             !fs_name_listable(name))             // a name with '/' is no file of /.rm's
             continue;
-        uint64_t mapped = 0, size = 0;
+        bool dir_entry = type == EXT4_DE_DIR;
+        if (dir_entry && e != rm_empty) {
+            err = dir_empty(e);
+            if (err == FS_NOTEMPTY) {
+                err = FS_OK;
+                continue;
+            }
+            if (err != FS_OK)
+                return err;
+            rm_empty = e;
+        }
+        uint64_t mapped = 0, size = 0, step = 0;
         uint32_t links = 0;
         bool fixed = false;
         call_start();
-        err = call_end(inode_reach(e, &mapped, &size, &links, &fixed), true);
+        err = call_end(inode_reach(e, 0, &mapped, &size, &links, &fixed, &step), true);
         if (err == FS_OK && !fixed) {
             memcpy(path_a, head, sizeof head - 1);
             *ino = e;
+            *is_dir = dir_entry;
             return FS_OK;
         }
     }
     return err;
 }
 
-// One step: the first file in the removal directory cut by FS_EXT4_STEP, or removed when that
-// is all it has left. Blocks more than a step past the file's size are damage: lwext4 would free
-// them in one transaction (a size under a step), or not at all (a size of 0), so the card goes
-// read-only (decision 34) rather than either.
-static fs_err_t rm_step(uint32_t ino) {
-    uint64_t mapped = 0, size = 0;
+// One step of file `ino`, which `path_a` names: cut as far as one transaction may, or `last` set
+// and nothing done when that is all it has left. Blocks more than a step past the file's size are
+// damage: lwext4 would free them in one transaction (a size under a step), or not at all (a size
+// of 0), so the card goes read-only (decision 34) rather than either.
+static fs_err_t one_step(uint32_t ino, bool *last) {
+    uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
     bool fixed = false;
+    *last = false;
     call_start();
-    fs_err_t err = call_end(inode_reach(ino, &mapped, &size, &links, &fixed), true);
+    fs_err_t err = call_end(inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step), true);
     if (err != FS_OK)
         return err;
     call_start();
-    bool cut = links == 1 && mapped > FS_EXT4_STEP;
-    if (cut && size <= mapped - FS_EXT4_STEP)
+    if (links == 1 && mapped > FS_EXT4_STEP && size <= mapped - FS_EXT4_STEP)
         return call_end(EIO, true);
-    if (!cut)
-        return call_end(ext4_fremove(path_a), true);
+    if (links != 1 || !step) {
+        *last = true;
+        return call_end(EOK, false);
+    }
+    call_reserve = FS_EXT4_RESERVE_JOIN;        // a step can take more than FS_EXT4_RESERVE
     ext4_file f;
     int r = ext4_fopen2(&f, path_a, O_RDWR);
     if (r == EOK) {
-        r = ext4_ftruncate(&f, mapped - FS_EXT4_STEP);
+        r = ext4_ftruncate(&f, step);
         int c = ext4_fclose(&f);
         if (r == EOK)
             r = c;
     }
     return call_end(r, true);
+}
+
+// The steps of a cut of `f` to `to` but the last, each a call of its own: it asks for a step's
+// whole reserve, and a refusal between two leaves a shorter file and the card writable. lwext4's
+// own steps, inside one call, may ask only for less (trans_hook()).
+// Blocks still there past where the last step cut are damage no step frees.
+static fs_err_t cut_steps(ext4_file *f, uint64_t to) {
+    for (uint64_t last = UINT64_MAX;;) {
+        uint64_t mapped = 0, size = 0, step = 0;
+        uint32_t links = 0;
+        bool fixed = false;
+        call_start();
+        fs_err_t err = call_end(inode_reach(f->inode, to, &mapped, &size, &links, &fixed, &step),
+                                true);
+        if (err != FS_OK || fixed)
+            return err;
+        if (mapped > last) {
+            call_start();
+            return call_end(EIO, true);
+        }
+        if (step <= to)
+            return FS_OK;
+        last = step;
+        call_start();
+        call_reserve = FS_EXT4_RESERVE_JOIN;
+        err = call_end(ext4_ftruncate(f, step), true);
+        if (err != FS_OK)
+            return err;
+    }
+}
+
+// The same of the file `path_a` names, on its way to nothing.
+static fs_err_t cut_path_steps(void) {
+    ext4_file f;
+    call_start();
+    fs_err_t err = call_end(ext4_fopen2(&f, path_a, O_RDWR), true);
+    if (err != FS_OK)
+        return err;
+    err = cut_steps(&f, 0);
+    ext4_fclose(&f);
+    return err;
+}
+
+// A long file's first step, on a card too full to move it: the space it frees is there when
+// this returns.
+static fs_err_t cut_step(uint32_t ino) {
+    bool last;
+    return one_step(ino, &last);
+}
+
+// The removal directory's first entry, `ino` at `path_a`: its next step, or its removal.
+static fs_err_t rm_step(uint32_t ino, bool is_dir) {
+    fs_err_t err;
+    if (is_dir) {
+        uint64_t mapped = 0, size = 0, step = 0;
+        uint32_t links = 0;
+        bool fixed = false, more = false;
+        call_start();
+        err = call_end(inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step), true);
+        if (err != FS_OK)
+            return err;
+        call_start();
+        if (size <= 2 * (uint64_t)block_size) { // what ext4_dir_cut() leaves
+            rm_empty = 0;
+            return call_end(ext4_dir_rm(path_a), true);
+        }
+        call_reserve = FS_EXT4_RESERVE_JOIN;
+        return call_end(ext4_dir_cut(MP, ino, &more), true);
+    }
+    bool last;
+    err = one_step(ino, &last);
+    if (err != FS_OK || !last)
+        return err;
+    call_start();
+    return call_end(ext4_fremove(path_a), true);
 }
 
 static fs_err_t e_background(bool *more) {
@@ -1735,14 +1881,15 @@ static fs_err_t e_background(bool *more) {
         return FS_OK;
     }
     uint32_t ino = 0;
-    fs_err_t err = rm_first(&ino);
+    bool is_dir = false;
+    fs_err_t err = rm_first(&ino, &is_dir);
     if (err == FS_OK && !ino) {
         rm_pending = false;
         *more = false;
         return FS_OK;
     }
     if (err == FS_OK)
-        err = rm_step(ino);
+        err = rm_step(ino, is_dir);
     // A step fails only for memory, the card (failed, or gone), or a full card's room; any other
     // answer is an entry no step will remove (a name typed as a file on a directory, ...): damage,
     // found in a call that writes (decision 34), and the queue would stop at it for good.
@@ -1989,6 +2136,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     group_held = false;
     group_late = false;
     rm_pending = true;                          // the first fs_background() looks
+    rm_empty = 0;
     rm_refused = rm_wait = 0;
     if (++card_gen == 0)
         card_gen = 1;
