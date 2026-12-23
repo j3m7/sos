@@ -429,8 +429,8 @@ people with step 4.
 - **Host:** `lua_mem` over an arena (the limit, a block that grows to half the arena,
   fragmentation, the end of a script); the region table as a pure function, in both its forms
   (§5.5: aligned, sorted, never overlapping, adjacent ranges, each range's permissions);
-  `lua_opts` with `-s`; the fault record's wording; core 0's checks against a forged length, path, ring index and task state;
-  with §5.3 B, the conversions against the host's, fuzzed.
+  `lua_opts` with `-s`; the fault record's wording; core 0's checks against a forged length, path,
+  ring index and task state; with §5.3 B, the conversions against the host's, fuzzed.
 - **dev-3, test build, under the MPU:**
   - each of §5.5's provoked faults ends the script with the right address and leaves SSH
     sessions up; so do a panic, an assertion and a canary on core 1;
