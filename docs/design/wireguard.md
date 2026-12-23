@@ -1,9 +1,9 @@
 # WireGuard: design note
 
 Status (2026-12-23): phases 1 to 3 are written and host tested. The firmware has the tunnel when built
-with `-DSOS_FEATURE_WIREGUARD=ON`; nothing here has run on a board. The queue results come from a
-host prototype, the CPU figures from instruction counts; §3 says how far each can be trusted. §8
-lists what the user has decided and still has to.
+with `-DSOS_FEATURE_WIREGUARD=ON`, and it has run on one board, a Pico Plus 2 W (§3.4). The queue
+results come from a host prototype, the CPU figures from instruction counts; §3 says how far each
+can be trusted. §8 lists what the user has decided and still has to.
 
 ## 1. Goal and scope
 
@@ -86,6 +86,28 @@ charged 0.35 ms. One run per cell, KB/s received:
   20 ms. lwIP keeps what the queue refuses and tries again.
 - The host's Wi-Fi, SD card and TLS costs are zero, so these compare settings; they do not
   predict the board's speed.
+
+### 3.4 On a board
+
+A Pico Plus 2 W at 218 MHz, Release build with the test commands, 2026-12-23, against Linux's
+WireGuard on the same LAN:
+
+| Case | Result |
+|---|---|
+| Ping, 200, tunnel and direct | 7.8 ms and 7.0 ms on average; none and 2 lost |
+| `httpd` sends 2 MB, two runs each | tunnel 111 and 144 KB/s, direct 161 and 129 KB/s |
+| `fetch` of 2 MB to the card through the tunnel, one run | about 360 KB/s, hash right |
+| The main loop during that `fetch` | the tunnel took 20 % of it, 2.0 ms a pass, 8.0 ms at most |
+| Packets lost to a full queue | none |
+| Heap while on | 21.9 KB more |
+| Main stack peak | 3,700 of 8,192 bytes |
+| Two new sessions during 165 pings, one a second | 1 ping lost, not beside a new session |
+| Wi-Fi link dropped; `wifi connect` | answered again after 4.8 s; 5.6 s |
+| Reboot | answered again about 13 s later, 1 s after Wi-Fi joined |
+| Settings, the board's configuration too | kept over a reboot |
+
+An SSH login through the tunnel works (the user). Not tried: a Pico 2 W or 150 MHz, a peer across
+the internet, and a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
 
 ## 4. Cost
 
@@ -236,8 +258,8 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
 
 | Risk | How it is settled |
 |---|---|
-| Cycles per instruction, flash cache misses | phase 0, on a board |
-| Main loop held for tens of ms by other work | measured in phase 4; §3.3 shows the effect |
+| Cycles per instruction, flash cache misses | §3.4 at 218 MHz; not timed per packet |
+| Main loop held for tens of ms by other work | §3.4: no packet lost during a `fetch`; §3.3 shows the effect |
 | 22 KB beside three SSH sessions and `mail sync` | it takes its memory at the start and leaves the heap's reserve, or waits |
 | lwIP's 12 receive buffers and 32 KB heap shared with TCP | `wifi stats` in phase 4 |
 
@@ -248,8 +270,8 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
 | 0 | A test build that times a packet and an X25519, and reads the stack | yes |
 | 1 | `wg_proto.c`, host tests, the kernel interoperation test, a fuzzer: **written** | no |
 | 2 | Queues, interface, `wg_if_poll()`; host test with lwIP and the kernel: **written** | no |
-| 3 | The feature records (§5.5), `wg` command, memory check, man page: **written**, not run | to finish |
-| 4 | Board runs: SSH and SFTP through the tunnel, reconnects, a night of rekeys | yes |
+| 3 | The feature records (§5.5), `wg` command, memory check, man page: **written** | done |
+| 4 | Board runs: login, reconnects, renewals **done** (§3.4); SFTP and a Pico 2 W to do. No overnight run (the user, 2026-12-23) | yes |
 
 Phases 1 and 2 don't depend on phase 0: its numbers affect the queue sizes and whether the
 assembly goes in, not the structure.
