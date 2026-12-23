@@ -293,10 +293,10 @@ Each ends with something that can be judged, and a reason to stop.
 1. **lua-arena.md's steps 1 to 4.**
 2. **The box** (§4), in test builds, with small hand-made programs and only `exit` and `write`.
    Programs that try to get out, one per way: read core 0's memory, the flash, a peripheral, the
-   MPU; branch to Non-secure code, in
-   both parts of the boot ROM; make the runner's own supervisor calls; drive a pin through the coprocessor; run their data; overflow
-   the stack; point the stack at core 0 and wait for an interrupt; loop for ever; pass bad
-   pointers; use the floating point unit and exit.
+   MPU; branch to Non-secure code, in both parts of the boot ROM; make the runner's own supervisor
+   calls; drive a pin through the coprocessor; run their data; overflow the stack; point the stack
+   at core 0 and wait for an interrupt; loop for ever; pass bad pointers; use the floating point
+   unit and exit.
    *Stop if* any of them does anything but end itself.
 3. **System calls, the loader, the library, the shell** (§5 to §8). Programs built on the PC.
    *Measured:* a system call's cost, a program's start, core 0's slowdown beside one.
