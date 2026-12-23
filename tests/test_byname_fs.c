@@ -143,7 +143,7 @@ static void dir(const char *path, unsigned mode, uint16_t uid) {
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
 
 static byname_kind_t look(const char *word, int nwords) {
-    return shell_byname(&sh, word, nwords, path, sizeof(path), msg, sizeof(msg));
+    return shell_byname(&sh, word, nwords, path, sizeof(path), NULL, msg, sizeof(msg));
 }
 
 #define LUA "#!/sys/bin/lua\nprint(1)\n"
@@ -325,7 +325,7 @@ TEST(a_word_that_cannot_be_a_name_does_not_touch_the_card) {
     CHECK_EQ(look("a b", 0), BYNAME_NOT);
     CHECK_EQ(look("caf\xc3\xa9", 0), BYNAME_NOT);
     CHECK_EQ(mount_asks, 0);
-    CHECK(shell_byname(NULL, "x", 0, path, sizeof(path), msg, sizeof(msg)) == BYNAME_NOT);
+    CHECK(shell_byname(NULL, "x", 0, path, sizeof(path), NULL, msg, sizeof(msg)) == BYNAME_NOT);
 }
 
 // --- which, Tab and help ------------------------------------------------------------------------

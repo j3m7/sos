@@ -161,7 +161,8 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   table knows is looked for as a file (`byname.c`, pure C, host tested; the card behind
   callbacks, `files/byname_fs.c` over the file layer as the shell's user): in `/home/<name>/bin`
   then `/var/bin` (root's shell and one with no user: `/var/bin`), or the file a word with a
-  `/` names. The file's first line (`#!/sys/bin/lua`, or none) says Lua or `sh`, and
+  `/` names. The file's first line (`#!/sys/bin/lua`, perhaps with `-p` and `-m <size>`, or none)
+  says Lua or `sh`, and
   `byname_run()` in `shell_core.c`, a frame of its own entered only for an unknown word, turns
   the line into `lua <path> <words>` or `sh <path>` and runs it again through `shell_execute()`.
   The four places that said "unknown command" call `execute()`, which does both. The same lookup

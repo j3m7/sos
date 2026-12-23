@@ -184,13 +184,14 @@ static bool no_card(void) {
 }
 
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
-                           char *msg, size_t msize) {
+                           lua_opts_t *opts, char *msg, size_t msize) {
     if (!sh || !word || (!strchr(word, '/') && !byname_name_ok(word)))
         return BYNAME_NOT;                      // not a name: the card isn't looked at
     if (no_card())
         return BYNAME_NOT;
     lookup_t l = {.sh = sh, .who = files_cred(sh)};
-    return byname_find(word, search_user(&l), nwords, &card, &l, path, psize, msg, msize);
+    return byname_find(word, search_user(&l), nwords, &card, &l, path, psize, opts, msg,
+                       msize);
 }
 
 // `which` (shell_core.c's weak default says "not found" for builds without the card's side).
@@ -218,8 +219,8 @@ __attribute__((noinline)) bool shell_byname_lua_app(shell_t *sh, const char *wor
         return false;
     char msg[1];
     lookup_t l = {.sh = sh, .who = files_cred(sh)};
-    bool lua = byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), msg,
-                           sizeof(msg)) == BYNAME_LUA;
+    bool lua = byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), NULL,
+                           msg, sizeof(msg)) == BYNAME_LUA;
     heap_release(HEAP_FILES, s);
     return lua;
 }

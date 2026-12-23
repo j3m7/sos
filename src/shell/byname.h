@@ -5,7 +5,7 @@
 // they are looked for, and what a file's first line says it is. A first word that no command table
 // knows is looked for as a file in the caller's `bin` directories; the first regular file found
 // is read for its first line (`#!/sys/bin/lua` is Lua, no `#!` is a shell script), and the line
-// becomes `lua <file> <words>` or `sh <file>`.
+// becomes `lua [-p] [-m <size>] <file> <words>`, with the options of the first line, or `sh <file>`.
 //
 // Pure C over two callbacks: the card is behind byname_card_t (files/byname_fs.c implements it over
 // the file layer, as the shell's user; the host tests fake it).
@@ -17,6 +17,7 @@
 #include <stddef.h>
 
 #include "core/cardpaths.h"
+#include "lua/lua_opts.h"
 
 #define BYNAME_NAME_MAX 32          // bytes in a name
 #define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
@@ -53,12 +54,15 @@ bool byname_name_ok(const char *word);
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
 // the end of the file was read): BYNAME_LUA for a first line of `#!`, spaces or tabs,
-// "/sys/bin/lua", spaces or tabs, an optional CR, and then LF or the end of the file; BYNAME_SH
-// for a file that doesn't start with `#!`; BYNAME_REFUSED for any other `#!` line (options after
-// the path, another interpreter, a line over BYNAME_HEAD_MAX bytes), with `shown` (`size` bytes) the
+// "/sys/bin/lua", `lua`'s options before a script (lua_opts.h: -p, -m <size>) if any, between spaces
+// or tabs, an optional CR, and then LF or the end of the file, with the options in *opts (NULL: not
+// wanted; zeroed for the other kinds); BYNAME_SH for a file that doesn't start with `#!`;
+// BYNAME_REFUSED for any other `#!` line (other or wrong options, another interpreter, a line over
+// BYNAME_HEAD_MAX bytes), with `shown` (`size` bytes) the
 // first BYNAME_SHOW_MAX bytes after the `#!` and its blanks, up to the end of the line, any byte
 // that isn't printable ASCII shown as '?'. `shown` is "" for the other two.
-byname_kind_t byname_first_line(const char *head, size_t n, char *shown, size_t size);
+byname_kind_t byname_first_line(const char *head, size_t n, lua_opts_t *opts, char *shown,
+                                size_t size);
 
 // The card, for byname_find(). `ctx` is the caller's.
 typedef struct {
@@ -94,9 +98,11 @@ typedef struct {
 // working directory; any other that passes byname_name_ok() is looked for in the directories,
 // never the working directory, and the first regular file of that name wins whether or not it may
 // run. `path` (`psize` bytes, BYNAME_PATH_MAX is enough) gets the file's absolute path for
-// BYNAME_SH and BYNAME_LUA; `msg` (`msize` bytes) the reason for BYNAME_REFUSED.
+// BYNAME_SH and BYNAME_LUA, and *opts (NULL: not wanted) the first line's options for BYNAME_LUA;
+// `msg` (`msize` bytes) the reason for BYNAME_REFUSED.
 byname_kind_t byname_find(const char *word, const char *user, int nwords, const byname_card_t *card,
-                          void *ctx, char *path, size_t psize, char *msg, size_t msize);
+                          void *ctx, char *path, size_t psize, lua_opts_t *opts, char *msg,
+                          size_t msize);
 
 // What `which` says of `word`, a word that no command table knows (the caller says "built-in" for
 // those): the lookup of byname_find() for a caller with `user`'s bin (NULL: /var/bin alone), and
