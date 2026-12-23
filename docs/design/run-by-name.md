@@ -101,17 +101,20 @@ read fails here, with the file system's reason):
 
 | First line | Runs as |
 |---|---|
-| `#!/sys/bin/lua` | `lua <file> <words...>` |
+| `#!/sys/bin/lua`, with `-p` and `-m <size>` or without | `lua [-p] [-m <size>] <file> <words...>` |
 | no `#!` | `sh <file>`; words after the name are refused: `backup: a shell script takes no words` (`sh` has no arguments, `man sh`) |
-| any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)` |
+| any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)` |
 
-- **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, any spaces or tabs, an optional CR,
-  then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
+- **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, `-p` and `-m <size>` or neither (below),
+  any spaces or tabs, an optional CR, then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A
   first line longer than 64 bytes is an unknown interpreter (the message shows the first 40).
   The read takes 65 bytes, so as to see the end of a line of exactly 64: that one is accepted,
   and only a longer one refused.
-  Options after the path (`#!/sys/bin/lua -m 512K`) are refused for now; a later step may allow
-  `-m` and `-p`. There is no `env`.
+  Between the path and the end may come `-p` and `-m <size>`, read by the `lua` command's own
+  parser (`lua_opts_take()`; added 2026-12-22): an app that needs PSRAM or more than 128 KB couldn't
+  otherwise be started by its name, since `sos.input` and `sos.screen` don't work under an `sh`
+  script. They give nothing a user couldn't type. Any other option or a wrong size makes the line an
+  unknown interpreter. There is no `env`.
 - **Only known interpreters.** `#!` names an interpreter of the firmware's by the path of its gate
   (groups.md §5); `#!/home/alice/mylua` is refused like any other.
 - **A Lua file without the line runs as a shell script** and stops at its first line ("unknown
@@ -123,10 +126,10 @@ read fails here, with the file system's reason):
   and read (`may_run()` in `lua_host.c`; `script_fs.c` for `sh`), `arg[0]` and `...`, Ctrl-C,
   `>`, `time`, `&`, jobs, the script's own directory in front of `package.path`, `lua ps`.
   Patterns after the name arrive as typed, as they do for `lua` (`man lua`).
-- **The rewritten words live in a function of their own** (`SHELL_WORDS_MAX + 2` pointers and
+- **The rewritten words live in a function of their own** (`SHELL_WORDS_MAX + 5` pointers and
   the path), entered only for an unknown word, so no command's start carries them (#918;
-  `user-commands` D4): room for a full line of `SHELL_WORDS_MAX` words, the one word the long
-  form adds, and the closing NULL.
+  `user-commands` D4): room for a full line of `SHELL_WORDS_MAX` words, the words the long
+  form adds (one, and three for the options), and the closing NULL.
 - **Lua skips the line.** `load_script()` loads with `luaL_loadbufferx()` (`lua_core1.c`), which,
   unlike `luaL_loadfilex()`, doesn't skip a first line starting with `#`. The text is a Lua
   string, not to be changed in place, and copying it costs up to the file's size in the
@@ -269,7 +272,7 @@ return main(...)
 - Code: the lookup and first-line reader (pure C, host tested, with the card behind a callback),
   the rewrite in its own frame, the hooks of §5, `which`, Tab and `help`, and the loader's line
   blanking. The `user-commands` branch did a smaller version in about 900 lines with its tests.
-- RAM: nothing kept. The rewrite's frame (`SHELL_WORDS_MAX + 2` pointers and a path) exists only
+- RAM: nothing kept. The rewrite's frame (`SHELL_WORDS_MAX + 5` pointers and a path) exists only
   while a by-name line starts.
 
 ## 11. Tests

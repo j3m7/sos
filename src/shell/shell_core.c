@@ -1014,9 +1014,11 @@ static void pipe_resume(shell_t *sh) {
 // What the lookup said of `argv[0]`, with a refusal said and the line marked failed. Its own
 // frame, the path and the refusal's words, gone before the line runs.
 static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc, char **argv,
-                                                           char *path, size_t size) {
+                                                           char *path, size_t size,
+                                                           lua_opts_t *opts) {
     char msg[BYNAME_MSG_MAX];
-    byname_kind_t kind = shell_byname(sh, argv[0], argc - 1, path, size, msg, sizeof(msg));
+    byname_kind_t kind = shell_byname(sh, argv[0], argc - 1, path, size, opts, msg,
+                                      sizeof(msg));
     if (kind == BYNAME_REFUSED) {
         shell_eprintf(sh, "%s\n", msg);
         shell_job_failed(sh);
@@ -1026,25 +1028,35 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
-// it was refused after saying why. The line becomes `lua <path> <words>` or `sh <path>` and goes
+// it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
+// the options of the script's first line (-p, -m <size>), or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). Room for a full line of SHELL_WORDS_MAX words, the one word the long form
-// adds, and the closing NULL.
+// start (#918). Room for a full line of SHELL_WORDS_MAX words, the words the long form
+// adds (one, and the options' three at most), and the closing NULL.
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
     char path[BYNAME_PATH_MAX];
-    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path));
+    lua_opts_t opts;
+    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), &opts);
     if (kind == BYNAME_NOT)
         return false;
     if (kind == BYNAME_REFUSED)
         return true;
     char runner[4];
     snprintf(runner, sizeof(runner), "%s", kind == BYNAME_LUA ? "lua" : "sh");
-    char *v[SHELL_WORDS_MAX + 2];
+    char dash_p[] = "-p", dash_m[] = "-m", limit[12];
+    char *v[SHELL_WORDS_MAX + 5];
     int n = 0;
     v[n++] = runner;
+    if (kind == BYNAME_LUA && opts.psram)
+        v[n++] = dash_p;
+    if (kind == BYNAME_LUA && opts.limit) {
+        snprintf(limit, sizeof(limit), "%lu", (unsigned long)opts.limit);
+        v[n++] = dash_m;
+        v[n++] = limit;
+    }
     v[n++] = path;
     if (kind == BYNAME_LUA) {                   // a shell script has been told it takes no words
         if (argc > SHELL_WORDS_MAX) {           // expanded past what a line holds
@@ -1099,9 +1111,9 @@ bool shell_is_builtin(const char *name) {
 }
 
 __attribute__((weak)) byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords,
-                                                 char *path, size_t psize, char *msg,
-                                                 size_t msize) {
-    (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)msg, (void)msize;
+                                                 char *path, size_t psize, lua_opts_t *opts,
+                                                 char *msg, size_t msize) {
+    (void)sh, (void)word, (void)nwords, (void)path, (void)psize, (void)opts, (void)msg, (void)msize;
     return BYNAME_NOT;
 }
 
@@ -3446,7 +3458,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
         while (i + 1 + nwords < w->n && w->v[i + 1 + nwords])
             nwords++;
         char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
-        switch (shell_byname(sh, name, nwords, path, sizeof(path), msg, sizeof(msg))) {
+        switch (shell_byname(sh, name, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
         case BYNAME_LUA:
             return NULL;
         case BYNAME_SH:

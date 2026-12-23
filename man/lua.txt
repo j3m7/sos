@@ -57,7 +57,9 @@ DESCRIPTION
     A script runs by its name ('man intro'): a file in /home/<you>/bin or
     /var/bin, marked to run ('chmod +x'), whose first line is
     '#!/sys/bin/lua', is run by typing its name and the words, as
-    'lua <file> <arg>...' ('plot data.csv 10'). A first line that starts
+    'lua <file> <arg>...' ('plot data.csv 10'). The line may give -p and
+    -m <size> ('#!/sys/bin/lua -p -m 4M'), for a script that needs them
+    when it is run by its name. A first line that starts
     with '#!' is taken as a comment, in a script started by 'lua <file>'
     too, and the line numbers in messages stay the file's; only '#!': a
     first line '#[[' or '# note' is a syntax error, as in any Lua chunk.
