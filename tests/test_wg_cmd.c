@@ -300,9 +300,10 @@ TEST(status) {
     IP4_ADDR(&st.endpoint, 203, 0, 113, 7);
     st.t.state = WG_IF_TRYING;
     st.t.tries = 4;
+    st.t.port = 50001;
     CHECK(strstr(type(&alice, NULL), "(203.0.113.7)\n"));
     CHECK(strstr(out, "calling the peer") && strstr(out, "none yet, 4 sent since"));
-    CHECK(strstr(out, "No answer: check"));
+    CHECK(strstr(out, "No answer: check") && strstr(out, "from port: 50001 (UDP)\n"));
     st.t.bad_responses = 1;
     CHECK(strstr(type(&alice, NULL), "another preshared key"));
     CHECK(!strstr(out, "No answer"));

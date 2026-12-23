@@ -93,6 +93,7 @@ static void status(shell_t *sh) {
     wg_forget(&c);
     if (err || !complete || s.t.state == WG_IF_DOWN)
         return;
+    shell_printf(sh, "from port: %u (UDP)\n", s.t.port);
     shell_printf(sh, "handshake: ");
     if (s.t.ever)
         ago(sh, s.now_ms - s.t.session_ms);

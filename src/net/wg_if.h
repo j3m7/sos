@@ -58,6 +58,7 @@ typedef enum {
 
 typedef struct {
     wg_if_state_t state;
+    uint16_t port;                          // our UDP port, for a firewall's rule or its log
     bool ever;                              // a session was made since wg_if_up()
     uint64_t session_ms;                    // when the last one was
     uint32_t tries;                         // handshakes sent since then

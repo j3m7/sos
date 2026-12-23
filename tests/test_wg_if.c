@@ -280,6 +280,7 @@ TEST(first_packet_brings_the_session) {
     drain();
     CHECK_EQ(sent_n, 1);
     CHECK_EQ(stats().state, WG_IF_TRYING);
+    CHECK_EQ(stats().port, sent[0].ip[20] << 8 | sent[0].ip[21]);
     answer_handshake();
     // The keepalive or the waiting packet opens the session; the packet is in one of them.
     size_t n;

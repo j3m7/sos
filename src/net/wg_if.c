@@ -403,6 +403,7 @@ void wg_if_stats(wg_if_stats_t *s, uint64_t now_ms) {
     wg_if_state_t link = check_link(t);
     cyw43_arch_lwip_begin();
     *s = t->stats;
+    s->port = t->pcb->local_port;
     cyw43_arch_lwip_end();
     s->state = link != WG_IF_UP           ? link
                : wg_up(&t->wg, now_ms)    ? WG_IF_UP
