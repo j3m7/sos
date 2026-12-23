@@ -341,26 +341,40 @@ def known_hosts_file(cfg):
 def replace_known(known, name, line):
     """`line` in place of the file's lines for `name`, the old file kept as <known>.old. ssh-keygen
     finds them (hashed names too), but its -R isn't used: it refuses a file with any line it can't
-    read, which ssh itself passes over."""
+    read, which ssh itself passes over. Lines that speak for more than this host stay: @revoked,
+    @cert-authority and names with wildcards."""
     known = os.path.realpath(known)
-    old = b""
+    if os.path.exists(known) and not os.path.isfile(known):
+        return                              # /dev/null: ssh keeps no keys
+    old, found = b"", ""
     os.makedirs(os.path.dirname(known), mode=0o700, exist_ok=True)
     if os.path.exists(known):
         with open(known, "rb") as f:
             old = f.read()
-    found = subprocess.run(["ssh-keygen", "-F", name, "-f", known], capture_output=True,
-                           text=True).stdout if old else ""
-    drop = {int(n) for n in re.findall(r"^# Host .* found: line (\d+)", found, re.M)}
-    lines = [ln for n, ln in enumerate(old.split(b"\n"), 1) if n not in drop]
-    if lines[-1]:                           # no newline after the last: ours would join it
+        with tempfile.NamedTemporaryFile() as copy:     # the numbers are for the bytes read here
+            copy.write(old)
+            copy.flush()
+            p = subprocess.run(["ssh-keygen", "-F", name, "-f", copy.name], capture_output=True,
+                               text=True, errors="replace")
+        if p.returncode not in (0, 1):      # 1: not found
+            raise Stop(f"ssh-keygen couldn't search {known}: {p.stderr.strip()}")
+        found = p.stdout
+    drop = {int(n) for n in re.findall(r"^# Host .* found: line (\d+) *$", found, re.M)}
+    lines = [ln for n, ln in enumerate(old.split(b"\n"), 1)
+             if n not in drop or re.match(rb"\s*(@|[^\s]*[*?])", ln)]
+    if not lines or lines[-1]:              # no newline after the last: ours would join it
         lines.append(b"")
     if old:
         with open(os.open(known + ".old", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
             f.write(old)
+            f.flush()
+            os.fsync(f.fileno())
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(known), prefix=".known_hosts.")
     try:
         with open(fd, "wb") as f:           # made 0600
             f.write(b"\n".join(lines) + line)
+            f.flush()
+            os.fsync(f.fileno())
         if old:
             os.chmod(tmp, os.stat(known).st_mode & 0o777)
         os.replace(tmp, known)

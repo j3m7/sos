@@ -375,6 +375,26 @@ class HostKey(Case):
         self.go(new, new, "y")
         self.assertEqual(self.finds("[board]:2222"), [new])
 
+    def test_what_stays_in_known_hosts(self):
+        with open(os.path.join(self.dir, "old.pub"), encoding="utf-8") as f:
+            key = " ".join(f.read().split()[:2])
+        keep = "".join(f"{who} {key}\n" for who in ("@cert-authority *.lan", "@revoked *",
+                                                     "@revoked b.lan", "*.lan", "b.la?"))
+        os.unlink(self.known)
+        pb.replace_known(self.known, "b.lan", b"b.lan new\n")
+        self.assertEqual(self.read(), "b.lan new\n")
+        for before, after in ((keep + f"b.lan {key}\n", keep), (f"b.lan {key}", ""), ("", ""),
+                              (f"x {key}", f"x {key}\n")):
+            self.write("known_hosts", before)
+            pb.replace_known(self.known, "b.lan", b"b.lan new\n")
+            self.assertEqual(self.read(), after + "b.lan new\n")
+        with open(self.known, "wb") as f:
+            f.write(f"b.lan {key} caf".encode() + b"\xe9\n")
+        pb.replace_known(self.known, "b.lan", b"b.lan new\n")
+        self.assertEqual(self.read(), "b.lan new\n")
+        pb.replace_known("/dev/null", "b.lan", b"b.lan new\n")
+        self.assertFalse(os.path.isfile("/dev/null"))
+
     def test_hashed_names_and_a_line_ssh_keygen_cant_read(self):
         old, new = self.keys
         subprocess.run(["ssh-keygen", "-H", "-f", self.known], check=True, capture_output=True)
