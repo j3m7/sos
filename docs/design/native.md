@@ -6,7 +6,7 @@ datasheet and the compiler's source is folded in. It pins down the work between 
 and the user's goal: compiled programs as a kind of core 1 task, and in the end a C compiler on
 the board that compiles itself. It builds on [lua-arena.md](lua-arena.md) (its §13 lists what the
 two share) and takes the place [groups.md](groups.md) §5 kept for a `native` runtime. §10 has the
-questions for the user; §11 says what is not verified.
+user's answers to its questions; §11 says what is not verified.
 
 ## 1. The goal, and what is not in it
 
@@ -180,7 +180,7 @@ its own frame resumed with the runner's privilege.
 |---|---|---|
 | The program | `exit`; `seal`, if §6 needs it; its arguments and an environment are on its stack at the start | runner |
 | Memory | none: the arena is the program's from the start (§7 on `malloc`) | |
-| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir` | core 0 |
+| Files | `open` (with a mode), `close`, `read`, `write`, `lseek`, `fstat`, `stat`, `access`, `unlink`, `rename`, `mkdir`, `chmod` | core 0 |
 | Directories | `opendir`, `readdir`, `closedir` | core 0 |
 | Terminal | handles 0, 1 and 2: standard input (a pipe, or a line from the person), output, errors; `isatty` | core 0 |
 | Time | `time`, `clock` (microseconds since boot), `sleep` | runner; `time` core 0 |
@@ -200,15 +200,16 @@ standard three.
   writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
   its append and rename aren't POSIX's: the differences are settled call by call.
 - **A program must be able to make a program.** A new file is made 0644, and running one needs its
-  `x` bit. So `open` takes the mode of the file it makes, within what `chmod` would let the same
-  user set (question 7).
+  `x` bit. So `open` takes the mode of the file it makes, under the fixed mask of 022 that every new
+  file and directory gets (permissions.md §3; `mkdir` too). `chmod` changes a mode later, and does
+  what the shell's `chmod` lets the program's user do, no more and no less (question 7).
 - **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
   slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
   tuned.
 - **The numbers and structures are a promise**: programs on the card outlive a firmware update.
   Numbers are never reused, structures carry their size, and an unknown call returns an error.
 - **Not offered:** starting a program, running a shell line (the user decided the same for Lua,
-  #415), network, GPIO, `chmod` and `chown`, signals. Each can be added later by its own
+  #415), network, GPIO, `chown`, signals. Each can be added later by its own
   decision.
 
 ## 6. The program file
@@ -284,9 +285,9 @@ settled with the layout (fs-layout.md).
   same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
   file without `#!` is a shell script, at each place that asks (the pipe, a script's check, `which`).
   The working directory is never searched, so what `cc` just made in it runs as `native hello`.
-- **Like a script otherwise:** Ctrl-C, `&`, pipes, `>`, `time`, and `native ps` and `native stop`,
-  or one command for whatever core 1 runs (question 5). A program's exit status other than 0 fails
-  the command. A pipe joins a program and a built-in command, not two programs or a program and a
+- **Like a script otherwise:** Ctrl-C, `&`, pipes, `>` and `time`; `core1` shows it and `core1 stop`
+  stops it, as whatever core 1 runs (question 5). A program's exit status other than 0 fails the
+  command. A pipe joins a program and a built-in command, not two programs or a program and a
   script: core 1 runs one of them.
 - **The `core1` health check** warns today when a task shows no progress. A native program shows
   none outside its system calls, so its kind says that this is normal.
@@ -296,8 +297,8 @@ settled with the layout (fs-layout.md).
 - **Not at first:** cron and start at boot.
 
 **On a secured board** the firmware is signed and programs on the card are not. That is the point
-of the box: the signature covers the code that enforces it. Whether a secured board allows native
-programs at all is question 2.
+of the box: the signature covers the code that enforces it. A secured board
+allows native programs once phase 2 has passed (question 2).
 
 ## 9. Phases
 
@@ -335,21 +336,34 @@ Each ends with something that can be judged, and a reason to stop.
 The checks of pointers, ELF headers and handles are pure functions, tested and fuzzed on the
 host like the rest of SOS.
 
-## 10. Questions for the user
+## 10. Questions for the user, all answered
 
-1. **Who does a program run as?** *Recommended:* as scripts do: a user's as the user, root's as
-   "nobody". Root then compiles in a directory "nobody" may write, or as a user.
-2. **Does a secured board run native programs?** *Recommended:* yes, behind the gate, root only by
-   default, once phase 2 has passed.
-3. **The compiler:** the TinyCC fork, pinned, without its optimizer at first? *Recommended:* yes.
-4. **Where do the compiler, its library and the example programs live?** *Recommended:* a repo of
-   their own, so SOS's holds the firmware and the call numbers. Where it is public, the LGPL
-   source of the compiler is there with it.
-5. **One command for core 1's task?** `lua ps`, `lua stop` and now `native ps`, `native stop`.
-   *Recommended:* `native ps` and `native stop` first, joined later if it bothers anyone.
+1. **Who does a program run as?** *Decided 2026-12-22:* as scripts do: a user's as the user, root's
+   as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
+2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
+   only by default, and not before phase 2's escape tests have all passed.
+3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
+   optimizer at first. SOS probably carries one small patch, which cuts out the ownership checks of
+   the fork's own C dialect to save memory (§3).
+4. **Where do the compiler, its library and the example programs live?** *Decided 2026-12-22:* in a
+   repo of their own, private at first, made when there is code for it. SOS's repo holds the
+   firmware and the list of calls; a program carries the version it was built for. Whoever gets a
+   built compiler must be able to get its LGPL source, our patch included, so the repo goes public
+   when one is first shared.
+5. **One command for core 1's task?** *Decided 2026-12-22:* yes, since more payloads are to come
+   (MicroPython, say). `core1` shows what runs: its kind, whose it is, for how long, its memory
+   limit if it has one. `core1 stop` asks it to stop, and says so when a card job can't be stopped
+   part way (a format). They replace `lua ps` and `lua stop`, which go. Starting stays with each
+   payload (`lua`, `native`). The rights stay as permissions.md §8 has them for scripts: everyone
+   sees that something runs and whose it is; its path, its arguments and the stop are for its
+   starter and root. It needs nothing of native code, so it can be a step of its own before it.
 6. **Is phase 0 wanted now?** *Answered:* yes, 2026-12-22, and done (§9).
-7. **May a program make an executable file?** *Recommended:* yes, for the user it runs as; that is
-   what a compiler is for. It means any program can, as a Lua script can't today.
+7. **May a program make an executable file?** *Decided 2026-12-22:* yes, with no limits of its own:
+   it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
+   is what a compiler is for. It means any program can, as a Lua script can't today, so one can
+   leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
+   any script: a shell script root runs has root's, a program or Lua script root starts runs as
+   "nobody".
 
 ## 11. Not verified
 
