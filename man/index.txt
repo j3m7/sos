@@ -6,7 +6,7 @@ Messages: who wall chat
 Configuration: config glitch bootkey rootsecret passwd setup hostname user group id key
 Wi-Fi: wifi ping
 Time and TLS: timectl nts tls
-HTTPS: http fetch
+HTTPS: http fetch httpd
 Mail: mail
 Files and SD card: ls cd pwd cat cp mv rm mkdir chmod chown du echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
 Editor: edit

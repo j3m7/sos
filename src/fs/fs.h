@@ -45,7 +45,7 @@ typedef enum {
     FS_NOMEM,                           // the backend could not allocate
     FS_NOCARD,                          // no card, or none mounted
     FS_STALE,                           // the card changed under the handle, or it is closed
-    FS_REVOKED,                         // a reader of a log file that was rotated
+    FS_REVOKED,                         // a reader of a log file that was rotated, or that yields
     FS_CORRUPT,                         // the file system is damaged
     FS_ROFS,                            // over ext4: read-only after an error, until the next
                                         //   mount (decisions 32 and 34)
@@ -111,6 +111,10 @@ extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sourc
 // the boot script), which needs read and execute on it (permissions.md §3, §4): without the execute
 // flag FS_NOEXEC, but only for a caller who may read it. Not with WRITE, CREATE, TRUNC or APPEND.
 #define FS_O_EXEC 0x80u
+// With READ alone: the reader gives way to anyone (ext4.md §4.3). It never makes an open, a remove
+// or a rename FS_BUSY; when one takes the file, its next read or seek is FS_REVOKED, and it can
+// open the name again. For a reader that keeps a file open at a stranger's pace (the web server).
+#define FS_O_YIELD 0x100u
 
 // The modes a create gives, and the mask every mode a call makes goes under (permissions.md §3);
 // there is no call to change the mask. fs_set_mode() widens past it.
@@ -261,6 +265,9 @@ fs_err_t fs_sync(fs_file_t *f);
 // command, `poweroff`, a reboot). FS_NOCARD when nothing is mounted; FS_ROFS while the card is
 // read-only after an error, when nothing more reaches it.
 fs_err_t fs_sync_all(void);
+// fs_sync_all() just before a reset, which ends what isn't on the card: tried whatever the heap
+// has, where fs_sync_all() says FS_NOMEM and leaves it for later.
+fs_err_t fs_sync_for_reset(void);
 fs_err_t fs_close(fs_file_t *f);
 // Closed with this modification time (UTC seconds), for a handle opened to write, written or
 // not; a handle opened only to read closes as fs_close() does.

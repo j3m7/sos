@@ -88,6 +88,7 @@
 #include "files/sdcard.h"
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
+#include "fs/fs.h"
 #include "files/sums.h"
 #include "files/tail.h"
 #include "files/tar.h"
@@ -118,6 +119,9 @@
 #include "tls/tls_cmd.h"
 #if SOS_HAVE_MAIL
 #include "mail/mail_cmd.h"
+#endif
+#if SOS_HAVE_HTTPD
+#include "httpd/httpd_cmd.h"
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -377,6 +381,9 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_MAIL
     mail_help(sh);
 #endif
+#if SOS_HAVE_HTTPD
+    httpd_help(sh);
+#endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
@@ -563,12 +570,13 @@ static void cmd_load_polls(shell_t *sh) {
         ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
     }
     shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
-                     "(%lu held to the gap), net %lu, loop %lu; steps that gave way to typing "
+                     "(%lu held to the gap), web %lu, net %lu, loop %lu; steps that gave way to typing "
                      "%lu\n",
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
                  (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
-                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
+                 (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_HTTPD)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_NET)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_LOOP)], (unsigned long)w->gave_way);
     shell_printf(sh, "%-13s %9s %9s %9s %7s %7s %9s\n", "section", "runs", "avg us", "max us",
                  "slow", "share", "longest");
@@ -2411,7 +2419,7 @@ static void crash_brownout(shell_t *sh) {
             "above the core supply");
 #if SOS_HAVE_FILES
     logfile_flush();
-    (void)sdcard_commit();              // over ext4 the lines wait in the open group until this
+    (void)fs_sync_for_reset();          // over ext4 the lines wait in the open group until this
 #endif
     // Holds the main loop on purpose, as wdog_reboot() does: the lines above reach the console
     // before the reset.
@@ -2436,7 +2444,7 @@ static void crash_canary(shell_t *sh) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "crash canary (test): overrunning a stack buffer");
 #if SOS_HAVE_FILES
     logfile_flush();
-    (void)sdcard_commit();
+    (void)fs_sync_for_reset();
 #endif
     sleep_ms(100);
     fault_test_canary();
@@ -3195,6 +3203,9 @@ static const shell_cmd_t *const command_tables[] = {commands,
 #endif
 #if SOS_HAVE_MAIL
                                                       mail_commands,
+#endif
+#if SOS_HAVE_HTTPD
+                                                      httpd_commands,
 #endif
                                                       NULL};
 

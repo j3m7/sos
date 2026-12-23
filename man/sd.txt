@@ -255,7 +255,7 @@ DESCRIPTION
     unencrypted before stays readable until overwritten. The new card gets
     the directories SOS keeps its data in, /home, /sys and /var (/sys/log,
     /sys/man, /sys/tz, /var/conf/tls, /var/conf/mail, /var/mail, /var/bin,
-    /var/apps, /var/lua/lib, /var/man, /var/inbox and the staging
+    /var/apps, /var/www, /var/lua/lib, /var/man, /var/inbox and the staging
     directories), all root's: /sys/log, the staging directories and
     /var/conf/mail 0700, /var/inbox 1777, the rest 0755 ('ls -l /'); a home
     for each user, /home/<name>, the user's at 0700; and /sys/owners, which

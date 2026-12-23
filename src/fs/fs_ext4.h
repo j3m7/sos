@@ -50,7 +50,8 @@ void fs_ext4_attach(const fs_ext4_device_t *dev);
 typedef enum {
     FS_EXT4_WRITABLE,
     FS_EXT4_RO_WRITE_ERROR,             // a transaction failed partway, or the journal did
-    FS_EXT4_RO_REFUSED_PARTWAY,         // the budget refused a later transaction of a call
+    FS_EXT4_RO_REFUSED_PARTWAY,         // memory ran out inside a transaction, or the budget
+                                        // refused a later one of a call
     FS_EXT4_RO_DAMAGE,                  // damage found inside a call that writes
 } fs_ext4_ro_t;
 fs_ext4_ro_t fs_ext4_read_only(void);
@@ -82,7 +83,8 @@ bool fs_ext4_drained(void);             // the cache was emptied so (the log lin
 uint32_t fs_ext4_removal_refused(void);
 
 // The reserve the budget keeps for one transaction (decision 33): a transaction starts only
-// while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h). Measured over
+// while the bytes lwext4 holds plus this stay within the budget (ext4_mem.h), and the heap can
+// give as much (ext4_mem_heap_room()). Measured over
 // the host workload (tests/test_fs_ext4.c, `--reserve`), from a cold cache (lwext4's clean blocks
 // are given back first when the room is short); see the figure's comment there.
 #define FS_EXT4_RESERVE (48u * 1024u)
@@ -100,6 +102,9 @@ uint32_t fs_ext4_removal_refused(void);
 #define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
 #define FS_EXT4_RESERVE_WRITE (44u * 1024u)
 #define FS_EXT4_RESERVE_INODE (24u * 1024u)
+// What the commit of an open group takes by itself, asked of the heap alone (the budget's part is
+// in the reserve of each call that joined): three blocks of the journal at once and their records.
+#define FS_EXT4_RESERVE_COMMIT (12u * 1024u)
 #define FS_EXT4_SHORT_WRITE   8192u         // a longer write may take blocks from many groups
 
 // --- write grouping (docs/design/ext4.md §16; decisions 35 to 46) -----------------------------
@@ -141,6 +146,9 @@ fs_ext4_group_t fs_ext4_group_get(void);
 // has, or when the device has no clock; UINT32_MAX when no group is open. The card's code asks
 // to be woken then.
 uint32_t fs_ext4_group_wait_ms(void);
+// An open group is past its age because the heap has no room for its commit: tried again an age
+// later. False again once it is committed. The card's code logs it when it becomes true.
+bool fs_ext4_group_late(void);
 
 // Since the mount (kept after the unmount, until the next): groups committed; and what was in
 // groups that were lost when the card went read-only (decision 45): bytes of file data written

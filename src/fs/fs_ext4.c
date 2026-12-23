@@ -158,11 +158,13 @@ static uint32_t dev_failures;
 
 // One call's bookkeeping (call_start(), call_end()).
 static uint32_t call_failures;          // dev_failures at its start
+static uint32_t call_shortages;         // mem_shortages() at its start
 static unsigned call_trans;             // transactions started in it
 static bool call_changed;               // one of them, ended, changed a block
 static bool call_refused_late;          // the budget refused one after a change
 static size_t call_reserve;             // what its transactions may take (group_join())
 static bool call_refusing;              // the device refused writes already at its start
+static bool call_joined;                // it joined a group (group_join())
 
 static char path_a[FS_EXT4_PATH_MAX], path_b[FS_EXT4_PATH_MAX];
 
@@ -241,6 +243,7 @@ static uint64_t group_bytes;            // file data written into the open group
 static uint32_t group_changes;          // the other changes such calls put in it
 static uint32_t group_since;            // ticks_ms() when it opened
 static bool group_freed;                // it holds blocks a delete freed (group_join())
+static bool group_late;                 // its age passed and the heap had no room for its commit
 static bool group_held;                 // one was left open by the last call that joined
 
 static uint32_t clamp(uint32_t v, uint32_t lo, uint32_t hi) {
@@ -276,10 +279,14 @@ uint32_t fs_ext4_group_wait_ms(void) {
     return age >= group.ms ? 0 : group.ms - age;
 }
 
+bool fs_ext4_group_late(void) {
+    return group_late && group_is_open();
+}
+
 // The allocator's reclaim (ext4_mem_reclaim): the clean blocks of lwext4's cache given back, so
-// that a request the budget would refuse is made again once, whatever asks (a read in a call, a
-// journal block in a commit, a transaction's records). Nothing is written here: an allocation
-// can be inside a walk of the journal's lists, which a write would change under it.
+// that a request the budget or the heap would refuse is made again once, whatever asks (a read in
+// a call, a journal block in a commit, a transaction's records). Nothing is written here: an
+// allocation can be inside a walk of the journal's lists, which a write would change under it.
 static void reclaim_cache(void) {
     if (mounted)
         ext4_cache_trim(MP, false);
@@ -296,6 +303,22 @@ static bool room_for(size_t need) {
         ext4_cache_trim(MP, true);
     ext4_mem_stats(&s);
     return s.now <= s.budget && s.budget - s.now >= need;
+}
+
+// The same of the heap (decision 33), its reserve included, as it is now: nothing else on core 0
+// runs until the call's end, but core 1 may allocate.
+static bool heap_room(size_t need) {
+    if (ext4_mem_heap_room(need))
+        return true;
+    if (mounted)
+        ext4_cache_trim(MP, true);
+    return ext4_mem_heap_room(need);
+}
+
+// lwext4's question before a call that doesn't join commits the open group
+// (ext4_trans_group_hook): short of heap for it, the call is refused and the group stays open.
+static int group_hook(void) {
+    return heap_room(FS_EXT4_RESERVE_COMMIT) ? EOK : ENOMEM;
 }
 
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
@@ -346,17 +369,22 @@ typedef enum {
 //
 // The budget: a transaction starts only with the call's `reserve` left (decision 33,
 // trans_hook()). A call that joins starts none, so a group that left less than that is committed
-// here, and the call then starts its own, which asks the hook.
+// here, and the call then starts its own, which asks the hook. With too little heap even for that
+// commit the call doesn't join: lwext4 refuses it at its start (group_hook()), the group kept.
 static void group_join(group_use_t use, size_t reserve) {
     call_reserve = reserve;
+    call_joined = false;
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve);
+        bool short_of = !room_for(reserve) || !heap_room(reserve);
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
-        if ((group_freed && use == GROUP_ALLOCS) || short_of)
+        if ((group_freed && use == GROUP_ALLOCS) || short_of) {
+            if (!heap_room(FS_EXT4_RESERVE_COMMIT))
+                return;
             group_commit();
+        }
     }
     // A group whose commit just failed is gone, and what it held stays counted for
     // go_read_only(), which the call's end reaches.
@@ -364,10 +392,12 @@ static void group_join(group_use_t use, size_t reserve) {
         group_bytes = 0;
         group_changes = 0;
         group_freed = false;
+        group_late = false;
         group_since = dev.ticks_ms ? dev.ticks_ms() : 0;
     }
     if (use == GROUP_FREES)
         group_freed = true;
+    call_joined = true;
     ext4_trans_hold(MP, true);
 }
 
@@ -376,9 +406,10 @@ static size_t write_reserve(size_t n) {
 }
 
 // After the call: `r` is its result, `n` the bytes of file data it wrote. Commits at the size
-// and block limits (the age is fs_background()'s). The result to give call_end().
+// and block limits (the age is fs_background()'s), and when a block came from the heap's reserve,
+// which is not kept past the call. The result to give call_end().
 static int group_joined(int r, size_t n) {
-    if (group.mode == FS_EXT4_GROUP_OFF)
+    if (!call_joined)
         return r;
     ext4_trans_hold(MP, false);
     if (!group_is_open())
@@ -387,7 +418,7 @@ static int group_joined(int r, size_t n) {
     group_bytes += n;                   // also what a write put before the card was full
     if (r == EOK && !n)
         group_changes++;
-    if (group_bytes >= (uint64_t)group.kb * 1024 ||
+    if (ext4_mem_reserve_used || group_bytes >= (uint64_t)group.kb * 1024 ||
         ext4_trans_group_blocks(MP) >= (int)group.blocks) {
         int c = group_commit();
         if (r == EOK)
@@ -411,14 +442,15 @@ static uint32_t time_hook(void) {
 // something: lwext4 starts some that change nothing (a removal's outer one, ext4_dir_rm()'s
 // walk). The mount's trans_changed is the last transaction's until this one starts.
 // A call's later transactions ask for no more than FS_EXT4_RESERVE: the call holds blocks of its
-// own by then, and a refusal there would leave the card read-only.
+// own by then, and a refusal there would leave the card read-only. The heap is asked until the
+// call has changed something, and not after.
 static int trans_hook(void) {
     if (call_trans && ext4_mount_fs(MP)->trans_changed)
         call_changed = true;
     size_t reserve = call_reserve;
     if (call_trans && reserve > FS_EXT4_RESERVE)
         reserve = FS_EXT4_RESERVE;
-    if (!room_for(reserve)) {
+    if (!room_for(reserve) || (!call_changed && !heap_room(reserve))) {
         if (call_changed)
             call_refused_late = true;
         return ENOMEM;
@@ -447,8 +479,36 @@ static void go_read_only(fs_ext4_ro_t why) {
         ext4_trans_group_abort(MP);
 }
 
+// Allocations the budget or the heap refused so far.
+static uint32_t mem_shortages(void) {
+    ext4_mem_stats_t s;
+    ext4_mem_stats(&s);
+    return s.refused + s.failed;
+}
+
+// The end of the layer's call, whatever it returned (fs_leave()): blocks that came from the heap's
+// reserve go back, the cache's clean ones and those that wait for their checkpoint, written first.
+// A group in the reserve was committed (group_joined()). Once the card is read-only the cache
+// goes unwritten, as the first read that needs room would have it (decision 32). A write that
+// fails here is of a block the journal has: the call's result stands, and the next mount puts it
+// home.
+static void e_call_done(void) {
+    if (!ext4_mem_reserve_used)
+        return;
+    ext4_mem_reserve_used = false;
+    if (!mounted)
+        return;
+    ext4_cache_trim(MP, !dev.bd->write_error);
+    if (dev.bd->write_error) {
+        if (!ro)
+            go_read_only(FS_EXT4_RO_WRITE_ERROR);
+        ext4_cache_drain(MP);
+    }
+}
+
 static void call_start(void) {
     call_failures = dev_failures;
+    call_shortages = mem_shortages();
     call_trans = 0;
     call_changed = false;
     call_refused_late = false;
@@ -500,7 +560,8 @@ static fs_err_t call_end(int r, bool writes) {
             drained = true;
             dev.bd->drained = false;
         }
-        go_read_only(FS_EXT4_RO_WRITE_ERROR);
+        bool memory = dev_failures == call_failures && mem_shortages() != call_shortages;
+        go_read_only(memory ? FS_EXT4_RO_REFUSED_PARTWAY : FS_EXT4_RO_WRITE_ERROR);
     } else if (call_refused_late) {
         go_read_only(FS_EXT4_RO_REFUSED_PARTWAY);
     } else if (writes && err == FS_CORRUPT) {
@@ -802,11 +863,20 @@ static fs_err_t stamp(uint32_t ino, int64_t t) {
     return call_end(group_joined(r, 0), true);
 }
 
-// The open group committed, as a call of its own.
-static fs_err_t commit_now(void) {
+// The open group committed, as a call of its own. Too little heap for it: FS_NOMEM with the group
+// still open, and an age that had passed starts again, so that fs_background() isn't asked at
+// every pass. Before a `reset` it is tried all the same.
+static fs_err_t commit_now(bool reset) {
     if (!group_is_open())
         return FS_OK;
     call_start();
+    if (!reset && !heap_room(FS_EXT4_RESERVE_COMMIT)) {
+        if (fs_ext4_group_wait_ms() == 0) {
+            group_late = true;
+            group_since = dev.ticks_ms ? dev.ticks_ms() : 0;
+        }
+        return call_end(ENOMEM, true);
+    }
     return call_end(group_commit(), true);
 }
 
@@ -815,8 +885,8 @@ static fs_err_t commit_now(void) {
 // is that they are there when it returns. Also with no group open: an earlier commit, made at
 // a limit, may be what the driver still holds. A failure is a write that failed: read-only from
 // here, as after any other (decision 32).
-static fs_err_t commit_and_flush(void) {
-    fs_err_t err = commit_now();
+static fs_err_t commit_and_flush(bool reset) {
+    fs_err_t err = commit_now(reset);
     if (err != FS_OK || !dev.flush || dev.flush())
         return err;
     if (dev.bd && !dev.bd->write_error)
@@ -1065,17 +1135,17 @@ static fs_err_t e_sync(fs_file_store_t *s) {
             return err;
         h->written = false;
     }
-    return commit_and_flush();
+    return commit_and_flush(false);
 }
 
 // fs_sync_all(): the same with no handle. Read-only after an error, nothing more reaches the
 // card, and the caller is told so.
-static fs_err_t e_sync_all(void) {
+static fs_err_t e_sync_all(bool reset) {
     if (!mounted)
         return FS_NOCARD;
     if (ro)
         return FS_ROFS;
-    return commit_and_flush();
+    return commit_and_flush(reset);
 }
 
 // While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4).
@@ -1091,7 +1161,7 @@ static fs_err_t e_close(fs_file_store_t *s, const int64_t *mtime) {
     }
     // In the mode where closes commit, a closed file is on the card (decision 36).
     if (group.mode == FS_EXT4_GROUP_CLOSE && !ro && writes(h)) {
-        fs_err_t ce = commit_now();
+        fs_err_t ce = commit_now(false);
         if (err == FS_OK)
             err = ce;
     }
@@ -1653,7 +1723,7 @@ static fs_err_t e_background(bool *more) {
     // A group past its age is committed, whatever the mode is now. Its failure makes the card
     // read-only, and nobody is waiting for the result: the card's code logs it (decision 45).
     if (mounted && !ro && fs_ext4_group_wait_ms() == 0) {
-        fs_err_t err = commit_now();
+        fs_err_t err = commit_now(false);
         if (err != FS_OK)
             return err;
     }
@@ -1841,6 +1911,7 @@ static void let_go(void) {
         registered = false;
     }
     ext4_trans_start_hook = NULL;
+    ext4_trans_group_hook = NULL;
     ext4_mem_reclaim = NULL;
 }
 
@@ -1889,6 +1960,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     registered = true;
     ext4_time_hook = time_hook;
     ext4_trans_start_hook = trans_hook;
+    ext4_trans_group_hook = group_hook;
     ext4_mem_reclaim = reclaim_cache;
     r = ext4_mount(DEV, MP, false);
     if (r == EOK) {
@@ -1915,6 +1987,7 @@ static fs_mount_t e_mount(fs_why_t *why, const char **kind, const char **refusal
     group_changes = 0;
     group_freed = false;
     group_held = false;
+    group_late = false;
     rm_pending = true;                          // the first fs_background() looks
     rm_refused = rm_wait = 0;
     if (++card_gen == 0)
@@ -2010,6 +2083,7 @@ const fs_backend_t fs_ext4_backend = {
     .rename = e_rename,
     .replace = e_replace,
     .background = e_background,
+    .call_done = e_call_done,
     .set_times = e_set_times,
     .time_ok = time_ok,
     .set_mode = e_set_mode,

@@ -981,19 +981,25 @@ static const char *ro_words(fs_ext4_ro_t ro) {
     }
 }
 
-// What the ext4 backend counts, logged from the poll, each once per mount when it starts (the
+// What the ext4 backend counts, logged from the poll, each once per mount when it starts, but the
+// wait for memory each time it begins (the
 // layer never writes the log, §4.6): read-only after an error, the cache dropped unwritten while
 // read-only, a long removal held back, a group of calls lost with the error (decision 45: the
 // calls had returned, and a commit made by the poll has no caller to tell). Looked at before a
 // lost card is settled, so a card that went read-only as it was pulled out still says so.
 static void ext4_logs(void) {
     static fs_card_t seen;                  // the mount the flags below are for
-    static bool ro_logged, drained_logged, held_logged, lost_logged;
+    static bool ro_logged, drained_logged, held_logged, lost_logged, late_logged;
     fs_card_t now = fs_card_id();           // 0 while unmounted: the last mount's state stays
     if (now && now != seen) {
         seen = now;
-        ro_logged = drained_logged = held_logged = lost_logged = false;
+        ro_logged = drained_logged = held_logged = lost_logged = late_logged = false;
     }
+    bool late = fs_ext4_group_late();       // each time it begins, not once a mount
+    if (late && !late_logged)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING, "sd: the last writes wait for free memory to be "
+               "committed; tried again until there is some");
+    late_logged = late;
     fs_ext4_group_stats_t gs = fs_ext4_group_stats();
     if ((gs.lost_bytes || gs.lost_changes) && !lost_logged) {
         // A card goes read-only once per mount, so the loss is whole when it is first seen.

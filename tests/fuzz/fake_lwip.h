@@ -39,6 +39,11 @@ void fake_lwip_reset(bool force);
 // which the server may have refused (fake_conn_open() is then false).
 fake_conn_t *fake_connect(uint32_t ip, uint16_t port);
 
+// The MSS and window the clients that connect from now on offer (fake_lwip_reset(): TCP_MSS and
+// 65535), and a change of them on one connection after accept.
+void fake_client_segments(uint16_t mss, uint16_t window);
+void fake_set_segments(fake_conn_t *c, uint16_t mss, uint16_t window);
+
 // What the client does; delivered at the next interrupt point. Data is split into a chain of
 // `pieces` pbufs (1..4).
 void fake_data(fake_conn_t *c, const uint8_t *data, size_t len, unsigned pieces);
@@ -63,6 +68,10 @@ bool fake_conn_open(const fake_conn_t *c);
 // The connection's last tcp_close() came with less than TCP_WND of window open, which lwIP
 // answers with a reset (data the application never took, or a window not given back).
 bool fake_conn_closed_with_rst(const fake_conn_t *c);
+// The server has shut down its side (tcp_shutdown()) and hasn't closed or reset the rest.
+bool fake_conn_shut(const fake_conn_t *c);
+// The server closed it (tcp_close()) before the client's FIN was in, without having reset it.
+bool fake_conn_left_closing(const fake_conn_t *c);
 // The server reset the connection with tcp_abort() (as opposed to closing it).
 bool fake_conn_aborted(const fake_conn_t *c);
 // The most its receive window may open to: TCP_WND, or what the accept callback held it to.

@@ -95,11 +95,11 @@ void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us)) {
         // __sev(), so the wait returns at once and the bits are checked again.
         uint32_t bits = __atomic_load_n(&wake.bits, __ATOMIC_RELAXED);
         uint64_t now = clock();
-        if (bits & ~WAKE_SSH_PRE) {
+        if (bits & ~WAKE_STRANGERS) {
             st.by_wake++;
             break;
         }
-        // Only a connection that hasn't logged in: not before the gap since its last pass.
+        // Only strangers (SSH before login, the web server): not before the gap since its last pass.
         if (bits && now >= gap_at) {
             gap_at = now + LOOP_GAP_US;
             st.by_wake++;

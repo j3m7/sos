@@ -500,6 +500,11 @@ the caller's only when no group is open or the hold is on; otherwise the truncat
 own, which commits the group first. That commit and the truncation's are both made inside
 `ext4_fopen2()`'s write-back bracket, which is what met the checkpoint fault below.
 
+`ext4_trans_group_hook`, if set, is asked before that commit at a call's start; a result other
+than `EOK` refuses the call and the group stays open. SOS's backend refuses there when the heap
+can't hold the commit. `ext4_trans_abort()` then leaves the group alone: the call has no
+transaction of its own.
+
 What lwext4 doesn't know, and the caller must keep (SOS: `src/fs/fs_ext4.c`): a group that
 holds blocks a removal freed is committed before a call that may allocate. lwext4 frees a block
 in the bitmap at once and file data isn't journalled, so a new file's data written over a
@@ -561,8 +566,10 @@ walk of a transaction (`journal_walk`, set by `jbd_journal_flush_trans()` and
 walk holds the next record of its list, and a write's callback frees records
 (`jbd_trans_end_write()`, and the transaction itself); a clean drop is no danger to it.
 `ext4_block_flush_buf()` puts `dont_shake` back as it found it. `ext4_cache_trim()` does it for a
-mount. SOS's backend calls it from the allocator when the budget would refuse a request
-(`ext4_mem_reclaim`, once, then the request is made again) with `write_home` false, so every
+mount. `ext4_cache_drain()` empties the whole cache unwritten while the device refuses writes, as
+the first read that needs room does (`ext4_block_drain()`, no longer static): SOS calls it when a
+call that used the heap's reserve left the card read-only. SOS's backend calls the trim from the
+allocator when the budget or the heap would refuse a request (`ext4_mem_reclaim`, once, then the request is made again) with `write_home` false, so every
 allocation lwext4 makes (a block read in a call, a journal's block in a commit, a transaction's
 records) gets the clean blocks, and from `room_for()` with `write_home` true, at the start of a
 call or a transaction, before it refuses one or commits a group early (`src/fs/fs_ext4.c`).
