@@ -248,9 +248,12 @@ void clocks_reboot(void) {
 }
 
 unsigned clocks_failed_mhz(void) {
+#if CAN_SET_SYS
     uint8_t s = settings()->sys_clock;
-    return CAN_SET_SYS && running_mhz == CLOCKS_DEFAULT_SYS_MHZ &&
-           clocks_sys_proof(s) == CLOCKS_TRIED ? clocks_sys_mhz(s) : 0;
+    if (running_mhz == CLOCKS_DEFAULT_SYS_MHZ && clocks_sys_proof(s) == CLOCKS_TRIED)
+        return clocks_sys_mhz(s);
+#endif
+    return 0;
 }
 
 // --- the command ---------------------------------------------------------------------------------
