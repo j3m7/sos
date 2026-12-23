@@ -200,8 +200,9 @@ standard three.
   writing. The card pulled out makes each handle stale, as elsewhere. `fs.h` has no `fstat`, and
   its append and rename aren't POSIX's: the differences are settled call by call.
 - **A program must be able to make a program.** A new file is made 0644, and running one needs its
-  `x` bit. So `open` takes the mode of the file it makes, and `chmod` changes a file's mode later.
-  Both do what the shell's `chmod` lets the program's user do, no more and no less (question 7).
+  `x` bit. So `open` takes the mode of the file it makes, under the fixed mask of 022 that every new
+  file and directory gets (permissions.md §3; `mkdir` too). `chmod` changes a mode later, and does
+  what the shell's `chmod` lets the program's user do, no more and no less (question 7).
 - **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
   slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
   tuned.
@@ -360,8 +361,9 @@ host like the rest of SOS.
 7. **May a program make an executable file?** *Decided 2026-12-22:* yes, with no limits of its own:
    it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
    is what a compiler is for. It means any program can, as a Lua script can't today, so one can
-   leave a runnable file among its user's own; run later, that file has the rights of whoever runs
-   it (a shell script run by root has root's).
+   leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
+   any script: a shell script root runs has root's, a program or Lua script root starts runs as
+   "nobody".
 
 ## 11. Not verified
 
