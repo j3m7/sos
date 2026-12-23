@@ -213,6 +213,45 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   `config reset`) there is no network and no trusted key, so no SSH, until `setup` on the
   console or provisioning.
 
+### Backing up the saved configuration
+
+Do this before flashing a release whose notes say that going back loses the saved configuration.
+The copy brings back the settings, trusted keys and console password as they were when you made
+it. It doesn't hold what is on the card.
+
+You need the board on USB and `picotool`. Name the board by its serial (`version` on its
+console). The addresses are the two sectors the configuration is in, and depend on the board:
+
+| Board | From | To |
+|---|---|---|
+| Pico 2 W (4 MB of flash) | `103fd000` | `103ff000` |
+| Pico Plus 2 W (16 MB) | `10ffd000` | `10fff000` |
+
+**Save it,** here on a Pico 2 W. The board restarts into its bootloader and back:
+
+```sh
+picotool save -r 103fd000 103ff000 sos-config.bin -f --ser <serial>
+```
+
+You should see `Wrote 8192 bytes`. Keep the file private: it holds the Wi-Fi password and the
+keys, sealed with a secret that stays on the board.
+
+**Put it back when you go back to the older firmware.** Load the copy first, then flash the older
+firmware. `-F` keeps the board in its bootloader in between, so the newer firmware doesn't start
+and save the configuration again in its own format:
+
+```sh
+picotool load -v --ignore-partitions sos-config.bin -t bin -o 103fd000 -F --ser <serial>
+SOS_FLASH_SERIAL=<serial> tools/flash.sh <the older firmware's sos.bin>
+```
+
+- The copy works only on the board it came from: another board can't open it. It's no use either
+  after that board's whole flash has been erased, unless its root secret is in OTP
+  (`version` says where it is).
+- It replaces everything saved since, so a key removed or a password changed after the copy was
+  made is back to what it was.
+- The older firmware also has to be able to read the card: v0.1.0 can't read an ext4 card.
+
 ### Provisioning
 
 For development and automated tests, a board's whole configuration can be written from this
