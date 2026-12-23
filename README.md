@@ -96,8 +96,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
     never runs with root's rights.
 - **Small:**
-  - The firmware image takes about 2 MB of the Pico 2 W's 4 MB flash.
-  - The shared heap is about 380 KB. Each subsystem's share is shown by `mem` and documented in
+  - The firmware image takes about 2.1 MB of the Pico 2 W's 4 MB flash.
+  - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md). On a Pico Plus 2 W, Lua scripts (`lua -p`), mail sync, archives
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.

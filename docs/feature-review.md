@@ -316,7 +316,7 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     `d1` and `d2`, and `dmesg` has a line saying there was no room to detach.
 19. **[host]** `ssh $B`, then `attach d1`, then `mem`
     You should see: `attach d1` works as in step 12, and `attach` alone also lists `d2`. `mem`
-    has a `shell` line: about 2.3 KB for each login plus 4 KB for each detached shell. Ctrl-C,
+    has a `shell` line: about 4.5 KB for each login plus 4 KB for each detached shell. Ctrl-C,
     then `attach d2`, Ctrl-C, and `logout`: `mem` on the console then shows the `shell` line at 0.
 20. **[ssh]** `lua -e 'print(sos.ssh.status().detached)'`
     You should see: the number of detached shells (0 or more).
@@ -1175,9 +1175,9 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: `cache ok: an unknown board is refused`, 11 combinations built into
-   `build-features/<name>`, no warnings, and their sizes (2026-12-06): about 1.75 MB of code for
-   the full image, 1.55 MB without Lua. It takes a while.
+   You should see: `cache ok: unknown boards and carriers, and MAIL or HTTPD with none, are
+   refused`, 20 combinations built into `build-features/<name>`, no warnings, and their sizes
+   (2026-12-23): about 2.08 MB of code for the full image, 1.86 MB without Lua. It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
    -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF &&
