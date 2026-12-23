@@ -144,7 +144,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -153,7 +153,7 @@ add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byname.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -329,7 +329,7 @@ add_test(NAME pipe_psram COMMAND test_pipe_psram)
 
 # src/shell/byname.c: running a script by its name (docs/design/run-by-name.md): the name filter,
 # the search for each caller, the first line's grammar and the refusals, against a faked card.
-add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c)
+add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c)
 target_include_directories(test_byname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME byname COMMAND test_byname)
 
@@ -2133,7 +2133,7 @@ add_test(NAME script_fs COMMAND test_script_fs)
 # through the file layer over its card in memory (FS_MEM_SRC; over ext4 as its twin): each
 # question as the shell's user, only a regular file counts, no card and a card that isn't adopted.
 add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)

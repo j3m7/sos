@@ -109,9 +109,13 @@ plot data.csv 10                 # runs: lua /home/alice/bin/plot data.csv 10
 plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' work
 ```
 
-- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, spaces or tabs, an optional CR,
-  and the end of the line. `#!/sys/bin/lua -m 512K` and `#!/usr/bin/env lua` are refused
-  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)`), as is a line over
+- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, `lua`'s `-p` and `-m <size>` if the
+  app needs them, spaces or tabs, an optional CR, and the end of the line. `#!/sys/bin/lua -p -m 4M`
+  runs the app as `lua -p -m 4M <file> <words>`: its state in PSRAM, 4 MB of it at most
+  ([Limits and internals](#limits-and-internals)). On a board without PSRAM such an app is refused
+  (`lua: -p needs PSRAM, and this board has none`). The options count when the app is started by
+  its name; `lua <file>` takes its own. Another option, a wrong size and `#!/usr/bin/env lua` are refused
+  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)`), as is a line over
   64 bytes. A file with no `#!` is a shell script, run as `sh <file>`: it takes no words
   (`backup: a shell script takes no words`). So a Lua file without the line stops at its first
   line as a shell script does; the line, not `.lua` in the name, makes it Lua. Call the app

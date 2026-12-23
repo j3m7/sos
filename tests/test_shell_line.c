@@ -793,7 +793,8 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/bn-lua", "#!/sys/bin/lua\nprint(1)\n", false},
     {"/var/bin/bn-sh", "echo hi\n", false},
     {"/var/bin/bn-env", "#!/usr/bin/env lua\nprint(1)\n", false},
-    {"/var/bin/bn-opts", "#!/sys/bin/lua -m 512K\n", false},
+    {"/home/alice/tools/bn-opts", "#!/sys/bin/lua -p -m 512K\n", false},
+    {"/var/bin/bn-badopt", "#!/sys/bin/lua -x\n", false},
     {"/var/bin/bn-mine", "echo the system's\n", false},
     {"/home/alice/bin/bn-mine", "#!/sys/bin/lua\n", false},
     {"/home/alice/bin/bn-hid", "#!/sys/bin/lua\n", false},
@@ -893,13 +894,13 @@ static const char *bn_user(const shell_t *s) {
 }
 
 byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
-                           char *msg, size_t msize) {
+                           lua_opts_t *opts, char *msg, size_t msize) {
     bn_looks++;
     snprintf(bn_word, sizeof(bn_word), "%s", word);
     bn_nwords = nwords;
     if (!bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return BYNAME_NOT;
-    return byname_find(word, bn_user(s), nwords, &bn_card_ops, s, path, psize, msg, msize);
+    return byname_find(word, bn_user(s), nwords, &bn_card_ops, s, path, psize, opts, msg, msize);
 }
 
 size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_name_fn fn, void *arg,
@@ -917,7 +918,7 @@ bool shell_byname_lua_app(shell_t *s, const char *word) {
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
     if (!bn_tab || !bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
-    return byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), msg,
+    return byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg,
                        sizeof(msg)) == BYNAME_LUA;
 }
 
@@ -937,7 +938,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
-    if ((!strcmp(argv[0], "lua") || !strcmp(argv[0], "sh")) && argc >= 2 && bn_at(argv[1])) {
+    int file = 1;                           // past `lua`'s options, as lua_command() goes
+    lua_opts_t lo;
+    if (!strcmp(argv[0], "lua"))
+        CHECK(!lua_opts_take(argc, argv, &file, &lo));
+    if ((!strcmp(argv[0], "lua") || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
         to[0] = '\0';
         for (int i = 0; i < argc; i++)       // each word as it reached the command
@@ -10145,14 +10150,34 @@ TEST(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words) {
     CHECK_EQ(bn_ran_n, 1);                              // nothing more ran
 }
 
+TEST(a_lua_scripts_first_line_gives_luas_options) {
+    bn_as("alice", 1000, "/home/alice");
+    type("tools/bn-opts a -p\r");                       // the words after it stay the script's
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|-p|-m|524288|/home/alice/tools/bn-opts|a|-p"));
+    // A full line of words, the options' three and the runner's one: all arrive.
+    char line[128] = "tools/bn-opts";
+    for (int i = 1; i < SHELL_WORDS_MAX; i++)
+        strcat(line, " w");
+    strcat(line, "\r");
+    type(line);
+    CHECK_EQ(bn_ran_n, 2);
+    CHECK(!strncmp(bn_ran[1], "lua|-p|-m|524288|/home/alice/tools/bn-opts|w", 44));
+    CHECK_EQ(strlen(bn_ran[1]), 42 + 2 * (SHELL_WORDS_MAX - 1));
+    type("say x | tools/bn-opts\r");                    // after a `|` too
+    idle(8);
+    CHECK_EQ(bn_ran_n, 3);
+    CHECK(!strcmp(bn_ran[2], "lua|-p|-m|524288|/home/alice/tools/bn-opts"));
+}
+
 TEST(another_interpreter_is_refused_with_its_line) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-env a\r");
-    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)\n");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)\n");
     CHECK_LACKS("unknown command");
     clear_out();
-    type("bn-opts\r");
-    CHECK_HAS("bn-opts: unknown interpreter '/sys/bin/lua -m 512K' (#!/sys/bin/lua runs Lua)\n");
+    type("bn-badopt\r");
+    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)\n");
     CHECK_EQ(bn_ran_n, 0);
     CHECK(!piped_now());
 }
@@ -10810,6 +10835,7 @@ TEST_MAIN(
     RUN(unknown_command_is_said_on_the_terminal_and_runs_no_stage);
     RUN(a_lua_script_runs_by_its_name_as_lua_with_the_words);
     RUN(a_shell_script_runs_by_its_name_as_sh_and_takes_no_words);
+    RUN(a_lua_scripts_first_line_gives_luas_options);
     RUN(another_interpreter_is_refused_with_its_line);
     RUN(a_user_looks_in_their_bin_then_var_bin_root_in_var_bin_only);
     RUN(a_word_with_a_slash_names_a_file_from_the_working_directory);

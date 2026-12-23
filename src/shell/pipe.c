@@ -890,7 +890,7 @@ static __attribute__((noinline)) int stage_script(shell_t *sh, const words_t *w,
     while (at + 1 + nwords < w->n && w->v[at + 1 + nwords])
         nwords++;
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
-    switch (shell_byname(sh, name, nwords, path, sizeof(path), msg, sizeof(msg))) {
+    switch (shell_byname(sh, name, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
     case BYNAME_LUA:
         return 1;
     case BYNAME_SH:

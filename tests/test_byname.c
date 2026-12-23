@@ -144,9 +144,10 @@ static const char *lua_gate(void *ctx) {
 static const byname_card_t fake = {is_file, head, resolve, list, may_exec, lua_gate};
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+static lua_opts_t opts;                      // what the last lookup or first line gave
 
 static byname_kind_t find(const char *word, const char *user, int nwords) {
-    return byname_find(word, user, nwords, &fake, NULL, path, sizeof(path), msg, sizeof(msg));
+    return byname_find(word, user, nwords, &fake, NULL, path, sizeof(path), &opts, msg, sizeof(msg));
 }
 
 #define LUA_FILE "#!/sys/bin/lua\nprint('x')\n"
@@ -309,14 +310,14 @@ TEST(a_slash_path_that_does_not_fit) {
     memset(name, 'n', BYNAME_NAME_MAX);
     name[BYNAME_NAME_MAX] = '\0';
     char tiny[24];
-    CHECK_EQ(byname_find(name, "alice", 0, &fake, NULL, tiny, sizeof(tiny), msg, sizeof(msg)),
+    CHECK_EQ(byname_find(name, "alice", 0, &fake, NULL, tiny, sizeof(tiny), NULL, msg, sizeof(msg)),
              BYNAME_NOT);
 }
 
 // --- the first line ---------------------------------------------------------------------------
 
 static byname_kind_t first(const char *text, size_t n, char *shown) {
-    return byname_first_line(text, n, shown, BYNAME_SHOW_MAX + 1);
+    return byname_first_line(text, n, &opts, shown, BYNAME_SHOW_MAX + 1);
 }
 
 TEST(a_lua_first_line) {
@@ -330,6 +331,45 @@ TEST(a_lua_first_line) {
     CHECK_EQ(first("#!/sys/bin/lua\r", 15, shown), BYNAME_LUA);
     CHECK_EQ(first("#!/sys/bin/lua  ", 16, shown), BYNAME_LUA);
     CHECK_EQ(first("#!/sys/bin/lua\nprint(1)\n", 24, shown), BYNAME_LUA);
+}
+
+// A first line of `text`, whole; true when it is Lua with these options.
+static bool lua_line(const char *text, bool psram, uint32_t limit) {
+    char shown[BYNAME_SHOW_MAX + 1];
+    return first(text, strlen(text), shown) == BYNAME_LUA && opts.psram == psram &&
+           opts.limit == limit;
+}
+
+TEST(a_lua_first_line_may_give_luas_options) {
+    CHECK(lua_line("#!/sys/bin/lua\n", false, 0));
+    CHECK(lua_line("#!/sys/bin/lua -p\n", true, 0));
+    CHECK(lua_line("#!/sys/bin/lua -m 512K\nprint(1)\n", false, 512u << 10));
+    CHECK(lua_line("#!/sys/bin/lua -p -m 4M\n", true, 4u << 20));
+    CHECK(lua_line("#! \t/sys/bin/lua\t-m  8M \t-p \r\n", true, 8u << 20));
+    CHECK(lua_line("#!/sys/bin/lua -p -m 4M", true, 4u << 20));     // the end of the file
+    char shown[BYNAME_SHOW_MAX + 1];
+    static const char *const bad[] = {
+        "/sys/bin/lua -x", "/sys/bin/lua -m", "/sys/bin/lua -m 9M", "/sys/bin/lua -m 1K",
+        "/sys/bin/lua -m x", "/sys/bin/lua -p -p", "/sys/bin/lua -p -m 4M x",
+        "/sys/bin/lua -p -m 4M -p", "/sys/bin/lua -b", "/sys/bin/lua -p4", "/sys/bin/lua-p",
+        "/sys/bin/lua -e x", "/sys/bin/lua - p", "/sys/bin/lua a b c d e",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char text[BYNAME_READ_MAX];
+        int n = snprintf(text, sizeof(text), "#!%s\n", bad[i]);
+        CHECK_EQ(first(text, (size_t)n, shown), BYNAME_REFUSED);
+        CHECK(!strcmp(shown, bad[i]));
+        CHECK(!opts.psram && !opts.limit);      // a refused line leaves none
+    }
+    CHECK_EQ(first("#!/sys/bin/lua -p\0x\n", 20, shown), BYNAME_REFUSED);  // a NUL ends no word
+    CHECK_EQ(first("#!/sys/bin/lua\0\n", 16, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("#!/sys/bin/lua -p\rx\n", 20, shown), BYNAME_REFUSED);
+    // The options are in the 64 bytes: a size the read may have cut is not taken.
+    char text[BYNAME_READ_MAX + 1];
+    memset(text, ' ', sizeof(text));
+    memcpy(text, "#!/sys/bin/lua", 14);
+    memcpy(text + BYNAME_READ_MAX - 5, "-m 16K", 6);
+    CHECK_EQ(first(text, BYNAME_READ_MAX, shown), BYNAME_REFUSED);
 }
 
 TEST(no_shebang_is_a_shell_script) {
@@ -350,8 +390,6 @@ TEST(any_other_shebang_is_refused) {
     CHECK(!strcmp(shown, "/usr/bin/env lua"));
     CHECK_EQ(first("#!/bin/sh\r\necho\n", 16, shown), BYNAME_REFUSED);
     CHECK(!strcmp(shown, "/bin/sh"));
-    CHECK_EQ(first("#!/sys/bin/lua -m 512K\n", 23, shown), BYNAME_REFUSED);  // options: for now no
-    CHECK(!strcmp(shown, "/sys/bin/lua -m 512K"));
     CHECK_EQ(first("#!/sys/bin/luax\n", 16, shown), BYNAME_REFUSED);
     CHECK_EQ(first("#!/sys/bin/lu\n", 14, shown), BYNAME_REFUSED);
     CHECK_EQ(first("#!/sys/bin/lua\rx\n", 17, shown), BYNAME_REFUSED);       // CR then more
@@ -375,7 +413,7 @@ static byname_kind_t of_length(size_t line, char end) {
     if (n > BYNAME_READ_MAX)
         n = BYNAME_READ_MAX;                    // what the caller's read gives
     char shown[BYNAME_SHOW_MAX + 1];
-    return byname_first_line(text, n, shown, sizeof(shown));
+    return byname_first_line(text, n, &opts, shown, sizeof(shown));
 }
 
 TEST(a_first_line_of_64_bytes_is_read_whole_and_65_is_refused) {
@@ -393,12 +431,12 @@ TEST(a_first_line_of_64_bytes_is_read_whole_and_65_is_refused) {
     text[BYNAME_HEAD_MAX - 1] = '\r';
     text[BYNAME_HEAD_MAX] = '\n';
     char shown[BYNAME_SHOW_MAX + 1];
-    CHECK_EQ(byname_first_line(text, BYNAME_READ_MAX, shown, sizeof(shown)), BYNAME_LUA);
+    CHECK_EQ(byname_first_line(text, BYNAME_READ_MAX, &opts, shown, sizeof(shown)), BYNAME_LUA);
     // A long interpreter line shows its first 40 bytes after the "#!".
     char longline[BYNAME_READ_MAX];
     memset(longline, 'a', sizeof(longline));
     memcpy(longline, "#!", 2);
-    CHECK_EQ(byname_first_line(longline, sizeof(longline), shown, sizeof(shown)), BYNAME_REFUSED);
+    CHECK_EQ(byname_first_line(longline, sizeof(longline), NULL, shown, sizeof(shown)), BYNAME_REFUSED);
     CHECK_EQ(strlen(shown), (size_t)BYNAME_SHOW_MAX);
     CHECK(shown[0] == 'a' && shown[BYNAME_SHOW_MAX - 1] == 'a');
 }
@@ -409,9 +447,9 @@ TEST(what_is_shown_is_printable) {
     CHECK(!strcmp(shown, "/x?[2Jy???" "?"));
     // A small buffer is filled to its size, NUL-terminated.
     char tiny[5];
-    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, tiny, sizeof(tiny)), BYNAME_REFUSED);
+    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, NULL, tiny, sizeof(tiny)), BYNAME_REFUSED);
     CHECK(!strcmp(tiny, "/usr"));
-    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, NULL, 0), BYNAME_REFUSED);
+    CHECK_EQ(byname_first_line("#!/usr/bin/env lua\n", 19, NULL, NULL, 0), BYNAME_REFUSED);
 }
 
 // --- find() with the first line ---------------------------------------------------------------
@@ -437,7 +475,7 @@ TEST(a_shell_script_takes_no_words) {
     reset();
     file("/var/bin/plot", "#!/usr/bin/env lua\nprint()\n");
     CHECK_EQ(find("plot", NULL, 2), BYNAME_REFUSED);        // the interpreter is the reason
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)"));
 }
 
 TEST(an_unknown_interpreter_is_refused_with_the_line) {
@@ -445,11 +483,19 @@ TEST(an_unknown_interpreter_is_refused_with_the_line) {
     file("/home/alice/bin/plot", "#!/usr/bin/env lua\n");
     file("/var/bin/plot", LUA_FILE);
     CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)"));
     reset();
-    file("/var/bin/plot", "#!/sys/bin/lua -m 512K\n");
+    file("/var/bin/plot", "#!/sys/bin/lua -m 512\n");
     CHECK_EQ(find("plot", NULL, 0), BYNAME_REFUSED);
-    CHECK(strstr(msg, "unknown interpreter '/sys/bin/lua -m 512K'") != NULL);
+    CHECK(strstr(msg, "unknown interpreter '/sys/bin/lua -m 512'") != NULL);
+    CHECK(!opts.psram && !opts.limit);
+    reset();
+    file("/var/bin/plot", "#!/sys/bin/lua -p -m 512K\n");
+    CHECK_EQ(find("plot", NULL, 2), BYNAME_LUA);
+    CHECK(opts.psram && opts.limit == 512u << 10);
+    file("/var/bin/x", SH_FILE);
+    CHECK_EQ(find("x", NULL, 0), BYNAME_SH);
+    CHECK(!opts.psram && !opts.limit);              // not the last one's
 }
 
 TEST(a_long_first_line_is_an_unknown_interpreter) {
@@ -796,6 +842,7 @@ TEST_MAIN(
     RUN(a_slash_word_is_not_held_to_the_name_filter);
     RUN(a_slash_path_that_does_not_fit);
     RUN(a_lua_first_line);
+    RUN(a_lua_first_line_may_give_luas_options);
     RUN(no_shebang_is_a_shell_script);
     RUN(any_other_shebang_is_refused);
     RUN(a_first_line_of_64_bytes_is_read_whole_and_65_is_refused);
