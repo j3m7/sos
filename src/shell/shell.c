@@ -123,6 +123,9 @@
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd_cmd.h"
 #endif
+#if SOS_HAVE_WIREGUARD
+#include "net/wg_cmd.h"
+#endif
 
 // --- helpers -------------------------------------------------------------------------------------
 
@@ -381,6 +384,9 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
+#endif
+#if SOS_HAVE_WIREGUARD
+    wg_help(sh);
 #endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -3210,6 +3216,9 @@ static const shell_cmd_t *const command_tables[] = {commands,
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,
+#endif
+#if SOS_HAVE_WIREGUARD
+                                                      wg_commands,
 #endif
                                                       NULL};
 

@@ -1,7 +1,7 @@
 # WireGuard: design note
 
-Status (2026-12-23): phases 1 and 2 are written (`src/net/wg_proto.c`, `src/net/wg_if.c`; host
-tested, not in the firmware yet); the rest is a proposal, and nothing here has run on a board. The queue results come from a
+Status (2026-12-23): phases 1 to 3 are written and host tested. The firmware has the tunnel when built
+with `-DSOS_FEATURE_WIREGUARD=ON`; nothing here has run on a board. The queue results come from a
 host prototype, the CPU figures from instruction counts; §3 says how far each can be trusted. §8
 lists what the user has decided and still has to.
 
@@ -95,7 +95,7 @@ charged 0.35 ms. One run per cell, KB/s received:
 | Heap while the tunnel is up | about 22 KB: 10 packets in and 4 out at 1.5 KB, 1 KB of state |
 | Heap while it is down | none |
 | Stack | crypto peaks at about 0.8 KB below its caller |
-| Flash | 20-30 KB (estimate) |
+| Flash | 31 KB (debug build) |
 | CPU, 100 KB/s | about 2-3 % of core 0 for the crypto |
 | CPU, 400 KB/s | about 8-12 % of core 0 for the crypto |
 
@@ -147,7 +147,7 @@ subnet that overlaps the Wi-Fi network's is refused, as lwIP would pick one of t
 WireGuard's own UDP is tied to the Wi-Fi interface (`udp_bind_netif`). If the Wi-Fi network comes
 to overlap later, with a new lease, the tunnel stops until it no longer does.
 
-lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one: phase 3 raises it.
+lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
 DNS and DHCP. Left for later.
@@ -184,9 +184,11 @@ read only by the feature that needs it, so the keys aren't in `settings()` for e
 reset` has to erase it too. It would also hold several peers later. Settings that belong together
 must stay in one record, as the two aren't written at once. C stays available as a stopgap.
 
-Built: `src/core/featrec.c`, the slots and the field list, host tested (`tests/test_featrec.c`),
-not in the firmware yet. The firmware's side (the two sectors, the key, `config reset`) comes
-with phase 3. Fields this firmware doesn't know stay in the list as they are.
+Built: `src/core/featrec.c`, the slots and the field list, and `src/core/featstore.c`, this
+board's side: the two sectors below the lowest store, and the key, made from the root secret and
+the owner secret. `config reset` erases the record, and without the old owner secret one that
+survived doesn't open. Both are in every build, so that a build without the tunnel erases them
+too. Fields this firmware doesn't know stay in the list as they are.
 
 **What else belongs there** (checked 2026-12-23). A setting can move if the provisioning tool
 doesn't write it (it writes plain records, and this store takes only sealed ones), boot doesn't
@@ -209,8 +211,13 @@ The board makes the private key itself and shows only the public one. `config re
 
 ### 5.6 Commands
 
-`wg` (state, last handshake, bytes, drops), `wg setup`, `wg on`, `wg off`, `wg key` (the public
-key). Changes are root's, as for the other network settings (users.md §8.1).
+`src/net/wg_cmd.c`: `wg` (state, last handshake, bytes, drops), `wg setup`, `wg on`, `wg off`,
+`wg key` (the public key). Changes are root's, as for the other network settings (users.md §8.1).
+`wg on` holds across restarts.
+
+`src/net/wg.c` runs the tunnel: it waits for Wi-Fi, looks the peer's name up, takes the memory
+(kept off the heap's reserve; without it, it says so and tries again every 30 s) and starts the
+interface. A peer that hasn't answered 6 handshakes is looked up again, at most every 2 minutes.
 
 ### 5.7 Security
 
@@ -230,9 +237,9 @@ key). Changes are root's, as for the other network settings (users.md §8.1).
 | Risk | How it is settled |
 |---|---|
 | Cycles per instruction, flash cache misses | phase 0, on a board |
-| Main loop held for tens of ms by other work | measured in phase 3; §3.3 shows the effect |
-| 22 KB beside three SSH sessions and `mail sync` | admission check; refused up front, as TLS is |
-| lwIP's 12 receive buffers and 32 KB heap shared with TCP | `wifi stats` in phase 3 |
+| Main loop held for tens of ms by other work | measured in phase 4; §3.3 shows the effect |
+| 22 KB beside three SSH sessions and `mail sync` | it takes its memory at the start and leaves the heap's reserve, or waits |
+| lwIP's 12 receive buffers and 32 KB heap shared with TCP | `wifi stats` in phase 4 |
 
 ## 7. Phases
 
@@ -241,7 +248,7 @@ key). Changes are root's, as for the other network settings (users.md §8.1).
 | 0 | A test build that times a packet and an X25519, and reads the stack | yes |
 | 1 | `wg_proto.c`, host tests, the kernel interoperation test, a fuzzer: **written** | no |
 | 2 | Queues, interface, `wg_if_poll()`; host test with lwIP and the kernel: **written** | no |
-| 3 | The feature records (§5.5), `wg` command, admission check, man page | to finish |
+| 3 | The feature records (§5.5), `wg` command, memory check, man page: **written**, not run | to finish |
 | 4 | Board runs: SSH and SFTP through the tunnel, reconnects, a night of rekeys | yes |
 
 Phases 1 and 2 don't depend on phase 0: its numbers affect the queue sizes and whether the
@@ -255,10 +262,9 @@ assembly goes in, not the structure.
 
 3. Version 1 with one peer and one subnet, not all traffic through the tunnel: **decided** (the
    user, 2026-12-23).
+4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
 
-Wanted, by the phase that needs them:
+Wanted:
 
-4. `fetch` through the tunnel: held to the 8-segment window (recommended), or 16 packets of
-   receive queue for another 12 KB (phase 3).
-5. Off by default until it has run for a while (recommended), or built by default.
+5. Off by default until it has run for a while (recommended, and so now), or built by default.
 6. "SSH only through the tunnel": later (recommended), or in version 1.

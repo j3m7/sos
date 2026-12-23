@@ -49,7 +49,8 @@ typedef struct {
 typedef enum {
     WG_IF_DOWN,
     WG_IF_NO_CLOCK,                         // a session is wanted, and the clock isn't checked
-    WG_IF_NO_LINK,                          // the Wi-Fi network is down, or overlaps the tunnel's
+    WG_IF_NO_LINK,                          // the Wi-Fi network is down
+    WG_IF_OVERLAP,                          // it has addresses of the tunnel's subnet
     WG_IF_IDLE,                             // no session, and nothing to send
     WG_IF_TRYING,                           // handshakes are going out
     WG_IF_UP,
@@ -73,6 +74,9 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
 
 // Stop it: the interface goes, keys and queues are wiped and freed. Connections through it stall.
 void wg_if_down(void);
+
+// The peer has another address now. Its port and the session stay.
+void wg_if_set_endpoint(const ip4_addr_t *a);
 
 // Work through what is queued and what is due, at most one X25519 a call. Returns how many ms
 // from now to call again if nothing wakes the loop: 0 at once, UINT32_MAX never (it is down).

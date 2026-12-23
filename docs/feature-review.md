@@ -1192,7 +1192,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL HTTPD)`.
+   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD)`.
 5. `lua`, `mail`, `httpd`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`

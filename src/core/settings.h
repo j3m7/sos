@@ -80,7 +80,7 @@ bool settings_was_reset(void);
 // (docs/design/build-features.md §4.4); settings_owner_gone() calls them in the order added.
 // A hook that found no room would leave an old owner's keys in place after a reset, so a full
 // table panics (the fault record says why) instead: at boot, where any build that adds one
-// too many finds out at once. Two are used today.
+// too many finds out at once. Four are used (files/, ssh/, httpd/, net/).
 #define SETTINGS_OWNER_HOOKS 4
 typedef void (*settings_owner_gone_fn)(void);
 void settings_on_owner_gone(settings_owner_gone_fn fn);

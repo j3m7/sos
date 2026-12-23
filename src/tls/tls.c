@@ -5,6 +5,9 @@
 #include "core/loopwake.h"
 #include "net/resolve.h"
 #include "net/tcpwnd.h"
+#if SOS_HAVE_WIREGUARD
+#include "net/wg.h"
+#endif
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -603,6 +606,11 @@ static void start_connect(tls_conn_t *c) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_DEBUG,
                 "tls: session setup %lu ms", (unsigned long)((time_us_64() - t0) / 1000));
     }
+#if SOS_HAVE_WIREGUARD
+    // The tunnel's queue holds a small window, not fetch's (net/wg_if.h).
+    if (wg_covers(&c->addr) && c->rx_window > SOS_TCP_WND_SMALL)
+        c->rx_window = SOS_TCP_WND_SMALL;
+#endif
     if (ssh_ringbuffer_init(&c->rx, NULL, c->rx_window) != 0) {
         fail(c, "out of memory");
         return;

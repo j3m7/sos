@@ -435,6 +435,13 @@ extern time_t ssh_server_my_time(time_t *);
 #define HAVE_ONE_TIME_AUTH
 #endif
 
+/* WireGuard's hash, and its cookies' cipher (src/net/wg_proto.c). */
+#if SOS_HAVE_WIREGUARD
+#define HAVE_BLAKE2
+#define HAVE_BLAKE2S
+#define HAVE_XCHACHA
+#endif
+
 /* Ed25519 / Curve25519 */
 #undef HAVE_CURVE25519
 #undef HAVE_ED25519

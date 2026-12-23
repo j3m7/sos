@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD)
+foreach(f LUA MAIL HTTPD WIREGUARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -2953,6 +2953,26 @@ if (TARGET lwip_host AND TARGET wolfcrypt_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
     target_link_libraries(test_wg_if PRIVATE lwip_host wolfcrypt_host)
     add_test(NAME wg_if COMMAND test_wg_if)
+    # Around it: the settings, the manager and the command, with the board stood in for.
+    set(WG_CONF_SRC ${SOS_ROOT}/src/net/wg_conf.c ${SOS_ROOT}/src/core/featrec.c
+        ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    add_executable(test_wg_conf test_wg_conf.c ${WG_CONF_SRC})
+    target_include_directories(test_wg_conf PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_conf PRIVATE wolfcrypt_host)
+    add_test(NAME wg_conf COMMAND test_wg_conf)
+    add_executable(test_wg test_wg.c ${SOS_ROOT}/src/net/wg.c ${WG_CONF_SRC}
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_wg BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg COMMAND test_wg)
+    add_executable(test_wg_cmd test_wg_cmd.c ${SOS_ROOT}/src/net/wg_cmd.c
+        ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/shell/rights.c ${WG_CONF_SRC})
+    target_include_directories(test_wg_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_cmd PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_cmd COMMAND test_wg_cmd)
     # TCP both ways through it and Linux's WireGuard, where a user may make a namespace.
     add_executable(wg_lwip wg_lwip.c ${SOS_ROOT}/src/net/wg_if.c ${SOS_ROOT}/src/net/wg_proto.c
         ${SOS_ROOT}/src/core/heaptag.c)

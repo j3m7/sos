@@ -426,10 +426,32 @@ TEST(wifi_goes_and_comes) {
     CHECK_EQ(sent_n, 2);
     // A network with the tunnel's own addresses.
     wifi_address(10, 99, 0, 60);
-    CHECK_EQ(stats().state, WG_IF_NO_LINK);
+    CHECK_EQ(stats().state, WG_IF_OVERLAP);
     CHECK_EQ(send_inside(), ERR_OK);
     drain();
     CHECK_EQ(sent_n, 2);
+}
+
+TEST(the_peer_moves) {
+    connected();
+    ip4_addr_t a;
+    IP4_ADDR(&a, 203, 0, 113, 8);
+    wg_if_set_endpoint(&a);
+    CHECK_EQ(lwip_locked, 0);
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 2);
+    CHECK_MEM(sent[1].ip + 16, "\xcb\x00\x71\x08", 4);
+    CHECK_EQ(sent[1].ip[22] << 8 | sent[1].ip[23], 51820);
+    CHECK_MEM(sent[1].ip + 20, sent[0].ip + 20, 2);         // from the port it had
+    uint8_t p[64], m[256];
+    size_t n = wgp_data(&peer, m, peer_counter++, p, echo(p, PEER, US, 8));
+    from_network(m, n, 7);                                  // the old address is a stranger's
+    drain();
+    CHECK_EQ(stats().rx_packets, 0);
+    from_network(m, n, 8);                                  // the same session goes on
+    drain();
+    CHECK_EQ(stats().rx_packets, 1);
 }
 
 TEST(nothing_in_the_clear) {
@@ -482,5 +504,5 @@ TEST(down_gives_everything_back) {
 TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the_peer);
           RUN(only_the_tunnels_addresses); RUN(strangers); RUN(queues_fill);
           RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
-          RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
+          RUN(the_peer_moves); RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
           RUN(down_gives_everything_back); wg_if_down();)

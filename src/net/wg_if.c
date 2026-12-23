@@ -216,6 +216,16 @@ void wg_if_down(void) {
     t = NULL;
 }
 
+void wg_if_set_endpoint(const ip4_addr_t *a) {
+    if (!t)
+        return;
+    ip_addr_t to;
+    ip_addr_copy_from_ip4(to, *a);
+    cyw43_arch_lwip_begin();
+    udp_connect(t->pcb, &to, t->pcb->remote_port);
+    cyw43_arch_lwip_end();
+}
+
 // --- the main loop's side -----------------------------------------------------------------------
 
 static void send_message(tunnel_t *w, void *msg, size_t len) {
@@ -315,12 +325,14 @@ static void send_all(tunnel_t *w, bool link, uint64_t now_ms) {
 
 // Is there a Wi-Fi network to send through, and is it apart from the tunnel's? It may change
 // under us (another network, a new lease).
-static bool check_link(tunnel_t *w) {
+// WG_IF_UP if so, else what is in the way.
+static wg_if_state_t check_link(const tunnel_t *w) {
     cyw43_arch_lwip_begin();
-    bool ok = netif_is_up(w->wifi) && netif_is_link_up(w->wifi) &&
-              !ip4_addr_isany(netif_ip4_addr(w->wifi)) && !overlap(&w->netif, w->wifi);
+    bool link = netif_is_up(w->wifi) && netif_is_link_up(w->wifi) &&
+                !ip4_addr_isany(netif_ip4_addr(w->wifi));
+    bool same = link && overlap(&w->netif, w->wifi);
     cyw43_arch_lwip_end();
-    return ok;
+    return !link ? WG_IF_NO_LINK : same ? WG_IF_OVERLAP : WG_IF_UP;
 }
 
 // One step of the handshake, or whatever else the timers ask for. True: call again at once.
@@ -378,7 +390,7 @@ uint32_t wg_if_poll(uint64_t now_ms) {
     cyw43_arch_lwip_end();
     if (asked && !wg_up(&t->wg, now_ms))
         wg_want(&t->wg, now_ms);
-    bool link = check_link(t);
+    bool link = check_link(t) == WG_IF_UP;
     bool more = link && work(t, now_ms);
     send_all(t, link, now_ms);
     return more || queue_first(&t->rx) ? 0 : TIMER_MS;
@@ -388,11 +400,11 @@ void wg_if_stats(wg_if_stats_t *s, uint64_t now_ms) {
     memset(s, 0, sizeof(*s));
     if (!t)
         return;
-    bool link = check_link(t);
+    wg_if_state_t link = check_link(t);
     cyw43_arch_lwip_begin();
     *s = t->stats;
     cyw43_arch_lwip_end();
-    s->state = !link                      ? WG_IF_NO_LINK
+    s->state = link != WG_IF_UP           ? link
                : wg_up(&t->wg, now_ms)    ? WG_IF_UP
                : t->no_clock              ? WG_IF_NO_CLOCK
                : t->wg.wanted             ? WG_IF_TRYING

@@ -186,6 +186,7 @@ default:
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
+| `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)): **off** unless turned on |
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
@@ -227,7 +228,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA MAIL HTTPD`), and
+On the board, `version` and `health` show the features line (`features: LUA MAIL HTTPD (off: WIREGUARD)`), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

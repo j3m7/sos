@@ -198,5 +198,9 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
 
 // Raw PCBs: one per ping run (src/net/ping.c: a shell each and a Lua script).
 #define MEMP_NUM_RAW_PCB            5
+// lwIP's 4 (DHCP, DNS, SNTP, NTS), and the WireGuard tunnel's.
+#if SOS_HAVE_WIREGUARD
+#define MEMP_NUM_UDP_PCB            5
+#endif
 
 #endif /* SOS_LWIPOPTS_H */
