@@ -6,6 +6,7 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 
+#include "core/clocks.h"
 #include "core/board.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
@@ -38,6 +39,7 @@ bool wdog_caused_reset(void) {
 }
 
 void wdog_reboot(void) {
+    clocks_reboot();                    // asked for: no sign against the clock it runs at
 #if SOS_HAVE_FILES
     logfile_flush();                    // what the log files haven't written yet
     // Those lines, and every write a group still holds back (docs/design/ext4.md §16): without

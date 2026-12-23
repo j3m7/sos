@@ -56,6 +56,11 @@
 #define CONFIG_RTC_OFFSET_MAX 63
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
                                             // calibration is at most 15.0 degrees either way
+#define CONFIG_SYS_CLOCK_LAST 2             // sys_clock: the last place in core/clocks.c's list
+#define CONFIG_PSRAM_CLOCK_MIN 32           // psram_clock: MHz. Lower needs a divider over 7 at 218
+#define CONFIG_PSRAM_CLOCK_MAX 109          // MHz, whose sample delay doesn't fit its field
+#define CONFIG_WIFI_CLOCK_MIN 5             // wifi_clock: MHz
+#define CONFIG_WIFI_CLOCK_MAX 50
 #define CONFIG_SD_CLOCK_MIN 10              // sd_clock: 1 to 75 MHz, in tenths
 #define CONFIG_SD_CLOCK_MAX 750
 #define CONFIG_SD_CARD_DETECT_MAX 30        // sd_card_detect: GPIO29 plus one
@@ -225,6 +230,12 @@ typedef struct {
     // The most the SD card's SPI clock may be, in tenths of a MHz (`clocks sd`,
     // docs/design/clocks.md): 0 = not set, the default of 25 MHz.
     uint16_t sd_clock;
+    // The system clock and how far it has been proven (core/clocks.h: clocks_sys_*()), and the
+    // most the PSRAM's and the Wi-Fi chip's buses may run at, in MHz. 0 = not set, the default.
+    // They are used at boot only.
+    uint8_t sys_clock;
+    uint8_t psram_clock;
+    uint8_t wifi_clock;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them
@@ -364,6 +375,7 @@ bool config_needs_upgrade(const config_store_t *store);
 bool config_sd_card_detect_ok(unsigned stored);
 // The write-grouping fields: each unset (0) or within its range (CONFIG_EXT4_GROUP_*).
 bool config_ext4_group_ok(const sos_config_t *c);
+bool config_clocks_ok(const sos_config_t *c);     // sys_clock, psram_clock, wifi_clock, sd_clock
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);

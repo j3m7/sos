@@ -20,7 +20,7 @@
 #include "core/hwtest.h"
 
 typedef struct {
-    uint32_t sample;                    // clk_sys cycles between samples (SAMPLE_CNT1)
+    uint32_t sample;                    // clk_sys cycles between samples (SAMPLE_CNT1), at 150 MHz
     bool autocorr;                      // the block's autocorrelation test on
     bool vn;                            // the von Neumann corrector on
 } trng_cfg_t;

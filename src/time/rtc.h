@@ -29,6 +29,7 @@ typedef enum {
 // names (SOS_RTC_LOAD_PF). Returns false if the chip doesn't answer. Not called with carrier none
 // (timesync_boot): GP4/5 stay the user's.
 bool rtc_init(void);
+void rtc_clock_changed(void);           // clk_sys is another now: the bus's 100 kHz again
 
 // Read the time (Unix seconds, UTC). *t is only written when the result is RTC_OK.
 rtc_status_t rtc_read(int64_t *t);
