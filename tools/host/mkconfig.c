@@ -86,7 +86,7 @@ static const char *path_end(const char *path) {
 // roots_file = <path>: the SHA-256 of the file as it is, which is what `tls roots approve` saves
 // after 'yes'. The board uses /var/conf/tls/roots.pem only while it has this hash, so the file
 // itself can follow by any way. Read with the board's own limits and parser: a file it couldn't
-// read is refused here. Whether TLS can use each certificate isn't checked, as `approve` does (it
+// read is refused here. Unlike `approve`, this doesn't check that TLS can use each certificate (that
 // needs wolfSSL): the board skips those it can't use when it loads the file (certstore_load()).
 static const char *apply_roots(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {
     static const uint8_t none[CONFIG_CERTS_HASH_LEN];
