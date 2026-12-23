@@ -409,8 +409,8 @@ speed. It is measured in step 1 against main, with psram.md's fixed-work script.
 Each is one PR; each stands alone.
 
 1. **The arena, `-s`, and the new defaults** (§5.1, §5.2). §5.2's heap figures are measured again
-   first: they predate the web server (#1441) and the heap ext4 now keeps for a write (#1514). Speed against main on dev-3; the Pico
-   2 W as the control.
+   first: they predate the web server (#1441) and the heap ext4 now keeps for a write (#1514).
+   Speed against main on dev-3; the Pico 2 W as the control.
 2. **Float conversions** (§5.3, its own PR), and **the section, the tick, sleeping and what core
    0 trusts** (§5.4).
 3. **The MPU, the contained fault and the hard stop, in test builds** (§5.5 to §5.7), until dev-3
@@ -428,8 +428,8 @@ people with step 4.
 
 - **Host:** `lua_mem` over an arena (the limit, a block that grows to half the arena,
   fragmentation, the end of a script); the region table as a pure function, in both its forms
-  (§5.5: aligned, sorted, never overlapping, adjacent ranges, each range's permissions); `lua_opts` with `-s`; the fault
-  record's wording; core 0's checks against a forged length, path, ring index and task state;
+  (§5.5: aligned, sorted, never overlapping, adjacent ranges, each range's permissions);
+  `lua_opts` with `-s`; the fault record's wording; core 0's checks against a forged length, path, ring index and task state;
   with §5.3 B, the conversions against the host's, fuzzed.
 - **dev-3, test build, under the MPU:**
   - each of §5.5's provoked faults ends the script with the right address and leaves SSH
@@ -512,7 +512,8 @@ of it is built by this one. It is why some parts above are kept general:
 | The hard stop (§5.7) | the fallback after 10 s | the usual way: a native loop polls nothing |
 | Core 0's checks (§5.4) | against a slip in C code | against code that means it |
 
-Among what a native kind needs besides, from reading the documentation and the SDK (nothing was run):
+Among what a native kind needs besides, from reading the documentation and the SDK (nothing was
+run):
 
 - **It runs unprivileged.** The default map serves privileged code only (`PRIVDEFENA`), so for
   an unprivileged program an address in no region faults: core 0's memory, the flash, the
@@ -520,6 +521,7 @@ Among what a native kind needs besides, from reading the documentation and the S
 - **It asks through a supervisor call.** The handler on core 1 is privileged and passes the
   request to core 0; the program is stopped meanwhile, so it can't change what is being checked.
 - **Coprocessors are outside the MPU.** Each core's `CPACR` says who may use them, and the
-  SDK opens the GPIO coprocessor (0) to unprivileged code too, which would let such a program drive pins. A failed check of the redundancy
-  coprocessor (7) raises the non-maskable interrupt on both cores, until a reset. Both are closed
-  to unprivileged code before a native program starts.
+  SDK opens the GPIO coprocessor (0) to unprivileged code too, which would let such a program
+  drive pins. A failed check of the redundancy coprocessor (7) raises the non-maskable interrupt
+  on both cores, until a reset. Both are closed to unprivileged code before a native program
+  starts.
