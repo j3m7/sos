@@ -404,6 +404,12 @@ def trust_host_key(host, fingerprint, ask=input, clock=time.monotonic, sleep=tim
                    "Another machine has that address, or the name is another board's. Nothing trusted.")
     as_known = cfg.get("hostkeyalias") or (name if port == "22" else f"[{name}]:{port}")
     say(f"{as_known} offers the host key the board's console shows: {fingerprint}")
+    p = subprocess.run(["ssh-keygen", "-F", as_known, "-f", known], capture_output=True, text=True,
+                       errors="replace")
+    has = [ln.split()[1:3] for ln in p.stdout.splitlines() if ln.strip() and ln[0] != "#"]
+    if has and all(key == offered[0].split()[1:3] for key in has):
+        say(f"{known} has it already")
+        return
     answer = ask(f"Replace what {known} has for {as_known} with it? [y/N] ")
     if answer.strip().lower() not in ("y", "yes"):
         raise Stop("known_hosts not changed, and ssh needs the board's key there")

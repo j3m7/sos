@@ -375,6 +375,24 @@ class HostKey(Case):
         self.go(new, new, "y")
         self.assertEqual(self.finds("[board]:2222"), [new])
 
+    def test_a_key_known_already_asks_nothing(self):
+        with open(self.path_of("new.pub"), encoding="utf-8") as f:
+            new = " ".join(f.read().split()[:2])
+        with open(self.path_of("old.pub"), encoding="utf-8") as f:
+            old = " ".join(f.read().split()[:2])
+        self.cfg["userknownhostsfile"] = self.known
+        for text, asks in ((f"board {new} a comment\n", False), (f"board {new}\nboard {old}\n", True),
+                           (f"@revoked board {new}\n", True), (f"other {new}\n", True)):
+            self.write("known_hosts", text)
+            if asks:
+                self.stops(1, "not changed", self.go, new, new, "n")
+            else:
+                self.go(new, new, "n")
+            self.assertEqual(self.read(), text)
+
+    def path_of(self, name):
+        return os.path.join(self.dir, name)
+
     def test_what_stays_in_known_hosts(self):
         with open(os.path.join(self.dir, "old.pub"), encoding="utf-8") as f:
             key = " ".join(f.read().split()[:2])
