@@ -113,11 +113,15 @@ On the Plus 2 W each script gets one block, the arena, and a private TLSF over i
 already in the Plus 2 W image for the pool). `lua_mem_alloc()` allocates from that TLSF and from
 nowhere else.
 
-- **The runner owns the block, Lua what is in it.** `core/core1.c` takes the arena for a task
-  (its size, SRAM or PSRAM, its alignment, the check that it fits in one piece) and frees it when
-  the task has been collected, however it ended. It knows nothing of the TLSF, which is
-  `lua_mem.c`'s. The size and its default come from the task's kind and its client, not from a
-  constant in the runner: another kind may want more than a script's 2 MB (§13).
+- **The runner owns the memory, Lua what is in it.** `core/core1.c` takes a task's memory at its
+  start and frees it once the task has been collected, however it ended: a small SRAM block of
+  the size the kind asks for, and the arena. An SRAM arena is one piece with that block. The
+  runner knows nothing of what is inside: the request payload, the output ring and the TLSF are
+  Lua's. It replaces `alloc_buffers()` and `free_buffers()` in `lua_host.c`. The sizes come from
+  the task's kind and its client, not from constants in the runner: another kind may want more
+  than a script's 2 MB (§13).
+- **Whether it fits** is asked by the runner too, in the same place, for one piece of each. What
+  a script needs and the words of a refusal stay `lua_mem.c`'s.
 - **Size:** the script's limit. `-m <size>` is the arena's size for one run.
 - **Where:** the PSRAM pool by default; the heap for an SRAM script, taken with
   `heap_alloc_reserved()` so the 64 KB reserve stays.
@@ -146,8 +150,8 @@ it is why the default comes down (§5.2).
   it keeps the default 2 MB as now.
 - **One piece.** A script needs its arena in one block. The pool has to have 2 MB contiguous at
   the start, or the script is refused as today ("not enough free PSRAM to start a script in
-  it"), now for the whole arena and not for 24 KB. The admission check (`lua_mem_start_check()`)
-  asks the pool and the heap for their largest free block, not only their free bytes.
+  it"), now for the whole arena and not for 24 KB. The admission check asks the pool and the heap
+  for their largest free block, not only their free bytes.
 - **`-m`'s upper end** stays 8 MB in the parser, but an arena that size can never be had (the
   pool is a little under 8 MB and shared), and an SRAM arena is at most the heap's largest free
   block above the reserve, less about 10 KB for the script's block: some 80 to 95 KB under the
@@ -302,9 +306,10 @@ resetting stays the right answer.
   in its loop.
   `EXC_RETURN` also says which stack holds the exception frame. Today's entry takes the main
   stack's pointer and nothing else, which is right while all code runs there. The handler picks
-  the main or the process stack by it, and reads the frame only if all of it lies in the memory
-  that stack may use (today's check is all of SRAM): a fault inside the hard fault handler locks
-  the core up.
+  the main or the process stack by it, and reads the frame only if it was stacked (no stack
+  overflow and no stacking error in the fault status) and all of it lies in the memory that stack
+  may use (today's check is all of SRAM): a fault inside the hard fault handler locks the core
+  up.
 - **A panic, a failed assertion or a failed stack canary** on core 1, in the same kind and from
   thread mode, takes the same way out. Today all three reset. They are ordinary calls, made with
   the protection still on, so they can't write the record's statics themselves: each puts what
@@ -403,13 +408,18 @@ speed. It is measured in step 1 against main, with psram.md's fixed-work script.
 
 Each is one PR; each stands alone.
 
-1. **The arena, `-s`, and the new defaults** (§5.1, §5.2). Speed against main on dev-3; the Pico
+1. **The arena, `-s`, and the new defaults** (§5.1, §5.2). §5.2's heap figures are measured again
+   first: they predate the web server (#1441) and the heap ext4 now keeps for a write (#1514). Speed against main on dev-3; the Pico
    2 W as the control.
 2. **Float conversions** (§5.3, its own PR), and **the section, the tick, sleeping and what core
    0 trusts** (§5.4).
 3. **The MPU, the contained fault and the hard stop, in test builds** (§5.5 to §5.7), until dev-3
    runs quiet. The hard stop may be a PR of its own, right after the other two.
-4. **All of it in release builds**, together (§10, answer 5).
+4. **All of it in release builds**: the MPU and the contained fault together (§10, answer 5), and
+   the hard stop with them.
+
+The hard stop was optional and last until 2026-12-22, when the user agreed to build it with the
+contained fault: a native program has no other way to be stopped (§13).
 
 Steps 1 and 2 change no behaviour on a fault. The protection arrives with step 3 and reaches
 people with step 4.
@@ -417,14 +427,16 @@ people with step 4.
 ## 9. Tests
 
 - **Host:** `lua_mem` over an arena (the limit, a block that grows to half the arena,
-  fragmentation, the end of a script); the region table as a pure function (windows in, regions
-  out: aligned, sorted, never overlapping, adjacent windows); `lua_opts` with `-s`; the fault
+  fragmentation, the end of a script); the region table as a pure function, in both its forms
+  (§5.5: aligned, sorted, never overlapping, adjacent ranges, each range's permissions); `lua_opts` with `-s`; the fault
   record's wording; core 0's checks against a forged length, path, ring index and task state;
   with §5.3 B, the conversions against the host's, fuzzed.
 - **dev-3, test build, under the MPU:**
   - each of §5.5's provoked faults ends the script with the right address and leaves SSH
     sessions up; so do a panic, an assertion and a canary on core 1;
   - a fault from the tick's handler still resets;
+  - `lua stop` on a test-only call that never returns and never looks for a stop: core 1 is reset
+    after 10 s, nothing leaks, and a script starts;
   - `sos.sleep` and the timers, and how long a 5 ms sleep takes; error messages and `s:key()`'s
     names; `tonumber` of numerals that underflow and overflow; a float formatted with the arena
     full;
@@ -446,8 +458,6 @@ Asked after the review, one at a time.
 
 1. **The SRAM arena's default: 64 KB.** It starts in every state there are figures for (§5.2).
    What the scripts in use peak at was not measured first; step 1 measures it for the record.
-   Step 1 also measures §5.2's heap figures again: they predate the web server (#1441) and the
-   heap ext4 now keeps for a write (#1514).
 2. **Autorun on the Plus 2 W: PSRAM, with the default.** It takes no options, as before (§5.2).
 3. **An autorun script that faults: left as it is.** It is contained and runs again at the next
    boot; contained faults are not counted towards skipping it (§5.6).
@@ -502,14 +512,14 @@ of it is built by this one. It is why some parts above are kept general:
 | The hard stop (§5.7) | the fallback after 10 s | the usual way: a native loop polls nothing |
 | Core 0's checks (§5.4) | against a slip in C code | against code that means it |
 
-What a native kind needs besides, from reading the documentation and the SDK (nothing was run):
+Among what a native kind needs besides, from reading the documentation and the SDK (nothing was run):
 
 - **It runs unprivileged.** The default map serves privileged code only (`PRIVDEFENA`), so for
   an unprivileged program an address in no region faults: core 0's memory, the flash, the
   peripherals and PSRAM's uncached address are out of reach without a region each.
 - **It asks through a supervisor call.** The handler on core 1 is privileged and passes the
   request to core 0; the program is stopped meanwhile, so it can't change what is being checked.
-- **Coprocessors are outside the MPU.** The SDK turns them on per core (`CPACR`). The GPIO
-  coprocessor (0) would let an unprivileged program drive pins. A failed check of the redundancy
+- **Coprocessors are outside the MPU.** Each core's `CPACR` says who may use them, and the
+  SDK opens the GPIO coprocessor (0) to unprivileged code too, which would let such a program drive pins. A failed check of the redundancy
   coprocessor (7) raises the non-maskable interrupt on both cores, until a reset. Both are closed
   to unprivileged code before a native program starts.
