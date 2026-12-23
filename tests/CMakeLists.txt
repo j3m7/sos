@@ -1198,7 +1198,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c
-        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c)
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c ${WOLFSSL_ROOT}/wolfcrypt/src/poly1305.c
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha20_poly1305.c ${WOLFSSL_ROOT}/wolfcrypt/src/blake2s.c)
     target_compile_definitions(wolfcrypt_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfcrypt_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host
         ${WOLFSSL_ROOT})
@@ -1223,6 +1224,21 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${SOS_ROOT}/src ${SOS_ROOT}/config)
     target_link_libraries(test_netrand PRIVATE wolfcrypt_host)
     add_test(NAME netrand COMMAND test_netrand)
+
+    # src/net/wg_proto.c: the WireGuard protocol, against a responder of the tests' own
+    # (wg_peer.h) and an exchange recorded with Linux (wg_linux_vector.h).
+    add_executable(test_wg_proto test_wg_proto.c ${SOS_ROOT}/src/net/wg_proto.c)
+    target_include_directories(test_wg_proto PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_proto PRIVATE wolfcrypt_host)
+    add_test(NAME wg_proto COMMAND test_wg_proto)
+    # And against Linux's own, where a user may make a network namespace (else skipped).
+    add_executable(wg_interop wg_interop.c ${SOS_ROOT}/src/net/wg_proto.c
+        ${SOS_ROOT}/src/net/ping_msg.c)
+    target_include_directories(wg_interop PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(wg_interop PRIVATE wolfcrypt_host)
+    add_test(NAME wg_interop COMMAND python3 ${SOS_ROOT}/tools/test/wg-interop.py
+        $<TARGET_FILE:wg_interop>)
+    set_tests_properties(wg_interop PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 
     # The same file's TCP initial sequence numbers (LWIP_HOOK_TCP_ISN) in the real lwIP above.
     if (TARGET lwip_host)
@@ -1320,6 +1336,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
+
+    # src/core/featrec.c: the feature record (docs/design/wireguard.md §5.5), really sealed.
+    add_executable(test_featrec test_featrec.c ${SOS_ROOT}/src/core/featrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_featrec PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_featrec PRIVATE wolfcrypt_host)
+    add_test(NAME featrec COMMAND test_featrec)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
@@ -2363,6 +2387,10 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
+    sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
+    sos_fuzz_use(wg LINK wolfcrypt_host)
+endif()
 sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
