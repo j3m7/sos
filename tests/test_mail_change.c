@@ -785,6 +785,189 @@ static bool copy_file(const char *from, const char *to) {
 // Every card call goes as c->who (mail_targets_add()'s `who`): the folder copied into the
 // protected /var/conf, a user's change is refused there and leaves it as it was, the console's
 // goes through. Under /var/mail both are the same (the tests above, as FS_USER).
+// --- many at once (mail-reader-2.md §4) ---------------------------------------------------------
+
+#define MANY 12u
+static void dozen(void) {
+    for (uint32_t u = 1; u <= MANY; u++)
+        fake_imap_add(&srv, u, 0, "many");
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    srv.log_len = 0;
+    srv.log[0] = '\0';
+}
+
+static const uint32_t all[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+// Runs a change to its end, or `steps` steps of it and a stop.
+static const char *many(const mail_change_t *c, mail_many_what_t what, const uint32_t *uids,
+                        uint32_t n, unsigned steps, bool card_here, mail_many_result_t *res) {
+    const char *why;
+    mail_many_t *m = mail_many_start(c, what, uids, n, &why);
+    memset(res, 0, sizeof(*res));
+    if (!m)
+        return why;
+    while (steps-- && mail_many_step(m))
+        ;
+    return mail_many_end(m, card_here, res);
+}
+
+static const mail_many_what_t seen = {.op = MAIL_MANY_FLAG, .flag = IMAP_FLAG_SEEN, .on = true};
+static const mail_many_what_t flagged = {.op = MAIL_MANY_FLAG, .flag = IMAP_FLAG_FLAGGED,
+                                         .on = true};
+static const mail_many_what_t deleted = {.op = MAIL_MANY_DELETE};
+
+TEST(a_change_of_many_saves_the_state_once_and_is_pushed) {
+    fresh();
+    dozen();
+    trash = "Trash";
+    mail_many_result_t res;
+    unsigned renames = fs_mem_calls(FS_MEM_RENAME);
+    CHECK(many(&change, seen, all, MANY, UINT32_MAX, true, &res) == NULL);
+    CHECK(res.saved && res.done == MANY && !res.gone && !res.passed && !res.left);
+    // The files' renames and the state's two saves (put in place by a rename each).
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, MANY + 2);
+    for (uint32_t u = 1; u <= MANY; u++)
+        CHECK(on_card(u, IMAP_FLAG_SEEN) && !on_card(u, 0));
+    CHECK(records_have_files());
+    renames = fs_mem_calls(FS_MEM_RENAME);
+    CHECK(many(&change, seen, all, MANY, UINT32_MAX, true, &res) == NULL);     // already so
+    CHECK(res.done == MANY && !res.saved);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
+    renames = fs_mem_calls(FS_MEM_RENAME);
+    CHECK(many(&change, deleted, all, 5, UINT32_MAX, true, &res) == NULL);
+    CHECK_EQ(fs_mem_calls(FS_MEM_RENAME) - renames, 1);
+    CHECK_EQ(res.done, 5u);
+    CHECK_EQ(files_in_cur(), MANY - 5);
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    for (uint32_t u = 1; u <= MANY; u++)
+        CHECK_EQ(server_flags(u), u <= 5 ? 0xffffu : (unsigned)IMAP_FLAG_SEEN);
+    CHECK(records_have_files() && no_plain_expunge());
+}
+
+TEST(a_change_of_many_counts_what_went_and_what_it_does_not_apply_to) {
+    fresh();
+    dozen();
+    mail_many_result_t res;
+    CHECK(mail_change_delete(&change, 2) == NULL);
+    CHECK(mail_change_move(&change, 3, 0) == NULL);
+    CHECK(mail_change_delete(&change, 4) == NULL && mail_change_undelete(&change, 4) == NULL);
+    static const uint32_t some[] = {1, 2, 3, 4, 5, 99};
+    CHECK(many(&change, seen, some, 6, UINT32_MAX, true, &res) == NULL);
+    CHECK(res.done == 2 && res.gone == 2 && res.passed == 2);   // 3 and 99 gone; 2 and 4 passed
+    CHECK(many(&change, (mail_many_what_t){.op = MAIL_MANY_UNDELETE}, some, 6, UINT32_MAX, true,
+               &res) == NULL);
+    CHECK(res.done == 1 && res.gone == 1 && res.passed == 4);
+    CHECK(load() && st.r[1].state == 0 && (st.r[2].state & MAIL_REC_MOVE));
+    CHECK(many(&change, seen, &some[5], 1, UINT32_MAX, true, &res) == NULL);
+    CHECK(!res.saved && res.gone == 1 && !res.done);
+    CHECK(many(&change, seen, some, 0, UINT32_MAX, true, &res) == NULL && !res.saved);
+    // Refusals of the whole.
+    mail_change_t c = change;
+    c.uidvalidity = st.uidvalidity + 1;
+    CHECK(!strcmp(many(&c, deleted, some, 6, 1, true, &res), "the folder was reset since"));
+    CHECK(many(&change, (mail_many_what_t){.op = MAIL_MANY_FLAG, .flag = 3}, some, 6, 1, true,
+               &res) != NULL);
+    CHECK(many(&change, (mail_many_what_t){.op = MAIL_MANY_MOVE, .target = MAIL_TARGETS_MAX}, some,
+               6, 1, true, &res) != NULL);
+}
+
+// Stopped after any number of steps: before the save nothing changed, after it the whole change
+// stands, whatever files were done; the names given are in the state, and the sync does the rest.
+TEST(a_change_of_many_stopped_anywhere_is_nothing_or_all_of_it) {
+    for (unsigned op = 0; op < 2; op++)
+        for (unsigned steps = 0; steps < MANY + 5; steps++) {
+            fresh();
+            dozen();
+            trash = "Trash";
+            mail_many_result_t res;
+            CHECK(many(&change, op ? deleted : flagged, all, MANY, steps, true, &res) == NULL);
+            CHECK_EQ(res.done, res.saved ? MANY : 0u);
+            CHECK_EQ(res.saved, steps >= 2);                    // the look, then the save
+            CHECK(records_have_files());
+            CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+            for (uint32_t u = 1; u <= MANY; u++)
+                CHECK_EQ(server_flags(u), !res.saved ? 0u
+                                          : op       ? 0xffffu
+                                                     : (unsigned)IMAP_FLAG_FLAGGED);
+            CHECK(records_have_files());
+            CHECK_EQ(files_in_cur(), op && res.saved ? 0u : MANY);
+        }
+}
+
+// The same with the power cut, or the card gone, instead of a stop: nothing more is written.
+TEST(a_change_of_many_with_the_card_gone_writes_no_more_and_the_sync_repairs_it) {
+    for (unsigned op = 0; op < 2; op++)
+        for (unsigned steps = 0; steps < MANY + 5; steps++) {
+            fresh();
+            dozen();
+            trash = "Trash";
+            mail_many_result_t res;
+            const char *why;
+            mail_many_t *m = mail_many_start(&change, op ? deleted : flagged, all, MANY, &why);
+            CHECK(m != NULL);
+            for (unsigned i = 0; i < steps && mail_many_step(m); i++)
+                ;
+            unsigned writes = fs_mem_calls(FS_MEM_WRITE), renames = fs_mem_calls(FS_MEM_RENAME);
+            CHECK(mail_many_end(m, false, &res) == NULL);
+            CHECK_EQ(fs_mem_calls(FS_MEM_WRITE), writes);
+            CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
+            CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+            for (uint32_t u = 1; u <= MANY; u++)
+                CHECK_EQ(server_flags(u), !res.saved ? 0u
+                                          : op       ? 0xffffu
+                                                     : (unsigned)IMAP_FLAG_FLAGGED);
+            CHECK(records_have_files());
+            CHECK_EQ(files_in_cur(), op && res.saved ? 0u : MANY);
+        }
+}
+
+// A change cut after its rename leaves the record with the old name. Others after it, cut in their
+// turn, still find the file: its name is put right before each saves.
+TEST(changes_cut_one_after_another_never_lose_the_file) {
+    for (unsigned second = 1; second <= 4; second++)
+        for (unsigned last = 0; last < 2; last++) {
+            fresh();
+            three();
+            trash = "Trash";
+            mail_change_t c = change;
+            c.hook = cut_hook;
+            cut_at = 3;                                         // renamed, the name not saved
+            CHECK(!strcmp(mail_change_flag(&c, 2, IMAP_FLAG_SEEN, true), "cut"));
+            CHECK(load() && st.r[1].name_flags == 0 && on_card(2, IMAP_FLAG_SEEN));
+            cut_at = second;
+            (void)mail_change_flag(&c, 2, IMAP_FLAG_FLAGGED, true);
+            if (last) {
+                CHECK(mail_change_delete(&change, 2) == NULL);
+                CHECK_EQ(files_in_cur(), 2u);                   // it was found, and removed
+            } else {
+                CHECK(mail_change_flag(&change, 2, IMAP_FLAG_ANSWERED, true) == NULL);
+                CHECK(records_have_files());
+                CHECK_EQ(files_in_cur(), 3u);
+                CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+                CHECK_EQ(server_flags(2),
+                         (unsigned)(IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED |
+                                    (second > 1 ? IMAP_FLAG_FLAGGED : 0)));
+            }
+        }
+}
+
+TEST(a_change_of_many_that_the_card_refuses) {
+    fresh();
+    dozen();
+    mail_many_result_t res;
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_IO);                        // the save: nothing changed
+    CHECK(many(&change, seen, all, MANY, UINT32_MAX, true, &res) != NULL);
+    CHECK(!res.saved && !res.done);
+    CHECK(load() && st.r[0].pending == 0 && on_card(1, 0));
+    fs_mem_fail(FS_MEM_RENAME, 3, FS_IO);                       // the second file: it waits
+    CHECK(many(&change, seen, all, MANY, UINT32_MAX, true, &res) == NULL);
+    CHECK(res.saved && res.done == MANY);
+    CHECK(on_card(1, IMAP_FLAG_SEEN) && on_card(2, 0) && on_card(3, IMAP_FLAG_SEEN));
+    CHECK(records_have_files());
+    CHECK_EQ(sync_once(), MAIL_SYNC_DONE);
+    CHECK_EQ(server_flags(2), IMAP_FLAG_SEEN);
+}
+
 TEST(a_change_goes_as_its_cred) {
     fresh();
     three();
@@ -850,6 +1033,12 @@ int main(void) {
     RUN(an_undelete_cut_before_its_save_changes_nothing);
     RUN(a_reset_folder_refuses_every_change_from_a_chosen_message);
     RUN(a_refused_change_says_the_cards_reason);
+    RUN(a_change_of_many_saves_the_state_once_and_is_pushed);
+    RUN(a_change_of_many_counts_what_went_and_what_it_does_not_apply_to);
+    RUN(a_change_of_many_stopped_anywhere_is_nothing_or_all_of_it);
+    RUN(a_change_of_many_with_the_card_gone_writes_no_more_and_the_sync_repairs_it);
+    RUN(changes_cut_one_after_another_never_lose_the_file);
+    RUN(a_change_of_many_that_the_card_refuses);
     RUN(a_change_goes_as_its_cred);
     fake_imap_free(&srv);
     free(y);

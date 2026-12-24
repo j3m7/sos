@@ -78,6 +78,51 @@ const char *mail_change_delete_permanent(const mail_change_t *c, uint32_t uid,
 const char *mail_change_undelete(const mail_change_t *c, uint32_t uid);
 const char *mail_change_move(const mail_change_t *c, uint32_t uid, unsigned target);
 
+// A change of many messages (docs/design/mail-reader-2.md §4), of which the calls above are the case
+// of one: the state is read once and saved once with every record marked (step 1: from there the
+// change stands), then the files are renamed or removed one a call (step 2), then for flags the
+// state is saved again with the new names (step 3). A cut leaves for each message what it leaves
+// for one. The caller holds the mail lock from start to end, holds the card (files_hold()), and
+// checks before every step that it is the same one.
+typedef enum {
+    MAIL_MANY_FLAG,                     // `flag` (one IMAP_FLAG_* bit 0-4) set to `on`
+    MAIL_MANY_DELETE,
+    MAIL_MANY_DELETE_PERMANENT,         // confirmed: c->uidvalidity is the folder's when asked
+    MAIL_MANY_UNDELETE,
+    MAIL_MANY_MOVE,                     // to `target` of the targets file
+} mail_many_op_t;
+
+typedef struct {
+    mail_many_op_t op;
+    unsigned flag;
+    bool on;
+    unsigned target;
+} mail_many_what_t;
+
+typedef struct {
+    uint32_t done;                      // changed, or already so (0 if the change wasn't made)
+    uint32_t gone;                      // no such message here any more, or moved away
+    uint32_t passed;                    // it doesn't apply: deleted or not on the card, or for an
+                                        // undelete not deleted
+    uint32_t left;                      // files not touched yet: the next complete sync does it
+    bool saved;                         // the state was written: the change is made
+} mail_many_result_t;
+
+typedef struct mail_many mail_many_t;
+
+// Reads the state and sorts out the `n` UIDs (copied; each once); nothing is changed yet. NULL with
+// the reason in *why (the refusals above).
+mail_many_t *mail_many_start(const mail_change_t *c, mail_many_what_t what, const uint32_t *uids,
+                             uint32_t n, const char **why);
+// The next piece of work: a file at most, or a save. True while there is more.
+bool mail_many_step(mail_many_t *m);
+// Files done, of how many.
+void mail_many_progress(const mail_many_t *m, uint32_t *at, uint32_t *n);
+// The end, after the last step or before (a stop: with the change made, the names given so far are
+// saved). `card_here` false: the card is out or another one, and nothing is written. Frees m. NULL,
+// or what failed (res->saved says whether the change stands all the same).
+const char *mail_many_end(mail_many_t *m, bool card_here, mail_many_result_t *res);
+
 // The folder flags with a local change applied (what `mail list` shows).
 unsigned mail_change_seen_flags(uint16_t flags, uint16_t pending);
 
