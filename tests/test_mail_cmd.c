@@ -31,6 +31,7 @@
 #include "mail/mime.h"
 #include "mail/mime_view.h"
 #include "mail/mail_cmd.h"
+#include "mail/mail_net.h"
 #include "mail/mail_read.h"
 #include "mail/mail_send.h"
 #include "mail/mailkey.h"
@@ -925,6 +926,46 @@ TEST(list_waits_for_room_and_hurries_only_with_it) {
     stub_done();
 }
 
+// What a mail job waits for (#1263). (Every test here also checks, in the stubs, that no step goes
+// on without saying, and that none waits for bytes that are there already.) A server that has
+// answered nothing yet: each step waits for the network, up to the loop's longest wait. Stopped by
+// Ctrl-C.
+TEST(a_silent_server_is_waited_for) {
+    world(false);
+    W.smtp.silent_after_dot = true;
+    write_file(DRAFTS "/hello", draft);
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(stub_mail_cancel(300, 4, (const char *[]){"mail", "send", ACCOUNT, "hello"}));
+    CHECK(W.net_waits > 200);                           // from the dot on, every step
+    CHECK_EQ(W.net_wait_min_us, (uint64_t)SHELL_WAIT_MAX_US);
+    CHECK_EQ(W.net_wait_max_us, (uint64_t)SHELL_WAIT_MAX_US);
+    CHECK(W.hurries < 100);                             // before it: the next step at once
+    stub_done();
+}
+
+// The rule itself (mail/mail_net.h): a step that read nothing at all, as while the session is held
+// for card work or has bytes left to parse, is followed at once, whatever the server owes.
+TEST(a_step_that_asked_nothing_is_not_held) {
+    world(false);
+    mail_net_step();
+    mail_net_next(&W.sh, true);
+    CHECK_EQ(W.hurries, 1u);
+    CHECK_EQ(W.net_waits, 0u);
+    stub_done();
+}
+
+// A sync's card work (the state, the reconcile pass, the index) never waits: with nothing on its
+// way from a server that answers at once, only steps after a command's answer do.
+TEST(card_work_is_not_paced) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(W.hurries > 20);
+    CHECK_EQ(W.net_waits, 0u);
+    stub_done();
+}
+
 // mail sync where the server sends far more for one INBOX message than it announced (#484): the
 // report names its UID, the other INBOX messages arrive, and Sent (the next folder) is synced too;
 // before, the batch was cut, the session ended and Sent was "not synced this time".
@@ -1045,6 +1086,21 @@ static void sent_box(void) {
     CHECK(b != NULL);
     if (b)
         b->sent = true;
+}
+
+// A server that takes no more now: the step waits too, but not as long, as no wake comes when it
+// was lwIP that had no memory.
+TEST(a_refused_write_is_tried_again_sooner) {
+    world(false);
+    write_file(DRAFTS "/hello", draft);
+    W.smtp_write_blocked = true;                        // the greeting comes, EHLO can't go
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(stub_mail_cancel(50, 4, (const char *[]){"mail", "send", ACCOUNT, "hello"}));
+    CHECK(W.net_waits > 30);
+    CHECK_EQ(W.net_wait_min_us, 100000u);
+    CHECK_EQ(W.net_wait_max_us, 100000u);
+    stub_done();
 }
 
 // A server that takes the message at 10 B/s: the send stops at its limit, before any dot, so
@@ -4709,6 +4765,10 @@ TEST_MAIN(
     FREED(RUN(list_prints_what_it_printed_before));
     FREED(RUN(a_sync_while_a_list_holds_the_index));
     FREED(RUN(list_waits_for_room_and_hurries_only_with_it));
+    FREED(RUN(a_silent_server_is_waited_for));
+    FREED(RUN(a_refused_write_is_tried_again_sooner));
+    FREED(RUN(card_work_is_not_paced));
+    FREED(RUN(a_step_that_asked_nothing_is_not_held));
     FREED(RUN(sync_cancelled_then_again));
     FREED(RUN(sync_on_a_swapped_card_leaves_no_holds));
     FREED(RUN(sync_skips_an_oversized_message_and_goes_on));

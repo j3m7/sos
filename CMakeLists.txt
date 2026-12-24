@@ -622,6 +622,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mime_qp.c
     src/mail/mime_view.c
     src/mail/smtp.c
+    src/mail/mail_net.c
     src/mail/smtp_conn.c
     src/mail/smtp_reply.c
     src/mail/starttls.c

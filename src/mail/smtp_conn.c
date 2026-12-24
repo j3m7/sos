@@ -6,6 +6,7 @@
 #include "mail/smtp_conn.h"
 
 #include "core/heaptag.h"
+#include "mail/mail_net.h"
 
 tls_conn_t *smtp_conn_open(const mail_account_t *a, uint32_t timeout_ms) {
     if (!a->smtp_starttls)
@@ -15,11 +16,17 @@ tls_conn_t *smtp_conn_open(const mail_account_t *a, uint32_t timeout_ms) {
 }
 
 static int clear_read(void *ctx, uint8_t *buf, size_t cap) {
-    return tls_clear_read(ctx, buf, cap);
+    int r = tls_clear_read(ctx, buf, cap);
+    if (r > 0)
+        mail_net_moved();
+    return r;
 }
 
 static int clear_write(void *ctx, const uint8_t *buf, size_t n) {
-    return tls_clear_write(ctx, buf, n);
+    int w = tls_clear_write(ctx, buf, n);
+    if (w > 0)
+        mail_net_moved();
+    return w;
 }
 
 void smtp_conn_drop(starttls_t **clear) {
