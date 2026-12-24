@@ -56,6 +56,8 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
   Private addresses that a network claims do go to it: a provider's servers with such addresses
   need a route of their own.
 - An interface without an address counts as down.
+- `127.0.0.0/8` has no route. Link-local addresses (RFC 3927) that no other route has are reached on
+  Wi-Fi directly.
 - A tunnel's own address is the tunnel's whatever the routes, also if Wi-Fi is given the same one.
   Wi-Fi's own is looked up like any other, as the network picks it. Broadcast (255.255.255.255) and multicast go over Wi-Fi, as today.
 
@@ -77,8 +79,9 @@ has no address, and whose output returns `ERR_RTE`. lwIP would otherwise fall ba
 choice (§2). So that nothing passes the hook, `netif_default` is unset too, right after the driver
 sets it (`CYW43_CB_TCPIP_INIT_EXTRA`). `ping`'s Tab completion offers Wi-Fi's own gateway.
 
-`tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`,
-`ping`, Lua's functions over them) asks the table first and reports rule 4.
+`tcp_connect()` to the sink may still return `ERR_OK`, so what opens connections (`src/tls/tls.c`, and
+with it `fetch`, mail and Lua) asks the table first and reports rule 4. `ping` and UDP get the sink's
+`ERR_RTE` at once.
 
 The gateway hook takes the best route among those of the interface the packet is leaving by, else that
 interface's own gateway. So an answer sent over Wi-Fi by rule 2 uses Wi-Fi's gateway while the

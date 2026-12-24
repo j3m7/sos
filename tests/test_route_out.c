@@ -211,7 +211,11 @@ TEST(as_before) {
     CHECK_EQ(out.wifi_ip, 1);
     CHECK_EQ(send_from(0, 0xe00000fb), ERR_OK);
     CHECK_EQ(out.wifi_ip, 1);
+    check_lost(0, 0x7f000001);
+    CHECK(!reaches(0x7f000001));
+    check_wifi(0, 0xa9fe0505, 0xa9fe0505);
     wifi_has(US, 0xffffff00, 0);                        // no gateway
+    check_wifi(0, 0xa9fe0505, 0xa9fe0505);
     check_lost(0, FAR);
     CHECK(!reaches(FAR) && reaches(THEM));
     check_wifi(0, THEM, THEM);
