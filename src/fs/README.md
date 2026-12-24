@@ -149,8 +149,10 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   `fs_ext4_drained()` and `fs_ext4_dropped()` say so for the card's log line.
 - **The budget's reserve** (decision 33): a transaction starts only while the bytes lwext4
   holds plus the call's reserve fit the budget (`ext4_mem.h`): `FS_EXT4_RESERVE`, or for a call
-  that joins a group `FS_EXT4_RESERVE_JOIN`, with less for a short write and an inode's change,
-  so that writes can share a group on the Pico 2 W's 64 KB. `test_fs_ext4 --reserve` measures
+  that joins a group `FS_EXT4_RESERVE_JOIN`, with less for a write and an inode's change,
+  so that writes can share a group on the Pico 2 W's 64 KB. A write asks again before each block
+  it allocates (`write_room_hook()`): without the room it goes on in a transaction of its own, or
+  is refused with nothing of that block changed. `test_fs_ext4 --reserve` measures
   the most one transaction takes over a workload through the layer, from a cold cache: what
   only saves a read is given back (`ext4_cache_trim()`): the cache's clean blocks before any
   request the budget would refuse, and those and the blocks waiting for their checkpoint (written
