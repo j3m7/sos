@@ -461,6 +461,17 @@ marking a leaf that continues the previous one's hash, isn't past the best found
 without an index, or with one that can't be read, is scanned block by block, up to the linear
 walk's 64 blocks. An entry keeps its key when it moves, so a cursor by key gives each once.
 
+**The next entries of a leaf are remembered (#1335).** Hashing the leaf's names again at every
+step was half of a listing's time. One static window (`dir_win`, 1 KB, for all listings) holds the
+64 smallest keys after a cursor in one block, sorted, so a leaf is hashed once for up to 64
+entries. When no other leaf can hold a key between the cursor and the next leaf's first hash
+(`sole`), the steps inside it don't walk the index either. The window is forgotten when its block
+changes: `ext4_trans_set_block_dirty()` calls `ext4_dir_idx_block_changed()`, as does the
+journal's rollback, which copies an older content back; `ext4_mount()` forgets it whatever it
+holds. It is also tied to the directory's inode and generation, and isn't used while writes are
+refused, since a failed call can leave a cached block changed without marking it. **A new place
+that changes a directory block must go through `ext4_trans_set_block_dirty()`.**
+
 `ext4_dir_dx_next_block()`, which the walk calls on every step, now refuses an index node it
 loads whose count is 0 or past its limit (`EXT4_ERR_BAD_DX_DIR`) instead of reading past the
 block; upstream trusted it, as `find_entry` still does for the nodes on the way to a leaf.

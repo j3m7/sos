@@ -45,6 +45,7 @@
 #include <ext4_super.h>
 #include <ext4_journal.h>
 #include <ext4_blockdev.h>
+#include <ext4_dir_idx.h>
 #include <ext4_crc32.h>
 #include <ext4_journal.h>
 
@@ -1804,6 +1805,9 @@ jbd_trans_finish_callback(struct jbd_journal *journal,
 				}
 				memcpy(block.data, jbd_block.data,
 						journal->block_size);
+				/* A listing may hold what it said before. */
+				ext4_dir_idx_block_changed(fs->bdev,
+							   block_rec->lba);
 
 				jbd_trans_change_ownership(block_rec,
 						jbd_buf->trans);

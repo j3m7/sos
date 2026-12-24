@@ -28,6 +28,7 @@
 #include <ext4_dir_idx.h>
 #include <ext4_extent.h>
 #include <ext4_fs.h>
+#include <ext4_hash.h>
 #include <ext4_inode.h>
 #include <ext4_journal.h>
 #include <ext4_types.h>
@@ -1969,6 +1970,235 @@ TEST(listing_while_creating_gives_each_once) {
         fs_unmount();
         CHECK_EQ(fsck(), 0);
     }
+}
+
+// The names' hash cut to 2 values, so that names which share one fill more than a leaf and go on
+// in the next (an index entry's low bit): with the real hash that takes two of billions.
+static bool weak_hash;
+int __real_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int version,
+                           uint32_t *major, uint32_t *minor);
+int __wrap_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int version,
+                           uint32_t *major, uint32_t *minor);
+int __wrap_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int version,
+                           uint32_t *major, uint32_t *minor) {
+    int r = __real_ext2_htree_hash(name, len, seed, version, major, minor);
+    if (weak_hash)
+        *major &= 0x80000000u;
+    return r;
+}
+
+// A directory's entries with their keys, read by offset: what ext4_dir_entry_after() has to give is
+// worked out from them, without the index and without what it remembers of a leaf. "." and ".."
+// are left out: an indexed directory keeps them outside its leaves, and a listing drops them.
+typedef struct {
+    int n;
+    struct { uint64_t hash; uint32_t ino; char name[16]; } e[2000];
+} by_hand_t;
+
+static void read_by_hand(by_hand_t *h, uint32_t dir) {
+    struct ext4_sblock *sb = &ext4_mount_fs("/")->sb;
+    int version = ext4_get8(sb, default_hash_version);
+    if (version <= EXT2_HTREE_TEA && ext4_sb_check_flag(sb, EXT4_SUPERBLOCK_FLAGS_UNSIGNED_HASH))
+        version += 3;
+    uint64_t off = 0;
+    uint32_t ino, major, minor;
+    uint8_t type;
+    char name[256];
+    h->n = 0;
+    while (ext4_dir_entry_at("/", dir, &off, &ino, &type, name) == EOK && h->n < 2000) {
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        CHECK_EQ(ext2_htree_hash(name, (int)strlen(name), (const void *)sb->hash_seed, version,
+                                 &major, &minor), EOK);
+        h->e[h->n].hash = (uint64_t)major << 32 | minor;
+        h->e[h->n].ino = ino;
+        snprintf(h->e[h->n++].name, sizeof h->e[0].name, "%.15s", name);
+    }
+}
+
+// The entry after a key, by going through them all; -1 past the last.
+static int after_by_hand(const by_hand_t *h, bool first, uint32_t major, uint32_t minor,
+                         uint32_t ino) {
+    uint64_t from = (uint64_t)major << 32 | minor;
+    int best = -1;
+    for (int i = 0; i < h->n; i++) {
+        if (!first && (h->e[i].hash < from || (h->e[i].hash == from && h->e[i].ino <= ino)))
+            continue;
+        if (best < 0 || h->e[i].hash < h->e[best].hash ||
+            (h->e[i].hash == h->e[best].hash && h->e[i].ino < h->e[best].ino))
+            best = i;
+    }
+    return best;
+}
+
+// What is remembered of a leaf (#1335) never shows: four listings of two directories take turns
+// at random with files made, removed and renamed there, a directory removed and made again (its
+// inode and blocks used anew), and a mount, and every step gives what a walk by hand does. The
+// names are short, so that a leaf has more entries than are remembered.
+static void steps_match_by_hand(void) {
+    setup();
+    static const char *const dirs[2] = {"/d", "/e"};
+    struct { int d; bool first; uint32_t major, minor, ino; } c[4] = {{0}};
+    uint32_t ino[2];
+    fs_stat_t st;
+    char path[64], to[64], name[256];
+    static by_hand_t hand[2];
+    bool changed[2] = {true, true};
+    for (int d = 0; d < 2; d++) {
+        CHECK_EQ(fs_mkdir(&FS_USER, dirs[d]), FS_OK);
+        for (int i = 0; i < (d ? 40 : 500); i++) {
+            snprintf(path, sizeof path, "%s/f%d", dirs[d], i);
+            CHECK_EQ(write_file(path, "", 0), FS_OK);
+        }
+        CHECK_EQ(fs_stat(&FS_USER, dirs[d], &st), FS_OK);
+        ino[d] = st.id.ino;
+    }
+    for (int i = 0; i < 4; i++) {
+        c[i].d = i == 3;
+        c[i].first = true;
+    }
+    uint32_t rng = 12345;
+    unsigned wrong = 0, ends = 0, k = 0;
+    for (int step = 0; step < 6000; step++) {
+        rng = rng * 1664525u + 1013904223u;
+        unsigned op = (rng >> 8) % 100;
+        if ((rng >> 16) % 32 < 4)                       // the same listing for a while
+            k = (rng >> 16) % 32;
+        int d = (int)((rng >> 20) % 2);
+        unsigned f = (rng >> 21) % 650;
+        snprintf(path, sizeof path, "%s/f%u", dirs[d], f);
+        // Half the changes are to the entry the listing would give next.
+        int next = -1;
+        if (op < 12 && (rng >> 6) % 2 && !changed[c[k].d]) {
+            d = c[k].d;
+            next = after_by_hand(&hand[d], c[k].first, c[k].major, c[k].minor, c[k].ino);
+            if (next >= 0)
+                snprintf(path, sizeof path, "%s/%s", dirs[d], hand[d].e[next].name);
+        }
+        if (op < 12)
+            changed[d] = true;
+        else if (op < 16)
+            changed[0] = changed[1] = true;
+        if (op < 6 && next < 0) {
+            CHECK_EQ(write_file(path, "", 0), FS_OK);
+        } else if (op < 12) {
+            fs_err_t err = fs_remove(&FS_USER, path);
+            CHECK(err == FS_OK || err == FS_NOENT);
+        } else if (op < 14) {
+            snprintf(to, sizeof to, "%s/g%u", dirs[!d], f);
+            fs_err_t err = fs_rename(&FS_USER, path, to, 0);
+            CHECK(err == FS_OK || err == FS_NOENT || err == FS_EXIST);
+        } else if (op == 14 && step % 7 == 0) {         // /e emptied, removed and made again
+            fs_dir_t h;
+            for (;;) {
+                CHECK_EQ(fs_opendir(&h, &FS_USER, "/e"), FS_OK);
+                CHECK_EQ(fs_readdir(&h, &st), FS_OK);
+                CHECK_EQ(fs_closedir(&h), FS_OK);
+                if (!st.name[0])
+                    break;
+                snprintf(path, sizeof path, "/e/%.40s", st.name);
+                CHECK_EQ(fs_remove(&FS_USER, path), FS_OK);
+            }
+            CHECK_EQ(write_file("/taker", "", 0), FS_OK);
+            CHECK_EQ(fs_remove(&FS_USER, "/e"), FS_OK);
+            CHECK_EQ(write_file("/taker", "x", 1), FS_OK);   // the old directory's block, maybe
+            CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);
+            CHECK_EQ(write_file("/e/new", "", 0), FS_OK);
+            CHECK_EQ(fs_stat(&FS_USER, "/e", &st), FS_OK);
+            ino[1] = st.id.ino;
+            c[3].first = true;
+        } else if (op == 15 && step % 7 == 0) {
+            fs_unmount();
+            mount_or_die();
+        } else {
+            int e = c[k].d;
+            uint8_t type;
+            if (changed[e])
+                read_by_hand(&hand[e], ino[e]);
+            changed[e] = false;
+            int i = after_by_hand(&hand[e], c[k].first, c[k].major, c[k].minor, c[k].ino);
+            bool there = i >= 0;
+            int got;
+            bool from_start = c[k].first;
+            do {
+                got = ext4_dir_entry_after("/", ino[e], from_start, &c[k].major, &c[k].minor,
+                                           &c[k].ino, &type, name);
+                from_start = false;
+            } while (got == EOK && (!strcmp(name, ".") || !strcmp(name, "..")));
+            if (got != (there ? EOK : ENOENT) ||
+                (there && (strcmp(name, hand[e].e[i].name) || c[k].ino != hand[e].e[i].ino ||
+                           ((uint64_t)c[k].major << 32 | c[k].minor) != hand[e].e[i].hash)))
+                if (!wrong++)
+                    printf("  step %d: %s, got %s (%d)\n", step, there ? hand[e].e[i].name : "the end",
+                           got == EOK ? name : "nothing", got);
+            c[k].first = !there;                        // from the start again after the end
+            ends += !there;
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK(ends > 2);
+    fs_unmount();
+    if (!weak_hash)                                     // e2fsck knows only the real one
+        CHECK_EQ(fsck(), 0);
+}
+
+TEST(listing_steps_match_a_walk_by_hand) {
+    steps_match_by_hand();
+}
+
+TEST(listing_steps_match_when_hashes_collide) {
+    weak_hash = true;
+    steps_match_by_hand();
+    weak_hash = false;
+}
+
+// fs_readdir_name(): the same names and kinds in the same order, nothing else filled in, and no
+// inode read: a listing past the cache takes the directory's blocks and little more.
+TEST(names_only_listing_reads_no_inodes) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/d/sub"), FS_OK);
+    char path[80];
+    for (int i = 0; i < 1500; i++) {
+        snprintf(path, sizeof path, "/d/a-name-of-forty-five-characters-or-so-%05d", i);
+        CHECK_EQ(write_file(path, "x", 1), FS_OK);
+    }
+    fs_dir_t a, b;
+    fs_stat_t sa, sb;
+    CHECK_EQ(fs_opendir(&a, &FS_USER, "/d"), FS_OK);
+    CHECK_EQ(fs_opendir(&b, &FS_USER, "/d"), FS_OK);
+    int n = 0, dirs = 0;
+    for (;; n++) {
+        CHECK_EQ(fs_readdir(&a, &sa), FS_OK);
+        CHECK_EQ(fs_readdir_name(&b, &sb), FS_OK);
+        CHECK(!strcmp(sa.name, sb.name));
+        if (!sb.name[0])
+            break;
+        CHECK_EQ(sa.kind, sb.kind);
+        CHECK(!sb.id.ino && !sb.size && !sb.mtime && !sb.mode);
+        dirs += sb.kind == FS_KIND_DIR;
+    }
+    CHECK_EQ(n, 1501);
+    CHECK_EQ(dirs, 1);
+    fs_closedir(&a);
+    fs_closedir(&b);
+    uint64_t reads[2];
+    for (int names = 0; names < 2; names++) {
+        fs_unmount();
+        mount_or_die();
+        CHECK_EQ(fs_opendir(&a, &FS_USER, "/d"), FS_OK);
+        reads[names] = rd.reads;
+        do
+            CHECK_EQ(names ? fs_readdir_name(&a, &sa) : fs_readdir(&a, &sa), FS_OK);
+        while (sa.name[0]);
+        reads[names] = rd.reads - reads[names];
+        fs_closedir(&a);
+    }
+    printf("  1501 entries: %u card reads, %u for the names\n", (unsigned)reads[0],
+           (unsigned)reads[1]);
+    CHECK(reads[1] < 60);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
 }
 
 // The end stays the end: an entry made after it isn't given by the same handle, unless it seeks.
@@ -4498,6 +4728,9 @@ TEST_MAIN(
     RUN(dotdot_by_the_path);
     RUN(listing_while_creating_gives_each_once);
     RUN(listing_end_and_places);
+    RUN(listing_steps_match_a_walk_by_hand);
+    RUN(listing_steps_match_when_hashes_collide);
+    RUN(names_only_listing_reads_no_inodes);
     RUN(card_read_failure_is_io);
     RUN(reserve_covers_a_transaction);
     RUN(each_kind_of_call_fits_its_reserve);

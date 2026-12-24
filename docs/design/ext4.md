@@ -2088,7 +2088,11 @@ backends.
   the key, 64 bits, and Lua's listing place (`lua_req.place`) is 64 bits with it. Over ext4 a
   listing's order is the hash's, not creation order: `ls` keeps the directory's order in
   phase 3 (the user's choice, the same day), so its output looks shuffled over ext4. Each step
-  hashes the names of a leaf (about 100 at 4 KB); its cost on the board is measured in #1273.
+  hashed the names of a leaf (about 100 at 4 KB); its cost on the board was measured in #1273
+  (§9.5). *Since #1335:* lwext4 remembers the next 64 keys of the leaf last read, so a leaf's
+  names are hashed once for that many entries (`lib/lwext4/SOS-CHANGES.md`), and
+  `fs_readdir_name()` gives an entry's name and kind without reading its inode: the shell's
+  patterns, running by name and `man` use it.
    Two limits, both accepted: after a seek, entries whose 64-bit hashes tie are passed over but
    the first (Linux's cookie has the same limit; it takes a 63-bit collision); and a directory
    whose index lwext4 found damaged and cleared is scanned whole at every step (up to 64
