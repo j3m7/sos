@@ -74,6 +74,9 @@ static void group_add(shell_t *sh, const char *name) {
         shell_job_failed(sh);
         return;
     }
+    // As above, after a restart: the gid would be given again.
+    if (shell_refused_on_trial(sh, "group add"))
+        return;
     const char *err = config_group_add(settings(), name, &gid);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
@@ -166,7 +169,7 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
     if (!join)
         for (unsigned i = 0; i < n; i++)
             if (lua_host_user_running(uids[i]))
-                shell_eprintf(sh, "%s still has a script running (lua stop)\n", names[i]);
+                shell_eprintf(sh, "%s still has a script running (core1 stop)\n", names[i]);
 #endif
 }
 

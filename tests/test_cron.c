@@ -292,11 +292,11 @@ int cron_port_unlink(const char *path) {
 bool cron_port_off(void) {
     return off;
 }
-bool cron_port_set_off(bool o) {
+const char *cron_port_set_off(bool o) {
     if (off_save_fails)
-        return false;
+        return "on trial";
     off = o;
-    return true;
+    return NULL;
 }
 uint32_t cron_port_marker(void) {
     return marker;
@@ -1332,7 +1332,7 @@ TEST(cron_off_persists_and_off_stop) {
     CHECK(!cron_task_running());
     CHECK(!strcmp(slow_reason, "cron off --stop"));
     off_save_fails = true;
-    CHECK(says(&con, &con_chan, "cron on", "cron: the setting couldn't be saved"));
+    CHECK(says(&con, &con_chan, "cron on", "cron: the setting couldn't be saved: on trial"));
     CHECK(off);
     cron_reset();
 }
@@ -1757,7 +1757,7 @@ TEST(a_lua_task) {
     lua_state = CRON_LUA_FAILED;
     pass(1);
     CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: failed after 1 s"));
-    lua_refuse = "a script is already running (one at a time; see 'lua ps')";
+    lua_refuse = "a script is already running (one at a time; see 'core1')";
     log_clear();
     pass(60);
     CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
@@ -2750,7 +2750,7 @@ TEST(a_users_notices_show_in_their_own_list) {
     CHECK(as_says(1001, "cron add every 1m -- slow", "entry 2 added"));
     CHECK(as_says(0, "cron add every 1h -- say r", "entry 3 added"));
     // A Lua task that can't start: refused, said to her file and her list.
-    lua_refuse = "a script is already running (one at a time; see 'lua ps')";
+    lua_refuse = "a script is already running (one at a time; see 'core1')";
     log_clear();
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();

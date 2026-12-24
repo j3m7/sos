@@ -113,7 +113,7 @@ WHAT RUNS
     <file>' or 'sh <file>', so that an entry doesn't change meaning when a
     file is added to a bin directory. At the limit or 'cron stop' the script
     is asked to stop ('cron stop' says "stopping"). One that hasn't stopped
-    30 s later is left to Lua ('lua ps', 'lua stop'), the run is logged as
+    30 s later is left to Lua ('core1', 'core1 stop'), the run is logged as
     failed, and cron goes on with other entries.
 
     A task has no terminal. Each line of its output is tagged with the

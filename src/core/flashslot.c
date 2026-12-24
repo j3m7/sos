@@ -30,7 +30,7 @@ static void do_write(void *param) {
 // Programming works in whole pages. The record's whole pages are programmed straight from the
 // caller's buffer and only its last, partial page is copied (and padded with 0xff, which
 // leaves flash as erased), so this needs a page of stack and not a sector-sized buffer.
-bool flashslot_write(uint32_t offset, const void *data, size_t len) {
+bool flashslot_write(flashop_store_t store, uint32_t offset, const void *data, size_t len) {
     uint8_t tail[FLASH_PAGE_SIZE];
     if (len > FLASH_SECTOR_SIZE)
         return false;
@@ -47,5 +47,5 @@ bool flashslot_write(uint32_t offset, const void *data, size_t len) {
     // Interrupts (Wi-Fi, USB) pause while the sector is erased and programmed: tens of ms
     // (core/flashop.h times it).
     write_job_t job = { offset, data, whole, rest ? tail : NULL };
-    return flashop_run(do_write, &job);
+    return flashop_run(store, do_write, &job);
 }

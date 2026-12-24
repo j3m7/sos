@@ -26,10 +26,14 @@
 #define FEATREC_SLOT    4096u                       // a flash sector
 #define FEATREC_HEADER  20u
 #define FEATREC_MAX     (FEATREC_SLOT - FEATREC_HEADER - SEALER_OVERHEAD)   // the longest list
+#define FEATREC_FIELD   4u                          // a field's tag and length
+// The buffer featrec_save() needs for a list of len bytes.
+#define FEATREC_WORK(len) (FEATREC_HEADER + ((len) ? (len) : FEATREC_FIELD) + SEALER_OVERHEAD)
 
 // Every feature's tags. They are the format: never reuse or renumber one, and never give one
 // another meaning or length (older firmware would drop the field at its next save): add a tag.
 enum {
+    FEATREC_NOTHING = 0,                    // no value: what a list without a field is saved as
     FEATREC_WG_PRIVATE = 1,                 // WireGuard (net/wg_conf.c)
     FEATREC_WG_PEER = 2,
     FEATREC_WG_PSK = 3,
@@ -62,11 +66,12 @@ typedef enum {
     FEATREC_TOO_LONG,       // longer than the buffer
 } featrec_status_t;
 
-// The list as saved last, into list (cap bytes); *len its length, 0 unless FEATREC_OK.
+// The list as saved last, into list (cap bytes); *len its length, 0 unless FEATREC_OK (and then
+// too, if it was saved without a field).
 featrec_status_t featrec_load(const featrec_store_t *store, uint8_t *list, size_t cap,
                               size_t *len);
 
-// Save the list. work: FEATREC_HEADER + len + SEALER_OVERHEAD bytes at least, in RAM; holds
+// Save the list, which may be empty. work: FEATREC_WORK(len) bytes at least, in RAM; holds
 // nothing secret afterwards. False, with the last record still in place, if the list is malformed
 // or too long, a newer format is stored, or sealing or writing fails.
 bool featrec_save(const featrec_store_t *store, const uint8_t *list, size_t len, uint8_t *work,

@@ -6409,14 +6409,8 @@ TEST(tab_words_and_file_names_together) {
     type("lua -b r\t");                              // -b takes a file
     CHECK(line_is("lua -b readme.txt "));
     start(&io_plain);
-    type("lua p\t");                                 // the word ps; no file starts with p
-    CHECK(line_is("lua ps "));
-    start(&io_plain);
     type("lua n\t");
     CHECK(line_is("lua notes.md "));
-    start(&io_plain);
-    type("lua ps \t");                               // nothing after ps
-    CHECK_OUT("lua ps \a");
 }
 
 // --- Tab with the shell's quoting (#207) -----------------------------------------------------

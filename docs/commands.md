@@ -158,6 +158,7 @@ pasted are left out.
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
 | `console`<br>`console uart on \| off` *(root)* | any (marked forms: root) | the ports the serial console is on ([page](../man/console.txt)) |
+| `core1`<br>`core1 stop    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
@@ -191,7 +192,7 @@ pasted are left out.
 | `config`<br>`config reset` *(console only)* | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
 | `glitch`<br>`glitch on <0-3>` *(root)*<br>`glitch watch <0-3>` *(root)*<br>`glitch off` *(root)*<br>`glitch default` *(root)*<br>`glitch trig` *(root)* | any (marked forms: root) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
 | `bootkey` | any | would this firmware still start with secure boot on? ([page](../man/bootkey.txt)) |
-| `update` *(root)* | root | the board's two firmware slots ([page](../man/update.txt)) |
+| `update` *(root)*<br>`update install <file>` *(root)*<br>`update keep` *(root)*<br>`update back` *(root)* | root | the board's two firmware slots, and new firmware from a file ([page](../man/update.txt)) |
 | `rootsecret`<br>`rootsecret forget` *(console only)* | any (marked forms: console only) | the root secret the keys protecting stored data derive from ([page](../man/rootsecret.txt)) |
 | `passwd` *(console only)* | console only | set or change the console password ([page](../man/passwd.txt)) |
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |
@@ -286,4 +287,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

@@ -86,3 +86,12 @@ void tls_error_format(char *out, size_t cap, const char *what, int err, int aler
     else
         snprintf(out, cap, "%s failed: wolfSSL error %d", what, err);
 }
+
+void tls_name_text(char *out, size_t cap, const char *s, size_t n) {
+    size_t i = 0;
+    for (; i < n && i < cap - 1 && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        out[i] = c < 0x20 || c == 0x7f ? '?' : (char)c;
+    }
+    out[i] = '\0';
+}

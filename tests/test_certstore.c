@@ -28,6 +28,7 @@
 #ifdef SOS_CERTS_PSRAM
 #include "core/psheap.h"
 #endif
+#include "core/flashop.h"
 #include "core/settings.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -160,8 +161,10 @@ sos_config_t *settings(void) {
     return &config;
 }
 
+static bool on_trial;
+bool flashop_holding(void) { return on_trial; }
 bool settings_save(void) {
-    return true;
+    return !on_trial;
 }
 
 const char *settings_save_refused(void) {
@@ -378,6 +381,13 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     CHECK(strstr(out, "busy") == NULL);
     sh.ask.fn = NULL;
     asked = NULL;
+    out[0] = '\0';                              // while new firmware is on trial: why it isn't saved
+    on_trial = true;
+    char fg[] = "forget";
+    certstore_command(&sh, fg);
+    CHECK(strstr(out, "not saved: new firmware is on trial") != NULL);
+    CHECK(strstr(out, "the change holds only until a reboot") != NULL);
+    on_trial = false;
 }
 
 // `tls roots approve` and `forget` are root's, on any channel: an ordinary user's shell, over SSH

@@ -90,7 +90,7 @@ typedef enum { BGCHECK_WAIT_NONE, BGCHECK_WAIT_CORE0, BGCHECK_WAIT_OUTPUT, BGCHE
 
 typedef struct {
     bool running;                       // a task is between start and done
-    bool cancel;                        // a stop was asked (Ctrl-C, lua stop)
+    bool cancel;                        // a stop was asked (Ctrl-C, core1 stop)
     bgcheck_wait_t waiting;
     uint32_t beats;                     // core 1's counter
     uint64_t now_us;

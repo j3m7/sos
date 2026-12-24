@@ -120,7 +120,7 @@ CORE1_STATIC_LUA static lua_State *main_L;               // the running script's
 
 // --- the stop check: a tick on core 1 ----------------------------------------------------------
 //
-// Ctrl-C, `lua stop` and the `core1` health check's heartbeat need the VM to call back now and
+// Ctrl-C, `core1 stop` and the `core1` health check's heartbeat need the VM to call back now and
 // then. Any count hook makes the VM take its hook path before every instruction, whatever the
 // count, which halved script speed (#1431). So no hook is installed while a script simply runs.
 // Instead a hardware timer alarm, whose interrupt runs on core 1, the core running the VM, installs
@@ -209,7 +209,7 @@ static int interrupt(lua_State *L) {
 }
 
 // The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
-// where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
+// where the hook never fires; this lets Ctrl-C and `core1 stop` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
     core1_pulse.beats++;
     if (core1_stop_asked())
@@ -407,7 +407,7 @@ static int l_sleep(lua_State *L) {
 
 #ifdef SOS_TEST_COMMANDS
 // sos.spin(ms), test builds only: a C loop on core 1 that runs no Lua instruction, so neither the
-// hook (Ctrl-C, `lua stop`) nor the `core1` health check's heartbeat sees it until it returns. For
+// hook (Ctrl-C, `core1 stop`) nor the `core1` health check's heartbeat sees it until it returns. For
 // the board run of docs/design/health.md §9.5. At most two minutes.
 static int l_spin(lua_State *L) {
     lua_Integer ms = luaL_checkinteger(L, 1);
@@ -2279,4 +2279,6 @@ const core1_kind_t lua_kind = {
     .boxed = LUA_ARENA,
     .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
     .cut = lua_host_cut,
+    .show = lua_host_show,
+    .stop = lua_host_stop,
 };

@@ -26,6 +26,12 @@
 // Load the configuration (or seed it on first boot). Call once at startup, before Wi-Fi runs.
 void settings_init(void);
 
+// An image on trial (core/updrun.h) leaves the stored configuration as it is. Once it is confirmed:
+// what settings_init() would have written.
+void settings_after_trial(void);
+// settings_init() could read what is stored, or found nothing stored.
+bool settings_readable(void);
+
 // The live configuration. Edit it, then settings_save().
 sos_config_t *settings(void);
 

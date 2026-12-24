@@ -61,7 +61,7 @@ DESCRIPTION
     runtime's gate is made 0700, root's alone, until root gives it to a
     group. A change of membership counts at the next start: 'group leave'
     says when a user it takes out has a script running ('alice still has a
-    script running (lua stop)'), which goes on until it ends or 'lua stop'.
+    script running (core1 stop)'), which goes on until it ends or 'core1 stop'.
     'group del' leaves a gate that names the group as it is (it shows the
     gid's number): only root reopens or narrows it. 'sd adopt' puts every
     gate back to root:root and its default, since after 'config reset' a gid

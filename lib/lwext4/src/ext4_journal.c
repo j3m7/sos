@@ -596,21 +596,44 @@ static int jbd_block_get_noread(struct jbd_fs *jbd_fs,
 		return rc;
 
 	rc = ext4_block_get_noread(bdev, block, fblock);
-	if (rc == EOK)
-		ext4_bcache_set_flag(block->buf, BC_FLUSH);
+	if (rc != EOK)
+		return rc;
 
-	return rc;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block of the log that
+	 * is in use, or in a transaction, as one of the volume's: a damaged
+	 * volume names it as both. */
+	if (block->buf->refctr > 1 || block->buf->end_write) {
+		ext4_block_set(bdev, block);
+		return EIO;
+	}
+	ext4_bcache_set_flag(block->buf, BC_FLUSH);
+	return EOK;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a block let go with its write's
+ * result, which ext4_block_set() doesn't give. One that couldn't be written is
+ * dropped, not kept dirty and written later: the caller ends the commit or the
+ * replay it belongs to. Not for a block of a transaction (end_write), whose
+ * write would free the transaction's record of it: jbd_block_get_noread()
+ * refuses one. */
+static int jbd_block_write_set(struct ext4_blockdev *bdev,
+			       struct ext4_block *block)
+{
+	int r = ext4_block_flush_buf(bdev, block->buf);
+	if (r != EOK)
+		ext4_bcache_invalidate_buf(bdev->bc, block->buf);
+	int r2 = ext4_block_set(bdev, block);
+	return r != EOK ? r : r2;
 }
 
 /**@brief   jbd block set procedure (through cache).
  * @param   jbd_fs jbd filesystem
  * @param   block block descriptor
- * @return  standard error code*/
+ * @return  standard error code, a dirty block's write included*/
 static int jbd_block_set(struct jbd_fs *jbd_fs,
 		  struct ext4_block *block)
 {
-	struct ext4_blockdev *bdev = jbd_fs->bdev;
-	return ext4_block_set(bdev, block);
+	return jbd_block_write_set(jbd_fs->bdev, block);
 }
 
 /**@brief  helper functions to calculate
@@ -956,6 +979,12 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 	struct revoke_entry *revoke_entry;
 	struct ext4_block journal_block, ext4_block;
 	struct ext4_fs *fs = jbd_fs->inode_ref.fs;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the superblock is in
+	 * block 0 only where a block has room for more than its offset; with
+	 * 1 KB blocks it is block 1. */
+	const bool sb_in_0 = jbd_get32(&jbd_fs->sb, blocksize) >=
+			     EXT4_SUPERBLOCK_OFFSET + EXT4_SUPERBLOCK_SIZE;
+	const uint32_t sb_offset = sb_in_0 ? EXT4_SUPERBLOCK_OFFSET : 0;
 
 	(*this_block)++;
 	wrap(&jbd_fs->sb, *this_block);
@@ -980,7 +1009,7 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 	}
 
 	/* We need special treatment for ext4 superblock. */
-	if (tag_info->block) {
+	if (tag_info->block != (sb_in_0 ? 0 : 1)) {
 		r = ext4_block_get_noread(fs->bdev, &ext4_block, tag_info->block);
 		if (r != EOK) {
 			jbd_block_set(jbd_fs, &journal_block);
@@ -997,20 +1026,17 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 					to_be32(JBD_MAGIC_NUMBER);
 
 		ext4_bcache_set_dirty(ext4_block.buf);
-		r = ext4_block_set(fs->bdev, &ext4_block);
+		r = jbd_block_write_set(fs->bdev, &ext4_block);
 		if (r != EOK)
 			arg->error = r;
 	} else {
 		uint16_t mount_count, state;
 		struct ext4_sblock *logged =
-			(void *)(journal_block.data + EXT4_SUPERBLOCK_OFFSET);
+			(void *)(journal_block.data + sb_offset);
 
-		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): block 0 holds
-		 * the superblock only where a block has room for both, and
-		 * one of another layout is damage. */
-		if (jbd_get32(&jbd_fs->sb, blocksize) <
-			    EXT4_SUPERBLOCK_OFFSET + EXT4_SUPERBLOCK_SIZE ||
-		    !jbd_same_layout(logged, &fs->sb, fs->bdev)) {
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): one of another
+		 * layout is damage. */
+		if (!jbd_same_layout(logged, &fs->sb, fs->bdev)) {
 			jbd_block_set(jbd_fs, &journal_block);
 			arg->error = EIO;
 			return;
@@ -1019,7 +1045,7 @@ static void jbd_replay_block_tags(struct jbd_fs *jbd_fs,
 		state = ext4_get16(&fs->sb, state);
 
 		memcpy(&fs->sb,
-			journal_block.data + EXT4_SUPERBLOCK_OFFSET,
+			journal_block.data + sb_offset,
 			EXT4_SUPERBLOCK_SIZE);
 
 		/* Mark system as mounted */
@@ -1405,6 +1431,16 @@ static void jbd_journal_write_sb(struct jbd_journal *journal)
 	jbd_set32(&jbd_fs->sb, start, journal->start);
 	jbd_set32(&jbd_fs->sb, sequence, journal->trans_id);
 	jbd_fs->dirty = true;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the superblock written, and a
+ * failure kept by the journal: the card's copy would name a log start that the
+ * next transactions write over. */
+static void jbd_journal_put_sb(struct jbd_journal *journal)
+{
+	int r = jbd_write_sb(journal->jbd_fs);
+	if (r != EOK)
+		jbd_journal_fail(journal, r);
 }
 
 /**@brief  Start accessing the journal.
@@ -2492,7 +2528,7 @@ static void jbd_trans_end_write(struct ext4_bcache *bc __unused,
 
 			jbd_journal_purge_cp_trans(journal, false, false);
 			jbd_journal_write_sb(journal);
-			jbd_write_sb(journal->jbd_fs);
+			jbd_journal_put_sb(journal);
 		}
 	}
 }
@@ -2580,7 +2616,7 @@ static int __jbd_journal_commit_trans(struct jbd_journal *journal,
 			wrap(&journal->jbd_fs->sb, journal->start);
 			journal->trans_id = trans->trans_id;
 			jbd_journal_write_sb(journal);
-			jbd_write_sb(journal->jbd_fs);
+			jbd_journal_put_sb(journal);
 			TAILQ_INSERT_TAIL(&journal->cp_queue, trans,
 					trans_node);
 			jbd_journal_cp_trans(journal, trans);
