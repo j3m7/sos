@@ -42,6 +42,8 @@ typedef enum {
     HEAP_CORE1,     // core 1's stack while core 1 is up, whatever it runs (core/core1.h)
     HEAP_EXT4,      // the ext4 file system: lwext4's cache blocks and state (fs/ext4_mem.h);
                     // block-sized ones bulk (docs/design/ext4.md §5.4)
+    HEAP_IRC,       // the IRC client while it runs: its session, screen and lines (irc/irc_cmd.c);
+                    // the lines bulk
     HEAP_TAGS
 } heap_tag_t;
 

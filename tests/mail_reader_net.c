@@ -151,6 +151,17 @@ tls_conn_t *tls_open(const char *host, uint16_t port, const char *alpn, uint32_t
     return c;
 }
 
+// No account of these tests asks for STARTTLS (tests/test_mail_cmd.c's do).
+tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *opts,
+                        uint32_t timeout_ms, tls_use_t use) {
+    (void)opts;
+    return tls_open(host, port, NULL, timeout_ms, use);
+}
+int tls_clear_read(tls_conn_t *c, void *buf, size_t len) { (void)c; (void)buf; (void)len; return -1; }
+int tls_clear_write(tls_conn_t *c, const void *buf, size_t len) { (void)c; (void)buf; (void)len; return -1; }
+bool tls_start_tls(tls_conn_t *c) { (void)c; return false; }
+void tls_clear_fail(tls_conn_t *c, const char *why) { (void)c; (void)why; }
+
 tls_state_t tls_poll(tls_conn_t *c) {
     if (!c || c->fail)
         return TLS_FAILED;

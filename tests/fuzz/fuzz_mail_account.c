@@ -5,7 +5,8 @@
 // write one; docs/design/email-sync.md §2). Input: [name length][name][the file...]. Checked:
 //   - a file that parses has one spelling: formatting what was parsed gives back exactly the
 //     input, so the associated data built from the parsed fields is what the file says;
-//   - what parses passes mail_account_check(), and its associated data starts "v=2\nname=<name>"
+//   - what parses passes mail_account_check(), and its associated data starts "v=3\nowner=..\nname=<name>"
+//     (v=4 with STARTTLS)
 //     and never holds a byte the file doesn't (no normalisation).
 
 #include <stdio.h>
@@ -40,7 +41,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         abort();                                // one spelling
     size_t a = mail_account_aad(&acct, aad, sizeof(aad));
     char head[48];
-    int hn = snprintf(head, sizeof(head), "v=3\nowner=%u\nname=", (unsigned)owner);
+    int hn = snprintf(head, sizeof(head), "v=%c\nowner=%u\nname=", acct.smtp_starttls ? '4' : '3',
+                      (unsigned)owner);
     if (a == 0 || strncmp(aad, head, (size_t)hn) != 0 || strncmp(aad + hn, name, nl) != 0 ||
         acct.owner != owner)
         abort();

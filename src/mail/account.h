@@ -8,11 +8,14 @@
 //
 // The file, one "key=value" line each, in this order, each ending in '\n', nothing else:
 //
-//   v=3                    the format's version (this file has its own; #351's doesn't cover it)
+//   v=3                    the format's version (this file has its own; #351's doesn't cover it);
+//                          4 in a file with the line smtp_tls, and only there
 //   host=imap.gmail.com    the IMAP server: lower-case letters, digits, '-' and '.', 1-63
 //   port=993               1-65535, no leading zero
 //   smtp=smtp.gmail.com    the SMTP submission server (email-send.md §6), as host=
 //   smtp_port=465          as port=
+//   smtp_tls=starttls      only with v=4: the SMTP server is asked for TLS in the clear (STARTTLS,
+//                          email.md §10). Without the line, TLS from the start
 //   user=me@example.com    the login name: printable ASCII without spaces, 1-128
 //   from=me@example.com    the From address: printable ASCII without spaces, 1-200
 //   sent=server            server | append: who keeps the copy in Sent (D-4-3)
@@ -22,8 +25,8 @@
 //
 // Every value has one spelling (no case folding, no spaces, no leading zeros), so a file that
 // parses formats back to exactly its own bytes, and the associated data the password is sealed
-// with (mail_account_aad(): v, owner, name, host, port, smtp, smtp_port, user, from, as stored) is what
-// the file says: change any of them and the password no longer opens. The servers are bound so
+// with (mail_account_aad(): v, owner, name, host, port, smtp, smtp_port, smtp_tls if there, user, from,
+// as stored) is what the file says: change any of them and the password no longer opens. The servers are bound so
 // the file can't send the password elsewhere, `from` so it can't send mail under another
 // identity, the owner's uid so that a file moved into another user's directory opens nothing (the
 // uid is the directory's, never a line of the file). `sent` and `cap` aren't bound: changing them
@@ -58,6 +61,7 @@ typedef struct {
     uint16_t port;
     char smtp[MAIL_HOST_MAX + 1];
     uint16_t smtp_port;
+    bool smtp_starttls;                     // smtp_tls=starttls
     char user[MAIL_USER_MAX + 1];
     char from[MAIL_FROM_MAX + 1];
     bool sent_append;                       // sent=append: the board APPENDs to Sent (§5.3)
@@ -92,7 +96,8 @@ const char *mail_account_parse(uint16_t owner, const char *name, const char *tex
 size_t mail_account_format(const mail_account_t *a, char *out, size_t cap);
 
 // The associated data `a`'s password is sealed with: "v=3\nowner=...\nname=...\nhost=...\nport=...\n
-// smtp=...\nsmtp_port=...\nuser=...\nfrom=...\n", the stored lines. Its length, or 0 if `a`
+// smtp=...\nsmtp_port=...\nuser=...\nfrom=...\n", the stored lines (v=4 and smtp_tls=starttls after
+// smtp_port with STARTTLS). Its length, or 0 if `a`
 // fails the checks or it doesn't fit.
 size_t mail_account_aad(const mail_account_t *a, char *out, size_t cap);
 
