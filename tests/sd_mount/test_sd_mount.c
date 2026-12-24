@@ -189,7 +189,7 @@ static void out_block(const uint8_t *data, unsigned n) {
     out_byte(0xFE);
     for (unsigned i = 0; i < n; i++)
         out_byte(data[i]);
-    uint16_t crc = crc16(data, n);
+    uint16_t crc = crc16(data, (int)n);
     out_byte((uint8_t)(crc >> 8));
     out_byte((uint8_t)crc);
 }

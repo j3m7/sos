@@ -1555,9 +1555,10 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         fs_remove(who, name);
     unsigned kb = (unsigned)(blocks * TEST_BLOCK / 1024);
     shell_printf(sh, "write %u KB: %llu ms (%llu KB/s), slowest 4 KB write %llu ms\n", kb,
-                 wus / 1000, kb * 1000000ull / wus, worst / 1000);
-    shell_printf(sh, "read  %u KB: %llu ms (%llu KB/s), data %s\n", kb, rus / 1000,
-                 kb * 1000000ull / rus, ok ? "verified" : "MISMATCH");
+                 (unsigned long long)(wus / 1000), kb * 1000000ull / wus,
+                 (unsigned long long)(worst / 1000));
+    shell_printf(sh, "read  %u KB: %llu ms (%llu KB/s), data %s\n", kb,
+                 (unsigned long long)(rus / 1000), kb * 1000000ull / rus, ok ? "verified" : "MISMATCH");
 }
 
 static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
