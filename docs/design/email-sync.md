@@ -142,6 +142,8 @@ their folders' pending changes for the next sync's push.
 /var/mail/<uid>/<name>/{tmp,new,cur}/       INBOX
 /var/mail/<uid>/<name>/.<folder>/{tmp,new,cur}/   other folders (Maildir++)
 /var/mail/<uid>/_state/<name>/<folder>.state      the sync state of each folder (§5)
+/var/mail/<uid>/_state/<name>/server-folders      the server's folders at the last sync
+                                                  (mail-reader-2.md §2)
 ```
 
 Since permissions.md §9 (step 6) mail is per user: `<uid>` is the account's owner (0 is root),

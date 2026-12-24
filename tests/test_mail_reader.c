@@ -69,6 +69,16 @@ uint64_t shell_now_us(void) {
 }
 
 static bool low_memory;
+// No memory for the walk through the saved folder list (mail_read.c's walk_t: the one HEAP_FAST
+// block of HEAP_MAIL the reader's own calls take).
+static bool no_lookup;
+void *__real_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    if (no_lookup && tag == HEAP_MAIL && cls == HEAP_FAST)
+        return NULL;
+    return __real_heap_alloc_in(tag, cls, n);
+}
 static unsigned free_kb;                    // when set: this much is free (what low_memory is not)
 size_t heap_free(void) {
     return free_kb ? (size_t)free_kb * 1024 : low_memory ? (size_t)3 * 1024 : (size_t)512 * 1024;
@@ -469,7 +479,7 @@ static void fresh(void) {
     card_id = 1;
     while (lock_held())
         mail_lock_release();
-    low_memory = false;
+    low_memory = no_lookup = false;
     free_kb = 0;
     frames = 0;
     detached = false;
@@ -1809,44 +1819,51 @@ TEST(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloa
 
 // --- what the review asked for ---------------------------------------------------------------------
 
-TEST(h_in_the_message_view_says_the_readers_keys_not_the_pagers) {
+TEST(h_in_the_message_view_opens_the_page_of_keys_and_goes_back_to_the_message) {
     fresh();
     folder(2);
     run_mail("mail");
     keys("\r");
     keys("h");
-    CHECK(shows(t_rows - 1,
-                "r reply, g all, m new, d del, N unread, F flag, s move, $ sync, J/K msg, q back"));
-    CHECK(!shows(t_rows - 1, "d/u half"));
-    CHECK(row_with("Body of message 2") >= 0);          // still the message
+    CHECK(shows(0, "In the list of messages") && row_with("In a message") > 0);
+    CHECK(shows(t_rows - 1, "mail keys"));
+    keys("d");                                          // no key of the page's: nothing is deleted
     CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
+    keys("q");
+    CHECK(row_with("Body of message 2") >= 0);          // still the message
     keys("?");
-    CHECK(shows(t_rows - 1, "d del"));
+    CHECK(shows(t_rows - 1, "mail keys"));
+    keys(LEFT);
+    CHECK(row_with("Body of message 2") >= 0);
     keys("q");
     keys("q");
     nothing_left();
 }
 
-TEST(h_and_the_question_mark_in_the_list_say_its_keys_in_an_empty_one_too) {
-    static const char said[] =
-        "Enter read, d/u delete, N unread, F flag, s move, r/g/m write, $ sync, q quit";
+TEST(h_and_the_question_mark_in_the_list_open_the_page_of_keys_in_an_empty_one_too) {
     fresh();
     folder(2);
     run_mail("mail");
     keys("h");
-    CHECK(says(said));
+    CHECK(shows(0, "In the list of messages"));
+    keys("G");                                          // it scrolls, being a list
+    CHECK(row_with("In the folders") >= 0);
+    keys("\r");                                         // and any way out goes back
+    CHECK(shows(0, "Subject 2"));
     CHECK_EQ(cursor_row(), 0);
-    keys("j");                                          // gone with the next key
-    CHECK(!shows(t_rows - 1, "Enter read"));
     keys("?");
-    CHECK(says(said));
+    CHECK(shows(0, "In the list of messages"));
+    keys("h");
+    CHECK(shows(0, "Subject 2"));
     keys("q");
     nothing_left();
     fresh();
     (void)fs_remove(&FS_SYSTEM, STATE);
     run_mail("mail");
     keys("h");
-    CHECK(says(said));
+    CHECK(shows(0, "In the list of messages"));
+    keys("q");
+    CHECK(row_with("not synced yet") >= 0);
     keys("q");
     nothing_left();
 }
@@ -1917,6 +1934,388 @@ static void another_shell_syncs(void) {
 static void idle(void) {
     fake_now_us += FSHOST_IDLE_US;
     settle();
+}
+
+// --- the folder browser: c ---------------------------------------------------------------------------
+
+#define STATES "/var/mail/1000/_state/work"
+#define FLIST  STATES "/server-folders"
+
+// A folder on the card besides INBOX: `mapped`'s state file, `n` messages of which the oldest
+// `seen` are read, with their files.
+static void other_folder(const char *mapped, unsigned n, unsigned seen) {
+    static mail_rec_t r[64];
+    static uint8_t buf[MAIL_STATE_HEADER + 64 * MAIL_STATE_RECORD];
+    mail_fstate_t st = {.uidvalidity = UV, .uidnext = n + 1, .cap = 64, .r = r, .n = n};
+    char path[320], dir[200];
+    snprintf(dir, sizeof(dir), MAILDIR "/%s/cur", mapped);
+    mkdirs(dir);
+    for (uint32_t i = 0; i < n; i++) {
+        unsigned fl = i < seen ? IMAP_FLAG_SEEN : 0;
+        r[i] = (mail_rec_t){.uid = i + 1, .size = 10, .state = MAIL_REC_STORED,
+                            .flags = (uint16_t)fl, .name_flags = (uint8_t)fl};
+        char text[160];
+        snprintf(text, sizeof(text), "From: Bob <bob@example.com>\r\nSubject: Other %u\r\n\r\n"
+                 "Body of other %u\r\n", (unsigned)i + 1, (unsigned)i + 1);
+        snprintf(dir, sizeof(dir), MAILDIR "/%s", mapped);
+        CHECK(mail_maildir_path(dir, i + 1, UV, fl, path, sizeof(path)));
+        CHECK_EQ(put_mine(path, text, strlen(text)), FS_OK);
+    }
+    size_t len = mail_fstate_write(&st, buf, sizeof(buf));
+    CHECK(len > 0);
+    snprintf(path, sizeof(path), STATES "/%s.state", mapped);
+    CHECK_EQ(put_mine(path, buf, len), FS_OK);
+}
+
+static void folder_list(const char *lines) {
+    char text[2048];
+    snprintf(text, sizeof(text), "SOSFLD1\n%s", lines);
+    CHECK_EQ(put_mine(FLIST, text, strlen(text)), FS_OK);
+}
+
+TEST(c_lists_the_folders_with_their_counts_and_enter_opens_one_in_place) {
+    fresh();
+    folder(3);
+    other_folder(".Archive", 5, 3);
+    other_folder(".Zeta", 2, 2);
+    folder_list("0008 2f Later\n0001 2f Holder\n0008 2f Zeta\n0808 2f bin\n0008 2f INBOX\n"
+                "0008 2f Archive\n0008 2f Entw&APw-rfe\n");
+    run_mail("mail");
+    CHECK(says("3 unread"));
+    size_t used = heap_tag_used(HEAP_MAIL);
+    keys("c");
+    CHECK(shows(t_rows - 1, "work folders"));
+    CHECK(shows(0, "     3     3  INBOX"));
+    CHECK(shows(1, "     2     5  Archive"));
+    CHECK(shows(2, "           2  Zeta"));              // on the card first, then the others
+    CHECK(shows(3, "  not synced  bin  (trash)"));
+    CHECK(shows(4, "  not synced  Entw\xc3\xbcrfe"));
+    CHECK(shows(5, "  not synced  Later"));
+    CHECK_EQ(row_with("Holder"), -1);                   // holds only folders
+    CHECK(bold(1) && !bold(2) && !bold(3));
+    CHECK_EQ(cursor_row(), 0);                          // the open folder
+    keys("j\r");
+    CHECK(shows(t_rows - 1, "work Archive"));
+    CHECK(says("2 unread"));
+    CHECK(shows(cursor_row(), "N"));                    // the first unread
+    CHECK_EQ(cursor_row(), 0);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), used);           // the same memory
+    keys("\r");
+    CHECK(row_with("Body of other 5") >= 0);
+    keys("c");                                          // from a message: it closes first
+    CHECK(shows(cursor_row(), "Archive"));
+    CHECK(shows(1, "     1     5  Archive"));
+    keys(LEFT);
+    CHECK(shows(t_rows - 1, "work Archive"));
+    keys("c/later\r");                                  // the list's own search
+    CHECK(shows(cursor_row(), "Later"));
+    keys("\r");
+    CHECK(row_with("not synced yet: $ syncs Later") >= 0);
+    CHECK(shows(t_rows - 1, "work Later"));
+    keys("cg" RIGHT);
+    CHECK(shows(t_rows - 1, "work INBOX"));
+    CHECK(shows(0, "Subject 3"));
+    keys("cq");
+    CHECK(shows(0, "Subject 3"));
+    keys("ch");
+    CHECK(says("Enter opens the folder"));
+    keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_of_another_delimiter_is_synced_from_the_browser_and_answered) {
+    fresh();
+    folder(2);
+    server(2);
+    reader_imap.delim = ':';
+    CHECK(fake_imap_add_box(&reader_imap, "Work:2024", false) != NULL);
+    run_mail("mail");
+    keys("c");                                          // no list yet: INBOX alone
+    CHECK(shows(0, "INBOX") && !shows(1, "Work"));
+    keys("$");                                          // the browser's: goes there and syncs
+    job_ends();
+    CHECK(says("INBOX: 0 new"));
+    keys("c");
+    CHECK(shows(1, "  not synced  Archive") && shows(2, "  not synced  Work:2024"));
+    keys("jj$");
+    job_ends();
+    CHECK(says("Work:2024: 2 new"));
+    CHECK(exists(STATES "/.Work.2024.state"));
+    CHECK(row_with("Subject 2") >= 0);
+    keys("r");                                          // the reply finds the folder too
+    settle();
+    CHECK(!shows(t_rows - 1, "hasn't been synced"));
+    CHECK(row_with("> Body of message 2") >= 0 || row_with("Re: Subject 2") >= 0);
+    keys("\x11");
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_folder_not_in_the_list_opens_and_says_what_it_cannot_do) {
+    fresh();                                            // no list on the card at all
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    run_mail("mail");
+    keys("c");
+    CHECK(shows(1, "     2     2  Old/Stuff"));
+    keys("j$");                                         // its server's name isn't known
+    CHECK(says("not in the server's folder list: sync INBOX first"));
+    CHECK(shows(1, "Old/Stuff"));
+    keys("\r");
+    CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    keys("$");
+    CHECK(says("not in the server's folder list: sync INBOX first"));
+    CHECK_EQ(reader_imap_opens, 0u);
+    keys("N");                                          // it may be there: changes are kept
+    CHECK(!shows(t_rows - 1, "the server doesn't have"));
+    keys("q");
+    nothing_left();
+
+    // A list that isn't whole says no more than none; a whole one says that the folder is gone.
+    for (int whole = 0; whole < 2; whole++) {
+        fresh();
+        folder(1);
+        other_folder(".Old.Stuff", 2, 0);
+        folder_list(whole ? "0008 2f INBOX\n" : "0008 2f INBOX\n+\n");
+        run_mail(whole ? "mail open work Old/Stuff" : "mail");
+        if (!whole)
+            keys("cj\r");
+        CHECK(shows(t_rows - 1, "work Old/Stuff"));
+        CHECK(says("2 unread"));
+        static const char *const change[] = {"d", "N", "F", "s"};
+        for (unsigned k = 0; whole && k < 4; k++) {
+            keys(change[k]);
+            CHECK(says("the server doesn't have this folder any more"));
+        }
+        keys("\r");
+        CHECK(row_with("Body of other 2") >= 0);
+        keys("q");
+        CHECK(says(whole ? "2 unread" : "1 unread"));   // reading leaves no change either
+        keys("q");
+        nothing_left();
+    }
+}
+
+// The saved list is there and can't be read: never taken for "no list". Nothing is guessed, and
+// nothing changed in a folder the server may not have (it could be a message's only copy).
+TEST(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again) {
+    fresh();
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    server(1);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail");
+    keys("c");
+    no_lookup = true;
+    keys("j\r");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK(shows(1, "Old/Stuff"));                       // still in the browser
+    no_lookup = false;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);                 // the browser's own read of it
+    keys("c");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK(shows(t_rows - 1, "the saved") && shows(0, "N"));
+    keys("c");
+    CHECK(shows(t_rows - 1, "work folders"));
+    keys("q");
+    no_lookup = true;                                   // and `$` where the browser went
+    another_shell_syncs_for("INBOX");
+    idle();
+    unsigned opens = reader_imap_opens;
+    keys("$");
+    CHECK(says("the saved folder list can't be read now"));
+    CHECK_EQ(reader_imap_opens, opens);
+    keys("q");
+    nothing_left();
+
+    fresh();                                            // a directory in its place is no list
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    mkdirs(FLIST);
+    run_mail("mail open work Old/Stuff");
+    CHECK(shows(t_rows - 1, "work Old/Stuff"));
+    keys("c");
+    CHECK(shows(1, "Old/Stuff"));
+    keys("q");
+    keys("q");
+    nothing_left();
+
+    fresh();
+    folder(1);
+    other_folder(".Old.Stuff", 2, 0);
+    server(1);
+    folder_list("0008 2f INBOX\n");
+    run_mail("mail open work Old/Stuff");
+    no_lookup = true;
+    another_shell_syncs_for("INBOX");                   // its LIST has no such folder
+    idle();
+    static const char *const change[] = {"d", "N", "F", "s"};
+    for (unsigned k = 0; k < 4; k++) {
+        keys(change[k]);
+        CHECK(says("the saved folder list can't be read now"));
+    }
+    keys("\r");
+    CHECK(row_with("Body of other 2") >= 0);
+    keys("q");
+    CHECK(says("2 unread"));                            // reading left no mark
+    no_lookup = false;
+    keys("d");                                          // asked again
+    CHECK(says("the server doesn't have this folder any more"));
+    keys("q");
+    nothing_left();
+
+    fresh();                                            // and `mail open` guesses nothing
+    folder(1);
+    other_folder(".a.b", 1, 0);
+    folder_list("0008 2f a.b\n0008 2f a/b\n");
+    no_lookup = true;
+    run_mail("mail open work a.b");
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(fake.out, "the saved folder list can't be read now") != NULL);
+    nothing_left();
+}
+
+// A folder opened by its card's name goes by the server's as soon as a sync has saved the list.
+TEST(a_folder_opened_before_the_list_had_it_takes_the_servers_name) {
+    fresh();
+    folder(2);
+    server(2);
+    reader_imap.delim = '.';
+    CHECK(fake_imap_add_box(&reader_imap, "a.b", false) != NULL);
+    other_folder(".a.b", 2, 0);
+    run_mail("mail");
+    keys("cj\r");
+    CHECK(shows(t_rows - 1, "work a/b"));
+    another_shell_syncs_for("INBOX");
+    idle();
+    CHECK(shows(t_rows - 1, "work a.b"));
+    keys("$");
+    job_ends();
+    CHECK(says("a.b: "));
+    CHECK(!shows(t_rows - 1, "no such folder"));
+    keys("q");
+    nothing_left();
+}
+
+// Two card names that show alike: the one its name doesn't lead to isn't opened as the other.
+TEST(a_folder_whose_shown_name_finds_another_is_refused) {
+    fresh();
+    folder(1);
+    other_folder(".a.b", 1, 0);
+    other_folder(".a%2Fb", 3, 0);
+    run_mail("mail");
+    keys("c");
+    CHECK(shows(1, "a/b") && shows(2, "a/b"));
+    int three = shows(1, "     3     3") ? 1 : 2;
+    keys(three == 1 ? "j\r" : "jj\r");
+    CHECK(says("its name can't be told from another folder's"));
+    CHECK(shows(0, "INBOX"));
+    keys(three == 1 ? "j\r" : "k\r");
+    CHECK(shows(t_rows - 1, "work a/b") && says("1 unread"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(the_browser_with_the_card_out_changed_or_short_of_memory) {
+    fresh();
+    folder(2);
+    other_folder(".Archive", 1, 0);
+    run_mail("mail");
+    low_memory = true;
+    keys("c");
+    CHECK(says("not enough free memory to list the folders"));
+    low_memory = false;
+    mounted = false;
+    keys("c");
+    CHECK(says("the card isn't mounted"));
+    mounted = true;
+    keys("c");
+    CHECK(shows(1, "Archive"));
+    mounted = false;
+    keys("j\r");
+    CHECK(says("the card isn't mounted"));
+    CHECK(shows(1, "Archive"));
+    mounted = true;
+    keys("\r");
+    CHECK(shows(t_rows - 1, "work Archive"));
+    keys("c");
+    card_id = 2;                                        // another card: everything closes
+    idle();
+    CHECK(!shell_raw_mode(&sh));
+    CHECK(strstr(fake.out, "the card changed") != NULL);
+    nothing_left();
+    // The session goes away under the browser.
+    fresh();
+    folder(2);
+    run_mail("mail");
+    keys("c");
+    shell_end(&sh);
+    nothing_left();
+}
+
+TEST(the_browser_and_the_keys_fit_over_the_account_list) {
+    fresh();
+    accounts[n_accounts++] = "home";
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    keys("\r");
+    CHECK(row_with("Body of message 2") >= 0);
+    keys("h");                                          // accounts, list, message, keys
+    CHECK(shows(0, "In the list of messages"));
+    keys("q");
+    keys("c");
+    CHECK(shows(0, "INBOX"));
+    keys("q");
+    keys(LEFT);
+    CHECK(shows(0, "work"));
+    keys("q");
+    nothing_left();
+}
+
+// Another folder's messages are not new ones: what was told of the last folder is not counted from.
+TEST(new_mail_is_told_afresh_in_the_folder_changed_to) {
+    fresh();
+    folder(3);
+    other_folder(".Archive", 5, 5);
+    server(5);
+    run_mail("mail open work Archive");
+    keys("cg\r");
+    idle();
+    CHECK(!shows(t_rows - 1, "new message"));
+    another_shell_syncs();
+    idle();
+    CHECK(says("2 new messages"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(more_folders_than_the_browser_holds_are_said_and_a_bad_state_is_unreadable) {
+    fresh();
+    folder(1);
+    other_folder(".Bad", 1, 0);
+    CHECK_EQ(put_mine(STATES "/.Bad.state", "junk", 4), FS_OK);
+    CHECK_EQ(put_mine(STATES "/notes.state", "junk", 4), FS_OK);    // no folder's name
+    char path[160];
+    for (unsigned i = 0; i < 450; i++) {
+        snprintf(path, sizeof(path), STATES "/.f%03u.state", i);
+        CHECK_EQ(put_mine(path, "x", 1), FS_OK);
+    }
+    run_mail("mail");
+    keys("c");
+    CHECK(says("more folders are on the card than this list holds"));
+    CHECK_EQ(row_with("notes"), -1);
+    keys("G");
+    CHECK(shows(t_rows - 1, "400/400"));
+    for (int i = 0; i < 10; i++)
+        settle();
+    CHECK(shows(5, "  unreadable"));
+    keys("q");
+    keys("q");
+    nothing_left();
 }
 
 TEST(a_sync_in_another_shell_shows_in_the_list_with_no_key) {
@@ -2739,7 +3138,7 @@ TEST(a_message_taken_by_another_shell_before_the_move_is_never_said_moved) {
             another_shell_removes(3);                   // the job has not run its first step
         }
         job_ends();
-        CHECK(!says("moved to"));
+        CHECK(!shows(t_rows - 1, "moved to"));
         CHECK(says(when ? "mail move" : "that message is gone"));
         CHECK(row_with("Subject 3") < 0 && row_with("Subject 2") >= 0);
         CHECK(!lock_held());
@@ -3670,8 +4069,8 @@ TEST_MAIN(
     RUN(a_delete_marked_in_the_reader_is_pushed_by_the_sync_and_an_undelete_downloads_again);
     RUN(a_tall_terminal_is_all_used_with_psram_and_65_rows_of_it_without);
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
-    RUN(h_in_the_message_view_says_the_readers_keys_not_the_pagers);
-    RUN(h_and_the_question_mark_in_the_list_say_its_keys_in_an_empty_one_too);
+    RUN(h_in_the_message_view_opens_the_page_of_keys_and_goes_back_to_the_message);
+    RUN(h_and_the_question_mark_in_the_list_open_the_page_of_keys_in_an_empty_one_too);
     RUN(dollar_in_the_message_view_closes_it_and_syncs_the_folder);
     RUN(a_sync_in_another_shell_shows_in_the_list_with_no_key);
     RUN(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_changed);
@@ -3726,4 +4125,14 @@ TEST_MAIN(
     RUN(no_key_acts_while_a_built_message_waits_for_its_question);
     RUN(a_save_dropped_afterwards_sends_the_saved_text_and_a_failed_save_asks_nothing);
     RUN(r_and_g_refuse_a_folder_another_shell_reset_or_a_message_it_took);
+    RUN(c_lists_the_folders_with_their_counts_and_enter_opens_one_in_place);
+    RUN(a_folder_of_another_delimiter_is_synced_from_the_browser_and_answered);
+    RUN(a_folder_not_in_the_list_opens_and_says_what_it_cannot_do);
+    RUN(a_folder_list_that_cannot_be_read_refuses_and_is_asked_again);
+    RUN(a_folder_opened_before_the_list_had_it_takes_the_servers_name);
+    RUN(a_folder_whose_shown_name_finds_another_is_refused);
+    RUN(the_browser_with_the_card_out_changed_or_short_of_memory);
+    RUN(the_browser_and_the_keys_fit_over_the_account_list);
+    RUN(new_mail_is_told_afresh_in_the_folder_changed_to);
+    RUN(more_folders_than_the_browser_holds_are_said_and_a_bad_state_is_unreadable);
 )
