@@ -121,6 +121,15 @@ void tzzone_print_local(shell_t *sh, int64_t t) {
     shell_printf(sh, "local:  %s %s (UTC%s, %s)\n", when, l.abbr, off, c->tz_name);
 }
 
+typedef struct { const char *name, *rule; } zone_t;
+
+static const char *zone_change(sos_config_t *cfg, void *arg) {
+    const zone_t *z = arg;
+    snprintf(cfg->tz_name, sizeof(cfg->tz_name), "%s", z->name);
+    snprintf(cfg->tz_rule, sizeof(cfg->tz_rule), "%s", z->rule);
+    return NULL;
+}
+
 static void print_local_now(shell_t *sh) {
     if (timesync_clock_set())
         tzzone_print_local(sh, now_s());
@@ -207,10 +216,10 @@ static void set(shell_t *sh, const char *name) {
         }
         return;
     }
-    sos_config_t *c = settings();
-    snprintf(c->tz_name, sizeof(c->tz_name), "%s", f.name);
-    snprintf(c->tz_rule, sizeof(c->tz_rule), "%s", f.rule);
-    shell_save_settings(sh);
+    zone_t z = {f.name, f.rule};
+    if (shell_change_failed(sh, settings_change(zone_change, &z)))
+        return;
+    const sos_config_t *c = settings();
     shell_log_change(sh, "config: time zone %s (%s, tzdata %s)", c->tz_name,
                      c->tz_rule, f.version);
     shell_printf(sh, "zone:   %s\nrule:   %s (tzdata %s)\n", c->tz_name, c->tz_rule, f.version);
@@ -221,10 +230,9 @@ static void set(shell_t *sh, const char *name) {
 static void clear(shell_t *sh) {
     if (!shell_require_root(sh))
         return;
-    sos_config_t *c = settings();
-    c->tz_name[0] = '\0';
-    c->tz_rule[0] = '\0';
-    shell_save_settings(sh);
+    zone_t z = {"", ""};
+    if (shell_change_failed(sh, settings_change(zone_change, &z)))
+        return;
     shell_log_change(sh, "config: time zone UTC");
     shell_printf(sh, "zone:   UTC\n");
 }

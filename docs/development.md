@@ -1629,7 +1629,9 @@ Fix the warnings, as you would after a local update.
 `http` (an HTTP server's response, and URLs), `nts_ke` and `nts_ntp` (a time server's replies;
 the NTP target's stand-in AEAD accepts any tag, so the encrypted fields are fuzzed too),
 `certbundle` (`/var/conf/tls/roots.pem`), `certchain` (certificates from servers and AIA downloads, and `/var/conf/tls/roots.pem` as `tls roots add` rebuilds it), `config` (the configuration record in flash, which USB
-provisioning can write; the target writes a valid CRC around the fuzzed bytes), `ping` (ICMP
+provisioning can write; the target writes a valid CRC around the fuzzed bytes), `setrec` (the next
+settings record: what two copies in flash can hold, and saves, repairs and erases with the power
+cut or a dead sector), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
 tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
@@ -1793,6 +1795,18 @@ is where most of MicroPython's bugs found so far were: on the release as it was,
 programs failed, while six minutes of text found none.
 `FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
 committed** before the user has decided: ask first.
+The board's sizes are 32 bits, so after a change to `lib/micropython` run the test and this fuzzer
+that way too; both then use the limits of 32 bits. It needs the 32-bit C library (on Arch
+`lib32-glibc` and `lib32-gcc-libs`; on Debian and Ubuntu probably `gcc-multilib`, not tried). Neither
+`just test` nor CI does this: they need no such package.
+
+```sh
+tools/build-dir.sh build-fuzz32
+cmake -G Ninja -S tests -B build-fuzz32 -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON \
+      -DCMAKE_C_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32
+cmake --build build-fuzz32 --target test_py_run replay_python fuzz_python
+build-fuzz32/test_py_run && build-fuzz32/fuzz_python -max_total_time=600 -max_len=2048 <corpus copy>
+```
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
