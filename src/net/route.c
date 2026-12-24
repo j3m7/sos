@@ -105,6 +105,8 @@ static void by_static(const route_table_t *t, const route_t *r, uint32_t to, rou
 
 route_found_t route_find(const route_table_t *t, uint32_t to) {
     route_found_t f = {.state = ROUTE_NONE, .index = -1, .interface = FW_INTERFACES};
+    if (to >> 24 == 127)
+        return f;                           // the board itself, which has no such interface
     unsigned ours = route_ours(t, to);
     if (ours < FW_INTERFACES && ours != FW_WIFI)    // Wi-Fi's is what the network says: no shortcut
         return (route_found_t){.state = ROUTE_OK, .from = ROUTE_CONNECTED, .index = -1, .net = to,
@@ -129,10 +131,12 @@ route_found_t route_find(const route_table_t *t, uint32_t to) {
                                .net = n->address & prefix_mask(n->prefix), .prefix = n->prefix,
                                .interface = (uint8_t)c};
     }
+    bool near = to >> 16 == 0xa9fe;         // link-local (RFC 3927): on Wi-Fi's own link
     for (unsigned i = 0; !t->unread && i < FW_INTERFACES; i++)
-        if (usable(&t->net[i]) && t->net[i].gateway)
+        if (usable(&t->net[i]) && (t->net[i].gateway || (near && i == FW_WIFI)))
             return (route_found_t){.state = ROUTE_OK, .from = ROUTE_LEASE, .index = -1,
-                                   .interface = (uint8_t)i, .gateway = t->net[i].gateway};
+                                   .interface = (uint8_t)i,
+                                   .gateway = near ? 0 : t->net[i].gateway};
     return f;
 }
 

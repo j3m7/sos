@@ -1,6 +1,13 @@
 # A torture test: every feature at once, for hours: design note
 
-Status (2026-12-24): **a design; nothing of it is built.** It came out of a conversation with
+Status (2026-12-24): **step 1 of §14 is built** (`tools/board/torture.py`, with `torturelib.py` and,
+shared with the permissions soak, `soaklib.py`); the rest is a design. Its first `--quick` run, on
+the Pico Plus 2 W with fa8f7aad, passed: 22 minutes, two workers at level 2, no lane's
+command refused and no wrong file. That is a short run at a normal load, not yet the torture. Not in
+step 1, though described below: going on from a stopped run's directory (§11), and §9.2's check
+that memory is given back after a refusal, which only the pauses show.
+
+The note came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
 is folded in (2026-12-24, five rounds, the last a pass): it changed §4 and §5 most, where the first draft had the
@@ -374,8 +381,30 @@ What the tuning reads (decision 11). For each level, and worst over the level:
 
 The report turns the first into plain terms, such as (figures made up for the example): "at
 level 3 the heap never had less than 96 KB free, in a block of at least 61 KB: one more shell
-(31 KB) fits, one more SFTP transfer (73 KB) doesn't". Level 4 measures the same from the other
+(31 KB) fits, one more SFTP transfer (73 KB) fits only in several pieces". The largest block
+counts as well as the total: something that wants its memory in one piece, as a TLS connection
+does, is refused long before the total runs out. Level 4 measures the same from the other
 side: how much can be held before the first refusal.
+
+### 8.5 The cost of one line (not built)
+
+`time <line>` is to say more than how long a line took (#1014, #1015, #1016, not built when this
+was written): the processor time of each core, the KB read and written on the card and sent and
+received on the network, and the most heap in use, each on a line of its own (`cpu:`, `card:`,
+`net:`, `heap:`) below today's `time: 1.234 s`, in fixed units, a line left out when its figure
+is 0. A rate depends on the Wi-Fi and on what else runs; these depend mostly on the firmware.
+
+- **Level 1:** the lanes whose commands are typed (1 and 4 to begin with) put `time` before each
+  line, and the report gives the cost of one operation, or of one MB where the line moves data.
+  SFTP, the web server and the tunnel aren't typed, so they have no such figure.
+- **Level 3:** the processor time only, and the same at level 2: the card's and the network's KB of
+  a line are the same whatever else runs, so level 1 has them already. How the heap figure tells a
+  line's own memory from what else runs wasn't settled when this was written (#1016), so it is
+  read only where a lane runs alone.
+- **The answer is read without the time's lines,** so what a lane expects of a line stays as it
+  is. A script's lines can't be timed (`man time`): the `sh` that runs it is.
+- **An image without the new lines** gives the elapsed time only: the harness reads what is
+  there, the report leaves the rest out, and nothing fails for it.
 
 ## 9. What fails
 
@@ -543,6 +572,9 @@ how a regression is found, and how a raised limit is judged.
   so when they aren't. The seed is fixed unless `--seed` gives another.
 - A run on other limits compares too: the limits found (§4.2) head each column, and a lane's
   rate is given for each session as well as in all.
+- The processor time and the card's KB of one operation (§8.5) stand side by side as well. They
+  depend little on the Wi-Fi, so they show a regression that a rate hides. When only one of the
+  two images has them, `compare` says so and leaves them out.
 
 ### 11.6 Tuning a limit
 
@@ -634,6 +666,7 @@ refuses a level the image can't do.
 | 3 | lanes 6, 7 and 9, the tries past each limit, the churn, level 3 | **the first night at level 3: how much room today's limits leave on the Plus 2 W** |
 | 4 | level 4 on a test image; `--limit` | the room measured, not estimated |
 | 5 | `compare` | **a limit raised and judged** (§11.6); a regression found |
+| any, from 2 on | the cost of one line (§8.5), once `time` says it on `main`; no step waits for it, and `compare` takes it in with step 5 or after | what an operation costs, whatever the Wi-Fi does |
 | 6 | the refusals' classes, the empty pause, the windows of §5.3 | fragmentation named when it happens |
 | 7 | the Pico 2 W's profile, a run on dev-1 | the second board |
 | 8 | the limits of §9.2 set; [development.md](../development.md) says how it is run | a verdict without a person reading figures |

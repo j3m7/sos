@@ -199,7 +199,8 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
+        ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -225,6 +226,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # src/net/route_out.c, the routes in place of lwIP's own choice.
+    add_executable(test_route_out test_route_out.c)
+    target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_route_out PRIVATE lwip_host)
+    add_test(NAME route_out COMMAND test_route_out)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
         ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
@@ -507,6 +513,25 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
+
+# src/native/calls.c: core 0's side of a native program's file calls (native.md §12), over the file layer's
+# backend in memory.
+add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/calls.c
+    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
+add_test(NAME native_calls COMMAND test_native_calls)
+
+# src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
+# §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_load COMMAND test_native_load)
+find_program(ARM_GCC_EXE arm-none-eabi-gcc)
+if (ARM_GCC_EXE)
+    add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}
+             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/native_fix_alone -P ${CMAKE_CURRENT_SOURCE_DIR}/native_fix_alone.cmake)
+endif()
 
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
@@ -1009,6 +1034,9 @@ if (BASH_EXE)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
+    # tools/board/torture.py: whole runs against a board in memory (its limits found, a wrong file, a
+    # refusal, a restart, the count of failed connections), and the guards before a run.
+    add_test(NAME board_torture COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/torture-test.sh)
     # tools/board/card-bench.py: its readers on a real transcript's lines, and whole runs against a
     # fake board: the serial refusal, questions answered 'no', the clock and the mount put back.
     add_test(NAME board_card_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/card-bench-test.sh)
@@ -1929,6 +1957,47 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)
     target_link_libraries(test_lua_mem_arena PRIVATE lua_host)
     add_test(NAME lua_mem_arena COMMAND test_lua_mem_arena)
+
+    # src/lua/lua_core1.c, core 1's side of a script, whole: Lua compiled as in the firmware (lua_port.h),
+    # against a core 0 that answers each request on the spot (lua_core1/fake_core0.c). The seed is
+    # fixed and the cache of strings, which goes by addresses, has one place, so that tables and memory
+    # are the same in every run.
+    set(LUA_CORE1_VM)
+    foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lmathlib ltablib
+              lutf8lib loadlib)
+        list(APPEND LUA_CORE1_VM ${LUA_ROOT}/${f}.c)
+    endforeach()
+    # core/core1_statics.h with sections, as on the board: a start clears Lua's.
+    set(LUA_CORE1_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include)
+    add_library(lua_core1_vm OBJECT ${LUA_CORE1_VM} ${SOS_ROOT}/src/lua/lstrlib_sos.c)
+    target_include_directories(lua_core1_vm PRIVATE ${LUA_CORE1_INCLUDE} ${LUA_ROOT}
+        ${SOS_ROOT}/src)
+    target_compile_definitions(lua_core1_vm PRIVATE STRCACHE_N=1 STRCACHE_M=1)
+    target_compile_options(lua_core1_vm PRIVATE -w "-Dluai_makeseed()=1u" "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
+    # Not the source files' own properties: lua_host compiles ltablib.c and loadlib.c too, with
+    # the same loops that check for a stop (above).
+    add_library(lua_core1_coro OBJECT ${LUA_ROOT}/lcorolib.c)
+    target_include_directories(lua_core1_coro PRIVATE ${LUA_CORE1_INCLUDE}
+        ${LUA_ROOT} ${SOS_ROOT}/src)
+    target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
+    target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
+    file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
+    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
+    add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
+        $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
+        ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+        ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+    target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
+        ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+    target_compile_definitions(test_lua_core1 PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
+        SOS_HAVE_MAIL=1 SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
+        RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
+    target_link_libraries(test_lua_core1 PRIVATE m)
+    add_test(NAME lua_core1 COMMAND test_lua_core1)
 
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
     # the session goes on; an error outside any protected call ends the run instead of aborting.
@@ -2854,6 +2923,12 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+# A native program's requests as a hostile program would make them (src/native/calls.c).
+sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+
+# A native program's file, and its tables alone.
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)
@@ -3412,6 +3487,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
+sos_ext4_twin(test_native_calls)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card

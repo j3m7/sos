@@ -14,6 +14,11 @@ core 1: lua_core1.c                     core 0: script_host.c (main loop)
   print() ──► output ring buffer ─────► drained into the shell that started the script
 ```
 
+`tests/test_lua_core1.c` runs all of core 1's side on the host, against a core 0 made up in
+`tests/lua_core1`: each `sos` function, with every request in turn failing or stopped. It compares what
+core 1 asks, prints and leaves with `tests/lua_core1/record.txt`. A change there is either a mistake or
+meant: `--show` prints the runs, `--write` makes the file again.
+
 ## `script_bridge.h`: the shared state
 
 - **One request mailbox** (`script_req`): core 1 fills in the request (`LR_LOG`, `LR_TIME`,
