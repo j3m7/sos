@@ -853,6 +853,12 @@ add_executable(test_updrules test_updrules.c ${SOS_ROOT}/src/core/updrules.c
     ${SOS_ROOT}/src/core/slot.c ${SOS_ROOT}/src/core/bootkey.c)
 target_include_directories(test_updrules PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updrules COMMAND test_updrules)
+
+# src/core/updtrial.c: when an installed image is kept or given up, and the record of it.
+add_executable(test_updtrial test_updtrial.c ${SOS_ROOT}/src/core/updtrial.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updtrial PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updtrial COMMAND test_updtrial)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 
