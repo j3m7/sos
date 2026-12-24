@@ -651,22 +651,6 @@ TEST(stopped_and_short_of_room) {
     CHECK_HAS("stopped: " FILES_CARD_CHANGED);
     CHECK(released());
 
-    // While the directories are dated, all the files being there: said, and failed.
-    setup();
-    store();
-    tick = 20000;
-    run("unzip /a.zip -d /out");
-    CHECK_EQ(failed_calls, 0);
-    int whole = steps;
-    setup();
-    store();
-    tick = 20000;
-    swap_after = whole - 1;
-    run("unzip /a.zip -d /out");
-    CHECK_HAS("stopped: " FILES_CARD_CHANGED);
-    CHECK_EQ(failed_calls, 1);
-    CHECK(released());
-
     setup();
     heap_free_now = 40 * 1024;
     store();
@@ -852,7 +836,35 @@ TEST(the_archive_itself_is_never_written) {
     CHECK(holds("/a.zip", zip, zip_len));
 }
 
+// The card changed while the directories are dated, all the entries being there: said, and failed.
+TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
+    static char names[16][8];
+    static zspec_t d[16];
+    for (int left = 1; left <= 8; left += 7) {
+        setup();
+        for (unsigned k = 0; k < 16; k++) {
+            snprintf(names[k], sizeof(names[k]), "d%u/", k);
+            d[k] = (zspec_t){.name = names[k], .host = 3, .mode = 0040755};
+        }
+        make(d, 16);
+        store();
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/two"), FS_OK);
+        tick = 20000;
+        int failed = failed_calls;
+        run("unzip /a.zip -d /out");
+        CHECK_EQ(failed_calls, failed);
+        failed = failed_calls;
+        swap_after = steps - left;
+        run("unzip /a.zip -d /two");
+        CHECK_HAS("16 directories");            // every entry was there
+        CHECK_HAS("stopped: " FILES_CARD_CHANGED);
+        CHECK(failed_calls > 0);
+        CHECK(released());
+    }
+}
+
 TEST_MAIN(
+    RUN(a_card_changed_while_directories_are_dated_is_a_stop);
     RUN(the_table_follows_the_rule);
     RUN(archives_other_programs_made);
     RUN(stored_and_deflated_across_buffers);

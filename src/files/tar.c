@@ -184,7 +184,7 @@ static void list_summary(shell_t *sh, tarjob_t *j) {
 static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
     if (!j->ending)                         // what ended it first stays the reason
         j->why = why;
-    else if (!j->why && !j->list && extract_dates_lost(&j->x))
+    if (!j->why && !j->list && extract_dates_lost(&j->x))
         j->why = FILES_CARD_CHANGED;
     j->ending = true;
     why = j->why;
