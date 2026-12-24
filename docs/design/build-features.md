@@ -783,5 +783,5 @@ Decided by the user, 2026-11-27:
 3. Work starts once the open work has landed; the note is updated first (§10).
 
 Nothing is open. The three items once listed here are settled: the user approved phase 1 on
-2026-11-28 and it merged (#282), this note's refresh merged (#279), and a plain Pico 2 board isn't needed for testing
-§4.8, since that board is no longer a target ([build-targets.md](build-targets.md) §1).
+2026-11-28 and it merged (#282), this note's refresh merged (#279), and a plain Pico 2 board
+isn't needed for testing §4.8, since that board is no longer a target ([build-targets.md](build-targets.md) §1).
