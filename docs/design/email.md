@@ -24,6 +24,7 @@ phase 0). Mail is text, the card holds anything large, and
 the editor and pager already exist. The exception is **Microsoft (Outlook.com / Microsoft
 365)**: its servers turn password login off and need OAuth2, and its SMTP is on STARTTLS only.
 That is a separate, larger piece of work (§5). The user's decision: Microsoft is out (D1).
+iCloud's SMTP is on STARTTLS only as well, which wasn't seen at first (§10).
 
 ## 1. What SOS already has
 
@@ -55,7 +56,7 @@ some, `CAPABILITY` (IMAP) or `EHLO` (SMTP) to list login methods; the table says
 |---|---|---|---|---|
 | Gmail | TLS 1.3, X25519 | 465, TLS 1.3 | GlobalSign Root CA | yes: `AUTH=PLAIN` (needs 2-step verification + app password) |
 | Fastmail | TLS 1.3, X25519 | 465, TLS 1.3 | ISRG Root X1 (**built in**) | yes |
-| iCloud | TLS 1.3, X25519 | 587 (`AUTH PLAIN` listed); 465 handshake only | USERTrust RSA | yes: app-specific password |
+| iCloud | TLS 1.3, X25519 | 587 only (STARTTLS; `AUTH PLAIN` listed). 465 took a handshake that day, but no longer answers (§10.1) | USERTrust RSA | yes: app-specific password |
 | Yahoo | TLS 1.3, X25519 | 465, TLS 1.3 | DigiCert Global Root G2 | yes: app password |
 | Zoho, GMX, Posteo | TLS 1.3, X25519 | not probed | DigiCert G2 / USERTrust | not checked (TLS handshake only) |
 | **Microsoft 365 / Outlook.com** | TLS 1.3, P-256 | **587 only (STARTTLS)**; 465 doesn't answer | DigiCert Global Root G2 | **no**: `LOGINDISABLED`, only `AUTH=XOAUTH2` |
@@ -113,8 +114,8 @@ quoted-printable so any server takes them.
 
 **STARTTLS** (587) would need `tls.c` to start a connection plain and then begin the
 handshake on the same TCP connection: a new `tls_upgrade()` on top of `tls_open_plain()`.
-Only Microsoft needs it among the servers probed (iCloud has 465 too). Keep it out unless
-Microsoft is in (§5).
+This section first said that only Microsoft needs it. iCloud does too: it takes mail only on 587
+(§10, the study of 2026-12-24).
 
 ### 3.3 MIME (both directions)
 
@@ -268,6 +269,7 @@ the remaining unknowns before anything is designed in detail.
 
 - **D1 Providers: no Microsoft.** App-password providers only (Gmail, Fastmail, iCloud,
   Yahoo, Zoho, GMX, Posteo, self-hosted). §5 (OAuth2) and STARTTLS (§3.2) are out of scope.
+  STARTTLS is open again since 2026-12-24 (§10); OAuth2 is not.
 - **D2 Access: usable from SSH.** Reading, composing and sending work from any shell. Account
   setup (server, user, app password) stays console-only, like every other config change, since
   it stores a secret. `send` asks for `yes` in every shell.
@@ -375,3 +377,136 @@ only the lookup scan is left (#357).
     `/certs/roots.pem`?).
   - Leaning: the config record.
 - `mail` commands take `-a <account>`; the first account added is the default.
+
+## 10. STARTTLS: study (2026-12-24)
+
+Status: a proposal; no code before the user decides (§10.7).
+
+**In short:** worth doing for sending (SMTP, port 587), not for reading (IMAP, port 143). The
+reason is iCloud, which D1 lists as supported: its server takes mail only on 587, so an iCloud
+account can't send from SOS, and `mail add`, which checks both logins before it saves, can't
+even add one for reading. It doesn't bring Microsoft in. About two PRs.
+
+### 10.1 Who gains
+
+Probed from the host on 2026-12-24, no login: 26 mail services, each on 465, 587, 993 and 143.
+
+| Port | Answered | Didn't |
+|---|---|---|
+| 465 (SMTP, TLS from the start) | 23 | **iCloud**, Microsoft 365, Outlook.com |
+| 587 (SMTP, STARTTLS) | 25 | Mailfence (has 465) |
+| 993 (IMAP, TLS from the start) | 26 | none |
+| 143 (IMAP, STARTTLS) | 16 | 10, all of which have 993 |
+
+- **iCloud** gains: Apple's [settings page](https://support.apple.com/en-us/102525) lists 587 and
+  no other port, and offers app-specific passwords. After the upgrade the server lists
+  `AUTH PLAIN`.
+- **Self-hosted servers** may gain: many have only 587 set up. Not measured; the workaround today
+  is to turn on 465 on the server.
+- **Microsoft doesn't gain.** Its IMAP still refuses passwords (`LOGINDISABLED`, only
+  `XOAUTH2`), and it is [ending password login for SMTP](https://techcommunity.microsoft.com/blog/exchange/updated-exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835)
+  as well: off by default around the turn of the year. It needs OAuth2 (§5), which D1 keeps out.
+  STARTTLS would be one of the four parts of that work.
+- **Everyone else** should stay on 465. RFC 8314 prefers it, and says a correct STARTTLS client
+  is as secure. The difference is in how much can go wrong (§10.4).
+
+**IMAP on 143: no.** Every service probed has 993, and 143 has a trap of its own: a server may
+greet with `PREAUTH`, after which STARTTLS isn't allowed.
+
+### 10.2 The design: no password until TLS is up
+
+The usual STARTTLS bugs come from one client that speaks first in the clear and then over TLS, and
+carries something across. So they are two separate things here:
+
+1. **`tls.c` gets a new state, `TLS_CLEAR`,** between `TLS_CONNECTING` and `TLS_HANDSHAKE`, for a
+   connection opened with a new option in `tls_opts_t`. It is a TLS connection from the start (not
+   `tls_open_plain()` upgraded later): the memory check, the clock check, the refusal of IP
+   addresses and the loading of the roots all happen before the connect, as today. `tls_read()` and
+   `tls_write()` work only in `TLS_READY`, so no caller can use the connection in the clear by
+   mistake.
+2. **A small module, `src/mail/starttls.c`,** runs in that state and holds the whole conversation in
+   the clear: wait for `220`, send `EHLO [127.0.0.1]`, look for `STARTTLS`, send `STARTTLS`, wait
+   for `220`. Pure C over two callbacks, using the existing reply parser (`smtp_reply.c`). It never
+   gets the account, so it has no password, user name or address to leak.
+3. **`smtp.c` starts only once TLS is ready,** as today, and with it the unsealing of the password.
+   One change: after an upgrade the server doesn't greet again, so it starts by sending `EHLO`.
+   It starts from zero, so nothing the server said in the clear is known to it.
+
+### 10.3 What changes, and what it costs
+
+| Part | Change |
+|---|---|
+| `tls.c`, `tls.h` | the option, the state, reading and writing in it (`plain_read()` and `plain_write()` do that already), its error texts |
+| `src/mail/starttls.c` | new, about 150 lines |
+| `smtp.c` | start at `EHLO` when the greeting has been had |
+| Account file | a new line `smtp_tls=starttls`, bound to the sealed password like the port. The file's version goes to 4 only for these accounts; a version 3 file stays valid and means TLS from the start, so nobody adds an account again |
+| `mail add` | one more question after the SMTP port: `SMTP security, tls or starttls [tls]:`. For port 587 the default shown is `starttls`; the answer is saved, never worked out later |
+| `mail accounts`, `mail add`'s and `mail send`'s login | show and use the setting. `mail send` also compares it when it checks that the account hasn't changed since the question |
+| IMAP code | none |
+| Provisioning | none: mail accounts aren't in the provisioning file |
+| `man mail` | the new question, and iCloud's settings |
+
+Estimates, not measured: about 400 lines with the settings, 2-3 KB of flash, no static RAM. Heap:
+under 1 KB for the clear part (the reply parser's 512-byte line is most of it), freed before the
+handshake starts. The peak is therefore the same as on 465, on the Pico 2 W too.
+
+Time: two or three more round trips. From the host, the clear part took 0.1-0.7 s at nine services
+(iCloud 0.2 s, three tries each). It counts toward the 20 s the connection has for DNS, connect
+and handshake, so a server that stalls or sends a byte at a time in the clear is cut off by the
+limit that exists.
+
+### 10.4 Security rules
+
+Each one is a test (§10.5).
+
+1. **No fallback.** No `STARTTLS` in the answer, or any reply but `220` to it: the connection is
+   closed and the error says so. There is no "try TLS if available" setting and no switch that
+   allows a login without TLS.
+2. **Nothing of the user's in the clear.** `EHLO` sends the fixed literal. Today's second try with
+   the From address's domain, for servers that refuse the literal, happens only after TLS.
+3. **What the server sent early is refused.** After the `220` to `STARTTLS` a correct server sends
+   nothing until our first TLS message. Any byte left over, in the module's buffer or in the
+   connection's receive buffer, ends the connection. Bytes that come a moment later go into the TLS
+   handshake and fail it. Known mail programs kept such bytes and later took them for
+   the encrypted server's words (for instance CVE-2020-15953 and CVE-2020-14928).
+4. **Everything is asked again.** The login methods and the size limit come from the `EHLO` after
+   TLS only (RFC 3207 §4.2 demands it).
+5. **The certificate and host name** are checked as on 465, by the same code.
+6. **The setting can't be changed in the file.** It is bound to the sealed password: with the line
+   edited or removed, the password doesn't open.
+
+What stays: someone on the network path can still *prevent* sending by removing `STARTTLS` from the
+answer. That gives an error, as blocking the port would.
+
+### 10.5 Testing
+
+- **Unit tests** for `starttls.c` and `smtp.c` with the scripted server the SMTP tests have
+  (`tests/smtp_fake_server.c`): `STARTTLS` missing; refused with 454, 500 and 502; extra bytes
+  behind the `220`, in the same packet and in the next; a reply cut at every byte; a line without
+  an end; a stall in each state. After each failure: no byte of the user name or password was
+  written.
+- **A real TLS server on the host** for `tls.c`'s part. Its connection code is built only for the
+  board today, so the test covers the module with wolfSSL on both ends, and the board runs cover
+  `tls.c` itself.
+- **Fuzzing:** a new fuzzer for the clear conversation; `fuzz_smtp_session` also starts at `EHLO`;
+  `fuzz_mail_account` gets the new line.
+- **Board runs, both boards:** `smtp.gmail.com:587` with the test account that exists: the same
+  password as on 465. The relay built for the slow-server tests can remove `STARTTLS`, add bytes
+  and stall, against a real board.
+- **iCloud itself** can only be tried with someone's iCloud account and an app-specific password.
+  Without one, the PR says it wasn't tried.
+
+### 10.6 Steps
+
+1. `tls.c`'s state, `starttls.c`, `smtp.c`'s start, the tests and the fuzzer. Nothing uses it yet.
+2. The account setting, `mail add`, the manual, the board runs.
+
+Independent of these, and small: `mail add` could offer to save an account whose SMTP login fails
+for reading only. Not proposed here; with step 2 iCloud no longer needs it.
+
+### 10.7 To decide
+
+1. Build STARTTLS for SMTP as above? Recommended: yes, both steps. The alternative is to take
+   iCloud out of D1 and the manual.
+2. IMAP on 143? Recommended: no.
+3. Is there an iCloud account for one test send?
