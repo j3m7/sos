@@ -24,6 +24,11 @@ TEST(only_a_boxed_tasks_own_code_is_contained) {
     CHECK(!fault_containable(1, HANDLER, WRITE_FAULT, true));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR, true));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR | WRITE_FAULT, true));
+    // A program's late report is its own.
+    CHECK(fault_containable(1, 0xfffffffd, CFSR_IMPRECISERR, true));
+    CHECK(fault_containable(1, 0xffffffbc, CFSR_IMPRECISERR, true));
+    CHECK(!fault_containable(1, 0xfffffff5, CFSR_IMPRECISERR, true));   // from a handler
+    CHECK(!fault_containable(0, 0xfffffffd, CFSR_IMPRECISERR, true));
 }
 
 TEST(a_frame_is_read_only_where_it_was_pushed) {

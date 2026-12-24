@@ -62,6 +62,7 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         "mrs r1, control\n"
         "orr r1, r1, #1\n"              // thread mode unprivileged; this handler stays privileged
         "msr control, r1\n"
+        "dsb\n"                        // the runner's own writes have ended, or faulted, by here
         "isb\n"
         "bx lr\n"
 

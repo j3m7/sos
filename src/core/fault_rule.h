@@ -42,17 +42,20 @@ typedef struct {
                                         // its mistake, and reads are refused too
 } fault_info_t;
 
-// The task that faulted could only have harmed its own memory: core 1, its MPU on, in the task's
-// own code (not an interrupt handler), and not a late report, which may be from before that.
-static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
-                                                                     uint32_t exc_return,
-                                                                     uint32_t cfsr, bool mpu_on) {
-    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) && !(cfsr & CFSR_IMPRECISERR);
-}
-
 // Only a program runs on the process stack, or gets into the Non-secure state.
 static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_return) {
     return (exc_return & EXC_RETURN_PSP) || !(exc_return & EXC_RETURN_SECURE);
+}
+
+// The task that faulted could only have harmed its own memory: core 1, its MPU on, in the task's
+// own code (not an interrupt handler), and not a late report, which may be from before that. A program's
+// late report counts as its own: nothing privileged is pending when it is entered (the switch waits for
+// that), and a program must not be able to reset the chip.
+static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
+                                                                     uint32_t exc_return,
+                                                                     uint32_t cfsr, bool mpu_on) {
+    return core == 1 && mpu_on && (exc_return & EXC_RETURN_THREAD) &&
+           (!(cfsr & CFSR_IMPRECISERR) || fault_of_program(exc_return));
 }
 
 // The exception frame (r0-r3, r12, lr, pc, xpsr) was pushed, and is all in [lo, hi). One from the
@@ -60,8 +63,8 @@ static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_
 static inline __attribute__((always_inline)) bool fault_frame_ok(uint32_t cfsr, uint32_t exc_return,
                                                                  uintptr_t frame, uintptr_t lo,
                                                                  uintptr_t hi) {
-    return (exc_return & EXC_RETURN_SECURE) && !(cfsr & (CFSR_STKOF | CFSR_MSTKERR | CFSR_STKERR)) && !(frame & 3) && frame >= lo &&
-           frame < hi && hi - frame >= 32;
+    return (exc_return & EXC_RETURN_SECURE) && !(cfsr & (CFSR_STKOF | CFSR_MSTKERR | CFSR_STKERR)) &&
+           !(frame & 3) && frame >= lo && frame < hi && hi - frame >= 32;
 }
 
 // "stack overflow", "bad memory access", ...
