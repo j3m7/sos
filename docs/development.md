@@ -247,6 +247,11 @@ whether it is running or in BOOTSEL, and its console device, without touching it
 it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
 writes to the same board.
 
+A running board is rebooted into BOOTSEL for the load, and picotool looks for it there for about
+6 s. A board that takes longer is waited for, up to 20 s more, and loaded then; the output says
+so. This needs the board's serial (named, or found through `boards.conf`). Any other failed load
+ends the run: it may have written part of the image.
+
 A board with secure boot starts only firmware signed with a key whose hash is in its
 one-time-programmable memory. Flash it anything else and it doesn't start: it waits in the USB
 bootloader until a good image is loaded. That is easy to do by accident from a checkout whose
