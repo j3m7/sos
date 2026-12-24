@@ -4,8 +4,8 @@
 // Writing an image into the idle update slot (docs/design/ota.md §4), a sector per step. The file
 // is read through and checked before anything is erased. The slot's first sector is then erased
 // first and written last, after everything else has been read back from flash and found to be what
-// was checked: until then the boot ROM starts nothing from there, whenever the power goes. (In the middle of that
-// last write the blocks can already be found, but not the hash they give.)
+// was checked: until then the boot ROM starts nothing from there, whenever the power goes. (In the
+// middle of that last write the blocks can already be found, but not the hash they give.)
 //
 // Pure: the file, the flash, the hash and the question whose signature counts are the caller's
 // (update_board.c, and the host test's, which cuts the power at every point).

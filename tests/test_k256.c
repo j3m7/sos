@@ -317,7 +317,10 @@ TEST(without_memory) {
         CHECK_EQ(k256_verify(pub, sig, hash), bad ? K256_BAD : K256_GOOD);
         long all = allocs;
         CHECK(all > 100);                       // as on the board, with WOLFSSL_SMALL_STACK
-        for (fail_at = 1; fail_at <= all; fail_at += fail_at < 60 || fail_at > all - 60 ? 1 : 211) {
+        for (long at = 1; at <= all; at++) {
+            if (at > 60 && at <= all - 60 && at % 211)
+                continue;                       // the first and last 60, and some between
+            fail_at = at;
             allocs = 0;
             CHECK_EQ(k256_verify(pub, sig, hash), K256_FAILED);
         }
