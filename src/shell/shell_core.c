@@ -553,10 +553,20 @@ static size_t prompt_columns(const char *p) {
     return cols;
 }
 
+_Static_assert(SHELL_PROMPT_MAX == SHELL_USER_MAX + 1 + CONFIG_HOSTNAME_MAX + 2 + 1,
+               "a prompt holds the whole of a user's name and the hostname");
+
+const char *shell_prompt(const shell_t *sh, char buf[SHELL_PROMPT_MAX]) {
+    snprintf(buf, SHELL_PROMPT_MAX, "%s%s%s%s", sh->user, sh->user[0] ? "@" : "",
+             settings()->hostname, shell_is_root(sh) ? "# " : "> ");
+    return buf;
+}
+
 static void prompt(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
-    const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh);
+    char own[SHELL_PROMPT_MAX];
+    const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh, own);
     if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
         char sp[SEARCH_PROMPT_MAX];
         int n = snprintf(sp, sizeof(sp), "(%sreverse-i-search)'%.*s': ",
@@ -573,6 +583,10 @@ static void prompt(shell_t *sh) {
     sh->hist.search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
     sh->shown.width = edit_width(sh);
+    // A prompt wider than the terminal leaves the cursor below its first row, where erasing it
+    // starts (a prompt that ends at the margin: still on that row).
+    if (!no_terminal(sh) && sh->shown.width && sh->shown.prompt_cols)
+        sh->shown.row = (sh->shown.prompt_cols - 1) / sh->shown.width;
 }
 
 // The question the calls after shell_ask() refine: a background job's, kept in its entry for

@@ -8,6 +8,8 @@
 
 import re
 
+import boardio          # tools/board, on smoke.py's path
+
 SECTION = "2"
 DIR = "/smoke-jobs"
 FILES = []
@@ -16,8 +18,8 @@ USES_LUA = True         # its long job is a Lua loop: root's alone without a car
 
 
 # A notice comes at the prompt: over `ssh -T` (no terminal) the prompt can't be erased, so it
-# follows "sos> " (or "sos# ", root's) on the same line.
-NOTICE = r"^(?:sos[>#] )?"
+# follows the prompt on the same line.
+NOTICE = r"^(?:" + boardio.PROMPT_RE + r")?"
 
 
 def _all(out, patterns):

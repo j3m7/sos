@@ -139,7 +139,7 @@ r = cb.Redactor()
 key = "data key: " + "ab" * 32 + "\n"
 got = "".join(r.feed(key[i:i + 7]) for i in range(0, len(key), 7)) + r.flush()
 check(got == "data key: <redacted>\n", f"a key in pieces: {got!r}")
-check(r.feed("card id:  00ff\nsos# ") == "card id:  00ff\nsos# " and r.flush() == "", "other lines pass at once")
+check(r.feed("card id:  00ff\nroot@sos# ") == "card id:  00ff\nroot@sos# " and r.flush() == "", "other lines pass at once")
 check("ab" * 8 not in cb.scrub("data key: " + "ab" * 32), "scrub")
 
 # all.csv: one header, rows appended, another header refused

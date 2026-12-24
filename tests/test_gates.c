@@ -179,7 +179,7 @@ static const count_t expected[] = {
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt: 3 require_console, 5 is_console with the help text and Tab's lines for them).
     {"shell/shell.c", 7, 3, 6, 5, 1},
-    {"shell/shell_core.c", 0, 0, 0, 0, 3},         // the lock, logout with jobs, bind
+    {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel

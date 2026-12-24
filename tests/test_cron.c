@@ -33,6 +33,7 @@
 #include "test.h"
 #include "time/timeconv.h"
 #include "core/settings.h"
+#include "stub_hostname.h"
 
 // The settings can be saved (shell_dispatch() asks).
 const char *settings_may_save(void) { return NULL; }

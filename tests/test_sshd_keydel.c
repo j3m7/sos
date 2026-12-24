@@ -143,8 +143,6 @@ TEST(a_session_knows_its_user_and_says_so) {
     // Over SSH root is root (users.md §8.1) and alice is not; neither is the console.
     CHECK(!shell_is_root(&slot_shell[0]->sh) && shell_is_root(&slot_shell[1]->sh));
     CHECK(!shell_is_console(&slot_shell[0]->sh) && !shell_is_console(&slot_shell[1]->sh));
-    CHECK(!strcmp(shell_prompt(&slot_shell[0]->sh), "sos> "));
-    CHECK(!strcmp(shell_prompt(&slot_shell[1]->sh), "sos# "));
     // The record of changes names the login: its key (fingerprint, comment; never its number) and
     // where from (users.md §8.4).
     char who[160];

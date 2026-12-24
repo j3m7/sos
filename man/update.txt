@@ -11,7 +11,7 @@ DESCRIPTION
     A Pico Plus 2 W has room for two firmware images, in slots A and B. Alone,
     this shows which one runs, its version, and what the other slot holds:
 
-        sos# update
+        root@sos# update
         slot A: SOS v0.3.0, running
         slot B: empty
 
@@ -56,7 +56,7 @@ DESCRIPTION
 
 EXAMPLES
     scp sos.bin root@<device-ip>:
-    sos# update install sos.bin
+    root@sos# update install sos.bin
 
 SEE ALSO
     version, bootkey, config, reboot

@@ -110,6 +110,7 @@ static const login_hooks_t hooks_hold = {
 static size_t heap_free_now = 1u << 30;
 #include "core/heap.h"
 #include "core/settings.h"
+#include "stub_hostname.h"
 
 // The settings can be saved (shell_dispatch() asks).
 const char *settings_may_save(void) { return NULL; }
@@ -844,7 +845,7 @@ TEST(a_running_command_goes_on_behind_the_lock) {
     CHECK(shown("SOS"));                        // the greeting, before what was held
     CHECK(strstr(out, "SOS") < strstr(out, "talk line"));
     CHECK(shown("talk done\n"));
-    CHECK_EQ(count_of("sos# "), 1);
+    CHECK_EQ(count_of("root@sos# "), 1);
     CHECK(!shown("bytes not shown"));
     CHECK_EQ(job_cancels, 0);
 }
@@ -1083,7 +1084,7 @@ TEST(a_command_that_ends_while_held) {
     CHECK(shown("short done\n"));
     CHECK(strstr(out, "SOS") < strstr(out, "short done"));
     size_t n = strlen(out);
-    CHECK(n >= 5 && !strcmp(out + n - 5, "sos# "));    // the prompt, last
+    CHECK(n >= 10 && !strcmp(out + n - 10, "root@sos# "));    // the prompt, last
     clear_out();
     type("echo hi\r");
     run_ms(20);

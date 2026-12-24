@@ -27,9 +27,9 @@ ssh <device-ip>
   account's, so the board needs a user of that name (or a `User` line in your ssh config).
   The greeting says who you are (`logged in as alice (key laptop)`). The user decides who a
   session is, and what it is called (`alice/2` in `who`, `wall`, `chat`, `ssh` and the log); it
-  also decides what the session may do: root over SSH has root's rights, with the prompt `sos# `
-  (any other user has `sos> `), and the few things only someone at the device may do stay on
-  the serial console ([design/users.md](design/users.md) §8).
+  also decides what the session may do: root over SSH has root's rights, with the prompt
+  `root@sos# ` (user and hostname; another user has `alice@sos> `), and the few things only
+  someone at the device may do stay on the serial console ([design/users.md](design/users.md) §8).
   A session ends at once when its key is no longer listed for its user (`key del`, `key del <n>
   <user>`, `user del`, `config reset`).
 - The Ed25519 host key is generated on the device when it is first set up and stored sealed,
@@ -169,15 +169,15 @@ Rules:
 Example: start a download, close the laptop, and pick it up again later.
 
 ```
-sos> fetch https://example.org/big.tar.gz /big.tar.gz
+alice@sos> fetch https://example.org/big.tar.gz /big.tar.gz
 [the terminal is closed here; later, log in again with the same key]
 detached: d1  fetch https://example.org/big.tar.gz /big.tar.gz   25m ago, running
 attach with 'attach d<n>'
-sos> attach d1
+alice@sos> attach d1
 attached to d1 (detached 25m ago)
 saved /big.tar.gz: 48211968 bytes in 1714.2 s (27 KB/s)
 sha256: 3f1c...
-sos>
+alice@sos>
 ```
 
 If Wi-Fi dropped instead, the board only notices after about 2 minutes. Log in again before that,

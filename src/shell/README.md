@@ -119,7 +119,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   a list they would look like another), or hold what `termtext_hidden()` names (bidi controls,
   invisible characters) are never offered: a file name can't send the terminal an escape
   sequence, nor look like another.
-- **Questions:** `shell_ask(sh, prompt, secret, fn, arg)` replaces the `sos>` prompt. The next
+- **Questions:** `shell_ask(sh, prompt, secret, fn, arg)` replaces the command prompt. The next
   line typed goes to `fn` instead of being run as a command; with `secret` it isn't echoed (Wi-Fi
   passwords). Ctrl-C cancels. `setup`, `wifi set` and `tls roots approve` use it, and the loop
   keeps running while the question waits. `shell_ask_eof()` is the same for a stream of lines
@@ -373,7 +373,7 @@ refuses a shell that is not root; the few that stay on the console whatever the 
 `shell_require_console()`. The words differ: a refusal for want of root says to log in as root or
 use the console; one for the console says it is only on the serial console, root or not. Root's
 changes are recorded with `shell_log_change()` (`record.c`: who, the key and the address); the
-prompt is `shell_prompt()` (`sos# ` for root, `sos> ` otherwise).
+prompt is `shell_prompt()` (`root@sos# ` for root, `alice@sos> ` otherwise).
 
 ## Adding a command
 

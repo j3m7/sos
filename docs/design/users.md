@@ -44,7 +44,7 @@ session has today.
 | 9 | The log's record of changes | Every change that needs root says who made it: the user, the key and where from |
 | 10 | What an existing board's keys become | Nothing: they are dropped (§4.4). Only the development boards run SOS, and they are provisioned again |
 | 11 | The log, and what root may do to it | Anything. Root means absolute control of the board: root may turn the log down, change its files, format or unmount the card. A log that root can't touch would need a copy kept off the board (syslog), which is a feature of its own (§3) |
-| 12 | A prompt that shows root | `sos# ` in a root shell, `sos> ` otherwise |
+| 12 | A prompt that shows root | `root@sos# ` in a root shell, `alice@sos> ` otherwise: the user, the hostname, and `#` for root (*until 2026-12-24 `sos# ` and `sos> `, with a fixed `sos`*) |
 | 13 | The command directory of the `user-commands` branch | It follows the user, not the channel: root's is `/var/conf/bin` on the console and over SSH (§3) |
 
 ## 3. Notes on the decisions
@@ -58,8 +58,8 @@ session has today.
   it was dropped whole (the user, 2026-12-16).
 - **What that gives:** after a `poweroff`, root can mount the card again from afar (`sd mount`),
   where today only the console or a reboot can.
-- **Decision 12:** the board tools that read the prompt (`tools/board` names `sos> ` in three
-  files) take both.
+- **Decision 12:** the board tools that read the prompt (`tools/board/boardio.py`) take both,
+  and the prompts of older images.
 - **Decision 13** matters only if the `user-commands` branch merges first. It gives the console
   `/var/conf/bin` and SSH sessions `/var/bin`, by channel.
 
@@ -411,7 +411,7 @@ Each step is a PR that leaves the board usable, and only the last gives anyone n
    it follows (the shell's commands, the file credential, SFTP's). §8.2's list is
    `shell_require_console()`/`SHELL_CONSOLE`; every other gate is `shell_require_root()`/
    `SHELL_ROOT`, and the refusals say what would work (log in as root, or the serial console).
-   The prompt is `sos# ` in a root shell and `sos> ` in any other (`shell_prompt()`). The record
+   The prompt shows root (decision 12, `shell_prompt()`). The record
    of changes is `shell_log_change()` (`src/shell/record.c`): one line, `<what>, by <who>`, where
    who is `root on the console`, or `<user> (SHA256:<fp> <key comment>) from <address>` for SSH,
    built by one helper from the session's `identity` hook; SFTP reports root's changes in

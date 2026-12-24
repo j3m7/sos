@@ -37,7 +37,7 @@ The Wi-Fi network, hostname and trusted public keys are set by root, on the seri
 (USB, or the UART once it is on) or in an SSH login as root (`ssh root@<host>`), and saved in flash. On a new board, connect to the console and run `setup`:
 
 ```
-sos# setup
+root@sos# setup
 New console password (8 to 64 characters):         (not echoed; asked twice)
 Wi-Fi network (SSID): my-network
 Wi-Fi password (empty for an open network):        (not echoed)
@@ -56,7 +56,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `wifi keepalive on` / `wifi keepalive off` | address announcement (see below); off is for testing and lasts until reboot |
 | `user` / `user add <name>` / `user del <name>` | the users (root, and up to 7 others with uids from 1000), made and removed; a key is listed for one or more of them |
 | `key list` / `key add <users> [line]` / `key del <n> [user]` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8), each for one or more users (`root,alice`); `key del <n> <user>` takes a key from one user only, and the key goes with its last |
-| `hostname <name>` | hostname (applies at the next Wi-Fi connect) |
+| `hostname <name>` | hostname (in the prompt at once; on the network at the next Wi-Fi connect) |
 | `net dns <addr> [<addr>]` / `net dns auto` | static DNS servers instead of the DHCP lease's (in use within a second; `auto` at the next connect) |
 | `net ip <addr>/<prefix> <gateway>` / `net ip auto` | a static address, no DHCP (at the next Wi-Fi connect) |
 | `timectl auto <hours>` / `timectl auto off` | periodic NTS sync (default off; see [Timekeeping](time.md#timekeeping)) |
@@ -77,7 +77,7 @@ The same console can also run on UART0, for a debug probe or a carrier board: GP
 115200 baud. It is off by default. Root turns it on, and the board keeps that:
 
 ```
-sos# console uart on
+root@sos# console uart on
 ```
 
 - **Turn it on while you can still get in, if you want it as the way in when USB and Wi-Fi both
@@ -159,7 +159,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 ### How the configuration is applied and stored
 
 - **Changes need root.** Any user can view the configuration; changing it needs a root shell:
-  the console (behind its password) or `ssh root@<host>`, whose prompt is `sos# `. An ordinary
+  the console (behind its password) or `ssh root@<host>`, whose prompt is `root@sos# `. An ordinary
   user's shell, a Lua script and a cron task are refused. A few changes are the serial console's
   alone, root over SSH included, because they need someone at the device: `setup`, `config reset`,
   `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`. A root login that changes the

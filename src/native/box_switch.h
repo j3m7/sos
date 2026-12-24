@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Into an unprivileged program on core 1 and back (docs/design/native.md §4, §5). The runner calls
+// box_go(): the program runs from where box_regs_t says until its next supervisor call, and box_go()
+// returns with the program's registers in the same place. The runner is then privileged, in thread
+// mode, on the main stack; the program stands still.
+//
+// A fault or a stop ends the program without box_go() returning: core 1 is reset (core/core1.h).
+
+#ifndef SOS_BOX_SWITCH_H
+#define SOS_BOX_SWITCH_H
+
+#include <stdint.h>
+
+// What a call must preserve, and where the rest is: in the exception frame at psp. The assembly in
+// box_switch.c knows the offsets.
+typedef struct {
+    uint32_t r4_r11[8];
+    uint32_t psp;                       // the program's frame: r0-r3, r12, lr, pc, xpsr (+ s0-s15...)
+    uint32_t exc_return;                // the frame's kind: BOX_EXC_BASIC at the start
+    uint32_t psplim;                    // the lowest address its stack may reach
+    uint32_t runner_exc;                // box_go()'s own
+    uint32_t s16_s31[16];
+} box_regs_t;
+
+// Return to thread mode, Secure, process stack, a frame without floating point registers.
+#define BOX_EXC_BASIC 0xfffffffdu
+
+// Core 1, once per task, before the first box_go(): the vector, the coprocessors closed to the
+// program but for the floating point unit, its registers saved at once and not late, and the
+// Non-secure state closed.
+void box_switch_init(void);
+void box_go(box_regs_t *regs);
+
+#endif
