@@ -76,11 +76,13 @@ size_t screen_row_start(int r, char *out);
 
 typedef struct screen screen_t;
 
-// Called when a frame starts, before any row: put the view right (scroll to the cursor, ...).
+// Called when a whole frame starts, before any row: put the view right (scroll to the cursor,
+// ...). Not for a frame of screen_row_changed(), which moves nothing.
 typedef void (*screen_begin_fn)(void *ctx);
 // Render row r (0-based) into out (SCREEN_ROW_BYTES_FOR() the screen's columns, no more):
 // screen_row_start(), then the contents.
-// Rows are asked for in order, 0 to rows - 1, once each per frame. Returns the length.
+// Rows are asked for in order, 0 (or screen_row_changed()'s row) to rows - 1, once each per
+// frame. Returns the length.
 typedef size_t (*screen_row_fn)(void *ctx, int r, char *out);
 // Where the cursor goes once the frame is complete (1-based), and whether it is shown.
 typedef void (*screen_cursor_fn)(void *ctx, int *row, int *col, bool *shown);
@@ -94,6 +96,7 @@ struct screen {
     // What each row shows now (a hash), and how far the current frame has got.
     uint32_t drawn[SCREEN_ROWS_MAX];
     bool row_valid[SCREEN_ROWS_MAX];
+    int from;                   // the frame wanted starts at this row: 0, or see screen_row_changed()
     int draw_row;               // next row to compare/draw; rows = only the cursor is left
     bool drawing;               // a frame is under way
     bool dirty;                 // the screen needs a frame
@@ -127,6 +130,9 @@ void screen_resize(screen_t *s, int rows, int cols);
 // Something shown may have changed: the next screen_draw() starts a frame (a frame under way
 // restarts).
 void screen_changed(screen_t *s);
+// Only row r (0-based) and those below it may have changed: the frame starts there, and the rows
+// above aren't asked for again. With another frame wanted or under way, that one covers it too.
+void screen_row_changed(screen_t *s, int r);
 // Redraw everything (Ctrl-L, or the screen was disturbed).
 void screen_invalidate(screen_t *s);
 // The terminal was replaced by another (an SSH shell attached again): the rest of a row cut

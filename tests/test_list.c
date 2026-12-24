@@ -570,6 +570,82 @@ TEST(only_the_rows_on_screen_are_asked_for) {
     CHECK_EQ(source.win_n, 4);
 }
 
+// Other words in the status row, and a search's progress, ask for no row of the list.
+TEST(the_status_row_alone_asks_for_no_rows) {
+    plain();
+    open_list(20000, 10, 40, "");
+    draw();
+    forget_asks();
+    list_set_status(&ls, "looking: 64/20000");
+    CHECK(!screen_drawn(&ls.scr));
+    draw();
+    CHECK(strstr(status(), "looking: 64/20000") != NULL);
+    CHECK_EQ(source.asked, 0);
+    CHECK_EQ(source.windows, 0);
+    check_screen();
+    keys("/nothing like it\r");
+    draw();
+    CHECK(list_busy(&ls));
+    forget_asks();
+    list_step(&ls, 1000);                           // the search reads its rows
+    long read = source.asked;
+    list_step(&ls, 1000 + LIST_PROGRESS_US);
+    read += read;
+    CHECK(!screen_drawn(&ls.scr));
+    draw();                                         // ... and the frame none
+    CHECK_EQ(source.asked, read);
+    CHECK_EQ(source.windows, 0);
+    CHECK(strstr(status(), "searching: ") != NULL);
+    finish();
+}
+
+// With a whole frame wanted as well, before or after the words, or under way, everything shows,
+// however small the pieces it goes out in.
+TEST(the_status_row_doesnt_hide_a_wanted_frame) {
+    plain();
+    for (int part = 0; part <= 700; part += part < 40 ? 1 : 13) {
+        for (int how = 0; how < 3; how++) {
+            static char out[1024];
+            open_list(100, 10, 40, "");
+            if (how != 2)
+                draw();
+            source.n = 90;
+            if (how == 0)
+                list_set_status(&ls, "one");
+            if (how != 2)
+                list_changed(&ls, 50);
+            if (how == 1)
+                list_set_status(&ls, "one");
+            if (part >= 16 || part == 0)            // a frame part out, then other words
+                t_feed(out, part ? screen_draw(&ls.scr, out, (size_t)part) : 0);
+            list_set_status(&ls, how == 2 ? "one" : "two");
+            draw_in(33);
+            CHECK(strstr(status(), how == 2 ? "one" : "two") != NULL);
+            CHECK(strstr(t_line(t_rows - 2), "item") != NULL);
+            if (how == 2)
+                list_changed(&ls, LIST_KEEP);       // (90 rows now)
+            draw();
+            check_screen();
+        }
+    }
+}
+
+// The words alone, sent in pieces and changed halfway: the last ones show, whole.
+TEST(the_status_row_changed_while_it_goes_out) {
+    plain();
+    for (size_t part = 16; part < 120; part++) {
+        char out[128];
+        open_list(100, 10, 40, "");
+        draw();
+        list_set_status(&ls, "first words");
+        t_feed(out, screen_draw(&ls.scr, out, part));
+        list_set_status(&ls, "second words");
+        draw_in(33);
+        CHECK(strstr(status(), "second words") != NULL);
+        check_screen();
+    }
+}
+
 // Moving the cursor sends two rows (the old and the new bar) and the status; a page sends them
 // all.
 TEST(only_changed_rows_go_out) {
