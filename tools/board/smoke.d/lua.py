@@ -7,7 +7,7 @@
 # and autorun.lua. require() is tried with package.path set to /smoke-lua, so /lib is left alone,
 # and then for a module beside the script, with package.path as it comes (#1141);
 # the background-script steps skip themselves when a script already runs (an autorun, say),
-# so that `lua stop` never stops someone else's.
+# so that `core1 stop` never stops someone else's.
 
 import re
 import time
@@ -75,20 +75,20 @@ def arguments():
         ok, why = run_expect("lua -x /smoke-lua/a.lua", [r"^usage: lua "])(ssh)
         if not ok:
             return ok, why
-        # In the background too, and `lua ps` shows the words: cut after 60 characters.
-        if re.search(r"\S+\.lua", ssh.run("lua ps")):
+        # In the background too, and `core1` shows the words: cut after 60 characters.
+        if re.search(r"\S+\.lua", ssh.run("core1")):
             return True, "background part skipped: a script already runs"
         ssh.run("lua -b /smoke-lua/a.lua wait 'two words' " + " ".join(["0123456789"] * 5))
-        ps = ssh.run("lua ps")
-        ssh.run("lua stop")
+        ps = ssh.run("core1")
+        ssh.run("core1 stop")
         for _ in range(5):                      # the next steps start scripts of their own
-            if "a.lua" not in ssh.run("lua ps"):
+            if "a.lua" not in ssh.run("core1"):
                 break
             time.sleep(1)
         want = "/smoke-lua/a.lua wait two words " + " ".join(["0123456789"] * 4) + " 0..."
         # "...: started by <user>, in the background" (the starter is named since step 4)
         if not re.search(re.escape(want) + r": started by \S+, in the background", ps):
-            return False, f"lua ps doesn't show the words as expected: {ps[:200]!r}"
+            return False, f"core1 doesn't show the words as expected: {ps[:200]!r}"
         return True, ""
     return check
 
@@ -113,10 +113,10 @@ def ask():
             return False, f"no question or no answer: {out[:200]!r}"
         # Ctrl-C at the question stops the script, and nothing is left running.
         ssh.run("lua /smoke-lua/ask.lua", timeout=30, keys="\x03", keys_after=2.0)
-        ps = ssh.run("lua ps")
+        ps = ssh.run("core1")
         if "ask.lua" in ps:
             time.sleep(2)
-            ps = ssh.run("lua ps")
+            ps = ssh.run("core1")
         if "ask.lua" in ps:
             return False, f"still running after Ctrl-C at the question: {ps[:200]!r}"
         return True, ""
@@ -149,26 +149,26 @@ def stdin_lines():
 
 def background():
     def check(ssh):
-        if re.search(r"\S+\.lua", ssh.run("lua ps")):
+        if re.search(r"\S+\.lua", ssh.run("core1")):
             return True, "skipped: a script already runs in the background"
         # The tick goes to the log (root reads it with dmesg) and to a file of the script's own.
         ssh.run("echo 'sos.every(2, function() sos.log(\"smoke tick\") "
                 "sos.write(\"/smoke-lua/tick.txt\", \"smoke tick\") end)' > /smoke-lua/tick.lua")
         mark(ssh, "tick.lua")
         ssh.run("lua -b /smoke-lua/tick.lua")
-        ps = ssh.run("lua ps")
+        ps = ssh.run("core1")
         if "/smoke-lua/tick.lua" not in ps:
-            ssh.run("lua stop")
-            return False, f"lua ps doesn't list it: {ps[:200]!r}"
+            ssh.run("core1 stop")
+            return False, f"core1 doesn't list it: {ps[:200]!r}"
         time.sleep(5)
         # The log is root's (dmesg); an ordinary login sees the tick in the script's own file.
         log = ssh.run("dmesg -f user | tail 5") if is_root(ssh) else ssh.run("cat /smoke-lua/tick.txt")
-        ssh.run("lua stop")
-        after = ssh.run("lua ps")
+        ssh.run("core1 stop")
+        after = ssh.run("core1")
         if "smoke tick" not in log:
             return False, f"no tick in the log: {log[-200:]!r}"
         if "/smoke-lua/tick.lua" in after:
-            return False, "still running after lua stop"
+            return False, "still running after core1 stop"
         return True, ""
     return check
 

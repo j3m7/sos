@@ -43,9 +43,13 @@ typedef struct card_job card_job_t;
 // The task kind of a card job (core/core1.h), named after its command: "core 1 is running sd
 // scan", and the `core1` health check's "sd scan running 6 s, 117 blocks/s".
 void card_job_task(void *job);
+// Its part of `core1` and `core1 stop`: everyone sees that it runs; its progress, and the stop,
+// are root's, who started it. A job that can't stop part way (`no_stop` below) goes on.
+void card_job_show(shell_t *sh);
+void card_job_stop(shell_t *sh);
 #define CARD_JOB_KIND(command) \
     {.name = (command), .entry = card_job_task, .stack = CORE1_STACK, .resettable = false, \
-     .beat = "blocks"}
+     .beat = "blocks", .show = card_job_show, .stop = card_job_stop}
 
 typedef struct {
     core1_kind_t kind;                  // CARD_JOB_KIND(name)

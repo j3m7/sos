@@ -234,9 +234,9 @@ to get out of it any more than another user could. Otherwise membership quietly 
   or execute check of a shell, an SFTP session or a running script uses the new groups. A file
   already open stays open, as in Unix.
 - **A runtime:** at its next start. A program that is running when its starter leaves the group
-  runs to its end, and `lua -b` has no time limit; `lua stop` (or the runtime's stop) ends it
+  runs to its end, and `lua -b` has no time limit; `core1 stop` (or the runtime's stop) ends it
   now. `group leave` says so when the user has a script running: `alice still has a script
-  running (lua stop)`. `user del` stops the user's script as today (permissions.md §8).
+  running (core1 stop)`. `user del` stops the user's script as today (permissions.md §8).
 - **Scheduled entries** are tested at each run: an entry of a user who left the group fails that
   run, saying so in the user's `cron.log`, and stays in the table.
 
@@ -318,7 +318,7 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
    `lua <file>` line). The starter is `lua_gate_uid()` (lua_rights.c): the shell's user, or
    "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
    schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
-   on `/sys/bin` or below. `group leave` says `<user> still has a script running (lua stop)`
+   on `/sys/bin` or below. `group leave` says `<user> still has a script running (core1 stop)`
    through `lua_host_user_running()`; `group del` says nothing of the kind, as §6 asks only of
    leave.)
 

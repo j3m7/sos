@@ -387,7 +387,7 @@ static const char *match (MatchState *ms, const char *s, const char *p);
 
 /*
 ** SOS (#483): a pattern that backtracks can run for minutes inside this file, where Lua's
-** count hook never fires, so Ctrl-C and `lua stop` couldn't end it. Every SOS_MATCH_TICK steps
+** count hook never fires, so Ctrl-C and `core1 stop` couldn't end it. Every SOS_MATCH_TICK steps
 ** of 'match' this calls sos_lua_match_tick() (src/lua/lua_core1.c), which counts a heartbeat
 ** and raises "interrupted" when the script is being stopped. The error unwinds out of the
 ** matcher, which holds nothing but its MatchState on the C stack. The default does nothing

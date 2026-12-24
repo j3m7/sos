@@ -11,8 +11,7 @@
 #include "shell/shell.h"
 
 // `lua <file>` or `lua -e <code>`: run a script on core 1 as a job of this shell. `lua` alone:
-// an interactive prompt. `lua -b <file>`: in the background (output to the log). `lua ps`,
-// `lua stop`: show / stop the running script. A table's `runv` handler (shell.h): the file is
+// an interactive prompt. `lua -b <file>`: in the background (output to the log). A table's `runv` handler (shell.h): the file is
 // one word; the code is the words after -e, joined with single spaces (words_join()).
 void lua_command(shell_t *sh, int argc, char **argv);
 
@@ -30,11 +29,11 @@ bool lua_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, lua_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
-// runs with that user's credential, starts in their home, is theirs for `lua stop` and `lua ps`,
+// runs with that user's credential, starts in their home, is theirs for `core1 stop` and `core1`,
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
 // NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
 // board without PSRAM). Its state by handle until the next one ends: running,
-// then how it ended. lua_host_bg_stop() asks it to stop, as `lua stop` does; it ends at the next
+// then how it ended. lua_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
 // lua_host_poll() passes.
 typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
 const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
@@ -56,7 +55,7 @@ const char *lua_host_cwd(const shell_t **sh);
 void lua_host_forget(shell_t *sh);
 
 // `user del` (docs/design/permissions.md §8): stop the running script if `uid` started it, as
-// `lua stop` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
+// `core1 stop` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
 // and "nobody"'s scripts are never stopped this way.
 bool lua_host_stop_user(uint16_t uid);
 

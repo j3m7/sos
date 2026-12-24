@@ -444,6 +444,29 @@ void card_job_poll(void) {
         finish(NULL);
 }
 
+void card_job_show(shell_t *sh) {
+    char text[CARD_JOB_LINE];
+    unsigned long s = core1_task_seconds();
+    if (shell_is_root(sh) && card_job_progress(text, sizeof(text)))
+        shell_printf(sh, "%s: started by root, %s, for %lu s\n", text,
+                     core1_stop_asked() ? "stopping" : "running", s);
+    else
+        shell_printf(sh, "%s is running, started by root, for %lu s\n", core1_task_name(), s);
+}
+
+void card_job_stop(shell_t *sh) {
+    const char *why = !shell_is_root(sh)            ? "only root may stop it"
+                      : job && job->ops->no_stop ? "it can't be stopped part way"
+                                                 : NULL;
+    if (why) {
+        shell_eprintf(sh, "core1 stop: %s goes on: %s\n", core1_task_name(), why);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_eprintf(sh, "stopping %s\n", core1_task_name());
+    core1_stop();                       // its shell's step(), or card_job_poll(), ends it
+}
+
 const char *card_job_name(void) {
     return job ? job->ops->name : NULL;
 }

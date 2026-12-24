@@ -864,8 +864,8 @@ static void task_step(void) {
         // entries are refused while it does; core 1 isn't reset from here).
         if (run->stop[0] && shell_now_us() - run->stop_us >= CRON_LUA_GRACE_S * 1000000ull) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "cron: entry %u didn't stop within %d s: Lua is still running it ('lua ps', "
-                    "'lua stop')", run->num, CRON_LUA_GRACE_S);
+                    "cron: entry %u didn't stop within %d s: Lua is still running it ('core1', "
+                    "'core1 stop')", run->num, CRON_LUA_GRACE_S);
             run->stop[0] = 0;       // failed, not stopped: it never did
             task_finish(LAST_FAILED, " (it didn't stop)");
         }

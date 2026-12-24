@@ -1172,7 +1172,7 @@ on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing
   block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
 - `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
   the names say;
-- `hang`: loop in C, so that Ctrl-C or `lua stop` has to cut it off after 10 s;
+- `hang`: loop in C, so that Ctrl-C or `core1 stop` has to cut it off after 10 s;
 - `irq`: fault in an interrupt handler, which **resets the board**;
 - `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
   within 20 s): the write must still succeed, about a second late (with no write in

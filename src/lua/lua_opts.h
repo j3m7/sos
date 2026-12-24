@@ -32,7 +32,7 @@ const char *lua_opts_size(const char *s, uint32_t *bytes);
 // without a size or with a bad one, an option given twice, -p with -s.
 const char *lua_opts_take(int argc, char *const *argv, int *at, lua_opts_t *o);
 
-// A size as the messages and `lua ps` show it: "128 KB", "2 MB", or bytes when neither is whole.
+// A size as the messages and `core1` show it: "128 KB", "2 MB", or bytes when neither is whole.
 // Returns `out`.
 const char *lua_opts_size_text(uint32_t bytes, char *out, unsigned cap);
 

@@ -29,7 +29,7 @@ A board has `root` and up to 7 other users. Between root and the others there is
 - **The log.** `/sys/log/auth.log` and `dmesg -f auth` give every user the other users' login
   names, key fingerprints and comments, and addresses, and everything root changed.
 - **The board itself.** Any user may `reboot` or `poweroff` it, stop another user's Lua script
-  (`lua stop`) and stop root's scheduled task (`cron stop`).
+  (`core1 stop`) and stop root's scheduled task (`cron stop`).
 
 The goal: what an ordinary user keeps on the board (files, mail, a running script) is theirs.
 Another ordinary user can't read it or change it unless its owner allows it, and no ordinary
@@ -469,7 +469,7 @@ mount).
 - **Who may start Lua at all** is the gate's (groups.md §5): `/sys/bin/lua` is tested with the
   *starter's* credential, in the one place every start goes through, before the script's
   own credential above is taken. Root starts a script that runs as "nobody" and passes.
-- **`lua stop`** is for who started the script, and root. **`lua ps`** tells everyone that a
+- **`core1 stop`** is for who started the script, and root. **`core1`** tells everyone that a
   script is running and whose, since only one runs at a time on the board; its path and
   arguments are for its starter and root.
 - **`user del`**: the user's sessions end (as built) and their jobs with them; a Lua script
@@ -702,7 +702,7 @@ Gates that move (decisions 4 to 7):
 | Command | Today | Becomes |
 |---|---|---|
 | `reboot`, `poweroff` | anyone | root (a line of root's schedule runs as root) |
-| `lua stop` | anyone, any script | the script's starter; root |
+| `core1 stop` | anyone, any script | the script's starter; root |
 | `cron` (the list), `cron status`, `cron stop` | anyone, every entry | the caller's own entries; root, all |
 | `cron add`, `del`, `enable`, `disable`, `run` | root | the caller's own entries; root, all |
 | `mail add`, `mail remove`, `mail sent` | root | the account's owner; root |
@@ -851,13 +851,13 @@ one door. No release is cut until step 8 has landed (§2.2).
 
 First, two steps that store nothing new on the card:
 
-1. **The gates** for `reboot`, `poweroff`, `dmesg`, `lua stop` and `lua ps` (§10), with the
+1. **The gates** for `reboot`, `poweroff`, `dmesg`, `core1 stop` and `core1` (§10), with the
    exception for Lua (§8). Scheduled entries stay "nobody" for now, and until step 8 the
    runner alone may still `reboot` and `poweroff`, so that a scheduled restart keeps
    working. Until step 7 a user can still read the log's files directly; the commands are
    closed first because they are independent. Built: `cron_restart_allowed()` (cron.c) for
-   `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `lua_rights.c` for `lua stop`,
-   `lua ps` and the flag Lua's `sos.reboot` and `sos.dmesg` ask.
+   `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `lua_rights.c` for `core1 stop`,
+   `core1` and the flag Lua's `sos.reboot` and `sos.dmesg` ask.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
    *Built:* `verified_cb()` in `sshd.c` decides both where the login is verified (a refusal is
    a failed login), and `session_login_ok()` asks again at the session's start; both use

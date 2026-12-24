@@ -166,7 +166,7 @@ static void group_change(shell_t *sh, const char *group, char *first, bool join)
     if (!join)
         for (unsigned i = 0; i < n; i++)
             if (lua_host_user_running(uids[i]))
-                shell_eprintf(sh, "%s still has a script running (lua stop)\n", names[i]);
+                shell_eprintf(sh, "%s still has a script running (core1 stop)\n", names[i]);
 #endif
 }
 

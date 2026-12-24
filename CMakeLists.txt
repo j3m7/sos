@@ -369,6 +369,7 @@ set(SOS_SOURCES
     src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
+    src/shell/core1_cmd.c
     src/shell/pin_board.c
     src/core/pins.c
     src/shell/keys.c
