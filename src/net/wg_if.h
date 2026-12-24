@@ -69,11 +69,21 @@ typedef struct {
     uint32_t rx_bad;                        // not from the peer, or replayed, or not for us
 } wg_if_stats_t;
 
-// Start the tunnel over the Wi-Fi interface. NULL, or why not. The configuration is copied.
+// From now on what is for the tunnel's subnet goes to the tunnel or nowhere, whether it is up or
+// not, and never out over Wi-Fi in the clear. While the Wi-Fi network has addresses of that subnet
+// itself they are that network's, or the board couldn't be reached there. NULL, or why not.
+const char *wg_if_claim(const ip4_addr_t *addr, uint8_t prefix, struct netif *wifi);
+
+// The Wi-Fi network may have changed: look again. wg_if_poll() does it too.
+void wg_if_place(void);
+
+// Start the tunnel over the Wi-Fi interface. NULL, or why not. The configuration is copied. The
+// subnet is claimed even if there's no memory for the rest.
 const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct netif *wifi,
                      uint64_t now_ms);
 
-// Stop it: the interface goes, keys and queues are wiped and freed. Connections through it stall.
+// Stop it: the claim and the interface go, connections through it end, and keys and queues are
+// wiped and freed.
 void wg_if_down(void);
 
 // The peer has another address now. Its port and the session stay.

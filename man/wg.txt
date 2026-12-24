@@ -17,7 +17,8 @@ DESCRIPTION
     what went through. 'wg key' prints this board's public key.
 
     Only the tunnel's own network goes through it. Everything else, the
-    internet too, goes over Wi-Fi as before.
+    internet too, goes over Wi-Fi as before. While the tunnel is on but not
+    up, what is for its network is lost, not sent over Wi-Fi.
 
 SETTING IT UP
     You need the peer's public key and its address, and a free address in the
@@ -57,7 +58,8 @@ IF IT STAYS DOWN
       peer: it forgets.
 
     'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
-    overlap. Use another one for the tunnel.
+    overlap, and the Wi-Fi network goes first, so that you can still reach the
+    board there. Use another one for the tunnel.
 
 NOTES
     Only firmware built with it has this command: 'version' then lists

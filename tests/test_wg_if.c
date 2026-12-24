@@ -428,9 +428,157 @@ TEST(wifi_goes_and_comes) {
     // A network with the tunnel's own addresses.
     wifi_address(10, 99, 0, 60);
     CHECK_EQ(stats().state, WG_IF_OVERLAP);
+    drain();
+    CHECK_EQ(sent_n, 2);
+}
+
+static void over_wifi(const char *from, const char *to) {
+    uint8_t b[64];
+    size_t len = echo(b, from, to, 8);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_POOL);
+    pbuf_take(p, b, (u16_t)len);
+    lwip_locked++;
+    if (ip4_input(p, &wifi) != ERR_OK)
+        pbuf_free(p);
+    lwip_locked--;
+}
+
+static unsigned heard;
+static u8_t hear(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *from) {
+    (void)arg;
+    (void)pcb;
+    (void)from;
+    heard++;
+    pbuf_free(p);
+    return 1;
+}
+
+// Does a packet over Wi-Fi reach us? (Not a ping: that would wait for ARP, net/rxpool.h.)
+static bool heard_over_wifi(const char *from, const char *to) {
+    uint8_t b[28];
+    echo(b, from, to, 0);
+    b[9] = 253;
+    b[10] = b[11] = 0;
+    uint16_t c = inet_chksum(b, 20);
+    memcpy(b + 10, &c, 2);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, sizeof(b), PBUF_POOL);
+    pbuf_take(p, b, sizeof(b));
+    heard = 0;
+    lwip_locked++;
+    struct raw_pcb *raw = raw_new(253);
+    CHECK(raw != NULL);
+    raw_recv(raw, hear, NULL);
+    if (ip4_input(p, &wifi) != ERR_OK)
+        pbuf_free(p);
+    raw_remove(raw);
+    lwip_locked--;
+    return heard == 1;
+}
+
+// A Wi-Fi network with the tunnel's addresses: the board must still be there for its hosts.
+static void lan_works(const char *us) {
+    sent_n = 0;
+    CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(sent_n, 1);
+    CHECK_EQ(sent[0].ip[9], 253);           // as it is, to the host on the LAN
+    CHECK(heard_over_wifi(PEER, us));
+}
+
+TEST(a_wifi_network_with_the_same_addresses) {
+    // It is there first.
+    setup();
+    wifi_address(10, 99, 0, 60);
+    up();
+    drain();
+    CHECK_EQ(stats().state, WG_IF_OVERLAP);
+    lan_works("\x0a\x63\x00\x3c");
+    // Even our own address in the tunnel.
+    wifi_address(10, 99, 0, 2);
+    drain();
+    lan_works(US);
+    // It goes away: the tunnel's again.
+    wifi_address(192, 168, 1, 50);
+    drain();
+    sent_n = 0;
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 1);
+    answer_handshake();
+    // It comes while the tunnel is up, and nothing of the peer's gets in meanwhile.
+    peer_counter = 0;
+    sent_n = 1;
+    uint8_t p[64];
+    size_t len = echo(p, PEER, US, 8);
+    wifi_address(10, 99, 0, 60);
+    inside(p, len);
+    drain();
+    CHECK_EQ(stats().rx_packets, 0);
+    lan_works("\x0a\x63\x00\x3c");
+    CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
+}
+
+// Its subnet is the tunnel's before there is a tunnel, or memory for one.
+TEST(claimed_before_it_is_up) {
+    setup();
+    CHECK(wg_if_claim(&conf.addr, 31, &wifi));
+    CHECK(!wg_if_claim(&conf.addr, 24, &wifi));
+    CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(sent_n, 0);
+    over_wifi("\xc0\xa8\x01\x09", US);
+    CHECK_EQ(sent_n, 0);
+    wifi_address(10, 99, 0, 60);
+    wg_if_place();
+    lan_works("\x0a\x63\x00\x3c");
+    wifi_address(192, 168, 1, 50);
+    wg_if_place();
+    sent_n = 0;
+    CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(sent_n, 0);
+    IP4_ADDR(&conf.endpoint, 10, 99, 0, 1);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));
+    CHECK_EQ(send_inside(), ERR_OK);        // it can't start: still not in the clear
+    CHECK_EQ(sent_n, 0);
+    wg_if_down();
+    CHECK(netif_list == &wifi && !wifi.next);
+    CHECK_EQ(send_inside(), ERR_OK);
+    CHECK_EQ(sent_n, 1);                    // off: an address like any other
+}
+
+// The main loop was away for longer than a handshake waits: the response counts all the same.
+TEST(a_late_response_counts) {
+    setup();
+    up();
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 1);
+    size_t n;
+    uint8_t m[92];
+    CHECK(wgp_initiation(&peer, sent_msg(0, &n)));
+    wgp_response(&peer, m, 77, 0x33);
+    now += 20000;
+    from_network(m, sizeof(m), 7);
+    drain();
+    CHECK_EQ(stats().state, WG_IF_UP);
+    CHECK_EQ(stats().tx_packets, 1);        // and what waited for it went out
+}
+
+// After a long time without Wi-Fi the peer is called again, not given up at once.
+TEST(wifi_away_for_long) {
+    setup();
+    up();
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 1);
+    netif_set_link_down(&wifi);
+    for (int i = 0; i < 400; i++, now += 250)
+        drain();
+    netif_set_link_up(&wifi);
     CHECK_EQ(send_inside(), ERR_OK);
     drain();
     CHECK_EQ(sent_n, 2);
+    CHECK_EQ(stats().state, WG_IF_TRYING);
+    answer_handshake();
+    CHECK_EQ(stats().tx_packets, 1);
 }
 
 TEST(the_peer_moves) {
@@ -469,19 +617,13 @@ TEST(nothing_in_the_clear) {
 // Whoever is on the Wi-Fi network can send to the tunnel's address without the key.
 TEST(not_past_the_tunnel) {
     connected();
-    uint8_t b[64];
-    static const char *const from[] = {PEER, "\xc0\xa8\x01\x09"};
-    for (unsigned i = 0; i < 2; i++) {
-        size_t len = echo(b, from[i], US, 8);
-        struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_POOL);
-        pbuf_take(p, b, (u16_t)len);
-        lwip_locked++;
-        if (ip4_input(p, &wifi) != ERR_OK)
-            pbuf_free(p);
-        lwip_locked--;
-        drain();
-        CHECK_EQ(sent_n, 1);                // no answer, through the tunnel or past it
-    }
+    over_wifi(PEER, US);
+    over_wifi("\xc0\xa8\x01\x09", US);
+    CHECK(!heard_over_wifi(PEER, US));
+    CHECK(!heard_over_wifi(PEER, "\xc0\xa8\x01\x32"));     // as if from the peer
+    CHECK(heard_over_wifi("\xc0\xa8\x01\x09", "\xc0\xa8\x01\x32"));
+    drain();
+    CHECK_EQ(sent_n, 1);                    // no answer, through the tunnel or past it
     CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
 }
 
@@ -505,5 +647,7 @@ TEST(down_gives_everything_back) {
 TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the_peer);
           RUN(only_the_tunnels_addresses); RUN(strangers); RUN(queues_fill);
           RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
+          RUN(a_wifi_network_with_the_same_addresses); RUN(claimed_before_it_is_up);
+          RUN(a_late_response_counts); RUN(wifi_away_for_long);
           RUN(the_peer_moves); RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
           RUN(down_gives_everything_back); wg_if_down();)

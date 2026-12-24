@@ -95,7 +95,8 @@ static void dns_answer(bool ok) {
 }
 
 // The interface.
-static bool up;
+static bool up, claimed;
+static int places;
 static const char *up_err;
 static wg_if_config_t given;
 static wg_if_hooks_t given_hooks;
@@ -114,7 +115,15 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *h, struct net
     up = !up_err;
     return up_err;
 }
-void wg_if_down(void) { up = false; }
+void wg_if_down(void) { up = claimed = false; }
+const char *wg_if_claim(const ip4_addr_t *addr, uint8_t prefix, struct netif *wifi) {
+    CHECK(wifi == &cyw43_state.netif[0]);
+    CHECK_EQ(lwip_ntohl(addr->addr), 0x0a630002);
+    CHECK_EQ(prefix, 24);
+    claimed = true;
+    return NULL;
+}
+void wg_if_place(void) { places++; }
 void wg_if_set_endpoint(const ip4_addr_t *a) { moved = *a; }
 uint32_t wg_if_poll(uint64_t now_ms) {
     CHECK_EQ(now_ms, fake_now / 1000);
@@ -221,7 +230,10 @@ TEST(starts_when_all_is_there) {
     CHECK(!wg_save(&conf));
     network = false;
     CHECK(!wg_on());
+    CHECK(claimed && !up);                      // its addresses, before anything else is there
+    places = 0;
     poll();
+    CHECK_EQ(places, 1);                        // and a new network is looked at
     CHECK_EQ(lookups, 0);
     CHECK(strstr(waiting(), "Wi-Fi"));
     network = true;
@@ -275,8 +287,9 @@ TEST(tries_again) {
         poll();
     }
     CHECK_EQ(logs, 1);                          // said once
-    CHECK_EQ(lookups, 2);                       // the address is known
+    CHECK_EQ(lookups, 5);                       // the address may be what is wrong
     CHECK_EQ(ups, 4);
+    CHECK(claimed);
     up_err = NULL;
     fake_now += 30000000;
     poll();

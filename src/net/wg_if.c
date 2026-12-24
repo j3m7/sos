@@ -30,7 +30,6 @@ typedef struct {
 typedef struct {
     wg_t wg;
     wg_if_hooks_t hooks;
-    struct netif netif, *wifi;
     struct udp_pcb *pcb;
     slot_t *rx_slots[WG_IF_RX], *tx_slots[WG_IF_TX];
     queue_t rx, tx;
@@ -40,6 +39,15 @@ typedef struct {
 } tunnel_t;
 
 static tunnel_t *t;
+
+// The interface. It is there from wg_if_claim() on, before there is a tunnel to send through and
+// without one: were it not, lwIP would send what is for the tunnel's subnet out over Wi-Fi, in the
+// clear. Only when the Wi-Fi network has those addresses itself does it go (place()).
+static struct {
+    struct netif n, *wifi;
+    ip4_addr_t addr, mask;
+    bool claimed, placed;
+} net;
 
 // --- the queues ---------------------------------------------------------------------------------
 
@@ -84,8 +92,11 @@ static void udp_in(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr
 }
 
 static err_t tunnel_output(struct netif *n, struct pbuf *p, const ip4_addr_t *to) {
-    tunnel_t *w = n->state;
+    tunnel_t *w = t;
+    (void)n;
     (void)to;                               // one peer: everything here is for it
+    if (!w)
+        return ERR_OK;                      // no tunnel yet: lost, as on any network
     if (p->tot_len > WG_IF_MTU)
         return ERR_VAL;
     w->asked = true;
@@ -108,6 +119,64 @@ static err_t tunnel_init(struct netif *n) {
     n->mtu = WG_IF_MTU;
     n->output = tunnel_output;
     return ERR_OK;
+}
+
+// --- the interface's place ----------------------------------------------------------------------
+
+// Does the Wi-Fi network share addresses with the tunnel's? Then lwIP could send its packets into
+// the wrong one, and with the interface there no one on that network could reach the board.
+// lwIP's lock is held.
+static bool overlap(void) {
+    const ip4_addr_t *a = netif_ip4_addr(net.wifi);
+    ip4_addr_t both;
+    both.addr = net.mask.addr & netif_ip4_netmask(net.wifi)->addr;
+    return !ip4_addr_isany(a) && ip4_addr_net_eq(&net.addr, a, &both);
+}
+
+// Put the interface where it should be: there, unless the Wi-Fi network has its addresses. Taking
+// it away ends the connections through it, so that they don't go on in the clear.
+static void place(void) {
+    cyw43_arch_lwip_begin();
+    bool want = net.claimed && !overlap();
+    if (want && !net.placed) {
+        ip4_addr_t none = {0};
+        memset(&net.n, 0, sizeof(net.n));
+        if (netif_add(&net.n, &net.addr, &net.mask, &none, NULL, tunnel_init, ip4_input)) {
+            netif_set_up(&net.n);
+            netif_set_link_up(&net.n);      // with or without a session
+            net.placed = true;
+        }
+    } else if (!want && net.placed) {
+        netif_remove(&net.n);
+        net.placed = false;
+    }
+    cyw43_arch_lwip_end();
+}
+
+const char *wg_if_claim(const ip4_addr_t *addr, uint8_t prefix, struct netif *wifi) {
+    if (prefix < 8 || prefix > 30)
+        return "the tunnel's prefix length is 8 to 30";
+    ip4_addr_t mask;
+    ip4_addr_set_u32(&mask, lwip_htonl(0xffffffffu << (32 - prefix)));
+    uint32_t host = ip4_addr_get_u32(addr) & ~ip4_addr_get_u32(&mask);
+    if (ip4_addr_isany(addr) || ip4_addr_ismulticast(addr) || !host ||
+        host == (uint32_t)~ip4_addr_get_u32(&mask))
+        return "the tunnel's address isn't one a host can have";
+    if (net.claimed && !(ip4_addr_eq(&net.addr, addr) && ip4_addr_eq(&net.mask, &mask))) {
+        net.claimed = false;                // another address: a new interface
+        place();
+    }
+    net.addr = *addr;
+    net.mask = mask;
+    net.wifi = wifi;
+    net.claimed = true;
+    place();
+    return NULL;
+}
+
+void wg_if_place(void) {
+    if (net.claimed)
+        place();
 }
 
 // --- up and down --------------------------------------------------------------------------------
@@ -134,35 +203,21 @@ static bool alloc_slots(slot_t **slots, unsigned n) {
     return true;
 }
 
-// Do the two networks share addresses? Then lwIP would send packets into the wrong one.
-static bool overlap(const struct netif *a, const struct netif *b) {
-    ip4_addr_t both;
-    both.addr = ip4_addr_get_u32(netif_ip4_netmask(a)) & ip4_addr_get_u32(netif_ip4_netmask(b));
-    return !ip4_addr_isany(netif_ip4_addr(b)) &&
-           ip4_addr_net_eq(netif_ip4_addr(a), netif_ip4_addr(b), &both);
-}
-
 const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct netif *wifi,
                      uint64_t now_ms) {
     if (t)
         return "the tunnel is already on";
-    if (c->prefix < 8 || c->prefix > 30)
-        return "the tunnel's prefix length is 8 to 30";
-    ip4_addr_t mask, none = {0};
-    ip4_addr_set_u32(&mask, lwip_htonl(0xffffffffu << (32 - c->prefix)));
-    uint32_t host = ip4_addr_get_u32(&c->addr) & ~ip4_addr_get_u32(&mask);
-    if (ip4_addr_isany(&c->addr) || ip4_addr_ismulticast(&c->addr) || !host ||
-        host == (uint32_t)~ip4_addr_get_u32(&mask))
-        return "the tunnel's address isn't one a host can have";
+    const char *err = wg_if_claim(&c->addr, c->prefix, wifi);
+    if (err)
+        return err;
     if (ip4_addr_isany(&c->endpoint) || !c->port)
         return "the peer has no address";
-    if (ip4_addr_net_eq(&c->endpoint, &c->addr, &mask))
+    if (ip4_addr_net_eq(&c->endpoint, &c->addr, &net.mask))
         return "the peer's address is inside the tunnel";
     tunnel_t *w = heap_zalloc(HEAP_NET, sizeof(*w));
     if (!w)
         return "not enough free memory";
     w->hooks = *hooks;
-    w->wifi = wifi;
     w->rx = (queue_t){.slots = w->rx_slots, .size = WG_IF_RX};
     w->tx = (queue_t){.slots = w->tx_slots, .size = WG_IF_TX};
     if (!alloc_slots(w->rx_slots, WG_IF_RX) || !alloc_slots(w->tx_slots, WG_IF_TX)) {
@@ -174,7 +229,6 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
         free_tunnel(w);
         return "the peer's key can't be used, or memory is short";
     }
-    const char *err = NULL;
     ip_addr_t endpoint;
     ip_addr_copy_from_ip4(endpoint, c->endpoint);
     cyw43_arch_lwip_begin();
@@ -185,35 +239,32 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
         udp_bind_netif(w->pcb, wifi);       // never through the tunnel itself
         udp_recv(w->pcb, udp_in, w);
         if (udp_bind(w->pcb, IP4_ADDR_ANY, 0) != ERR_OK ||
-            udp_connect(w->pcb, &endpoint, c->port) != ERR_OK ||
-            !netif_add(&w->netif, &c->addr, &mask, &none, w, tunnel_init, ip4_input)) {
+            udp_connect(w->pcb, &endpoint, c->port) != ERR_OK) {
             err = "the network refused the tunnel";
             udp_remove(w->pcb);
         } else {
-            // The link stays up without a session: were it down, lwIP would send the tunnel's
-            // packets out over Wi-Fi, in the clear.
-            netif_set_up(&w->netif);
-            netif_set_link_up(&w->netif);
+            t = w;                          // from here the interface's packets go to it
         }
     }
     cyw43_arch_lwip_end();
-    if (err) {
+    if (err)
         free_tunnel(w);
-        return err;
-    }
-    t = w;
-    return NULL;
+    return err;
 }
 
 void wg_if_down(void) {
-    if (!t)
+    tunnel_t *w = t;
+    if (net.claimed) {
+        net.claimed = false;
+        place();
+    }
+    if (!w)
         return;
     cyw43_arch_lwip_begin();
-    udp_remove(t->pcb);
-    netif_remove(&t->netif);
-    cyw43_arch_lwip_end();
-    free_tunnel(t);
+    udp_remove(w->pcb);
     t = NULL;
+    cyw43_arch_lwip_end();
+    free_tunnel(w);
 }
 
 void wg_if_set_endpoint(const ip4_addr_t *a) {
@@ -227,6 +278,13 @@ void wg_if_set_endpoint(const ip4_addr_t *a) {
 }
 
 // --- the main loop's side -----------------------------------------------------------------------
+
+// The callbacks count too, in interrupts.
+static void count(uint32_t *n) {
+    cyw43_arch_lwip_begin();
+    ++*n;
+    cyw43_arch_lwip_end();
+}
 
 static void send_message(tunnel_t *w, void *msg, size_t len) {
     // By reference: the Wi-Fi driver copies the frame out before udp_send() returns, and a
@@ -243,7 +301,7 @@ static void send_message(tunnel_t *w, void *msg, size_t len) {
 
 // Is this an IPv4 packet the peer may send us: from the tunnel's subnet, to our address in it?
 // Returns its length, without the padding, or 0.
-static size_t packet_for_us(const tunnel_t *w, const uint8_t *p, size_t len) {
+static size_t packet_for_us(const uint8_t *p, size_t len) {
     if (len < IP_HLEN || p[0] >> 4 != 4)
         return 0;
     size_t total = (size_t)p[2] << 8 | p[3];
@@ -252,16 +310,16 @@ static size_t packet_for_us(const tunnel_t *w, const uint8_t *p, size_t len) {
     memcpy(&from, p + 12, 4);
     memcpy(&to, p + 16, 4);
     if (header < IP_HLEN || total < header || total > len ||
-        !ip4_addr_eq(&to, netif_ip4_addr(&w->netif)) || ip4_addr_eq(&from, &to) ||
-        !ip4_addr_net_eq(&from, &to, netif_ip4_netmask(&w->netif)))
+        !ip4_addr_eq(&to, &net.addr) || ip4_addr_eq(&from, &to) ||
+        !ip4_addr_net_eq(&from, &to, &net.mask))
         return 0;
     return total;
 }
 
 static void take_packet(tunnel_t *w, const uint8_t *data, size_t len) {
-    size_t total = packet_for_us(w, data, len);
+    size_t total = net.placed ? packet_for_us(data, len) : 0;
     if (!total) {
-        w->stats.rx_bad++;
+        count(&w->stats.rx_bad);
         return;
     }
     cyw43_arch_lwip_begin();
@@ -271,7 +329,7 @@ static void take_packet(tunnel_t *w, const uint8_t *data, size_t len) {
         pbuf_take(p, data, (u16_t)total);
         w->stats.rx_packets++;
         w->stats.rx_bytes += total;
-        if (w->netif.input(p, &w->netif) != ERR_OK)
+        if (net.n.input(p, &net.n) != ERR_OK)
             pbuf_free(p);
     } else {
         w->stats.rx_full++;
@@ -292,7 +350,7 @@ static void receive_all(tunnel_t *w, uint64_t now_ms) {
             take_packet(w, inner, len);
             break;
         case WG_RX_DROP:
-            w->stats.rx_bad++;
+            count(&w->stats.rx_bad);
             break;
         case WG_RX_KEEPALIVE:
         case WG_RX_RESPONSE:
@@ -311,7 +369,7 @@ static void send_all(tunnel_t *w, bool link, uint64_t now_ms) {
         size_t len = s->len, sealed = 0;
         if (link && wg_up(&w->wg, now_ms))
             sealed = wg_seal(&w->wg, s->msg, sizeof(s->msg), len, now_ms);
-        else if (link && w->wg.wanted)
+        else if (link && (w->wg.wanted || w->asked))
             return;                         // they go when the session is there
         // Else no Wi-Fi, or the peer was given up: dropped, rather than sent when they are old.
         if (sealed) {
@@ -326,11 +384,11 @@ static void send_all(tunnel_t *w, bool link, uint64_t now_ms) {
 // Is there a Wi-Fi network to send through, and is it apart from the tunnel's? It may change
 // under us (another network, a new lease).
 // WG_IF_UP if so, else what is in the way.
-static wg_if_state_t check_link(const tunnel_t *w) {
+static wg_if_state_t check_link(void) {
     cyw43_arch_lwip_begin();
-    bool link = netif_is_up(w->wifi) && netif_is_link_up(w->wifi) &&
-                !ip4_addr_isany(netif_ip4_addr(w->wifi));
-    bool same = link && overlap(&w->netif, w->wifi);
+    bool link = netif_is_up(net.wifi) && netif_is_link_up(net.wifi) &&
+                !ip4_addr_isany(netif_ip4_addr(net.wifi));
+    bool same = link && overlap();
     cyw43_arch_lwip_end();
     return !link ? WG_IF_NO_LINK : same ? WG_IF_OVERLAP : WG_IF_UP;
 }
@@ -383,14 +441,17 @@ static bool work(tunnel_t *w, uint64_t now_ms) {
 uint32_t wg_if_poll(uint64_t now_ms) {
     if (!t)
         return UINT32_MAX;
+    place();
     receive_all(t, now_ms);
     cyw43_arch_lwip_begin();
     bool asked = t->asked;
     t->asked = false;
     cyw43_arch_lwip_end();
-    if (asked && !wg_up(&t->wg, now_ms))
+    bool link = check_link() == WG_IF_UP;
+    if (!link)
+        t->wg.wanted = false;               // the time to give up counts from the link's return
+    else if (asked && !wg_up(&t->wg, now_ms))
         wg_want(&t->wg, now_ms);
-    bool link = check_link(t) == WG_IF_UP;
     bool more = link && work(t, now_ms);
     send_all(t, link, now_ms);
     return more || queue_first(&t->rx) ? 0 : TIMER_MS;
@@ -400,7 +461,7 @@ void wg_if_stats(wg_if_stats_t *s, uint64_t now_ms) {
     memset(s, 0, sizeof(*s));
     if (!t)
         return;
-    wg_if_state_t link = check_link(t);
+    wg_if_state_t link = check_link();
     cyw43_arch_lwip_begin();
     *s = t->stats;
     s->port = t->pcb->local_port;

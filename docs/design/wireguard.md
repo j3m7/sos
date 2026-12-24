@@ -144,7 +144,7 @@ replaced; what is left is small. It stays useful as a reference.
 
 This is `src/net/wg_if.c`. Packets wait in the send queue while a handshake is under way, and are
 dropped when the peer is given up or Wi-Fi is down, not sent late. The interface stays up without
-a session: were it down, lwIP would send the tunnel's packets out over Wi-Fi in the clear.
+a session (§5.4).
 
 The crypto can't run in an interrupt even if the time were acceptable: with
 `WOLFSSL_SMALL_STACK`, wolfCrypt allocates from the heap for every packet.
@@ -164,10 +164,17 @@ the peer is reset. The remedy is on the server; the man page must say so.
 
 ### 5.4 Routing
 
-The tunnel's subnet goes to the tunnel, everything else to Wi-Fi: lwIP does this with no hook. A
-subnet that overlaps the Wi-Fi network's is refused, as lwIP would pick one of them by list order.
-WireGuard's own UDP is tied to the Wi-Fi interface (`udp_bind_netif`). If the Wi-Fi network comes
-to overlap later, with a new lease, the tunnel stops until it no longer does.
+The tunnel's subnet goes to the tunnel, everything else to Wi-Fi: lwIP does this with no hook.
+WireGuard's own UDP is tied to the Wi-Fi interface (`udp_bind_netif`).
+
+The interface is there from `wg on`, before there is a network, the peer's address or memory for
+the tunnel (`wg_if_claim()`): what is for the tunnel's subnet goes through the tunnel or is lost,
+never out over Wi-Fi.
+
+**When the Wi-Fi network has addresses of that subnet itself, they are that network's.** The
+interface is taken away, or no host there could reach the board, at every boot. Connections through
+the tunnel end then, and `wg` says why it is stopped. It comes back when the networks are apart
+again (`place()`, looked at in every pass of the main loop).
 
 lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
 
@@ -246,7 +253,8 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
 - The tunnel is one more way in for packets, not a login: SSH keys are still required.
 - lwIP takes a packet for any interface's address from any interface, so anyone on the Wi-Fi network
   could reach the tunnel's address without the key, and was answered in the clear.
-  `sos_ip4_input()` (`src/net/rxpool.c`) drops those.
+  `sos_ip4_input()` (`src/net/rxpool.c`) drops those, and what arrives over Wi-Fi from an address
+  of the tunnel's.
 - An inner packet must come from the tunnel's subnet and be for the board's address in it.
 - Anything that isn't a valid packet from the peer is dropped silently. The board answers no
   handshake it didn't start, so a stranger can't make it do X25519.
@@ -286,7 +294,7 @@ assembly goes in, not the structure.
    user, 2026-12-23).
 4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
 5. Built by default: **decided** (the user, 2026-12-23). The tunnel itself starts only after
-   `wg setup` and `wg on`; until then it costs 496 bytes of static RAM and 30 KB of flash
+   `wg setup` and `wg on`; until then it costs about 640 bytes of static RAM and 31 KB of flash
    (Pico 2 W, Release).
 
 Wanted:

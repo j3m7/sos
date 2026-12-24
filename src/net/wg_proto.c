@@ -265,7 +265,8 @@ wg_due_t wg_due(wg_t *w, uint64_t now_ms) {
             }
             return WG_DUE_NOTHING;
         }
-        if (!w->tried || now_ms - w->tried_ms >= w->retry_ms)
+        // Not over a response that is here and still being worked through, however late it came.
+        if (w->hs < WG_HS_RESPONSE_EE && (!w->tried || now_ms - w->tried_ms >= w->retry_ms))
             return WG_DUE_HANDSHAKE;
     }
     if (wg_up(w, now_ms)) {

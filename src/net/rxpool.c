@@ -56,11 +56,13 @@ int sos_ip4_input(struct pbuf *p, struct netif *inp) {
         return 0;
     const struct ip_hdr *ip = p->payload;
     // lwIP takes a packet for any interface's address from any of them. The tunnel's
-    // (net/wg_if.h) is only for what came through it.
+    // (net/wg_if.h) is only for what came through it, and nobody on this network has an address
+    // of the tunnel's: the answer would go to the peer. (The two never share a subnet.)
     const struct netif *n;
     NETIF_FOREACH(n) {
         if (n != inp && IPH_V(ip) == 4 && !ip4_addr_isany(netif_ip4_addr(n)) &&
-            ip->dest.addr == netif_ip4_addr(n)->addr) {
+            (ip->dest.addr == netif_ip4_addr(n)->addr ||
+             ((ip->src.addr ^ netif_ip4_addr(n)->addr) & netif_ip4_netmask(n)->addr) == 0)) {
             pbuf_free(p);
             return 1;
         }

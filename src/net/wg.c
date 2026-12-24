@@ -143,6 +143,12 @@ static const char *turn_on(const wg_conf_t *c) {
     literal = ip4addr_aton(host, &a) != 0;
     memcpy(net_addr, c->addr, 4);
     net_prefix = c->prefix;
+    // At once, before there's a network, a peer's address or memory for the rest: until then
+    // what is for the tunnel must not go out over Wi-Fi.
+    IP4_ADDR(&a, net_addr[0], net_addr[1], net_addr[2], net_addr[3]);
+    const char *err = wg_if_claim(&a, net_prefix, &cyw43_state.netif[CYW43_ITF_STA]);
+    if (err)
+        return err;
     ip4_addr_set_any(&endpoint);
     retry_at = 0;
     waiting = "for the Wi-Fi network";
@@ -244,6 +250,7 @@ static void begin(uint64_t now) {
     }
     const char *err = start(now);
     if (err) {
+        ip4_addr_set_any(&endpoint);        // it may be what is wrong: look it up again
         not_yet(err, now);
         return;
     }
@@ -279,6 +286,7 @@ void wg_poll(void) {
         return;
     uint64_t now = time_us_64();
     if (!running) {
+        wg_if_place();
         begin(now);
         if (!running)
             return;
