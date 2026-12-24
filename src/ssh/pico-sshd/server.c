@@ -104,6 +104,8 @@
    - An SFTP session waiting on the client (its window, the rest of a request) or on TCP room
      isn't retried on every main-loop pass; one stuck sending isn't retried for buffered input
      either: the recv and sent callbacks (and the poll, for a stalled send) wake it.
+   - A logged-in session takes no more input while over 8 KB of its output is held back by a
+     full TCP connection (SSH_OUTPUT_HELD_MAX).
    - The 500 ms poll flags a session for work only while its last send was refused with nothing
      of the session queued in TCP (send_blocked: lwIP's heap short, so no sent callback will
      come), instead of every session every time: an idle session, or a client that stopped
@@ -167,6 +169,11 @@
    session moving for up to SSH_WRITE_WAIT_US before giving up on a client that isn't reading. */
 #define SSH_OUTPUT_RESERVE_DIV 2
 #define SSH_WRITE_WAIT_US (500 * 1000)
+/* A logged-in session takes no more input while wolfSSH holds more output than this, waiting for
+   room in TCP (output_held()). Two channel packets: ordinary output leaves less than one behind,
+   and a key exchange's packets beside it fit too, so what is typed (Ctrl-C), window adjusts and
+   rekeys still get through to a client that reads slowly. */
+#define SSH_OUTPUT_HELD_MAX (2 * DEFAULT_MAX_PACKET_SZ)
 /* Stack a write that finds rb_out full needs to wait for room, beyond its own frame: the
    deepest paths below ssh_session_write(), from the -fstack-usage frames of a Release build
    (cd8ca3c9, 2026-12-04) summed along the call graph. Taking the client's input in
@@ -1241,6 +1248,22 @@ static void ssh_session_window_update(ssh_session_t *ss)
 }
 
 
+/* True while the server takes no more of a logged-in session's input: over SSH_OUTPUT_HELD_MAX
+   of its output is held. It waits in rb_tcp_in, then in the client. An ACK makes room for the
+   output, and its sent callback (or the poll, for a send that found lwIP's heap short) flags the
+   session, so reading goes on without anything more from the client. */
+static bool output_held(const ssh_session_t *ss)
+{
+	return (ss->cstate == CS_CONNECT || ss->cstate == CS_CLOSING) && ss->ssh &&
+		ss->ssh->outputBuffer.length - ss->ssh->outputBuffer.idx > SSH_OUTPUT_HELD_MAX;
+}
+
+/* Input from the network that wolfSSH may take now. */
+static bool tcp_input_waiting(const ssh_session_t *ss)
+{
+	return ssh_ringbuffer_used(&ss->rb_tcp_in) > 0 && !output_held(ss);
+}
+
 static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 {
 	ssh_session_t *ss = ctx;
@@ -1249,6 +1272,9 @@ static int receive_cb(WOLFSSH* ssh, void* buf, word32 buf_len, void *ctx)
 
 	if (!ss)
 		return WS_CBIO_ERR_GENERAL;
+
+	if (output_held(ss))
+		return ss->peer_closed ? WS_CBIO_ERR_CONN_CLOSE : WS_CBIO_ERR_WANT_READ;
 
 	/* rb_tcp_in is filled by ssh_server_recv() in interrupt context. */
 	cyw43_arch_lwip_begin();
@@ -2219,10 +2245,10 @@ static void ssh_session_service(ssh_session_t *ss)
 	}
 
 	/* wolfSSH may process only part of the buffered input per call: come back for the rest.
-	   An SFTP session decides that itself (ssh_session_sftp(), sftp_stuck_sending()): its
-	   input waits while a reply is stuck. */
+	   Not while its output is held (output_held()). An SFTP session decides that itself
+	   (ssh_session_sftp(), sftp_stuck_sending()): its input waits while a reply is stuck. */
 	if (ss->cstate != CS_NONE && !(ss->cstate == CS_CONNECT && ss->sftp) &&
-	    ssh_ringbuffer_used(&ss->rb_tcp_in) > 0)
+	    tcp_input_waiting(ss))
 		ss->work_pending = true;
 }
 
@@ -2315,7 +2341,7 @@ bool ssh_session_input_ready(const ssh_session_t *ss)
 	return ss && ss->cstate == CS_CONNECT && !ss->sftp && ss->ssh && ss->rb_in.buf &&
 	       ssh_ringbuffer_free(&ss->rb_in) > 0 &&
 	       (wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) > 0 ||
-		ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+		tcp_input_waiting(ss));
 }
 
 
@@ -2565,7 +2591,7 @@ bool ssh_session_input_waiting(const ssh_session_t *ss, bool decrypted_only)
 	if (ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV)
 		return false;
 	return ssh_ringbuffer_used(&ss->rb_in) > 0 ||
-	       (!decrypted_only && ssh_ringbuffer_used(&ss->rb_tcp_in) > 0);
+	       (!decrypted_only && tcp_input_waiting(ss));
 }
 
 bool ssh_session_output_backlog(ssh_session_t *ss)
