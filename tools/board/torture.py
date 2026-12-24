@@ -3,14 +3,15 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # A load test of a board: several features busy at once, at the limits the board has, with a
-# report on how it held up (docs/design/torture-test.md). Built so far, step 1 of its §14: the
-# frame, lane 1 (files over a user's shell), lane 2 (SFTP and scp), lane 10 (the monitor, on
-# root's session), and levels 1 (each lane alone) and 2 (a worker in every session users may
-# have).
+# report on how it held up (docs/design/torture-test.md). Built so far, of its §14: the frame, lane
+# 1 (files over a user's shell), 2 (SFTP and scp), 3 (keys typed into edit, more and watch, each
+# echo timed), 4 (Lua on core 1), 8 (cron and wall) and 10 (the monitor, on root's session), and
+# levels 1 (each lane alone) and 2 (a worker in every session users may have, the lanes in turn).
+# Detached shells and tries past a limit are written for level 3, which can't be chosen yet.
 #
-#   tools/board/torture.py run --who NAME --board dev-3 --quick     # about 20 minutes
-#   tools/board/torture.py run --who NAME --board dev-3             # levels 1 and 2, 1 h 40 min
-#   tools/board/torture.py run --who NAME --board dev-3 --only sftp
+#   tools/board/torture.py run --who NAME --board dev-3 --quick     # about 25 minutes
+#   tools/board/torture.py run --who NAME --board dev-3             # levels 1 and 2, about 2 hours
+#   tools/board/torture.py run --who NAME --board dev-3 --only sftp,core1
 #
 # It holds no figure of the board's limits: it finds them at the start, by trying until it is
 # refused (§4.2). Its own failed logins stay far under the number at which the board refuses this
@@ -18,16 +19,18 @@
 #
 # Needs the board's slot (lock.sh take --who NAME ...), root and the --users on the board, each
 # with a key here. It reboots the board first (--no-reboot: not), writes only below
-# /home/<user>/torture, and removes that at the end. After a hard failure the board is left as it
-# is. Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
+# /home/<user>/torture, and removes that at the end, with the cron entries it added (never another).
+# After a hard failure the board is left as it is, and the report names the entries still on it. Ctrl-C ends the run after each worker's step and cleans up; a second one ends it at once.
 #
 # Leaves a directory under ~/sos-soak/: report.md, timeline.log, samples.csv, pauses.csv,
 # console.log (board on USB), and failure/ after a hard failure. Standard library only.
 # Exit status: 0 PASS, 1 FAIL, 2 couldn't run (no verdict on the board).
 
 import argparse
+import functools
 import hashlib
 import io
+import math
 import os
 import random
 import re
@@ -48,19 +51,22 @@ from soaklib import (  # noqa: E402
     CsvLog, KEYS, Model, SoakFailure, Stopped, check_listing, classify_shell, home_path, parse_health,
     parse_sd_errors, parse_uptime, plan_one, random_text, sd_grew, sftp_line, shell_line)
 from torturelib import (  # noqa: E402
-    ALL_IN_USE_RE, Clock, CouldntRun, FILTERS_RE, FailCount, JOBS_RE, KEPT_FOR_ROOT, LOG_PROBLEM_RE,
-    LogReader, PENALTY_RE, Phase, Pool, STACK_LIMIT, Timeline, Token, parse_mem, parse_pass,
-    parse_pools, pause_row, refusal, report)
+    ALL_IN_USE_RE, Clock, CouldntRun, Ear, FILTERS_RE, FailCount, JOBS_RE, KEPT_FOR_ROOT, LOG_PROBLEM_RE,
+    LogReader, MISSED_RE, PENALTY_RE, Phase, Pool, STACK_LIMIT, Screen, Timeline, Token, WALL_RE,
+    parse_mem, parse_pass, parse_polls, parse_pools, pause_row, refusal, report)
 
 TOP = "torture"                         # the run's directory in each user's home
 MARK = "made-by-torture"                # the file that says so
 LOGS = ("syslog", "kern.log", "auth.log", "daemon.log", "user.log")
 MOST_SESSIONS = 24                      # where looking for the session limit gives up
+MOST_DETACHED = 16                      # ... and for the detached shells'
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "torture.d")     # the Lua scripts
 SAMPLE_COLUMNS = ["utc", "level", "phase", "uptime_s", "heap_used", "heap_top", "heap_free", "heap_largest",
                   "psram_used", "psram_free", "psram_largest", "psram_fallbacks", "stack_peak",
                   "pass_ms", "lwip_used", "lwip_peak", "sd_failed", "sd_retried", "sd_timeouts"]
 PAUSE_COLUMNS = ["utc", "level", "phase", "label", "mix", "heap_used", "heap_top", "heap_free",
-                 "heap_largest", "psram_used", "psram_largest", "held_more", "block_less"]
+                 "heap_largest", "psram_used", "psram_largest", "held_more", "block_less",
+                 "longest_pass_ms", "longest_in"]
 
 
 class Hard(SoakFailure):
@@ -107,12 +113,213 @@ SCP_NO_LOGIN_RE = re.compile(r"Permission denied \(|^(?:scp: )?(?:kex_|ssh: |los
                              r"|Connection (?:closed|reset|timed out|refused))", re.M)
 
 
+# A shell with no terminal, or one with, clears the row it is on before it prints a message that
+# isn't the command's, and draws the prompt and what was typed again below (shell_hide_input()).
+ERASED_RE = re.compile(r"[^\n]*\r\x1b\[K")
+
+
+class Lines:
+    """Lines typed at a shell's prompt, and what each answered. Other sessions' messages may come at
+    any time, so a line's answer begins after its own echo and ends at the prompt after that; what
+    came between two lines is kept in `between`. The class it is mixed into has boardio._Channel's
+    buf, write() and _read()."""
+
+    between = before = ""
+
+    def answer(self, line):
+        """What followed the line's echo, up to the prompt; None while that hasn't come."""
+        text = boardio.clean(ERASED_RE.sub("", self.buf))
+        m = re.search(re.escape(line.rstrip()) + r" *\n", text)
+        if not m:
+            return None
+        self.before = text[:m.start()]
+        text, prompt = boardio.split_prompt(text[m.end():], self.last_prompt)
+        if prompt is None or text and not text.endswith("\n"):
+            return None
+        self.last_prompt = prompt
+        return text.rstrip("\n")
+
+    def expect(self, done, line, timeout):
+        """Reads until done() gives something else than None and nothing more comes."""
+        end = time.monotonic() + timeout
+        while True:
+            if done() is not None and not self._read(0.3):
+                got = done()
+                self.between += self.before         # what came while the line was on its way
+                self.buf = self.before = ""
+                return got
+            if time.monotonic() > end:
+                raise boardio.Error(f"no prompt in {timeout:.0f} s after {line!r}; got "
+                                    f"{boardio.clean(self.buf)[-200:]!r}")
+            if done() is None:
+                self._read(min(0.5, timeout))
+
+    def run(self, line, timeout=30.0):
+        while self._read(0.05):
+            pass
+        self.between += boardio.clean(ERASED_RE.sub("", self.buf))
+        self.buf = ""
+        self.write(line + "\r")
+        return self.expect(lambda: self.answer(line), line, timeout)
+
+
+class Shell(Lines, boardio.Ssh):
+    """A user's shell over `ssh -T`."""
+
+    def attach(self, label, timeout=30.0):
+        """`attach d<n>`: this connection goes on in the detached shell, whose own prompt ends the
+        answer. The one `attach` was typed at may be drawn first, and is erased."""
+        line = f"attach {label}"
+
+        def done():
+            text = self.answer(line)
+            return text if text and re.search(r"^attach(?:ed to|:) ", text, re.M) else None
+        self.between += boardio.clean(self.buf)
+        self.buf = ""
+        self.write(line + "\r")
+        return self.expect(done, line, timeout)
+
+    def drop(self):
+        """The connection gone with no goodbye: the client killed."""
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+
+
+class Tty:
+    """The bytes of `ssh -tt` on a terminal of our own, past the login."""
+
+    ROWS, COLS = 24, 160                            # wide, so that no line typed at the prompt wraps
+
+    def __init__(self, host, user, extra):
+        self.fd, theirs = os.openpty()
+        termios.tcsetwinsize(theirs, (self.ROWS, self.COLS))
+        self.p = subprocess.Popen(["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *extra,
+                                   f"{user}@{host}"], stdin=theirs, stdout=theirs, stderr=theirs,
+                                  start_new_session=True)
+        os.close(theirs)
+        seen, end = b"", time.monotonic() + 30
+        try:
+            while not boardio.ends_with_prompt(text := boardio.clean(seen.decode("utf-8", "replace"))):
+                if time.monotonic() > end:
+                    raise boardio.Error("no prompt in 30 s")
+                seen += self.read(0.5)
+            while more := self.read(1.0):           # the greeting may go on after a first prompt
+                seen += more
+        except boardio.Error as e:
+            self.close(at_prompt=False)
+            raise LoginRefused.read(f"{text}\n{e}") from None
+        self.last_prompt = boardio.split_prompt(boardio.clean(seen.decode("utf-8", "replace")))[1]
+
+    def read(self, timeout):
+        """What came, b"" when nothing did in `timeout` seconds."""
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return b""
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError:                             # EIO: ssh has ended
+            data = b""
+        if not data:
+            raise boardio.Error("connection closed")
+        return data
+
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def close(self, at_prompt=True):
+        try:
+            if at_prompt:
+                self.write(b"logout\r")
+                self.p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if self.p.poll() is None:
+            os.killpg(self.p.pid, signal.SIGKILL)
+            self.p.wait()
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+class Typist(Lines):
+    """A person at a terminal (a Tty): lines at the prompt, and keys into full-screen programs, each
+    timed until the screen shows what it did. In real time: that is what a person waits."""
+
+    LIMIT = 60.0                                    # seconds a key may take before the session is lost
+
+    def __init__(self, tty):
+        self.tty, self.screen, self.buf = tty, Screen(), ""
+        self.last_prompt = tty.last_prompt
+
+    def write(self, text):
+        self.tty.write(text.encode())
+
+    def _read(self, timeout):
+        data = self.tty.read(timeout)
+        self.screen.feed(data)
+        self.buf += data.decode("utf-8", "replace")
+        while self.screen.asked:                    # a full-screen program asks its terminal's size
+            self.screen.asked -= 1
+            self.write(f"\x1b[{Tty.ROWS};{Tty.COLS}R")
+        return bool(data)
+
+    def until(self, done, what, line=None):
+        """Reads until the screen is as done() wants it. With `line`, which started the program:
+        returns what the shell said when the prompt came back instead, else None."""
+        end = time.monotonic() + self.LIMIT
+        while not done():
+            if line and not self.screen.alt:
+                said = self.answer(line)
+                if said is not None:
+                    return said
+            if time.monotonic() > end:
+                raise boardio.Error(f"{what}: not on the screen after {self.LIMIT:.0f} s: "
+                                    f"{dict(sorted(self.screen.rows.items()))}"[:600])
+            self._read(0.5)
+        return None
+
+    def start(self, line, done):
+        """Starts a full-screen program: None once its screen is as done() wants it, or what the
+        shell said if it didn't start."""
+        while self._read(0.05):
+            pass
+        self.between += boardio.clean(ERASED_RE.sub("", self.buf))
+        self.buf = ""
+        self.write(line + "\r")
+        said = self.until(lambda: self.screen.alt and done(), line, line)
+        if said is not None:
+            self.expect(lambda: self.answer(line), line, 30)
+        return said
+
+    def key(self, key, done, what):
+        """Types one key; returns the ms until done()."""
+        t0 = time.monotonic()
+        self.write(key)
+        self.until(done, what)
+        return (time.monotonic() - t0) * 1000
+
+    def leave(self, key):
+        """The key that ends the program; then the prompt is back."""
+        def done():
+            text = boardio.clean(ERASED_RE.sub("", self.buf.rsplit("\x1b[?1049l", 1)[-1]))
+            return True if not self.screen.alt and boardio.ends_with_prompt(text) else None
+        self.write(key)
+        self.expect(done, key, 30)
+
+    def close(self):
+        self.tty.close(at_prompt=not self.screen.alt)
+
+
 class SftpSession:
     """One `sftp -b -` that stays open, with markers: `!echo` runs here once the commands before it
     are done."""
 
     # What sftp prints of its own; any other line is an error.
-    QUIET_RE = re.compile(r"^(?:sftp> .*|Uploading .*|Fetching .*|Retrieving .*|Connected to .*|)$")
+    QUIET_RE = re.compile(r"^(?:sftp> .*|Changing mode on .*|Uploading .*|Fetching .*|Retrieving .*|Connected to .*|)$")
 
     def __init__(self, host, user, extra):
         self.p = subprocess.Popen(["sftp", *SAYS_WHY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
@@ -193,7 +400,7 @@ class Target:
         return [os.path.expanduser(x) for x in KEYS.get(user, [])]
 
     def shell(self, user):
-        s = boardio.Ssh(self.host, user, self.extra(user), new_session=True)
+        s = Shell(self.host, user, self.extra(user), new_session=True)
         try:
             s.login()
         except (boardio.Error, OSError) as e:
@@ -204,6 +411,9 @@ class Target:
             s.close()
             raise
         return s
+
+    def tty(self, user):
+        return Tty(self.host, user, self.extra(user))
 
     def sftp(self, user):
         return SftpSession(self.host, user, self.extra(user))
@@ -356,9 +566,13 @@ class Worker(threading.Thread):
             r.trace(self.name)
         finally:
             r.gate.leave(self)
-            if self.session:
-                self.session.close()
-                self.session = None
+            self.hang_up()
+
+    def hang_up(self):
+        self.r.deaf(self.name)
+        if self.session:
+            self.session.close()
+            self.session = None
 
     def turned_away(self, e):
         """A refusal the step didn't ask for. In these levels every one is a failure to record on
@@ -384,21 +598,23 @@ class Worker(threading.Thread):
             raise Hard("contents", f"{self.name} ({self.user}), {what}: " + "; ".join(problems[:8]))
 
 
-class FileLane(Worker):
-    """Lane 1: files, filters, scripts, background jobs and archives, from a user's shell."""
-
-    lane = "files"
-    BIG_TOTAL, BIG_ONE = 8 << 20, 3 << 20
+class ShellLane(Worker):
+    """What the lanes that type at a user's prompt share: a line and its answer, the tree and the
+    scratch directory, and small file operations."""
 
     def open(self):
         self.session = self.r.connect(self.user, self.r.target.shell)
+        self.r.listen(self.name)
 
-    def line(self, line, ok=None, timeout=180.0):
+    def line(self, line, ok=None, timeout=180.0, allow=()):
+        """A line's answer. A refusal is raised, unless `allow` has its reason: one the line is there
+        to bring about."""
         self.r.going()
-        out = self.session.run(line, timeout=timeout)
+        began = self.r.clock.now()
+        out = self.r.hear(self.name, self.session, self.session.run(line, timeout=timeout), began)
         self.log(f"$ {line} -> {out.strip()[:160]!r}")
         why = refusal(out)
-        if why:
+        if why and why not in allow:
             raise Refused(why, line, out)
         if ok is not None and not ok(out):
             raise Unexpected(line, out)
@@ -448,10 +664,8 @@ class FileLane(Worker):
         self.sums({self.path(f): v for f, v in self.model.files.items()}, "its tree")
         self.count(verified=1)
 
-    def step(self):
-        what = self.rng.choices((self.basic, self.grow, self.filters, self.script, self.jobs,
-                                 self.archive), (10, 3, 3, 1, 2, 3))[0]
-        what()
+    def tidy(self):
+        """An empty scratch directory, for the next step."""
         if self.made:
             self.line(f"rm -r {self.scratch}", self.clean, 600)
             self.made.clear()
@@ -462,6 +676,35 @@ class FileLane(Worker):
         self.line(shell_line(self.user, op, self.tree), self.clean, 300)
         self.model.apply(op)
         self.count(ops=1)
+
+    def write_script(self, name, lines):
+        path = f"{self.scratch}/{name}"
+        for i, x in enumerate(lines):
+            self.made.add(name)
+            self.line(f'echo "{x}" {">>" if i else ">"} {path}', self.clean)
+        self.line(f"chmod +x {path}", self.clean)
+        return path
+
+    def jobs_done(self):
+        """Waits until this shell has no background job left."""
+        end = self.r.clock.now() + 600
+        while not re.search(r"^no background jobs", self.line("jobs"), re.M):
+            if self.r.clock.now() > end:
+                raise Hard("session", f"{self.name}: background jobs still there after 600 s")
+            self.r.clock.sleep(0.5)
+
+
+class FileLane(ShellLane):
+    """Lane 1: files, filters, scripts, background jobs and archives, from a user's shell."""
+
+    lane = "files"
+    BIG_TOTAL, BIG_ONE = 8 << 20, 3 << 20
+
+    def step(self):
+        what = self.rng.choices((self.basic, self.grow, self.filters, self.script, self.jobs,
+                                 self.archive), (10, 3, 3, 1, 2, 3))[0]
+        what()
+        self.tidy()
 
     def grow(self):
         """A file of up to a few MB from the seed text and one the tree has; the biggest goes when
@@ -520,14 +763,6 @@ class FileLane(Worker):
         self.match([] if got == want else [f"{line!r} counted {got}, not {want}"], "filters")
         self.count(ops=1)
 
-    def write_script(self, name, lines):
-        path = f"{self.scratch}/{name}"
-        for i, x in enumerate(lines):
-            self.made.add(name)
-            self.line(f'echo "{x}" {">>" if i else ">"} {path}', self.clean)
-        self.line(f"chmod +x {path}", self.clean)
-        return path
-
     def script(self):
         word = "".join(self.rng.choice("abcdefgh") for _ in range(8))
         inner = self.write_script("in.sh", [f"echo inner-{word}"])
@@ -548,11 +783,7 @@ class FileLane(Worker):
                 self.line(f"sha256sum {path} > {self.scratch}/{name} &",
                           lambda out: re.search(r"^\[\d+\] ", out, re.M))
                 want.append((name, path, data))
-            end = self.r.clock.now() + 600
-            while not re.search(r"^no background jobs", self.line("jobs"), re.M):
-                if self.r.clock.now() > end:
-                    raise Hard("session", f"{self.name}: background jobs still there after 600 s")
-                self.r.clock.sleep(0.5)
+            self.jobs_done()
         finally:
             self.r.jobs.give(got)
         for name, path, data in want:
@@ -826,7 +1057,462 @@ class SftpLane(Worker):
         self.count(killed=1)
 
 
-LANES = {"files": FileLane, "sftp": SftpLane}
+class TypingLane(ShellLane):
+    """Lane 3: a person's keys, into `edit`, `more` and `watch`, each timed until the screen shows
+    what it did (src/edit/)."""
+
+    lane = "typing"
+    VERIFY_EVERY = 8
+
+    def open(self):
+        # No Ear: a full-screen program holds messages back, and keeps the last 16 (§9.3).
+        self.session = Typist(self.r.connect(self.user, self.r.target.tty))
+
+    def step(self):
+        self.rng.choices((self.edit, self.more, self.watch), (2, 1, 1))[0]()
+
+    def begin(self, line, done):
+        self.r.going()
+        said = self.session.start(line, done)
+        self.log(f"$ {line} -> {'its screen' if said is None else repr(said[:160])}")
+        if said is not None:
+            if refusal(said):
+                raise Refused(refusal(said), line, said)
+            raise Unexpected(line, said)
+
+    def key(self, program, key, done):
+        self.r.clock.sleep(self.rng.uniform(0.08, 0.25))
+        self.r.going()
+        ms = self.session.key(key, done, f"{program}: the key {key!r}")
+        if not self.over.is_set():
+            self.phase.echo(program, ms)
+
+    def edit(self):
+        """A new file of a few lines, saved, and its contents checked."""
+        name, screen = self.model.free_name(self.rng, "t", ".txt"), self.session.screen
+        self.begin(f"edit {self.path(name)}", lambda: screen.shows(r"line 1/1 col 1 "))
+        lines = [random_text(self.rng, 60) for _ in range(self.rng.randrange(1, 4))]
+        top = 1
+
+        def at(row, text):
+            """The cursor after this text, which is all its row shows."""
+            return lambda: (screen.row, screen.col, screen.text()) == (row, len(text) + 1, text)
+        for i, line in enumerate(lines):
+            if i:
+                self.key("edit", "\r", at(top + i, ""))
+            for n in range(1, len(line) + 1):
+                self.key("edit", line[n - 1], at(top + i, line[:n]))
+                if self.rng.random() < 0.05:        # a slip, taken back
+                    self.key("edit", "#", at(top + i, line[:n] + "#"))
+                    self.key("edit", "\x7f", at(top + i, line[:n]))
+        data = "\n".join(lines).encode()
+        self.key("edit, saving", "\x13", lambda: screen.shows(rf"^saved, {len(data)} bytes"))
+        self.session.leave("\x11")
+        self.model.files[name] = data
+        self.sums({self.path(name): data}, "what edit saved")
+        self.count(ops=1, typed=1)
+
+    def more(self):
+        """Down and up in a file of some hundred KB, by the line numbers the bottom row gives."""
+        path, screen, where = f"{self.seeds}/text.txt", self.session.screen, r" lines (\d+)-\d+"
+
+        def line():
+            m = screen.shows(where)
+            return int(m.group(1)) if m else 0
+        self.begin(f"more {path}", lambda: line() == 1)
+        for _ in range(self.rng.randrange(15, 30)):
+            now = line()
+            key = self.rng.choice("jjk  b" if now > 2 * Tty.ROWS else "j ")
+            self.key("more", key, {"j": lambda: line() == now + 1, "k": lambda: line() == now - 1,
+                                   " ": lambda: line() > now, "b": lambda: 0 < line() < now}[key])
+        self.session.leave("q")
+        self.count(typed=1)
+
+    def watch(self):
+        """`watch mem`, and its interval made longer and shorter: the top row says it."""
+        screen, tenths = self.session.screen, 20
+
+        def every(n):
+            return lambda: screen.text(1).startswith(f"Every {n // 10}.{n % 10} s: mem")
+        self.begin("watch -n 2 mem", every(tenths))
+        for _ in range(self.rng.randrange(6, 14)):
+            up = tenths <= 10 or self.rng.random() < 0.5
+            tenths += 5 if up else -5
+            self.key("watch", "+" if up else "-", every(tenths))
+            self.r.clock.sleep(self.rng.uniform(0.2, 1.0))
+        self.session.leave("q")
+        self.count(typed=1)
+
+
+class Core1Lane(ShellLane):
+    """Lane 4: Lua scripts, one at a time as the board has it (tools/board/torture.d/): in the
+    foreground and with `lua -b`, one that fills its own memory limit, one stopped part way."""
+
+    lane = "core1"
+    VERIFY_EVERY = 10
+
+    def step(self):
+        token = self.r.core1
+        if not token.take():
+            if self.phase.level >= 3 and self.r.spins:      # §7: no tries past a limit below
+                self.without_token()
+            else:
+                self.basic()
+            return
+        try:
+            self.rng.choices((self.algebra, self.fill, self.follow, self.timers, self.stopped),
+                             (3, 2, 2, 1, 2))[0]()
+        finally:
+            token.give()
+        self.count(scripts=1)
+        self.tidy()
+
+    def lua(self, line, ok=None, timeout=300.0, allow=()):
+        """A line that starts a script. A cron entry's script may have core 1 for a moment, or at
+        level 3 another worker's try without the token: then once more, until it is free."""
+        end = self.r.clock.now() + 120
+        while True:
+            self.r.core1.sent()
+            try:
+                return self.line(line, ok, timeout, allow)
+            except Refused as e:
+                if e.why != "core1" or not (self.r.cron_lua() or self.phase.level >= 3) or self.r.clock.now() > end:
+                    raise
+                self.phase.refused(self.lane, "core1", True)
+                self.r.clock.sleep(2)
+
+    def without_token(self):
+        """A second script while another worker's surely runs: refused (§5.2)."""
+        line, spins = "lua -e 'print(1)'", self.r.spins
+        out = self.line(line, allow=("core1",))
+        if refusal(out) == "core1":
+            self.phase.refused(self.lane, "core1", True)
+        elif spins and self.r.spins == spins:       # the same one, not stopped yet
+            self.r.limit("a second script went through", self.name, f"{line}: {out.strip()[:100]!r}")
+
+    def ended(self, script, limit):
+        """Waits until core 1 runs this script no more; False if it still does after `limit` s."""
+        end = self.r.clock.now() + limit
+        while f"/{script}" in self.line("core1"):
+            if self.r.clock.now() > end:
+                return False
+            self.r.clock.sleep(1)
+        return True
+
+    def algebra(self):
+        n, rounds = self.rng.randrange(20, 60), self.rng.randrange(3, 10)
+        self.lua(f"lua {self.seeds}/la.lua {n} {rounds}", lambda out: f"la ok {n} {rounds}" in out.splitlines())
+
+    def fill(self):
+        """"not enough memory" is what this one is for, once it has most of its limit. Sooner, it is
+        the board that is short."""
+        limit = 256 if self.r.psram else 64
+        line = f"lua -m {limit}K {self.seeds}/fill.lua"
+        out = self.lua(line, allow=("memory",))
+        held = [int(x) for x in re.findall(r"^held (\d+)$", out, re.M)]
+        if not re.search(r"^lua: not enough memory\s*\Z", out, re.M):
+            raise Refused("memory", line, out) if refusal(out) else Unexpected(line, out)
+        if not held or held[-1] < limit // 2:
+            raise Refused("memory", line, f"with {held[-1] if held else 0} of its {limit} KB: {out[-100:]}")
+
+    def follow(self):
+        """A file read by a script in the background while this shell appends to it."""
+        source, result, last = f"{self.scratch}/in.txt", f"{self.scratch}/out.txt", f"end-{self.rng.randrange(10 ** 6)}"
+        self.made.update(("in.txt", "out.txt"))
+        lines = [random_text(self.rng) for _ in range(self.rng.randrange(8, 20))] + [last]
+        self.line(f'echo "{lines[0]}" > {source}', self.clean)
+        self.lua(f"lua -b {self.seeds}/follow.lua {source} {result} {last}",
+                 lambda out: "runs in the background" in out)
+        for x in lines[1:]:
+            self.line(f'echo "{x}" >> {source}', self.clean)
+        if not self.ended("follow.lua", 170):
+            self.r.limit("a script didn't end in time", self.name, "follow.lua")
+            self.stop("follow.lua")
+        line, data = f"cat {result}", "".join(x + "\n" for x in lines).encode()
+        out = self.line(line)
+        if not re.match(r"[0-9a-f]{64} \d+\s*$", out):
+            raise Unexpected(line, out)
+        self.match([] if out.split() == [hashlib.sha256(data).hexdigest(), str(len(data))] else
+                   [f"a script read other than the {len(data)} bytes appended: {out.strip()}"], "sos.read")
+
+    def timers(self):
+        n = self.rng.randrange(10, 40)
+        self.lua(f"lua {self.seeds}/timers.lua {n}", lambda out: f"ticks {n}" in out.splitlines())
+
+    def stop(self, script):
+        self.line("core1 stop", lambda out: re.search(rf"^stopping \S*/{re.escape(script)}$", out, re.M))
+        if not self.ended(script, 30):
+            self.r.limit("`core1 stop` didn't end a script in 30 s", self.name, script)
+
+    def stopped(self):
+        self.lua(f"lua -b {self.seeds}/spin.lua", lambda out: "runs in the background" in out)
+        self.line("core1", lambda out: re.search(
+            rf"/spin\.lua: started by {self.user}, in the background, running, ", out))
+        self.r.spins = self.r.next_word("spin")     # surely on core 1, until it is asked to stop
+        self.r.clock.sleep(self.rng.uniform(1, 5))
+        self.r.spins = None
+        self.stop("spin.lua")
+
+
+class Entry:
+    """A cron entry of ours: its line, and the file and the line that each run of it adds."""
+
+    def __init__(self, kind, what, path, adds, at):
+        self.kind, self.what, self.path, self.adds, self.at = kind, what, path, adds, at
+        self.runs, self.told = 0, None
+
+
+class CronLane(ShellLane):
+    """Lane 8: entries that run every minute (a line, a script, a Lua script), some taken out and
+    others put in, and `wall` to the other sessions."""
+
+    lane = "cron"
+    VERIFY_EVERY = 6
+    KINDS = ("line", "script", "lua")
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.entries, self.n, self.places, self.told = {}, 0, 0, []
+
+    def fresh(self):
+        self.drop_entries()
+        super().fresh()
+        free = self.r.cron[self.user]
+        self.places = free.take(free.size if self.phase.level >= 3 else len(self.KINDS))
+        for i in range(self.places):
+            self.add(self.KINDS[i % len(self.KINDS)])
+
+    def add(self, kind):
+        self.n += 1
+        name = f"{kind}{self.n}"
+        path = f"{self.scratch}/{name}.txt"
+        if kind == "line":
+            what, adds = f"echo {name} >> {path}", name
+        elif kind == "script":
+            text = f"{self.seeds}/text.txt"
+            what = "sh " + self.write_script(f"{name}.sh", [f"sha256sum {text} >> {path}"])
+            adds = f"{hashlib.sha256(self.r.seed_text).hexdigest()}  {text}"
+        else:
+            script = f"{self.scratch}/{name}.lua"
+            self.made.add(f"{name}.lua")
+            self.line(f"cp {self.seeds}/tick.lua {script}", self.clean)
+            self.line(f"chmod +x {script}", self.clean)
+            what, path, adds = f"lua {script}", f"{script}.txt", "tick"
+        self.made.add(os.path.basename(path))
+        line = f"cron add every 1m limit=2 -- '{what}'"
+        out = self.line(line)
+        m = re.search(r"^cron: entry (\d+) added: next run ", out, re.M)
+        if not m:
+            raise Unexpected(line, out)
+        self.entries[int(m.group(1))] = Entry(kind, what, path, adds, self.r.clock.now())
+        self.r.cron_added(self.user, int(m.group(1)), what)
+
+    def delete(self, numbers):
+        """Entries of ours gone, and the task that runs with them, which may still write."""
+        self.r.cron_delete(self.user, numbers, self.line)
+        for n in numbers:
+            self.entries.pop(n, None)
+        end = self.r.clock.now() + 150              # an entry's limit=2, and a little
+        while not re.search(r"^running: nothing$", self.line("cron status"), re.M):
+            if self.r.clock.now() > end:            # another's task, then
+                return
+            self.r.clock.sleep(1)
+
+    def drop_entries(self):
+        if self.entries:
+            self.delete(list(self.entries))
+        if self.places:
+            self.r.cron[self.user].give(self.places)
+            self.places = 0
+
+    def leave(self):
+        self.heard()
+        self.drop_entries()
+        super().leave()
+
+    def step(self):
+        level3 = self.phase.level >= 3
+        self.rng.choices((self.wall, self.look, self.swap, self.one_more), (3, 2, 2, level3))[0]()
+        self.heard()
+        end = self.r.clock.now() + self.rng.uniform(3, 8)
+        while self.r.clock.now() < end and not self.over.is_set() and not self.r.stopping():
+            self.r.clock.sleep(0.5)
+
+    def swap(self):
+        if not self.entries:
+            return
+        self.look()                                 # its last runs are counted first
+        self.verify_entries()
+        n = self.rng.choice(sorted(self.entries))
+        e = self.entries[n]
+        self.delete([n])
+        stem = os.path.basename(e.path).split(".")[0]
+        for name in sorted(x for x in self.made if x.split(".")[0] == stem):
+            self.line(f"rm {self.scratch}/{name}")  # an entry that never ran has written nothing
+            self.made.discard(name)
+        self.add(self.rng.choice(self.KINDS))
+        self.count(ops=1)
+
+    def one_more(self):
+        """An entry past the user's share, when this worker holds all of it."""
+        if self.places < self.r.cron[self.user].size:
+            return
+        line = f"cron add every 1m limit=2 -- 'echo more >> {self.scratch}/more.txt'"
+        out = self.line(line)
+        m = re.search(r"^cron: entry (\d+) added", out, re.M)
+        if m:
+            self.r.cron_added(self.user, int(m.group(1)), line.split("'")[1])
+            self.r.limit("a cron entry past the user's share went through", self.name, out.strip()[:100])
+            self.delete([int(m.group(1))])
+            self.line(f"rm {self.scratch}/more.txt")
+        elif CRON_FULL_RE.search(out):
+            self.phase.refused(self.lane, "cron", True)
+        else:
+            raise Unexpected(line, out)
+
+    def look(self):
+        """`cron`'s own word on each entry's last run."""
+        line = "cron"
+        out = self.line(line)
+        for n, e in self.entries.items():
+            m = re.search(rf"^{n} .* on {re.escape(e.what)}\n    (?:running now; )?next: [^;\n]*(?:; last: (.*), "
+                          r"(ok|failed|stopped|refused) after .*)?$", out, re.M)
+            if not m:
+                raise Unexpected(line, f"entry {n}, {e.what!r}: {out}")
+            if m.group(1) == e.told or m.group(2) in (None, "ok"):
+                continue
+            e.told = m.group(1)
+            if m.group(2) == "refused" and e.kind == "lua":     # core 1 was taken: the log says so
+                self.phase.refused(self.lane, "core1", True)
+            else:
+                self.r.limit(f"a cron entry's run {m.group(2)}", self.name, f"{e.what}: {m.group(0)[-120:]}")
+
+    def verify(self):
+        super().verify()
+        self.look()
+        self.verify_entries()
+
+    def verify_entries(self):
+        """Each entry's file has its line once for each run, whole, and no more runs than minutes."""
+        for n, e in list(self.entries.items()):
+            line = f"cat {e.path}"
+            for again in (True, False):
+                out = self.line(line)
+                lines = [] if re.search(r"no such|not found", out, re.I) else out.splitlines()
+                wrong = [x for x in lines if x != e.adds]
+                if not wrong:
+                    break
+                if again:
+                    self.r.clock.sleep(3)           # caught in the middle of a run
+            self.match([f"{e.path}: {x[:80]!r}" for x in wrong], "what cron's runs wrote")
+            minutes = (self.r.clock.now() - e.at) / 60
+            if len(lines) > minutes + 2:
+                self.r.limit("a cron entry ran more than once a minute", self.name, f"{e.what}: {len(lines)} in {minutes:.1f}")
+            if not lines and minutes > 4 and e.kind != "lua" and self.r.cron_on:
+                status = self.line("cron status")
+                if "waiting for its turn" not in status:
+                    self.r.limit("a cron entry never ran", self.name, f"{e.what}: {minutes:.0f} minutes; {status[:200]}")
+            self.count(cron_runs=len(lines) - e.runs)
+            e.runs = len(lines)
+
+    def wall(self):
+        """A message to every other shell. The harness's own at a prompt must show it."""
+        text = self.r.next_word("wall")
+        ears = self.r.all_ears(self.name)
+        line = f"wall {text}"
+        out = self.line(line)
+        if re.search(r"unknown command", out, re.I):
+            self.r.note("this image has no `wall`")
+            return
+        if not re.search(r"^sent to \d+ shells?$", out, re.M):
+            raise Unexpected(line, out)
+        self.told.append((text, self.r.clock.now(), ears))
+        self.count(walls=1)
+
+    def heard(self):
+        """Whether each message was shown at each prompt that has answered a line sent well after."""
+        for text, at, ears in list(self.told):
+            for name, ear in list(ears.items()):
+                if text in ear.seen:
+                    self.count(shown=1)
+                elif ear.asked > at + 10:
+                    self.r.limit("a wall message wasn't shown", name, f"{text} from {self.name}; {ear.missed} missed")
+                elif not ear.closed:
+                    continue
+                del ears[name]
+            if not ears:
+                self.told.remove((text, at, ears))
+
+
+class DetachLane(ShellLane):
+    """Shells left with their jobs running, the connection dropped, and taken up again (§5.1). For
+    level 3 (§7): no level that can be chosen has it yet."""
+
+    lane = "detached"
+    VERIFY_EVERY = 8
+
+    def step(self):
+        if not self.r.detached.take(1):
+            self.basic()
+            return
+        try:
+            self.leave_and_return()
+        finally:
+            self.r.detached.give(1)
+        self.tidy()
+        self.count(detached=1, ops=1)
+
+    def leave_and_return(self):
+        r, text = self.r, f"{self.seeds}/text.txt"
+        got = r.jobs.take(r.jobs_shell, least=1)
+        try:
+            names = []
+            for i in range(got):
+                self.made.add(f"o{i}.txt")
+                few, many = 6, self.rng.randrange(6, 12)    # long enough to be running at the return
+                some = self.write_script(f"some{i}.sh", [f"sha256sum {text} >> {self.scratch}/o{i}.txt"] * few)
+                script, rounds = self.write_script(f"long{i}.sh", [f"sh {some}"] * many), few * many
+                self.line(f"sh {script} &", lambda out: re.search(r"^\[\d+\] ", out, re.M))
+                names.append((f"o{i}.txt", rounds))
+            r.deaf(self.name)
+            self.session.drop()
+            self.session = None
+            r.clock.sleep(self.rng.uniform(1, 6))
+            self.open()
+            label = self.own()
+            if not label:
+                r.limit("a detached shell with jobs is gone", self.name, script)
+                self.recover()
+                return
+            r.going()
+            out = r.hear(self.name, self.session, self.session.attach(label), r.clock.now())
+            self.log(f"$ attach {label} -> {out.strip()[:160]!r}")
+            if not re.search(rf"^attached to {label} \(detached \S+ ago\)$", out, re.M):
+                raise Unexpected(f"attach {label}", out)
+            self.jobs_done()
+        finally:
+            r.jobs.give(got)
+        want = f"{hashlib.sha256(r.seed_text).hexdigest()}  {text}"
+        for name, rounds in names:
+            lines = self.line(f"cat {self.scratch}/{name}").splitlines()
+            self.match([] if lines == [want] * rounds else
+                       [f"{name}: {len(lines)} lines, not the same one {rounds} times"], "a detached shell's jobs")
+
+    def own(self):
+        """The label of the shell this worker left: several may be the user's, and each shows the
+        line it was given last. The board may take a moment to see the client gone."""
+        for n in range(8):
+            for m in re.finditer(r"^(d\d+) +(.*?) +\d\S* ago, ", self.line("attach"), re.M):
+                if f"{self.scratch}/" in m.group(2):
+                    return m.group(1)
+            self.r.clock.sleep(1 + n)
+        return None
+
+
+LANES = {"files": FileLane, "sftp": SftpLane, "typing": TypingLane, "core1": Core1Lane, "cron": CronLane,
+         "detached": DetachLane}
+LEVEL3 = ("detached",)                          # lanes of level 3 alone (§7)
+CRON_FULL_RE = re.compile(r"^cron: (?:you have (\d+) entries, the most a user has|the table is full)", re.M)
 
 
 # --- the pauses' gate, and the monitor ------------------------------------------------------------
@@ -881,12 +1567,14 @@ class Monitor:
 
     def open(self):
         self.sh = self.r.connect("root", self.r.target.shell)
+        self.r.listen("monitor")
         if not boardio.is_root_prompt(self.sh.last_prompt):
             raise CouldntRun("the root login's prompt isn't a root shell's")
 
     def ask(self, line, timeout=90.0):
         with self.lock:
-            out = self.sh.run(line, timeout=timeout)
+            began = self.r.clock.now()
+            out = self.r.hear("monitor", self.sh, self.sh.run(line, timeout=timeout), began)
         self.r.log("monitor", f"# {line}" + ("" if line != "mem" else " -> " + " ".join(out.split())[:900]))
         return out
 
@@ -970,6 +1658,14 @@ class Monitor:
                 r.log("monitor", f"new in the log: {x}")
         return s
 
+    def polls(self):
+        """Where the longest pass since the last such reading went: a test image's `load polls`,
+        None on a release image. Printing it is a long pass of its own, so the count starts again."""
+        p = parse_polls(self.ask("load polls")) if self.r.polls else None
+        if p:
+            self.ask("load polls reset")
+        return p
+
     def penalty(self):
         """Ends the run if the board says it refuses an address for its failed logins: the
         harness's own failure (§9.1)."""
@@ -1004,6 +1700,19 @@ class Monitor:
 
 # --- the run -----------------------------------------------------------------------------------------
 
+@functools.lru_cache
+def seed_files(seed):
+    """What the lanes read: (text, data, an archive's {name: contents})."""
+    rng = random.Random(f"{seed}:seeds")
+    text, size = [], 0
+    while size < 200 << 10:
+        text.append(random_text(rng) + "\n")
+        size += len(text[-1])
+    text = "".join(text).encode()
+    data = rng.randbytes(150 << 10)
+    return text, data, {"one.txt": text[:60000], "two.bin": rng.randbytes(40000), "three.txt": b"three\n"}
+
+
 class Run:
     def __init__(self, args, name, target, out, clock=None, slot=None):
         self.a, self.board, self.target, self.out = args, name, target, out
@@ -1023,23 +1732,26 @@ class Run:
         self.interrupted = False
         self.fails = FailCount(self.clock)
         self.gate, self.monitor = Gate(self), Monitor(self)
-        self.big = Token(self.clock, "large job")
+        self.big, self.core1 = Token(self.clock, "large job"), Token(self.clock, "core 1")
+        self.detached = Pool(0)
+        self.cron = {u: Pool(0) for u in self.users}
+        self.cron_ours, self.cron_on, self.cron_lua_at = {}, False, float("-inf")
+        self.spins = None                   # names a script that surely has core 1 now
+        self.polls = False                  # a test image, with `load polls`
+        self.ears, self.words = {}, 0
         self.phases, self.phase, self.first_pause = [], None, {}
         self.failures, self.seen, self.warnings, self.notes, self.limits = [], set(), [], [], []
         self.image = self.kind = "?"
         self.psram = False
         self.sessions = self.jobs_shell = self.filters = 1
         self.jobs = Pool(1)
+        self.scripts = {}
+        for n in sorted(os.listdir(SCRIPTS)):
+            with open(os.path.join(SCRIPTS, n), "rb") as f:
+                self.scripts[n] = f.read()
         self.big_kb = 1500 if args.quick else 4000
         self.began, self.t0 = time.strftime("%Y-%m-%d %H:%M %Z"), self.clock.now()
-        rng = random.Random(f"{self.seed}:seeds")
-        text = []
-        while sum(map(len, text)) < 200 << 10:
-            text.append(random_text(rng) + "\n")
-        self.seed_text = "".join(text).encode()
-        self.seed_data = rng.randbytes(150 << 10)
-        self.seed_zip = {"one.txt": self.seed_text[:60000], "two.bin": rng.randbytes(40000),
-                         "three.txt": b"three\n"}
+        self.seed_text, self.seed_data, self.seed_zip = seed_files(self.seed)
 
     # what ends the run, and what it records
     def end(self, hard=None, couldnt=None):
@@ -1087,6 +1799,69 @@ class Run:
             if text not in self.notes:
                 self.notes.append(text)
         self.log("run", f"note: {text}")
+
+    # messages between the sessions
+    def listen(self, name):
+        """The session of this name is at a prompt from here on."""
+        with self.lock:
+            self.ears[name] = Ear()
+
+    def deaf(self, name):
+        with self.lock:
+            ear = self.ears.pop(name, None)
+        if ear:
+            ear.closed = True
+
+    def hear(self, name, sh, out, began):
+        """A line's answer without the messages from other sessions, which are noted. began: when
+        the line was sent."""
+        before, sh.between = getattr(sh, "between", ""), ""
+        with self.lock:
+            ear = self.ears.get(name)
+        if ear:
+            for text in (before, out):
+                ear.seen.update(m.group(1).strip() for m in WALL_RE.finditer(text))
+                ear.missed += sum(int(m.group(1)) for m in MISSED_RE.finditer(text))
+            ear.asked = began
+        return MISSED_RE.sub("", WALL_RE.sub("", out)).rstrip("\n")
+
+    def all_ears(self, but):
+        with self.lock:
+            return {n: e for n, e in self.ears.items() if n != but}
+
+    def next_word(self, kind):
+        with self.lock:
+            self.words += 1
+            return f"torture-{kind}-{self.words}"
+
+    # the cron entries of ours: only these are ever deleted
+    def cron_added(self, user, n, what):
+        with self.lock:
+            self.cron_ours[(user, n)] = what
+        self.log("run", f"cron entry {n} of {user}: {what}")
+
+    def cron_lua(self):
+        """An entry of ours may have a script on core 1."""
+        with self.lock:
+            return any(w.startswith("lua ") for w in self.cron_ours.values()) or \
+                self.clock.now() < self.cron_lua_at + 30
+
+    def cron_delete(self, user, numbers, ask):
+        """Deletes entries of ours by their number, each only while the list shows our line at it:
+        a number is given out again. ask: a line in the user's shell, or in root's."""
+        listing = ask("cron")
+        for n in numbers:
+            what = self.cron_ours.get((user, n))
+            if what is None:
+                continue
+            if re.search(rf"^{n} .* (?:on|off) {re.escape(what)}$", listing, re.M):
+                out = ask(f"cron del {n}")
+                if not re.search(rf"^cron: entry {n} deleted", out, re.M):
+                    raise Unexpected(f"cron del {n}", out)
+            with self.lock:
+                del self.cron_ours[(user, n)]
+                if what.startswith("lua "):
+                    self.cron_lua_at = self.clock.now()
 
     def connect(self, user, opener, tries=5, saving=False):
         """opener(user), within the count of failed connections. The board may take a moment to
@@ -1173,10 +1948,12 @@ class Run:
                 for n, d in self.seed_zip.items():
                     f.writestr(n, d)
             lines = []
-            for n, d in (("text.txt", self.seed_text), ("data.bin", self.seed_data), ("tree.zip", z.getvalue())):
+            for n, d in (("text.txt", self.seed_text), ("data.bin", self.seed_data), ("tree.zip", z.getvalue()),
+                         *self.scripts.items()):
                 with open(os.path.join(self.tmp, n), "wb") as f:
                     f.write(d)
                 lines.append(f"put {self.tmp}/{n} {home}/seed/{n}")
+            lines += [f"chmod 755 {home}/seed/{n}" for n in self.scripts]
             s = self.connect(u, self.target.sftp)
             try:
                 errors = s.run(lines)[2]
@@ -1209,8 +1986,8 @@ class Run:
         self.clock.sleep(5)
 
     def find_limits(self):
-        """§4.2: sessions of each kind opened until the board refuses one, then the jobs and the
-        filters. The try past the users' share comes before the monitor logs in: root's session
+        """§4.2: sessions of each kind opened until the board refuses one, then the jobs, the
+        filters, the cron entries and the detached shells. The try past the users' share comes before the monitor logs in: root's session
         would make it one past them all."""
         held, share = [], None
         try:
@@ -1251,10 +2028,13 @@ class Run:
             self.find_jobs([(s, self.users[i % len(self.users)]) for i, s in enumerate(held)] +
                            [(self.monitor.sh, self.users[0])])
             self.find_filters(held[0])
+            for i, u in enumerate(self.users[:len(held)]):
+                self.find_cron(u, held[i])
+            self.find_detached(held)
         finally:
             for s in held:
                 s.close()
-        self.limits.append(("Detached shells, web server, TLS, cron", "not looked for yet (steps 2 and 3)"))
+        self.limits.append(("Web server, TLS", "not looked for yet (steps 2 and 3)"))
         self.clock.sleep(2)
 
     def find_jobs(self, shells):
@@ -1314,12 +2094,108 @@ class Run:
             self.filters = 39
         self.limits.append(("Filters in a line", self.filters))
 
+    def find_cron(self, user, sh):
+        """Entries added in the user's shell until one is refused, and deleted again. On a schedule
+        that is due only at a midnight."""
+        there = sh.run("cron")
+        if not re.search(r"^cron: no entries|^\d+ .*\n    ", there, re.M):
+            self.limits.append((f"cron entries of {user}", f"not looked for: {there.strip()[:80]!r}"))
+            return
+        others = len(re.findall(r"^\d+ ", there, re.M))
+        added, what = [], f"echo torture >> {home_path(user, 'cron.txt', TOP)}"
+        try:
+            while True:
+                self.stopped()
+                out = sh.run(f"cron add every 366d limit=2 -- '{what}'")
+                m = re.search(r"^cron: entry (\d+) added: ", out, re.M)
+                if not m:
+                    break
+                added.append(int(m.group(1)))
+                self.cron_added(user, added[-1], what)
+        finally:
+            self.cron_delete(user, added, sh.run)
+        if not CRON_FULL_RE.search(out):
+            raise CouldntRun(f"looking for the cron limit: {out.strip()[:200]!r}")
+        self.cron[user] = Pool(len(added))
+        self.limits.append((f"cron entries of {user}", f"{len(added)}" + (
+            f" more, beside {others} there already, left alone" if others else "")))
+        status = sh.run("cron status")
+        self.cron_on = bool(re.search(r"^cron: on$", status, re.M))
+        if not self.cron_on:
+            self.note(f"cron runs nothing: {status.splitlines()[0] if status else 'no answer'}")
+
+    def attached(self):
+        """([the sessions' lines], [the detached shells' lines]) of root's `who`."""
+        lines = [x for x in self.monitor.ask("who").splitlines() if x.strip()]
+        gone = [x for x in lines if "(detached" in x]
+        return [x for x in lines if "console" not in x and x not in gone], gone
+
+    def find_detached(self, held):
+        """Shells dropped with a job running in each until the board keeps one no more (§4.2): one
+        with nothing to do would give its place up. held: the users' shells, in their order; they
+        are used up."""
+        if self.attached()[1]:
+            self.limits.append(("Detached shells", "not looked for: the board has some already"))
+            return
+        kept, full, said = 0, False, "sshd: session"
+        try:
+            while not full and kept < MOST_DETACHED:
+                self.stopped()
+                self.check_slot()
+                u = self.users[kept % len(self.users)]
+                sh = held.pop(0) if held else self.connect(u, self.target.shell)
+                out = sh.run(f"tail -f {home_path(u, MARK, TOP)} &")
+                if not re.search(r"^\[\d+\] ", out, re.M):
+                    sh.close()
+                    raise CouldntRun(f"looking for the detached shells' limit: {out.strip()[:200]!r}")
+                before = len(self.attached()[0])
+                sh.drop()
+                end = self.clock.now() + 60
+                while True:
+                    here, gone = self.attached()
+                    if len(here) < before:
+                        break
+                    if self.clock.now() > end:
+                        raise CouldntRun("the board didn't see a dropped connection in 60 s")
+                    self.clock.sleep(1)
+                full = len(gone) == kept
+                kept = len(gone)
+            if full:
+                said = re.findall(r"sshd: session \d+ not detached \((.*?)\): ended", self.monitor.ask("dmesg"))
+                if not said or said[-1] != "no room":
+                    self.limit("a shell past the detached ones ended for another reason", "limits", str(said[-1:]))
+            self.detached = Pool(kept)
+            self.limits.append(("Detached shells", kept if full else f"at least {kept}"))
+        finally:
+            if kept:
+                self.end_detached()
+
+    def end_detached(self):
+        """Takes up each detached shell of ours and ends it: its job would go on for good."""
+        for u in self.users:
+            sh = self.connect(u, self.target.shell)
+            try:
+                for _ in range(MOST_DETACHED):
+                    m = re.search(r"^(d\d+) +tail -f \S*/torture/", sh.run("attach"), re.M)
+                    if not m:
+                        break
+                    out = sh.attach(m.group(1))
+                    if "attached to " not in out:
+                        raise CouldntRun(f"attach {m.group(1)}: {out.strip()[:200]!r}")
+                    for n in re.findall(r"^\[(\d+)\] ", sh.run("jobs"), re.M):
+                        sh.run(f"kill %{n}")
+            finally:
+                sh.close()
+        left = self.attached()[1]
+        if left:
+            raise CouldntRun("detached shells are left: " + "; ".join(left))
+
     # the phases
     def plan(self):
         """[(level, name, lanes, workers, seconds)] of what this run does."""
         a = self.a
-        lanes = [n for n in LANES if not a.only or n in a.only]
-        one, two = (180, 600) if a.quick else (900, 3600)
+        lanes = [n for n in LANES if n not in LEVEL3 and (not a.only or n in a.only)]
+        one, two = (120, 600) if a.quick else (600, 3600)
         if a.minutes:
             one = two = a.minutes * 60
         phases = []
@@ -1335,9 +2211,17 @@ class Run:
         self.log("run", f"level {level}: {name}, {workers} workers, {seconds} s")
         every = 180 if self.a.quick else 1800
         shift_s = 300 if self.a.quick else 600
+        deck = list(lanes)
+        random.Random(f"{self.seed}:{level}:{name}").shuffle(deck)
+        # More lanes than sessions: they take turns, the same mixes over and over. All of them come up
+        # in a phase and the first once more, each with a pause, so that one mix has two to compare.
+        mixes = len(deck) // math.gcd(len(deck), workers)
+        if mixes > 1:
+            shift_s = min(shift_s, seconds / (mixes + 1))
         end, shift = self.clock.now() + seconds, 0
         next_pause = self.clock.now() + min(60, seconds / 4)
-        rng = random.Random(f"{self.seed}:{level}:{name}")
+        if self.polls:
+            self.guard(lambda: self.monitor.ask("load polls reset"))
         ended = threading.Event()
         sampler = threading.Thread(target=self.sample_loop, args=(phase, ended), daemon=True)
         sampler.start()
@@ -1345,8 +2229,9 @@ class Run:
         try:
             while self.clock.now() < end and not self.stopping():
                 # Every lane has a worker when there are enough; who does what changes each shift.
-                cast = [lanes[i % len(lanes)] for i in range(workers)]
-                rng.shuffle(cast)
+                cast = [deck[(shift * workers + i) % len(deck)] for i in range(workers)]
+                if mixes > 1:
+                    next_pause = self.clock.now() + min(60, shift_s / 2)
                 crew = [LANES[l](self, phase, i, self.users[(i + shift) % len(self.users)], shift)
                         for i, l in enumerate(cast)]
                 mix = " + ".join(f"{cast.count(l)} {l}" for l in lanes if l in cast)
@@ -1373,6 +2258,7 @@ class Run:
                 else:
                     shift_ends = False
                 self.dismiss(crew)          # with a last check of each worker's files
+                end += max(0.0, self.clock.now() - over)    # every mix has its turn, however long that took
                 shift += 1
                 if shift_ends:
                     break
@@ -1445,6 +2331,10 @@ class Run:
             s = self.monitor.read(everything=False)
             first = self.first_pause.setdefault((phase.level, mix), s)
             s.update(pause_row(first, s), mix=mix, label=f"{len(phase.pauses) + 1}")
+            polls = self.monitor.polls()
+            if polls:
+                worst = max(polls["sections"], key=polls["sections"].get, default="")
+                s.update(polls=polls, longest_pass_ms=f"{polls['max_us'] / 1000:.1f}", longest_in=worst)
             phase.pauses.append(s)
             self.pauses.row({"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                              "level": phase.level, "phase": phase.name, **s})
@@ -1491,6 +2381,7 @@ class Run:
             if "build: " in text:
                 self.image += " (" + re.search(r"build: (.*)", text).group(1) + ")"
             self.psram = "psram_used" in self.monitor.base["mem"]
+            self.polls = "counting from now" in self.monitor.ask("load polls reset")
             self.kind = "with PSRAM (Pico Plus 2 W)" if self.psram else "without PSRAM (Pico 2 W)"
             print("limits found: " + "; ".join(f"{k}: {v}" for k, v in self.limits), flush=True)
             for p in self.plan():
@@ -1507,6 +2398,9 @@ class Run:
             self.note("ended at once: nothing was cleaned up on the board")
         finally:
             self.close()
+        for (u, n), what in sorted(self.cron_ours.items()):
+            self.note(f"cron entry {n} of {u} is still on the board: `cron del {n}` as {u} ends it, if `cron` "
+                      f"shows it as: {what}")
         verdict, code = self.verdict()
         with open(os.path.join(self.out, "report.md"), "w") as f:
             f.write(report(self.facts(verdict)))
@@ -1548,6 +2442,8 @@ class Run:
             self.note("root's session was never open: what was made on the board is still there")
             return
         try:
+            for u, n in list(self.cron_ours):
+                self.cron_delete(u, [n], self.monitor.ask)
             for u in self.users:
                 home = home_path(u, "", TOP)
                 self.monitor.ask(f"rm -r {home}", 600)
@@ -1555,7 +2451,7 @@ class Run:
                 self.log("run", f"{home} after its removal: {there.strip()[:100]!r}")
                 if not re.search(r"no such|not found", there, re.I):
                     self.note(f"{home} couldn't be removed: {there.strip()[:200]!r}")
-        except (boardio.Error, OSError) as e:
+        except (boardio.Error, OSError, Unexpected) as e:
             self.note(f"cleanup: {e}")
 
     def close(self):
@@ -1574,10 +2470,11 @@ def parse_args(argv=None):
     r.add_argument("--who", required=True, help="your name in the board slot (tools/board/lock.sh)")
     r.add_argument("--board", help="the board's name in boards.conf (default: its one shared board)")
     r.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf)")
-    r.add_argument("--quick", action="store_true", help="about 20 minutes: a few at each level")
+    r.add_argument("--quick", action="store_true", help="about 25 minutes: a few at each level")
     r.add_argument("--level", type=int, action="append", choices=(1, 2), help="only this level "
                    "(repeatable; 3 and 4 aren't built yet)")
-    r.add_argument("--only", type=lambda s: s.split(","), help="only these lanes: " + ",".join(LANES))
+    r.add_argument("--only", type=lambda s: s.split(","), help="only these lanes: " + ",".join(
+        n for n in LANES if n not in LEVEL3))
     r.add_argument("--minutes", type=float, help="this long for each part of a level")
     r.add_argument("--users", type=lambda s: s.split(","), default=["jmartinez", "claude"],
                    help="users on the board, two or more (default jmartinez,claude)")
@@ -1588,9 +2485,10 @@ def parse_args(argv=None):
     r.add_argument("--no-reboot", dest="reboot", action="store_false", help="don't restart the board first")
     a = ap.parse_args(argv)
     a.level = a.level or [1, 2]
-    bad = [x for x in a.only or [] if x not in LANES]
+    known = [n for n in LANES if n not in LEVEL3]
+    bad = [x for x in a.only or [] if x not in known]
     if bad:
-        ap.error(f"no lane {', '.join(bad)}: {', '.join(LANES)}")
+        ap.error(f"no lane {', '.join(bad)}: {', '.join(known)}")
     if "root" in a.users or len(set(a.users)) != len(a.users):
         ap.error("--users: ordinary users, each once; root's session is the monitor's")
     return a
