@@ -1250,8 +1250,8 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
     }
 
     // return original ptr if it already has the requested number of blocks
-    GC_UNPOISON(ptr_in, n_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md): below, the new tail or the copy
     if (new_blocks == n_blocks) {
+        GC_UNPOISON(ptr_in, n_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
         GC_POISON_TAIL(ptr_in, n_bytes, n_blocks);
         GC_EXIT();
         return ptr_in;
@@ -1263,6 +1263,7 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
         for (size_t bl = block + new_blocks, count = n_blocks - new_blocks; count > 0; bl++, count--) {
             ATB_ANY_TO_FREE(area, bl);
         }
+        GC_UNPOISON(ptr_in, n_blocks * BYTES_PER_BLOCK);
         GC_POISON_TAIL(ptr_in, n_bytes, n_blocks); // Changed by SOS (SOS-CHANGES.md)
 
         #if MICROPY_GC_SPLIT_HEAP
@@ -1338,6 +1339,7 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
     }
 
     DEBUG_printf("gc_realloc(%p -> %p)\n", ptr_in, ptr_out);
+    GC_UNPOISON(ptr_in, n_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md): until gc_free()
     memcpy(ptr_out, ptr_in, n_blocks * BYTES_PER_BLOCK);
     gc_free(ptr_in);
     return ptr_out;
