@@ -34,6 +34,7 @@
 #include "core/log.h"
 #include "time/timeconv.h"
 #include "time/timesync.h"
+#include "time/timetrust.h"
 #if SOS_HAVE_FILES
 #include "tls/certstore.h"
 #endif
@@ -326,6 +327,25 @@ static int64_t cert_date(const byte *raw, int raw_len) {
     return timeconv_from_tm(tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
+// Note when the certificates that vouch for the server are valid (tls_stats_t.chain_from): its own,
+// whose dates the caller has noted, and the others it sent that the date check relied on. With
+// dates unchecked, its own alone. `dc` is scratch.
+static void note_chain_dates(tls_stats_t *s, const WOLFSSL_X509_STORE_CTX *store, DecodedCert *dc) {
+    int64_t from = s->cert_not_before, until = s->cert_not_after;
+    for (int i = 1; i < store->totalCerts && !s->dates_unchecked; i++) {
+        wc_InitDecodedCert(dc, store->certs[i].buffer, store->certs[i].length, NULL);
+        int err = wc_ParseCert(dc, CERT_TYPE, NO_VERIFY, NULL);
+        if (err == 0)
+            timetrust_narrow(&from, &until, cert_date(dc->beforeDate, dc->beforeDateLen),
+                             cert_date(dc->afterDate, dc->afterDateLen), time(NULL));
+        wc_FreeDecodedCert(dc);
+        if (err == MEMORY_E)
+            return;                             // not known: the sync fails, and says so
+    }
+    s->chain_from = from;
+    s->chain_until = until;
+}
+
 // Note the accepted leaf certificate's names and dates in the connection's stats (for scripts:
 // sos.http's tls.cert). Read from the DER the store holds; nothing here affects the verdict.
 static void note_leaf(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
@@ -349,6 +369,8 @@ static void note_leaf(tls_conn_t *c, const WOLFSSL_X509_STORE_CTX *store) {
         s->cert_issuer[m] = '\0';
     }
     wc_FreeDecodedCert(dc);
+    if (c->use == TLS_SYSTEM)
+        note_chain_dates(&c->stats, store, dc);
     heap_release(HEAP_NET, dc);
 }
 

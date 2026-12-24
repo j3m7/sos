@@ -13,12 +13,15 @@
 - [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
   `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
 - [Lua](https://www.lua.org) 5.5 for scripts
+- [MicroPython](https://github.com/micropython/micropython) 1.29, copied into `lib/micropython`
+  with SOS's changes; only the host tests build it so far
+  ([design/micropython.md](design/micropython.md))
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
   (see [`THIRD_PARTY.md`](../THIRD_PARTY.md))
 
-wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver and
-lwext4 are copies in `lib/sdcard` and `lib/lwext4`. The source layout
+wolfSSL, wolfSSH, Lua and zlib are git submodules in `lib/`; the SD card driver,
+lwext4 and MicroPython are copies in `lib/sdcard`, `lib/lwext4` and `lib/micropython`. The source layout
 is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals are listed in
 [docs/README.md](README.md).
 

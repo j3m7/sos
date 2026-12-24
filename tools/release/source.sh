@@ -4,8 +4,8 @@
 #
 # A release's source archive (docs/design/build-targets.md §7 phase 2): this commit's tree and
 # the four libraries SOS takes as submodules (lib/wolfssl, lib/wolfssh, lib/lua, lib/zlib), each
-# at the commit this tree pins. The SD card library's driver and lwext4 are copies in this tree
-# (lib/sdcard, lib/lwext4), so they come with it. GitHub's own "Source code" archives leave the
+# at the commit this tree pins. The SD card library's driver, lwext4 and MicroPython are copies
+# in this tree (lib/sdcard, lib/lwext4, lib/micropython), so they come with it. GitHub's own "Source code" archives leave the
 # submodules out. The Pico SDK is not in it: it carries the Wi-Fi driver, whose licenses a
 # release doesn't take on (THIRD_PARTY.md); the release notes give its commit and how to clone it.
 #

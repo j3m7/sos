@@ -1,0 +1,8 @@
+# Where lib/micropython comes from (docs/design/micropython.md §4, laid out as docs/design/sd-vendor.md §3).
+url=https://github.com/micropython/micropython
+tag=v1.29.0
+commit=0fd6c573ea815774668bbb16b8e197c8822368b2
+date=2026-08-24
+# lib/micropython/<path> is upstream's <path>; LICENSE is upstream's LICENSE. lib/re1.5/LICENSE is
+# from https://github.com/pfalcon/re1.5, which upstream's copy of it leaves out.
+path=.

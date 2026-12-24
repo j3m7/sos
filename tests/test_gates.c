@@ -189,7 +189,7 @@ static const count_t expected[] = {
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on` and `off`; `check` of others' pages, and help
     {"net/wg_cmd.c", 2, 0, 1, 0, 0},               // `wg setup`, and `wg on` and `off`; help
-    {"time/time_cmd.c", 8, 0, 2, 0, 0},
+    {"time/time_cmd.c", 9, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 10, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
@@ -255,7 +255,7 @@ static const flags_t expected_flags[] = {
     {"net/wifi_cmd.c", 11, 0, 0},
     {"httpd/httpd_cmd.c", 4, 0, 0},                // httpd start, stop, on and off
     {"net/wg_cmd.c", 3, 0, 0},                     // wg setup, on and off
-    {"time/time_cmd.c", 6, 0, 0},
+    {"time/time_cmd.c", 7, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
     {"ssh/group_cmd.c", 4, 0, 0},                  // group add, del, join and leave
@@ -387,6 +387,7 @@ static const fn_gate_t fn_expected[] = {
     {"shell/shell.c", "tab_health_names", 0, 0, 1, 0},
     {"time/time_cmd.c", "cmd_time_auto", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_cal", 1, 0, 0, 0},
+    {"time/time_cmd.c", "cmd_time_floor", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_load", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_rtc_set", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_server", 1, 0, 0, 0},
@@ -651,6 +652,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"tls", "tls roots forget", "root"}, {"tls", "tls roots", "any"},
         // the clock and time zone settings
         {"timectl", "timectl sync sntp", "root"}, {"timectl", "timectl set", "root"},
+        {"timectl", "timectl floor reset", "root"}, {"timectl", "timectl floor", "any"},
         {"timectl", "timectl auto", "change"}, {"timectl", "timectl cal", "change"},
         {"timectl", "timectl server", "change"}, {"timectl", "timectl zone", "change"},
         {"timectl", "timectl zone install --from", "root"},

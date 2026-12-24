@@ -26,6 +26,7 @@
 #include "core/stackmon.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
+#include "time/timetrust.h"
 #include "tls/tls.h"
 
 #define KE_TIMEOUT_MS    20000  // whole key exchange: DNS, connect, handshake, records
@@ -55,10 +56,6 @@ static struct {
 static nts_ke_result_t result;
 static uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
 static bool have_keys;
-// The keys came from an exchange that skipped certificate dates (the clock wasn't set, or the
-// retry with dates relaxed, #488): good for the one sync that sets the clock, then dropped, so
-// the next sync checks them (#487).
-static bool keys_dates_unchecked;
 
 // --- query state ---------------------------------------------------------------------------------
 
@@ -133,7 +130,6 @@ static void forget_keys(void) {
     memset(key_c2s, 0, sizeof(key_c2s));
     memset(key_s2c, 0, sizeof(key_s2c));
     have_keys = false;
-    keys_dates_unchecked = false;
 }
 
 // --- key exchange --------------------------------------------------------------------------------
@@ -175,7 +171,6 @@ static void succeed(void) {
     }
     have_keys = true;
     finish(true);                               // copies the connection's stats into ke.stats
-    keys_dates_unchecked = ke.stats.dates_unchecked;
     unsigned total = 0;
     for (unsigned i = 0; i < result.cookie_count; i++)
         total += result.cookie_len[i];
@@ -553,9 +548,19 @@ static bool sync_active(void) {
 
 static void sync_finish(bool ok, const char *why) {
     sy.active = false;
+    // The time must be one at which the certificates that vouch for it are valid.
+    if (ok && !timetrust_in_dates((clock_now_us() + sy.best_offset_us) / 1000000,
+                                  ke.stats.chain_from, ke.stats.chain_until)) {
+        why = ke.stats.chain_until ? "the time is outside the dates of the server's certificates"
+                                   : "the dates of the server's certificates couldn't be read";
+        forget_keys();
+        ok = false;
+    }
     // A relaxed sync is never strict, even if its chain passed the dates anyway: its roots were
     // loaded without date checks (Reviewer, #638).
-    if (ok && (keys_dates_unchecked || sy.relax_dates)) {
+    // Nor is one whose exchange skipped the dates (the clock wasn't set). Asked of the exchange, not
+    // of the keys: a NAK may have dropped those already.
+    if (ok && (ke.stats.dates_unchecked || sy.relax_dates)) {
         sy.flags |= NTS_SYNC_DATES_UNCHECKED;   // not a strict sync: timesync checks the floor
         // This sync sets the clock: the next one makes a new exchange, with dates checked,
         // instead of living on keys and cookies whose certificate was never date-checked.
@@ -595,7 +600,9 @@ bool nts_sync_start(const char *host, bool relax_dates) {
     sy.outcome = NTS_SYNC_RUNNING;
     sy.relax_dates = relax_dates;
     snprintf(sy.host, sizeof(sy.host), "%s", host ? host : NTS_DEFAULT_SERVER);
-    if (relax_dates || !have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host))
+    // Keys outlive neither their cookies nor the certificates they came with.
+    if (relax_dates || !have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host) ||
+        !timetrust_in_dates(clock_now_us() / 1000000, ke.stats.chain_from, ke.stats.chain_until))
         sync_ke();
     else
         sync_query();
@@ -630,6 +637,7 @@ static void sync_poll(void) {
         snprintf(sy.error, sizeof(sy.error), "%s", q.error);
         if (!have_keys && !sy.ke_retried) {     // NTS NAK: new keys and cookies, once
             sy.ke_retried = true;
+            sy.samples = sy.ok = 0;             // a time counts under its own exchange only
             sync_ke();
             return;
         }
