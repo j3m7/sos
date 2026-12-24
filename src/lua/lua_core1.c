@@ -13,6 +13,7 @@
 #include <strings.h>
 
 #include "hardware/sync.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -441,10 +442,24 @@ static volatile uint32_t *past_stack(void) {
     return p;
 }
 
+// Fault while core 0 waits for this core before a flash write (core/flashop.c): with interrupts off
+// its request isn't answered. The next write within 20 s; else returns.
+static void fault_in_flash_wait(void) {
+    uint32_t irqs = save_and_disable_interrupts();
+    uint64_t until = time_us_64() + 20000000;
+    while (!multicore_fifo_rvalid() && time_us_64() < until)
+        core1_pulse.beats++;
+    if (multicore_fifo_rvalid()) {
+        busy_wait_us(100000);
+        fault_test("fault");
+    }
+    restore_interrupts(irqs);
+}
+
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
-                                      "irq", NULL};
+                                      "irq", "flash", NULL};
     const core1_mem_t *m = lua_job.mem;
     volatile uint32_t *p = NULL;
     switch (luaL_checkoption(L, 1, NULL, how)) {
@@ -470,9 +485,11 @@ static int l_fault(lua_State *L) {
     case 10: fault_test_canary(); break;
     case 11: fault_test("fault"); break;
     case 12: fault_test("hang"); break;
-    default:
+    case 13:
         fault_in_tick = true;
         fault_test("hang");
+        break;
+    default: fault_in_flash_wait();
     }
     if (p)
         *p = *p;                                    // the same value: harmless if it gets through
