@@ -177,6 +177,57 @@ static void cmd_time_set(shell_t *sh, const char *value) {
     }
 }
 
+static void on_floor_reset(shell_t *sh, char *answer, void *arg) {
+    (void)arg;
+    if (!answer || strcmp(answer, "yes")) {
+        shell_eprintf(sh, "kept\n");
+        return;
+    }
+    char was[24];
+    timeconv_format(timesync_floor(), was, sizeof(was));
+    if (!timesync_floor_reset()) {
+        shell_eprintf(sh, "not reset: writing to flash failed\n");
+        return;
+    }
+    shell_log_change(sh, "config: the last verified time (%.10s UTC) forgotten", was);
+    shell_eprintf(sh, "forgotten; 'timectl sync' gets the time\n");
+}
+
+// `timectl floor [reset]`: the newest time a sync with certificate dates checked has verified
+// (docs/design/time-trust.md §3.3), and root's way to forget one that is wrong.
+static void cmd_time_floor(shell_t *sh, const char *value) {
+    while (*value == ' ')
+        value++;
+    if (*value && strcmp(value, "reset")) {
+        shell_eprintf(sh, "usage: timectl floor [reset]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (*value && !shell_require_root(sh))
+        return;
+    char at[24], build[24];
+    timeconv_format(timesync_floor(), at, sizeof(at));
+    timeconv_format(timesync_build_time(), build, sizeof(build));
+    bool none = timesync_floor() <= timesync_build_time();
+    if (!*value) {
+        shell_printf(sh, "floor:  %.10s UTC (%s); no sync sets the clock more than a day before\n",
+                     at, none ? "this firmware's build" : "the last verified time");
+        return;
+    }
+    if (none) {
+        shell_eprintf(sh, "nothing to reset: no time later than this firmware's build (%.10s UTC) "
+                          "was verified\n", build);
+        return;
+    }
+    static const shell_answer_fn asking[] = {on_floor_reset};
+    if (shell_question_taken(sh, "timectl floor reset", SHELL_QUESTIONS(asking)))
+        return;
+    shell_eprintf(sh, "This forgets the last verified time, %.10s UTC. The next sync may then set "
+                      "any\ntime from this firmware's build (%.10s UTC) on.\n", at, build);
+    shell_eprintf(sh, "Only for a date that is wrong. The clock itself stays as it is.\n");
+    shell_ask(sh, "Forget it ('yes' to confirm)? ", false, on_floor_reset, NULL);
+}
+
 #ifdef SOS_TEST_COMMANDS
 // `timectl rtc-set <time>` (test builds, root's): write the RTC alone, for the board run of
 // docs/design/time-trust.md §5; the next boot reads it.
@@ -265,6 +316,8 @@ void timectl_command(shell_t *sh, char *args) {
         cmd_time_cal(sh, args + 3);
     else if (!strncmp(args, "set", 3) && (args[3] == ' ' || !args[3]))
         cmd_time_set(sh, args + 3);
+    else if (!strncmp(args, "floor", 5) && (args[5] == ' ' || !args[5]))
+        cmd_time_floor(sh, args + 5);
     else if (!strncmp(args, "zone", 4) && (args[4] == ' ' || !args[4]))
         tzzone_command(sh, args + 4);
 #ifdef SOS_TEST_COMMANDS
@@ -275,7 +328,7 @@ void timectl_command(shell_t *sh, char *args) {
 #endif
     else {
         shell_eprintf(sh, "usage: timectl [sync [sntp] | set <time> | auto [off | <hours>] | "
-                          "server [<name> | default] | cal [off | <ppm>] | "
+                          "server [<name> | default] | cal [off | <ppm>] | floor [reset] | "
 #if SOS_HAVE_FILES
                           "zone [<name> | utc | list [<prefix>] | install]]\n");
 #else
@@ -359,6 +412,7 @@ const shell_word_t timectl_words[] = {
     {"auto", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
     {"server", SHELL_VALUES_OF(time_servers), 0},
     {"cal", (const shell_word_t[]){{"off", NULL, SHELL_ROOT}, END}, 0},
+    {"floor", (const shell_word_t[]){{"reset", NULL, SHELL_ROOT}, END}, 0},
     {"zone", SHELL_VALUES_OF(time_zones), 0},
 #ifdef SOS_TEST_COMMANDS
     {"load", (const shell_word_t[]){W("7"), W("12.5"), END}, SHELL_ROOT | SHELL_HIDDEN},

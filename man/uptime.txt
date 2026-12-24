@@ -24,15 +24,15 @@ DESCRIPTION
                                         the address is that function's
 
     'uptime history' lists the boots kept in flash, newest first: when (if
-    the clock was set), why, and how long the board had been up before it ('?'
-    after a power-on, a brownout or the reset pin, which leave nothing to read
-    it from), with the times a sync set the RTC between them. A line
-    'nts verified (floor)' is a time an NTS sync checked, the floor a sync
-    with unchecked certificate dates may not go back past; 'rtc set by
-    hand' is a 'timectl set'. Up to 240 records; when full, the newest 16 boots
-    are kept. The 'resets' health
-    check warns when three resets in a row, none asked for, each ended a run
-    of under 3 minutes.
+    the clock was set), why, and how long the board had been up before it
+    ('?' after a power-on, a brownout or the reset pin, which leave nothing
+    to read it from), with the times a sync set the RTC between them. A
+    line 'nts verified (floor)' is a time an NTS sync checked, the floor an
+    NTS sync may not go back past; 'nts floor reset' is a 'timectl floor
+    reset'; 'rtc set by hand' is a 'timectl set'. Up to 240 records; when
+    full, the newest 16 boots are kept. The 'resets' health check warns
+    when three resets in a row, none asked for, each ended a run of under 3
+    minutes.
 
     Once flash has been written since boot (a configuration save, a console
     login), a 'flash writes:' line says how many times, and how long the last

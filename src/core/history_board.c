@@ -133,10 +133,11 @@ void history_rtc_by_hand(uint32_t t, int cal_steps, uint8_t load) {
         write_failed("the RTC record");
 }
 
-bool history_nts_floor(uint32_t t) {
+bool history_nts_floor(uint32_t t, bool reset) {
     if (!history_sector())
         return false;
-    history_rec_t rec = {.kind = HISTORY_KIND_NTS, .uptime_s = 0, .wall = t};
+    history_rec_t rec = {.kind = HISTORY_KIND_NTS, .uptime_s = reset ? HISTORY_NTS_RESET : 0,
+                         .wall = t};
     if (history_append(&store, &rec) < 0) {
         write_failed("the NTS floor record");
         return false;

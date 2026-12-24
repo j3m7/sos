@@ -1083,11 +1083,26 @@ add_test(NAME nts_ntp COMMAND test_nts_ntp)
 # server, with stand-ins for the TLS exporter and AES-SIV (tests/stubs/nts); unchecked keys (#487).
 add_executable(test_nts_sync test_nts_sync.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/time/nts.c
                ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/time/timeconv.c
                ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_nts_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts
     ${SOS_ROOT}/src)
 target_compile_definitions(test_nts_sync PRIVATE SOS_NTS_SERVER="nts.example")
 add_test(NAME nts_sync COMMAND test_nts_sync)
+
+# src/time/timesync.c: several syncs in a row, over the real NTS code and the history sector in RAM.
+add_executable(test_clock_sync test_clock_sync.c
+               ${SOS_ROOT}/src/time/timesync.c ${SOS_ROOT}/src/time/timetrust.c
+               ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/nts.c
+               ${SOS_ROOT}/src/time/nts_ke.c ${SOS_ROOT}/src/time/nts_ntp.c
+               ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/core/history.c
+               ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_clock_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clocksync
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_clock_sync PRIVATE SOS_NTS_SERVER="nts.example"
+    SOS_NTP_SERVER="ntp.example" SOS_BUILD_EPOCH=1790812800LL
+    gettimeofday=fake_gettimeofday settimeofday=fake_settimeofday)
+add_test(NAME clock_sync COMMAND test_clock_sync)
 
 # src/tls/certbundle.c: PEM bundles and DER certificates for /certs/roots.pem (base64 from config.c).
 add_executable(test_certbundle test_certbundle.c ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
