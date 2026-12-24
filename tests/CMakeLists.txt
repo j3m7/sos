@@ -199,7 +199,8 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
+        ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -225,6 +226,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # src/net/route_out.c, the routes in place of lwIP's own choice.
+    add_executable(test_route_out test_route_out.c)
+    target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_route_out PRIVATE lwip_host)
+    add_test(NAME route_out COMMAND test_route_out)
     # The `fw` command over the real rules and trial.
     add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
         ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c ${SOS_ROOT}/src/shell/rights.c)
@@ -515,6 +521,18 @@ add_executable(test_native_calls test_native_calls.c ${SOS_ROOT}/src/native/call
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_native_calls PRIVATE ${SOS_ROOT}/src)
 add_test(NAME native_calls COMMAND test_native_calls)
+
+# src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
+# §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_load COMMAND test_native_load)
+find_program(ARM_GCC_EXE arm-none-eabi-gcc)
+if (ARM_GCC_EXE)
+    add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}
+             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/native_fix_alone -P ${CMAKE_CURRENT_SOURCE_DIR}/native_fix_alone.cmake)
+endif()
 
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
@@ -2948,6 +2966,10 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # A native program's requests as a hostile program would make them (src/native/calls.c).
 sos_fuzz(native_calls ${SOS_ROOT}/src/native/calls.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+
+# A native program's file, and its tables alone.
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)

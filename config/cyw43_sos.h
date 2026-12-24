@@ -32,6 +32,10 @@ void wifistat_warn(const char *func, int line, const char *fmt, ...)
 // Logs the driver's other output at debug level, at most a line a second (the rest counted).
 void wifistat_print(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+// The driver makes its interface lwIP's default one. Routes are SOS's (src/net/route_out.h), so there
+// is none: whatever got past them would have nowhere to go.
+#define CYW43_CB_TCPIP_INIT_EXTRA(self, itf) netif_set_default(NULL)
+
 #define CYW43_FAIL_FAST_CHECK(res) wifistat_fail((res), __func__)
 #define CYW43_PRINTF(...) wifistat_print(__VA_ARGS__)
 #define CYW43_WARN(...) wifistat_warn(__func__, __LINE__, __VA_ARGS__)
