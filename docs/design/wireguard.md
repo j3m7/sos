@@ -121,15 +121,27 @@ Files and hashes were right, no packet was refused or lost to a full queue, and 
 writes take the time. With the tunnel's subnet set to the LAN's own, the board got its lease after a
 reboot and was reached by SSH (§5.4).
 
-SSH logins and SFTP through the tunnel work on both boards. Not tried: a peer across the internet,
-and a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
+Both boards with a peer across the internet, about 35 ms away, 2026-12-24. The Pico Plus 2 W lost 7 %
+of its packets on the way to the access point that day, with the tunnel or without:
+
+| Case | Pico 2 W | Pico Plus 2 W |
+|---|---|---|
+| Tunnel up after | 6 s | 8 s; 26 s |
+| Ping, 50 | 40 ms on average, none lost | 75 ms, most answered |
+| SFTP to the board and back, same file | 86 and 58 KB/s | 65 and 23 KB/s |
+| `fetch` of 2 MB, hash right | 184 KB/s | 122 KB/s |
+| Peer restarted while the board sends: back after | 15 s | 15 s |
+| Peer restarted while the board is idle | | called after 97 s, up after 122: the packet that opens the session was missing in the trace, the next keepalive did it |
+
+SSH logins and SFTP through the tunnel work on both boards. Not tried: a run of many hours. The longest renewal test is the host's 20 minutes (§3.1).
 
 ## 4. Cost
 
 | | |
 |---|---|
 | Static RAM | under 0.5 KB |
-| Heap while the tunnel is up | about 22 KB: 10 packets in and 4 out at 1.5 KB, 1 KB of state |
+| Heap while the tunnel is on | about 22 KB, taken at the start and the same idle or busy: 21 KB for 10 packets in and 4 out, 1 KB of state |
+| Heap left on a Pico 2 W, tunnel on, one SSH session | 287 KB of 372. A TLS connection needs 64 KB free to start |
 | Heap while it is down | none |
 | Stack | crypto peaks at about 0.8 KB below its caller |
 | Flash | 31 KB (debug build) |

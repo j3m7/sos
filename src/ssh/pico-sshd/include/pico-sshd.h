@@ -251,7 +251,7 @@ struct ssh_server_t {
 
 	/* Configuration options... set before calling ssh_server_start() */
 	uint16_t port;             /* Listen port (default tcp/22) */
-	const char *banner;        /* Login banner string to display when connection starts. */
+	const char *banner;        /* Login banner shown before the login (NULL: none). */
 	ssh_server_pkey_t pkeys[MAX_SERVER_PKEYS];  /* server private key(s) */
 	bool auth_enabled;         /* Set false to disable authentication. */
 	uint8_t max_auth_tries;    /* Maximum authentication attempts allowed (MaxAuthTries) */
@@ -332,6 +332,10 @@ void ssh_session_send_output(ssh_session_t *ss);
 err_t ssh_session_disconnect(ssh_session_t *ss);
 
 err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port);
+
+/* Both ends of a logged-in session's connection, as numbers (10.0.0.1 is 0x0a000001). False: it
+   has none now. Thread context. */
+bool ssh_session_ends(const ssh_session_t *ss, uint32_t *client, uint32_t *ours);
 
 
 #ifdef __cplusplus

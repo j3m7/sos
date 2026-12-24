@@ -565,7 +565,7 @@ Not in the first phases. Candidates, each a small PR after the commands: `sos.ha
   hashes it 4 KB at a time for up to 20 ms per request (`sums.c`'s step), and answers the bytes
   hashed; the bytes never go to core 1, so a file of any size costs the script nothing. Ctrl-C
   between requests; errors are `nil` and a message, as for the other file functions. Host test:
-  `tests/test_lua_hash.c`, over a card in memory.
+  `tests/test_script_hash.c`, over a card in memory.
 - `sos.http`'s `redirects = n` option (0 to `HTTP_REDIRECTS_MAX`, default 0): passed to
   `http_opts_t.max_redirects`, with `http_start()`'s rules (GET and HEAD only, no body, content
   type or headers; its refusal is the call's `nil` and message). `allow_plain` stays false, so a

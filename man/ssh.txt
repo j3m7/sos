@@ -45,6 +45,9 @@ DESCRIPTION
     SFTP is served on the same port with the same login, rooted at the card.
     'scp' works through it (OpenSSH 9.0 and later); 'scp -O' doesn't.
 
+    A login on a terminal, here or on the console, shows the text root keeps in
+    /var/conf/motd on the card, if there is any (its first 1024 bytes).
+
     A command given on the ssh command line is refused ('exec request failed
     on channel 0'). Pipe the lines in instead: 'echo version | ssh -T
     <device-ip>' runs each line as if typed, and the session ends with the

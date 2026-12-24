@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// What lies outside the Lua service (src/lua/lua_host.c), stood in for: one shell with its job, its
+// question and its full screen; HTTP; the network; the clock and the log. A program drives it: it
+// steps the shell, answers its questions, and asks what is still held once a script has ended.
+
+#ifndef SOS_SERVICE_STUBS_H
+#define SOS_SERVICE_STUBS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "shell/shell.h"
+
+extern shell_t stub_sh;
+extern bool stub_piped_in, stub_piped_out;
+extern uint8_t stub_http_step;          // what an HTTP request does next
+extern int stub_room;                   // shell_write_space()
+extern uint32_t stub_card;              // the card's number: another one is a changed card
+
+// Called for a reboot, and doesn't return.
+extern void (*stub_reboot)(void);
+
+// The stand-ins as at boot, but for the clock, which never goes back. (The service keeps a few
+// statics of its own from one script to the next, as on the board: when it last synced, say.) It starts past
+// LUA_REBOOT_MIN_S.
+void stub_reset(void);
+void stub_pass_us(uint64_t us);
+
+// The shell's job, or its full screen, one step on. False when there is none.
+bool stub_shell_step(void);
+// Ctrl-C at the job or the screen.
+void stub_shell_cancel(void);
+bool stub_shell_question(void);
+// NULL: Ctrl-C.
+void stub_shell_answer(char *answer);
+void stub_shell_tab(void);
+void stub_screen_key(int key);
+void stub_screen_size(int rows, int cols);
+// The session ends, as shell_end() and its channel do it.
+void stub_shell_gone(void);
+
+// Held by the service: HTTP requests, questions, jobs. 0 once a script is over and its shell idle.
+int stub_held(void);
+
+#endif

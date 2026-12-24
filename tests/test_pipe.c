@@ -122,7 +122,7 @@ const shell_cmd_t *const *shell_all_tables(void) {
 static char byname_asked[64];
 static int byname_nwords;
 byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
-                           lua_opts_t *opts, char *msg, size_t msize) {
+                           script_opts_t *opts, char *msg, size_t msize) {
     (void)s, (void)opts;
     snprintf(byname_asked, sizeof(byname_asked), "%s", word);
     byname_nwords = nwords;

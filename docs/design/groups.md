@@ -84,7 +84,7 @@ is the credential's own gid **or one of its groups**.
   makes it; every change of a group (`group add`, `del`, `join`, `leave`, `user del`) refreshes
   each credential in the table, as `files_cred_removed()` changes a removed user's, which also
   empties its groups. Everything that holds a pointer to a credential (a shell, its jobs, an SFTP
-  session, a Lua script's `lua_held_t.who`) sees the change at its next check.
+  session, a Lua script's `script_held_t.who`) sees the change at its next check.
 - **A copy keeps what it copied.** The two places that copy a credential by value (a stage,
   `stage.c`'s `s->who = *who`, and the stage sweep's `w->who = *who`) keep the groups from when
   they started, for the length of one operation: Unix's rule for a running process, on a smaller
@@ -191,10 +191,10 @@ but it is root who starts it:
   tasks as soon as a gate is narrowed. The starter's is its own: the shell's credential
   when there is a shell, otherwise root's for a start whose `bg_uid` is "nobody" (root's
   schedule and the boot script, the same sign `sched_started` reads) and the user's for a
-  user's: `lua_gate_uid()` ([src/lua/lua_rights.c](../../src/lua/lua_rights.c)) picks the uid
+  user's: `script_gate_uid()` ([src/script/script_rights.c](../../src/script/script_rights.c)) picks the uid
   and `files_cred_of()` gives its credential, with its groups as they are now.
 - **A shell with no channel** (no `sh->io`) is tested as "nobody", as
-  `lua_script_uid()` already treats it.
+  `script_uid()` already treats it.
 - **A script never gets root's.** A runtime started from inside a script (if one ever may) is
   tested as the script runs: "nobody" for root's.
 
@@ -315,7 +315,7 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
    first, before even "a script is already running", for every route (the `lua` command in all
    its forms, `lua_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
    `#!/sys/bin/lua` line is the same path as `BYNAME_LUA_PATH = CARD_GATE_LUA` and runs as a
-   `lua <file>` line). The starter is `lua_gate_uid()` (lua_rights.c): the shell's user, or
+   `lua <file>` line). The starter is `script_gate_uid()` (script_rights.c): the shell's user, or
    "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
    schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
    on `/sys/bin` or below. `group leave` says `<user> still has a script running (core1 stop)`

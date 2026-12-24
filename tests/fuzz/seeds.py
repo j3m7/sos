@@ -12,6 +12,7 @@
 import base64
 import os
 import random
+import re
 import struct
 import subprocess
 import tempfile
@@ -138,6 +139,32 @@ def setrec():
           copy(8, len(a), a, 2, 1) + bytes([0x14, 64, 0]))
     write("setrec", "a-dead-sector", bytes([0]) + copy(0, len(a), a, 1) + copy(0, len(a), a, 1) +
           bytes([0x20, 1, 6, 9, 0x60, 1, 6, 9, 3]))
+
+
+def settab():
+    def f(tag, value):
+        return struct.pack("<HH", tag, len(value)) + value
+
+    user, key = f(1, b"\xe8\3ann"), f(4, b"\3key\6laptop\0\0\xe8\3")
+    write("settab", "identity", bytes([0]) + f(1, b"\1" * 32) + f(2, struct.pack("<I", 10000)) +
+          f(3, b"\2" * 16) + f(4, b"\3" * 32) + f(5, b"\4" * 85) + f(6, b"\5" * 32))
+    write("settab", "system", bytes([1]) + user + f(2, b"\xea\3") + f(3, b"\xe9\3\3ops\xe8\3") +
+          key + f(6, b"\4home12345678") + f(6, b"\4work") + f(7, b"US") + f(8, b"\1") +
+          f(9, b"board") + f(10, b"\1\1\1\1\0\0\0\0") + f(11, b"\x0a\0\0\5") + f(12, b"\x18") +
+          f(13, b"\x0a\0\0\1") + f(14, b"\6" * 32) + f(15, b"UTC") + f(16, b"UTC0") +
+          f(17, b"time.example") + f(18, b"\x18\0") + f(19, b"\xfb"))
+    write("settab", "system-switches", bytes([1]) + f(20, b"\1") + f(21, b"\1") + f(22, b"\1") +
+          f(23, b"\7\0") + f(24, b"\x5a\0") + f(25, b"\x11") + f(26, b"\xee\2") + f(27, b"\1") +
+          f(28, b"\x40\0") + f(29, b"\xe8\3") + f(30, b"\x08") + f(31, b"\x21") + f(32, b"\x40") +
+          f(33, b"\x20") + f(34, b"\x09") + f(35, b"\xfe\xff"))
+    write("settab", "provisioned", bytes([0x40]) + f(5, b"password") + f(6, b"\4home12345678") +
+          f(9, b"board") + f(4, b"\3key\0\0\0"))
+    write("settab", "network", bytes([2]) + f(1, bytes([2, 6, 22, 0, 10, 0, 0, 0, 8, 255, 0, 0])) +
+          f(2, b"\0\1\1\0") + f(3, bytes([0, 0, 0, 0, 0, 1, 0, 0, 0, 0])) + f(4, b"\1") +
+          f(6, b"\7" * 32) + f(8, b"peer.example") + f(9, b"\x6c\xca") + f(10, b"\x0a\x63\0\2") +
+          f(11, b"\x18") + f(12, b"\x19\0") + f(13, b"\x0a\0\0\0\x08") + f(14, b"\1\1\1\1") +
+          f(0x8064, b"optional"))
+    write("settab", "newer", bytes([1]) + f(9, b"board") + f(200, b"?"))
 
 
 def config():
@@ -998,6 +1025,92 @@ def lua_la():
           call("mv", 6, [7, 3, 1, *one, *five, *five, 0]))
 
 
+def lua_bridge():
+    # fuzz_lua_bridge's input: how the script starts, then steps: [what] and what step() and the
+    # fake core 1 (tests/lua_service) read for each. A length up to 4 is itself, 6 a whole payload.
+    with open(os.path.join(HERE, "../../src/lua/lua_bridge.h")) as f:
+        src = re.sub(r"//.*", "", f.read())
+    types = re.findall(r"\bLR_(\w+)", src[src.index("typedef enum"):src.index("} lua_req_type_t")])
+    paths = {"/f.lua": 0, "/d": 1, "/d/a": 2, "/new": 3}
+
+    def req(type_, path="/f.lua", off=0, size=0, arg=0, data=b"\6", run=0):
+        return bytes([5, types.index(type_), paths[path], off, size, arg, 0, run]) + data
+
+    def raw(b):                                     # a payload of these bytes
+        return bytes([200 + len(b)]) + b
+
+    def screen(op, **k):
+        return req("SCREEN", off=op, **k)
+
+    def out(n):                                     # 16 * n bytes of output
+        return bytes([10, n])
+
+    def jump(n):                                    # the request's number
+        return bytes([11]) + struct.pack("<I", n)
+
+    def head(n):                                    # the output's index
+        return bytes([131]) + struct.pack("<I", n)
+
+    def key(k):
+        return bytes([20, k])
+
+    def http_step(n):
+        return bytes([21, n])
+
+    poll, shell, line_done, end, cut, ctrl_c, tab = (bytes([n]) for n in (0, 3, 14, 15, 16, 17, 19))
+    both, http_ask, size = poll + shell, bytes([9, 0, 4]), bytes([20, 0x80 | 24, 79])
+    nobody, eof, line, long_line = (bytes([18, n]) for n in (0, 1, 2, 6))
+    no_room, late, other_card, lua_stop, gone = (bytes([22, n]) for n in (0, 120, 130, 160, 195))
+    text, code, prompt, background, schedule, user, piped = (
+        bytes([n]) for n in (0, 1, 2, 3, 5, 0x0d, 0x41))
+    word, opened = raw(b"hello"), code + shell + screen(1) + shell * 2 + size + shell * 2
+    draw = raw(b"\3\1\0\2\0" b"\0\0\6\0\0\1\1hey" b"\1\0\3\0two")
+    for name, data in {
+        "screen": opened + screen(2, size=6, data=draw) + shell * 2 + key(97) + screen(3, arg=9) +
+                  shell * 2 + out(3) + shell + size + screen(3, arg=1) + shell * 2 + screen(4) +
+                  shell * 3 + end + shell,
+        "screen-ctrl-c": opened + screen(3, arg=9) + shell + ctrl_c + shell * 2,
+        "screen-ends-open": opened + end + shell * 2,
+        "http": code + http_step(2) + http_ask + both * 2 + (req("HTTP_READ") + both) * 3 +
+                http_step(31) + req("HTTP_READ") + both + end + both,
+        "http-ends-open": code + http_step(2) + http_ask + both + req("HTTP_READ") + both + end + both,
+        "http-cut-unanswered": code + http_step(0) + http_ask + both + cut + both,
+        "http-shell-gone": code + http_step(2) + http_ask + both + gone + both,
+        "files": code + b"".join(r + both for r in (
+            req("READ", size=6, run=1), req("READ", off=6, size=6), req("WRITE", "/new", 0, 4, data=word),
+            req("WRITE", "/new", 1, 4, data=word), req("STAT", "/new"), req("LIST", "/d"),
+            req("DIR_CLOSE", "/d"), req("RENAME", "/new", 1, data=b"\2"), req("SAME", "/d/a", data=b"\2"),
+            req("REMOVE", "/d/a"), req("MKDIR", "/new"), req("REMOVE", "/new"))) + end + both,
+        "files-end-held": code + req("READ", size=6) + both + end + both,
+        "files-cut-held": background + req("LIST", "/d") + poll + cut + poll,
+        "files-shell-gone": code + req("WRITE", "/new", 0, 4, data=word) + both + gone +
+                            req("WRITE", "/new", 1, 4, data=word) + both + end,
+        "card-changed": code + req("READ", size=6) + both + other_card + req("READ", off=6, size=6) +
+                        both + req("WRITE", "/new", 1, 4, data=word) + both + end + both,
+        "hash": code + b"".join(req("HASH", off=n, size=4, arg=1, data=word) + both
+                                for n in range(5)) + end + both,
+        "number-again": code + req("RANDOM", off=4) + both + (jump(1) + both) * 2 +
+                        jump(0x80000000) + both + end + both,
+        "output-index": code + out(40) + shell + head(0xffffffff) + both + head(0) + both + end + both,
+        "prompt": prompt + line + both + line_done + shell + long_line + shell + line_done + shell +
+                  tab + b"\1\0\0\0\2" + line + shell + line_done + shell + nobody + shell + eof + both,
+        "prompt-stopped": prompt + line + shell + lua_stop + poll + line_done + end + poll,
+        "input": code + shell + req("INPUT") + both + line + both + req("INPUT") + both + nobody +
+                 both + end + both,
+        "input-stopped": code + shell + req("INPUT") + both + lua_stop + poll + end + poll,
+        "stdin": piped + shell + (req("STDIN", off=4) + both * 2) * 4 + end + both,
+        "schedule": schedule + req("LOG", data=word) + poll + out(9) + poll + req("INFO") + poll +
+                    b"".join(req(t) + poll * 2 for t in ("RESOLVE", "SCAN", "PING")) +
+                    req("REBOOT") + poll,
+        "user-schedule": user + req("REBOOT") + poll + req("INFO", off=2) + poll + out(9) + end + poll,
+        "wall-time": text + req("WALL", data=word) + both + req("TIME") + both +
+                     (req("TIMESYNC") + both) * 2 + end + both,
+        "stop-output-stalled": code + shell + out(120) + no_room + lua_stop + end + late + poll * 2 +
+                               shell,
+        "changed-underneath": code + bytes([13, 1]) + (req("LIST", "/d") + both) * 3 + end + both,
+    }.items():
+        write("lua_bridge", name, data)
+
 # --- python: [mode][when], then a script; see fuzz_python.c -------------------------------------
 
 def python():
@@ -1125,7 +1238,7 @@ sys.exit(3)
         write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, ping, terminal, words, tzrule, sums, gz,
-          tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
-          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, python):
+for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, settab, ping, terminal, words, tzrule,
+          sums, gz, tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
+          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python):
     f()

@@ -426,7 +426,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   that yield (`tls_yield`), HTTP messages (`http_msg`, including corrupted responses fed in
   random pieces), ping (`ping_msg`), Wi-Fi network names and choice (`wifi_names`,
   `wifi_pick`).
-- **Lua:** `lua_codec`, `lua_date`, `lua_hash`, `lua_info`, `lua_json`, `lua_complete` and
+- **Lua:** `script_codec`, `lua_date`, `script_hash`, `lua_info`, `lua_json`, `lua_complete` and
   `lua_stdin`.
 - **Mail:** the IMAP parser and command builder (`imap`; host-only code).
 

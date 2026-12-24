@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/net/fw_cmd.c: who may change the filter, what is typed and shown, a change on trial from
+// the first word to `fw keep`. The rules themselves are the real ones; lwIP's side is stood in for.
+
+#include <stdarg.h>
+
+#include "test.h"
+
+#include "pico/cyw43_arch.h"
+#include "pico/time.h"
+
+#include "core/log.h"
+#include "core/loopwake.h"
+#include "net/fw_cmd.h"
+#include "net/fw_in.h"
+#include "net/fw_live.h"
+#include "ssh/sshd.h"
+
+#define S 1000000ull
+
+static char out[4096];
+static bool failed;
+static int changes, went_back;
+uint64_t fake_now = 100 * S;                // what time_us_64() says
+#define now fake_now
+static uint64_t due;
+
+static void say(const char *fmt, va_list ap) {
+    size_t n = strlen(out);
+    vsnprintf(out + n, sizeof(out) - n, fmt, ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_log_change(const shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    (void)fmt;
+    changes++;
+}
+void log_msg(int pri, const char *fmt, ...) {
+    (void)pri;
+    (void)fmt;
+    went_back++;
+}
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed = true;
+}
+void loop_due(uint64_t at_us) {
+    due = at_us;
+}
+
+struct cyw43_stub cyw43_state;
+int lwip_locked;
+static fw_set_t used;                       // what the filter was given
+static int given, closing;
+void fw_in_use(const fw_set_t *s) {
+    CHECK_EQ(lwip_locked, 1);
+    used = *s;
+    given++;
+}
+fw_in_stats_t fw_in_stats(unsigned interface) {
+    CHECK_EQ(lwip_locked, 1);
+    return (fw_in_stats_t){.dropped = 100 + interface, .refused = 200, .limited = 300};
+}
+unsigned fw_in_interface(uint32_t address) {
+    CHECK_EQ(lwip_locked, 1);
+    return address == 0x0a000001 ? FW_WIFI : address == 0x0a630001 ? FW_WG : FW_INTERFACES;
+}
+unsigned fw_in_close(void) {
+    CHECK_EQ(lwip_locked, 1);
+    closing++;
+    return 1;
+}
+
+static const shell_io_t serial = {.name = "console", .console = true}, ssh_io = {.name = "ssh"};
+static shell_t console = {.io = &serial, .uid = 0, .user = "root"};
+static shell_t root = {.io = &ssh_io, .uid = 0, .user = "root"};
+static shell_t later = {.io = &ssh_io, .uid = 0, .user = "root"};
+static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
+static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
+static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
+static shell_t stray = {.io = &ssh_io, .uid = 0, .user = "root"};      // to an address no longer ours
+static uint64_t later_since;
+bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
+    if (sh == &script || sh == &console)
+        return false;
+    *from = 0x0a000009;
+    *to = sh == &stray ? 0x0a0000ff : sh == &tunnel ? 0x0a630001 : 0x0a000001;
+    *since_us = sh == &later ? later_since : 50 * S;
+    return true;
+}
+
+static bool piped;
+bool shell_output_piped(const shell_t *sh) {
+    (void)sh;
+    return piped;
+}
+
+static const char *type(shell_t *sh, const char *line) {
+    char words[256], *argv[24];
+    int argc = 0;
+    snprintf(words, sizeof(words), "%s", line);
+    for (char *w = strtok(words, " "); w; w = strtok(NULL, " "))
+        argv[argc++] = w;
+    argv[argc] = NULL;
+    out[0] = '\0';
+    failed = false;
+    fw_commands[0].runv(sh, argc, argv);
+    CHECK_EQ(lwip_locked, 0);
+    return out;
+}
+#define SAYS(sh, line, text) do {                               \
+        if (!strstr(type(sh, line), text))                      \
+            printf("%s: %s\n", line, out);                      \
+        CHECK(strstr(out, text));                               \
+        CHECK(!failed);                                         \
+    } while (0)
+#define FAILS(sh, line, text) do {                              \
+        int given_ = given, changes_ = changes;                 \
+        if (!strstr(type(sh, line), text))                      \
+            printf("%s: %s\n", line, out);                      \
+        CHECK(strstr(out, text));                               \
+        CHECK(failed);                                          \
+        CHECK_EQ(given, given_);                                \
+        CHECK_EQ(changes, changes_);                            \
+    } while (0)
+
+static void reset(void) {
+    now += 1000 * S;
+    fw_poll();
+    SAYS(&console, "fw reset", "no rules, all open");
+    CHECK_EQ(used.rules, 0);
+}
+
+TEST(status) {
+    reset();
+    SAYS(&alice, "fw", "no rules");
+    CHECK(strstr(out, "wifi       open        100      200             300"));
+    CHECK(strstr(out, "wg         open        101      200             300"));
+    SAYS(&root, "fw drop http", "rule 1 added: drop http from any on any (until the next restart");
+    SAYS(&root, "fw policy wg closed", "wg is closed");
+    SAYS(&alice, "fw", " 1  drop http from any on any\n");
+    CHECK(strstr(out, "wg         closed"));
+    CHECK(!strstr(out, "trial"));
+    CHECK(!used.open[FW_WG] && used.open[FW_WIFI] && used.rules == 1);
+}
+
+TEST(rights) {
+    static const char *const roots[] = {"fw allow ssh", "fw drop any", "fw reject udp", "fw del 1",
+                                        "fw policy wifi closed", "fw keep", "fw close", "fw reset"};
+    reset();
+    for (unsigned i = 0; i < 8; i++) {
+        FAILS(&alice, roots[i], "needs root");
+        if (strcmp(roots[i], "fw del 1"))
+            FAILS(&script, roots[i], "only from an SSH session or on the console");
+        if (strcmp(roots[i], "fw del 1"))
+            FAILS(&stray, roots[i], "only from an SSH session or on the console");
+    }
+}
+
+// A script's line and watch's: the shell is the caller's own, session and all.
+TEST(not_from_a_script) {
+    reset();
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    later_since = now + 1;
+    piped = true;
+    FAILS(&later, "fw keep", "type a change at the prompt");
+    FAILS(&console, "fw keep", "type a change at the prompt");
+    now += 60 * S;
+    fw_poll();
+    FAILS(&root, "fw drop ssh", "type a change at the prompt");
+    FAILS(&console, "fw policy wifi closed", "type a change at the prompt");
+    FAILS(&console, "fw close", "type a change at the prompt");
+    SAYS(&root, "fw", "no rules");
+    SAYS(&root, "fw test ssh from 1.2.3.4", "let in");
+    piped = false;
+}
+
+// Under a closed policy what lets the caller in is a rule: taking it away is a lockout too.
+TEST(deleting_can_lock_out) {
+    reset();
+    SAYS(&root, "fw allow ssh from 10.0.0.0/24", "rule 1 added");
+    SAYS(&root, "fw policy wifi closed", "wifi is closed");
+    SAYS(&root, "fw reject ssh at 1", "In use for 60 s");
+    now += 60 * S;
+    SAYS(&root, "fw del 1", "In use for 60 s");
+    fw_forget();                                        // `config reset`, the trial or not
+    CHECK(used.open[FW_WIFI] && !used.rules);
+    now += 60 * S;
+    went_back = 0;
+    fw_poll();
+    CHECK_EQ(went_back, 0);
+    CHECK(used.open[FW_WIFI] && !used.rules);
+}
+
+TEST(rules_and_places) {
+    reset();
+    SAYS(&root, "fw allow ping", "rule 1");
+    SAYS(&root, "fw drop icmp on wg", "rule 2 added: drop icmp from any on wg");
+    SAYS(&root, "fw drop udp 53 from 10.0.0.0/8 at 1", "rule 1 added: drop udp 53 from 10.0.0.0/8 on any");
+    SAYS(&root, "fw drop http at 4", "rule 4 added");
+    CHECK_EQ(used.rules, 4);
+    CHECK(used.rule[0].what == FW_UDP_PORT && used.rule[1].what == FW_ICMP_TYPE &&
+          used.rule[2].what == FW_ICMP_ANY && used.rule[3].what == FW_HTTP);
+    FAILS(&root, "fw drop http at 6", "the place of a rule");
+    FAILS(&root, "fw drop http at 0", "the place of a rule");
+    FAILS(&root, "fw drop http at x", "the place of a rule");
+    FAILS(&root, "fw drop htp", "say what it is about");
+    FAILS(&root, "fw drop", "say what it is about");
+    FAILS(&root, "fw drop any from 1.2.3.4 from 1.2.3.4 from 1.2.3.4 from 1.2.3.4 from 1.2.3.4 "
+                 "from 1.2.3.4 from 1.2.3.4 from 1.2.3.4 from 1.2.3.4 from 1.2.3.4", "too long");
+    SAYS(&root, "fw del 2", "rule 2 deleted: allow ping");
+    CHECK(used.rules == 3 && used.rule[1].what == FW_ICMP_ANY && used.rule[2].what == FW_HTTP);
+    SAYS(&root, "fw del 3", "rule 3 deleted");
+    FAILS(&root, "fw del 3", "no such rule");
+    FAILS(&root, "fw del 99999999999999999999", "no such rule");
+    while (used.rules < FW_RULES)
+        SAYS(&root, "fw drop http at 1", "rule 1 added");
+    FAILS(&root, "fw drop http", "no room");
+    reset();
+    FAILS(&root, "fw del 1", "there are no rules");
+    FAILS(&root, "fw policy eth0 open", "usage");
+    FAILS(&root, "fw policy wifi shut", "usage");
+    FAILS(&root, "fw policy wifi", "usage");
+    FAILS(&root, "fw keep now", "usage");
+    FAILS(&alice, "fw what", "usage");
+}
+
+TEST(would_it_get_in) {
+    reset();
+    type(&root, "fw drop ssh from 10.1.0.0/16 on wg");
+    type(&root, "fw reject udp");
+    type(&root, "fw policy wg closed");
+    SAYS(&alice, "fw test ssh from 10.1.2.3 on wg", "dropped, without an answer, by rule 1: drop ssh from 10.1.0.0/16 on wg");
+    SAYS(&alice, "fw test ssh from 10.1.2.3 on wifi", "let in, by the policy of wifi");
+    SAYS(&alice, "fw test ssh from 10.1.2.3", "let in, by the policy of wifi");
+    SAYS(&alice, "fw test ping from 10.1.2.3 on wg", "dropped, without an answer, by the policy of wg");
+    SAYS(&alice, "fw test udp 99 from 10.1.2.3", "refused, with an answer, by rule 2");
+    SAYS(&alice, "fw test tcp 22 from 10.1.2.3 on wg", "by rule 1");
+    SAYS(&alice, "fw test proto 47 from 10.1.2.3", "let in");
+    type(&root, "fw drop icmp 13 at 1");
+    SAYS(&alice, "fw test icmp 13 from 10.1.2.3", "by rule 1");
+    SAYS(&alice, "fw test ping from 10.1.2.3", "let in");
+    FAILS(&alice, "fw test ssh", "from which address");
+    FAILS(&alice, "fw test ssh from 10.0.0.0/8", "from which address");
+    FAILS(&alice, "fw test udp from 10.1.2.3", "one at a time");
+    FAILS(&alice, "fw test any from 10.1.2.3", "one at a time");
+    FAILS(&alice, "fw test proto 6 from 10.1.2.3", "one at a time");
+    FAILS(&alice, "fw test", "say what");
+}
+
+TEST(on_trial) {
+    reset();
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    CHECK_EQ(used.rules, 1);
+    due = 0;
+    fw_poll();
+    CHECK_EQ(due, now + 60 * S);            // the main loop wakes for it
+    now += 20 * S;
+    fw_poll();
+    CHECK_EQ(used.rules, 1);
+    SAYS(&alice, "fw", "goes back in 40 s");
+    FAILS(&console, "fw allow ping", "still on trial");
+    FAILS(&root, "fw close", "on trial");
+    FAILS(&root, "fw keep", "log in again");
+    later_since = now;
+    now += 1 * S;
+    SAYS(&later, "fw keep", "kept");
+    now += 100 * S;
+    went_back = 0;
+    fw_poll();
+    CHECK_EQ(went_back, 0);
+    CHECK_EQ(used.rules, 1);
+    FAILS(&later, "fw keep", "no change is on trial");
+    FAILS(&root, "fw close", "end your own session");
+    CHECK_EQ(closing, 0);
+    SAYS(&console, "fw close", "1 connection closed");
+    CHECK_EQ(closing, 1);
+    reset();
+    SAYS(&root, "fw drop ssh on wg", "rule 1 added");           // this session came over Wi-Fi
+    reset();
+    SAYS(&tunnel, "fw drop ssh on wg", "In use for 60 s");
+    now += 60 * S + 1;
+    fw_poll();
+    CHECK_EQ(used.rules, 0);
+    went_back = 0;
+    SAYS(&root, "fw policy wifi closed", "In use for 60 s");
+    now += 60 * S;
+    SAYS(&alice, "fw", "wifi       open");              // over, before the main loop saw it
+    CHECK_EQ(went_back, 1);
+    CHECK(used.open[FW_WIFI]);
+    fw_poll();
+    CHECK_EQ(went_back, 1);
+    SAYS(&console, "fw policy wifi closed", "wifi is closed");      // the console isn't filtered
+}
+
+TEST_MAIN(RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);)

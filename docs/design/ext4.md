@@ -214,12 +214,12 @@ with `f_gets()`'s exact rules, serves `time/tzzone.c`; it is a helper, not a lay
   space it takes), mode, uid, gid, the modification time in UTC seconds (0 is a date,
   1970-01-01), an identity (`fs_id_t`), and the name for `fs_readdir()`; 288 bytes.
   The identity is the inode number and generation over ext4. Over FatFs it is the first data
-  cluster (0 for an empty file), which is what `lua/lua_held.c` and `files/script_fs.c` compare
+  cluster (0 for an empty file), which is what `script/script_held.c` and `files/script_fs.c` compare
   today (decision §12, 23); a caller that looks for a changed file compares the size and time
   as well, since over ext4 a rewrite in place keeps the inode. Over FatFs only `fs_file_id()`
   and `fs_dir_id()` give it (a `FILINFO` has no cluster): `fs_dir_id()` is an open directory's
   first cluster (0 for the root), which Lua's listing compares between pages to see the
-  directory is the same one (added 2026-12-12, with `lua_held.c`'s move); over ext4 its inode
+  directory is the same one (added 2026-12-12, with `script_held.c`'s move); over ext4 its inode
   number and generation.
 - **The getters** (`fs_tell()`, `fs_size()`, `fs_file_id()`, `fs_dir_size()`, `fs_dir_id()`)
   copy one value out: `f_size()` has 30 uses, and a 288-byte `fs_stat_t` for a size would be
@@ -2514,7 +2514,7 @@ subject or is checked over ext4.
   `test_glob_fatfs`, `test_logfile_fat`, `test_mail_folder_fatfs`, `test_path_fatfs`,
   `test_rm_fatfs`, `test_samepath_fatfs`, `test_sftp_empty_path`, `test_sftp_setstat_fatfs`,
   `test_stage`, `test_tail_fatfs`, `test_tar_fatfs`, the FatFs runs of `test_lua_dir`,
-  `test_lua_held` and `test_mail_sync`, `maildir_bench`. 24 tests already have an ext4 twin
+  `test_script_held` and `test_mail_sync`, `maildir_bench`. 24 tests already have an ext4 twin
   (#1268). The step's
   first pull request is the table of these, file by file: the twin that covers it, or the
   cases that move to an ext4 RAM disk, or the cases that are FAT's rules and go with their
@@ -2637,7 +2637,7 @@ What a case can be:
 | `test_tail_fatfs` (`tail_fatfs`, 7) | Nothing: no other test runs `tail.c` but the log readers' | All 7. "Locked, tried again" becomes the layer's `FS_BUSY` | | Small to medium |
 | `test_tar_fatfs` (`tar_fatfs`, 5) | Dates of files and directories, and the 254-byte name's round trip (`test_tar_ext4`) | No room for the temporary's name; the temporary already there; `-f` with a cut `.old`; a file synced just before its close keeps its date | The judges in FAT's dates, `get_fattime`'s wrap | Small |
 | `test_lua_dir`, FatFs run (`lua_dir_fatfs`, 7) | All 7 (`test_lua_dir_ext4`) | | One check of a FatFs object's state | Small |
-| `test_lua_held`, FatFs run (`lua_held_fatfs`, 25) | The 14 shared cases (`test_lua_held_ext4`) | 2 into the shared cases, which carry `lua_held`'s own logic and have no other run: a damaged directory raised after one reopen, a place that is no place ending the listing. 3 are a listing held while its directory grows (`entries_made_between_pages`, `a_directory_that_grows_between_pages_goes_on`, `a_directory_grown_by_another_writer_reads_on`), and none runs elsewhere as written: they are rewritten as one shared case of what holds on every card, that each entry there from the start comes once and the directory keeps its identity. The layer's side of that has a run over ext4 already (`listing_while_creating_gives_each_once` in `test_fs_ext4.c`, `a_loop_that_writes_into_its_directory` in `test_lua_dir`'s twin); `lua_held`'s side has none | 6 on clusters, slots, `ffx_dir_seek()` and the tables; of the 3 rewritten, what they assert of FAT: a freed slot before the place, a raw `DIR`'s clusters, the reopen exFAT's contiguous directory forces | Small to medium |
+| `test_script_held`, FatFs run (`script_held_fatfs`, 25) | The 14 shared cases (`test_script_held_ext4`) | 2 into the shared cases, which carry `script_held`'s own logic and have no other run: a damaged directory raised after one reopen, a place that is no place ending the listing. 3 are a listing held while its directory grows (`entries_made_between_pages`, `a_directory_that_grows_between_pages_goes_on`, `a_directory_grown_by_another_writer_reads_on`), and none runs elsewhere as written: they are rewritten as one shared case of what holds on every card, that each entry there from the start comes once and the directory keeps its identity. The layer's side of that has a run over ext4 already (`listing_while_creating_gives_each_once` in `test_fs_ext4.c`, `a_loop_that_writes_into_its_directory` in `test_lua_dir`'s twin); `script_held`'s side has none | 6 on clusters, slots, `ffx_dir_seek()` and the tables; of the 3 rewritten, what they assert of FAT: a freed slot before the place, a raw `DIR`'s clusters, the reopen exFAT's contiguous directory forces | Small to medium |
 | `test_mail_sync`, FatFs run (`mail_sync_fatfs`, 58) | 57 (`test_mail_sync_ext4`) | `the_index_through_power_cuts` (now `_even`, `_odd`, `_in_a_backfill`, `_past_an_old_idx_new`): the twin can't cut, so `fs_mem_ext4.c` gets a cut hook, or the case goes on the ext4 RAM disk. The FatFs run also judged "a swapped card isn't written" by comparing sectors, where the twin counts calls | | Medium |
 | `test_logreaders_cmds` (`logreaders_cmds`, 6) | The layer's rule only | All 6 are commands holding a log file across a rotation (`cat &`, a killed `cat`, SFTP, a Lua held file, `tail -f` twice): rehosted on the in-memory card, counting open files through its hook, and twinned | The harness: `logreaders_count()`, the 8 wraps | Medium |
 | `maildir_bench` (no ctest) | | | FatFs's own: it measures the tables' reads. Step 4 | None |
@@ -2688,7 +2688,7 @@ change in that pull request and not in step 5 or 7:
 | `test_script_fs.c` (2) | An identity with no generation, and none at all while the file is empty |
 | `test_mail_cmd.c` (2) | Folders that differ by case clash; the order of a listing |
 | `test_man_install.c` (1) | `LS.txt` is `ls.txt` |
-| `test_lua_held.c` (1) | Names matched without case |
+| `test_script_held.c` (1) | Names matched without case |
 
 Where the in-memory card now gives ext4's answer, the FAT side and the `#ifdef` go. A branch
 stays only where the two cards differ for a reason that is no rule of ext4's. As that pull
@@ -2706,7 +2706,7 @@ so those branches went.
 `test_tar.c`'s count of calls differed only because the in-memory side asked for FatFs's lock,
 which the same pull request stopped, so that branch went too, and `card_cased()` with it:
 `test_fs_layer.c` alone still calls `fs_name_fold()`, and is edited again in step 7 when it
-goes. `test_lua_held.c` keeps its `LUA_TEST_FATFS` branches until its FatFs run moves (the
+goes. `test_script_held.c` keeps its `LUA_TEST_FATFS` branches until its FatFs run moves (the
 small moves). With FatFs's lock asked for (`test_fs_layer_own_lock`, until step 7) the
 in-memory card has no replace on rename, as FatFs has none.
 
@@ -2755,7 +2755,7 @@ names the package. CI installs it already.
   cases in `test_timeconv`.
 - **Step 4 needs this step's moves first.** Every FatFs test runs through the tables
   (`fatfs_host` is built with them and links `dirtable_host`), five call them directly
-  (`test_glob_fatfs`, `test_rm_fatfs`, `test_samepath_fatfs`, `test_lua_held`'s FatFs run,
+  (`test_glob_fatfs`, `test_rm_fatfs`, `test_samepath_fatfs`, `test_script_held`'s FatFs run,
   `maildir_bench`), and eleven tests of other things stub the tables' heap calls. With the
   behaviour tests moved, thirteen targets still link `fatfs_host` when step 4 comes: the
   checker's five test programs, which go in step 3 after it, and eight that go in step 5

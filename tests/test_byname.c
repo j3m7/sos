@@ -144,7 +144,7 @@ static const char *lua_gate(void *ctx) {
 static const byname_card_t fake = {is_file, head, resolve, list, may_exec, lua_gate};
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
-static lua_opts_t opts;                      // what the last lookup or first line gave
+static script_opts_t opts;                      // what the last lookup or first line gave
 
 static byname_kind_t find(const char *word, const char *user, int nwords) {
     return byname_find(word, user, nwords, &fake, NULL, path, sizeof(path), &opts, msg, sizeof(msg));

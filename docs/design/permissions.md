@@ -238,7 +238,7 @@ Unix's, cut down to what the board has.
   line (`script_read_at()`, `src/files/script_fs.c`), in its check pass and in its run
   pass, and tells a changed file by its identity, size and time. Lua's first core reads the
   script for the second in pieces through the read that `sos.read` and `require` also use
-  (`lua_held.c`), drops the handle after two idle seconds and opens by path again. Neither
+  (`script_held.c`), drops the handle after two idle seconds and opens by path again. Neither
   has one handle to test once. So: the run flag is tested at each of those opens; the
   identity both compare gains the owner and the mode, so a file swapped, given away or
   unmarked between two reads stops the script; Lua's read carries "this is the script" and
@@ -857,7 +857,7 @@ First, two steps that store nothing new on the card:
    runner alone may still `reboot` and `poweroff`, so that a scheduled restart keeps
    working. Until step 7 a user can still read the log's files directly; the commands are
    closed first because they are independent. Built: `cron_restart_allowed()` (cron.c) for
-   `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `lua_rights.c` for `core1 stop`,
+   `reboot` and `poweroff`, `cmd_dmesg()`'s own check, and `script_rights.c` for `core1 stop`,
    `core1` and the flag Lua's `sos.reboot` and `sos.dmesg` ask.
 2. **A session kept for root** (§11), and no login without a credential record (§8).
    *Built:* `verified_cb()` in `sshd.c` decides both where the login is verified (a refusal is
@@ -904,11 +904,11 @@ Then:
    files are in the user's staging directory; `cron.tab` is written private.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
-   *Built:* `lua_script_uid()` (`lua_rights.c`) maps the starting shell to a uid, root's, cron's
+   *Built:* `script_uid()` (`script_rights.c`) maps the starting shell to a uid, root's, cron's
    runner's and no shell's to "nobody"; `start_job()` (`lua_host.c`) keeps
    `files_cred_own()` of it as `script_cred` for the job, refusing the start without a record,
-   and every file call core 0 serves for the script is made with it (`lua_held_t.who`,
-   `lua_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
+   and every file call core 0 serves for the script is made with it (`script_held_t.who`,
+   `script_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
    `rm_cwd_within()` take the caller's credential. The fixed credentials outside `src/fs`, 62
    uses, were checked one by one: those that served a script or a typed path took the
    script's or the caller's, the rest name the firmware's own paths (the log, the layout,
@@ -1006,7 +1006,7 @@ Then:
    x is `FS_NOEXEC` ("not marked to run: chmod +x"), one that can't be read `FS_ACCES`
    ("permission denied", which replaces "read-only" in the words). The places that run a file:
    `script_read_at()` (`sh`, a script's `sh`, cron's script lines and the boot script, tested
-   again at each line), Lua's `lua_held_read_id()` with the `run` flag (each read of a loaded
+   again at each line), Lua's `script_held_read_id()` with the `run` flag (each read of a loaded
    script; the mark carries the owner and mode, so a file given away or re-marked meanwhile is
    `file_changed`), `lua_host.c`'s `may_run()` (at `lua`, `lua -b`, cron's `lua` and the autorun
    at boot, which logs why it didn't start) and `cron_port_may_run()` (at `cron add`; the table
@@ -1035,7 +1035,7 @@ Then:
    with its ext4 twin).
    *Host tests:* `test_fs_layer.c` (every file mode by every class of caller, directories, search
    on each directory on the way, the execute words, sticky, owner calls), `test_script_fs.c`
-   (the execute flag and the identity at each line; any path resolves), `test_lua_held.c` (the
+   (the execute flag and the identity at each line; any path resolves), `test_script_held.c` (the
    run read and its mark), `test_cron_file.c` (the runner's test of a script), `test_cron.c`,
    `test_mail_cmd.c` (add, sent and remove as users), `test_user_cmd.c` (`config reset`), and the
    suites whose fixtures now belong to the user they run as (`tests/fs_own.h`). *Compiled only,

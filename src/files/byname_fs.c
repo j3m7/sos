@@ -15,7 +15,7 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_rights.h"
+#include "script/script_rights.h"
 #endif
 #include "fs/fs.h"
 #include "shell/byname.h"
@@ -109,12 +109,12 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
 
 // May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
 // lua_host.c, script_fs.c). A Lua script's is the one it runs as, "nobody" for root's shell
-// (lua_script_uid()), so what root can run by name is what its Lua can read and execute; a shell
+// (script_uid()), so what root can run by name is what its Lua can read and execute; a shell
 // script's is the caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
 #if SOS_HAVE_LUA
-    const fs_cred_t *who = kind == BYNAME_LUA ? files_cred_own(lua_script_uid(l->sh)) : l->who;
+    const fs_cred_t *who = kind == BYNAME_LUA ? files_cred_own(script_uid(l->sh)) : l->who;
 #else
     if (kind == BYNAME_LUA)                 // no Lua in this build: a Lua app can't run at all
         return false;
@@ -184,7 +184,7 @@ static bool no_card(void) {
 }
 
 byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize,
-                           lua_opts_t *opts, char *msg, size_t msize) {
+                           script_opts_t *opts, char *msg, size_t msize) {
     if (!sh || !word || (!strchr(word, '/') && !byname_name_ok(word)))
         return BYNAME_NOT;                      // not a name: the card isn't looked at
     if (no_card())

@@ -20,7 +20,7 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
-#include "lua/lua_rights.h"
+#include "script/script_rights.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -50,8 +50,8 @@ const fs_cred_t *files_cred(const shell_t *s) {
     const fs_cred_t *c = files_cred_own(s->uid);
     return c ? c : &FS_USER;
 }
-// lua_rights.c's rule: a script runs as its starter's user, root's as "nobody".
-uint16_t lua_script_uid(const shell_t *s) {
+// script_rights.c's rule: a script runs as its starter's user, root's as "nobody".
+uint16_t script_uid(const shell_t *s) {
     return s->uid == SHELL_UID_ROOT ? SHELL_UID_NOBODY : s->uid;
 }
 

@@ -4,6 +4,9 @@ Lua 5.5 (`lib/lua`) runs on the second core, so a script can compute flat out wi
 the main loop on core 0. Core 1 only computes. Anything that touches the system (the card, the
 log, the clock, a shell) is a request that core 0 answers.
 
+The files that name no language are in `src/script` (its README lists them): `script_held.c`,
+`script_rights.c` and others below.
+
 ```
 core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   interpreter, `sos` library  ──req──►  lua_host_poll(): one request per pass
@@ -26,7 +29,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 - **Core 0 takes nothing from core 1 on trust.** It copies a request once (`req_take()`), works on
   the copy, and bounds lengths and strings, those in the payload too (`req_text()`). The one pointer
   it follows is the body of a `sos.http` request, checked with `core1_owns()`; the rest of that
-  request is packed into the payload (`lua_http_ask.c`).
+  request is packed into the payload (`script_http_ask.c`).
 - **Memory:** the mailbox's 4 KB payload and the output ring are one heap block (`lua` in
   `mem`), allocated by core 0 when a script starts and freed when it has ended. Core 0 sets the
   pointers before it starts the job and clears them only after core 1 has reported it done, so
@@ -112,10 +115,10 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   only what core 1 had written when it started: core 1 refills the buffer as it's drained, so
   "until it's empty" would never end with a script printing in a loop. At most 10 lines a second
   are logged; the rest are counted and reported. `core1` and `core1 stop` work on whatever runs, and `core1 stop` and the path and arguments `core1`
-  shows are for the script's starter and root (`lua_may_control()`, lua_rights.c: `start_job()`
+  shows are for the script's starter and root (`script_may_control()`, script_rights.c: `start_job()`
   records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
   the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `script_cred`
-  (permissions.md §8): `files_cred_own(lua_script_uid(sh))`, the starter's record with root's,
+  (permissions.md §8): `files_cred_own(script_uid(sh))`, the starter's record with root's,
   a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
   goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
@@ -125,7 +128,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
 - **The gate** (docs/design/groups.md §5): `start_job()` first asks `gate_refusal()`, for every
   start (`lua <file>`, `-e`, the prompt, `-b`, cron's tasks through `lua_host_start_bg()`, the
   boot's autorun, and a script run by name, which is a `lua <file>` line): the starter's
-  credential, `files_cred_of(lua_gate_uid(sh, bg_uid))` (lua_rights.c; never the script's, which
+  credential, `files_cred_of(script_gate_uid(sh, bg_uid))` (script_rights.c; never the script's, which
   is "nobody" for root's), must execute `/sys/bin/lua` (`stage_gate_allows()`, files/stage.c):
   `lua: not allowed (ls -l /sys/bin/lua)`. No card, not adopted, no file or one that can't be
   read: root only, the refusal saying why.
@@ -144,7 +147,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   normal restart doesn't count as a crash, so `/var/lua/autorun.lua` runs again, and without the wait a
   script that reboots at once would loop. It, like `sos.dmesg` (`serve_info()`), is for a
   script "started by root's schedule or the boot" only: `start_job()` sets `sched_started` from
-  `lua_started_by_schedule_or_boot()` (a start with no shell, cron's Lua task or autorun, or
+  `script_started_by_schedule_or_boot()` (a start with no shell, cron's Lua task or autorun, or
   from cron's runner), and any other script gets an error (permissions.md §8, §10; step 8
   will ask the entry's owner instead).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
@@ -191,7 +194,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
   root types, not for code it runs. A script file is run only if its credential may run it
   (read and execute: `FS_O_EXEC`): `may_run()` in `lua_host.c` tests it at the command or the
-  task, and each read of the load (`lua_held_read_id()` with `run` set, and the mark carrying
+  task, and each read of the load (`script_held_read_id()` with `run` set, and the mark carrying
   the owner and mode) tests it again, so a file unmarked or given away while it loads is
   refused. The boot script and a root entry's Lua script are tested as "nobody"; a user's entry's script as that user. Once the script's shell is gone,
   its requests change nothing.
@@ -211,15 +214,15 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 `sdcard_info()`.
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
-2) as the script, `script_cred` (above): `lua_held.c` takes it in `lua_held_t.who`,
-`lua_hash_file()` and `samepath_move()` as an argument, and every call is tested by the layer with
+2) as the script, `script_cred` (above): `script_held.c` takes it in `script_held_t.who`,
+`script_hash_file()` and `samepath_move()` as an argument, and every call is tested by the layer with
 it; nothing on core 1 calls the layer. Results are worded by
 `fs_strerror()`.
 
 `sos.list` and `sos.dir` (#990) are built by **`lua_dir.c`** (pure Lua C API, tested on the host
-over `lua_held.c` on the layer's card in memory and over ext4: `tests/test_lua_dir.c`) on a page
+over `script_held.c` on the layer's card in memory and over ext4: `tests/test_lua_dir.c`) on a page
 function `lua_core1.c` gives it: one `LR_LIST` each. A page goes on from a *place* in the
-directory (`fs_dir_tell()` after the last entry, `lua_held_list()`), carried by core 1 with the
+directory (`fs_dir_tell()` after the last entry, `script_held_list()`), carried by core 1 with the
 directory's identity (`fs_dir_id()`), so a loop that removes entries skips none and nested loops
 each keep their own. A directory opened again (after idle, another request, the other loop of a
 nested pair) goes to its place with `fs_dir_seek()` (over FatFs it was `ffx_dir_seek()`, SOS's
@@ -229,7 +232,7 @@ bits of `fs_dir_tell()` in the request (over ext4 it is a hash key, docs/design/
 one the layer refuses ends the listing. `sos.dir`'s iterator is
 the `for`'s to-be-closed value: a loop ended early sends `LR_DIR_CLOSE`, which closes core 0's
 directory if it is that one. Core 0 keeps the directory open across an `LR_REMOVE` of one of its
-entries (`lua_held_is_child()`).
+entries (`script_held_is_child()`).
 
 ## Pipes: `sos.stdin`, `lua_stdin.c`
 
@@ -290,7 +293,7 @@ entries (`lua_held_is_child()`).
   too. As a background job of the shell (`lua ask.lua &`) the question is the job's, kept for
   `fg` (docs/design/jobs.md §3.4).
 
-## A full screen: `sos.screen`, `lua_screen.c`, `lua_screen_view.c`
+## A full screen: `sos.screen`, `lua_screen.c`, `script_screen_view.c`
 
 `sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
 
@@ -308,7 +311,7 @@ entries (`lua_held_is_child()`).
   (`edit/fshost.h`). The view's step answers the script's requests as `lua_step()` does
   (`lua_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
   terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
-  a key, its time or the script stopping. `lua_screen_view.c` (pure, host tested with the Lua side
+  a key, its time or the script stopping. `script_screen_view.c` (pure, host tested with the Lua side
   in `tests/test_lua_screen.c`) keeps each row's bytes (a heap block a row, grown as needed),
   renders them for the frame driver (`edit/screen.h`), with the attributes as SGR switches and
   the row cut short rather than outgrow the row scratch, and queues the keys, a character past
@@ -324,11 +327,11 @@ entries (`lua_held_is_child()`).
   background of its shell. `serve()` leaves every other screen request to the view while it is
   open, untouched (a draw's length is the view's to read).
 
-## Board health: `lua_info.c`, `lua_health.c`
+## Board health: `lua_info.c`, `script_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`
-are one request, `LR_INFO`, with the table's number (`lua_health_table_t`) in `offset`. Core 0
-(`lua_health_fill()`) writes the table into the request's data as `lua_info.h` records: named
+are one request, `LR_INFO`, with the table's number (`script_health_table_t`) in `offset`. Core 0
+(`script_health_fill()`) writes the table into the request's data as `lua_info.h` records: named
 integers, floats, booleans and strings, and nested tables up to 4 deep. Core 1
 (`lua_info_push()`) turns them into one Lua table. So a new table needs code on core 0 only, and
 the format is tested on the host (`tests/test_lua_info.c`). Each table is read without waiting
@@ -342,7 +345,7 @@ overwritten), with the cursor after the last one and `more`; core 1 asks again f
 while `more` is set (at most 8 pages) and joins the pages into one list.
 
 `sos.health` is `LR_INFO` too (`LH_HEALTH`): core 0 writes the self-checks' latest results with
-`lua_health_table()` (`lua_health_table.c`, pure C over `core/health.h`'s registry, tested on
+`script_health_table()` (`script_health_table.c`, pure C over `core/health.h`'s registry, tested on
 the host in `tests/test_health.c`). It only reads results; no check is run for a script. Like
 `sos.dmesg` it comes in pages: `lua_req.arg` is the first check's index, core 0 writes the checks
 that fit with `next` and `more`, and core 1 asks again while `more` is set and joins the lists
@@ -365,7 +368,7 @@ conversions, so core 1 needs neither newlib's `strftime` nor its time zone code.
 against the host's `strftime()` over years 1 to 9999 (`tests/test_lua_date.c`). `sos.clock` is a
 health table (`LH_CLOCK`) from `timesync_info()`.
 
-## Hashes: `lua_hash.c`, `lua_codec.c`
+## Hashes: `script_hash.c`, `script_codec.c`
 
 `sos.hash`, `sos.hmac` and `sos.hashfile` run on core 0 (`LR_HASH`), not core 1: wolfCrypt is built with
 `WOLFSSL_SMALL_STACK`, so SHA's transform takes its buffer from `XMALLOC`, which goes to the TLS
@@ -374,17 +377,17 @@ connections. Core 1 streams the key and message in 4 KB requests (begin, update.
 core 0 keeps one context (from the heap, `lua` in `mem`), freed after the final step, by the next
 begin, or when the script ends.
 
-`sos.hashfile` is the same request with a step of its own (`LUA_HASH_FILE`, the path in
+`sos.hashfile` is the same request with a step of its own (`SCRIPT_HASH_FILE`, the path in
 `lua_req.path`): core 0 opens the file the first time (`files_hold()`, so the card isn't
 formatted or unmounted under it), then each request reads and hashes 4 KB pieces through
 `lua_job.data` for up to 20 ms (`HASH_FILE_STEP_US`, `sums.c`'s step) and answers the bytes hashed,
 0 at the end. The bytes never go to core 1. Core 1 checks for Ctrl-C between requests; a hash
 left unfinished keeps its file open until the next begin, the end of the prompt line, or the
-end of the script (`lua_hash_drop()`). Hex and base64 (`lua_codec.c`) are pure C on core 1. Tested on the
-host: `tests/test_lua_hash.c` (FIPS 180, RFC 2202 and RFC 4231 vectors, with the host wolfCrypt;
+end of the script (`script_hash_drop()`). Hex and base64 (`script_codec.c`) are pure C on core 1. Tested on the
+host: `tests/test_script_hash.c` (FIPS 180, RFC 2202 and RFC 4231 vectors, with the host wolfCrypt;
 the file step over a card in memory, through the file layer: pieces, the time budget, errors,
 the file released)
-and `tests/test_lua_codec.c`.
+and `tests/test_script_codec.c`.
 
 ## JSON: `lua_json.c`
 
@@ -416,7 +419,7 @@ against the Lua rounded with `string.pack("f")`, the error messages, and the sto
 function); the host's SSE single precision and the M33's FPU both round IEEE singles to nearest, so
 they agree on numbers in the normal range.
 
-## Network: `lua_net.c`
+## Network: `script_net.c`
 
 `sos.wifi.scan`, `sos.net.resolve` and `sos.ping` take a while, so like `sos.http` they stay
 pending (`LR_SCAN`, `LR_RESOLVE`, `LR_PING`) and are served from the main loop only, a step per
@@ -437,6 +440,9 @@ is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
 
 - **Output:** it sends Lua's own output (`lua_writestring`) to the output ring buffer
   (`sos_lua_write()`), since stdio isn't usable on core 1.
+- **Integers to text** (`lua_integer2str`, for `tostring`, `..`, `table.concat`, `print`): by
+  `lua_inttext.c`, which is faster than `snprintf` and leaves more of the flash cache to the rest
+  of the loop. `string.format` and floats still go through `snprintf`.
 - **Errors:** scripts get errors back as return values, so Lua's own error printing is
   dropped.
 - **C stack:** it limits nested C calls (`LUAI_MAXCCALLS` 20) to fit core 1's stack. Only
