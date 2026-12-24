@@ -2911,16 +2911,19 @@ static bool show_step(shell_t *sh, void *arg, bool cancel) {
         show_end(sh, e, false);
         return false;
     }
-    int space = shell_write_space(sh);  // up to SHOW_PASS a step, in pieces of the buffer
+    // Up to SHOW_PASS a step, in pieces of the buffer. "\n" goes out as "\r\n", and with a reader
+    // that has stopped, what doesn't fit is lost: a piece is half of what's left, and counted.
+    int space = shell_write_space(sh);
     size_t left = space > 0 ? (size_t)space : 0;
     if (left > SHOW_PASS)
         left = SHOW_PASS;
     bool took = false;
-    while (left && h->len) {
+    while (left >= 2 && h->len) {
         char buf[256];
-        size_t n = holdbuf_get(h, buf, left < sizeof(buf) ? left : sizeof(buf));
+        size_t n = holdbuf_get(h, buf, left / 2 < sizeof(buf) ? left / 2 : sizeof(buf));
         shell_write(sh, buf, n);
-        left -= n;
+        for (size_t i = 0; i < n; i++)
+            left -= buf[i] == '\n' ? 2 : 1;
         took = true;
     }
     if (took)
