@@ -58,9 +58,11 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
 
 - A mount waits at most 7 s for a card that has stopped answering (`sd: the card kept the board
   waiting 7 s: not waited for any longer`), so that such a card doesn't reset the board, at boot
-  above all. While it stays in, the log writer's retry holds the loop for up to those 7 s once a
-  minute. The log then has a line for each read that failed, not that the mount did: take the
-  card out.
+  above all. While it stays in, the log writer's retry holds the loop for up to 2 s once a
+  minute, and for up to 7 s every 10 minutes: take the card out. A card that works again, or
+  another one put in, is mounted at the next retry; an unusually slow one can take 10 minutes.
+  `sd mount` tries at once, with all 7 s. The log has a line for each read of a retry that
+  failed, not that the mount did.
 - A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
   reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
