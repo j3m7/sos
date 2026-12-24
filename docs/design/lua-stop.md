@@ -2,7 +2,8 @@
 
 Status (2026-12-01): final, decided by the Reviewer (the user left this one to them): build A
 (§3A) with a copied, patched `lstrlib.c` (§5), built in PR #634 (the copy is now
-`src/lua/lstrlib_sos.c`, on Lua 5.5 since #1144); #483 is closed; B is parked. Part of #415 (the Lua
+`src/lua/lstrlib_sos.c`, on Lua 5.5 since #1144); #483 is closed; B was parked, and since
+2026-12-24 a reset of core 1 is built on the Plus 2 W, as lua-arena.md §5.7 has it. Part of #415 (the Lua
 security model); audit F005.
 
 *Since card-jobs.md §3 (the core 1 runner):* `lua_job.cancel` is the runner's stop flag

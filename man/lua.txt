@@ -200,6 +200,12 @@ DESCRIPTION
         lua -m 4M big.lua   in PSRAM, 4 MB
         lua -s fast.lua     in the heap (SRAM), 64 KB
 
+    If the C code under a script crashes there, which is a bug in SOS, only the
+    script ends ('lua: big.lua stopped: bad memory access at 0x...'); 'dmesg'
+    has the details, and 'health' warns until the next boot. A script that
+    ignores Ctrl-C or 'lua stop' for 10 s is cut off. On a Pico 2 W a crash
+    resets the board, and such a script runs until its call returns.
+
     PSRAM is slower: a script runs slower in it, and while it runs the rest
     of the system slows too, as both cores share the PSRAM's cache. So use
     -s for a small script that has to be fast. -s in the heap takes from

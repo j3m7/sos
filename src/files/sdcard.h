@@ -33,7 +33,8 @@ bool sdcard_mount(shell_t *sh);
 
 // Mount the card if it isn't, quietly (no log lines if there's none): for retrying every so
 // often (the log files do). Not after `sd unmount` or a card job, until `sd mount`: the card may
-// be on its way out. Not during a card job either. True if a card is mounted.
+// be on its way out. Not during a card job either. A card that kept the last try waiting is given 2 s
+// here, and the 7 s of any other mount only every 10 minutes. True if a card is mounted.
 bool sdcard_mount_retry(void);
 
 // `user add` has made a user: their home and staging directory on the card mounted now, if it is
