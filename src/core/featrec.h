@@ -39,7 +39,8 @@ enum {
     FEATREC_WG_PREFIX = 7,
     FEATREC_WG_KEEPALIVE = 8,
     FEATREC_WG_FLAGS = 9,                   // bit 0: on; the others are kept as they are
-    // The next free one: 10.
+    FEATREC_HTTPD_ON = 10,                  // the web server at boot (httpd/httpd.c): 1 byte, 1
+    // The next free one: 11.
 };
 
 typedef struct {

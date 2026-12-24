@@ -28,7 +28,7 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 5 | Who may read | **Taken:** anyone who can reach the board. No limit on clients |
 | 6 | HTTPS | **Taken:** not now; the HTTP code sits on a transport interface so that it can be added (§10) |
 | 7 | Build option | **Taken:** `SOS_FEATURE_HTTPD`, wired as `MAIL` and `LUA` are (§11) |
-| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 7 bytes left (§8) |
+| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record is nearly full (§8) |
 | 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
 | 11 | Open files | **This note's:** the file being sent stays open but gives way to anyone (§6) |
@@ -313,10 +313,12 @@ the console noticeably, and step 2 measures that.
 
 ## 8. Settings
 
-**In the sealed record, one byte: start at boot** (`httpd_on`, u8, tag 38; no
-schema bump, as tags 24 to 33 and 37). It costs 5 bytes. With the clocks' settings
-([clocks.md](clocks.md) §8) the longest payload is 4,025 of 4,032 bytes, so 7 are left. #1441 also wanted the
-system directory and the rules file's path there; one path of 32 characters would take 36.
+**In the feature record, one byte: start at boot** (`core/featrec.h`, tag 10). That record holds
+settings of single features, because the configuration's is nearly full: the user chose it for this
+one on 2026-12-23. It is sealed under the owner secret, so a board that isn't set up can't save the
+setting, and `httpd on` says so. When the record can't be read at boot, the server stays off and
+the log says why. Another feature's fields stay as they are (`featstore_change()`). `config reset` erases it. #1441 also wanted the system directory and the rules file's path
+in flash.
 
 They are constants in `core/cardpaths.h` instead:
 
@@ -324,7 +326,7 @@ They are constants in `core/cardpaths.h` instead:
 - `/var/conf/httpd.conf`. `/var/conf` is root's alone.
 
 Nothing is lost in safety: only root can change either place, as only root can change the
-settings. The tag exists in builds without the server too, so a board keeps its setting across
+settings. Builds without the server keep the field, so a board keeps its setting across
 images.
 
 **The rules file (step 4)** is read at start and by `httpd reload`. A file with an error is
@@ -437,7 +439,7 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 
 ## 14. What this changes in other notes
 
-- **config-format.md:** tag 38 and the new longest payload (step 3).
+- **config-format.md:** tag 38 is retired (step 3).
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
 - **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).

@@ -8,7 +8,6 @@
 
 #include "test.h"
 
-#include "core/settings.h"
 #include "httpd/httpd.h"
 #include "httpd/httpd_cmd.h"
 #include "httpd_card.h"
@@ -45,16 +44,15 @@ void shell_job_failed(shell_t *sh) {
     failed = true;
 }
 
-static sos_config_t config;
-sos_config_t *settings(void) { return &config; }
+static bool boot;
 static int saves;
-static bool save_fails;
-void shell_save_settings(shell_t *sh) {
+static const char *save_why;
+bool httpd_at_boot(void) { return boot; }
+const char *httpd_set_at_boot(bool on) {
     saves++;
-    if (save_fails) {
-        shell_eprintf(sh, "not saved\n");
-        shell_job_failed(sh);
-    }
+    if (!save_why)
+        boot = on;
+    return save_why;
 }
 
 static bool running;
@@ -117,37 +115,41 @@ TEST(start_and_stop) {
 TEST(on_and_off) {
     changes = 0;
     CHECK(strstr(type(&alice, "on", NULL), "needs root") != NULL);
-    CHECK(failed && !running && !config.httpd_on && !saves);
+    CHECK(failed && !running && !boot && !saves);
     CHECK(!strcmp(type(&root, "on", NULL), "httpd: on, on port 80\n"));
-    CHECK(!failed && running && config.httpd_on == 1);
+    CHECK(!failed && running && boot);
     CHECK(saves == 1 && changes == 1);
     CHECK(strstr(type(&alice, NULL, NULL), "; starts at boot\n") != NULL);
     CHECK(strstr(type(&alice, "off", NULL), "needs root") != NULL);
-    CHECK(running && config.httpd_on && saves == 1);
+    CHECK(running && boot && saves == 1);
     // `stop` and `start` are for now only.
     type(&root, "stop", NULL);
-    CHECK(!running && config.httpd_on == 1);
+    CHECK(!running && boot);
     CHECK(!strcmp(type(&alice, NULL, NULL), "not running, starts at boot\n"));
     type(&root, "start", NULL);
     CHECK(running && saves == 1);
     CHECK(!strcmp(type(&root, "on", NULL), "httpd: on, on port 80\n"));    // running already
     CHECK(running && !failed);
     CHECK(!strcmp(type(&root, "off", NULL), "httpd: off\n"));
-    CHECK(!failed && !running && !config.httpd_on && saves == 3);
+    CHECK(!failed && !running && !boot && saves == 3);
     CHECK(strstr(type(&root, "on", "now"), "usage:") != NULL);
-    CHECK(!config.httpd_on && saves == 3);
+    CHECK(!boot && saves == 3);
     // It can't start now: the setting is kept for the next boot.
     start_why = "the Wi-Fi chip isn't working";
     CHECK(!strcmp(type(&root, "on", NULL),
                   "httpd: on, but not started now: the Wi-Fi chip isn't working\n"));
-    CHECK(failed && !running && config.httpd_on);
+    CHECK(failed && !running && boot);
     start_why = NULL;
-    // Not saved: said, and `off` stops it all the same.
+    // Not saved: `off` stops it all the same, `on` changes nothing.
     running = true;
-    save_fails = true;
-    CHECK(!strcmp(type(&root, "off", NULL), "not saved\nhttpd: off\n"));
-    CHECK(failed && !running && !config.httpd_on);
-    save_fails = false;
+    save_why = "no room";
+    CHECK(!strcmp(type(&root, "off", NULL),
+                  "httpd: not saved: no room\nhttpd: stopped until the next boot\n"));
+    CHECK(failed && !running && boot);
+    boot = false;
+    CHECK(!strcmp(type(&root, "on", NULL), "httpd: not saved: no room\n"));
+    CHECK(failed && !running && !boot);
+    save_why = NULL;
 }
 
 TEST(status) {

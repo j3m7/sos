@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "core/heaptag.h"
-#include "core/settings.h"
 #include "httpd/httpd.h"
 #include "httpd/httpd_file.h"
 #include "httpd/httpd_path.h"
@@ -21,7 +20,7 @@ void httpd_help(shell_t *sh) {
 }
 
 static void status(shell_t *sh) {
-    const char *boot = settings()->httpd_on ? "starts at boot" : "doesn't start at boot";
+    const char *boot = httpd_at_boot() ? "starts at boot" : "doesn't start at boot";
     if (!httpd_running()) {
         shell_printf(sh, "not running, %s\n", boot);
         return;
@@ -87,14 +86,22 @@ static void check(shell_t *sh, const char *target) {
     heap_release(HEAP_HTTP, f);
 }
 
-// `on` and `off`: the setting, and the server now. A setting that isn't saved is said, fails the
-// command and holds until a reboot (shell_save_settings()); the server follows it all the same,
-// so that `off` always stops it.
+// `on` and `off`: the setting, and the server now. If it can't be saved, `on` changes nothing and
+// `off` still stops the server.
 static void at_boot(shell_t *sh, bool on) {
-    settings()->httpd_on = on;
-    shell_save_settings(sh);
+    const char *why = httpd_set_at_boot(on);
+    if (why) {
+        shell_eprintf(sh, "httpd: not saved: %s\n", why);
+        shell_job_failed(sh);
+        if (on)
+            return;
+        if (httpd_running())
+            shell_log_change(sh, "httpd: stopped");
+        httpd_stop();
+        shell_eprintf(sh, "httpd: stopped until the next boot\n");
+        return;
+    }
     shell_log_change(sh, "httpd: %s", on ? "on" : "off");
-    const char *why = NULL;
     if (on)
         why = httpd_start();            // NULL too if it runs already
     else

@@ -148,7 +148,7 @@ reset. The fixed list, tested in advance, is the guard against that.
 
 ## 8. The record
 
-Tag 39 is `sd`, 40 to 42 are `sys`, `psram` and `wifi` (38 is the web server's, [httpd.md](httpd.md) §8):
+Tag 39 is `sd`, 40 to 42 are `sys`, `psram` and `wifi` (38 is retired):
 
 | Field | Stored as | Bytes |
 |---|---|---|
@@ -156,8 +156,8 @@ Tag 39 is `sd`, 40 to 42 are `sys`, `psram` and `wifi` (38 is the web server's, 
 | `psram`, `wifi` | u8 each: whole MHz, 0 for the default | 10 |
 | `sd` | u16: tenths of a MHz, 0 for the default | 6 |
 
-The longest record was 3,999 of 4,032 bytes before these, and is 4,020 with them. The web
-server's field makes it 4,025: 7 stay free. The next setting after this needs room made first, most simply from the 1,024
+The longest record was 3,999 of 4,032 bytes before these, and is 4,020 with them. 12 stay
+free. The next setting after this needs room made first, most simply from the 1,024
 bytes kept for unknown fields. No schema bump: older firmware carries the fields, as it did for
 groups.
 

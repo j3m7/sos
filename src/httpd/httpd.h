@@ -18,7 +18,12 @@ const char *httpd_start(void);
 void httpd_stop(void);
 bool httpd_running(void);
 void httpd_poll(void);
-// Once at boot, after the Wi-Fi chip's driver: starts it if the setting (`httpd on`) says so.
+
+// Whether it starts at boot (`httpd on`), kept in the feature record (core/featstore.h). Setting it
+// starts and stops nothing. NULL, or why it wasn't saved: it is then as it was.
+bool httpd_at_boot(void);
+const char *httpd_set_at_boot(bool on);
+// Once at boot, after featstore_init() and the Wi-Fi chip's driver: starts it if that says so.
 void httpd_boot(void);
 
 typedef struct {
