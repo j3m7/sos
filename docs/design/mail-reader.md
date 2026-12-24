@@ -7,6 +7,8 @@ email-mime.md (render), email-send.md (drafts, send) and psram.md (heap classes)
 are from the audit of 2026-12-16 (mail-heap-audit report §7; `sizeof` of the Release build, so
 measured; the rest marked *est.*).
 
+Phase 2 (folders, tags, limit) is proposed in [mail-reader-2.md](mail-reader-2.md).
+
 Goal: `mail` with no arguments opens a list of the messages on the card, newest first; Enter reads
 one; the keys triage, reply, write and sync, each doing what the `mail` subcommand of the same
 name does. The reader adds no mail logic: it is a view over the card's state and index and a driver
