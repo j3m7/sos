@@ -35,6 +35,7 @@ typedef struct {
     updrules_find_t record, version;
     updrules_key_t key;
     updrules_kind_t kind;
+    bool no_memory;                     // the signature couldn't be checked
     fs_file_t f;
     fs_err_t err;                       // of the last read that failed
     slot_id_t to;
@@ -140,8 +141,10 @@ static bool kind(void *ctx) {
 }
 
 static bool signature(void *ctx, const updimg_t *img) {
-    (void)ctx;
-    return k256_verify(img->pubkey, img->sig, img->hash);
+    job_t *j = ctx;
+    k256_result_t r = k256_verify(img->pubkey, img->sig, img->hash);
+    j->no_memory = r == K256_FAILED;
+    return r == K256_GOOD;
 }
 
 static const updwrite_ops_t ops = {
@@ -168,7 +171,7 @@ static const char *why(const job_t *j, updwrite_result_t r) {
     case UPDWRITE_HASH:
         return "damaged: its hash is wrong";
     case UPDWRITE_SIGNATURE:
-        return "its signature is wrong";
+        return j->no_memory ? "out of memory for checking its signature" : "its signature is wrong";
     case UPDWRITE_FILE:
         return j->err == FS_OK ? "the file is shorter than it was" : fs_strerror(j->err);
     case UPDWRITE_CHANGED:

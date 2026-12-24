@@ -4,7 +4,8 @@
 // Writing an image into the idle update slot (docs/design/ota.md §4), a sector per step. The file
 // is read through and checked before anything is erased. The slot's first sector is then erased
 // first and written last, after everything else has been read back from flash and found to be what
-// was checked: until then the boot ROM finds no image there, whenever the power goes.
+// was checked: until then the boot ROM starts nothing from there, whenever the power goes. (In the middle of that
+// last write the blocks can already be found, but not the hash they give.)
 //
 // Pure: the file, the flash, the hash and the question whose signature counts are the caller's
 // (update_board.c, and the host test's, which cuts the power at every point).
@@ -34,8 +35,8 @@ typedef struct {
     bool (*hash_end)(void *ctx, uint8_t hash[32]);
     // Whether this image's key, or its having none, is accepted (§8). Asked first.
     bool (*key)(void *ctx, const updimg_t *img);
-    // The whole file, in order, and then whether what it says it is (its SOS-UPDATE record) is
-    // for this board.
+    // The hashed bytes, in order, and then whether what they say the image is (its SOS-UPDATE
+    // record) is for this board. Never the bytes after them, which no signature covers.
     void (*scan)(void *ctx, const uint8_t *buf, uint32_t len);
     bool (*kind)(void *ctx);
     // Whether img->sig is img->pubkey's signature over img->hash, which is the file's hash. Asked
@@ -65,7 +66,7 @@ typedef struct {
     uint32_t size, limit;
     updimg_t img;
     updimg_result_t why;
-    bool erased;                        // the slot was touched
+    bool erased;                        // the slot's first sector was
     int state;
     uint32_t at;                        // how far the state has come, in the file
     uint8_t first[UPDWRITE_SECTOR];     // the first sector, held back

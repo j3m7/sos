@@ -32,6 +32,8 @@ static uint32_t change_byte;
 static bool key_ok, kind_ok, sig_ok;
 static int keys_asked, sigs_asked;
 static uint32_t scanned;
+static updwrite_t job;
+static bool change_back;                // ... and is as before at the next read
 
 // Not SHA-256: enough to see any change.
 static uint32_t h[8];
@@ -86,6 +88,8 @@ static bool file_read(void *c, uint32_t at, uint8_t *p, uint32_t n) {
     if (reads == change_at)
         img[change_byte] ^= 1;
     memcpy(p, img + at, n);
+    if (reads == change_at && change_back)
+        img[change_byte] ^= 1;
     return true;
 }
 static bool key(void *c, const updimg_t *u) { (void)c; (void)u; keys_asked++; return key_ok; }
@@ -101,7 +105,7 @@ static void scan(void *c, const uint8_t *b, uint32_t n) {
     CHECK(change_at || !memcmp(b, img + scanned, n));
     scanned += n;
 }
-static bool kind(void *c) { (void)c; CHECK_EQ(scanned, len); return kind_ok; }
+static bool kind(void *c) { (void)c; CHECK_EQ(scanned, job.img.hashed); return kind_ok; }
 static const updwrite_ops_t ops = {file_read, flash_write, flash_read, hash_start, hash_add,
                                    hash_end, key, scan, kind, signature};
 
@@ -143,8 +147,6 @@ static bool starts(void) {
     hashed_bytes = count;
     return ok;
 }
-
-static updwrite_t job;
 
 static updwrite_result_t run(void) {
     updwrite_start(&job, &ops, NULL, len, SLOT);
@@ -258,7 +260,8 @@ TEST(failures_leave_nothing_to_start) {
         setup(12000, 1);
         fail_write = n;
         CHECK_EQ(run(), UPDWRITE_FLASH);
-        CHECK(n == 1 || !starts());             // 1: nothing was erased
+        CHECK_EQ(job.erased, n > 1);
+        CHECK_EQ(starts(), n == 1);             // 1: nothing was erased
     }
     for (int n = 1; n <= all_reads; n++) {
         setup(12000, 1);
@@ -303,10 +306,11 @@ TEST(a_file_that_changes) {
     run();
     int all = reads;
     uint32_t end = len;
-    for (int n = 2; n <= all; n++)
-        for (uint32_t at = 0; at < end; at += 41) {
+    for (int n = 2; n <= 2 * all; n++)          // the second half: for one read only
+        for (uint32_t at = 0; at < end; at += n > all ? 67 : 41) {
             setup(12000, 1);
-            change_at = n;
+            change_back = n > all;
+            change_at = change_back ? n - all : n;
             change_byte = at;
             updwrite_result_t r = run();
             if (r == UPDWRITE_DONE)
@@ -314,6 +318,7 @@ TEST(a_file_that_changes) {
             else
                 CHECK_EQ(starts(), !job.erased);
         }
+    change_back = false;
 }
 
 static void old_image(void) {                   // what the slot held: another whole image

@@ -20,7 +20,8 @@ static bool same_kind(const uint8_t *image) {
 }
 
 // What a slot that isn't running holds. Its first sector is erased first and written last, so a
-// slot with nothing there holds no image, whatever comes after.
+// slot with nothing there holds no image, whatever comes after. (After a power cut in the middle of
+// that last write this can name an image that the boot ROM refuses for its hash.)
 static void show_other(shell_t *sh, slot_id_t slot) {
     const uint8_t *image = slot_bytes(slot);
     const uint8_t *pubkey;

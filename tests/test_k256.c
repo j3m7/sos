@@ -6,6 +6,8 @@
 
 #include "core/k256.h"
 
+#include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <openssl/bn.h>
@@ -16,6 +18,9 @@
 #include <openssl/obj_mac.h>
 #include <openssl/param_build.h>
 #include <openssl/rand.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/memory.h>
 
 #include "test.h"
 
@@ -103,7 +108,7 @@ static BIGNUM *random_scalar(void) {
 }
 
 static void both(const uint8_t pub[64], const uint8_t sig[64], const uint8_t hash[32], bool want) {
-    CHECK_EQ(k256_verify(pub, sig, hash), want);
+    CHECK_EQ(k256_verify(pub, sig, hash), want ? K256_GOOD : K256_BAD);
     CHECK_EQ(theirs(pub, sig, hash), want);
 }
 
@@ -199,7 +204,7 @@ TEST(numbers_out_of_range) {
     BN_one(t);
     CHECK(EC_POINT_set_compressed_coordinates(group, q, t, 0, bn) == 1);
     point_bytes(q, bad);
-    CHECK(!k256_verify(bad, sig, hash));
+    CHECK_EQ(k256_verify(bad, sig, hash), K256_BAD);
     BN_add(t, t, p);
     put(t, bad);
     both(bad, sig, hash, false);
@@ -291,6 +296,37 @@ TEST(x_above_n) {
     BN_free(i);
 }
 
+// Memory runs out at any of wolfCrypt's allocations: never an answer about the signature.
+static long allocs, fail_at;
+static void *take(size_t len) { return ++allocs == fail_at ? NULL : malloc(len); }
+static void give(void *at) { free(at); }
+static void *again(void *at, size_t len) {
+    return ++allocs == fail_at ? NULL : realloc(at, len);
+}
+
+TEST(without_memory) {
+    BIGNUM *d = random_scalar(), *k = random_scalar();
+    uint8_t pub[64], sig[64], hash[32];
+    random_bytes(hash, 32);
+    key_of(d, pub);
+    sign(d, k, hash, sig);
+    CHECK_EQ(wolfSSL_SetAllocators(take, give, again), 0);
+    for (int bad = 0; bad < 2; bad++) {
+        hash[0] ^= (uint8_t)bad;
+        allocs = fail_at = 0;
+        CHECK_EQ(k256_verify(pub, sig, hash), bad ? K256_BAD : K256_GOOD);
+        long all = allocs;
+        CHECK(all > 100);                       // as on the board, with WOLFSSL_SMALL_STACK
+        for (fail_at = 1; fail_at <= all; fail_at += fail_at < 60 || fail_at > all - 60 ? 1 : 211) {
+            allocs = 0;
+            CHECK_EQ(k256_verify(pub, sig, hash), K256_FAILED);
+        }
+    }
+    CHECK_EQ(wolfSSL_SetAllocators(NULL, NULL, NULL), 0);
+    BN_free(d);
+    BN_free(k);
+}
+
 static void open_curve(void) {
     group = EC_GROUP_new_by_curve_name(NID_secp256k1);
     n = BN_dup(EC_GROUP_get0_order(group));
@@ -299,4 +335,4 @@ static void open_curve(void) {
 }
 
 TEST_MAIN(open_curve(); RUN(signatures); RUN(small_numbers); RUN(numbers_out_of_range);
-          RUN(forged); RUN(x_above_n); BN_free(n); BN_free(p); BN_CTX_free(bn); EC_GROUP_free(group);)
+          RUN(forged); RUN(x_above_n); RUN(without_memory); BN_free(n); BN_free(p); BN_CTX_free(bn); EC_GROUP_free(group);)

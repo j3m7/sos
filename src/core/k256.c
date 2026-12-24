@@ -6,6 +6,8 @@
 
 #include "core/k256.h"
 
+#include <stdbool.h>
+
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/sp_int.h>
 
@@ -218,10 +220,11 @@ static bool verify(work_t *w, const uint8_t pubkey[64], const uint8_t sig[64],
     return !w->err && sp_cmp(sp(&w->sum.x), sp(&w->r)) == MP_EQ;
 }
 
-bool k256_verify(const uint8_t pubkey[64], const uint8_t sig[64], const uint8_t hash[32]) {
+k256_result_t k256_verify(const uint8_t pubkey[64], const uint8_t sig[64],
+                          const uint8_t hash[32]) {
     work_t *w = heap_zalloc(HEAP_NET, sizeof(*w));      // wolfCrypt's tag
     if (!w)
-        return false;
+        return K256_FAILED;
     num_t *all[] = {&w->p, &w->n, &w->r, &w->s, &w->e, &w->u1, &w->u2};
     for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         init(w, all[i]);
@@ -234,6 +237,7 @@ bool k256_verify(const uint8_t pubkey[64], const uint8_t sig[64], const uint8_t 
         init(w, &points[i]->z);
     }
     bool ok = verify(w, pubkey, sig, hash);
+    k256_result_t r = w->err ? K256_FAILED : ok ? K256_GOOD : K256_BAD;
     heap_release(HEAP_NET, w);
-    return ok;
+    return r;
 }

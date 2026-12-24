@@ -11,12 +11,12 @@
 #ifndef SOS_K256_H
 #define SOS_K256_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 // Whether sig (r, s) is the signature of `hash` (SHA-256) by `pubkey` (x, y); big-endian numbers of
-// 32 bytes each. False too for a key that is no point of the curve, or without memory (some 2 KB of
-// heap while it runs).
-bool k256_verify(const uint8_t pubkey[64], const uint8_t sig[64], const uint8_t hash[32]);
+// 32 bytes each. A key that is no point of the curve is K256_BAD. It takes some 4 KB of heap while it
+// runs, most of it in wolfCrypt's many small allocations; without them, K256_FAILED.
+typedef enum { K256_BAD, K256_GOOD, K256_FAILED } k256_result_t;
+k256_result_t k256_verify(const uint8_t pubkey[64], const uint8_t sig[64], const uint8_t hash[32]);
 
 #endif

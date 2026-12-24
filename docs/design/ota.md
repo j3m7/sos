@@ -1,7 +1,9 @@
 # Updating the firmware over the network: design note
 
-Status (2026-12-23): **steps 1 and 2 of §11 are written: SOS runs from a slot, and `update` shows
-both. Nothing installs an update yet.** The trial, confirming and going back were tried on dev-3
+Status (2026-12-24): **steps 1 to 3 of §11 are written: SOS runs from a slot, `update` shows both,
+and `update install` writes an image into the idle one. That is off by default
+(`SOS_UPDATE_INSTALL`), and nothing starts such an image yet: what §4 says of the trial, the saved
+sector and the update record is step 4.** The trial, confirming and going back were tried on dev-3
 with a small test image, SOS in the slots with its own (§10). The note rests on the code (main
 f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source
 (pico-bootrom-rp2350 c6cdb17; file names below are its). One independent review is folded in. A

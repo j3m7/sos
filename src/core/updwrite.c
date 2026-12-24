@@ -59,7 +59,8 @@ static updwrite_result_t read_one(updwrite_t *j) {
         return UPDWRITE_FILE;
     if (h && !j->ops->hash_add(j->ctx, j->buf, h))
         return UPDWRITE_HASH;
-    j->ops->scan(j->ctx, j->buf, n);
+    if (h)
+        j->ops->scan(j->ctx, j->buf, h);
     j->at += n;
     return j->at == j->size ? go(j, VOUCH, 0) : UPDWRITE_MORE;
 }
@@ -76,8 +77,8 @@ static updwrite_result_t vouch(updwrite_t *j) {
 }
 
 static updwrite_result_t erase(updwrite_t *j) {
-    j->erased = true;
-    return j->ops->write(j->ctx, 0, NULL, 0) ? go(j, WRITE, UPDWRITE_SECTOR) : UPDWRITE_FLASH;
+    j->erased = j->ops->write(j->ctx, 0, NULL, 0);
+    return j->erased ? go(j, WRITE, UPDWRITE_SECTOR) : UPDWRITE_FLASH;
 }
 
 // A sector from the file to flash, the trial flag set on the way.

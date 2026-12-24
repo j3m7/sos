@@ -1361,8 +1361,8 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
 
-    # src/core/k256.c: an image's signature, against OpenSSL's. With wolfCrypt's big numbers as the
-    # board has them, 32-bit digits included.
+    # src/core/k256.c: an image's signature, against OpenSSL's. With wolfCrypt's big numbers built
+    # as for the board (32-bit digits, WOLFSSL_SMALL_STACK), but for its Cortex-M assembly.
     add_library(wolfcrypt_sp_host STATIC ${WOLFSSL_ROOT}/wolfcrypt/src/sp_int.c)
     target_compile_definitions(wolfcrypt_sp_host PUBLIC WOLFSSL_SP_MATH_ALL SP_INT_BITS=4096
         SP_WORD_SIZE=32 HAVE_ECC WC_NO_HARDEN)
