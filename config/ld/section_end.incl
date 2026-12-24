@@ -42,4 +42,12 @@ SECTIONS
     ASSERT(SIZEOF(.scratch_x) == 0 && SIZEOF(.scratch_y) == 0,
            "something is placed in SCRATCH_X/SCRATCH_Y, which hold core 0's stack (#787)")
     ASSERT(__HeapLimit <= __StackBottom, "the heap reaches core 0's stack")
+
+    /* The scanf family is about 7 KB of flash, for what a few lines of C can parse (#123): one of these
+     * is behind each of its functions. A call in code the link would leave out counts too. */
+    ASSERT(!DEFINED(__ssvfscanf_r) && !DEFINED(__svfscanf_r) &&
+           !DEFINED(__ssvfiscanf_r) && !DEFINED(__svfiscanf_r) &&
+           !DEFINED(__ssvfwscanf_r) && !DEFINED(__svfwscanf_r) &&
+           !DEFINED(__ssvfiwscanf_r) && !DEFINED(__svfiwscanf_r),
+           "scanf is linked into the firmware: parse without it (the map file names its caller)")
 }

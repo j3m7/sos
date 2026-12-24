@@ -299,6 +299,11 @@ add_executable(test_decimal test_decimal.c ${SOS_ROOT}/src/core/decimal.c)
 target_include_directories(test_decimal PRIVATE ${SOS_ROOT}/src)
 add_test(NAME decimal COMMAND test_decimal)
 
+# src/files/card_logline.h: the priority in front of a card job's log line, without sscanf (#123).
+add_executable(test_card_logline test_card_logline.c)
+target_include_directories(test_card_logline PRIVATE ${SOS_ROOT}/src)
+add_test(NAME card_logline COMMAND test_card_logline)
+
 # src/shell/fileform.c: `head [<n>] <file>`, `grep ... <file>`, `wc <file>` as `cat <file> | ...`
 # (#715), the line's stages after them kept.
 add_executable(test_fileform test_fileform.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/words.c)
