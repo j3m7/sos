@@ -1026,7 +1026,7 @@ static void drop_memory(void) {
     lua_job.mem = NULL;
 }
 
-// A start that didn't happen after all.
+// A start that didn't happen after all: the runner frees core 1's stack too if it was taken for it.
 static void give_memory(void) {
     drop_memory();
     core1_memory_give();
@@ -1916,10 +1916,6 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     // 2 W), 2 MB in PSRAM (#1169; `mem limit lua` / `lua-psram` in a test build).
     uint32_t limit = opts->limit ? opts->limit
                                  : memlimit_get(psram ? MEMLIMIT_LUA_PSRAM : MEMLIMIT_LUA);
-    // Room for core 1's stack (if parked) and the script's memory, above the reserve (#710).
-    const char *no_room = lua_mem_start_admit(core1_up(), limit, psram);
-    if (no_room)
-        return no_room;
     if (core1_kind())                   // another kind's task: say whose
         return core1_start(&lua_kind, NULL);
 #if SOS_HAVE_FILES
@@ -1940,9 +1936,16 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
             files_warn_untrusted(sh, "lua", path);
     }
 #endif
-    const core1_mem_t *mem = take_memory(limit, psram);
-    if (!mem)
-        return psram ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
+    // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
+    // so that what is said to fit is what is left beside the stack.
+    if (!core1_stack_take())
+        return LUA_START_REFUSED;
+    const char *no_room = lua_mem_start_admit(limit, psram);
+    const core1_mem_t *mem = no_room ? NULL : take_memory(limit, psram);
+    if (!mem) {
+        give_memory();
+        return no_room ? no_room : psram ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
+    }
     memset(&lua_job, 0, sizeof(lua_job));
     if (code) {
         owner_code = heap_strdup(HEAP_LUA, code);

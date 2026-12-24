@@ -125,6 +125,14 @@ static void give_back(march_t *m) {
     m->n = 0;
 }
 
+static bool script_in_psram(void) {
+#if SOS_HAVE_LUA
+    return lua_host_in_psram();
+#else
+    return false;
+#endif
+}
+
 // Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps,
 // and never one that would leave no free piece of m->r.kept bytes: a script takes its arena in
 // one piece, so one started meanwhile finds it (docs/design/lua-arena.md §5.1). Smaller chunks
@@ -133,6 +141,10 @@ static bool take(march_t *m) {
     if (m->n == PSRAMCHECK_CHUNKS)
         return false;
     size_t want = heap_pool_largest_free(HEAP_POOL_PSRAM);
+    // The kept piece has gone to what it was kept for, a script started meanwhile, or to someone
+    // else: nothing more to keep, and the rest is still tested.
+    if (want < m->r.kept || script_in_psram())
+        m->r.kept = 0;
     if (want > PSRAMCHECK_CHUNK)
         want = PSRAMCHECK_CHUNK;
     want -= want % PSRAMCHECK_STEP;

@@ -219,34 +219,28 @@ TEST(table_create_is_held_to_the_limit) {
 
 #define BLOCK core1_mem_piece((size_t)LUA_REQ_DATA + LUA_OUT_SIZE)
 
-static bool starts(bool core1_up, size_t free_now, size_t largest_free) {
+// The start is asked about with core 1's stack taken already: the heap here is without it.
+static bool starts(size_t free_now, size_t largest_free) {
     fake_heap(free_now);
     largest = largest_free;
-    const char *why = lua_mem_start_admit(core1_up, 128 * 1024, false);
+    const char *why = lua_mem_start_admit(128 * 1024, false);
     CHECK(!why || !strcmp(why, LUA_START_REFUSED));
     return !why;
 }
 
-TEST(start_check_with_core1_up) {
+TEST(start_check) {
     size_t need = BLOCK + LUA_START_MIN + HEAP_RESERVE;
-    CHECK(starts(true, need, BLOCK));               // no stack to take: a piece for the block will do
-    CHECK(!starts(true, need, BLOCK - 1));
-    CHECK(!starts(true, need - 1, need));
-}
-
-TEST(start_check_with_core1_parked) {
-    size_t need = CORE1_STACK + BLOCK + LUA_START_MIN + HEAP_RESERVE;
-    CHECK(starts(false, need, CORE1_STACK));
-    CHECK(!starts(false, need - 1, need));
-    CHECK(!starts(false, need * 2, CORE1_STACK - 1));   // enough in all, no piece for the stack
+    CHECK(starts(need, BLOCK));               // a piece for the block will do
+    CHECK(!starts(need, BLOCK - 1));
+    CHECK(!starts(need - 1, need));
 }
 
 // The measured board figures (dev-1, 2026-12-02): three SSH sessions leave 171,768 B free, and a
 // script must still start then; with the heap at the reserve it must not.
 TEST(start_check_against_the_board) {
-    CHECK(starts(false, 171768, 150000));
-    CHECK(starts(true, 171768, 150000));
-    CHECK(!starts(true, HEAP_RESERVE + 8000, 8000));
+    CHECK(starts(171768 - CORE1_STACK, 150000 - CORE1_STACK));
+    CHECK(starts(171768, 150000));
+    CHECK(!starts(HEAP_RESERVE + 8000, 8000));
 }
 
 // A connection still opening was promised HEAP_RESERVE for its handshake (tls_admit), so a
@@ -254,10 +248,10 @@ TEST(start_check_against_the_board) {
 TEST(start_check_keeps_the_room_of_connections_opening) {
     size_t need = BLOCK + LUA_START_MIN + HEAP_RESERVE;
     heap_reserve_opening(1);
-    CHECK(!starts(true, need, 0));
-    CHECK(starts(true, need + HEAP_RESERVE, 0));
+    CHECK(!starts(need, 0));
+    CHECK(starts(need + HEAP_RESERVE, 0));
     heap_reserve_opening(0);
-    CHECK(starts(true, need, 0));
+    CHECK(starts(need, 0));
 }
 
 // The memory asked of the runner is the block alone: no arena here.
@@ -332,8 +326,7 @@ TEST_MAIN(
     RUN(a_state_that_cant_open_its_libraries_fails_cleanly);
     RUN(a_normal_script_with_room_runs);
     RUN(table_create_is_held_to_the_limit);
-    RUN(start_check_with_core1_up);
-    RUN(start_check_with_core1_parked);
+    RUN(start_check);
     RUN(start_check_against_the_board);
     RUN(start_check_keeps_the_room_of_connections_opening);
     RUN(connections_opening_raise_the_reserve);

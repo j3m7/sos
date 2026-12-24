@@ -33,16 +33,15 @@ static size_t arena_in(size_t n, size_t other) {
     return n > taken ? (n - taken) & ~(size_t)(CORE1_MEM_ALIGN - 1) : 0;
 }
 
-core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t stack, size_t spare,
-                               size_t *most) {
+core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_t *most) {
     if (most)
         *most = 0;
     if (heap_free && heap_largest_free) {
         size_t free_now = heap_free(), largest = heap_largest_free();
-        size_t keep = heap_reserve() + stack + spare;
+        size_t keep = heap_reserve() + spare;
         size_t piece = sram_piece(want);
-        if (largest < stack || largest < piece || free_now < keep + piece) {
-            if (most && sram_arena(want) && largest >= stack && free_now > keep) {
+        if (largest < piece || free_now < keep + piece) {
+            if (most && sram_arena(want) && free_now > keep) {
                 size_t room = free_now - keep < largest ? free_now - keep : largest;
                 *most = arena_in(room, round_up(want->block));
             }

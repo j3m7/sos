@@ -42,6 +42,7 @@ static core1_mem_t memory;              // the task's, from core1_memory_take() 
 static uint32_t *stack;                 // CORE1_STACK bytes from the heap; grows down to here
 static size_t last_peak;                // the last task's, kept while the stack is given back
 static const char *peak_kind;           // whose it is
+static bool launched;                   // core 1 runs on it (not when only taken)
 static bool painted;                    // a task was handed to core 1 on this stack (painted)
 
 // Fill the unused part of the stack with a pattern, so core1_stack_peak() can see how deep the
@@ -95,8 +96,15 @@ static void park(void) {
     if (painted)                        // not a launch that failed: its stack holds old heap
         last_peak = core1_stack_peak();
     painted = false;
+    launched = false;
     heap_release(HEAP_CORE1, stack);
     stack = NULL;
+}
+
+bool core1_stack_take(void) {
+    if (!stack)
+        stack = heap_alloc_reserved(HEAP_CORE1, CORE1_STACK);   // leaves HEAP_RESERVE (#710)
+    return stack != NULL;
 }
 
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
@@ -106,8 +114,13 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
 }
 
 void core1_memory_give(void) {
-    if (core1_task.state == CORE1_IDLE)
-        core1_mem_give(&memory);
+    if (core1_task.state != CORE1_IDLE)
+        return;
+    core1_mem_give(&memory);
+    if (stack && !launched) {               // taken for this start: core 1 never saw it
+        heap_release(HEAP_CORE1, stack);
+        stack = NULL;
+    }
 }
 
 const char *core1_start(const core1_kind_t *k, void *arg) {
@@ -118,10 +131,10 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     }
     if (k->stack > CORE1_STACK)
         return "core 1's stack is too small for it";
-    if (!stack) {
-        stack = heap_alloc_reserved(HEAP_CORE1, CORE1_STACK);  // leaves HEAP_RESERVE (#710)
-        if (!stack)
-            return "no memory for core 1's stack";
+    if (!core1_stack_take())
+        return "no memory for core 1's stack";
+    if (!launched) {
+        launched = true;
         multicore_launch_core1_with_stack(core1_main, stack, CORE1_STACK);
         // A flash op before core 1 has run flash_safe_execute_core_init() is refused
         // (PICO_ERROR_NOT_PERMITTED): wait for it.
@@ -211,7 +224,7 @@ void core1_poll(void) {
 }
 
 bool core1_up(void) {
-    return stack != NULL;
+    return launched;
 }
 
 // --- the `core1` health check --------------------------------------------------------------------

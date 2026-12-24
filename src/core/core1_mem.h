@@ -48,13 +48,12 @@ typedef enum {
     CORE1_MEM_NO_PSRAM,     // the pool has no piece as large as the arena
 } core1_mem_fit_t;
 
-// Whether a task could have `want` now, leaving heap_reserve() free, with `stack` bytes more in
-// one piece when core 1's stack has to be taken too (0: it is up), and `spare` bytes of SRAM the
+// Whether a task could have `want` now, leaving heap_reserve() free, and `spare` bytes of SRAM the
 // task will want later on. The largest free piece is asked for as well as the free bytes. For an
 // arena that doesn't fit, *most (may be NULL) is the largest that would, 0 if none would.
-// core1_mem_take() may still fail: two pieces can want the same free one.
-core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t stack, size_t spare,
-                               size_t *most);
+// Ask with core 1's stack already taken (core1_stack_take(), core/core1.h): it may come out of the
+// largest free piece, so no figure from before says what is left for this.
+core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_t *most);
 
 // Take it: false, and nothing held, when it can't be had with heap_reserve() left free.
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out);

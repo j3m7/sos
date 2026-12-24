@@ -47,7 +47,7 @@ static lua_mem_t m;
 
 static void begin(uint32_t limit, bool psram) {
     core1_mem_want_t want = lua_mem_want(limit, psram);
-    CHECK_EQ(lua_mem_start_admit(true, limit, psram) == NULL, true);
+    CHECK_EQ(lua_mem_start_admit(limit, psram) == NULL, true);
     CHECK(core1_mem_take(&want, &mem));
     lua_mem_begin(&m, limit, &mem);
     CHECK(m.tlsf != NULL);
@@ -184,8 +184,8 @@ TEST(a_lua_state_runs_in_the_arena) {
     both(script);
 }
 
-static const char *admit(bool core1_up, uint32_t limit, bool psram) {
-    return lua_mem_start_admit(core1_up, limit, psram);
+static const char *admit(uint32_t limit, bool psram) {
+    return lua_mem_start_admit(limit, psram);
 }
 
 TEST(a_psram_start_asks_each_pool_for_its_part) {
@@ -194,14 +194,9 @@ TEST(a_psram_start_asks_each_pool_for_its_part) {
     size_t block = core1_mem_piece(want.block);
     sram_free = block + HEAP_RESERVE;
     sram_largest = block;
-    CHECK(admit(true, 2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
-    CHECK(!strcmp(admit(false, 2 * 1024 * 1024, true), LUA_START_REFUSED));     // nor the stack
-    sram_free += CORE1_STACK;
-    CHECK(!strcmp(admit(false, 2 * 1024 * 1024, true), LUA_START_REFUSED));     // not in one piece
-    sram_largest = CORE1_STACK;
-    CHECK(admit(false, 2 * 1024 * 1024, true) == NULL);
+    CHECK(admit(2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
     sram_largest = block - 1;
-    CHECK(!strcmp(admit(true, 2 * 1024 * 1024, true), LUA_START_REFUSED));
+    CHECK(!strcmp(admit(2 * 1024 * 1024, true), LUA_START_REFUSED));
 }
 
 // The pool has the bytes, not the piece: refused, with the size that would start; and it does.
@@ -211,7 +206,7 @@ TEST(a_psram_start_that_doesnt_fit_says_what_would) {
     void *wall = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 512 * 1024);
     heap_release(HEAP_HEALTH, mid);
     CHECK(heap_pool_free(HEAP_POOL_PSRAM) > 2200 * 1024);
-    const char *why = admit(true, 2 * 1024 * 1024, true);
+    const char *why = admit(2 * 1024 * 1024, true);
     CHECK(why != NULL && strstr(why, "not enough free PSRAM for a script of 2 MB (-m "));
     unsigned long kb = why ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 1200 && kb < 1600);
@@ -220,7 +215,7 @@ TEST(a_psram_start_that_doesnt_fit_says_what_would) {
     void *fill[64] = {0};
     for (int i = 0; i < 64 && psheap_largest_free(); i++)
         fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
-    CHECK(!strcmp(admit(true, 64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
     for (int i = 0; i < 64; i++)
         heap_release(HEAP_HEALTH, fill[i]);
     heap_release(HEAP_HEALTH, wall);
@@ -228,32 +223,43 @@ TEST(a_psram_start_that_doesnt_fit_says_what_would) {
 
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     fresh();
-    sram_free = 144 * 1024 + HEAP_RESERVE;
-    sram_largest = 88 * 1024;                       // dev-3 under load (docs/system.md)
-    CHECK(admit(false, 64 * 1024, false) == NULL);  // the default
-    const char *why = admit(false, 128 * 1024, false);
+    // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
+    // core 1's stack is taken before this is asked, here from another piece.
+    sram_free = 112 * 1024 + HEAP_RESERVE;
+    sram_largest = 88 * 1024;
+    CHECK(admit(64 * 1024, false) == NULL);  // the default
+    const char *why = admit(128 * 1024, false);
     CHECK(why != NULL && strstr(why, "not enough free memory for a script of 128 KB (-m "));
     unsigned long kb = why ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 64 && kb < 88);
-    CHECK(admit(false, (uint32_t)kb * 1024, false) == NULL);
-    CHECK(admit(false, (uint32_t)(kb + 1) * 1024, false) != NULL);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
+    CHECK(admit((uint32_t)(kb + 1) * 1024, false) != NULL);
+    // The size it names can be taken, at once.
+    begin((uint32_t)kb * 1024, false);
+    end();
+    // Here the stack came out of that piece: 56 KB of it are left, and the size says so.
+    sram_largest = 88 * 1024 - CORE1_STACK;
+    why = admit(64 * 1024, false);
+    kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
+    CHECK(kb > 40 && kb < 56);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
     // The free bytes decide, not the piece.
-    sram_free = HEAP_RESERVE + CORE1_STACK + 50 * 1024;
-    why = admit(false, 64 * 1024, false);
+    sram_free = HEAP_RESERVE + 50 * 1024;
+    why = admit(64 * 1024, false);
     kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 24 && kb < 50);
-    CHECK(admit(false, (uint32_t)kb * 1024, false) == NULL);
+    CHECK(admit((uint32_t)kb * 1024, false) == NULL);
     sram_free = HEAP_RESERVE + 20 * 1024;
-    CHECK(!strcmp(admit(true, 64 * 1024, false), LUA_START_REFUSED));
+    CHECK(!strcmp(admit(64 * 1024, false), LUA_START_REFUSED));
 }
 
 TEST(a_connection_opening_keeps_its_room) {
     fresh();
     core1_mem_want_t want = lua_mem_want(64 * 1024, false);
     sram_free = core1_mem_piece(want.block + want.arena) + 64 + HEAP_RESERVE;
-    CHECK(admit(true, 64 * 1024, false) == NULL);
+    CHECK(admit(64 * 1024, false) == NULL);
     heap_reserve_opening(1);
-    CHECK(admit(true, 64 * 1024, false) != NULL);
+    CHECK(admit(64 * 1024, false) != NULL);
     heap_reserve_opening(0);
 }
 
@@ -272,8 +278,8 @@ TEST(a_take_that_fails_holds_nothing) {
     // No pool at all (a Plus 2 W whose PSRAM doesn't answer): an SRAM arena is still had.
     psheap_reset_for_test();
     sram_free = 400 * 1024;
-    CHECK(!strcmp(admit(true, 64 * 1024, true), LUA_START_REFUSED_PSRAM));
-    CHECK(admit(true, 64 * 1024, false) == NULL);
+    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    CHECK(admit(64 * 1024, false) == NULL);
 }
 
 TEST_MAIN(

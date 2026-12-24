@@ -145,11 +145,10 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     return p;
 }
 
-const char *lua_mem_start_admit(bool core1_up, uint32_t limit, bool psram) {
+const char *lua_mem_start_admit(uint32_t limit, bool psram) {
     core1_mem_want_t want = lua_mem_want(limit, psram);
     size_t most;
-    core1_mem_fit_t fit = core1_mem_fits(&want, core1_up ? 0 : CORE1_STACK,
-                                         LUA_ARENA ? 0 : LUA_START_MIN, &most);
+    core1_mem_fit_t fit = core1_mem_fits(&want, LUA_ARENA ? 0 : LUA_START_MIN, &most);
     if (fit == CORE1_MEM_FITS)
         return NULL;
     most &= ~(size_t)1023;                      // said in whole KB

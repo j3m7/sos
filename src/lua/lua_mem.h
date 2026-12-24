@@ -72,12 +72,12 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem);
 // moves it. Shrinking and freeing always succeed.
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 
-// Before a script starts, on core 0's main loop: NULL if there's room for what lua_mem_want()
-// says, and for core 1's stack (CORE1_STACK, core/core1.h) when it is parked (`core1_up` false),
-// above heap_reserve() (HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still
-// opening: #914, the user's decision D5); on the shared heap LUA_START_MIN is asked for too. Else
-// why not: LUA_START_REFUSED, LUA_START_REFUSED_PSRAM, or, when a smaller arena would fit, the
-// size that would (in a static buffer).
-const char *lua_mem_start_admit(bool core1_up, uint32_t limit, bool psram);
+// Before a script starts, on core 0's main loop and with core 1's stack taken (core1_stack_take(),
+// core/core1.h): NULL if there's room for what lua_mem_want() says above heap_reserve()
+// (HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still opening: #914, the user's
+// decision D5); on the shared heap LUA_START_MIN is asked for too. Else why not:
+// LUA_START_REFUSED, LUA_START_REFUSED_PSRAM, or, when a smaller arena would fit, the size that
+// would (in a static buffer).
+const char *lua_mem_start_admit(uint32_t limit, bool psram);
 
 #endif

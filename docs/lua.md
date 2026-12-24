@@ -1014,11 +1014,12 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   below. PSRAM is slower, and a script chasing pointers there slows core 0 too: `-s` is for a small
   script that has to be fast. Where the PSRAM doesn't answer, scripts run in the heap as with `-s`
   and `-p` is refused. While the `psram-march` health check runs it leaves a free piece of the default
-  limit, so that a script can start.
+  limit, so that a script can start; not if one was running in PSRAM already, or once one has started:
+  the next may then be refused until the check is over.
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
-  reserve: core 1's stack (when core 1 is parked, as one free block), the 6 KB request and output
-  buffers and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
+  reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
+  buffers (6 KB; about 9 KB with the arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block
