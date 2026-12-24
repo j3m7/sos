@@ -417,6 +417,7 @@ set(SOS_SOURCES
     src/net/fw_cmd.c
     src/net/fw_in.c
     src/net/fw_live.c
+    src/net/prefix.c
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
@@ -546,10 +547,11 @@ set(SOS_SOURCES_FILES
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
-    src/lua/lua_host.c
+    src/script/script_host.c
     src/script/script_rights.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
+    src/lua/lua_lang.c
     src/script/script_http_ask.c
     src/script/script_codec.c
     src/lua/lua_complete.c
@@ -558,6 +560,7 @@ set(SOS_SOURCES_LUA
     src/script/script_hash.c
     src/script/script_health.c
     src/script/script_health_table.c
+    src/script/script_info.c
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_screen.c

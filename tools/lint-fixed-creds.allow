@@ -11,10 +11,10 @@ src/files/files.c:files_cred_of | a uid with no record is "nobody", never anothe
 src/files/files.c:files_cred | no shell, or one on no channel, is "nobody"
 src/ssh/sshd.c:user_cred | reads the flag of the user's own record to tell root: the test, never a grant (§11)
 src/ssh/sftp_fs.c:sftp_fs_cred | no session served (a host tool): "nobody"
-src/lua/lua_host.c:"static const fs_cred_t *script_cred = &FS_USER;" | no script running: "nobody" until start_job() sets the starter's
-src/lua/lua_host.c:cred_drop | the script ended: back to "nobody" until the next start
+src/script/script_host.c:"static const fs_cred_t *script_cred = &FS_USER;" | no script running: "nobody" until start_job() sets the starter's
+src/script/script_host.c:cred_drop | the script ended: back to "nobody" until the next start
 src/script/script_held.c:held_who | a handle no script set (the host tests): "nobody"
-src/lua/lua_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path, looked up as the boot script runs: "nobody" (§8)
+src/script/script_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path, looked up as the boot script runs: "nobody" (§8)
 
 # The log files: LOGFILE_DIR and its fixed names, written by the firmware.
 src/core/logfile_fat.c:make_dirs | the log's directory, LOGFILE_DIR

@@ -9,7 +9,7 @@
 #include "shell/script.h"
 #include "shell/shell.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 
 shell_t *shell_nth(unsigned i) {
@@ -24,7 +24,7 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
 }
 
 #if SOS_HAVE_LUA
-const char *lua_host_cwd(const shell_t **s) {
+const char *script_host_cwd(const shell_t **s) {
     *s = NULL;
     return NULL;
 }

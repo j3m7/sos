@@ -16,8 +16,8 @@ CORE1_STATIC_LUA static lua_input_ask_fn input_ask;
 static int l_input(lua_State *L) {
     size_t n;
     const char *text = luaL_optlstring(L, 1, "", &n);
-    luaL_argcheck(L, n <= LUA_INPUT_PROMPT_MAX, 1, "prompt over 80 bytes");
-    char prompt[LUA_INPUT_PROMPT_MAX + 1];
+    luaL_argcheck(L, n <= SCRIPT_INPUT_PROMPT_MAX, 1, "prompt over 80 bytes");
+    char prompt[SCRIPT_INPUT_PROMPT_MAX + 1];
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)text[i];
         prompt[i] = c < 0x20 || c == 0x7f ? '.' : (char)c;

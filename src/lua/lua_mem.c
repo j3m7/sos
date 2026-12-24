@@ -12,8 +12,8 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/memlimit.h"
-#include "lua/lua_bridge.h"
 #include "lua/lua_fp.h"
+#include "script/script_bridge.h"
 #include "script/script_opts.h"
 
 #if LUA_ARENA
@@ -59,7 +59,7 @@ static size_t fp_size(void) {
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram) {
     return (core1_mem_want_t){
         .tag = HEAP_LUA,
-        .block = ctl_size() + fp_size() + LUA_REQ_DATA + LUA_OUT_SIZE,
+        .block = ctl_size() + fp_size() + SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE,
         .arena = LUA_ARENA ? limit : 0,
         .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM,
     };
@@ -74,7 +74,7 @@ uint8_t *lua_mem_req_data(const core1_mem_t *mem) {
 }
 
 char *lua_mem_out_buf(const core1_mem_t *mem) {
-    return (char *)lua_mem_req_data(mem) + LUA_REQ_DATA;
+    return (char *)lua_mem_req_data(mem) + SCRIPT_REQ_DATA;
 }
 
 void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem) {
@@ -188,5 +188,5 @@ const char *lua_mem_start_admit(uint32_t limit, bool psram) {
                  script_opts_size_text(limit, asked, sizeof(asked)), (unsigned long)(most / 1024));
         return why;
     }
-    return fit == CORE1_MEM_NO_PSRAM ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
+    return fit == CORE1_MEM_NO_PSRAM ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
 }

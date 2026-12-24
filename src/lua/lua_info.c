@@ -1,88 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The record format of lua_info.h: core 0 writes, core 1 reads into a Lua table.
+// Reads script_info.h's records into a Lua table. See lua_info.h.
 
 #include "lua/lua_info.h"
 
 #include <string.h>
 
 #include "lua.h"
-
-// --- writing -------------------------------------------------------------------------------------
-
-void lua_info_begin(lua_info_t *w, uint8_t *buf, size_t cap) {
-    *w = (lua_info_t){.buf = buf, .cap = cap};
-}
-
-static void put(lua_info_t *w, const void *p, size_t n) {
-    if (w->failed || n > w->cap - w->len) {
-        w->failed = true;
-        return;
-    }
-    memcpy(w->buf + w->len, p, n);
-    w->len += n;
-}
-
-static void head(lua_info_t *w, char type, const char *name) {
-    size_t n = strlen(name);
-    if (n > UINT8_MAX) {
-        w->failed = true;
-        return;
-    }
-    uint8_t h[2] = {(uint8_t)type, (uint8_t)n};
-    put(w, h, sizeof(h));
-    put(w, name, n);
-}
-
-void lua_info_int(lua_info_t *w, const char *name, int64_t v) {
-    head(w, 'i', name);
-    put(w, &v, sizeof(v));
-}
-
-void lua_info_num(lua_info_t *w, const char *name, double v) {
-    head(w, 'n', name);
-    put(w, &v, sizeof(v));
-}
-
-void lua_info_bool(lua_info_t *w, const char *name, bool v) {
-    uint8_t b = v ? 1 : 0;
-    head(w, 'b', name);
-    put(w, &b, 1);
-}
-
-void lua_info_str(lua_info_t *w, const char *name, const char *s) {
-    if (!s)
-        return;
-    size_t n = strlen(s);
-    if (n > UINT16_MAX) {
-        w->failed = true;
-        return;
-    }
-    uint16_t len = (uint16_t)n;
-    head(w, 's', name);
-    put(w, &len, sizeof(len));
-    put(w, s, n);
-}
-
-void lua_info_open(lua_info_t *w, const char *name) {
-    if (++w->depth > LUA_INFO_DEPTH)
-        w->failed = true;
-    head(w, '{', name);
-}
-
-void lua_info_close(lua_info_t *w) {
-    if (--w->depth < 0)
-        w->failed = true;
-    uint8_t t = '}';
-    put(w, &t, 1);
-}
-
-size_t lua_info_end(lua_info_t *w) {
-    return w->failed || w->depth != 0 ? 0 : w->len;
-}
-
-// --- reading -------------------------------------------------------------------------------------
 
 typedef struct {
     const uint8_t *p, *end;
@@ -106,7 +31,7 @@ static void append(lua_State *L) {
 // and the table stay on the stack until its '}'.
 static bool read_all(lua_State *L, reader_t *r) {
     int depth = 0;
-    bool keyed[LUA_INFO_DEPTH + 1] = {false};
+    bool keyed[SCRIPT_INFO_DEPTH + 1] = {false};
     while (r->p < r->end) {
         uint8_t type = *r->p++;
         if (type == '}') {
@@ -155,7 +80,7 @@ static bool read_all(lua_State *L, reader_t *r) {
             break;
         }
         case '{':
-            if (++depth > LUA_INFO_DEPTH)
+            if (++depth > SCRIPT_INFO_DEPTH)
                 return false;
             keyed[depth] = n != 0;
             lua_newtable(L);
@@ -173,7 +98,7 @@ static bool read_all(lua_State *L, reader_t *r) {
 
 bool lua_info_push(lua_State *L, const uint8_t *buf, size_t len) {
     // Each open table holds two slots; a record pushes two more.
-    if (!lua_checkstack(L, 2 * LUA_INFO_DEPTH + 4))
+    if (!lua_checkstack(L, 2 * SCRIPT_INFO_DEPTH + 4))
         return false;
     int top = lua_gettop(L);
     lua_newtable(L);

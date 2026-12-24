@@ -247,7 +247,7 @@ void fs_init(const struct fs_backend *backend);
 // it first.
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
 fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got);
-fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put);  // short: FS_NOSPC
+fs_err_t fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put);  // short: FS_NOSPC, FS_NOMEM
 fs_err_t fs_seek(fs_file_t *f, uint64_t pos);   // past the end of a written file: extends it
 uint64_t fs_tell(const fs_file_t *f);           // 0 on a stale handle, as fs_size()
 uint64_t fs_size(const fs_file_t *f);

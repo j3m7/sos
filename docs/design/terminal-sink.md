@@ -33,7 +33,7 @@ scripts' output. `cat` is the obvious path, but not the only one:
 | `ls` names (`printable()` in files.c) | C0 and DEL become `?`; C1 bytes, UTF-8 C1 (`C2 9B`), bidi controls pass |
 | `tar t`/`tar x -v` names, `sha256sum -c` lines, `gzip` messages | nothing |
 | error messages that quote a name or argument (`cat: <name>: no such file`) | nothing |
-| Lua `print()` (`drain()` in [lua_host.c](../../src/lua/lua_host.c)) | nothing |
+| Lua `print()` (`drain()` in [script_host.c](../../src/script/script_host.c)) | nothing |
 | `http`, `fetch` body text, `chat`, `man` descriptions, tab-completion notes | `termtext_filter()`, each on its own |
 | the editor, the pager | their own drawing; text cells checked with `termtext_hidden()` |
 

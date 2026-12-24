@@ -28,7 +28,7 @@
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "shell/script.h"
@@ -322,8 +322,8 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
     return NULL;
 }
 
-// ... nor a Lua script's (lua_host.c).
-const char *lua_host_cwd(const shell_t **s) {
+// ... nor a Lua script's (script_host.c).
+const char *script_host_cwd(const shell_t **s) {
     *s = NULL;
     return NULL;
 }

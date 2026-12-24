@@ -61,10 +61,11 @@ static uint32_t fault_stack[2][FAULT_STACK_WORDS] __attribute__((aligned(8)));
 // Core 1's contained fault (fault.h). The handler writes it: the MPU doesn't hold for it.
 static fault_info_t contained;
 static volatile bool contained_set;
-static uintptr_t task_lo, task_hi;      // the stack of the task that may be contained
+static uintptr_t task_lo, task_hi;      // where the frames of the task that may be contained are
+static bool task_program;               // it runs an unprivileged program
 
 // What a panic, an assertion or a canary in such a task leaves before it traps. The one record here
-// that the task itself can write.
+// that a script's task itself can write.
 CORE1_STATIC static struct {
     uint32_t kind, at, arg;
 } trap;
@@ -74,13 +75,14 @@ static bool mpu_on(void) {
 }
 
 static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32_t cfsr,
+                                                                          uint32_t exc_return,
                                                                           const uint32_t *frame) {
-    contained = (fault_info_t){.cfsr = cfsr};
+    contained = (fault_info_t){.cfsr = cfsr, .program = fault_of_program(exc_return)};
     if (cfsr & CFSR_MMARVALID)
         contained.addr = m33_hw->mmfar;
     else if (cfsr & CFSR_BFARVALID)
         contained.addr = m33_hw->bfar;
-    if (fault_frame_ok(cfsr, (uintptr_t)frame, task_lo, task_hi)) {
+    if (fault_frame_ok(cfsr, exc_return, (uintptr_t)frame, task_lo, task_hi)) {
         contained.lr = frame[5];
         contained.pc = frame[6];
     }
@@ -100,8 +102,8 @@ static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32
 static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
                                                                              uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
-    if (fault_containable(get_core_num(), exc_return, cfsr, mpu_on()))
-        contained_wait(cfsr, frame);
+    if (fault_containable(get_core_num(), exc_return, cfsr, mpu_on(), task_program))
+        contained_wait(cfsr, exc_return, frame);
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
     // stack overflow it wasn't pushed, so what's there isn't this fault's.
@@ -138,9 +140,10 @@ static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(h
 static uint32_t *fault_stack_end[2] __attribute__((used)) = {
     fault_stack[0] + FAULT_STACK_WORDS, fault_stack[1] + FAULT_STACK_WORDS};
 
-void fault_contain(const void *stack, size_t len) {
+void fault_contain(const void *stack, size_t len, bool program) {
     task_lo = (uintptr_t)stack;
     task_hi = task_lo + len;
+    task_program = program;
     trap.kind = FAULT_TRAP_NONE;
 }
 
@@ -167,14 +170,14 @@ const char *fault_panic_text(const fault_info_t *f) {
 }
 
 // Called where the task can't go on. In a boxed task's own code: into the fault handler, which
-// contains it. Anywhere else it returns, and the caller resets the chip. No canary of its own: it
-// is called where one has failed.
+// contains it. Anywhere else, a program's runner included, it returns, and the caller resets the
+// chip. No canary of its own: it is called where one has failed.
 static void __attribute__((noinline, no_stack_protector)) trap_if_contained(uint32_t kind,
                                                                              uint32_t at,
                                                                              uint32_t arg) {
     uint32_t ipsr;
     __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
-    if (get_core_num() != 1 || !mpu_on() || ipsr)
+    if (get_core_num() != 1 || !mpu_on() || task_program || ipsr)
         return;
     trap.at = at;
     trap.arg = arg;
