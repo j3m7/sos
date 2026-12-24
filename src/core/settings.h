@@ -79,8 +79,8 @@ bool settings_was_reset(void);
 // Each subsystem adds its hook once at boot, so the core names none of them
 // (docs/design/build-features.md §4.4); settings_owner_gone() calls them in the order added.
 // A hook that found no room would leave an old owner's keys in place after a reset, so a full
-// table panics (the fault record says why) instead. Four are used: files/, ssh/ and net/ add
-// theirs at boot, httpd/ at its first start, so one too many may show only then: keep room.
+// table panics (the fault record says why) instead. Four are used (files/, ssh/, httpd/, net/),
+// all added at boot.
 #define SETTINGS_OWNER_HOOKS 6
 typedef void (*settings_owner_gone_fn)(void);
 void settings_on_owner_gone(settings_owner_gone_fn fn);

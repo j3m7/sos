@@ -1,0 +1,86 @@
+NAME
+    wg - the WireGuard tunnel: reach the board through a VPN
+
+SYNOPSIS
+    wg
+    wg key
+    wg setup | on | off                         (root)
+
+DESCRIPTION
+    An encrypted tunnel to one WireGuard peer, such as your server or router.
+    The board calls the peer, so it works from behind a home router with no
+    port opened. Through it you can log in over SSH, copy files and open the
+    board's web pages at its address in the tunnel. SSH still asks for your
+    key.
+
+    'wg' alone says whether the tunnel is up, when the last handshake was and
+    what went through. 'wg key' prints this board's public key.
+
+    Only the tunnel's own network goes through it. Everything else, the
+    internet too, goes over Wi-Fi as before. While the tunnel is on but not
+    up, what is for its network is lost, not sent over Wi-Fi.
+
+SETTING IT UP
+    You need the peer's public key and its address, and a free address in the
+    tunnel's network for the board.
+
+    1. 'wg setup' asks for them. The first time it also makes this board's
+       private key, which never leaves the board. Enter keeps what is shown
+       in [ ]. It ends with the board's public key.
+
+    2. Add the board to the peer. On Linux, in /etc/wireguard/wg0.conf:
+
+           [Peer]
+           PublicKey = <what 'wg key' prints>
+           AllowedIPs = 10.99.0.2/32
+
+       with the board's address in the tunnel, then restart it there:
+       'systemctl restart wg-quick@wg0'.
+
+    3. 'wg on' starts the tunnel, now and at every boot.
+
+    4. Check: a few seconds later 'wg' says 'tunnel: up'. From the peer,
+       'ping 10.99.0.2' is answered.
+
+    'wg off' stops it, now and at the next boot. The settings stay.
+
+IF IT STAYS DOWN
+    WireGuard answers nothing when something is wrong, so the board can't
+    tell what it is. In this order:
+
+    - 'waiting for the clock': the peer checks the time, so the board waits
+      until its own is checked. See 'timectl'.
+    - The peer's address and port, and that its firewall lets UDP in there.
+    - Both public keys: each side has the other's.
+    - The preshared key: on both sides, or on neither.
+    - The board's clock was ahead once, and was corrected. The peer then
+      ignores the board until that time comes. Restart the tunnel on the
+      peer: it forgets.
+
+    'stopped: the Wi-Fi network has the tunnel's addresses': the two networks
+    overlap, and the Wi-Fi network goes first, so that you can still reach the
+    board there. Use another one for the tunnel.
+
+NOTES
+    Only firmware built with it has this command: 'version' then lists
+    WIREGUARD among its features.
+
+    With a keepalive of 0 the tunnel sleeps until the board sends something,
+    and the peer can't reach it until then. 25 seconds suits most routers.
+
+    The peer's name is looked up over Wi-Fi. If the peer stops answering it is
+    looked up again every 2 minutes, for an address that changes.
+
+    A DNS or time server with an address in the tunnel's network can't be
+    reached over Wi-Fi while the tunnel is on. Use another network for the
+    tunnel then, or it may never start.
+
+    The tunnel takes about 22 KB of memory while it is on, and waits if there
+    isn't enough. 'fetch' is slower through it than over Wi-Fi.
+
+    'config reset' erases the settings and the key. Provisioning the board
+    over USB makes them unreadable too: set the tunnel up again, and give the
+    peer the new public key.
+
+SEE ALSO
+    net, wifi, timectl, ssh, key

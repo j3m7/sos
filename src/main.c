@@ -60,6 +60,9 @@
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd.h"
 #endif
+#if SOS_HAVE_WIREGUARD
+#include "net/wg.h"
+#endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
@@ -400,6 +403,10 @@ int main(void) {
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
 
+#if SOS_HAVE_WIREGUARD
+    wg_boot();                          // the tunnel, if it was on: starts once there's a network
+#endif
+
     // Every key has been derived by now: no more until reset (core/keyprov.h).
     keyprov_lock();
 
@@ -441,6 +448,10 @@ int main(void) {
 #endif
         POLL_MARK("wifi");
         wifi_poll();
+#if SOS_HAVE_WIREGUARD
+        POLL_MARK("wg");
+        wg_poll();                      // packets through the tunnel, a handshake a step a pass
+#endif
         POLL_MARK("sshd-start");
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_up() && settings()->key_count &&
