@@ -225,8 +225,8 @@ pointed at it with `mailbox_retarget()`. A sync of another shell's, or cron's, i
 list's step compares it with the count at its last such read and reads the state again as after
 its own `$`, once no job, question, typed prompt or running search is in the way. With a message
 open the list has no step, so it is read when the message closes. `tell_new()` then says how many
-messages are new, once the bottom line is free, counted from the last one told of. `s` asks for a folder in the bottom row (`list_ask()`,
-the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
+messages are new, once the bottom line is free, counted from the last one told of. `s` asks for a
+folder in the bottom row (`list_ask()`, the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
 UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
 message or refuses. The pager's client closes with `s` as it does with `d`.
 

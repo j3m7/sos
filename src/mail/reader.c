@@ -142,6 +142,7 @@ typedef struct {
     bool window_failed;             // the card couldn't be read for a window: said once
     uint32_t syncs;                 // mail_sync_count() when the folder was last read for a sync
     uint32_t told_uid, told_uv;     // the newest message the user was told of (mark_told())
+    uint32_t syncs_before;          // mail_sync_count() when the reader's own `$` started
     bool tell;                      // another shell's sync was read: tell_new() is owed
     bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
@@ -514,7 +515,8 @@ static void mark_told(reader_t *r) {
 // What a sync in another shell, or cron's, brought, said once the bottom line is free (a job's
 // result or a refusal there is read first): in a list longer than the screen new mail is above
 // the rows shown. Counted from the last mail told of, not from the list before the reload, as a
-// change or a read may have read the state again in between.
+// change or a read may have read the state again in between. If the reader's own `$` ran before
+// it could be said, its mail is in the number too, though its report named it.
 static void tell_new(reader_t *r) {
     list_t *l = fslist_list(r->view);
     uint32_t newest = r->told_uv == mailbox_uidvalidity(r->mb) ? r->told_uid : 0;
@@ -540,8 +542,10 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     if (!said[0])
         snprintf(said, sizeof(said), failed ? "the sync failed" : "synced");
     bool here = reload_after(h, r, true);
-    if (!r->stale && !r->tell)
-        mark_told(r);                           // the report tells; another shell's is still owed
+    // The report tells of this sync's mail; another shell's is still owed. Nor if this one was
+    // refused, as the other may be running still, part of its mail on the card already.
+    if (!r->stale && !r->tell && r->syncs_before != mail_sync_count())
+        mark_told(r);
     const char *gone = here ? "" : "the message you were on is gone; ";
     snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
     list_message(fslist_list(r->view), msg);
@@ -559,6 +563,7 @@ static void start_sync(fshost_t *h, reader_t *r) {
         return;
     if (r->syncs != mail_sync_count())      // another shell's, not read yet ($ from a message)
         r->tell = true;
+    r->syncs_before = mail_sync_count();
     const char *refused = shell_capture_call(r->sh, sync_job, r, SYNC_CAPTURE);
     if (refused) {
         list_message(fslist_list(r->view), refused);
@@ -1401,6 +1406,7 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
         part(h, r, FILES_CARD_CHANGED);
         return FSHOST_NOW;
     }
+    int depth = fshost_depth(h);
     if (r->job)
         pump(h, r);
     if (r->window_failed) {
@@ -1422,8 +1428,10 @@ static uint64_t client_step(fshost_t *h, fslist_t *v, void *arg) {
     // the UIDVALIDITY of the list as it is, so after a folder's reset "yes" would delete another
     // message. Nor while a row's number is typed (it would mean another row) or a search runs
     // (the new rows would stop it). The host steps the list at least every FSHOST_IDLE_US, so it
-    // is seen without a wake.
-    bool at_rest = !list_asking(l) && !list_typing(l) && !list_busy(l);
+    // is seen without a wake. Nor when a job just put the pager or the editor on top: words said
+    // under it could be gone before the list shows again.
+    bool at_rest = fshost_depth(h) == depth && !list_asking(l) && !list_typing(l) &&
+                   !list_busy(l);
     if (r->syncs != mail_sync_count() && card_of(r) == CARD_SAME && at_rest) {
         r->tell = true;
         reload_after(h, r, true);       // the cursor's message gone is said over other words: the

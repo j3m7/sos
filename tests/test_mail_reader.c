@@ -1993,6 +1993,50 @@ TEST(new_mail_from_another_shell_is_told_though_a_key_read_the_folder_first) {
     }
 }
 
+TEST(new_mail_of_a_sync_still_running_elsewhere_is_told_at_its_end) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    CHECK(mail_lock_take());                            // another shell's sync, half way: its
+    for (uint32_t u = 4; u <= 5; u++) {                 // first mail saved
+        rec(u, MAIL_REC_STORED, 0);
+        idx_add(u);
+        put_message(u, 0);
+    }
+    write_state();
+    write_index();
+    keys("$");
+    CHECK(says("busy"));
+    CHECK(shows(0, "Subject 5"));                       // read again by the refused `$`
+    mail_lock_release();
+    another_shell_syncs_for("0 new");                   // its end
+    idle();
+    keys("j");
+    idle();
+    CHECK(says("2 new messages"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(new_mail_from_another_shell_is_not_told_under_a_message_just_opened) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    another_shell_syncs();
+    keys("\r");                                         // before the list's next step
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("$");
+    job_ends();
+    CHECK(says("INBOX: 0 new"));
+    keys("j");
+    idle();
+    CHECK(says("2 new messages"));
+    keys("q");
+    nothing_left();
+}
+
 TEST(new_mail_from_another_shell_does_not_cover_words_not_read_yet) {
     fresh();
     folder(3);
@@ -3632,6 +3676,8 @@ TEST_MAIN(
     RUN(a_sync_in_another_shell_shows_in_the_list_with_no_key);
     RUN(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_changed);
     RUN(new_mail_from_another_shell_is_told_though_a_key_read_the_folder_first);
+    RUN(new_mail_of_a_sync_still_running_elsewhere_is_told_at_its_end);
+    RUN(new_mail_from_another_shell_is_not_told_under_a_message_just_opened);
     RUN(new_mail_from_another_shell_does_not_cover_words_not_read_yet);
     RUN(a_sync_in_another_shell_waits_for_the_open_message_or_question);
     RUN(a_sync_in_another_shell_waits_for_a_typed_row_number_and_a_running_search);

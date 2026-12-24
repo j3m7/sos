@@ -181,7 +181,8 @@ THE READER
     any mail command meanwhile (the reader's own keys say 'busy' while one
     runs), and what another shell's sync, or a scheduled one, brought shows
     in the list within a second or so of its end, and the bottom line
-    says how many messages are new. The reader refuses in
+    says how many messages are new (after the next key, if it shows
+    something else). The reader refuses in
     the background, in a line with |, ; or &&, and without the card. On a
     board without PSRAM (the Pico 2 W) it uses at most 65 rows of the
     terminal: a taller one is blank below them.
