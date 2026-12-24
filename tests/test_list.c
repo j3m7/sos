@@ -586,14 +586,12 @@ TEST(the_status_row_alone_asks_for_no_rows) {
     keys("/nothing like it\r");
     draw();
     CHECK(list_busy(&ls));
-    forget_asks();
-    list_step(&ls, 1000);                           // the search reads its rows
-    long read = source.asked;
-    list_step(&ls, 1000 + LIST_PROGRESS_US);
-    read += read;
+    list_step(&ls, 1000);
+    list_step(&ls, 1000 + LIST_PROGRESS_US);        // the search reads its rows
     CHECK(!screen_drawn(&ls.scr));
+    forget_asks();
     draw();                                         // ... and the frame none
-    CHECK_EQ(source.asked, read);
+    CHECK_EQ(source.asked, 0);
     CHECK_EQ(source.windows, 0);
     CHECK(strstr(status(), "searching: ") != NULL);
     finish();
@@ -1765,6 +1763,9 @@ TEST_MAIN(
     RUN(a_long_search_runs_in_steps_and_can_be_stopped);
     RUN(a_search_redraws_its_progress_sparingly);
     RUN(only_the_rows_on_screen_are_asked_for);
+    RUN(the_status_row_alone_asks_for_no_rows);
+    RUN(the_status_row_doesnt_hide_a_wanted_frame);
+    RUN(the_status_row_changed_while_it_goes_out);
     RUN(only_changed_rows_go_out);
     RUN(enter_and_the_programs_keys_are_handed_over);
     RUN(g_and_capital_g_go_to_the_ends_unless_the_program_claims_them);
