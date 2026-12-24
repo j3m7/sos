@@ -63,11 +63,13 @@ typedef struct {
 // False when `cwd` is too long. `who` is copied.
 bool native_calls_begin(native_calls_t *c, const fs_cred_t *who, const char *cwd);
 
-// Serve a request. Data moves at most SOS_IO_MAX bytes a call. What the layer does in one call can
-// take longer, as it does for the shell's commands: the end of a directory that once held very many
-// names, removing or emptying a large file on a full card (docs/design/ext4.md). `req` is a copy of
-// core 0's own; `data` is SOS_IO_MAX bytes, the request's and then the answer's. False: not finished, call it again with
-// the same request on a later pass (a write behind a gap). Dropping such a request needs nothing.
+// Serve a request. `req` is a copy of core 0's own; `data` is SOS_IO_MAX bytes, the request's and
+// then the answer's. A read is cut to that; a write's `len` over it is refused, since its bytes
+// can't be there: cutting a program's write is the runner's. False: not finished, call it again
+// with the same request on a later pass (a write behind a gap). Dropping such a request needs
+// nothing. What the layer does in one call can take longer than moving 4 KB, as for the shell's
+// commands: the end of a directory that once held very many names, removing or emptying a large
+// file on a full card (docs/design/ext4.md).
 bool native_calls_serve(native_calls_t *c, const native_req_t *req, uint8_t *data,
                         native_ans_t *ans);
 
