@@ -554,8 +554,22 @@ TEST(the_end_of_a_cut_paste_is_sent_after_all) {
     CHECK(conn.sent_len > 12 && !memcmp(conn.sent, "\x1b[200~", 6));
     CHECK(!strcmp(conn.sent + conn.sent_len - 6, "\x1b[201~"));
     CHECK(strstr(conn.sent, "\x1b[201~") == conn.sent + conn.sent_len - 6);
-    // One that is dropped whole leaves nothing behind.
+    // Pasted again while the first is still stuck: the first one's end is still owed, once.
     size_t sent = conn.sent_len;
+    conn.deaf = true;
+    for (int k = 0; k < 2; k++) {
+        type(&a, "\x1b[200~");
+        for (int i = 0; i < 10; i++)
+            type(&a, rm_line);
+        type(&a, "\x1b[201~");
+        steps(&s->sh, 25, 100);
+    }
+    conn.deaf = false;
+    steps(&s->sh, 14, 100);
+    CHECK(!memcmp(conn.sent + sent, "\x1b[200~", 6) && !strstr(conn.sent + sent + 6, "\x1b[200~"));
+    CHECK(strstr(conn.sent + sent, "\x1b[201~") == conn.sent + conn.sent_len - 6);
+    // One that is dropped whole leaves nothing behind.
+    sent = conn.sent_len;
     conn.deaf = true;
     for (int i = 0; i < 10; i++)
         type(&a, rm_line);

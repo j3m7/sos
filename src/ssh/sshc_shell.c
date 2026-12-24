@@ -31,7 +31,7 @@
 #define NOTE_DROPPED "\r\n[ssh: the other machine doesn't take what you type: from here on it is " \
                      "dropped, until\r\nit does and you pause. ~. leaves]\r\n\a"
 #define NOTE_ENTER   "\r\n[ssh: Enter not sent: part of what you typed was dropped, so this line may be " \
-                     "cut.\r\nCtrl-C or Ctrl-U clears it there; Enter again, after a moment, sends it as it is]\r\n\a"
+                     "cut.\r\nWait a second, then Ctrl-C or Ctrl-U clears it there, or Enter sends it as it is]\r\n\a"
 #define PASTE_BEGIN  "\x1b[200~"         // around what is pasted, if the program there asked for it
 #define PASTE_END    "\x1b[201~"
 #define PASTE_LEN    (sizeof(PASTE_END) - 1)
@@ -106,14 +106,13 @@ static void send_key(tty_t *x, char c) {
         x->dropping = x->cut = true;
         x->note = NOTE_DROPPED;
     }
-    if (!memcmp(x->last, PASTE_BEGIN, PASTE_LEN))
-        x->paste = !x->dropping;
-    else if (!memcmp(x->last, PASTE_END, PASTE_LEN)) {
-        x->paste_end = x->dropping && x->paste;
-        x->paste = x->paste_end;
-    }
-    if (x->dropping)
+    bool begin = !memcmp(x->last, PASTE_BEGIN, PASTE_LEN), end = !memcmp(x->last, PASTE_END, PASTE_LEN);
+    if (x->dropping) {                  // a second paste in here changes nothing for the first
+        x->paste_end |= end && x->paste;
         return;
+    }
+    if (begin || end)
+        x->paste = begin;
     if (x->cut && (c == '\r' || c == '\n')) {
         x->cut = false;
         x->dropping = true;             // with what follows at once: pasted lines would send it
