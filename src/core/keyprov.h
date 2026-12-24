@@ -40,6 +40,8 @@ enum {
     KEYPROV_SD_WRAP_BASE,       // "SOS v1 sd card wrap base": with the owner secret, wraps cards
     KEYPROV_MAIL_SEAL_BASE,     // "SOS v1 mail secret seal": with the owner secret, seals mail
                                 // account passwords (mail/mailkey.h)
+    KEYPROV_FEATURES_SEAL_BASE, // "SOS v1 feature settings": with the owner secret, seals the
+                                // feature record (core/featstore.h)
     KEYPROV_PURPOSES
 };
 

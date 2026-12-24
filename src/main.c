@@ -27,6 +27,7 @@
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/failflash.h"
+#include "core/featstore.h"
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
@@ -355,6 +356,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    featstore_init();                   // the base of the key single features' settings have
     clocks_boot();                      // the system clock it says, before anything else is started
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
