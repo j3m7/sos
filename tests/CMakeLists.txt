@@ -488,6 +488,11 @@ add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
 
+# src/core/core1_stoprule.c: when a task that ignores a stop is cut off (lua-arena.md §5.7).
+add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
+target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
