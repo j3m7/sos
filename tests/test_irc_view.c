@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/irc/irc_view.c on a terminal emulator: wrapping, scrolling while lines come and go, the
+// typed line, and rows drawn while the log moves on under the frame.
+
+#include <stdio.h>
+#include <string.h>
+
+#include "irc/irc_view.h"
+#include "shell/keys.h"
+
+#include "rowscratch.h"
+#include "termemu.h"
+#include "test.h"
+
+#define EQ(a, b) do {                                                       \
+        const char *a_ = (a), *b_ = (b);                                    \
+        CHECK(!strcmp(a_, b_));                                             \
+        if (strcmp(a_, b_) != 0)                                            \
+            printf("    got \"%s\", expected \"%s\"\n", a_, b_);            \
+    } while (0)
+#define CTRL(ch) ((ch) & 0x1f)
+
+static irc_client_t c;
+static irc_view_t v;
+static char logbuf[IRC_LOG_MIN];
+
+static void draw(void) {
+    static char out[SCREEN_ROW_BYTES];
+    if (v.behind) {
+        v.behind = false;
+        screen_changed(&v.scr);
+    }
+    while (!screen_drawn(&v.scr)) {
+        size_t n = screen_draw(&v.scr, out, sizeof(out));
+        CHECK(n > 0);
+        t_feed(out, n);
+    }
+}
+
+static void size(int rows, int cols) {
+    t_reset(rows, cols);
+    scratch_for(&v.scr, cols);
+    irc_view_resize(&v, rows, cols);
+    draw();
+}
+
+static void begin(int rows, int cols) {
+    irc_client_init(&c, logbuf, sizeof(logbuf));
+    strcpy(c.s.nick, "me");
+    irc_view_init(&v, &c, "irc.example");
+    size(rows, cols);
+}
+
+static void add(const char *text) {
+    irc_client_say(&c, text);
+    irc_view_log_changed(&v);
+    draw();
+}
+
+static irc_view_did_t key(int k) {
+    irc_view_did_t d = irc_view_key(&v, k);
+    draw();
+    return d;
+}
+
+static void type(const char *s) {
+    for (; *s; s++)
+        key((unsigned char)*s);
+}
+
+TEST(lines_and_status) {
+    begin(8, 60);
+    EQ(t_line(0), "");
+    CHECK(strstr(t_line(6), "(no channel) | me on irc.example") != NULL);
+    EQ(t_line(7), ">");
+    add("one");
+    add("two");
+    EQ(t_line(0), "-!- one");
+    EQ(t_line(1), "-!- two");
+    for (int i = 0; i < 9; i++) {
+        char s[8];
+        snprintf(s, sizeof(s), "l%d", i);
+        add(s);
+    }
+    EQ(t_line(0), "-!- l3");                        // the newest at the bottom
+    EQ(t_line(5), "-!- l8");
+    irc_view_state(&v, "disconnected");
+    draw();
+    CHECK(strstr(t_line(6), "disconnected | /help") != NULL);
+    prompt_message(&v.prompt, "a message");
+    screen_changed(&v.scr);
+    draw();
+    EQ(t_line(6), "a message");
+    key('x');
+    CHECK(strstr(t_line(6), "irc.example") != NULL);
+}
+
+TEST(long_lines_wrap_at_words) {
+    begin(10, 20);
+    add("the quick brown fox jumps");
+    EQ(t_line(0), "-!- the quick brown");
+    EQ(t_line(1), "  fox jumps");
+    add("abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH");
+    EQ(t_line(2), "-!-");
+    EQ(t_line(3), "  abcdefghijklmnopqr");
+    EQ(t_line(4), "  stuvwxyz0123456789");
+    EQ(t_line(5), "  ABCDEFGH");
+    // A wide character isn't cut in two by the edge.
+    begin(10, 20);
+    add("1234567890\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5");
+    EQ(t_line(0), "-!-");
+    EQ(t_line(1), "  1234567890\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5");
+    EQ(t_line(2), "  \xe6\x97\xa5\xe6\x97\xa5");
+}
+
+TEST(scrolling_stays_where_it_is) {
+    begin(6, 40);
+    for (int i = 0; i < 20; i++) {
+        char s[8];
+        snprintf(s, sizeof(s), "l%d", i);
+        add(s);
+    }
+    EQ(t_line(3), "-!- l19");
+    key(KEY_PGUP);
+    EQ(t_line(0), "-!- l13");
+    CHECK(strstr(t_line(4), "scrolled") != NULL);
+    add("new");
+    EQ(t_line(0), "-!- l13");
+    key(KEY_UP);
+    EQ(t_line(0), "-!- l12");
+    key(KEY_DOWN);
+    key(KEY_PGDN);
+    key(KEY_PGDN);
+    EQ(t_line(3), "-!- new");
+    CHECK(v.follow);
+    add("newer");
+    EQ(t_line(3), "-!- newer");
+    for (int i = 0; i < 20; i++)
+        key(KEY_PGUP);
+    EQ(t_line(0), "-!- l0");
+    // The line at the top goes from the log: the oldest there is takes its place.
+    char big[500];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    for (int i = 0; i < 12; i++)
+        add(big);
+    CHECK(c.log.first > 0);
+    CHECK_EQ(v.top.line, c.log.first);
+    CHECK(!v.follow);
+    key(KEY_CTRL_END);
+    CHECK(v.follow);
+    size(12, 80);
+    CHECK(strstr(t_line(9), "xxx") != NULL);
+    key(KEY_PGUP);
+    size(4, 20);
+    size(200, 400);
+    key(KEY_PGDN);
+    CHECK(v.follow);
+}
+
+TEST(the_log_moves_on_under_a_frame) {
+    begin(20, 40);
+    for (int i = 0; i < 15; i++)
+        add("short");
+    screen_changed(&v.scr);
+    screen_invalidate(&v.scr);
+    // A few bytes at a time, with lines coming in between that push the oldest out.
+    char out[64], big[600];
+    memset(big, 'y', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    int rounds = 0;
+    while (!screen_drawn(&v.scr) && rounds < 2000) {
+        size_t n = screen_draw(&v.scr, out, sizeof(out));
+        t_feed(out, n);
+        irc_client_say(&c, big);
+        irc_view_log_changed(&v);
+        rounds++;
+    }
+    CHECK(rounds < 2000);                           // the frame ends, whatever comes
+    EQ(t_line(19), ">");
+    draw();
+    CHECK(strstr(t_line(17), "yyy") != NULL);
+}
+
+TEST(typing) {
+    char line[LINEEDIT_MAX + 1];
+    begin(6, 20);
+    type("hello");
+    EQ(t_line(5), "> hello");
+    CHECK_EQ(t_row, 5);
+    CHECK_EQ(t_col, 7);
+    key(KEY_HOME);
+    type("oh ");
+    key(CTRL('E'));
+    key(0x7f);
+    CHECK_EQ(key('\r'), IRC_VIEW_ENTER);
+    CHECK(irc_view_line(&v, line));
+    EQ(line, "oh hell");
+    irc_view_clear_line(&v);
+    draw();
+    EQ(t_line(5), ">");
+    // Longer than the row: the cursor stays in it.
+    type("0123456789abcdefghijklmnop");
+    CHECK(t_col < 20);
+    CHECK(strstr(t_line(5), "p") != NULL);
+    key(KEY_HOME);
+    EQ(t_line(5), "> 0123456789abcdefgh");
+    CHECK_EQ(t_col, 2);
+    key(CTRL('C'));
+    EQ(t_line(5), ">");
+    CHECK_EQ(key(CTRL('C')), IRC_VIEW_LEAVE);
+    // Whole characters, and none a terminal would act on.
+    type("caf\xc3\xa9 \xe2\x80\xae\x9b\xc3z\x1b\t");
+    CHECK(irc_view_line(&v, line));
+    EQ(line, "caf\xc3\xa9 z");
+    // Too long: said, not cut.
+    for (int i = 0; i < 300; i++)
+        key('a');
+    CHECK(!irc_view_line(&v, line));
+    CHECK_EQ(key(CTRL('N')), IRC_VIEW_NEXT);
+    CHECK_EQ(key(CTRL('P')), IRC_VIEW_PREV);
+    CHECK_EQ(key(CTRL('O')), IRC_VIEW_CHANNELS);
+    CHECK_EQ(key(CTRL('Q')), IRC_VIEW_LEAVE);
+    CHECK_EQ(key(CTRL('L')), IRC_VIEW_RESIZE);
+}
+
+TEST(rows_keep_to_their_room) {
+    // Every width, with the characters that take the most bytes a column.
+    for (int cols = SCREEN_COLS_MIN; cols <= 90; cols++) {
+        begin(9, cols);
+        char s[400] = "";
+        for (int i = 0; i < 40; i++)
+            strcat(s, i % 9 == 8 ? " " : "e\xcc\x81\xcc\x82");
+        add(s);
+        strcpy(c.target[0].name, "#abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz");
+        c.targets = 1;
+        c.current = 0;
+        irc_view_log_waiting(&v, 12345);
+        draw();
+        for (int i = 0; i < 30; i++)
+            type("e\xcc\x81");
+    }
+}
+
+TEST_MAIN(
+    RUN(lines_and_status);
+    RUN(long_lines_wrap_at_words);
+    RUN(scrolling_stays_where_it_is);
+    RUN(the_log_moves_on_under_a_frame);
+    RUN(typing);
+    RUN(rows_keep_to_their_room);
+)

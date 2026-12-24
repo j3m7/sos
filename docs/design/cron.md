@@ -111,8 +111,8 @@ Commands over SSH that mean something different when unattended:
 
 | Command | Unattended |
 |---|---|
-| `wall`, `chat` | `wall` fails (`wall: this shell can't send messages`): the runner isn't a chat peer, only the console and SSH sessions are (`chat_register()`), so a shell task can't message the sessions (#775). A `lua <file>` task still can: `sos.wall()` posts to every shell as `cron <n>` (`serve_wall()` in `lua_host.c`). `chat` is full-screen: refused when added |
-| `reboot` | any shell may reboot, cron's runner included, but not in the first 10 minutes after boot (`CRON_REBOOT_MIN_S`, as `sos.reboot()`'s `LUA_REBOOT_MIN_S`): refused there, the task fails and the log says why. So an entry that reboots (`at boot` above all) can't keep the board in a loop, a crash-free reboot not being caught by §8's marker (#769). `cron add` warns for `at boot` with a `reboot` word in the line; a script's own `reboot` is caught at run time |
+| `wall`, `chat` | `wall` fails (`wall: this shell can't send messages`): the runner isn't a chat peer, only the console and SSH sessions are (`chat_register()`), so a shell task can't message the sessions (#775). A `lua <file>` task still can: `sos.wall()` posts to every shell as `cron <n>` (`serve_wall()` in `script_host.c`). `chat` is full-screen: refused when added |
+| `reboot` | any shell may reboot, cron's runner included, but not in the first 10 minutes after boot (`CRON_REBOOT_MIN_S`, as `sos.reboot()`'s `SCRIPT_REBOOT_MIN_S`): refused there, the task fails and the log says why. So an entry that reboots (`at boot` above all) can't keep the board in a loop, a crash-free reboot not being caught by §8's marker (#769). `cron add` warns for `at boot` with a `reboot` word in the line; a script's own `reboot` is caught at run time |
 | `mail send` | always asks for `yes` before sending, so it stops the task ("asks a question"): mail can't be sent by cron |
 | `fetch`, `http` | work; a TLS connection is admitted by the usual checks (`tls_admit`), and a refusal fails the task |
 | `ssh key add`, `time sync sntp`, ... | console-only: refused when added |
@@ -224,7 +224,7 @@ channel of cron's own:
 - `write_space` is four log lines (480 bytes) while the second's rate limit has room for them,
   else 0; a command that asks for more room at once goes on at that (`space_max`), and a longer
   message can lose its end. Output past the limit (as
-  `sos.log`'s, script_log() in lua_host.c) is dropped and counted: `cron 3: ... (N lines not
+  `sos.log`'s, script_log() in script_host.c) is dropped and counted: `cron 3: ... (N lines not
   logged)`. Commands that pace themselves wait instead.
 
 The runner shell isn't in `shell_nth()`'s list as a session: `who` doesn't show it. But it is in
@@ -245,9 +245,9 @@ logged like a skip, when:
 - core 1's stack, its buffers and 24 KB of state don't fit above the 64 KB reserve (#710's
   `lua_mem_start_check()`).
 
-Unlike `lua -b`, cron keeps the task until the script ends. That needs one change in lua_host.c:
-`lua_host_start_bg(path, tag, &handle)`, whose state cron polls (`lua_host_bg_state()`), with
-the stop path that `lua stop` uses (`lua_host_bg_stop()`). The limit is 128 KB (decided), so on
+Unlike `lua -b`, cron keeps the task until the script ends. That needs one change in script_host.c:
+`script_host_start_bg(path, tag, &handle)`, whose state cron polls (`script_host_bg_state()`), with
+the stop path that `lua stop` uses (`script_host_bg_stop()`). The limit is 128 KB (decided), so on
 a loaded board a Lua task can stop with "not enough memory" once #710's reserve applies. That is
 logged as a failed run.
 
@@ -256,7 +256,7 @@ logged as a failed run.
 Each entry has a limit, 10 minutes unless `limit=<m>` (1 to 1440) was given when added. When a
 task reaches it, cron ends it as a session's end does (`shell_end_because(runner, "the time
 limit")`): the line's job hears its cancel, and `shell_stop_reason()` gives commands the reason
-they print. A Lua task is asked to stop through `lua_host_bg_stop()` (as `lua stop`), and the
+they print. A Lua task is asked to stop through `script_host_bg_stop()` (as `lua stop`), and the
 task ends when the script has stopped. A script stuck where the stop can't reach it (a long C
 call, such as an HTTP request with a long timeout) gets 30 s (`CRON_LUA_GRACE_S`). Then cron lets
 it go: `cron: entry 3 didn't stop within 30 s: Lua is still running it`, the entry's run is
@@ -366,7 +366,7 @@ One PR after #740 merges:
    off with and without `--stop`, an entry needing admin refused at add, a non-protected script
    refused, a script whose admin line is refused at run, a crash marker disabling its entry,
    output lines in the log with the entry's tag, the rate limit.
-3. lua_host.c: `lua_host_start_bg()` / `lua_host_bg_state()` / `lua_host_bg_stop()`.
+3. script_host.c: `script_host_start_bg()` / `script_host_bg_state()` / `script_host_bg_stop()`.
 4. `man cron` (saying that scheduled mail sending isn't possible: `mail send` always asks for
    `yes`, §4), docs/commands.md, feature-review steps, docs/system.md's heap table.
 5. Board: `cron add every 1m -- uptime` and the log; a `sh` script task; a task killed by its

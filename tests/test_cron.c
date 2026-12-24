@@ -526,7 +526,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
             shell_printf(s, "powering off...\n");
         return true;
     }
-    if (!strcmp(argv[0], "luacheck")) {        // what lua_host.c asks of the shell that starts a script
+    if (!strcmp(argv[0], "luacheck")) {        // what script_host.c asks of the shell that starts a script
         shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
                         "as=%u gate=%u\n",
                      script_started_by_schedule_or_boot(s), script_may_control(s, 1000),

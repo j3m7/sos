@@ -102,10 +102,11 @@
 #include "man/man.h"
 #endif
 #if SOS_HAVE_LUA
-#include "lua/lua_bridge.h"
 #include "lua/lua_fp.h"
-#include "lua/lua_host.h"
+#include "lua/lua_lang.h"
 #include "lua/lua_mem.h"
+#include "script/script_bridge.h"
+#include "script/script_host.h"
 #endif
 #include "net/fetch.h"
 #include "net/http.h"
@@ -134,6 +135,9 @@
 #include "net/fw_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
+#endif
+#if SOS_HAVE_IRC
+#include "irc/irc_cmd.h"
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -386,6 +390,9 @@ static void cmd_help(shell_t *sh) {
     fw_help(sh);
 #if SOS_HAVE_WIREGUARD
     wg_help(sh);
+#endif
+#if SOS_HAVE_IRC
+    irc_help(sh);
 #endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -2437,7 +2444,7 @@ static void crash_brownout(shell_t *sh) {
                      : sd.busy ? sd.busy :
 #endif
 #if SOS_HAVE_LUA
-                       lua_host_running() ? "a Lua script is running" :
+                       script_host_running() ? "a Lua script is running" :
 #endif
                        NULL;
     if (busy) {
@@ -3254,6 +3261,9 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #endif
 #if SOS_HAVE_WIREGUARD
                                                       wg_commands,
+#endif
+#if SOS_HAVE_IRC
+                                                      irc_commands,
 #endif
                                                       NULL};
 

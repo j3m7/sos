@@ -133,6 +133,7 @@ static int n_executed;
 // job_partial), then finishes. Records cancels.
 static int job_steps, job_calls, job_cancels;
 static bool job_partial;
+static int job_drop_step;               // the step at which it drops what was typed ahead
 static int job_arg_token;
 static int job_ask_step;                    // the step that asks a question (0: none)
 static int job_silent;                      // steps from the first that print nothing
@@ -174,6 +175,8 @@ static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     job_space = shell_write_space(sh);
     if (job_calls > job_silent)
         shell_printf(sh, job_partial ? "step %d" : "step %d\n", job_calls);
+    if (job_calls == job_drop_step)
+        shell_ahead_drop(sh);
     if (job_calls == job_ask_step)
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
     return job_calls < job_steps;
@@ -10083,6 +10086,36 @@ TEST(input_lost_after_a_newline_refuses_only_the_next_line) {
     shell_end(&sh);
 }
 
+// The job drops what was typed ahead, a loss with it, and a little is typed after that: only this
+// is left when the job ends, and nothing is said of the loss.
+TEST(input_dropped_by_the_job_takes_its_loss_along) {
+    char first[SHELL_LINE_MAX];
+    memset(first, 'y', sizeof(first));
+    start(&io_noterm);
+    job_steps = 100;
+    job_partial = false;
+    type("job\r");
+    type_n(first, sizeof(first));
+    feed("zz\r");
+    idle(1);
+    job_drop_step = job_calls + 1;
+    idle(1);
+    job_drop_step = 0;
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK(!sh.ahead.lost);
+    feed("o");
+    idle(1);
+    CHECK_EQ(sh.ahead.len, 1);
+    job_steps = 0;
+    idle(3);
+    CHECK_LACKS("some lost");
+    CHECK_LACKS("yyy");
+    type("k3\r");
+    CHECK_EQ(n_executed, 2);
+    CHECK(!strcmp(executed[1], "ok3"));
+    shell_end(&sh);
+}
+
 // A line before the loss starts another job: the loss waits with the rest, and is said when that
 // job ends, not before.
 TEST(input_lost_waits_for_a_job_started_before_it) {
@@ -10967,6 +11000,7 @@ TEST_MAIN(
     RUN(an_over_long_answer_cancels_the_question);
     RUN(input_lost_while_a_job_ran_is_said_and_its_line_refused);
     RUN(input_lost_after_a_newline_refuses_only_the_next_line);
+    RUN(input_dropped_by_the_job_takes_its_loss_along);
     RUN(input_lost_waits_for_a_job_started_before_it);
     RUN(an_emptied_line_is_whole_again);
     RUN(control_and_high_bytes_are_ignored);

@@ -294,6 +294,11 @@ at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come bac
   the sent callback is (#334). `WS_WANT_WRITE` alone isn't enough: wolfSSH can leave it behind
   with nothing queued, and treating that as stuck made 8 MB downloads about a quarter slower.
 
+Shell and SFTP sessions alike take no more input while over 8 KB of output is held for want of
+room in TCP (`output_held()`, `SSH_OUTPUT_HELD_MAX`). The client's ACKs make the room, and the sent
+callback goes on with the input. Ordinary output leaves less than one 4 KB packet behind, so what is
+typed, window adjusts and rekeys still get through while the client reads slowly.
+
 ## Commands
 
 `ssh_cmd.c` holds the `user`, `key`, `ssh` and `attach` commands (`user_command()`,

@@ -547,10 +547,11 @@ set(SOS_SOURCES_FILES
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
-    src/lua/lua_host.c
+    src/script/script_host.c
     src/script/script_rights.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
+    src/lua/lua_lang.c
     src/script/script_http_ask.c
     src/script/script_codec.c
     src/lua/lua_complete.c
@@ -559,6 +560,7 @@ set(SOS_SOURCES_LUA
     src/script/script_hash.c
     src/script/script_health.c
     src/script/script_health_table.c
+    src/script/script_info.c
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_screen.c
@@ -620,7 +622,9 @@ set(SOS_SOURCES_MAIL
     src/mail/mime_qp.c
     src/mail/mime_view.c
     src/mail/smtp.c
+    src/mail/smtp_conn.c
     src/mail/smtp_reply.c
+    src/mail/starttls.c
     src/mail/state.c
     src/mail/store.c
     src/mail/summary.c
@@ -645,6 +649,18 @@ set(SOS_SOURCES_WIREGUARD
     src/net/wg_if.c
     src/net/wg_proto.c
 )
+# IRC: the IRC client (src/irc/README.md).
+set(SOS_SOURCES_IRC
+    src/irc/irc_client.c
+    src/irc/irc_cmd.c
+    src/irc/irc_conf.c
+    src/irc/irc_msg.c
+    src/irc/irc_session.c
+    src/irc/irc_view.c
+)
+if (SOS_HAVE_FILES)                             # its settings are a file
+    list(APPEND SOS_SOURCES_IRC src/irc/irc_secret.c src/irc/irc_setup.c src/irc/irc_store.c)
+endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)

@@ -19,8 +19,8 @@
 #include "core/core1.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
-#include "lua/lua_bridge.h"
 #include "lua/lua_mem.h"
+#include "script/script_bridge.h"
 #include "test.h"
 
 static size_t heap_size;            // the fake heap: HEAP_LUA's blocks are all that's in it
@@ -217,14 +217,14 @@ TEST(table_create_is_held_to_the_limit) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
-#define BLOCK core1_mem_piece((size_t)LUA_REQ_DATA + LUA_OUT_SIZE)
+#define BLOCK core1_mem_piece((size_t)SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE)
 
 // The start is asked about with core 1's stack taken already: the heap here is without it.
 static bool starts(size_t free_now, size_t largest_free) {
     fake_heap(free_now);
     largest = largest_free;
     const char *why = lua_mem_start_admit(128 * 1024, false);
-    CHECK(!why || !strcmp(why, LUA_START_REFUSED));
+    CHECK(!why || !strcmp(why, SCRIPT_START_REFUSED));
     return !why;
 }
 
@@ -261,10 +261,10 @@ TEST(the_block_holds_the_payload_and_the_ring) {
     CHECK_EQ(want.arena, 0);
     core1_mem_t mem;
     CHECK(core1_mem_take(&want, &mem));
-    memset(lua_mem_req_data(&mem), 1, LUA_REQ_DATA);
-    memset(lua_mem_out_buf(&mem), 2, LUA_OUT_SIZE);
-    CHECK_EQ(lua_mem_req_data(&mem)[LUA_REQ_DATA - 1], 1);
-    CHECK((uint8_t *)lua_mem_out_buf(&mem) + LUA_OUT_SIZE <= mem.block + mem.block_len);
+    memset(lua_mem_req_data(&mem), 1, SCRIPT_REQ_DATA);
+    memset(lua_mem_out_buf(&mem), 2, SCRIPT_OUT_SIZE);
+    CHECK_EQ(lua_mem_req_data(&mem)[SCRIPT_REQ_DATA - 1], 1);
+    CHECK((uint8_t *)lua_mem_out_buf(&mem) + SCRIPT_OUT_SIZE <= mem.block + mem.block_len);
     core1_mem_give(&mem);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }

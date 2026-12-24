@@ -98,7 +98,7 @@ starts. From then on it repeats a pattern every 2 s, the first that applies:
 | 1 | 3 short blinks | no SD card, or it isn't mounted | `sdcard_mounted()` |
 | 2 | 2 short blinks | no Wi-Fi, or no address | `wifi_up()` |
 | 3 | 1 long blink (1 s on, 1 s off) | the clock isn't set, or the boot check asked NTS to check the RTC and no sync has been accepted yet | `timesync_clock_checked()` |
-| 4 | on, with a short dark gap | a Lua script is running | `lua_job` |
+| 4 | on, with a short dark gap | a Lua script is running | `script_job` |
 | — | 1 brief blink (50 ms) | all well: the heartbeat | |
 
 - **When a pulled card shows.** The card pattern follows `sdcard_mounted()`. With card detect

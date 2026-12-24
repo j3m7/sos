@@ -35,8 +35,8 @@ are the reference, and §12 lists the differences.
   that writes sizes its output by `shell_write_space()`. SSH's `session_write_space()` is the
   ring's room, capped by the 2 KB per-pass budget (`SESSION_POLL_OUTPUT_BUDGET`).
 - Pointers to a `shell_t` held outside the shell:
-  - `owner` in [lua_host.c](../../src/lua/lua_host.c). Lua notices that its shell's session
-    ended by reading `owner->job` and `owner->answer` on the next `lua_host_poll()`. This only
+  - `owner` in [script_host.c](../../src/script/script_host.c). Lua notices that its shell's session
+    ended by reading `owner->job` and `owner->answer` on the next `script_host_poll()`. This only
     works because shells are never freed today.
   - the peer table in [chat.c](../../src/chat/chat.c). `chat_unregister()` clears it.
   - job arguments (sd check, fetch, the pager's `view_t`). These are freed by the job's cancel
@@ -207,7 +207,7 @@ from the detached list. It is SSH only: on the console it says `attach: SSH sess
 ### 5.4 Cleanup
 
 A detached shell is freed (`shell_end()`, which cancels a job if any, then
-`lua_host_forget()`, then the free) when:
+`script_host_forget()`, then the free) when:
 
 - it has been **idle** (no job, no typed-ahead input) for `SSH_DETACH_KEEP` = 30 minutes. An
   open question counts as idle. So a finished `fetch` waits 30 minutes for you to read its
@@ -284,8 +284,8 @@ Before phase 3, a raw-mode job is not worth keeping: it is cancelled on disconne
   history or an open question, key mismatch, the cleanup timer, a full pool, take-over.
 - sshd.c keeps the session glue: allocation at login, slot polling, `attach`'s
   `ssh_session_t` side.
-- `lua_host_forget(shell_t *)` in lua_host.c: clears `owner` and closes the prompt the way
-  `lua_host_poll()` would, before a shell is freed. It is needed from phase 1 on, because
+- `script_host_forget(shell_t *)` in script_host.c: clears `owner` and closes the prompt the way
+  `script_host_poll()` would, before a shell is freed. It is needed from phase 1 on, because
   shells become freeable there.
 - Docs: `man/attach` (and regenerate the man bundle and docs/commands.md: the pre-commit hook
   checks them), a section in [remote-access.md](../remote-access.md), an entry in
@@ -296,7 +296,7 @@ Before phase 3, a raw-mode job is not worth keeping: it is cancelled on disconne
 ### Phase 1: heap shells, no behaviour change
 
 `ssh_shell_t`, `slot_shell[]` allocated at login and freed at the end, `HEAP_SHELL`,
-`lua_host_forget()`, `sshd_status()`'s own-session mark. Board check: three logins, `mem` shows
+`script_host_forget()`, `sshd_status()`'s own-session mark. Board check: three logins, `mem` shows
 the shell tag, log out of all three, the tag goes back to 0. Lua started from an SSH session
 whose connection then drops is stopped as today. A question that is open when the connection
 drops (`cp` onto an existing file) is ended as today, and no heap leaks: the `mem` shell tag is
