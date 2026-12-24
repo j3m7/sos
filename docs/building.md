@@ -137,10 +137,10 @@ tools/release/build.sh release v0.2.0 dist --describe v0.2.0
 
 `release` is the Pico 2 W with everything; `minsize` (built for size) and `plus2w` (the Pimoroni
 Pico Plus 2 W) build the same way. `dist/sos-v0.2.0-release.unsealed.elf` is then the image to seal with your key ([releasing.md](releasing.md#seal-a-release-for-your-board)).
-Without secure boot, flash `dist/sos-v0.2.0-release.uf2` as it is.
+Without secure boot, flash a Pico 2 W's `dist/sos-v0.2.0-release.uf2` as it is.
 
-A Pico Plus 2 W that has update slots (`update` shows them) takes no `.uf2`: flash the `.bin` with
-`tools/flash.sh` ([below](#flashing)).
+**For a Pico Plus 2 W use the `.bin`, with `tools/flash.sh`** ([below](#flashing)). That gives the
+board update slots, and a board that has them (`update` shows them) refuses a `.uf2`.
 
 ### Versions
 
