@@ -154,6 +154,8 @@ static void look(what_t *w) {
     must((st == SETREC_OK) == (w->info.use == 0 || w->info.use == 1), "which copy counts");
     must(st == SETREC_OK || w->len == 0, "a list without a record");
     must(w->len <= SETREC_MAX && setrec_list_ok(w->list, w->len), "a malformed list");
+    for (size_t i = w->len; i < SETREC_MAX; i++)
+        must(w->list[i] == 0, "something left behind the list");
     must(st == SETREC_OK || !w->info.unequal, "a repair without a record");
     size_t pos = 0;
     setrec_field_t f;
@@ -213,6 +215,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             setrec_save_t how = {.writer = "fuzz", .replace_damaged = (op & 7) == 2};
             setrec_saved_t r = setrec_save(&store, list, len, &how, work);
             bool gone = budget == 0;
+            must(whole_op || gone || stuck >= 0 || r != SETREC_NOT_SAVED,
+                 "not saved for no reason");
             budget = 1u << 30;
             stuck = -1;
             look(&after);
@@ -252,6 +256,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             stuck = -1;
             look(&after);
             must(ok || !whole_op, "an erase that failed");
+            if (!(op & 0x20))                       // a dead sector's copy may come back
+                must(same_state(&before, &after) || after.info.status == SETREC_NEVER ||
+                     after.info.status == SETREC_DAMAGED, "an erase left a third state");
             must(!ok || after.info.status == SETREC_NEVER, "erased, and something is there");
             break;
         }

@@ -15,6 +15,7 @@ static uint8_t flash[2][SETREC_SECTOR], before[2][SETREC_SECTOR];
 static size_t budget;               // bytes erased or programmed until the power goes
 static bool backwards;              // an erase that is cut has reached the end of the sector only
 static int stuck;                   // a copy whose sector takes no write, or -1
+static int blank;                   // a copy whose sector can be erased only, or -1
 static unsigned writes, torn;        // torn: this write (the first is 1) stops half way
 
 static const uint8_t *copy_read(void *ctx, unsigned copy) {
@@ -32,6 +33,8 @@ static bool copy_write(void *ctx, unsigned copy, const void *data, size_t len) {
     size_t n = budget < SETREC_SECTOR ? budget : SETREC_SECTOR;
     memset(flash[copy] + (backwards ? SETREC_SECTOR - n : 0), 0xff, n);
     budget -= n;
+    if ((int)copy == blank)
+        return false;
     n = budget < len ? budget : len;
     if (n)
         memcpy(flash[copy], data, n);
@@ -72,7 +75,7 @@ static void setup(void) {
     sealer = seal_sealer(&seal);
     budget = POWER_ON;
     backwards = false;
-    stuck = -1;
+    stuck = blank = -1;
     writes = torn = 0;
     store.id = 2;
     store.plain = false;
@@ -146,8 +149,8 @@ static void do_erase(void) { setrec_erase(&store); }
 static void do_repair(void) { setrec_repair(&store, work); }
 
 // Is this cut worth trying? Every one that ends in a record's bytes or beside them, and in the rest
-// of an erase, where every byte is like the next, each 61st. A sector's worth of budget is an erase,
-// what an op writes after it is short.
+// of an erase, where every byte is like the next, each 61st. A sector's worth of budget is an
+// erase, what an op writes after it is short.
 static bool worth(size_t at, size_t written) {
     size_t in = at % (SETREC_SECTOR + written);
     return in < 200 || in > SETREC_SECTOR - 200 || in % 61 == 0;
@@ -164,8 +167,8 @@ static void cut_everywhere(void (*op)(void), int a, int b) {
     int end = state();
     size_t total = POWER_ON - budget;
     CHECK(total >= SETREC_SECTOR);
-    bool saw_b = false;
     for (unsigned way = 0; way < 2; way++) {
+        bool saw_b = false;
         backwards = way == 1;
         for (size_t at = 0; at <= total; at++) {
             if (!worth(at, written))
@@ -184,8 +187,8 @@ static void cut_everywhere(void (*op)(void), int a, int b) {
                 return;
             }
             // Once the new state is there, a later cut doesn't take it away again.
-            CHECK(!saw_b || at == 0 || way == 1 || now == b);
-            saw_b = way == 0 && now == b;
+            CHECK(!saw_b || now == b);
+            saw_b = now == b && a != b;
             if (now <= 0 || info.copy[info.use] != SETREC_COPY_GOOD)
                 continue;
             static const size_t cuts[] = {1, 100, SETREC_SECTOR - 1, SETREC_SECTOR,
@@ -345,6 +348,14 @@ TEST(a_sector_that_stays_bad) {
         CHECK(!setrec_erase(&store));
         CHECK_EQ(state(), bad == 0 ? 0 : -1);
     }
+    // One that erases and takes nothing.
+    setup();
+    blank = 1;
+    CHECK_EQ(save(5, &how), SETREC_SAVED_ONE);
+    CHECK_EQ(state(), 5);
+    CHECK_EQ(info.copy[1], SETREC_COPY_EMPTY);
+    CHECK_EQ(save(6, &how), SETREC_NOT_SAVED);
+    CHECK_EQ(state(), 5);
     // A write that fails once, and says it worked: two copies of the state before again.
     setup();
     save(5, &how);
@@ -363,6 +374,33 @@ TEST(a_sector_that_stays_bad) {
     CHECK_EQ(state(), 5);
 }
 
+TEST(sealing_fails) {
+    setup();
+    save(5, &how);
+    memcpy(before, flash, sizeof(flash));
+    seal.random = NULL;
+    CHECK_EQ(save(6, &how), SETREC_NOT_SAVED);
+    CHECK(!memcmp(flash, before, sizeof(flash)));
+}
+
+// A longer list in the older copy leaves nothing behind the newer one.
+TEST(nothing_is_left_in_the_buffer) {
+    setup();
+    save(90, &how);
+    memcpy(before, flash, sizeof(flash));
+    save(5, &how);
+    memcpy(flash[0], before[0], SETREC_SECTOR);
+    memset(got, 0xee, sizeof(got));
+    CHECK_EQ(state(), 5);
+    for (size_t i = got_len; i < sizeof(got); i++)
+        CHECK(got[i] == 0);
+    save(5, &how);
+    memset(work, 0xee, sizeof(work));
+    setrec_inspect(&store, work);
+    for (size_t i = 0; i < SETREC_MAX; i++)
+        CHECK(work[i] == 0);
+}
+
 TEST(provisioning) {
     setup();
     provision(5);
@@ -374,6 +412,13 @@ TEST(provisioning) {
     CHECK(!setrec_repair(&store, work));            // never copied
     cut_everywhere(do_save, 5, 9);
     CHECK_EQ(info.copy[0], SETREC_COPY_GOOD);
+    // An erase that is cut doesn't leave what a cut save had sealed beside it.
+    setup();
+    store.plain = true;
+    save(9, &how);
+    provision(5);
+    cut_everywhere(do_erase, 5, -1);
+    CHECK_EQ(state(), 0);
     // It counts before a sealed copy with a higher number.
     save(6, &how);
     provision(5);
@@ -464,5 +509,6 @@ TEST(lists) {
 
 TEST_MAIN(RUN(two_identical_copies); RUN(the_empty_and_the_longest_list); RUN(power_cuts_in_saves);
           RUN(power_cuts_in_repair_and_erase); RUN(damage_at_every_byte);
-          RUN(a_sector_that_stays_bad); RUN(provisioning); RUN(other_keys_records_and_firmware);
-          RUN(the_header_is_fixed); RUN(lists);)
+          RUN(a_sector_that_stays_bad); RUN(sealing_fails);
+          RUN(nothing_is_left_in_the_buffer); RUN(provisioning);
+          RUN(other_keys_records_and_firmware); RUN(the_header_is_fixed); RUN(lists);)

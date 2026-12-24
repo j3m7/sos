@@ -15,7 +15,9 @@
 //
 //   "Never saved" and "damaged" are told apart: never saved is no whole copy, with copy 1 (the
 //   second) erased. For that a first save, and one over two bad copies, writes copy 0 first
-//   (setrec_save() has the exception), and setrec_erase() starts with copy 1.
+//   (setrec_save() has the exception), and setrec_erase() starts with copy 1. It takes two faults
+//   to defeat: a sector of copy 1 that erases and takes no write, which every save and boot
+//   reports, and then damage in copy 0.
 //
 // Pure C over a sealer and flash callbacks, host tested. No memory of its own: the caller lends the
 // buffers, and wipes what it loaded.
@@ -38,6 +40,10 @@
 // The header is the same in every format to come: magic (u32), format, record id, flags (bit 0:
 // sealed), zero, sequence number (u32), length of what follows (u16), time saved (u32), the writing
 // firmware's version (zero-padded), CRC-32 of all that and what follows. Little-endian.
+//
+// Final too: an empty list is sealed as one field with tag 0 and no value; a flag this firmware
+// doesn't know, or a byte that isn't zero, is damage, so a use for them needs a new format number;
+// and no format's record is longer than a sector, or older firmware would call it damaged.
 #define SETREC_OFF_FORMAT   4u
 #define SETREC_OFF_ID       5u
 #define SETREC_OFF_FLAGS    6u
@@ -96,11 +102,12 @@ typedef enum {
                                 // `replace_damaged`
 } setrec_saved_t;
 
-// What is stored. scratch: SETREC_MAX bytes, wiped afterwards. Each whole copy is opened.
+// What is stored. scratch: SETREC_MAX bytes, wiped afterwards. Each whole copy is opened (once, if
+// they are the same).
 setrec_info_t setrec_inspect(const setrec_store_t *store, uint8_t *scratch);
 
-// The list that counts, into list (SETREC_MAX bytes); *len is its length, 0 unless SETREC_OK. *info
-// (may be NULL) as setrec_inspect() gives it.
+// The list that counts, into list (SETREC_MAX bytes, zero after the list); *len is its length, 0
+// unless SETREC_OK. *info (may be NULL) as setrec_inspect() gives it.
 setrec_status_t setrec_load(const setrec_store_t *store, uint8_t *list, size_t *len,
                             setrec_info_t *info);
 

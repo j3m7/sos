@@ -76,7 +76,7 @@ static setrec_copy_t open_copy(const setrec_store_t *store, unsigned i, uint8_t 
             return SETREC_COPY_DAMAGED;
         memcpy(list, copy + SETREC_HEADER, n);
     } else {
-        if (n <= SEALER_OVERHEAD)
+        if (n <= SEALER_OVERHEAD || n > SETREC_MAX + SEALER_OVERHEAD)
             return SETREC_COPY_DAMAGED;
         if (!store->sealer->open(store->sealer->ctx, copy, SETREC_OFF_CRC, copy + SETREC_HEADER, n,
                                  list))
@@ -148,10 +148,9 @@ static setrec_info_t inspect(const setrec_store_t *store, uint8_t *list, size_t 
         info.use = -1;
         info.unequal = false;
     }
-    if (info.use < 0) {
-        wipe(list, SETREC_MAX);
+    if (info.use < 0)
         n = 0;
-    }
+    wipe(list + n, SETREC_MAX - n);         // the other copy's list may have been longer
     *len = n;
     return info;
 }
@@ -181,6 +180,8 @@ static bool write_copy(const setrec_store_t *store, unsigned i, const uint8_t *d
 static bool copy_over(const setrec_store_t *store, unsigned from, uint8_t *work) {
     const uint8_t *good = store->read(store->ctx, from);
     size_t n = SETREC_HEADER + stored_len(good);
+    if (n > SETREC_SECTOR)
+        return false;
     memcpy(work, good, n);
     return write_copy(store, 1 - from, work, n);
 }
@@ -244,12 +245,25 @@ bool setrec_repair(const setrec_store_t *store, uint8_t *work) {
     return !info.unequal || copy_over(store, (unsigned)info.use, work);
 }
 
+// Which of two whole copies counts, for erasing that one last: an unsealed one before all, then one
+// from newer firmware, then the higher number. True if it is b.
+static bool second_counts(const uint8_t *a, const uint8_t *b) {
+    bool plain_a = a[SETREC_OFF_FLAGS] == 0, plain_b = b[SETREC_OFF_FLAGS] == 0;
+    if (plain_a != plain_b)
+        return plain_b;
+    bool newer_a = a[SETREC_OFF_FORMAT] > SETREC_FORMAT;
+    bool newer_b = b[SETREC_OFF_FORMAT] > SETREC_FORMAT;
+    if (newer_a != newer_b)
+        return newer_b;
+    return (int32_t)(get(b + SETREC_OFF_SEQ, 4) - get(a + SETREC_OFF_SEQ, 4)) > 0;
+}
+
 bool setrec_erase(const setrec_store_t *store) {
-    // Copy 1 first (see setrec.h), unless copy 0 is older: a power cut must not leave only that.
+    // Copy 1 first (see setrec.h), unless it is the one that counts and copy 0 is whole too: a
+    // power cut must not leave only the state that doesn't.
     const uint8_t *a = store->read(store->ctx, 0), *b = store->read(store->ctx, 1);
     unsigned first = 1;
-    if (whole(a) && whole(b) &&
-        (int32_t)(get(b + SETREC_OFF_SEQ, 4) - get(a + SETREC_OFF_SEQ, 4)) > 0)
+    if (whole(a) && whole(b) && second_counts(a, b))
         first = 0;
     bool ok = true;
     for (unsigned n = 0; n < 2; n++) {
