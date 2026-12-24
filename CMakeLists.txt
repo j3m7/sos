@@ -388,7 +388,7 @@ set(SOS_SOURCES
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c
-    src/lua/lua_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
+    src/script/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -546,21 +546,21 @@ set(SOS_SOURCES_FILES
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/lua/lua_host.c
-    src/lua/lua_rights.c
-    src/lua/lua_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
+    src/script/script_rights.c
+    src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
-    src/lua/lua_http_ask.c
-    src/lua/lua_codec.c
+    src/script/script_http_ask.c
+    src/script/script_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
     src/lua/lua_guard.c
-    src/lua/lua_hash.c
-    src/lua/lua_health.c
-    src/lua/lua_health_table.c
+    src/script/script_hash.c
+    src/script/script_health.c
+    src/script/script_health_table.c
     src/lua/lua_info.c
     src/lua/lua_input.c
     src/lua/lua_screen.c
-    src/lua/lua_screen_view.c
+    src/script/script_screen_view.c
     src/lua/lua_json.c
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
@@ -646,7 +646,7 @@ set(SOS_SOURCES_WIREGUARD
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
-        list(APPEND SOS_SOURCES src/lua/lua_held.c)    # a script's open file or directory
+        list(APPEND SOS_SOURCES src/script/script_held.c)    # a script's open file or directory
     endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls

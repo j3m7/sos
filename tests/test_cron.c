@@ -21,7 +21,7 @@
 #include "core/psheap.h"
 #endif
 #include "cron/cron.h"
-#include "lua/lua_rights.h"
+#include "script/script_rights.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
@@ -378,17 +378,17 @@ static const char *lua_refuse;
 static char lua_path[64], lua_tag[16];
 static int lua_state = CRON_LUA_RUNNING, lua_stops;
 static uint32_t lua_handle;
-static lua_opts_t lua_opts;                 // the last start's -p and -m
+static script_opts_t script_opts;                 // the last start's -p and -m
 
 static uint16_t lua_uid = 9999;             // the last start's user
 static char lua_user[16];
-const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
+const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
     if (lua_refuse)
         return lua_refuse;
     lua_uid = uid;
     snprintf(lua_user, sizeof(lua_user), "%s", name);
-    lua_opts = *opts;
+    script_opts = *opts;
     snprintf(lua_path, sizeof(lua_path), "%s", path);
     snprintf(lua_tag, sizeof(lua_tag), "%s", tag);
     lua_state = CRON_LUA_RUNNING;
@@ -529,10 +529,10 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     if (!strcmp(argv[0], "luacheck")) {        // what lua_host.c asks of the shell that starts a script
         shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
                         "as=%u gate=%u\n",
-                     lua_started_by_schedule_or_boot(s), lua_may_control(s, 1000),
-                     lua_may_control(s, 1001), lua_may_control(s, SHELL_UID_NOBODY),
-                     lua_may_control(s, SHELL_UID_ROOT), (unsigned)lua_script_uid(s),
-                     (unsigned)lua_gate_uid(s, SHELL_UID_NOBODY));
+                     script_started_by_schedule_or_boot(s), script_may_control(s, 1000),
+                     script_may_control(s, 1001), script_may_control(s, SHELL_UID_NOBODY),
+                     script_may_control(s, SHELL_UID_ROOT), (unsigned)script_uid(s),
+                     (unsigned)script_gate_uid(s, SHELL_UID_NOBODY));
         return true;
     }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
@@ -1136,25 +1136,25 @@ TEST(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner) {
 }
 
 // Who may stop the running Lua script and see its path, and which scripts count as started by
-// root's schedule or the boot (lua_rights.c): root, an ordinary user and cron's runner. And whose
-// credential the script gets (`as`, lua_script_uid(), permissions.md §8): its starter's, with root
+// root's schedule or the boot (script_rights.c): root, an ordinary user and cron's runner. And whose
+// credential the script gets (`as`, script_uid(), permissions.md §8): its starter's, with root
 // and the runner "nobody", a `lua` line in a script `sh` runs its shell's.
 TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot) {
     fresh();
-    CHECK(lua_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
-    CHECK_EQ(lua_script_uid(NULL), SHELL_UID_NOBODY);           // and they are "nobody"
+    CHECK(script_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
+    CHECK_EQ(script_uid(NULL), SHELL_UID_NOBODY);           // and they are "nobody"
     shell_t unbound = {0};                                      // a shell on no channel: no one's
     shell_set_user(&unbound, 1000, "alice");
-    CHECK_EQ(lua_script_uid(&unbound), SHELL_UID_NOBODY);
+    CHECK_EQ(script_uid(&unbound), SHELL_UID_NOBODY);
     // Whose credential the gate of Lua is tested with (groups.md §5.1): the starter's, never the
     // script's. No shell: cron's task of a user's is that user's, root's schedule and the boot
     // are root's; a shell on no channel is "nobody"'s.
-    CHECK_EQ(lua_gate_uid(NULL, SHELL_UID_NOBODY), SHELL_UID_ROOT);
-    CHECK_EQ(lua_gate_uid(NULL, 1000), 1000);
-    CHECK_EQ(lua_gate_uid(&unbound, SHELL_UID_NOBODY), SHELL_UID_NOBODY);
-    CHECK_EQ(lua_gate_uid(&unbound, 1000), SHELL_UID_NOBODY);
-    CHECK(lua_may_control(&con, 1000));                         // root: any script
-    CHECK(lua_may_control(&con, SHELL_UID_NOBODY));
+    CHECK_EQ(script_gate_uid(NULL, SHELL_UID_NOBODY), SHELL_UID_ROOT);
+    CHECK_EQ(script_gate_uid(NULL, 1000), 1000);
+    CHECK_EQ(script_gate_uid(&unbound, SHELL_UID_NOBODY), SHELL_UID_NOBODY);
+    CHECK_EQ(script_gate_uid(&unbound, 1000), SHELL_UID_NOBODY);
+    CHECK(script_may_control(&con, 1000));                         // root: any script
+    CHECK(script_may_control(&con, SHELL_UID_NOBODY));
     CHECK(says(&con, &con_chan, "luacheck",
                "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534 gate=0"));
     shell_set_user(&ssh, 1000, "alice");
@@ -1833,23 +1833,23 @@ TEST(a_lua_task_with_options) {
     lua_state = CRON_LUA_RUNNING;
     CHECK(run_now(1));
     CHECK(!strcmp(lua_path, "/var/conf/big.lua"));
-    CHECK(lua_opts.psram);
-    CHECK_EQ(lua_opts.limit, 2u * 1024u * 1024u);
+    CHECK(script_opts.psram);
+    CHECK_EQ(script_opts.limit, 2u * 1024u * 1024u);
     CHECK(in_log("cron: entry 1 'lua -p -m 2M /var/conf/big.lua' started"));
     lua_state = CRON_LUA_OK;
     pass(1);
     lua_state = CRON_LUA_RUNNING;
     CHECK(run_now(2));
     CHECK(!strcmp(lua_path, "/sys/mid.lua"));
-    CHECK(!lua_opts.psram);
-    CHECK_EQ(lua_opts.limit, 512u * 1024u);
+    CHECK(!script_opts.psram);
+    CHECK_EQ(script_opts.limit, 512u * 1024u);
     lua_state = CRON_LUA_OK;
     pass(1);
     lua_state = CRON_LUA_RUNNING;
     CHECK(run_now(3));
     CHECK(!strcmp(lua_path, "/sys/plain.lua"));
-    CHECK(!lua_opts.psram);
-    CHECK_EQ(lua_opts.limit, 0u);
+    CHECK(!script_opts.psram);
+    CHECK_EQ(script_opts.limit, 0u);
     lua_state = CRON_LUA_OK;
     pass(1);
     // A refusal at the start (-p on a board without PSRAM) is logged as any refusal is.

@@ -153,7 +153,7 @@ TEST(a_record_never_moves_or_changes_meaning) {
 }
 
 // A `lua -b` script keeps the record its start took (lua_host.c: files_cred_own() of its starter,
-// lua_script_uid()): the shell ended and its slot used again by another user, the record is still
+// script_uid()): the shell ended and its slot used again by another user, the record is still
 // hers, at the same place.
 TEST(a_kept_record_outlives_its_shell) {
     shell_t sh = shell_as(&io_ssh, ALICE);

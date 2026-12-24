@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Core 0's answers to a script's LR_INFO requests: read-only tables about the board (see
-// src/lua/lua_health.c and docs/lua.md).
+// src/script/script_health.c and docs/lua.md).
 
-#ifndef SOS_LUA_HEALTH_H
-#define SOS_LUA_HEALTH_H
+#ifndef SOS_SCRIPT_HEALTH_H
+#define SOS_SCRIPT_HEALTH_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -29,10 +29,10 @@ typedef enum {
     LH_DMESG,                   // sos.dmesg(): one page of the log, from cursor `arg`
     LH_HEALTH,                  // sos.health(): one page of the checks, from index `arg`
     LH_TABLES
-} lua_health_table_t;
+} script_health_table_t;
 
 // Write table `which` into buf (lua_info.h records); `arg` is its argument (LH_DMESG's cursor).
 // Returns the bytes used, or 0 if it didn't fit or `which` is unknown.
-size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap);
+size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap);
 
 #endif

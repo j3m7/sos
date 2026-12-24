@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-#ifndef SOS_LUA_HEALTH_TABLE_H
-#define SOS_LUA_HEALTH_TABLE_H
+#ifndef SOS_SCRIPT_HEALTH_TABLE_H
+#define SOS_SCRIPT_HEALTH_TABLE_H
 
 #include "lua/lua_info.h"
 
@@ -15,6 +15,6 @@
 // checks and long texts the whole list is more than one LUA_REQ_DATA page (#1120). `next` is the
 // index to ask for next and `more` says whether there are checks left; core 1 joins the pages.
 // The first check of a page always fits (one check is at most a few hundred bytes).
-void lua_health_table(lua_info_t *w, unsigned from);
+void script_health_table(lua_info_t *w, unsigned from);
 
 #endif

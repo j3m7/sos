@@ -9,7 +9,7 @@
 // log's files, src/fs/fs.c), and every way it ends closes its file (the card's count of open
 // files, fs_mem_open_files()): the job ended by `kill` or the session's end (the shell steps it
 // once with cancel), SFTP CLOSE (wolfSSH also closes every handle left at the session's end
-// through the same call), a Lua script's held file (src/lua/lua_held.c): its release, its idle
+// through the same call), a Lua script's held file (src/script/script_held.c): its release, its idle
 // close, and the error that ends it. `tail -f` (src/files/tail.c, through the file layer) holds nothing between
 // polls: a rotation never revokes it, and the poll after it finds the file gone, or written
 // again, truncated.
@@ -29,7 +29,7 @@
 #include "files/tail.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
-#include "lua/lua_held.h"
+#include "script/script_held.h"
 #include "test.h"
 
 // --- what the modules need around them --------------------------------------------------------
@@ -205,25 +205,25 @@ static void sftp_handle(void) {
 // release (the script's end) close it too.
 static void lua_held_file(void) {
     start();
-    static lua_held_t h;
+    static script_held_t h;
     memset(&h, 0, sizeof(h));
     unsigned char buf[512];
     size_t got;
-    CHECK_EQ(lua_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FS_OK);
     CHECK(h.open);
     CHECK_EQ(readers(), 1);
-    lua_held_idle(&h, LUA_HELD_IDLE_US);                    // unused: closed
+    script_held_idle(&h, SCRIPT_HELD_IDLE_US);                    // unused: closed
     CHECK(!h.open);
     CHECK_EQ(readers(), 0);
-    CHECK_EQ(lua_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FS_OK);
     CHECK_EQ(readers(), 1);
     rotate();
-    CHECK_EQ(lua_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FS_REVOKED);
+    CHECK_EQ(script_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FS_REVOKED);
     CHECK(!h.open);
-    CHECK_EQ(lua_held_read(&h, LOGFILE_DIR "/auth.log.1", 0, 1, 0, buf, sizeof(buf), &got),
+    CHECK_EQ(script_held_read(&h, LOGFILE_DIR "/auth.log.1", 0, 1, 0, buf, sizeof(buf), &got),
              FS_OK);
     CHECK_EQ(readers(), 1);
-    lua_held_release(&h);                                   // the script's end
+    script_held_release(&h);                                   // the script's end
     finish();
 }
 

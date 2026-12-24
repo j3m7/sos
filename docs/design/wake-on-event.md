@@ -739,7 +739,7 @@ sleep stays at 5 ms and wakes come from events.
 | `src/core/loopwake.[ch]`, `src/ssh/sshd.c` (phase 1b) | `loop_step_more()`; the typing state: shell slots with input waiting, and `WAKE_SSH_IN` or `WAKE_CONSOLE` during a step |
 | `src/core/health.[ch]`, `health_board.c` (phase 1b) | the `load` check warns past `HEALTH_PASSES_WARN` passes a second |
 | `src/ssh/pico-sshd/server.c` (phase 1b) | `wolfSSH_worker()` again while `rb_tcp_in` holds data, for shell sessions, within about 1 ms |
-| Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/lua/lua_hash.c`, run on core 0) | the loop condition becomes `loop_step_more()` |
+| Every job with a step budget (phase 1b): `src/files/*.c` (`STEP_US`), `src/net/fetch.c`, `src/net/http.c` (5 ms), `src/man/man.c` (`MAN_STEP_US`), `src/time/tzzone.c` (`TZZONE_STEP_US`), the health job (`src/shell/shell.c`, `HEALTH_JOB_STEP_US`, and `health.c`'s budget), Lua's `sos.hashfile` (`src/script/script_hash.c`, run on core 0) | the loop condition becomes `loop_step_more()` |
 | `src/shell/shell.h`, `shell_core.c`, `pipe.[ch]` (phase 2) | the four calls; the wait in `shell_job_t`; skipping in `poll_job()`, `poll_raw()` and `bg_poll()`; pipelines and scripts as §3.4 says; `shell_hurry()` removed |
 | `src/core/loopwake.[ch]` (phase 2) | the pass counter and each class's last pass: `loop_pass_now()`, `loop_woken_since()` |
 | `src/files/*.c`, `src/mail/mail_read.c`, phase A's callers (phase 2) | `shell_hurry()` renamed to `shell_job_ready()` |
