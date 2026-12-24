@@ -26,6 +26,7 @@
 #include <stdint.h>
 
 #include "core/core1_mem.h"
+#include "core/core1_regions.h"
 #include "core/loopwake.h"
 
 struct shell;
@@ -55,6 +56,10 @@ typedef struct {
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
+    // A boxed kind that runs an unprivileged program (docs/design/native.md §4): it makes the MPU table
+    // itself, on core 0, of the task's memory; false when it can't. Core 1 is reset after each of its
+    // tasks, however it ended, before the memory is freed. NULL: the runner makes the table.
+    bool (*plan)(core1_regions_t *t, const core1_mem_t *mem);
     // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
     // line for whoever started it: the client answers no more of its requests.
     void (*cut)(const char *why);

@@ -34,6 +34,7 @@ sos_feature(LUA      "Lua scripts on core 1: lua" ON)
 sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
+sos_feature(IRC      "The IRC client: irc" ON)
 foreach(f MAIL HTTPD)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "

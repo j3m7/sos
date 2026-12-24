@@ -512,7 +512,7 @@ TEST(error_words) {
             for (int only13 = 0; only13 < 2; only13++) {
                 tls_error_format(big, sizeof(big), "TLS handshake", errs[i], alert, true,
                                  only13);
-                CHECK(strlen(big) < TLS_ERROR_MAX);
+                CHECK(strlen(big) < 96);        // what certadd.c keeps of it
                 CHECK(!strstr(big, "wolfSSL error"));
             }
 }
