@@ -101,8 +101,11 @@ if (NOT last_err MATCHES "slot holds" OR EXISTS "${WORK}/sos.elf")
     message("FAIL: the slot's refusal, or its outputs: ${last_err}")
     math(EXPR failed "${failed} + 1")
 endif()
+file(WRITE "${WORK}/slot.h" "#define SLOT_SIZE     0x10u\n")      # so that only the flash's size decides
 check(PASS "a 4 MB flash has no slots"
-      -DBIN=${WORK}/at.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${slots})
+      -DBIN=${WORK}/small.bin -DFLASH_BYTES=${flash} -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
+check(FAIL "a 16 MB flash has them"
+      -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${WORK}/slot.h)
 check(FAIL "no SLOT_SIZE in the file"
       -DBIN=${WORK}/small.bin -DFLASH_BYTES=16777216 -DLAYOUT=${layout} -DSLOTS=${layout})
 

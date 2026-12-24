@@ -207,8 +207,8 @@ code says none of it.
   slot that faults: they cut at the slot's.
 - **What the image says it is.** A record like `SOS-VERSION=`,
   `SOS-UPDATE=<board>/<carrier>/<level>` (`src/core/slot_board.c`), for `update` and `flash.sh` to
-  look for. Level 0 reads its stores from a slot; level 1, from step 4 on, also confirms itself,
-  and only that one can be installed on trial. An image for a Pico 2 W, or from before this, is refused.
+  look for. Level 0 reads its stores from a slot; level 1, from step 4 on, also confirms itself, and
+  only that one can be installed on trial. An image for a Pico 2 W, or from before this, is refused.
 - **Confirming** goes through `flashop_run()`, but not as the SDK's `rom_explicit_buy()` does it.
   **Called like that on a board with PSRAM, `explicit_buy()` returns 0 and leaves the new image
   broken** (§10): the sector with the trial flag stays erased or half written. The SDK's PSRAM setup
@@ -284,16 +284,16 @@ added for the signature, the shape and the trial flag joins it.
 ## 9. Building and flashing over USB
 
 - **`tools/flash.sh`** writes `sos.bin` at the start of flash, over the partition table. For the
-  Plus it writes the table, the image to slot A, and blanks slot B's first sector, so that the
+  Plus it writes the table, the image to slot A, and then blanks slot B's first sector, so that the
   image just flashed is the one that starts. `picotool` must keep reaching a running board
   (`-f`).
 - **Moving a board over** is that one USB flash. Settings, host key and root secret stay.
 - **Going back** to firmware from before this: load its `.bin` at the start of flash. That
-  overwrites the table, and the stores are still in place. **Not its `.uf2`:** the ROM would put
-  that in a slot, where old firmware faults on its first look at a store, at every boot.
-- **`.uf2` of new firmware:** the ROM puts it in the slot that isn't in use, if slot A's entry
-  accepts the `rp2350-arm-s` family. The `.uf2`'s extra RP2350-E10 block at `0x10ffff00` would fall
-  in the host key's first copy; an A3 or A4 ignores it (datasheet D.2.1).
+  overwrites the table, and the stores are still in place.
+- **No `.uf2` on a board with slots:** the table's partitions accept no family, so the ROM refuses
+  one. If they did, it would put any `.uf2` in slot B and erase slot A's first sector at once, and
+  firmware from before the slots, put there, faults at every boot. (Written, still to be tried on a
+  board: that the ROM starts a partition without a family, and refuses the file.)
 - **The table** is hashed. Signing it matters only with an OTP flag we don't set.
 
 ## 10. Tried on dev-3

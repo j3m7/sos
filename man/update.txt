@@ -16,6 +16,9 @@ DESCRIPTION
     The settings, keys and history are outside the slots: both images use
     the same ones.
 
+    A board with slots takes no .uf2 file copied to its USB drive: use
+    'tools/flash.sh' with the .bin.
+
     A board that still has its firmware at the start of flash, from before
     there were slots, says so: flash it once over USB. It keeps its settings.
 

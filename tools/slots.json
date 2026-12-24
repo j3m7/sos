@@ -10,7 +10,7 @@
       "id": 0,
       "start": "64K",
       "size": "4096K",
-      "families": ["rp2350-arm-s"],
+      "families": [],
       "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" }
     },
     {
@@ -18,7 +18,7 @@
       "id": 1,
       "start": "4160K",
       "size": "4096K",
-      "families": ["rp2350-arm-s"],
+      "families": [],
       "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" },
       "link": ["a", 0]
     }

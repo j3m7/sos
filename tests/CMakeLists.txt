@@ -837,6 +837,8 @@ add_test(NAME history COMMAND test_history)
 add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
 target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
 add_test(NAME slot COMMAND test_slot)
+add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 
 # src/core/bootkey.c: the key an image is signed with, and its comparison with the boot keys
 # in OTP (the `bootkey` command).
