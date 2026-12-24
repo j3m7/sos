@@ -72,3 +72,14 @@ const char *script_opts_size_text(uint32_t bytes, char *out, unsigned cap) {
         snprintf(out, cap, "%lu bytes", (unsigned long)bytes);
     return out;
 }
+
+size_t script_args_pack(char *buf, int n, char *const *words) {
+    size_t len = 0;
+    for (int i = 0; i < n; i++) {
+        size_t w = strlen(words[i]) + 1;
+        if (buf)
+            memcpy(buf + len, words[i], w);
+        len += w;
+    }
+    return len;
+}

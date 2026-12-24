@@ -8,7 +8,7 @@
 #       with why it is covered by an "opens" entry or needs none
 opens src/files/script_fs.c:script_read_at | FS_O_EXEC | every line of `sh <file>`, cron's `sh` lines and the boot script is read through this: read and execute, tested at each open
 opens src/script/script_held.c:script_held_read_id | FS_O_EXEC | the Lua script's own reads (`lua <file>`, `lua -b`, a scheduled or autorun script, each piece of it) reopen it to run (`run`)
-opens src/lua/lua_host.c:may_run | FS_O_EXEC | `lua <file>` refused before the job starts, in the starter's words (the reads that follow test again)
+opens src/script/script_host.c:may_run | FS_O_EXEC | `lua <file>` refused before the job starts, in the starter's words (the reads that follow test again)
 opens src/cron/cron_file.c:cron_port_may_run | FS_O_EXEC | `cron add` refuses a script that couldn't run, as the runner (nobody until the runner is per user, §8.1); the run's own open is the test that counts
 opens src/files/byname_fs.c:may_exec | FS_O_EXEC | `which`, Tab and `help` ask only whether the caller may run a file found by name, as `lua` and `sh` will at the real start: nothing runs from this open
 site src/files/script_fs.c:run_sh | the `sh` command: the script's text is read by script_read_at() (an "opens" entry above), at each line

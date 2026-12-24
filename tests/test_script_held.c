@@ -594,7 +594,7 @@ TEST(deleting_entries_not_given_yet_skips_no_other) {
 // directory, by its identity, and every entry that was there from the start comes once. An
 // entry made since may come or not (once at most): that is the card's order. The entries are
 // made by another writer behind the directory kept open (a shell, SFTP), or after it was closed
-// while idle, or let go (a script's own request to make an entry: lua_host.c lets go first).
+// while idle, or let go (a script's own request to make an entry: script_host.c lets go first).
 TEST(a_directory_that_grows_between_pages_reads_on) {
     enum { FIRST = 300, MORE = 1200, TOTAL = FIRST + MORE };
     static const between_t hows[] = {KEEP, IDLE, RELEASE};

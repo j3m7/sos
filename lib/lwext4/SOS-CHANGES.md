@@ -668,3 +668,22 @@ A write whose first whole block is refused, or finds the card full, has none to 
 `ext4_blocks_set_direct()` was called with a count of 0, which the card's driver refuses. A full
 card was then an I/O error, and the part block written before it was lost. It is no longer called.
 (The missing check is upstream's too.)
+
+### `src/ext4.c`, `src/ext4_extent.c`: writes into a file's holes (`ext4_write_part()`, `ext4_write_room()`)
+
+SOS's fix, a candidate for upstream.
+
+A file from another system can have holes, or extents allocated and not written, and
+`ext4_fwrite()` gives such a block to what it writes there. When it writes a part of the new block,
+the rest is now written with zeros, as a hole reads.
+The card's free blocks are looked at before anything is changed for a block that may need more
+blocks for the extent tree: with too few the call ends there with `ENOSPC`, and what was written
+before it is kept and counted. It ended in the middle, with the transaction aborted, which stops
+writes until the next mount. The count is of the most the tree may take, so the last blocks of a
+card (up to three, more for a deeper tree) can be refused to a file whose tree is nearly full.
+A hole of a file without extents is refused (`EPERM`) with nothing changed: the block map's code
+never allocated one, and gave back block 0.
+A call that is aborted counts no bytes and leaves the position where it was.
+`ext4_ext_split_extent_at()` puts an extent back as it was, its unwritten mark too, when the insert
+after it fails, and returns that error. `ext4_ext_insert_extent()` no longer uses the path a failed
+lookup has freed.

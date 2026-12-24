@@ -5,7 +5,7 @@
 // starts a task, watches it, asks it to stop, and parks core 1 when nothing has run for a while.
 // It knows nothing about Lua, the card or any runtime: a task kind describes itself with a
 // core1_kind_t, and keeps its own shared state with core 0 (Lua's mailbox and output ring in
-// lua/lua_bridge.h).
+// script/script_bridge.h).
 //
 // One task at a time. Its life: core 0 starts it (CORE1_START); core 1 runs the kind's entry
 // (CORE1_RUNNING); the entry returns and the runner marks it over (CORE1_DONE) and wakes core 0's

@@ -5,7 +5,7 @@
 // (src/script/script_held.c) through the file layer, as the firmware wires them. Built two ways: over
 // the layer's card in memory (src/fs/fs_mem.c) and over ext4 (its twin). A page is one
 // script_held_list(), a loop ended early lets go of its directory (LR_DIR_CLOSE), a removal lets go
-// of whatever is held unless it removes an entry of the directory held (lua_host.c's rule), and
+// of whatever is held unless it removes an entry of the directory held (script_host.c's rule), and
 // so does any other request. The script's memory is capped at 128 KB, as on the board: sos.dir
 // goes through a directory of thousands of entries in the memory of a small one, where sos.list
 // runs out.
@@ -22,24 +22,24 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "layer_files.h"
-#include "lua/lua_bridge.h"
 #include "lua/lua_dir.h"
+#include "script/script_bridge.h"
 #include "script/script_held.h"
 #include "test.h"
 
 #define SCRIPT_MAX (128 * 1024)                 // a script's memory (lua_mem.h's limit)
 
-// --- core 0, as lua_host.c answers the requests ----------------------------------------------
+// --- core 0, as script_host.c answers the requests ----------------------------------------------
 
 static script_held_t held;
-static uint8_t req_data[LUA_REQ_DATA];
+static uint8_t req_data[SCRIPT_REQ_DATA];
 static int pages, closes;
 
 static const char *page(lua_State *L, const char *path, uint64_t *resume, uint32_t *id,
                         const uint8_t **data, uint32_t *len, int64_t *count) {
     (void)L;
     pages++;
-    int r = script_held_list(&held, path, resume, id, 1, 0, req_data, LUA_REQ_DATA, len, count);
+    int r = script_held_list(&held, path, resume, id, 1, 0, req_data, SCRIPT_REQ_DATA, len, count);
     *data = req_data;
     if (r == SCRIPT_HELD_FILE_CHANGED)
         return "the directory was replaced while being read";

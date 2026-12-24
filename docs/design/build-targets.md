@@ -103,7 +103,7 @@ shared helpers, and the helpers stay in every build:
 - `sha256hw.c`: the SHA-256 accelerator, used by `net/fetch.c`;
 - `path.c` was on this list (path handling, used by 11 sources outside `files/`), but every one
   of its callers turned out to be card code or MAIL, so it is card-only since #1097 (§7.1);
-- `partname.h`, `samepath.h`: used by `lua_core1.c`, `lua_host.c`, `sftp_fs.c`;
+- `partname.h`, `samepath.h`: used by `lua_core1.c`, `script_host.c`, `sftp_fs.c`;
 - `cardkey.c`: the card key's derivation (below).
 
 With FILES off (carrier `none`), as build-features.md §4.7 listed:
@@ -298,7 +298,7 @@ Reviewer on its own.
 A no-card image leaves out the card's sources (`SOS_SOURCES_FILES`). Since #1097, the functions
 that only the card's code calls but that sit in a shared source follow one rule: **a card-only
 feature leaves the shared source** (`path.c` became card-only; cron's Lua background jobs and
-`lua_host_cwd()` moved into `lua_host.c`'s card block; the scripts' sub-shell and the file marks
+`script_host_cwd()` moved into `script_host.c`'s card block; the scripts' sub-shell and the file marks
 in `shell_core.c` are one `#if SOS_HAVE_FILES` block), and **a small piece of a module's API
 stays**, since the linker drops it from a no-card image anyway (`--gc-sections`). These stay, on
 purpose:
@@ -315,7 +315,7 @@ purpose:
 | `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |
 | `net/http_msg.c` | `http_url_name` | a pure HTTP helper next to its siblings |
 | `tls/tls.c`, `tls/trust.c` | `tls_open`, `tls_load_root` | one-line wrappers of `tls_open_ex()`, `tls_load_root_ex()` (callers: MAIL; the card's root store) |
-| `lua/lua_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `lua_host_bg_state()`; with no card GCC drops them and their stores |
+| `script/script_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `script_host_bg_state()`; with no card GCC drops them and their stores |
 | `time/rtc.c`, `core/pins.c` | `rtc_init`, `rtc_load_found` (+ the pull-up check), `pins_claim`, `pins_release` | the carrier's (its RTC, SD detect), not the card's |
 
 To check that nothing else is left, build the Debug `debug` and `pico2w-none` presets and compare

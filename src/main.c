@@ -73,7 +73,7 @@
 #endif
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #include "net/netrand.h"
 #include "net/wifi.h"
@@ -553,7 +553,7 @@ int main(void) {
 #endif
 #if SOS_HAVE_LUA
         POLL_MARK("lua");
-        lua_host_poll(true);            // requests from a Lua script on core 1
+        script_host_poll(true);            // requests from a Lua script on core 1
 #endif
 #if SOS_HAVE_FILES
         POLL_MARK("card job");
