@@ -250,7 +250,7 @@ writes to the same board.
 A running board is rebooted into BOOTSEL for the load, and picotool looks for it there for about
 6 s. A board that takes longer is waited for, up to 20 s more, and loaded then; the output says
 so. This needs the board's serial (named, or found through `boards.conf`). Any other failed load
-ends the run: it may have written part of the image.
+ends the run: it may have written part of the image. `tools/provision.sh` does the same.
 
 A board with secure boot starts only firmware signed with a key whose hash is in its
 one-time-programmable memory. Flash it anything else and it doesn't start: it waits in the USB
