@@ -2678,7 +2678,7 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
 sos_fuzz(config)                                    # includes config.c itself
 set(SETTAB_SRC ${SOS_ROOT}/src/core/settab.c ${SOS_ROOT}/src/core/setrecords.c
     ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c
-    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c)
+    ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(settab ${SETTAB_SRC})
 # The tables of the settings (docs/design/settings-store.md §6).
 add_executable(test_settab test_settab.c ${SETTAB_SRC})

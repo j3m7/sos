@@ -6,8 +6,15 @@
 
 #include "test.h"
 
+#include "net/net_settings.h"
 #include "net/prefix.h"
 #include "net/route.h"
+
+// The settings store keeps them (net/net_settings.h).
+_Static_assert(ROUTE_MAX == NET_ROUTES &&
+               ROUTE_LEN == sizeof(((settings_network_t *)0)->route[0]) &&
+               FW_WIFI == NET_ROUTE_WIFI && FW_WG == NET_ROUTE_WG &&
+               ROUTE_UNREACHABLE == NET_ROUTE_UNREACHABLE, "one form of a saved route");
 
 #define A(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
 #define INTERNET A(1, 1, 1, 1)
