@@ -172,6 +172,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     sh->job.arg = arg;
 }
 
+void shell_ahead_drop(shell_t *sh) {
+    memset(&sh->ahead, 0, sizeof(sh->ahead));
+}
+
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     put(false, prompt, strlen(prompt));
     sh->ask.fn = answer;
