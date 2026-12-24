@@ -222,8 +222,10 @@ state, as `lua_date.c` did for `strftime`. The host's `snprintf` and `strtod` ar
 oracle, so it can be tested and fuzzed to the last bit. More code to write; nothing in it
 depends on the toolchain.
 
-A is proposed if the trace finds nothing beyond the list above, B otherwise. Either way it gets
-its own PR, with the heap tests if the wraps go in.
+**Decided: A** (`src/lua/lua_fp.c`). The trace of 4.6.0's objects found nothing beyond the list
+above. The reserve is 8 KB: 4,528 bytes was the most held on the board, after some 6,000
+conversions with the extremes of both directions among them, and every digit was the one main
+prints. `__assert_func()` is left to step 3, with the panic path it goes to.
 
 ### 5.4 The statics core 1 writes, and what core 0 trusts
 
