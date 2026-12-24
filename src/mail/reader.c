@@ -169,6 +169,8 @@ typedef struct {
     bool stale;                     // a job ended with the card out: the list is read when it's back
     uint32_t ask_uid;               // the message a question in the bottom row is about
     uint32_t ask_uv;                // ... and the folder's UIDVALIDITY when it was chosen
+    uint32_t *ask_uids;             // ASK_TRASH_MANY: the ask_n messages it counted, and no others
+    uint32_t ask_n;
     mail_many_t *many;              // JOB_MANY's change, with the mail lock and a hold on the card
     files_hold_t many_hold;
     int many_key;                   // its key: d u N F
@@ -200,6 +202,7 @@ typedef struct {
 
 static void free_reader(reader_t *r) {
     mailbox_close(r->mb);
+    heap_release(HEAP_MAIL, r->ask_uids);
     heap_release(HEAP_MAIL, r);
 }
 
@@ -506,14 +509,22 @@ static void toggle_tag(reader_t *r, uint32_t uid) {
     list_redraw(l);
 }
 
-// `T`: every row; if all of them are tagged already, no message is, nor one whose row went.
-static void tag_all(reader_t *r) {
+// The first row without a tag; the number of rows if there is none.
+static size_t first_untagged(const reader_t *r) {
     size_t n = mailbox_rows(r->mb), k = 0;
     while (k < n && mailbox_tagged(r->mb, mailbox_uid(r->mb, k)))
         k++;
+    return k;
+}
+
+// `T`: every row; if all of them are tagged already, no message is, nor one whose row went.
+static void tag_all(reader_t *r) {
+    size_t n = mailbox_rows(r->mb), k = first_untagged(r);
     bool ok = true;
     if (k == n)
         mailbox_tags_clear(r->mb);
+    else if (mailbox_tags(r->mb, NULL) + (n - k) > MAIL_STATE_MAX)
+        mailbox_tags_trim(r->mb);       // room for every row: not for those that went as well
     for (size_t i = k; i < n && ok; i++)
         ok = mailbox_tag(r->mb, mailbox_uid(r->mb, i), true);
     if (!ok)
@@ -534,7 +545,8 @@ static bool all_have(const reader_t *r, unsigned flag) {
 
 // `;` and one of d u N F: the change of the tagged messages, a job of the list's step (many_step()).
 // The mail lock is the job's until its end, and a hold on the card. `permanent`: confirmed in
-// Trash, for the folder as it was then.
+// Trash, for the messages the question counted (ask_uids) in the folder as it was then: a sync
+// meanwhile may have brought another tagged one back.
 static void start_many(reader_t *r, int key, bool permanent) {
     list_t *l = fslist_list(r->view);
     mail_many_what_t what = {.op = MAIL_MANY_FLAG};
@@ -561,6 +573,10 @@ static void start_many(reader_t *r, int key, bool permanent) {
     mail_change_t c = change_of(r);
     c.uidvalidity = r->ask_uv;          // as when the key was pressed: a reset since refuses
     size_t n = mailbox_tags(r->mb, &uids);
+    if (permanent) {
+        uids = r->ask_uids;
+        n = uids ? r->ask_n : 0;
+    }
     r->many = n ? mail_many_start(&c, what, uids, (uint32_t)n, &why) : NULL;
     if (!r->many) {
         mail_lock_release();
@@ -592,9 +608,18 @@ static void act_many(fshost_t *h, reader_t *r, int key) {
         char ask[64];
         const uint32_t *uids;
         size_t tags = mailbox_tags(r->mb, &uids), row;
+        heap_release(HEAP_MAIL, r->ask_uids);
+        r->ask_uids = heap_alloc_or_reclaim_in(HEAP_MAIL, tags > 64 ? HEAP_BULK : HEAP_FAST,
+                                               tags * sizeof(uint32_t));
+        if (!r->ask_uids) {
+            list_message(l, "not enough free memory for the change");
+            return;
+        }
         n = 0;                          // those it would delete: not one that went, or deleted
         for (size_t i = 0; i < tags; i++)
-            n += mailbox_find(r->mb, uids[i], &row) && mailbox_on_card(r->mb, row);
+            if (mailbox_find(r->mb, uids[i], &row) && mailbox_on_card(r->mb, row))
+                r->ask_uids[n++] = uids[i];
+        r->ask_n = (uint32_t)n;
         if (!n) {
             list_message(l, "no tagged message is there to delete");
             return;
@@ -658,7 +683,8 @@ static void many_end(reader_t *r, bool stopped, char *said, size_t cap) {
     many_words(r, &res, why, stopped || !here, msg, sizeof(msg));
     if (here) {
         refresh(r);
-        mailbox_tags_trim(r->mb);
+        if (mailbox_status(r->mb) == MAILBOX_OK)    // else no row is there, and `;u` needs them
+            mailbox_tags_trim(r->mb);
         list_redraw(l);
     } else {
         r->stale = true;                        // read when the card is back
@@ -811,7 +837,8 @@ static void sync_done(fshost_t *h, reader_t *r, const char *text, size_t len, bo
     // Without PSRAM the tags' 8 KB are the sync's to have.
     if (failed && mailbox_tags(r->mb, NULL) && !bulk_is_psram() &&
         strstr(said, "not enough free memory"))
-        gone = "untag all (T, T) and try again: ";
+        gone = first_untagged(r) == mailbox_rows(r->mb) ? "untag all (T) and try again: "
+                                                         : "untag all (T, T) and try again: ";
     snprintf(msg, sizeof(msg), "%s%.*s", gone, (int)(sizeof(msg) - 1 - strlen(gone)), said);
     list_message(fslist_list(r->view), msg);
 }
@@ -1926,6 +1953,10 @@ static void client_answer(fshost_t *h, fslist_t *v, void *arg, const list_answer
         start_many(r, 'd', true);
     else if (a->id == ASK_MOVE && !a->cancelled && a->text)
         start_move(h, r, a->text);
+    if (a->id == ASK_TRASH_MANY) {              // answered: the change has what it needs of them
+        heap_release(HEAP_MAIL, r->ask_uids);
+        r->ask_uids = NULL;
+    }
 }
 
 // Once a pass: the card, the render's capture, the words in the status row.

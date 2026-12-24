@@ -2234,6 +2234,14 @@ TEST(t_tags_and_semicolon_changes_all_the_tagged) {
     keys("$");
     job_ends();
     CHECK(says("untag all (T, T) and try again: "));
+    keys("TT");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    keys("T$");                                         // all are: one T is what untags them
+    job_ends();
+    CHECK(says("untag all (T) and try again: "));
+    keys("T");
+    CHECK(!shows(t_rows - 1, "tagged"));
+    keys("kkkkkkt");
     free_kb = 0;
     keys("kt");
     keys("k");
@@ -2409,6 +2417,29 @@ TEST(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them) {
     keys("q");
     nothing_left();
     state_uv = UV;
+}
+
+// What isn't on the card isn't counted, and isn't deleted though a sync brings it meanwhile.
+TEST(tagged_deletes_in_trash_are_the_ones_the_question_counted) {
+    fresh();
+    state_trash = true;
+    folder(5);
+    recs[4].state = 0;
+    write_state();
+    run_mail("mail");
+    keys("T;d");
+    CHECK(says("delete 4 messages permanently? (y/N)"));
+    recs[4].state = MAIL_REC_STORED;
+    write_state();
+    keys("y");
+    many_ends();
+    CHECK(says("4 deleted"));
+    CHECK_EQ(state_rec(5)->state, MAIL_REC_STORED);
+    CHECK(state_rec(4)->state & MAIL_REC_PERMANENT);
+    keys(";d");                                         // left open: its list is given back
+    CHECK(says("delete 1 message permanently? (y/N)"));
+    shell_end(&sh);
+    nothing_left();
 }
 
 TEST(a_tagged_change_with_the_lock_taken_or_the_folder_changed) {
@@ -4423,6 +4454,7 @@ TEST_MAIN(
     RUN(a_message_whose_record_names_its_old_file_is_read);
     RUN(tagged_deletes_in_trash_ask_once_and_a_reset_refuses_them);
     RUN(a_tagged_change_with_the_lock_taken_or_the_folder_changed);
+    RUN(tagged_deletes_in_trash_are_the_ones_the_question_counted);
     RUN(t_clears_the_tags_of_what_went_and_a_failed_read_refuses);
     RUN(tagged_changes_in_a_folder_the_server_no_longer_has);
     RUN(the_browser_with_the_card_out_changed_or_short_of_memory);

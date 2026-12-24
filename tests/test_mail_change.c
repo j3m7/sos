@@ -896,7 +896,8 @@ TEST(a_change_of_many_stopped_anywhere_is_nothing_or_all_of_it) {
 }
 
 // Every kind of change cut before every step (nothing more is written: the power, or the card), then
-// a sync stopped somewhere, then a complete one: nothing or all of it, and no file without a record.
+// a sync abandoned after some steps (as by a power cut: it saves nothing on its way out, as Ctrl-C
+// would have it do), then a complete one: nothing or all of it, and no file without a record.
 TEST(every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one) {
     static const mail_many_op_t ops[] = {MAIL_MANY_FLAG, MAIL_MANY_DELETE, MAIL_MANY_UNDELETE,
                                          MAIL_MANY_DELETE_PERMANENT, MAIL_MANY_MOVE};

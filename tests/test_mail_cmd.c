@@ -391,6 +391,11 @@ TEST(sync_two_folders_then_list_and_read) {
     CHECK_EQ(fs_rename(&FS_SYSTEM, from, to, 0), FS_OK);
     size_t len = mail_fstate_write(&st, raw, sizeof(raw));
     CHECK_EQ(fs_mem_put(STATEDIR "/INBOX.state", raw, len), FS_OK);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, STATEDIR "/INBOX.idx"), FS_OK);  // the list reads the files
+    W.out_len = 0;
+    W.out[0] = '\0';
+    CHECK(MAIL("mail", "list", ACCOUNT));
+    CHECK(stub_said("Second of three") && stub_said("First of three"));
     CHECK(MAIL("mail", "read", ACCOUNT, "2"));
     CHECK_EQ(W.views, 2u);
     CHECK_EQ(W.failed, 0u);
