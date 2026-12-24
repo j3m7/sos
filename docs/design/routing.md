@@ -92,7 +92,7 @@ asks for the gateway's hardware address: it has to take the same gateway as the 
 
 ICMP redirects don't change the table: lwIP ignores them, and that stays so (firewall.md §3.2).
 
-**What it costs:** less than one can measure. SFTP downloads from a Pico Plus 2 W, 2026-12-24, a 3 MB
+**What it costs:** less than this test can see. SFTP downloads from a Pico Plus 2 W, 2026-12-24, a 3 MB
 file again and again for about 66 s an image, each image linked in one of several layouts of its code
 in flash:
 
@@ -102,8 +102,9 @@ in flash:
 | with them, two layouts | 1.70, 1.57 | 169, 187 |
 | before the packet filter ([firewall.md](firewall.md)) | 1.67 | 198 |
 
-The load is shown in whole percents, 24 to 31 here, so a cost under 3 or 4 % wouldn't show. The speed
-says little: it follows the air, and single runs that day gave from 76 to 330 KB/s.
+The averages agree, 1.64 and 1.64 ms, but images that should cost the same differ by up to 8 %, so a
+cost smaller than that could hide. The speed says little: it follows the air, and single downloads
+that day gave from 76 to 330 KB/s.
 
 ## 5. What must not follow the table
 

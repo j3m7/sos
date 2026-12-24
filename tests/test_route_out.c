@@ -243,6 +243,25 @@ TEST(as_before) {
 }
 
 // The interface that has the address, whatever the routes; and none for an address nobody has.
+static err_t other_init(struct netif *n) {
+    n->output = etharp_output;
+    n->linkoutput = wifi_link;
+    n->mtu = 1500;
+    return ERR_OK;
+}
+
+// An interface the rules don't know owns no address.
+TEST(not_ours) {
+    static struct netif other;
+    ip4_addr_t us = {lwip_htonl(0xac100005)}, mask = {lwip_htonl(0xffffff00)}, none = {0};
+    netif_add(&other, &us, &mask, &none, NULL, other_init, ip4_input);
+    netif_set_up(&other);
+    netif_set_link_up(&other);
+    CHECK_EQ(route_out_number(&other), FW_INTERFACES);
+    check_lost(0xac100005, THEM);
+    netif_remove(&other);
+}
+
 TEST(by_its_own_address) {
     setup();
     ROUTES("default wg", "192.168.1.0/24 wg");
@@ -495,6 +514,7 @@ int main(int argc, char **argv) {
     l = tcp_listen_with_backlog(l, 5);
     RUN(as_before);
     RUN(by_its_own_address);
+    RUN(not_ours);
     RUN(lost_and_not_on_wifi);
     RUN(other_gateways);
     RUN(connections_stay_where_they_are);
