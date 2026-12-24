@@ -635,6 +635,41 @@ TEST(every_saving_command_is_flagged_or_says_why_not) {
     CHECK_EQ(saves_flags, sizeof(words) / sizeof(words[0]));
 }
 
+// Who writes flash. The settings' six sectors are core/settings.c's alone: only it asks where they are.
+static const char *const flash_writers[] = {
+    "core/failflash.c", "core/flashop.c", "core/flashslot.c", "core/history_board.c",
+    "core/rootflash.c", "core/settings.c", "core/updrun.c", "shell/update_install.c",
+};
+
+static int visit_flash(const char *path, const struct stat *st, int type, struct FTW *ftw) {
+    (void)st;
+    (void)ftw;
+    size_t len = strlen(path);
+    const char *rel = path + strlen(SRC_DIR) + 1;
+    if (type != FTW_F || len < 2 || strcmp(path + len - 2, ".c"))
+        return 0;
+    char *code = code_of(path);
+    CHECK(code != NULL);
+    if (!code)
+        return 0;
+    bool known = false;
+    for (size_t i = 0; i < sizeof(flash_writers) / sizeof(flash_writers[0]); i++)
+        known |= !strcmp(flash_writers[i], rel);
+    bool writes = count_in(code, "flash_range_erase(") || count_in(code, "flash_range_program(") ||
+                  count_in(code, "flashslot_write(");
+    bool names = count_in(code, "SETREC_SECTOR_FROM_END(") || count_in(code, "FLASHOP_CONFIG");
+    if (known != writes || names != !strcmp(rel, "core/settings.c"))
+        printf("    %s writes flash, or names the settings' sectors\n", rel);
+    CHECK_EQ(known, writes);
+    CHECK_EQ(names, !strcmp(rel, "core/settings.c"));
+    free(code);
+    return 0;
+}
+
+TEST(only_the_settings_write_their_sectors) {
+    CHECK(nftw(SRC_DIR, visit_flash, 16, FTW_PHYS) == 0);
+}
+
 TEST(every_gate_is_in_the_function_that_should_hold_it) {
     static fn_gate_t got[400];
     for (size_t f = 0; f < sizeof(fn_files) / sizeof(fn_files[0]); f++) {
@@ -858,6 +893,7 @@ int main(void) {
     RUN(the_console_only_words_are_the_ones_the_design_lists);
     RUN(every_gate_is_in_the_function_that_should_hold_it);
           RUN(every_saving_command_is_flagged_or_says_why_not);
+    RUN(only_the_settings_write_their_sectors);
     RUN(every_form_has_its_gate_right_after_its_words);
     RUN(every_root_action_is_recorded_before_it_starts);
     RUN(the_forms_of_the_design_lists_carry_the_marks_they_should);

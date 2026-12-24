@@ -1499,14 +1499,16 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         ${SOS_ROOT}/src/core/setrecords.c ${SOS_ROOT}/src/core/setrec.c
         ${SOS_ROOT}/src/net/net_settings.c ${SOS_ROOT}/src/net/fw.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
-        ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
-    ${SOS_ROOT}/src/core/pins.c)
+        ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c)
     target_include_directories(test_settings BEFORE PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs/flash ${CMAKE_CURRENT_SOURCE_DIR}/stubs
         ${SOS_ROOT}/src)
     target_compile_definitions(test_settings PRIVATE KEYPROV_TEST)
     target_link_libraries(test_settings PRIVATE wolfcrypt_host)
     target_link_options(test_settings PRIVATE -Wl,--wrap=malloc)
+    # The least a verifier may have: hundreds are made here.
+    target_compile_definitions(test_settings PRIVATE SOS_CONSOLE_PW_ITERATIONS=1000)
+    target_compile_options(test_settings PRIVATE -O2)
     add_test(NAME settings COMMAND test_settings)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.

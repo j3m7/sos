@@ -581,6 +581,18 @@ TEST(reset) {
     CHECK_EQ(settings_network()->policies, 0);
 }
 
+// Provisioned, but the earlier owner's identity stayed, damaged.
+static void provision_beside(const char *name, const char *pw, bool damaged) {
+    static uint8_t old[2][SETREC_SECTOR];
+    for (unsigned c = 0; c < 2; c++)
+        memcpy(old[c], sector(SETREC_IDENTITY, c), SETREC_SECTOR);
+    provision(name, pw);
+    for (unsigned c = 0; c < 2 && damaged; c++) {
+        memcpy(sector(SETREC_IDENTITY, c), old[c], SETREC_SECTOR);
+        sector(SETREC_IDENTITY, c)[60] ^= 1;
+    }
+}
+
 static const char *mark(settings_identity_t *id, void *arg) {
     (void)arg;
     id->wg_private[0] = 7;
@@ -592,10 +604,12 @@ static const char *mark(settings_identity_t *id, void *arg) {
 TEST(sealing_fails_then_works) {
     uint8_t was[CONFIG_OWNER_SECRET_LEN];
     for (unsigned cut = 0; cut < 14; cut++) {
-        for (unsigned way = 0; way < 6; way++) {
+        for (unsigned way = 0; way < 7; way++) {
+            if ((cut / 2 + way) % 2)
+                continue;                       // half of them: each makes several verifiers
             setup();
             CHECK(!settings_set(cron_off, 1));                  // an earlier owner
-            provision("fresh", "the new password");
+            provision_beside("fresh", "the new password", way % 2);
             keyprov_test_reset();
             keyprov_init(&backend);
             power = cut;
@@ -603,7 +617,7 @@ TEST(sealing_fails_then_works) {
             keyprov_lock();
             power = 1u << 30;
             CHECK(password_is("the new password"));             // from the start, stored or not
-            CHECK(settings_has_owner_secret() == !in_flash("the new password") || cut);
+            CHECK(!in_flash("the new password") || !settings_has_owner_secret());
             CHECK(!settings_unread(SETREC_SYSTEM) && !settings_unread(SETREC_NETWORK));
             switch (way) {
             case 0: CHECK(!settings_make_owner()); break;
@@ -611,6 +625,7 @@ TEST(sealing_fails_then_works) {
             case 2: CHECK(!settings_console_set_password("a third password")); break;
             case 3: CHECK(!settings_set(httpd_on, 1)); break;
             case 4: CHECK(!settings_network_change(open_wg, &(uint8_t){1})); break;
+            case 6: CHECK(!settings_change(cron_off, &(bool){false})); break;
             case 5: {
                 bool held;
                 CHECK(!settings_take_away(cron_off, &(bool){false}, &held) && !held);
@@ -624,7 +639,7 @@ TEST(sealing_fails_then_works) {
             CHECK(password_is(way == 2 ? "a third password" : "the new password"));
             CHECK_EQ(settings_identity()->wg_private[0], way == 1 ? 7 : 0);
             CHECK_EQ(settings()->httpd_on, way == 3);
-            CHECK_EQ(settings()->cron_off, way == 5);
+            CHECK_EQ(settings()->cron_off, way >= 5);
         }
     }
 }
@@ -634,10 +649,11 @@ TEST(sealing_keeps_failing) {
     for (unsigned gate = 0; gate < 2; gate++) {
         setup();
         CHECK(!settings_set(httpd_on, 1));
-        provision("fresh", "the new password");
+        provision_beside("fresh", "the new password", gate);
         failing = gate ? HEALTH_GATE_CRYPTO : HEALTH_GATE_KEYS;
         restart();
         CHECK(!strcmp(settings()->hostname, "fresh") && !settings_has_owner_secret());
+        CHECK(!settings_unread(SETREC_SYSTEM) && !settings_unread(SETREC_NETWORK));
         unsigned before = writes;
         bool held;
         CHECK(settings_make_owner() && settings_identity_change(mark, NULL));

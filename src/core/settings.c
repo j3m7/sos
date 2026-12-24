@@ -437,12 +437,8 @@ static const char *take_over(void) {
     if (!why)
         why = board_may_save();
     if (!why && !has_owner(&me)) {
-        // An earlier owner's, whatever its state, goes only once a new one can be made.
-        settings_identity_t id = me;
-        if (!setstore_erase(&identity_rec))
-            why = "erasing an earlier owner's settings failed";
-        else
-            why = save_identity(&id);
+        settings_identity_t id = me;            // an earlier owner's goes in new_owner()
+        why = save_identity(&id);
         keyprov_wipe(&id, sizeof(id));
     }
     if (!why)
