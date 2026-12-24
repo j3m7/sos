@@ -35,7 +35,8 @@ DESCRIPTION
 
     The heap is about 370 KB and is shared: a shell's SSH session takes
     about 31 KB, an SFTP session about 73 KB while transferring, a TLS
-    handshake needs about 64 KB free, a Lua script may take 128 KB, the
+    handshake needs about 64 KB free, a Lua script may take 128 KB (on
+    a Pico Plus 2 W 64 KB with 'lua -s', else its memory is in PSRAM), the
     editor takes the file plus 32 KB of room, gunzip or zcat about 50 KB,
     and gzip about 65 KB.
 

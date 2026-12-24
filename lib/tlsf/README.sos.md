@@ -16,6 +16,9 @@ version 3.1, BSD-3-Clause (the licence is at the top of `tlsf.h`).
   - `tlsf_resize_in_place()`: `tlsf_realloc()` without the move. It grows into a free next block
     or shrinks, else returns NULL. `core/psheap.c` uses it so that a block that has to move is
     copied outside the pool's lock.
+  - `tlsf_malloc_near()`: `tlsf_malloc()` that also looks in the request's own size class, so that
+    a freed block can serve its own size again (upstream starts at the next class up). For a Lua
+    script's arena (`src/lua/lua_mem.c`), which is as small as 16 KB and often nearly full.
 
 To compare with upstream (the diff shows only the additions):
 
@@ -25,4 +28,4 @@ diff <(curl -sL $u/tlsf.c | sed 's/\r$//') lib/tlsf/tlsf.c
 ```
 
 On a 32-bit build TLSF aligns blocks to 4 bytes. `core/psheap.c` asks for 8, as newlib's malloc
-gives, through `tlsf_memalign()`.
+gives, through `tlsf_memalign()`; `src/lua/lua_mem.c` by the sizes it asks for.

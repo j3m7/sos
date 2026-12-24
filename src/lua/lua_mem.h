@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A script's memory (#710): Lua's allocator, and the check made before a script starts. Both keep
-// HEAP_RESERVE (core/heap.h) free, the room SSH logins and TLS handshakes count on (#541). Pure C
-// over core/heaptag.h and heap_free(), host tested (tests/test_lua_mem.c).
+// A script's memory: Lua's allocator, and the check made before a script starts.
+//
+// On the Plus 2 W (LUA_ARENA) a script has an arena of its own, as large as its limit, taken
+// whole when it starts, in the PSRAM pool or in SRAM, with a private TLSF over it
+// (docs/design/lua-arena.md §5.1): core 1 never enters the allocators it would share with core 0.
+// On the Pico 2 W its blocks come one by one from the shared heap, and growth keeps HEAP_RESERVE
+// (core/heap.h) free, the room SSH logins and TLS handshakes count on (#541, #710).
+// Pure C over core/heaptag.h and core/core1_mem.h, host tested in both forms (tests/test_lua_mem.c,
+// tests/test_lua_mem_arena.c).
 
 #ifndef SOS_LUA_MEM_H
 #define SOS_LUA_MEM_H
@@ -12,17 +18,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The heap's free bytes are read again after the script has grown by this much since the last
-// look. heap_free() is mallinfo(), which walks malloc's free lists under its lock: too slow for
-// every allocation a script makes, cheap every 4 KB. Between two looks core 0 may allocate, so
+#include "core/core1_mem.h"
+
+#ifndef LUA_ARENA
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+#define LUA_ARENA 1
+#else
+#define LUA_ARENA 0
+#endif
+#endif
+
+// The shared heap's free bytes are read again after the script has grown by this much since the
+// last look. heap_free() is mallinfo(), which walks malloc's free lists under its lock: too slow
+// for every allocation a script makes, cheap every 4 KB. Between two looks core 0 may allocate, so
 // the reserve is guarded, not promised: what core 0 takes meanwhile is the margin.
 #define LUA_MEM_LOOK 4096
 
-// What a script may still take above its first allocations, checked before it starts: a Lua
-// state with SOS's libraries opened takes about 23 KB (measured on dev-1, 2026-12-02: a trivial
-// script's HEAP_LUA, less core 1's stack and the 6 KB block, was 23,144 to 23,176 B). Less than
-// that and the script would fail before its first line, so this is the smallest start worth
-// making; anything the script needs beyond it is the allocator's to refuse.
+// What a script on the shared heap may still take above its first allocations, checked before it
+// starts: a Lua state with SOS's libraries opened takes about 23 KB (measured on dev-1,
+// 2026-12-02: a trivial script's HEAP_LUA, less core 1's stack and the 6 KB block, was 23,144 to
+// 23,176 B). Less than that and the script would fail before its first line, so this is the
+// smallest start worth making; anything the script needs beyond it is the allocator's to refuse.
 #define LUA_START_MIN (24 * 1024)
 
 #define LUA_START_REFUSED "not enough free memory to start a script (mem shows it)"
@@ -32,34 +48,36 @@ typedef struct {
     uint32_t used;          // bytes the script holds now (as Lua counts them)
     uint32_t peak;          // the most it held
     uint32_t limit;         // its own limit (core/memlimit.h's MEMLIMIT_LUA or MEMLIMIT_LUA_PSRAM)
-    uint32_t room;          // bytes it may grow before the heap is looked at again
-    bool psram;             // its state is in the PSRAM pool (`lua -p`, psram.md §6), else SRAM
+    uint32_t room;          // shared heap: bytes it may grow before the heap is looked at again
+    void *tlsf;             // arena: its allocator; NULL if it couldn't be made
+    size_t arena;           // arena: its bytes
 } lua_mem_t;
 
-// A new script with this limit, in SRAM or (psram) the PSRAM pool: counters zeroed, the pool
-// looked at on the first allocation.
-void lua_mem_begin(lua_mem_t *m, uint32_t limit, bool psram);
+// What a script with this limit needs of the runner (core1_memory_take()): the block it shares
+// with core 0 and, with LUA_ARENA, the arena, in the PSRAM pool (psram) or in SRAM.
+core1_mem_want_t lua_mem_want(uint32_t limit, bool psram);
+// Where the request payload (LUA_REQ_DATA bytes) and the output ring (LUA_OUT_SIZE) are in that
+// block; the arena's allocator is in front of them.
+uint8_t *lua_mem_req_data(const core1_mem_t *mem);
+char *lua_mem_out_buf(const core1_mem_t *mem);
 
-// Lua's lua_Alloc, ud a lua_mem_t. Growth is refused (NULL, and Lua raises "not enough memory")
-// past the script's limit, or when it would leave less than HEAP_RESERVE free; a block that grows
+// A new script with this limit: counters zeroed, and the allocator set up over `mem`'s arena.
+// Without LUA_ARENA the memory isn't looked at (NULL will do).
+void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem);
+
+// Lua's lua_Alloc, ud a lua_mem_t. Growth past the script's limit is refused (NULL, and Lua
+// raises "not enough memory"). In an arena so is what doesn't fit in one of its free pieces; on
+// the shared heap, what would leave less than heap_reserve() free, and there a block that grows
 // is counted at its whole new size, since realloc may hold the old and the new at once while it
-// moves it. Shrinking and freeing always succeed. Blocks are HEAP_LUA's.
-// In PSRAM (m->psram) every block comes from the PSRAM pool and stays there (one pool per
-// script, no fallback to SRAM: §4.3), and growth is judged against the pool's free bytes (it has
-// no reserve).
+// moves it. Shrinking and freeing always succeed.
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize);
 
-// Before a script starts: NULL if there's room, else LUA_START_REFUSED. Room is the request and
-// output block (LUA_REQ_DATA + LUA_OUT_SIZE), LUA_START_MIN and heap_reserve() within
-// `heap_free_now` (HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still opening:
-// #914, the user's decision D5); plus, when core 1 is parked (`core1_up` false), its stack
-// (CORE1_STACK, core/core1.h), which is one allocation and so must also fit in `largest_free`
-// (heap_largest_free()). For a script in PSRAM (`psram`), LUA_START_MIN is asked of the pool
-// instead (`pool_free`, its free bytes: LUA_START_REFUSED_PSRAM when short); SRAM still holds the
-// stack and the block.
-const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t largest_free,
-                                bool psram, size_t pool_free);
-// lua_mem_start_check() on the heap as it is now. Core 0's main loop.
-const char *lua_mem_start_admit(bool core1_up, bool psram);
+// Before a script starts, on core 0's main loop and with core 1's stack taken (core1_stack_take(),
+// core/core1.h): NULL if there's room for what lua_mem_want() says above heap_reserve()
+// (HEAP_RESERVE, and HEAP_RESERVE more for each TLS connection still opening: #914, the user's
+// decision D5); on the shared heap LUA_START_MIN is asked for too. Else why not:
+// LUA_START_REFUSED, LUA_START_REFUSED_PSRAM, or, when a smaller arena would fit, the size that
+// would (in a static buffer).
+const char *lua_mem_start_admit(uint32_t limit, bool psram);
 
 #endif

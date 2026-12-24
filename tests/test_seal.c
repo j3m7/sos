@@ -174,8 +174,9 @@ TEST(another_key_fails_to_open) {
     uint8_t plain[40], blob[40 + SEALER_OVERHEAD], back[40];
     memset(plain, 0x42, sizeof(plain));
     CHECK(seal_seal(&ctx, NULL, 0, plain, sizeof(plain), blob));
+    CHECK(seal_open(&ctx, NULL, 0, blob, sizeof(blob), back) && ctx.tried);
     ctx.key[31] ^= 1;
-    CHECK(!seal_open(&ctx, NULL, 0, blob, sizeof(blob), back));
+    CHECK(!seal_open(&ctx, NULL, 0, blob, sizeof(blob), back) && ctx.tried);
     CHECK(all_zero(back, sizeof(back)));
 }
 
@@ -193,7 +194,7 @@ TEST(no_key_or_no_random_numbers) {
     CHECK(!ctx.have_key);
     CHECK(all_zero(ctx.key, sizeof(ctx.key)));
     CHECK(!seal_seal(&ctx, NULL, 0, plain, sizeof(plain), blob));
-    CHECK(!seal_open(&ctx, NULL, 0, good, sizeof(good), back));
+    CHECK(!seal_open(&ctx, NULL, 0, good, sizeof(good), back) && !ctx.tried);
     CHECK(!seal_open(&ctx, NULL, 0, good, SEALER_OVERHEAD, back));      // nothing sealed in it
 }
 

@@ -133,7 +133,10 @@ Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/l
 `lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
 entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
 core 1 on its 32 KB stack (`HEAP_CORE1`) if it is parked, waits for it to accept flash lockouts,
-and hands it the task. Core 1 runs the entry from the runner's loop; when it returns, the task is
+and hands it the task. A task's memory is the runner's too (`core1_mem.c`): its client takes
+core 1's stack first (`core1_stack_take()`), so that what it then asks of the heap is what is left,
+and the memory with `core1_memory_take()`, both before the start (an SRAM block shared with core 0 and an arena, aligned for
+the MPU), and `core1_end()` frees it. Core 1 runs the entry from the runner's loop; when it returns, the task is
 `CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
 at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
 and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,
@@ -274,6 +277,21 @@ Two layers:
 Only root may change the configuration (the console, or `ssh root@<host>`); see
 `shell_require_root()` in `shell/rights.c`. What stays on the serial console whoever the user is:
 `shell_require_console()`, `shell_refuse_console()`.
+
+## Feature settings (`featrec.c`, `featstore.c`)
+
+Settings of single features (WireGuard first), in a record of their own because the
+configuration's is full ([wireguard.md](../../docs/design/wireguard.md) §5.5).
+
+- **`featrec.c`, the format (pure C, host tested):** a list of `tag | length | value` fields,
+  always sealed, in two slots, the eighth and ninth sectors from the end. A save goes to the slot
+  not in use. Every feature's tags are in `featrec.h`.
+- **`featstore.c`, this board's side:** the key, made from the root secret and the owner secret, so
+  `config reset` or a new owner ends it. A feature reads its fields with `featstore_read()` and
+  changes them with `featstore_change()`, which keeps everyone else's and never saves over a
+  record it couldn't read for want of memory. Both are in every build, so a build without a
+  feature keeps its fields.
+- **`flashslot.c`** rewrites one record's sector, for these and the configuration.
 
 ## Root secret and key provider (`rootsecret.c`, `rootflash.c`, `keyprov.c`)
 

@@ -203,6 +203,7 @@ pasted are left out.
 |---|---|---|
 | `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
 | `ping <host> [<count>]` | any | is a host reachable? ([page](../man/ping.txt)) |
+| `wg`<br>`wg key`<br>`wg setup \| on \| off` *(root)* | any (marked forms: root) | the WireGuard tunnel: reach the board through a VPN ([page](../man/wg.txt)) |
 
 ## Time and TLS
 
@@ -218,7 +219,7 @@ pasted are left out.
 |---|---|---|
 | `http get <url>`<br>`http head <url>`<br>`http post <url> <text>` | any | HTTPS requests, for testing the client ([page](../man/http.txt)) |
 | `fetch [-f] [-k] <url> [<file>]`<br>`fetch [-k] <url> - \| <command>` | any | download a file over HTTPS or HTTP ([page](../man/fetch.txt)) |
-| `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
+| `httpd`<br>`httpd check <url path>`<br>`httpd start \| stop` *(root)*<br>`httpd on \| off` *(root)* | any (marked forms: root) | the web server: files from the card, for browsers ([page](../man/httpd.txt)) |
 
 ## Mail
 
@@ -281,4 +282,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `lua [-p] [-m <size>] <file> [<arg>...]`<br>`lua [-p] [-m <size>] -e <code>`<br>`lua [-p] [-m <size>]`<br>`lua [-p] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+| `lua [-p \| -s] [-m <size>] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] -e <code>`<br>`lua [-p \| -s] [-m <size>]`<br>`lua [-p \| -s] [-m <size>] -b <file> [<arg>...]`<br>`lua ps`<br>`lua stop    (the script's starter, root)`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |

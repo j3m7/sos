@@ -1656,6 +1656,7 @@ static int l_features(lua_State *L) {
         {"LUA", SOS_HAVE_LUA},
         {"MAIL", SOS_HAVE_MAIL},
         {"HTTPD", SOS_HAVE_HTTPD},
+        {"WIREGUARD", SOS_HAVE_WIREGUARD},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
     for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
@@ -2139,7 +2140,7 @@ static void run_script(lua_State *L, void *status) {
 
 static void run_job(void) {
     uint64_t t0 = time_us_64();
-    lua_mem_begin(&mem, lua_job.mem_limit, lua_job.psram);
+    lua_mem_begin(&mem, lua_job.mem_limit, lua_job.mem);
     lua_job.ok = false;
     lua_job.error[0] = '\0';
 

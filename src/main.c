@@ -27,6 +27,7 @@
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/failflash.h"
+#include "core/featstore.h"
 #include "core/rngkeys.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
@@ -58,6 +59,9 @@
 #endif
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd.h"
+#endif
+#if SOS_HAVE_WIREGUARD
+#include "net/wg.h"
 #endif
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
@@ -355,6 +359,7 @@ int main(void) {
     rootsource_init();                  // OTP, the flash record, or nothing: starts the key provider
     failflash_init();                   // wrong console passwords so far, before the console starts
     settings_init();
+    featstore_init();                   // the base of the key single features' settings have
     clocks_boot();                      // the system clock it says, before anything else is started
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     keysector_scrub_retired();          // an old firmware's SD device key, in the clear (#409)
@@ -392,8 +397,15 @@ int main(void) {
     else
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "cyw43 init failed: no Wi-Fi until a reset; the "
                 "console works");
+#if SOS_HAVE_HTTPD
+    httpd_boot();                       // the web server, if `httpd on`: listens before Wi-Fi joins
+#endif
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
+
+#if SOS_HAVE_WIREGUARD
+    wg_boot();                          // the tunnel, if it was on: starts once there's a network
+#endif
 
     // Every key has been derived by now: no more until reset (core/keyprov.h).
     keyprov_lock();
@@ -436,6 +448,10 @@ int main(void) {
 #endif
         POLL_MARK("wifi");
         wifi_poll();
+#if SOS_HAVE_WIREGUARD
+        POLL_MARK("wg");
+        wg_poll();                      // packets through the tunnel, a handshake a step a pass
+#endif
         POLL_MARK("sshd-start");
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_up() && settings()->key_count &&

@@ -81,11 +81,11 @@ its output in the log (#673). The design, with the decisions behind it, is
   name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. It warns when the script, or its directory, is one others can change
   (`cron_port_untrusted()`, `files_untrusted_why()`); a root Lua task says so in the log at each
   run. A Lua task is
-  exactly `lua [-p] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`
+  exactly `lua [-p | -s] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`
   command parses them, #1137), with the file tested the same way. The probe is made at `cron add`,
   not when the table loads: a file unmarked later fails at its run and says so in the log.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,
-  with the line's `-p` and `-m` and the entry's user (`lua_host_start_bg(..., uid, name, ...)`:
+  with the line's options and the entry's user (`lua_host_start_bg(..., uid, name, ...)`:
   a user's script has their credential and home; root's stays "nobody", as `lua -b` from root,
   and is the schedule's for `sos.reboot`; its log lines are tagged `cron <n>`; `-p` on
   a board without PSRAM is refused there, and logged as a refused run), and each pass asks its

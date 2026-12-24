@@ -27,6 +27,9 @@ typedef struct {
     // Fill out with len random bytes. True on success.
     bool (*random)(void *ctx, uint8_t *out, size_t len);
     void *random_ctx;
+    // Set by seal_open(): it got to a verdict (opened, or not authentic). False when it couldn't
+    // try, with no key or no memory: that says nothing about the blob.
+    bool tried;
 } seal_ctx_t;
 
 // The sealer_t functions; their ctx is a seal_ctx_t.

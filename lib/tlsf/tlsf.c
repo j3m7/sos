@@ -1320,3 +1320,42 @@ void* tlsf_resize_in_place(tlsf_t tlsf, void* ptr, size_t size)
 	block_trim_used(control, block, adjust);
 	return ptr;
 }
+
+/*
+** tlsf_malloc() that also takes a block of the request's own size class. tlsf_malloc() looks from
+** the next class up, where every block is large enough, so a freed block whose size isn't the
+** first of its class is never found by a request of that same size. Here the first few blocks of
+** the own class are looked at first and, when nothing larger is free either, the rest of them: the
+** time is bounded except in that last case.
+*/
+void* tlsf_malloc_near(tlsf_t tlsf, size_t size)
+{
+	enum { LOOK_FIRST = 4 };
+	control_t* control = tlsf_cast(control_t*, tlsf);
+	const size_t adjust = adjust_request_size(size, ALIGN_SIZE);
+	int fl, sl, n;
+	block_header_t* block;
+	if (!adjust)
+	{
+		return 0;
+	}
+	mapping_insert(adjust, &fl, &sl);
+	block = control->blocks[fl][sl];
+	for (n = 0; block != &control->block_null; block = block->next_free, n++)
+	{
+		if (n == LOOK_FIRST)
+		{
+			void* ptr = tlsf_malloc(tlsf, size);
+			if (ptr)
+			{
+				return ptr;
+			}
+		}
+		if (block_size(block) >= adjust)
+		{
+			remove_free_block(control, block, fl, sl);
+			return block_prepare_used(control, block, adjust);
+		}
+	}
+	return n > LOOK_FIRST ? 0 : tlsf_malloc(tlsf, size);
+}
