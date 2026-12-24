@@ -9,6 +9,7 @@
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/aes.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
 
 // The sealed layout (sealer.h) is fixed: GCM's usual 96-bit nonce, a whole-block tag and an
 // AES-256 key, as the calls below assume.
@@ -48,16 +49,21 @@ bool seal_seal(void *vctx, const uint8_t *aad, size_t aad_len, const uint8_t *pl
 
 bool seal_open(void *vctx, const uint8_t *aad, size_t aad_len, const uint8_t *sealed,
                size_t sealed_len, uint8_t *plain) {
-    const seal_ctx_t *ctx = vctx;
+    seal_ctx_t *ctx = vctx;
+    ctx->tried = false;
     if (sealed_len <= SEALER_OVERHEAD)
         return false;
     size_t len = sealed_len - SEALER_OVERHEAD;
     const uint8_t *nonce = sealed, *cipher = sealed + SEALER_NONCE_LEN, *tag = cipher + len;
     Aes gcm;
     bool init = ctx->have_key && wc_AesInit(&gcm, NULL, INVALID_DEVID) == 0;
-    bool ok = init && wc_AesGcmSetKey(&gcm, ctx->key, SEAL_KEY_LEN) == 0 &&
-              wc_AesGcmDecrypt(&gcm, plain, cipher, (word32)len, nonce, SEALER_NONCE_LEN, tag,
-                               SEALER_TAG_LEN, aad, (word32)aad_len) == 0;
+    int err = -1;
+    if (init && wc_AesGcmSetKey(&gcm, ctx->key, SEAL_KEY_LEN) == 0) {
+        err = wc_AesGcmDecrypt(&gcm, plain, cipher, (word32)len, nonce, SEALER_NONCE_LEN, tag,
+                               SEALER_TAG_LEN, aad, (word32)aad_len);
+        ctx->tried = err == 0 || err == AES_GCM_AUTH_E;
+    }
+    bool ok = err == 0;
     if (init) {
         wc_AesFree(&gcm);
         wipe(&gcm, sizeof(gcm));

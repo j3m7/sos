@@ -27,6 +27,7 @@ typedef struct {
     uint16_t port;
     uint8_t addr[4], prefix;                // ours inside the tunnel
     uint16_t keepalive_s;
+    bool lost;                              // what is saved doesn't open: 'wg setup' replaces it
 } wg_conf_t;
 
 // Read them from the record's list. A field that is missing or malformed is as if not set.

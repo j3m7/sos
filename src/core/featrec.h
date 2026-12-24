@@ -5,9 +5,9 @@
 // own, because the configuration's record is full (docs/design/wireguard.md §5.5). Always sealed.
 //
 // The contents are a list of fields, each tag (u16) | length (u16) | value, little-endian, as in
-// the configuration's (docs/design/config-format.md §4.1). Nothing here knows what the tags mean:
-// a feature reads the list, changes its own fields and saves it, and fields this firmware has
-// never heard of stay in it. Tags are the format: never reuse or renumber one.
+// the configuration's (docs/design/config-format.md §4.1). The code here doesn't know what the tags
+// mean: a feature reads the list, changes its own fields and saves it, and fields this firmware
+// has never heard of, or has no code for, stay in it.
 //
 // A save goes to the slot not in use, so a power cut leaves the old record or the new one.
 //
@@ -27,6 +27,21 @@
 #define FEATREC_HEADER  20u
 #define FEATREC_MAX     (FEATREC_SLOT - FEATREC_HEADER - SEALER_OVERHEAD)   // the longest list
 
+// Every feature's tags. They are the format: never reuse or renumber one, and never give one
+// another meaning or length (older firmware would drop the field at its next save): add a tag.
+enum {
+    FEATREC_WG_PRIVATE = 1,                 // WireGuard (net/wg_conf.c)
+    FEATREC_WG_PEER = 2,
+    FEATREC_WG_PSK = 3,
+    FEATREC_WG_HOST = 4,
+    FEATREC_WG_PORT = 5,
+    FEATREC_WG_ADDRESS = 6,                 // 4 bytes
+    FEATREC_WG_PREFIX = 7,
+    FEATREC_WG_KEEPALIVE = 8,
+    FEATREC_WG_FLAGS = 9,                   // bit 0: on; the others are kept as they are
+    // The next free one: 10.
+};
+
 typedef struct {
     // Contents of slot 0 or 1 (FEATREC_SLOT bytes; erased flash reads as 0xff).
     const uint8_t *(*read)(void *ctx, unsigned slot);
@@ -39,8 +54,8 @@ typedef struct {
 typedef enum {
     FEATREC_OK,
     FEATREC_NONE,           // nothing saved
-    FEATREC_UNOPENED,       // a whole record that doesn't open: another owner's, or changed, or
-                            // no key or memory now
+    FEATREC_UNOPENED,       // a whole record that doesn't open: another owner's, or changed; or
+                            // the sealer couldn't try (core/featstore.c tells them apart)
     FEATREC_NEWER,          // written in a format this firmware doesn't know
     FEATREC_TOO_LONG,       // longer than the buffer
 } featrec_status_t;

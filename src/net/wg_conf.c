@@ -8,19 +8,6 @@
 #include "core/featrec.h"
 #include "core/keyprov.h"
 
-// The format (core/featrec.h): never reuse or renumber one.
-enum {
-    TAG_WG_PRIVATE = 1,
-    TAG_WG_PEER = 2,
-    TAG_WG_PSK = 3,
-    TAG_WG_HOST = 4,
-    TAG_WG_PORT = 5,
-    TAG_WG_ADDRESS = 6,                     // 4 bytes
-    TAG_WG_PREFIX = 7,
-    TAG_WG_KEEPALIVE = 8,
-    TAG_WG_FLAGS = 9,                       // bit 0: on
-};
-
 static bool get_key(const uint8_t *list, size_t len, uint16_t tag, uint8_t out[WG_CONF_KEY]) {
     size_t n;
     const uint8_t *v = featrec_get(list, len, tag, &n);
@@ -49,39 +36,39 @@ static bool address_ok(const uint8_t a[4], unsigned prefix) {
 void wg_conf_get(const uint8_t *list, size_t len, wg_conf_t *c) {
     size_t n;
     memset(c, 0, sizeof(*c));
-    c->have_priv = get_key(list, len, TAG_WG_PRIVATE, c->priv);
-    c->have_peer = get_key(list, len, TAG_WG_PEER, c->peer_pub);
-    c->have_psk = get_key(list, len, TAG_WG_PSK, c->psk);
-    const uint8_t *v = featrec_get(list, len, TAG_WG_HOST, &n);
+    c->have_priv = get_key(list, len, FEATREC_WG_PRIVATE, c->priv);
+    c->have_peer = get_key(list, len, FEATREC_WG_PEER, c->peer_pub);
+    c->have_psk = get_key(list, len, FEATREC_WG_PSK, c->psk);
+    const uint8_t *v = featrec_get(list, len, FEATREC_WG_HOST, &n);
     if (v && n <= WG_CONF_HOST_MAX) {
         memcpy(c->host, v, n);
         if (config_check_ntp_server(c->host))
             c->host[0] = '\0';
     }
-    c->port = (uint16_t)get_number(list, len, TAG_WG_PORT, 2);
-    v = featrec_get(list, len, TAG_WG_ADDRESS, &n);
-    unsigned prefix = get_number(list, len, TAG_WG_PREFIX, 1);
+    c->port = (uint16_t)get_number(list, len, FEATREC_WG_PORT, 2);
+    v = featrec_get(list, len, FEATREC_WG_ADDRESS, &n);
+    unsigned prefix = get_number(list, len, FEATREC_WG_PREFIX, 1);
     if (v && n == 4 && address_ok(v, prefix)) {
         memcpy(c->addr, v, 4);
         c->prefix = (uint8_t)prefix;
     }
-    c->keepalive_s = (uint16_t)get_number(list, len, TAG_WG_KEEPALIVE, 2);
-    c->on = get_number(list, len, TAG_WG_FLAGS, 1) & 1;
+    c->keepalive_s = (uint16_t)get_number(list, len, FEATREC_WG_KEEPALIVE, 2);
+    c->on = get_number(list, len, FEATREC_WG_FLAGS, 1) & 1;
 }
 
 bool wg_conf_put(uint8_t *list, size_t *len, size_t cap, const wg_conf_t *c) {
     const uint8_t port[2] = {(uint8_t)c->port, (uint8_t)(c->port >> 8)};
     const uint8_t keepalive[2] = {(uint8_t)c->keepalive_s, (uint8_t)(c->keepalive_s >> 8)};
-    const uint8_t flags = c->on;
-    return featrec_put(list, len, cap, TAG_WG_PRIVATE, c->priv, c->have_priv ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, TAG_WG_PEER, c->peer_pub, c->have_peer ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, TAG_WG_PSK, c->psk, c->have_psk ? WG_CONF_KEY : 0) &&
-           featrec_put(list, len, cap, TAG_WG_HOST, c->host, strlen(c->host)) &&
-           featrec_put(list, len, cap, TAG_WG_PORT, port, sizeof(port)) &&
-           featrec_put(list, len, cap, TAG_WG_ADDRESS, c->addr, c->prefix ? 4 : 0) &&
-           featrec_put(list, len, cap, TAG_WG_PREFIX, &c->prefix, c->prefix ? 1 : 0) &&
-           featrec_put(list, len, cap, TAG_WG_KEEPALIVE, keepalive, sizeof(keepalive)) &&
-           featrec_put(list, len, cap, TAG_WG_FLAGS, &flags, 1);
+    const uint8_t flags = (uint8_t)((get_number(list, *len, FEATREC_WG_FLAGS, 1) & ~1u) | c->on);
+    return featrec_put(list, len, cap, FEATREC_WG_PRIVATE, c->priv, c->have_priv ? WG_CONF_KEY : 0) &&
+           featrec_put(list, len, cap, FEATREC_WG_PEER, c->peer_pub, c->have_peer ? WG_CONF_KEY : 0) &&
+           featrec_put(list, len, cap, FEATREC_WG_PSK, c->psk, c->have_psk ? WG_CONF_KEY : 0) &&
+           featrec_put(list, len, cap, FEATREC_WG_HOST, c->host, strlen(c->host)) &&
+           featrec_put(list, len, cap, FEATREC_WG_PORT, port, sizeof(port)) &&
+           featrec_put(list, len, cap, FEATREC_WG_ADDRESS, c->addr, c->prefix ? 4 : 0) &&
+           featrec_put(list, len, cap, FEATREC_WG_PREFIX, &c->prefix, c->prefix ? 1 : 0) &&
+           featrec_put(list, len, cap, FEATREC_WG_KEEPALIVE, keepalive, sizeof(keepalive)) &&
+           featrec_put(list, len, cap, FEATREC_WG_FLAGS, &flags, 1);
 }
 
 bool wg_conf_complete(const wg_conf_t *c) {

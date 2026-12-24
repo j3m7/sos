@@ -55,19 +55,20 @@ void loop_due_now(void) { due = 0; }
 // The store: a list in memory.
 static uint8_t store[FEATREC_MAX];
 static size_t store_len;
-static featrec_status_t store_st;
-static const char *store_unavailable;
-const char *featstore_unavailable(void) { return store_unavailable; }
-featrec_status_t featstore_load(uint8_t *list, size_t cap, size_t *len) {
-    CHECK_EQ(cap, FEATREC_MAX);
-    *len = store_st == FEATREC_OK ? store_len : 0;
-    memcpy(list, store, *len);
-    return store_st;
+static const char *store_err;
+static bool store_lost;
+const char *featstore_read(featstore_read_fn fn, void *arg, bool *lost) {
+    *lost = store_lost;
+    if (!store_err)
+        fn(store, store_len, arg);
+    return store_err;
 }
-const char *featstore_save(const uint8_t *list, size_t len) {
-    memcpy(store, list, len);
-    store_len = len;
-    store_st = FEATREC_OK;
+const char *featstore_change(featstore_change_fn fn, void *arg) {
+    if (store_err && !store_lost)
+        return store_err;
+    CHECK(fn(store, &store_len, sizeof(store), arg));
+    store_err = NULL;
+    store_lost = false;
     return NULL;
 }
 
@@ -133,8 +134,8 @@ static void fresh(void) {
     wg_off();
     radio = network = clock_checked = true;
     store_len = 0;
-    store_st = FEATREC_NONE;
-    store_unavailable = up_err = NULL;
+    store_err = up_err = NULL;
+    store_lost = false;
     lookups = ups = logs = 0;
     dns_says = ERR_INPROGRESS;
     IP_ADDR4(&dns_addr, 203, 0, 113, 7);
@@ -177,21 +178,18 @@ TEST(load_and_save) {
     CHECK(!wg_save(&conf));
     CHECK(!wg_load(&c));
     CHECK_MEM(&c, &conf, sizeof(c));
-    store_st = FEATREC_UNOPENED;
-    CHECK(strstr(wg_load(&c), "don't open"));
-    store_unavailable = "no root secret";
-    CHECK(!strcmp(wg_load(&c), "no root secret"));
-    store_unavailable = NULL;
+    store_err = "the saved settings don't open";
+    store_lost = true;
+    CHECK(strstr(wg_load(&c), "don't open") && c.lost);
     CHECK(!wg_save(&conf));                     // another owner's: replaced
-    store_st = FEATREC_NEWER;
-    CHECK(strstr(wg_load(&c), "newer"));
-    CHECK(strstr(wg_save(&conf), "newer"));
-    CHECK_EQ(store_st, FEATREC_NEWER);
+    CHECK(!wg_load(&c) && !c.lost);
+    store_err = "no memory";
+    CHECK(strstr(wg_load(&c), "no memory") && !c.lost && !c.have_priv);
+    CHECK(strstr(wg_save(&conf), "no memory"));
 }
 
 TEST(other_features_settings_stay) {
     fresh();
-    store_st = FEATREC_OK;
     CHECK(featrec_put(store, &store_len, sizeof(store), 900, "x", 1));
     CHECK(!wg_save(&conf));
     size_t n;

@@ -23,7 +23,7 @@ static void do_write(void *param) {
     if (job->whole)
         flash_range_program(job->offset, job->data, job->whole);
     if (job->tail)
-        flash_range_program(job->offset + job->whole, job->tail, FLASH_PAGE_SIZE);
+        flash_range_program(job->offset + (uint32_t)job->whole, job->tail, FLASH_PAGE_SIZE);
 }
 
 // Programming works in whole pages. The record's whole pages are programmed straight from the

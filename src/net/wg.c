@@ -11,7 +11,6 @@
 
 #include "core/board.h"
 #include "core/featstore.h"
-#include "core/heaptag.h"
 #include "core/keyprov.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -82,41 +81,26 @@ static bool answer(ip4_addr_t *a) {
 
 // --- the settings --------------------------------------------------------------------------------
 
+static void take(const uint8_t *list, size_t len, void *arg) {
+    wg_conf_get(list, len, arg);
+}
+
+static bool change(uint8_t *list, size_t *len, size_t cap, void *arg) {
+    return wg_conf_put(list, len, cap, arg);
+}
+
 const char *wg_load(wg_conf_t *c) {
-    size_t len;
+    bool lost;
     memset(c, 0, sizeof(*c));
-    uint8_t *list = heap_alloc_reserved(HEAP_NET, FEATREC_MAX);
-    if (!list)
-        return "not enough free memory";
-    featrec_status_t st = featstore_load(list, FEATREC_MAX, &len);
-    if (st == FEATREC_OK)
-        wg_conf_get(list, len, c);
-    keyprov_wipe(list, FEATREC_MAX);
-    heap_release(HEAP_NET, list);
-    if (st == FEATREC_UNOPENED)
-        return featstore_unavailable() ? featstore_unavailable()
-                                       : "the saved settings don't open: set the tunnel up again";
-    if (st == FEATREC_NEWER || st == FEATREC_TOO_LONG)
-        return "the saved settings are from newer firmware";
-    return NULL;
+    const char *err = featstore_read(take, c, &lost);
+    c->lost = lost;
+    return err;
 }
 
 const char *wg_save(const wg_conf_t *c) {
-    size_t len;
-    uint8_t *list = heap_alloc_reserved(HEAP_NET, FEATREC_MAX);
-    if (!list)
-        return "not enough free memory";
-    // Another feature's fields stay. A record that doesn't open is another owner's: replaced.
-    featrec_status_t st = featstore_load(list, FEATREC_MAX, &len);
-    const char *err = NULL;
-    if (st == FEATREC_NEWER || st == FEATREC_TOO_LONG)
-        err = "the saved settings are from newer firmware";
-    else if (!wg_conf_put(list, &len, FEATREC_MAX, c))
-        err = "the feature settings are full";
-    else
-        err = featstore_save(list, len);
-    keyprov_wipe(list, FEATREC_MAX);
-    heap_release(HEAP_NET, list);
+    wg_conf_t copy = *c;
+    const char *err = featstore_change(change, &copy);
+    wg_forget(&copy);
     return err;
 }
 

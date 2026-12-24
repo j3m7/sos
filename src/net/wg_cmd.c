@@ -300,7 +300,9 @@ static const char *make_private(wg_conf_t *c) {
 
 // The form and the preshared key, over what is saved.
 static const char *save_form(wg_conf_t *c, char *psk) {
-    wg_load(c);                             // empty if it can't: said when the questions began
+    const char *err = wg_load(c);
+    if (err && !c->lost)                    // or a new private key would replace the saved one
+        return err;
     if (!strcmp(psk, "-"))
         c->have_psk = false;
     else if (*psk)
@@ -312,7 +314,7 @@ static const char *save_form(wg_conf_t *c, char *psk) {
     memcpy(c->addr, form.addr, sizeof(c->addr));
     c->prefix = form.prefix;
     c->keepalive_s = form.keepalive_s;
-    const char *err = make_private(c);
+    err = make_private(c);
     return err ? err : wg_save(c);
 }
 
@@ -363,6 +365,10 @@ static void setup(shell_t *sh) {
         return;
     }
     err = wg_load(&form);
+    if (err && !form.lost) {
+        failed(sh, err);
+        return;
+    }
     if (err)
         shell_eprintf(sh, "wg: %s\n", err);
     if (!form.port)

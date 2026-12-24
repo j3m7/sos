@@ -78,6 +78,7 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
 const char *featstore_unavailable(void) { return unavailable; }
 
 static wg_conf_t saved;
+static bool load_lost;
 static wg_status_t st;
 static bool on;
 static int starts, saves;
@@ -85,6 +86,7 @@ const char *wg_load(wg_conf_t *c) {
     memset(c, 0, sizeof(*c));
     if (!load_err)
         *c = saved;
+    c->lost = load_err && load_lost;
     return load_err;
 }
 const char *wg_save(const wg_conf_t *c) {
@@ -252,8 +254,27 @@ TEST(setup_that_ends_early) {
     CHECK(!root.ask.fn);
 }
 
+// Not read for want of memory: setup must not go on to make another private key.
+TEST(settings_not_read_now_are_kept) {
+    fresh();
+    load_lost = false;
+    load_err = "can't be read now";
+    CHECK(strstr(type(&root, "setup"), "can't be read now") && failed);
+    CHECK(!root.ask.fn);
+    load_err = NULL;
+    type(&root, "setup");
+    answer("10.99.0.2/24");
+    answer(PEER_KEY);
+    answer("192.0.2.1");
+    answer("");
+    load_err = "can't be read now";             // only at the end
+    CHECK(strstr(answer(""), "not saved: can't be read now") && failed);
+    CHECK(!saves);
+}
+
 TEST(settings_that_do_not_open_can_be_replaced) {
     fresh();
+    load_lost = true;
     load_err = "the saved settings don't open";
     CHECK(strstr(type(&root, NULL), "don't open") && failed);
     CHECK(strstr(type(&root, "on"), "don't open") && !on);
@@ -339,5 +360,6 @@ TEST(line_in_net) {
 }
 
 TEST_MAIN(RUN(rights_and_usage); RUN(setup); RUN(setup_again_keeps_what_is_there);
-          RUN(setup_that_ends_early); RUN(settings_that_do_not_open_can_be_replaced);
+          RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
+          RUN(settings_that_do_not_open_can_be_replaced);
           RUN(on_and_off); RUN(status); RUN(line_in_net);)
