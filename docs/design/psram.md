@@ -505,7 +505,7 @@ Lua's allocator (`lua_mem.c`) is one `lua_Alloc` for the whole state, so the sta
 or the other. With the state in PSRAM:
 
 - **The start check** (`lua_mem_start_check`) needs SRAM for core 1's stack and the 6 KB block,
-  above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (24 KB).
+  above the 64 KB reserve as now, and PSRAM for `LUA_START_MIN` (30 KB).
 - **The limit** (`MEMLIMIT_LUA`, 128 KB, `core/memlimit.h`) becomes a per-pool constant: 128 KB
   in SRAM, as now, and in PSRAM (`MEMLIMIT_LUA_PSRAM`) 128 KB at first, then raised by experiment
   (§5, §10.1). *Built:* #1169 measured 128 KB to 8 MB (§8.1) and the user picked **2 MB** as

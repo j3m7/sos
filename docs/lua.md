@@ -1034,7 +1034,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 24 KB for its state (a Lua state with the libraries takes about 23 KB);
+  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block
