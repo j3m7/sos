@@ -3,7 +3,7 @@
 Status (2026-12-24): **a design; nothing of it is built.** It came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
-is folded in (2026-12-24, two rounds): it changed §4 and §5 most, where the first draft had the
+is folded in (2026-12-24, three rounds): it changed §4 and §5 most, where the first draft had the
 sessions, the shared slots and several limits wrong. §13 lists what is still not checked.
 
 ## 1. The goal, and what is not in it
@@ -21,8 +21,8 @@ when every feature is busy together: whether everything still fits in memory, wh
 breaks into pieces over a night, whether typing still echoes, whether anything stalls.
 
 - **The goal:** a host program that keeps every feature of a board busy at the same time, at
-  every limit the firmware has, for hours, and says how the board held up: throughput,
-  responsiveness, memory and what was refused.
+  every limit of the firmware's that it can fill (§4.4), for hours, and says how the board held
+  up: throughput, responsiveness, memory and what was refused.
 - **What it is for, in this order** (decision 11):
   1. **tuning the limits on the Pico Plus 2 W.** Three SSH sessions, two TLS connections, four
      web connections and the rest (§4) are the same on both boards, and the user expects the
@@ -95,8 +95,8 @@ them (decision 14, §4.2).
 | Resource | Limit today | Set by | Changed with |
 |---|---|---|---|
 | SSH sessions, shells and SFTP together | 3. Ordinary users may hold all but one: the last is kept for root (`ssh_login_admit()`). A user may hold several | `SOS_SSH_MAX_SESSIONS` | a build option, and the source (§4.3) |
-| Detached shells | 2; a third shell that drops is ended, with no words | `SOS_SSH_MAX_DETACHED` | a definition at build time |
-| Background jobs | 3 a shell (4 with the foreground), 6 on the board; 4 KB of held output a job and 16 KB on the board, past which a job waits | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
+| Detached shells | 2. A third shell that drops is ended, with no words, when both kept ones are busy; an idle one (its jobs ended, or only waiting) is freed at once to make room. An idle one is kept 30 minutes | `SOS_SSH_MAX_DETACHED`, `SSH_DETACH_KEEP_US` | a definition at build time; the source |
+| Background jobs | 3 a shell (4 with the foreground), 6 on the board; 4 KB of held output a job and 16 KB on the board, past which a job waits. Neither board figure binds a shell's first: every shell may run one job and hold 1 KB whatever the others have, so the board can be over by one a shell. A finished job counts until its notice is shown | `SHELL_JOBS_MAX`, `SOS_JOBS_BG_MAX`, `SHELL_HELD_MAX` | the source |
 | Handles open over SFTP, files and directories | 10 on the board and 6 directories, the last 2 of each root's; 2 directories a session | `sftp_fs.c` | the source |
 | Files open on the board | 16 files and 32 handles, the last 4 and 8 root's and the system's | `FS_TABLE_ENTRIES`, `FS_HANDLES` | the source |
 | Web server connections | 4 served and 2 waiting. A seventh gets no answer until a place frees; one that waits 30 s is reset | `HTTPD_CONNS`, `HTTPD_WAITING` | the source |
@@ -118,6 +118,7 @@ in the words given, and the run counts it without failing (§9.3).
 | Mail | a mail command while it works on an account: one on the board, and a sync may take 15 minutes. The mail reader holds nothing while it waits for a key, `mail list` holds nothing, nor does a `mail send` question left open | is refused as busy; in the reader, the key says so |
 | People's TLS connections | `fetch`, `http`, `sos.http`, mail, `tls roots add`: two | "too many HTTP requests at once" |
 | A time sync | `timectl sync` and the board's own | "a sync is already running" |
+| The health checks | `health`, from any shell; only the monitor gives it | "checks are already running" |
 | The card, while a card job has it | everything that opens a file | "the card is in use by" the job. A card unmounted by hand says it was unmounted by `sd unmount` |
 
 ### 4.2 The harness finds the limits
@@ -127,6 +128,21 @@ and entries of each kind until the board refuses one, as a user and as root, sin
 differ. It writes what it found at the top of the report, and sizes its work from that (§5.1).
 An image built with five sessions is then run as it is, with more work going at once
 (decisions 12 and 14).
+
+Some limits are only found from the right state:
+
+- **the board's background jobs,** from shells that each have a job already, since a shell's
+  first always goes through; the same for the try past it (§9.2);
+- **the detached shells,** while the kept ones each have a job running, since an idle one gives
+  its place up;
+- **the sessions.** With root's held and a worker in every other, one more connection is
+  refused before any login, as "all N SSH sessions are in use", which isn't counted below. With
+  a session free, a user past the users' share is told the last is kept for root, which is.
+
+**Two figures the harness does carry,** because finding them by trying costs a lockout or half
+an hour: the rule about failed connections below, and the 30 minutes an idle detached shell is
+kept. Both are read from the source's constants when the harness is written, and a run that
+meets either sooner than expected says so.
 
 Finding them must not lock the harness out. An address whose SSH connections end without a
 login 30 times within 60 s of the first gets no new connection until it has stayed away for
@@ -185,7 +201,7 @@ the board: memory, the card, the network, core 0's time, and the slots of §4 an
 
 | # | Lane | What it does | Needs |
 |---|---|---|---|
-| 1 | File churn | the permissions soak's mix (make, write, append, copy, move, remove, nested directories) with files up to a few MB; lines with four filters; nested `sh` scripts; background jobs; `tar`, `gzip`, `gunzip`, `unzip`; checksums | a user's shell |
+| 1 | File churn | the permissions soak's mix (make, write, append, copy, move, remove, nested directories) with files up to a few MB; lines with as many filters as the board takes; nested `sh` scripts; background jobs; `tar`, `gzip`, `gunzip`, `unzip`; checksums | a user's shell |
 | 2 | SFTP bulk | uploads and downloads of several MB, each checked by SHA-256; `scp`; now and then the client is killed part way | a user's SFTP session |
 | 3 | Interactive | keys typed into `edit`, `more`, `watch` and the mail reader at a person's pace, each echo timed; a dropped connection in the middle of a command, then `attach`; rekeys | a user's shell |
 | 4 | Core 1 | Lua scripts in turn: linear algebra; one that fills its own memory limit; one that reads a file a lane 1 worker of the same user appends to; `sos.http`; timers. Started in the foreground, with `lua -b` and from `cron`; some stopped part way | a user's shell to start one; `lua -b` goes on without it |
@@ -203,8 +219,9 @@ are each user's own.
 
 The harness holds a pool for each thing it counted at the start (§4.2): the sessions users may
 hold, the detached shells, the background jobs, the web server's places, people's TLS
-connections, `cron`'s entries. It keeps every pool full, with workers drawn from the lanes by
-the seed. No figure of §4 appears in it (decision 14):
+connections, `cron`'s entries, the filters a line takes. It keeps every pool full, with workers
+drawn from the lanes by the seed. No figure of §4 is written into it but the two §4.2 names
+(decision 14):
 
 - **Root's session is the monitor's,** for the whole run. It is the one users can't have, so
   it takes nothing from the workers, and it is a session held. Root's `cron` entries and root's
@@ -217,8 +234,11 @@ the seed. No figure of §4 appears in it (decision 14):
   A worker starts long work in the background, as many jobs as a shell and the board allow,
   with their output sent to files (a job waits once its 4 KB of held output is full), and drops
   its connection. The shell is kept, detached, with its jobs running, for as many shells as the
-  board keeps. The worker takes it up again with `attach`, within the 30 minutes an idle
-  detached shell is kept. `cron`'s entries and `lua -b` need no session at all.
+  board keeps. The worker takes it up again with `attach` while a job still runs: a kept shell
+  whose jobs have ended gives its place to the next that drops, and is freed after 30 minutes
+  anyway. Workers of one user log in with one key and so see each other's kept shells: a worker
+  attaches to the one whose command is its own, by its number. `cron`'s entries and `lua -b`
+  need no session at all.
 - **What only one may have doesn't grow** (§4.1). More sessions bring more of the work those
   don't bind: file churn without archives, SFTP, typing, pipes, pings, plain requests. That is
   also what more people on a real board would bring.
@@ -249,12 +269,16 @@ enough memory" is that script's limit reached, not the board short of memory.
 Two things stop the other work, so they get a time of their own every few hours:
 
 - **Card jobs.** `sd check` and `sd scan` need the card unmounted and held
-  ([card-jobs.md](card-jobs.md) §4). Root starts them in the background (`&`), so the monitor
-  goes on sampling. Everything that uses the card stops; so do `http` and `fetch` (the
+  ([card-jobs.md](card-jobs.md) §4), and `sd unmount` is refused while any file is open. So
+  first every worker's work on the card ends, the background jobs of the detached shells
+  included, not only what the sessions have in the foreground. Root then starts each job in
+  the background (`&`), so the monitor goes on sampling. Everything that uses the card stays
+  stopped; so do `http` and `fetch` (the
   harness's root certificate is on the card, and without the card only the built-in roots are
   trusted) and the web server's clients (it answers 503). What needs no card goes on: the
-  sessions, pings, the tunnel, chat, and between the two jobs a `lua -e` script, which is the
-  only kind that starts without a file. The log's files can't be read meanwhile, so the monitor
+  sessions, pings, the tunnel, chat, and between the two jobs a `lua -e` script of root's,
+  typed in the monitor's session: with no card only root may start Lua, so a user's try is an
+  expected refusal then. The log's files can't be read meanwhile, so the monitor
   has only `dmesg`'s 4 KB for the window. On a Plus 2 W the check is the full one, which falls
   back to the light one when its tables don't fit the PSRAM pool in one piece: the run says
   which ran.
@@ -285,7 +309,7 @@ deciding who leaves and who arrives next:
 |---|---|---|
 | 1 | each lane alone, a few minutes each | the baseline every later figure is compared with; it also shows a broken lane before the long part |
 | 2 | normal heavy use: a worker in every session, core 1 busy, `cron` running; no detached shells, no tries past a limit | the figures the people at the board would feel |
-| 3 | every lane, every limit of §4 filled, the tries past each limit and past §4.1's slots, the churn of §6, the windows of §5.3 | the torture, held for hours |
+| 3 | every lane, every limit the run can fill (§4.4), the tries past each limit and past §4.1's slots, the churn of §6, the windows of §5.3 | the torture, held for hours |
 | 4 | level 3 with memory held down in steps (`mem hold leave`, `mem hold psram leave`), then with the heap left free only in small pieces (`mem hold holes`) | how much room level 3 really has, and how the board behaves when it is short. A test image only (§12) |
 
 ## 8. What is measured
@@ -382,9 +406,9 @@ run".
 - a main loop pass over its limit, the stack over 6 KB;
 - the pauses' checks of §8.2 and §8.3;
 - a try past a limit of §4 or a slot of §4.1 that went through, or that was refused in other
-  words than its own. A limit with no words is checked by what happens: a dropped shell past
-  the last kept one is gone; a web connection past the last waiting place gets no answer while
-  the places are held;
+  words than its own, each tried from the state §4.2 names. A limit with no words is checked
+  by what happens: a shell that drops while every kept one is busy is gone; a web connection
+  past the last waiting place gets no answer while the places are held;
 - a refusal that left something half done: a partial file, a session lost, memory not given
   back.
 
@@ -395,7 +419,8 @@ from what they show. Until then the report gives the figures without a verdict o
 
 - the refusals of the tries past a limit, and of §4.1's slots: busy, a script already running,
   a mail command already running, too many requests, a sync already running;
-- "the card is full" during the fill, and no card during a card job (§5.3);
+- "the card is full" during the fill; during the card jobs' window (§5.3), §4.1's words for the
+  card, and for a script "core 1 is running" the job;
 - a `wall` not shown at a session inside a full-screen program, which holds messages until it
   ends and keeps the last 16;
 - at level 4, any clean refusal;
@@ -423,8 +448,8 @@ A workstation that reaches the board over Wi-Fi, with the board on its USB when 
 wanted: for its capture, and for level 4, where the held memory can refuse a new login, so
 `mem hold` is typed on the console ([development.md](../development.md), "Test commands:
 running the heap short"). The board's slot is held for the whole run. The workstation should
-have little else to do: a load average of 79 once ended a permissions soak, and this runs about
-ten clients at once.
+have little else to do: a load average of 79 once ended a permissions soak, and this runs a
+client for every session and connection the board allows.
 
 ### 11.2 Once per board
 
@@ -584,6 +609,8 @@ refuses a level the image can't do.
 - Filling the SFTP handles and the board's open files (§4.4): OpenSSH's client holds few at a
   time, and the board tools use only Python's standard library. Not covered until a client that
   holds several is written.
+- `sd check &` on a board: the manual names `&` for `sd scan`, and the code has no refusal for
+  the check in the background, but it wasn't tried.
 - None of the times in §11.3.
 
 **Looked up by the review, for whoever builds it:**
