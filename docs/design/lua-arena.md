@@ -264,7 +264,31 @@ checks it like the rest.
   #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
+**Built (2026-12-23), with these differences:**
+
+- **What core 0 writes left the section.** Besides core 0 keeping copies, the shared state is split by
+  who writes it: the job's settings, the answers, the buffers' addresses, the ring's read index
+  and the stop flag are ordinary statics of core 0's, which core 1 reads. So the protection
+  covers them, and the section holds only what core 1 writes: the request, the ring's write
+  index, what the script leaves at its end, the heartbeat, the wake bits, and the statics of the
+  code that runs there (about 900 bytes).
+- **The task's state is outside too.** The runner changes it before and after the kind's entry,
+  where the MPU is off, so with §5.5 on a script's bug can't make core 0 take it for finished. Until
+  then it can, as before.
+- **A request is copied once**, into core 0's own memory, where it is also answered; requests are
+  numbered instead of flagged, so each side writes one word of the exchange.
+- **`sos.http`'s options are packed into the payload** (`lua_http_ask.c`). The body stays where the
+  script has it, and core 0 copies it after checking that it lies in the script's memory
+  (`core1_owns()`): on the Pico 2 W, with no arena, that is only "in the heap".
+- **Each kind has its own part of the section** and clears it before a task starts; §3.2's list was
+  short of `lua_dir.c`'s two function pointers and `lua_screen.c`'s second static.
+- **The tick and the sleep are the runner's** (`core/core1_tick.c`): a kind names a function to call
+  every 50 ms (`core1_kind_t.tick`). `sos.sleep` is now exact instead of in steps of 5 ms.
+
 ### 5.5 The MPU on core 1
+
+**Built with §5.6 and §5.7 (2026-12-24), in test builds** (`core/core1_mpu.c`, `core/fault.c`,
+`core1_kind_t.boxed`). What differs from the text below is listed at the end of §5.7.
 
 Write protection, with the default map on: core 1 may read everything and may write only its
 stack, the script's SRAM block, the arena and §5.4's section. Everything else in SRAM and PSRAM
@@ -353,8 +377,9 @@ resetting stays the right answer.
   the message has no address.
 - **The log and `health`.** The fault is logged at error level with its whole record. The
   `core1` health check then warns until the next boot (§10, answer 4), and `sos.health` carries
-  it. A contained fault is never the script's own mistake: it is a bug in the C code under it,
-  and the log's history scrolls.
+  it, as the log's history scrolls. For Lua a contained fault is never the script's own mistake:
+  it is a bug in the C code under it. That doesn't hold for every kind: native code can fault by
+  itself, so each kind's own text says what a fault means for it.
   - **The text** is short, because a check's text holds 63 characters (`HEALTH_TEXT_MAX`):
     `geom.lua faulted at 0x1006a3c4; 2 since boot`, with a long name cut to fit. The address
     written and the rest are in the log line.
@@ -379,6 +404,31 @@ The reset is §5.6's path with no fault: `lua stop` on a script that ignored the
 written. How long a stop may be ignored belongs to the task's kind: 10 s is Lua's, whose hook
 sees the stop by itself in all but long C calls. It is built with the contained fault (§8, step
 3), being mostly the same code.
+
+**As built (§5.5 to §5.7), where it differs:**
+
+- **The runner makes the box from what it owns**, core 1's stack and the task's memory, so a kind
+  names no ranges: `core1_kind_t.boxed` is all it says. Its `patience_s` is how long it may ignore
+  a stop, and its `cut` is called on core 0 when its task was cut off, with the reason.
+- **"Is it a boxed task's fault?" is asked of the hardware:** core 1, its MPU on, thread mode, and
+  not a late bus fault. No flag says so that could be wrong.
+- **The arena can still be run as code.** A window has no region, so the default map's permissions
+  hold there. Everything outside core 1's windows and the first region is no-execute.
+- **An address is a write** when the MPU gave it: core 1 may read everything.
+- **The faulted core 1 is reset before anything is logged**, since a log line can write flash and
+  come back to the same place. Its stack is given back when the task ends, not at the reset: core
+  0 may be in the middle of a request that reads it.
+- **psheap's lock is checked with the other two.**
+- **The hard stop's 10 s start again** whenever the task's heartbeat moves or it waits for
+  something, so it only ends a task stuck in C. The `core1` check no longer fails for a task that
+  will be cut off.
+- **A failed assertion in the C library is a panic now**, on both cores and in release builds too,
+  with the expression as its message. It printed a line and hung until the watchdog.
+- **`sos.fault(how)`** (test builds, Plus 2 W) provokes each case ([development.md](../development.md)).
+
+On dev-3 (1b437b63): the smoke run passes with it on; 15 provoked faults each ended the script alone,
+with an SRAM and a PSRAM arena and at the prompt; a fault in the tick's interrupt reset the board; a
+script stuck in C ended 10 s after Ctrl-C.
 
 ## 6. What it doesn't cover
 

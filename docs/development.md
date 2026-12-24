@@ -1162,7 +1162,28 @@ fallback; on a healthy board neither appears.
 
 To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
 needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack.
+and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection is
+on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
+
+`sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
+([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
+
+- `bss`, `block`, `stack`, `arena`, `end`: write outside the script's memory (core 0's statics, below its
+  block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
+- `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
+  the names say;
+- `hang`: loop in C, so that Ctrl-C or `lua stop` has to cut it off after 10 s;
+- `irq`: fault in an interrupt handler, which **resets the board**;
+- `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
+  within 20 s): the write must still succeed, about a second late (with no write in
+  that time it returns false);
+- `read`: read all of core 0's memory, which is allowed: returns true.
+
+Each but `read`, `hang` and `irq` ends the script with a message, logs two error lines, and leaves the
+`core1` health check at WARN until the next boot. A write that gets through returns false.
+
+A reset within 3 minutes of a boot at 200 or 218 MHz is a failed trial of that clock, and the board
+goes back to 150 MHz (`man clocks`): wait those out before `sos.fault("irq")`.
 
 The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
 that overran; the address minus 4 is that call). To name the function, with the image's ELF:

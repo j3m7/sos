@@ -448,12 +448,15 @@ ROOT ONLY
     Run it while the user is logged out: a command of theirs that runs
     meanwhile may write to the old place.
 
-    One question at a time, each kind by itself: while another shell has a
-    'mail add' question open, a second 'mail add' says 'busy: <who> has a
-    question open: try again when it is answered' (<who> is 'console', or
-    a login's 'name/slot') and asks nothing; the same for a second 'mail
-    remove' while one's question is open. An open 'mail add' question does
-    not stop a 'mail remove', or the other way round.
+ONE QUESTION AT A TIME
+    While another shell has a 'mail add' question open, a second 'mail add'
+    says 'busy: <who> has a question open: try again when it is answered'
+    (<who> is 'console', or a login's 'name/slot') and asks nothing; the
+    same for a second 'mail remove' while one's question is open. An open
+    'mail add' question does not stop a 'mail remove', or the other way
+    round. An ordinary user's is taken over by whoever asks next at a prompt
+    once its 'mail add' or 'mail remove' has been open for 5 minutes (see
+    intro).
 
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app

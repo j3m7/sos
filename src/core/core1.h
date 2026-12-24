@@ -42,6 +42,20 @@ typedef struct {
     // What a beat is, for the `core1` health check's "<n> hooks/s": "hooks" (Lua's count
     // hook, about 20/s), "blocks" (a card job), "chunks"; NULL: "beats".
     const char *beat;
+    // Called from an interrupt on core 1 every CORE1_TICK_US while the task runs (core1_tick.h),
+    // which its core1_sleep() needs; NULL: no tick.
+    void (*tick)(void);
+    // The task writes nothing but core 1's stack, its own memory (which has an arena) and core 1's
+    // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
+    // to that while the entry runs (core/core1_mpu.h). In test builds, so far.
+    // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
+    // `patience_s` with no heartbeat and nothing it waits for (0: never). Core 1 is reset, and the
+    // task is over (CORE1_DONE) without its entry having returned.
+    bool boxed;
+    uint8_t patience_s;
+    // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
+    // line for whoever started it: the client answers no more of its requests.
+    void (*cut)(const char *why);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
@@ -50,18 +64,25 @@ enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
 // it, and `load` doesn't count a waiting core 1 as busy.
 enum { CORE1_WAIT_NONE, CORE1_WAIT_CORE0, CORE1_WAIT_OUTPUT, CORE1_WAIT_LINE, CORE1_WAIT_SLEEP };
 
-// Shared between the cores. Single words: no tearing.
+// Shared between the cores. Single words: no tearing. Core 1 changes the state only in the runner,
+// outside the task's entry, so this isn't among the statics a task writes (core/core1_statics.h):
+// a task's bug can't be made to say it is over.
 typedef struct {
     volatile int state;                 // core 0: IDLE -> START, DONE -> IDLE; core 1: the rest
     volatile bool stop;                 // core 0 asks the task to stop; every kind polls it
+} core1_task_t;
+
+extern core1_task_t core1_task;
+
+typedef struct {
     // The heartbeat, for the `core1` health check (docs/design/health.md §9.5): the task adds one
     // to `beats` as it makes progress (Lua's count hook, a card job's block), and sets
     // `waiting` while it waits for something. A task inside one long call does neither.
     volatile uint32_t beats;
     volatile uint8_t waiting;
-} core1_task_t;
+} core1_pulse_t;
 
-extern core1_task_t core1_task;
+extern core1_pulse_t core1_pulse;
 
 // The memory of the task about to start (core/core1_mem.h), for its client to lay out before
 // core1_start(): NULL when it can't be had, or core 1 isn't free. The runner owns it: core1_end()
@@ -73,6 +94,10 @@ extern core1_task_t core1_task;
 bool core1_stack_take(void);
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
 void core1_memory_give(void);
+// Core 0, before it reads `len` bytes at an address the running task gave it: all of them are in
+// core 1's stack or the task's memory, or, for a task with no arena, whose data is on the shared
+// heap, in the heap. Nothing at all (len 0) is always fine.
+bool core1_owns(const void *p, size_t len);
 // Start a task of `kind` with `arg`: NULL, or why not ("core 1 is running lua"). If core 1 is
 // parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
 // waits up to 100 ms for it to accept flash lockouts.
@@ -109,6 +134,10 @@ bool core1_reset(void);
 
 // The main loop: parks core 1 once it has been idle CORE1_PARK_S, and says when that's due.
 void core1_poll(void);
+// A fault that ends only the task (core/fault.h): if core 1 waits in the fault handler, reset it,
+// tell the client and log it. True if it did. core1_poll() calls it; so does a flash write, which
+// core 1 can't be paused for from there (core/flashop.c).
+bool core1_collect_fault(void);
 // Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
 // Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept

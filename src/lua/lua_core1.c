@@ -7,13 +7,13 @@
 // Chunks load as text only: no precompiled bytecode (lua_sandbox.h). Everything that touches the
 // system goes to core 0 as a request (lua_bridge.h); this file only computes and waits.
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-#include "hardware/irq.h"
 #include "hardware/sync.h"
-#include "hardware/timer.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -24,6 +24,8 @@
 #include "lualib.h"
 
 #include "core/core1.h"
+#include "core/core1_statics.h"
+#include "core/core1_tick.h"
 #include "core/fault.h"
 #include "core/health.h"
 #include "core/heaptag.h"
@@ -41,6 +43,7 @@
 #include "lua/lua_date.h"
 #include "lua/lua_hash.h"
 #include "lua/lua_headers.h"
+#include "lua/lua_http_ask.h"
 #include "lua/lua_json.h"
 #include "lua/lua_la.h"
 #include "lua/lua_dir.h"
@@ -54,56 +57,52 @@
 #include "lua/lua_sleep.h"
 #include "net/http.h"
 
-#define TICK_US 50000               // between the stop checks (the tick, below)
-
-static lua_mem_t mem;               // the running script's memory (lua_mem.h)
+CORE1_STATIC_LUA static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 
 // --- talking to core 0 -----------------------------------------------------------------------
 
 // Send the filled-in lua_req and wait for core 0's answer. Core 0 always answers, so this
 // doesn't check for cancellation (the hook does, between instructions).
 static void request(void) {
-    lua_req.done = false;
     __dmb();
-    core1_task.waiting = CORE1_WAIT_CORE0;
-    lua_req.pending = true;
-    __dmb();                            // pending before the wake: core 0 sees it after its take
+    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    lua_req.seq++;
+    __dmb();                            // the number before the wake: core 0 sees it after its take
     core1_wake();              // ends core 0's sleep, not only its __wfe() (§3.2)
-    while (!lua_req.done)
+    while (lua_ans.seq != lua_req.seq)
         __wfe();
     __dmb();
-    lua_req.pending = false;
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
 }
 
 void sos_lua_write(const char *s, size_t len) {
     const char *end = s + len;
     while (s < end) {
-        uint32_t used = lua_out.head - lua_out.tail;
+        uint32_t used = lua_out_head - lua_out_tail;
         if (used == LUA_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (core1_stop_asked()) {
-                core1_task.waiting = CORE1_WAIT_NONE;
+                core1_pulse.waiting = CORE1_WAIT_NONE;
                 return;
             }
-            core1_task.waiting = CORE1_WAIT_OUTPUT;
+            core1_pulse.waiting = CORE1_WAIT_OUTPUT;
             __wfe();
             continue;
         }
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         size_t n = LUA_OUT_SIZE - used;
         if (n > (size_t)(end - s))
             n = (size_t)(end - s);
-        uint32_t was = lua_out.head;
+        uint32_t was = lua_out_head;
         for (size_t i = 0; i < n; i++)
-            lua_out.buf[(was + i) % LUA_OUT_SIZE] = s[i];
+            lua_job.out[(was + i) % LUA_OUT_SIZE] = s[i];
         __dmb();
-        lua_out.head = was + (uint32_t)n;
+        lua_out_head = was + (uint32_t)n;
         __dmb();
         // Core 0 had drained all there was (tail at the old head), or the ring just passed half
         // full: wake its loop. Not on every write, so a print loop doesn't make one pass a
         // print. Core 0's drain stores tail, then reads head again (lua_host.c), so with the
         // barriers either it sees these bytes or this sees its tail (wake-on-event.md §3.3).
-        if (lua_out.tail == was || (used <= LUA_OUT_SIZE / 2 && used + n > LUA_OUT_SIZE / 2))
+        if (lua_out_tail == was || (used <= LUA_OUT_SIZE / 2 && used + n > LUA_OUT_SIZE / 2))
             core1_wake();
         else
             __sev();
@@ -117,7 +116,7 @@ void sos_lua_write(const char *s, size_t len) {
 // mutex-protected with pico_multicore), and each script gets a hard limit and leaves the heap's
 // reserve free (#710).
 
-static lua_State *main_L;               // the running script's state (its main thread)
+CORE1_STATIC_LUA static lua_State *main_L;               // the running script's state (its main thread)
 
 // --- the stop check: a tick on core 1 ----------------------------------------------------------
 //
@@ -125,7 +124,7 @@ static lua_State *main_L;               // the running script's state (its main 
 // then. Any count hook makes the VM take its hook path before every instruction, whatever the
 // count, which halved script speed (#1431). So no hook is installed while a script simply runs.
 // Instead a hardware timer alarm, whose interrupt runs on core 1, the core running the VM, installs
-// a count hook of 1 on the running thread every TICK_US. lua_sethook() may be called that way
+// a count hook of 1 on the running thread every CORE1_TICK_US. lua_sethook() may be called that way
 // ("during a signal", ldebug.c); the VM notices it at its next call, return or jump.
 //
 // The hook then runs once: one heartbeat, and either interrupt() (a stop was asked) or it removes
@@ -137,47 +136,27 @@ static lua_State *main_L;               // the running script's state (its main 
 // lua_close() frees the state. Both run on core 1, so a plain store is all the interrupt needs.
 //
 // While core 0 writes flash it pauses core 1 with its interrupts off (flash_safe_execute), and
-// the tick waits for that like everything else on core 1. The alarm is armed only while a job's
-// state is open (run_job), and the interrupt is enabled on core 1 only then: a parked core 1
-// (lua_host.c) has none.
+// the tick waits for that like everything else on core 1. The tick is the runner's
+// (core/core1_tick.h), on while the job runs; it finds no thread before the state is open.
 
 static void hook(lua_State *L, lua_Debug *ar);
 
-static lua_State *volatile running_L;  // the thread the VM runs: main_L or a coroutine; NULL: none
-static int tick_alarm = -1;             // the claimed alarm of the default timer
+// The thread the VM runs: main_L or a coroutine; NULL: none.
+CORE1_STATIC_LUA static lua_State *volatile running_L;
 
-static void tick_irq(void) {
-    timer_hw->intr = 1u << tick_alarm;
-    timer_hw->alarm[tick_alarm] = timer_hw->timerawl + TICK_US;     // writing arms it again
+#ifdef SOS_TEST_COMMANDS
+CORE1_STATIC_LUA static volatile bool fault_in_tick;        // sos.fault("irq")
+#endif
+
+// The runner's tick (lua_kind.tick), from an interrupt on core 1.
+static void lua_tick(void) {
+#ifdef SOS_TEST_COMMANDS
+    if (fault_in_tick)
+        __asm volatile("udf #0");
+#endif
     lua_State *L = running_L;
     if (L)
         lua_sethook(L, hook, LUA_MASKCOUNT, 1);
-}
-
-static void tick_start(void) {
-    if (tick_alarm < 0) {
-        tick_alarm = hardware_alarm_claim_unused(true);
-        // The vector table is shared by both cores, so the handler stays across jobs and core 1's
-        // resets; enabling it is per core (below).
-        irq_set_exclusive_handler(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm),
-                                  tick_irq);
-    }
-    uint irq = timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm);
-    timer_hw->intr = 1u << tick_alarm;
-    hw_set_bits(&timer_hw->inte, 1u << tick_alarm);
-    irq_set_enabled(irq, true);                                   // on this core, core 1
-    // The first tick now, from the interrupt, which arms the alarm. Arming it here could be cut
-    // between reading the time and writing the target by core 0's flash pause; a target that
-    // passed meanwhile would fire only when the 32-bit counter wraps, 71 minutes on.
-    irq_set_pending(irq);
-}
-
-static void tick_stop(void) {
-    running_L = NULL;
-    irq_set_enabled(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm), false);
-    timer_hw->armed = 1u << tick_alarm;                           // write 1 to disarm
-    hw_clear_bits(&timer_hw->inte, 1u << tick_alarm);
-    timer_hw->intr = 1u << tick_alarm;
 }
 
 // coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
@@ -232,14 +211,14 @@ static int interrupt(lua_State *L) {
 // The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
 // where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
-    core1_task.beats++;
+    core1_pulse.beats++;
     if (core1_stop_asked())
         interrupt(L);
 }
 
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
-    core1_task.beats++;                       // the `core1` health check's heartbeat
+    core1_pulse.beats++;                       // the `core1` health check's heartbeat
     if (core1_stop_asked())
         interrupt(L);
     else
@@ -289,7 +268,7 @@ static void set_path(lua_State *L, int arg) {
 
 static int fail(lua_State *L) {
     lua_pushnil(L);
-    lua_pushstring(L, lua_req.error);
+    lua_pushstring(L, lua_ans.error);
     return 2;
 }
 
@@ -318,8 +297,8 @@ static int l_log(lua_State *L) {
         len = LUA_REQ_DATA - 1;
     lua_req.type = LR_LOG;
     lua_req.offset = (uint32_t)level;
-    memcpy(lua_req.data, s, len);
-    lua_req.data[len] = '\0';
+    memcpy(lua_job.data, s, len);
+    lua_job.data[len] = '\0';
     request();
     return 0;
 }
@@ -332,8 +311,8 @@ static int l_reboot(lua_State *L) {
     if (len > LUA_REBOOT_WHY_MAX)
         len = LUA_REBOOT_WHY_MAX;
     lua_req.type = LR_REBOOT;
-    memcpy(lua_req.data, why, len);
-    lua_req.data[len] = '\0';
+    memcpy(lua_job.data, why, len);
+    lua_job.data[len] = '\0';
     request();
     if (core1_stop_asked())
         return interrupt(L);
@@ -346,12 +325,12 @@ static const tzrule_t *zone(tzrule_t *r) {
     return lua_job.tz_name[0] && tzrule_parse(lua_job.tz_rule, r, NULL) ? r : NULL;
 }
 
-// The time now into *t; false if the clock isn't set (lua_req.error says so).
+// The time now into *t; false if the clock isn't set (lua_ans.error says so).
 static bool now(int64_t *t) {
     lua_req.type = LR_TIME;
     request();
-    *t = lua_req.result;
-    return lua_req.result > 0;
+    *t = lua_ans.result;
+    return lua_ans.result > 0;
 }
 
 // sos.time(): seconds since 1970 (UTC), or nil and why if the clock isn't set. sos.time(table):
@@ -413,16 +392,16 @@ static int l_uptime(lua_State *L) {
 
 static int l_sleep(lua_State *L) {
     uint64_t until = lua_sleep_until(time_us_64(), (int64_t)luaL_checkinteger(L, 1));
-    core1_task.waiting = CORE1_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
-    while (time_us_64() < until) {              // in 5 ms pieces, however long (#897)
+    core1_pulse.waiting = CORE1_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
+    while (time_us_64() < until) {              // a tick's length at a time, however long (#897)
         if (core1_stop_asked()) {
-            core1_task.waiting = CORE1_WAIT_NONE;
+            core1_pulse.waiting = CORE1_WAIT_NONE;
             return interrupt(L);
         }
-        core1_task.beats++;
-        sleep_ms(5);
+        core1_pulse.beats++;
+        core1_sleep(until);
     }
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
     return 0;
 }
 
@@ -449,31 +428,102 @@ static int l_crash_canary(lua_State *L) {
     fault_test_canary();
     return 0;
 }
+
+#if LUA_ARENA
+// The word past the top of core 1's stack: the heap's, neither written nor run by core 1.
+static volatile uint32_t *past_stack(void) {
+    uint32_t here;
+    volatile uint32_t *p = (volatile uint32_t *)((uintptr_t)&here & ~31u);
+    while (core1_owns((const void *)(uintptr_t)p, 4))
+        p++;
+    return p;
+}
+
+// Fault while core 0 waits for this core before a flash write (core/flashop.c): with interrupts off
+// its request isn't answered. The next write within 20 s; else returns.
+static void fault_in_flash_wait(void) {
+    uint32_t irqs = save_and_disable_interrupts();
+    uint64_t until = time_us_64() + 20000000;
+    while (!multicore_fifo_rvalid() && time_us_64() < until)
+        core1_pulse.beats++;
+    if (multicore_fifo_rvalid()) {
+        busy_wait_us(100000);
+        fault_test("fault");
+    }
+    restore_interrupts(irqs);
+}
+
+// sos.fault(how), test builds only: what core 1 must not be able to do, done on purpose
+// (docs/design/lua-arena.md §5.5, §5.6). "read" is allowed, and returns true; a write that gets
+// through returns false; everything else ends the script, "irq" resets the board.
+static int l_fault(lua_State *L) {
+    static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
+                                      "overflow", "panic", "assert", "canary", "undefined", "hang",
+                                      "irq", "flash", NULL};
+    const core1_mem_t *m = lua_job.mem;
+    volatile uint32_t *p = NULL;
+    switch (luaL_checkoption(L, 1, NULL, how)) {
+    case 0:                                         // all of core 0's memory can be read
+        for (const volatile uint32_t *q = (const uint32_t *)SRAM_BASE; q < (const uint32_t *)SRAM_END;
+             q += 256)
+            (void)*q;
+        lua_pushboolean(L, true);
+        return 1;
+    case 1: p = (volatile uint32_t *)&core1_task.state; break;
+    case 2: p = (volatile uint32_t *)(void *)(m->block - 4); break;
+    case 3: p = past_stack(); break;
+    case 4:
+        if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)
+            return luaL_error(L, "an arena in SRAM has the script's own block before it");
+        p = (volatile uint32_t *)(void *)(m->arena - 4);
+        break;
+    case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
+    case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // no-execute
+    case 7: fault_test("stack"); break;
+    case 8: fault_test("panic"); break;
+    case 9: __assert_func("", 0, NULL, "sos.fault"); break;
+    case 10: fault_test_canary(); break;
+    case 11: fault_test("fault"); break;
+    case 12: fault_test("hang"); break;
+    case 13:
+        fault_in_tick = true;
+        fault_test("hang");
+        break;
+    default: fault_in_flash_wait();
+    }
+    if (p)
+        *p = *p;                                    // the same value: harmless if it gets through
+    lua_pushboolean(L, false);
+    return 1;
+}
+#endif
 #endif
 
 // Read the whole file at lua_req.path: pushes its contents and returns 0, or pushes nothing and
-// returns the failed request's result (< 0; lua_req.error says why). With `run` the file is the
+// returns the failed request's result (< 0; lua_ans.error says why). With `run` the file is the
 // script's own, opened to run: core 0 tests read and execute for its starter at every open, and
 // each piece after the first carries the first's mark, so a file replaced, given away or unmarked
 // between two pieces stops the load (permissions.md §4).
 static int read_file_as(lua_State *L, bool run) {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
-    for (uint32_t off = 0;; off += lua_req.len) {
+    for (uint32_t off = 0;; off += lua_ans.len) {
         lua_req.type = LR_READ;
-        if (!run || off == 0)
+        if (run && off)
+            lua_req.mark = lua_ans.mark;                       // the piece before's
+        else
             memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
         lua_req.run = run;
         lua_req.offset = off;
         request();
-        if (lua_req.result < 0) {
+        if (lua_ans.result < 0) {
             luaL_pushresult(&b);
             lua_pop(L, 1);
-            return (int)lua_req.result;
+            return (int)lua_ans.result;
         }
-        if (lua_req.len == 0)
+        if (lua_ans.len == 0)
             break;
-        luaL_addlstring(&b, (const char *)lua_req.data, lua_req.len);
+        luaL_addlstring(&b, (const char *)lua_job.data, lua_ans.len);
     }
     luaL_pushresult(&b);
     return 0;
@@ -484,15 +534,15 @@ static int read_file(lua_State *L) {
 }
 
 // One LR_READ of path's chunk at `offset`, checked against `expect` (lua_held_read_id(): all 0
-// for none). Result < 0 on failure (lua_req.error says why); else lua_req.len bytes in
-// lua_req.data, and lua_req.mark this chunk's mark.
+// for none). Result < 0 on failure (lua_ans.error says why); else lua_ans.len bytes in
+// lua_job.data, and lua_ans.mark this chunk's mark.
 static int64_t read_chunk(uint32_t offset, const lua_file_mark_t *expect) {
     lua_req.type = LR_READ;
     lua_req.offset = offset;
     lua_req.run = false;
     lua_req.mark = *expect;
     request();
-    return lua_req.result;
+    return lua_ans.result;
 }
 
 // sos.read(path): the whole file. With an offset, lua_read_push()'s range over range_chunk().
@@ -524,15 +574,15 @@ static int l_read_chunk(lua_State *L) {
         return interrupt(L);
     if (read_chunk((uint32_t)off, &expect) < 0)
         return fail(L);
-    lua_pushlstring(L, (const char *)lua_req.data, lua_req.len);
-    lua_mark_push(L, &lua_req.mark);
+    lua_pushlstring(L, (const char *)lua_job.data, lua_ans.len);
+    lua_mark_push(L, &lua_ans.mark);
     return 3;
 }
 
 _Static_assert(LUA_READ_CHUNK == LUA_REQ_DATA, "a short chunk means the file's end");
 
 // sos.read(path, offset)'s chunk reader (lua_read_chunk_fn, lua_stdin.h): the path is the
-// argument at 1. The bytes stay in lua_req.data until the next request.
+// argument at 1. The bytes stay in lua_job.data until the next request.
 static int range_chunk(lua_State *L, uint32_t offset, lua_file_mark_t *mark, const char **data,
                        size_t *len) {
     set_path(L, 1);
@@ -542,9 +592,9 @@ static int range_chunk(lua_State *L, uint32_t offset, lua_file_mark_t *mark, con
         fail(L);
         return -1;
     }
-    *data = (const char *)lua_req.data;
-    *len = lua_req.len;
-    *mark = lua_req.mark;
+    *data = (const char *)lua_job.data;
+    *len = lua_ans.len;
+    *mark = lua_ans.mark;
     return 0;
 }
 
@@ -558,9 +608,9 @@ static int write_file(lua_State *L, bool append) {
         lua_req.type = LR_WRITE;
         lua_req.offset = done ? LR_WRITE_MORE : append ? LR_WRITE_APPEND : LR_WRITE_FIRST;
         lua_req.len = (uint32_t)n;
-        memcpy(lua_req.data, s + done, n);
+        memcpy(lua_job.data, s + done, n);
         request();
-        if (lua_req.result < 0)
+        if (lua_ans.result < 0)
             return fail(L);
         done += n;
     } while (done < len);
@@ -571,11 +621,11 @@ static int write_file(lua_State *L, bool append) {
 // sos.rename(from, to [, replace]): to must not exist, unless replace is true and it's a file.
 static bool rename_to(const char *from, const char *to, unsigned flags) {
     memcpy(lua_req.path, from, strlen(from) + 1);
-    memcpy(lua_req.data, to, strlen(to) + 1);
+    memcpy(lua_job.data, to, strlen(to) + 1);
     lua_req.type = LR_RENAME;
     lua_req.offset = flags;             // LR_RENAME_REPLACE, LR_RENAME_FINISH
     request();
-    return lua_req.result >= 0;
+    return lua_ans.result >= 0;
 }
 
 static int l_rename(lua_State *L) {
@@ -597,19 +647,19 @@ static void remove_quietly(const char *path) {
 }
 
 // 1 if `a` and `b` name one entry on the card, as core 0 compares them (samepath.h: the same
-// path, or one inode); 0 if not; -1 and lua_req.error if core 0 can't tell.
+// path, or one inode); 0 if not; -1 and lua_ans.error if core 0 can't tell.
 static int same_file(const char *a, const char *b) {
     memcpy(lua_req.path, a, strlen(a) + 1);
-    memcpy(lua_req.data, b, strlen(b) + 1);
+    memcpy(lua_job.data, b, strlen(b) + 1);
     lua_req.type = LR_SAME;
     request();
-    return lua_req.result < 0 ? -1 : lua_req.result != 0;
+    return lua_ans.result < 0 ? -1 : lua_ans.result != 0;
 }
 
 // sos.copy(from, to): the file's bytes copied, 4 KB a request each way; returns the size. to is
 // created or replaced. A failure after part of it was written removes the copy.
 static int l_copy(lua_State *L) {
-    char from[LUA_PATH_MAX], to[LUA_PATH_MAX], err[LUA_PATH_MAX + sizeof(lua_req.error) + 2] = "";
+    char from[LUA_PATH_MAX], to[LUA_PATH_MAX], err[LUA_PATH_MAX + sizeof(lua_ans.error) + 2] = "";
     resolve_path(L, luaL_checkstring(L, 1), from);
     resolve_path(L, luaL_checkstring(L, 2), to);
     int same = same_file(from, to);
@@ -625,20 +675,22 @@ static int l_copy(lua_State *L) {
         lua_req.type = LR_READ;
         memset(&lua_req.mark, 0, sizeof(lua_req.mark));    // nothing to check (sos.lines's, #698)
         lua_req.offset = (uint32_t)done;
+        lua_req.run = false;
         request();
-        if (lua_req.result < 0) {
-            snprintf(err, sizeof(err), "%s: %s", luaL_checkstring(L, 1), lua_req.error);
+        if (lua_ans.result < 0) {
+            snprintf(err, sizeof(err), "%s: %s", luaL_checkstring(L, 1), lua_ans.error);
             break;
         }
-        if (lua_req.len == 0 && done > 0)
+        if (lua_ans.len == 0 && done > 0)
             break;                              // the end (an empty file still gets a write)
         memcpy(lua_req.path, to, strlen(to) + 1);
         lua_req.type = LR_WRITE;
         lua_req.offset = done ? LR_WRITE_MORE : LR_WRITE_FIRST;
-        uint32_t n = lua_req.len;
+        uint32_t n = lua_ans.len;               // the piece just read, still in lua_job.data
+        lua_req.len = n;
         request();
-        if (lua_req.result < 0) {
-            snprintf(err, sizeof(err), "%s: %s", luaL_checkstring(L, 2), lua_req.error);
+        if (lua_ans.result < 0) {
+            snprintf(err, sizeof(err), "%s: %s", luaL_checkstring(L, 2), lua_ans.error);
             break;
         }
         done += n;
@@ -649,7 +701,7 @@ static int l_copy(lua_State *L) {
             break;
         }
     }
-    if (lua_req.result < 0 || err[0]) {
+    if (lua_ans.result < 0 || err[0]) {
         if (done > 0)
             remove_quietly(to);
         lua_pushnil(L);
@@ -665,10 +717,10 @@ static int l_stat(lua_State *L) {
     set_path(L, 1);
     lua_req.type = LR_STAT;
     request();
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
     lua_stat_t st;
-    memcpy(&st, lua_req.data, sizeof(st));
+    memcpy(&st, lua_job.data, sizeof(st));
     lua_createtable(L, 0, 3);
     lua_pushinteger(L, (lua_Integer)st.size);
     lua_setfield(L, -2, "size");
@@ -686,11 +738,11 @@ static int l_exists(lua_State *L) {
     set_path(L, 1);
     lua_req.type = LR_STAT;
     request();
-    if (lua_req.result == LUA_REQ_NOT_FOUND) {
+    if (lua_ans.result == LUA_REQ_NOT_FOUND) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
     lua_pushboolean(L, 1);
     return 1;
@@ -710,13 +762,13 @@ static const char *list_page(lua_State *L, const char *path, uint64_t *resume, u
     lua_req.place = *resume;
     lua_req.arg = *id;
     request();
-    if (lua_req.result < 0)
-        return lua_req.error;
-    *resume = lua_req.place;
-    *id = lua_req.arg;
-    *data = lua_req.data;
-    *len = lua_req.len;
-    *count = lua_req.result;
+    if (lua_ans.result < 0)
+        return lua_ans.error;
+    *resume = lua_ans.place;
+    *id = lua_ans.arg;
+    *data = lua_job.data;
+    *len = lua_ans.len;
+    *count = lua_ans.result;
     return NULL;
 }
 
@@ -748,7 +800,7 @@ static int simple(lua_State *L, lua_req_type_t type) {
     lua_req.type = type;
     lua_req.offset = 0;
     request();
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
     lua_pushboolean(L, 1);
     return 1;
@@ -770,12 +822,11 @@ static void check_cancel(lua_State *L) {
 // whatever the status, or nil and an error when there's no response (bad options, DNS, TLS,
 // timeout, a body larger than max_body). The whole body is read into a string.
 
-#define HTTP_LUA_HEADERS    32              // extra request headers
 #define HTTP_LUA_BODY_MAX   (32 * 1024)     // default max_body: a script has 128 KB in all
 
 #define HTTP_CLOSER "sos.http.closer"       // registry: metatable of the to-be-closed guard
 
-static bool http_open;                      // core 0 holds a request whose body isn't all read
+CORE1_STATIC_LUA static bool http_open;                      // core 0 holds a request whose body isn't all read
 
 // __close of the guard that http_request() keeps in a to-be-closed slot: however the call ends
 // (an error, "not enough memory" while the body grows, Ctrl-C, max_body), a request left
@@ -841,8 +892,8 @@ static void header_lines(lua_State *L, int h, const char **lines, const char **c
             *content_type = v;
             lua_setfield(L, keep, "content-type");
         } else {
-            if (n == HTTP_LUA_HEADERS)
-                luaL_error(L, "more than %d headers", HTTP_LUA_HEADERS);
+            if (n == LUA_HTTP_HEADERS_MAX)
+                luaL_error(L, "more than %d headers", LUA_HTTP_HEADERS_MAX);
             lines[n] = lua_pushfstring(L, "%s: %s", k, v);
             lua_rawseti(L, keep, ++n);
             lua_pop(L, 1);                      // the copy
@@ -854,7 +905,7 @@ static void header_lines(lua_State *L, int h, const char **lines, const char **c
 
 // The headers from the answer as a table (lua_headers.c).
 static void push_headers(lua_State *L) {
-    lua_push_headers(L, (const char *)lua_req.data, lua_req.len);
+    lua_push_headers(L, (const char *)lua_job.data, lua_ans.len);
 }
 
 static void set_int(lua_State *L, const char *name, lua_Integer v) {
@@ -897,22 +948,23 @@ static void push_stats(lua_State *L, const lua_http_stats_t *s) {
 }
 
 // The request described by the options table at index t.
-// sos.http.download's file (its .part): one piece of the body, already in lua_req.data
-// (lua_req.len bytes), written to it. The first piece creates it, and only a new file: a
+// sos.http.download's file (its .part): one piece of the body, already in lua_job.data
+// (`len` bytes), written to it. The first piece creates it, and only a new file: a
 // <file>.part already there is someone's and is refused, not truncated (#556). False if the
 // write failed.
-static bool file_piece(const char *file, bool first) {
+static bool file_piece(const char *file, uint32_t len, bool first) {
     memcpy(lua_req.path, file, strlen(file) + 1);
+    lua_req.len = len;
     lua_req.type = LR_WRITE;
     lua_req.offset = first ? LR_WRITE_NEW : LR_WRITE_MORE;
     request();
-    return lua_req.result >= 0;
+    return lua_ans.result >= 0;
 }
 
 // A download failed: remove the file if this download wrote to it (`wrote`; a file that was there
 // before and never touched stays as it was), and return nil and `why`.
 static int drop_file(lua_State *L, const char *file, bool wrote, const char *why) {
-    char err[sizeof(lua_req.error)];
+    char err[sizeof(lua_ans.error)];
     snprintf(err, sizeof(err), "%s", why);
     if (wrote) {
         memcpy(lua_req.path, file, strlen(file) + 1);
@@ -941,7 +993,7 @@ static int http_request(lua_State *L, int t, const char *file) {
     if (!method)
         method = body ? "POST" : "GET";
     const char *content_type = opt_string(L, t, "content_type");
-    const char *lines[HTTP_LUA_HEADERS + 1] = {NULL};
+    const char *lines[LUA_HTTP_HEADERS_MAX + 1] = {NULL};
     const char *header_ct = NULL;
     if (lua_getfield(L, t, "headers") == LUA_TTABLE)
         header_lines(L, lua_gettop(L), lines, &header_ct);
@@ -966,24 +1018,28 @@ static int http_request(lua_State *L, int t, const char *file) {
         .max_redirects = (uint8_t)redirects,
     };
     lua_req.type = LR_HTTP_REQUEST;
-    lua_req.opts = &o;
+    lua_req.len = (uint32_t)lua_http_pack(lua_job.data, LUA_REQ_DATA, &o);
+    if (!lua_req.len) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "the URL and the headers are too long");
+        return 2;
+    }
     request();
-    lua_req.opts = NULL;
     check_cancel(L);
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
     http_open = true;
     lua_newtable(L);                            // the guard (see http_closer)
     luaL_setmetatable(L, HTTP_CLOSER);
     lua_toclose(L, -1);
 
-    int64_t status = lua_req.result;
+    int64_t status = lua_ans.result;
     lua_createtable(L, 0, 8);
-    lua_pushinteger(L, (lua_Integer)lua_req.result);
+    lua_pushinteger(L, (lua_Integer)lua_ans.result);
     lua_setfield(L, -2, "status");
-    lua_pushstring(L, lua_req.path);
+    lua_pushstring(L, lua_ans.path);
     lua_setfield(L, -2, "reason");
-    lua_pushinteger(L, (lua_Integer)lua_req.arg);
+    lua_pushinteger(L, (lua_Integer)lua_ans.arg);
     lua_setfield(L, -2, "headers_left_out");
     push_headers(L);
     lua_setfield(L, -2, "headers");
@@ -999,17 +1055,18 @@ static int http_request(lua_State *L, int t, const char *file) {
         lua_req.type = LR_HTTP_READ;
         request();
         check_cancel(L);
-        if (lua_req.result < 0) {               // core 0 has dropped the request
+        if (lua_ans.result < 0) {               // core 0 has dropped the request
             http_open = false;
             luaL_pushresult(&b);
-            return to_file ? drop_file(L, file, total > 0, lua_req.error) : fail(L);
+            return to_file ? drop_file(L, file, total > 0, lua_ans.error) : fail(L);
         }
-        if (lua_req.len == 0) {                 // the end: core 0 has dropped it
+        if (lua_ans.len == 0) {                 // the end: core 0 has dropped it
             http_open = false;
-            memcpy(&stats, lua_req.data, sizeof(stats));
+            memcpy(&stats, lua_job.data, sizeof(stats));
             break;
         }
-        if (total + lua_req.len > (size_t)limit) {      // the guard closes it
+        uint32_t got = lua_ans.len;             // (the write below has an answer of its own)
+        if (total + got > (size_t)limit) {      // the guard closes it
             luaL_pushresult(&b);
             const char *why = lua_pushfstring(L, "response body larger than %I bytes (max_body)",
                                               limit);
@@ -1020,22 +1077,21 @@ static int http_request(lua_State *L, int t, const char *file) {
             return 2;
         }
         if (to_file) {
-            if (!file_piece(file, total == 0)) {
+            if (!file_piece(file, got, total == 0)) {
                 luaL_pushresult(&b);
-                return drop_file(L, file, total > 0, lua_req.error);
+                return drop_file(L, file, total > 0, lua_ans.error);
             }
         } else {
-            luaL_addlstring(&b, (const char *)lua_req.data, lua_req.len);
+            luaL_addlstring(&b, (const char *)lua_job.data, got);
         }
-        total += lua_req.len;
+        total += got;
     }
     luaL_pushresult(&b);
-    lua_pushstring(L, (const char *)lua_req.data + sizeof(stats));     // the end's last URL
+    lua_pushstring(L, (const char *)lua_job.data + sizeof(stats));     // the end's last URL
     lua_setfield(L, -3, "url");
     if (to_file) {
         lua_pop(L, 1);
-        lua_req.len = 0;
-        if (total == 0 && !file_piece(file, true))      // an empty body: an empty file
+        if (total == 0 && !file_piece(file, 0, true))      // an empty body: an empty file
             return fail(L);
         lua_pushinteger(L, (lua_Integer)total);
         lua_setfield(L, -2, "size");
@@ -1095,7 +1151,7 @@ static int l_http_head(lua_State *L) {
 static int l_http_download(lua_State *L) {
     luaL_checkstring(L, 1);
     char file[LUA_PATH_MAX], part[LUA_PATH_MAX];
-    resolve_path(L, luaL_checkstring(L, 2), file);  // now: the answers reuse lua_req.path
+    resolve_path(L, luaL_checkstring(L, 2), file);  // now: the requests reuse lua_req.path
     if (!part_name(part, sizeof(part), file))
         return luaL_error(L, "path too long: %s", file);
     int n = http_request(L, with_options(L, 3, "GET", 1), part);
@@ -1104,10 +1160,10 @@ static int l_http_download(lua_State *L) {
     bool written = lua_getfield(L, -1, "size") != LUA_TNIL;     // a 2xx went to the file
     lua_pop(L, 1);
     if (written && !rename_to(part, file, LR_RENAME_REPLACE | LR_RENAME_FINISH)) {
-        char err[sizeof(lua_req.error)];
-        memcpy(err, lua_req.error, sizeof(err));
+        char err[sizeof(lua_ans.error)];
+        memcpy(err, lua_ans.error, sizeof(err));
         lua_pushnil(L);
-        if (lua_req.result == LUA_REQ_RENAME_REMOVED) {
+        if (lua_ans.result == LUA_REQ_RENAME_REMOVED) {
             // The old file is gone and the new one didn't take its place: the .part is all
             // there is, so it stays (#519).
             lua_pushfstring(L, "%s: %s was removed; the download is at %s", err, file, part);
@@ -1134,7 +1190,7 @@ static const luaL_Reg http_lib[] = {
 #define TIMERS_KEY "sos.timers"
 #define TIMER_MIN_US 10000                      // shortest interval: 0.01 s
 
-static lua_Integer next_timer_id;
+CORE1_STATIC_LUA static lua_Integer next_timer_id;
 
 static int add_timer(lua_State *L, bool repeat) {
     lua_Number sec = luaL_checknumber(L, 1);
@@ -1195,10 +1251,10 @@ static int run_timers(lua_State *L) {
             lua_pop(L, 1);
             return LUA_OK;                              // none left: the script ends normally
         }
-        core1_task.waiting = CORE1_WAIT_SLEEP;          // a timer's wait isn't busy (core/load.h)
+        core1_pulse.waiting = CORE1_WAIT_SLEEP;          // a timer's wait isn't busy (core/load.h)
         for (;;) {                                      // wait for it
             if (core1_stop_asked()) {
-                core1_task.waiting = CORE1_WAIT_NONE;
+                core1_pulse.waiting = CORE1_WAIT_NONE;
                 lua_pop(L, 1);
                 lua_pushliteral(L, "interrupted");
                 return LUA_ERRRUN;
@@ -1206,10 +1262,10 @@ static int run_timers(lua_State *L) {
             lua_Integer left = due - (lua_Integer)time_us_64();
             if (left <= 0)
                 break;
-            core1_task.beats++;
-            sleep_us(left < 5000 ? (uint64_t)left : 5000);
+            core1_pulse.beats++;
+            core1_sleep((uint64_t)due);
         }
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         lua_rawgeti(L, -1, id);
         lua_getfield(L, -1, "every");
         lua_Integer every = lua_tointeger(L, -1);
@@ -1263,10 +1319,10 @@ static bool hash_step(unsigned step, unsigned arg, const char *data, size_t len)
     lua_req.type = LR_HASH;
     lua_req.offset = step;
     lua_req.arg = arg;
-    memcpy(lua_req.data, data, len);
+    memcpy(lua_job.data, data, len);
     lua_req.len = (uint32_t)len;
     request();
-    return lua_req.result >= 0;
+    return lua_ans.result >= 0;
 }
 
 // The last step of a hash that went well so far (ok): push the digest, raw or in hex, or nil and
@@ -1275,12 +1331,12 @@ static int finish_hash(lua_State *L, bool ok, bool raw) {
     check_cancel(L);
     if (!ok || !hash_step(LUA_HASH_FINAL, 0, "", 0))
         return fail(L);
-    size_t n = lua_req.len;
+    size_t n = lua_ans.len;
     if (raw) {
-        lua_pushlstring(L, (const char *)lua_req.data, n);
+        lua_pushlstring(L, (const char *)lua_job.data, n);
     } else {
         char hex[2 * LUA_HASH_MAX];
-        lua_hex(lua_req.data, n, hex);
+        lua_hex(lua_job.data, n, hex);
         lua_pushlstring(L, hex, 2 * n);
     }
     return 1;
@@ -1327,7 +1383,7 @@ static int l_hashfile(lua_State *L) {
     unsigned alg = (unsigned)luaL_checkoption(L, 2, "sha256", hash_names);
     bool raw = lua_toboolean(L, 3);
     bool ok = hash_step(LUA_HASH_BEGIN, alg, "", 0);
-    memcpy(lua_req.path, path, strlen(path) + 1);   // LR_HASH answers leave it alone
+    memcpy(lua_req.path, path, strlen(path) + 1);
     while (ok) {
         check_cancel(L);
         lua_req.type = LR_HASH;
@@ -1335,8 +1391,8 @@ static int l_hashfile(lua_State *L) {
         lua_req.arg = alg;
         lua_req.len = 0;
         request();
-        ok = lua_req.result >= 0;
-        if (lua_req.result == 0)
+        ok = lua_ans.result >= 0;
+        if (lua_ans.result == 0)
             break;                              // the end of the file
     }
     return finish_hash(L, ok, raw);
@@ -1408,9 +1464,9 @@ static int info_arg(lua_State *L, lua_health_table_t which, uint32_t arg) {
     lua_req.arg = arg;
     request();
     check_cancel(L);
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
-    if (!lua_info_push(L, lua_req.data, lua_req.len))
+    if (!lua_info_push(L, lua_job.data, lua_ans.len))
         return luaL_error(L, "malformed answer from core 0");
     return 1;
 }
@@ -1438,12 +1494,12 @@ static int l_wall(lua_State *L) {
     if (len >= LUA_REQ_DATA)
         len = LUA_REQ_DATA - 1;
     lua_req.type = LR_WALL;
-    memcpy(lua_req.data, s, len);
-    lua_req.data[len] = '\0';
+    memcpy(lua_job.data, s, len);
+    lua_job.data[len] = '\0';
     request();
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
-    lua_pushinteger(L, (lua_Integer)lua_req.result);
+    lua_pushinteger(L, (lua_Integer)lua_ans.result);
     return 1;
 }
 
@@ -1452,7 +1508,7 @@ static int l_wall(lua_State *L) {
 static int l_clock_sync(lua_State *L) {
     lua_req.type = LR_TIMESYNC;
     request();
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
     lua_pushboolean(L, 1);
     return 1;
@@ -1469,9 +1525,9 @@ static int l_random(lua_State *L) {
         lua_req.type = LR_RANDOM;
         lua_req.offset = (uint32_t)k;
         request();
-        if (lua_req.result < 0)
+        if (lua_ans.result < 0)
             return fail(L);
-        memcpy(out + at, lua_req.data, (size_t)k);
+        memcpy(out + at, lua_job.data, (size_t)k);
     }
     luaL_pushresultsize(&b, (size_t)n);
     return 1;
@@ -1606,9 +1662,9 @@ static int net_request(lua_State *L, lua_req_type_t type, const char *host, uint
     lua_req.offset = count;
     request();
     check_cancel(L);
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
-    if (!lua_info_push(L, lua_req.data, lua_req.len))
+    if (!lua_info_push(L, lua_job.data, lua_ans.len))
         return luaL_error(L, "malformed answer from core 0");
     return 1;
 }
@@ -1686,6 +1742,9 @@ static const luaL_Reg sos_lib[] = {
     {"ping", l_ping},
 #ifdef SOS_TEST_COMMANDS
     {"spin", l_spin},     {"crash_canary", l_crash_canary},
+#if LUA_ARENA
+    {"fault", l_fault},
+#endif
 #endif
     {NULL, NULL},
 };
@@ -1775,7 +1834,7 @@ static bool search(lua_State *L, const char *name, const char *path, const char 
                 return true;                            // (the "no file" strings stay below)
             }
             if (r != LUA_REQ_NOT_FOUND)
-                luaL_error(L, "cannot read '%s': %s", file, lua_req.error);
+                luaL_error(L, "cannot read '%s': %s", file, lua_ans.error);
             lua_pushfstring(L, "%sno file '%s'", tried ? "\n\t" : "", file);
             lua_remove(L, -2);                          // the file name
             tried++;
@@ -1850,13 +1909,13 @@ static int l_stdin_read(lua_State *L) {
     lua_req.type = LR_STDIN;
     lua_req.offset = (uint32_t)n;
     request();
-    if (lua_req.result < 0)
+    if (lua_ans.result < 0)
         return fail(L);
-    if (lua_req.len == 0) {
+    if (lua_ans.len == 0) {
         lua_pushnil(L);
         return 1;
     }
-    lua_pushlstring(L, (const char *)lua_req.data, lua_req.len);
+    lua_pushlstring(L, (const char *)lua_job.data, lua_ans.len);
     return 1;
 }
 
@@ -1866,16 +1925,16 @@ static int l_stdin_read(lua_State *L) {
 // the person does (lua_host.c).
 static int input_ask(const char *prompt, const char **line, size_t *len, const char **why) {
     lua_req.type = LR_INPUT;
-    memcpy(lua_req.data, prompt, strlen(prompt) + 1);
+    memcpy(lua_job.data, prompt, strlen(prompt) + 1);
     request();
-    if (lua_req.result < 0) {
-        *why = lua_req.error;
+    if (lua_ans.result < 0) {
+        *why = lua_ans.error;
         return -1;
     }
-    if (lua_req.result == 0)
+    if (lua_ans.result == 0)
         return 0;
-    *line = (const char *)lua_req.data;
-    *len = lua_req.len;
+    *line = (const char *)lua_job.data;
+    *len = lua_ans.len;
     return 1;
 }
 
@@ -1889,24 +1948,24 @@ static int screen_request(unsigned op, const char **why) {
     lua_req.type = LR_SCREEN;
     lua_req.offset = op;
     request();
-    if (lua_req.result < 0) {
-        *why = lua_req.error;
+    if (lua_ans.result < 0) {
+        *why = lua_ans.error;
         return -1;
     }
-    return (int)lua_req.result;
+    return (int)lua_ans.result;
 }
 
 static int screen_open(int *rows, int *cols, const char **why) {
     lua_req.len = 0;
     if (screen_request(LUA_SCREEN_OPEN, why) < 0)
         return -1;
-    *rows = (int)get16(lua_req.data);
-    *cols = (int)get16(lua_req.data + 2);
+    *rows = (int)get16(lua_job.data);
+    *cols = (int)get16(lua_job.data + 2);
     return 0;
 }
 
 static int screen_draw(const uint8_t *data, size_t len, const char **why) {
-    memcpy(lua_req.data, data, len);
+    memcpy(lua_job.data, data, len);
     lua_req.len = (uint32_t)len;
     return screen_request(LUA_SCREEN_DRAW, why);
 }
@@ -1917,11 +1976,11 @@ static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const c
     int n = screen_request(LUA_SCREEN_KEY, why);
     if (n < 0)
         return -1;
-    *rows = (int)get16(lua_req.data);
-    *cols = (int)get16(lua_req.data + 2);
+    *rows = (int)get16(lua_job.data);
+    *cols = (int)get16(lua_job.data + 2);
     if (n > LUA_SCREEN_KEYS_MAX)
         n = LUA_SCREEN_KEYS_MAX;
-    memcpy(keys, lua_req.data + 4, (size_t)n * sizeof(uint32_t));
+    memcpy(keys, lua_job.data + 4, (size_t)n * sizeof(uint32_t));
     return n;
 }
 
@@ -2060,34 +2119,31 @@ static int l_load_script(lua_State *L) {
 static int l_repl_complete(lua_State *L) {
     size_t used;
     bool more;
-    unsigned n = lua_complete(L, lua_job.repl_line, (char *)lua_req.data, LUA_REQ_DATA, &used,
-                              &more);
-    lua_job.repl_names_len = (uint32_t)used;
-    lua_job.repl_names = n;
+    lua_complete(L, lua_job.repl_line, (char *)lua_job.data, LUA_REQ_DATA, &used, &more);
+    lua_left.repl_names_len = (uint32_t)used;
     return 0;
 }
 
 static void run_repl(lua_State *L) {
     lua_pushnil(L);                                 // 2: unfinished statement (none)
     for (;;) {
-        core1_task.waiting = CORE1_WAIT_LINE;
-        while (!lua_job.repl_cmd && !lua_job.repl_quit)
+        core1_pulse.waiting = CORE1_WAIT_LINE;
+        while (!lua_repl_busy() && !lua_job.repl_quit)
             __wfe();
         __dmb();
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         if (lua_job.repl_quit)
             break;
         if (lua_job.repl_complete) {                // Tab: names, not a line (no code runs)
             // Protected: the walk allocates (the path's strings), and a failed allocation
             // raises an error, which mustn't end the session.
-            lua_job.repl_names = 0;
-            lua_job.repl_names_len = 0;
+            lua_left.repl_names_len = 0;
             lua_pushcfunction(L, l_repl_complete);
             if (lua_pcall(L, 0, 0, 0) != LUA_OK)
-                lua_job.repl_names = lua_job.repl_names_len = 0;
+                lua_left.repl_names_len = 0;
             lua_settop(L, 2);
             __dmb();
-            lua_job.repl_cmd = false;
+            lua_left.repl_done = lua_job.repl_seq;
             core1_wake();                  // the names are ready for core 0
             continue;
         }
@@ -2097,13 +2153,13 @@ static void run_repl(lua_State *L) {
             lua_pushnil(L);
             lua_replace(L, 2);
         }
-        lua_job.repl_incomplete = lua_repl_line(L, lua_job.repl_line, l_print, &core1_task.stop);
+        lua_left.repl_incomplete = lua_repl_line(L, lua_job.repl_line, l_print, &core1_task.stop);
         lua_settop(L, 2);
         __dmb();
-        lua_job.repl_cmd = false;
+        lua_left.repl_done = lua_job.repl_seq;
         core1_wake();                      // the line has run: core 0 prompts again
     }
-    lua_job.ok = true;
+    lua_left.ok = true;
 }
 
 // A user's lib directory on package.path, for what has no file of its own: `lua -e` and the prompt
@@ -2142,25 +2198,22 @@ static void run_script(lua_State *L, void *status) {
 static void run_job(void) {
     uint64_t t0 = time_us_64();
     lua_mem_begin(&mem, lua_job.mem_limit, lua_job.mem);
-    lua_job.ok = false;
-    lua_job.error[0] = '\0';
+    lua_left.ok = false;
+    lua_left.error[0] = '\0';
 
     // The string hash seed is Lua's own (lauxlib.c), which reads lua_seed.h's clock here.
     lua_State *L = lua_newstate(lua_mem_alloc, &mem, luaL_makeseed(NULL));
     main_L = L;
-    if (L) {
-        running_L = L;
-        tick_start();
-    }
+    running_L = L;
     if (!L) {
-        snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");
+        snprintf(lua_left.error, sizeof(lua_left.error), "not enough memory to start");
     } else if (!state_opened(L)) {
         // Opening the libraries ran out of memory (the reserve, #710).
         const char *msg = lua_tostring(L, -1);
-        snprintf(lua_job.error, sizeof(lua_job.error), "%s", msg ? msg : "not enough memory");
+        snprintf(lua_left.error, sizeof(lua_left.error), "%s", msg ? msg : "not enough memory");
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
-        tick_stop();
+        running_L = NULL;
         main_L = NULL;
     } else {
         next_timer_id = 0;
@@ -2168,30 +2221,30 @@ static void run_job(void) {
         // Every call that can raise an error runs under lua_pcall; if one is missed, the error
         // ends the job here (lua_guard_run) instead of in Lua's panic, which aborts.
         int r = LUA_OK;
-        if (!lua_guard_run(L, run_script, &r, lua_job.error, sizeof(lua_job.error))) {
-            lua_job.ok = false;
+        if (!lua_guard_run(L, run_script, &r, lua_left.error, sizeof(lua_left.error))) {
+            lua_left.ok = false;
         } else if (lua_job.repl) {
-            // run_repl() set lua_job.ok
+            // run_repl() set lua_left.ok
         } else if (r == LUA_OK) {
-            lua_job.ok = true;
+            lua_left.ok = true;
         } else if (r == LUA_ERRERR) {
             // The message handler (traceback) failed. It's simple, so in practice this means
             // the error came within a few levels of the C nesting limit (LUAI_MAXCCALLS) and
             // the handler's own calls went over it.
-            snprintf(lua_job.error, sizeof(lua_job.error),
+            snprintf(lua_left.error, sizeof(lua_left.error),
                      "C stack overflow (pcall, callbacks, metamethods or coroutines nested too deep)");
         } else {
             const char *msg = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
-            snprintf(lua_job.error, sizeof(lua_job.error), "%s",
+            snprintf(lua_left.error, sizeof(lua_left.error), "%s",
                      msg ? msg : "error (not a string)");
         }
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
-        tick_stop();
+        running_L = NULL;
         main_L = NULL;
     }
-    lua_job.mem_peak = mem.peak;
-    lua_job.run_ms = (uint32_t)((time_us_64() - t0) / 1000);
+    lua_left.mem_peak = mem.peak;
+    lua_left.run_ms = (uint32_t)((time_us_64() - t0) / 1000);
 }
 
 static void lua_entry(void *arg) {
@@ -2222,4 +2275,8 @@ const core1_kind_t lua_kind = {
     .resettable = false,                // it allocates and takes locks (core1.h)
     .detail = lua_detail,
     .beat = "hooks",
+    .tick = lua_tick,
+    .boxed = LUA_ARENA,
+    .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
+    .cut = lua_host_cut,
 };

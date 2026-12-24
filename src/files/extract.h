@@ -95,6 +95,7 @@ typedef struct {
     uint16_t mode;                  // and its mode, under the mask (made_mode())
     uint64_t *seen[EXTRACT_SEEN_BLOCKS];    // hashes of the paths created: blocks, each one sorted
     size_t seen_blocks;             // the most this run takes (`mem limit tar`, at its start)
+    uint64_t seen_key[2];           // the hash's key, drawn for the run
     size_t seen_n;                  // hashes kept, the last block's filling first
     uint64_t synced_at;
     extract_dir_t dates[EXTRACT_DIR_DATES]; // directories made from an entry, dated at the end

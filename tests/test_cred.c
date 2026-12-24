@@ -536,6 +536,76 @@ TEST(sftp_as_a_user_cannot_change_a_protected_path) {
     sftp_fs_serving_end();
 }
 
+// Ordinary users' sessions have 8 handles between them, 4 of them listings; root's session lists
+// and opens files past that, up to its own two of each, and a place given back is anyone's again.
+TEST(sftp_keeps_handles_for_root) {
+    setup();
+    static fs_dir_t d[7];
+    static const char s1, s2, s3;
+    int fds[10];
+    // Two users' listings, all there are for them.
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_opendir(&d[0], "/var/inbox", &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[1], "/var/inbox", &s1), 0);
+    sftp_fs_serving(BOB, true);
+    CHECK_EQ(sftp_fs_opendir(&d[2], "/var/inbox", &s2), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[3], "/var/inbox", &s2), 0);
+    sftp_fs_serving(SHELL_UID_NOBODY, true);
+    CHECK(sftp_fs_dirs_full(&s3));
+    CHECK_EQ(sftp_fs_opendir(&d[4], "/var/inbox", &s3), -1);
+    // And files, until the 8 are taken.
+    for (int i = 0; i < 4; i++) {
+        sftp_fs_serving(i % 2 ? ALICE : BOB, true);
+        CHECK((fds[i] = sftp_fs_open("/sys/x", SFTP_FS_READ)) >= 0);
+    }
+    static const uint16_t users[] = {ALICE, BOB, SHELL_UID_NOBODY};
+    for (size_t i = 0; i < 3; i++) {
+        sftp_fs_serving(users[i], true);
+        CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_READ), -1);
+    }
+    // Root still lists, and still reads and writes files.
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    CHECK(!sftp_fs_dirs_full(&s3));
+    CHECK_EQ(sftp_fs_opendir(&d[4], "/var/conf", &s3), 0);
+    CHECK((fds[4] = sftp_fs_open("/var/conf/y", SFTP_FS_WRITE | SFTP_FS_CREAT)) >= 0);
+    CHECK_EQ(put_str(fds[4], "hi", 0), 2);
+    CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_READ), -1);             // ten in all
+    CHECK_EQ(sftp_fs_close(fds[4]), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[5], "/var/conf", &s3), 0);
+    CHECK(sftp_fs_dirs_full(&s3));
+    CHECK_EQ(sftp_fs_closedir(&d[5], &s3), 0);
+    CHECK_EQ(sftp_fs_closedir(&d[4], &s3), 0);
+    // A login that is no longer valid has no place, root's neither.
+    sftp_fs_serving(SHELL_UID_ROOT, false);
+    CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_READ), -1);
+    // Alice closes one: a user has it.
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_close(fds[1]), 0);
+    sftp_fs_serving(BOB, true);
+    CHECK((fds[1] = sftp_fs_open("/sys/x", SFTP_FS_READ)) >= 0);
+    CHECK_EQ(sftp_fs_open("/sys/x", SFTP_FS_READ), -1);
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(sftp_fs_close(fds[i]), 0);
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(sftp_fs_closedir(&d[i], i < 2 ? &s1 : &s2), 0);
+    CHECK_EQ(sftp_fs_dirs_open(), 0);
+    // Root's count with the others': with two of its listings open, users have two of their four.
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    CHECK_EQ(sftp_fs_opendir(&d[0], "/var/conf", &s3), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[1], "/var/conf", &s3), 0);
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_opendir(&d[2], "/var/inbox", &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[3], "/var/inbox", &s1), 0);
+    sftp_fs_serving(BOB, true);
+    CHECK_EQ(sftp_fs_opendir(&d[4], "/var/inbox", &s2), -1);
+    CHECK((fds[0] = sftp_fs_open("/sys/x", SFTP_FS_READ)) >= 0);
+    CHECK_EQ(sftp_fs_close(fds[0]), 0);
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(sftp_fs_closedir(&d[i], i < 2 ? &s3 : &s1), 0);
+    CHECK_EQ(sftp_fs_dirs_open(), 0);
+    sftp_fs_serving_end();
+}
+
 // An SFTP session logged in as root changes the protected paths (decision 6), call by call, and
 // leaves the rest as it was; a session whose root key was removed meanwhile does nothing.
 TEST(sftp_as_root_may_change_a_protected_path) {
@@ -672,6 +742,7 @@ TEST_MAIN(
     RUN(only_root_may_change_a_root_owned_path);
     RUN(sftp_takes_the_served_sessions_credential);
     RUN(sftp_as_a_user_cannot_change_a_protected_path);
+    RUN(sftp_keeps_handles_for_root);
     RUN(sftp_as_root_may_change_a_protected_path);
     RUN(what_root_changes_over_sftp_in_a_protected_path_is_reported);
     RUN(sftp_serves_nothing_for_a_login_that_is_not_valid);

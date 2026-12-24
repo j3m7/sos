@@ -53,12 +53,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pico/rand.h"
 #include "pico/stdlib.h"
 
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/memlimit.h"
+#include "core/siphash.h"
 #include "core/wdog.h"
 #include "files/partname.h"
 #include "files/path.h"
@@ -110,16 +112,14 @@ void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) 
 }
 
 // --- paths created in this run ---------------------------------------------------------------
-// 64-bit FNV-1a hashes. Two different paths with the same hash would make an existing file look
-// like one this run created, so it would be replaced without -f; with at most 4096 paths the
-// chance is about 2^-41 (5e-13), accepted (with the Plus 2 W's 16,384 about 2^-37, with a test
-// build's 65,536 about 2^-33).
+// 64-bit hashes, keyed with a key drawn for each run (core/siphash.h): the paths come from the
+// archive. Two different paths with the same hash would make an existing file look like one this
+// run created, so it would be replaced without -f; with at most 4096 paths the chance is about
+// 2^-41 (5e-13), accepted (with the Plus 2 W's 16,384 about 2^-37, with a test build's 65,536 about
+// 2^-33).
 
-static uint64_t path_hash(const char *s) {
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (; *s; s++)
-        h = (h ^ (uint8_t)*s) * 0x100000001b3ull;
-    return h;
+static uint64_t path_hash(const extract_t *x, const char *s) {
+    return siphash24(x->seen_key, s, strlen(s));
 }
 
 // The hashes are kept in 4 KB blocks of EXTRACT_SEEN_BLOCK, allocated as the run creates paths. A
@@ -161,11 +161,11 @@ static bool seen_hash(const extract_t *x, uint64_t h) {
 }
 
 static bool seen_has(const extract_t *x, const char *path) {
-    return seen_hash(x, path_hash(path));
+    return seen_hash(x, path_hash(x, path));
 }
 
 static void seen_add(shell_t *sh, extract_t *x, const char *path) {
-    uint64_t h = path_hash(path);
+    uint64_t h = path_hash(x, path);
     if (seen_hash(x, h))
         return;
     size_t b = x->seen_n / EXTRACT_SEEN_BLOCK;
@@ -576,6 +576,8 @@ void extract_file_end(shell_t *sh, extract_t *x) {
 void extract_init(extract_t *x, const char *cmd, const char *force_flag) {
     x->cmd = cmd;
     x->force_flag = force_flag;
+    x->seen_key[0] = get_rand_64();
+    x->seen_key[1] = get_rand_64();
     x->seen_blocks = memlimit_get(MEMLIMIT_TAR_PATHS) / EXTRACT_SEEN_BLOCK;
 }
 

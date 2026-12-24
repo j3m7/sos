@@ -55,6 +55,10 @@ void __malloc_unlock(struct _reent *r) {
     recursive_mutex_exit(&heap_lock);
 }
 
+bool heap_lock_held(void) {
+    return heap_lock.enter_count;
+}
+
 // The linker's: the heap's start and end, and where sbrk stops (the SDK's _sbrk: the stack).
 extern char __end__, __HeapLimit, __StackLimit;
 
