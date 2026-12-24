@@ -622,6 +622,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mime_qp.c
     src/mail/mime_view.c
     src/mail/smtp.c
+    src/mail/mail_net.c
     src/mail/smtp_conn.c
     src/mail/smtp_reply.c
     src/mail/starttls.c
@@ -665,6 +666,10 @@ if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
     if (SOS_FEATURE_LUA)
         list(APPEND SOS_SOURCES src/script/script_held.c)    # a script's open file or directory
+    endif()
+    if (SOS_FEATURE_LUA AND SOS_FEATURE_MAIL)
+        list(APPEND SOS_SOURCES src/script/script_mail.c src/script/script_mail_ask.c  # sos.mail
+            src/lua/lua_mail.c)
     endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls

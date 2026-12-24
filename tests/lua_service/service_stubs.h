@@ -44,4 +44,7 @@ void stub_shell_gone(void);
 // Held by the service: HTTP requests, questions, jobs. 0 once a script is over and its shell idle.
 int stub_held(void);
 
+// The uid the running script may have the mail of: any other asked for aborts.
+extern uint16_t stub_mail_uid;
+
 #endif
