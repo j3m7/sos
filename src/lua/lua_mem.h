@@ -36,8 +36,8 @@
 
 // What a script on the shared heap may still take above its first allocations, checked before it
 // starts. Measured on dev-1 (Lua 5.5, 2026-12-24) as the least free heap above the reserve and the
-// script's block with which a start runs: 25.3 KB for an empty file or a single print, 29.5 to
-// 31 KB for a file of a few lines. With less than this most scripts would fail before or at their
+// script's block with which a start runs: 25,336 bytes for an empty file or a single print,
+// 29,528 for a file of a few lines, 32,984 for one of 20 lines. With less than this most scripts would fail before or at their
 // first lines, so it is the smallest start worth making; anything the script needs beyond it is
 // the allocator's to refuse.
 #define LUA_START_MIN (30 * 1024)
