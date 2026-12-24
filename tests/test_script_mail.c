@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/script/script_mail.c: sos.mail on core 0, over the real mail code (mail_cmd_stubs.h's world: a
+// card in memory, ext4 as its twin, and a fake IMAP server for the syncs before and after). The
+// answers are read as a script gets them, through lua_info_push().
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/cardpaths.h"
+#include "core/heaptag.h"
+#include "files/files.h"
+#include "fs/fs_mem.h"
+#include "lua/lua_info.h"
+#include "mail/change.h"
+#include "mail/mail_cmd.h"
+#include "mail/mailkey.h"
+#include "mail/state.h"
+#include "mail/store.h"
+#include "mail_cmd_stubs.h"
+#include "script/script_mail.h"
+#include "script/script_mail_ask.h"
+
+#include "lauxlib.h"
+#include "lua.h"
+
+#include "fs_own.h"
+#include "test.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
+
+#define ALICE   1000
+#define TOP     CARD_MAIL "/1000"
+#define MAILDIR TOP "/t1"
+#define STATE   TOP "/" CARD_MAIL_STATE_NAME "/t1"
+#define CAP     4096
+
+static lua_State *L;
+static uint8_t out[CAP];
+static uint32_t uv;                         // the INBOX's UIDVALIDITY
+
+// Whether the Lua expression holds of the answer `t`.
+static bool holds(size_t len, const char *expr) {
+    char code[512];
+    if (!lua_info_push(L, out, len))
+        return false;
+    lua_setglobal(L, "t");
+    snprintf(code, sizeof(code), "return %s", expr);
+    bool ok = luaL_loadstring(L, code) == LUA_OK && lua_pcall(L, 0, 1, 0) == LUA_OK && lua_toboolean(L, -1);
+    lua_settop(L, 0);
+    return ok;
+}
+
+static void add_account(uint16_t uid) {
+    char dir[64];
+    snprintf(dir, sizeof(dir), CARD_MAIL_ACCOUNTS "/%u", (unsigned)uid);
+    (void)fs_mkdir(&FS_SYSTEM, "/var");
+    (void)fs_mkdir(&FS_SYSTEM, CARD_CONF);
+    (void)fs_mkdir(&FS_SYSTEM, CARD_CONF_TMP);
+    (void)fs_mkdir(&FS_SYSTEM, CARD_MAIL_ACCOUNTS);
+    (void)fs_mkdir(&FS_SYSTEM, dir);
+    mail_account_t a;
+    memset(&a, 0, sizeof(a));
+    a.owner = uid;
+    snprintf(a.name, sizeof(a.name), "t1");
+    snprintf(a.host, sizeof(a.host), "imap.example.com");
+    a.port = STUB_IMAP_PORT;
+    snprintf(a.smtp, sizeof(a.smtp), "smtp.example.com");
+    a.smtp_port = STUB_SMTP_PORT;
+    snprintf(a.user, sizeof(a.user), "me@example.com");
+    snprintf(a.from, sizeof(a.from), "me@example.com");
+    a.cap = 500;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
+}
+
+// alice's account t1, `n` messages (UIDs 11, 12, ...; the first read) synced to the card.
+static void world(unsigned n) {
+    stub_reset();
+    add_account(ALICE);
+    (void)fs_mkdir(&FS_SYSTEM, CARD_VAR_TMP);
+    (void)fs_mkdir(&FS_SYSTEM, CARD_MAIL);
+    (void)fs_mkdir(&FS_SYSTEM, TOP);
+    own_paths(ALICE, TOP, NULL);
+    W.imap.uidvalidity = uv = 7;
+    for (unsigned i = 0; i < n; i++)
+        fake_imap_add(&W.imap, 11 + i, i ? 0 : IMAP_FLAG_SEEN, "a subject");
+    fake_imap_add_box(&W.imap, "Lists/sos", false);
+    fake_imap_add_box(&W.imap, "Caf&AOk-", false);
+    CHECK(MAIL("mail", "sync", "t1", "INBOX"));
+    CHECK_EQ(W.failed, 0u);
+    if (W.failed)
+        printf("%s\n", W.out);
+}
+
+static void done(void) {
+    CHECK(mail_lock_take());                // whatever happened, nothing is left held
+    mail_lock_release();
+    CHECK_EQ(stub_holders, 0);
+    CHECK_EQ(stub_bad_releases, 0);
+    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+    stub_done();
+}
+
+static size_t list(uint16_t uid, const char *path, uint32_t uidvalidity, uint32_t after, const char **err) {
+    script_mail_req_t q = {.uid = uid, .path = path, .uidvalidity = uidvalidity, .after = after};
+    return script_mail_list(&q, out, sizeof(out), err);
+}
+
+static bool refused(uint16_t uid, const char *path, uint32_t uidvalidity, const char *why) {
+    const char *err = NULL;
+    size_t len = list(uid, path, uidvalidity, 0, &err);
+    if (err && !strstr(err, why))
+        printf("  said: %s\n", err);
+    return !len && err && strstr(err, why);
+}
+
+// A move of `uids` to `to`: at most `passes` passes. True once it is finished.
+static uint8_t data[SCRIPT_MAIL_ASK_MAX];
+static script_mail_req_t req;
+static bool move(const char *path, const uint32_t *uids, unsigned n, const char *to, unsigned passes,
+                 size_t *len, const char **err) {
+    static uint32_t copy[SCRIPT_MAIL_MOVE_MAX];
+    memcpy(copy, uids, n * sizeof(uids[0]));
+    req = (script_mail_req_t){.uid = ALICE, .path = path, .uidvalidity = uv, .data = data};
+    req.len = script_mail_pack(data, sizeof(data), copy, n, to, &req.count);
+    CHECK(req.len > 0);
+    for (unsigned i = 0; i < passes; i++) {
+        if (script_mail_move(&req, out, sizeof(out), len, err))
+            return true;
+        memset(data, 0xff, sizeof(data));   // core 1 may write it at any time
+    }
+    return false;
+}
+
+static bool move_refused(const char *path, const char *to, const char *why) {
+    const uint32_t uids[] = {11};
+    size_t len;
+    const char *err = NULL;
+    bool ended = move(path, uids, 1, to, 100, &len, &err);
+    if (err && !strstr(err, why))
+        printf("  said: %s\n", err);
+    return ended && !len && err && strstr(err, why);
+}
+
+TEST(a_folder_is_listed) {
+    world(3);
+    const char *err;
+    size_t len = list(ALICE, "t1", 0, 0, &err);
+    CHECK(err == NULL);
+    CHECK(holds(len, "t.uidvalidity == 7 and #t.messages == 3 and t.next == nil"));
+    CHECK(holds(len, "t.dir == '" MAILDIR "/cur'"));
+    CHECK(holds(len, "t.messages[1].uid == 11 and t.messages[1].seen and not t.messages[2].seen"));
+    CHECK(holds(len, "t.messages[3].uid == 13 and t.messages[3].size > 0 and not t.messages[3].flagged"));
+    // The name is the file's, also after a flag change renamed it.
+    CHECK(MAIL("mail", "flag", "t1", "1", "flagged"));
+    len = list(ALICE, "t1/INBOX", uv, 12, &err);
+    CHECK(holds(len, "#t.messages == 1 and t.messages[1].flagged"));
+    CHECK(lua_info_push(L, out, len));
+    lua_setglobal(L, "t");
+    CHECK(luaL_dostring(L, "return t.dir .. '/' .. t.messages[1].name") == LUA_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(files_cred_own(ALICE), lua_tostring(L, -1), &st), FS_OK);
+    lua_settop(L, 0);
+    done();
+}
+
+// Page after page: every message once, also when some go in between.
+TEST(pages_go_on_from_a_uid) {
+    world(100);
+    unsigned seen = 0, pages = 0;
+    uint32_t after = 0;
+    for (;;) {
+        const char *err;
+        size_t len = list(ALICE, "t1", pages ? uv : 0, after, &err);
+        CHECK(err == NULL);
+        if (err || !lua_info_push(L, out, len))
+            break;
+        lua_setglobal(L, "t");
+        CHECK(luaL_dostring(L, "local last = ... or 0 "
+                               "return #t.messages, t.messages[1].uid, t.messages[#t.messages].uid, t.next") ==
+              LUA_OK);
+        CHECK(lua_tointeger(L, 2) > (lua_Integer)after);
+        seen += (unsigned)lua_tointeger(L, 1);
+        after = (uint32_t)lua_tointeger(L, 4);
+        bool more = !lua_isnil(L, 4);
+        CHECK(!more || lua_tointeger(L, 3) == (lua_Integer)after);
+        lua_settop(L, 0);
+        if (++pages == 1) {                 // one already given and one still to come
+            mail_change_t c = {.who = files_cred_own(ALICE), .maildir = MAILDIR,
+                               .state_file = STATE "/INBOX.state"};
+            CHECK(mail_change_delete(&c, 11) == NULL);
+            CHECK(mail_change_delete(&c, 110) == NULL);
+        }
+        if (!more)
+            break;
+    }
+    CHECK(pages > 1);
+    CHECK_EQ(seen, 99u);
+    done();
+}
+
+TEST(whose_mail) {
+    world(1);
+    CHECK(refused(0, "t1", 0, "runs as nobody"));
+    CHECK(refused(65534, "t1", 0, "runs as nobody"));
+    CHECK(refused(1001, "t1", 0, "no such account"));       // bob: alice's isn't there for him
+    CHECK(refused(1001, "alice/t1", 0, "no such account"));
+    CHECK(refused(1002, "t1", 0, "no credential record"));
+    CHECK(refused(ALICE, "none", 0, "no such account"));
+    CHECK(refused(ALICE, "", 0, ""));
+    CHECK(refused(ALICE, "../t1", 0, ""));
+    CHECK(refused(ALICE, "a-name-longer-than-any", 0, "no such account"));
+    done();
+}
+
+TEST(folders_that_cannot_be_listed) {
+    world(1);
+    CHECK(refused(ALICE, "t1/Lists/sos", 0, "hasn't been synced"));
+    CHECK(refused(ALICE, "t1/../../x", 0, "hasn't been synced"));
+    CHECK(refused(ALICE, "t1", 8, "reset since"));
+    static const char junk[] = "not a state file, whatever it says it is";
+    CHECK_EQ(fs_mem_put(STATE "/INBOX.state", junk, sizeof(junk)), FS_OK);
+    own_under(ALICE, STATE "/INBOX.state", TOP);
+    CHECK(refused(ALICE, "t1", 0, "isn't valid"));
+    done();
+}
+
+// Moved on the card in one change, then on the server by the next sync.
+TEST(messages_are_moved) {
+    world(5);
+    const uint32_t uids[] = {14, 12, 99, 12};
+    size_t len;
+    const char *err;
+    unsigned opens = W.imap_opens;
+    CHECK(move("t1", uids, 4, "Lists/sos", 100, &len, &err));
+    CHECK(err == NULL);
+    CHECK(holds(len, "t.moved == 2 and t.gone == 1 and t.passed == 0"));
+    CHECK_EQ(W.imap_opens, opens);
+    len = list(ALICE, "t1", uv, 0, &err);
+    CHECK(holds(len, "#t.messages == 3 and t.messages[2].uid == 13"));
+    CHECK(move("t1", uids, 2, "Lists/sos", 100, &len, &err));
+    CHECK(holds(len, "t.moved == 0 and t.passed == 2"));
+    CHECK(MAIL("mail", "sync", "t1", "INBOX"));
+    CHECK_EQ(W.imap.nops, 2u);
+    CHECK(!strcmp(W.imap.ops[0].to, "Lists/sos"));
+    done();
+}
+
+TEST(a_folder_named_as_shown) {
+    world(1);
+    const uint32_t uids[] = {11};
+    size_t len;
+    const char *err;
+    CHECK(move("t1", uids, 1, "Caf\xc3\xa9", 100, &len, &err));
+    CHECK(err == NULL);
+    CHECK(MAIL("mail", "sync", "t1", "INBOX"));
+    CHECK_EQ(W.imap.nops, 1u);
+    CHECK(!strcmp(W.imap.ops[0].to, "Caf&AOk-"));
+    done();
+}
+
+TEST(moves_that_are_refused) {
+    world(1);
+    CHECK(move_refused("t1", "Nowhere", "no such folder to move to"));
+    CHECK(move_refused("t1", "inbox", "the folder the messages are in"));
+    CHECK(move_refused("t1/Lists/sos", "INBOX", "hasn't been synced"));
+    CHECK(move_refused("none", "Lists/sos", "no such account"));
+    uv = 8;
+    CHECK(move_refused("t1", "Lists/sos", "reset since"));
+    uv = 0;
+    CHECK(move_refused("t1", "Lists/sos", "needs the folder's uidvalidity"));
+    uv = 7;
+    CHECK(mail_lock_take());
+    CHECK(move_refused("t1", "Lists/sos", "busy"));
+    CHECK(!mail_lock_take());               // still whose it was
+    mail_lock_release();
+    const char *err;
+    size_t len = list(ALICE, "t1", uv, 0, &err);
+    CHECK(holds(len, "#t.messages == 1"));
+    CHECK_EQ(W.imap.nops, 0u);
+    done();
+}
+
+// Stopped after every number of passes: all of the messages moved, or none, and the next sync says
+// the same to the server.
+TEST(a_script_stopped_anywhere) {
+    const uint32_t uids[] = {11, 12, 13};
+    unsigned none = 0, all = 0;
+    for (unsigned passes = 1; passes < 50; passes++) {
+        world(4);
+        size_t len;
+        const char *err;
+        bool ended = move("t1", uids, 3, "Lists/sos", passes, &len, &err);
+        script_mail_drop();
+        script_mail_drop();                 // nothing left: harmless
+        CHECK_EQ(stub_holders, 0);
+        len = list(ALICE, "t1", uv, 0, &err);
+        bool moved = holds(len, "#t.messages == 1");
+        CHECK(moved || holds(len, "#t.messages == 4"));
+        moved ? all++ : none++;
+        CHECK(MAIL("mail", "sync", "t1", "INBOX"));
+        CHECK_EQ(W.imap.nops, moved ? 3u : 0u);
+        done();
+        if (ended)
+            break;
+    }
+    CHECK(none > 0 && all > 1);
+}
+
+TEST(the_card_pulled_in_a_move) {
+    const uint32_t uids[] = {11, 12};
+    size_t len;
+    const char *err = NULL;
+    world(2);
+    CHECK(!move("t1", uids, 2, "Lists/sos", 1, &len, &err));
+    W.gen++;                                // another card, mounted meanwhile
+    CHECK(script_mail_move(&req, out, sizeof(out), &len, &err));
+    CHECK(err && !strcmp(err, "the card changed"));
+    done();
+}
+
+TEST(a_request_that_is_not_one) {
+    script_mail_ask_t ask;
+    uint32_t uids[] = {5, 3, 5, 9}, n;
+    size_t len = script_mail_pack(data, sizeof(data), uids, 4, "Lists", &n);
+    CHECK_EQ(n, 3u);
+    CHECK(script_mail_unpack(&ask, data, len, n));
+    CHECK(ask.n == 3 && ask.uids[0] == 3 && ask.uids[2] == 9 && !strcmp(ask.to, "Lists"));
+    CHECK(!script_mail_unpack(&ask, data, len, 0));
+    CHECK(!script_mail_unpack(&ask, data, len, 2));     // the name isn't a name then
+    CHECK(!script_mail_unpack(&ask, data, len, 5));
+    CHECK(!script_mail_unpack(&ask, data, len, UINT32_MAX));
+    CHECK(!script_mail_unpack(&ask, data, len, 0x40000003u));
+    CHECK(!script_mail_unpack(&ask, data, len - 1, n));
+    CHECK(!script_mail_unpack(&ask, data, 0, n));
+    memcpy(data + 4, data, 4);                          // one twice
+    CHECK(!script_mail_unpack(&ask, data, len, n));
+    uint32_t zero[] = {0, 1};
+    CHECK_EQ(script_mail_pack(data, sizeof(data), zero, 2, "x", &n), 0u);
+    CHECK_EQ(script_mail_pack(data, sizeof(data), uids, 1, "", &n), 0u);
+    CHECK_EQ(script_mail_pack(data, 8, uids, 1, "Lists", &n), 0u);
+    CHECK_EQ(script_mail_pack(data, sizeof(data), uids, SCRIPT_MAIL_MOVE_MAX + 1, "x", &n), 0u);
+    static uint32_t many[SCRIPT_MAIL_MOVE_MAX];
+    char name[SCRIPT_MAIL_FOLDER_MAX + 1];
+    memset(name, 'f', SCRIPT_MAIL_FOLDER_MAX);
+    name[SCRIPT_MAIL_FOLDER_MAX] = '\0';
+    for (unsigned i = 0; i < SCRIPT_MAIL_MOVE_MAX; i++)
+        many[i] = i + 1;
+    len = script_mail_pack(data, sizeof(data), many, SCRIPT_MAIL_MOVE_MAX, name, &n);
+    CHECK_EQ(len, sizeof(data));
+    CHECK(script_mail_unpack(&ask, data, len, n));
+    CHECK(!strcmp(ask.to, name));
+}
+
+TEST_MAIN(
+    L = luaL_newstate();
+    RUN(a_folder_is_listed);
+    RUN(pages_go_on_from_a_uid);
+    RUN(whose_mail);
+    RUN(folders_that_cannot_be_listed);
+    RUN(messages_are_moved);
+    RUN(a_folder_named_as_shown);
+    RUN(moves_that_are_refused);
+    RUN(a_script_stopped_anywhere);
+    RUN(the_card_pulled_in_a_move);
+    RUN(a_request_that_is_not_one);
+    lua_close(L);
+)

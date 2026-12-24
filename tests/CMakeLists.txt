@@ -3330,6 +3330,22 @@ sos_ext4_twin(test_mail_reader)
 if (TARGET test_mail_cmd)
     sos_ext4_twin(test_mail_cmd)
 endif()
+# src/script/script_mail.c: sos.mail on core 0, over the mail commands' world; its answers read
+# into a Lua table, as a script gets them.
+if (TARGET test_mail_cmd AND TARGET lua_host)
+    add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
+        mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
+        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
+        ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
+    target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
+        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(test_script_mail PRIVATE FS_MEM_ENTRIES=4096)
+    target_link_libraries(test_script_mail PRIVATE wolfcrypt_host lua_host tzshow_host)
+    add_test(NAME script_mail COMMAND test_script_mail)
+    sos_ext4_twin(test_script_mail)
+endif()
 # Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
 # two (its even and odd cuts), beside the rest.
 sos_ext4_twin(test_mail_sync NO_TEST)

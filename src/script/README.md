@@ -15,6 +15,8 @@ headers (last paragraph); one of those, `lua_screen.h` for `script_screen_view.c
 | `script_codec.c` | base64 and hex, on core 1 |
 | `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked with every length checked |
 | `script_net.c` | Wi-Fi scan, name lookup and ping |
+| `script_mail.c` | mail: a page of a folder's messages, and messages moved to another folder. Nothing calls it yet |
+| `script_mail_ask.c` | a move's request packed into the mailbox, and unpacked with every length checked |
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
 
