@@ -642,6 +642,36 @@ static unsigned groups_repair(sos_config_t *c, config_dropped_t *d) {
     return r;
 }
 
+// Networks, keys, users and groups. Used networks first, each one valid after the first (that one
+// only if `strict`: it may predate the checks); no password without an SSID, the first network
+// included (loading clears a stray first password: repair_values).
+static bool lists_valid(const sos_config_t *c, bool strict) {
+    bool used = true;
+    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
+        const config_wifi_net_t *n = &c->wifi[i];
+        if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
+            return false;
+        if (!n->ssid[0]) {
+            used = false;
+            if (n->password[0])
+                return false;
+        } else if (!used ||
+                   ((strict || i > 0) &&
+                    (config_check_ssid(n->ssid) || config_check_password(n->password)))) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < c->key_count; i++)
+        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
+            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
+            return false;
+    return users_valid(c) && groups_valid(c);
+}
+
+bool config_lists_valid(const sos_config_t *c) {
+    return c->key_count <= CONFIG_MAX_KEYS && lists_valid(c, true);
+}
+
 // Is a configuration within bounds? (config_priv.h)
 bool config_contents_valid(const sos_config_t *c) {
     if (c->ntp_sync_hours > CONFIG_NTP_SYNC_HOURS_MAX || c->wifi_powersave > 1 ||
@@ -666,28 +696,7 @@ bool config_contents_valid(const sos_config_t *c) {
     if (!terminated(c->console_password, sizeof(c->console_password)) ||
         (c->console_password[0] && config_check_console_password(c->console_password)))
         return false;
-    // Used networks first, each one valid after the first (the first is checked only for its
-    // terminators: it may predate the checks); no password without an SSID, the first network
-    // included (loading clears a stray first password: repair_values).
-    bool used = true;
-    for (unsigned i = 0; i < CONFIG_WIFI_NETS; i++) {
-        const config_wifi_net_t *n = &c->wifi[i];
-        if (!terminated(n->ssid, sizeof(n->ssid)) || !terminated(n->password, sizeof(n->password)))
-            return false;
-        if (!n->ssid[0]) {
-            used = false;
-            if (n->password[0])
-                return false;
-        } else if (!used ||
-                   (i > 0 && (config_check_ssid(n->ssid) || config_check_password(n->password)))) {
-            return false;
-        }
-    }
-    for (unsigned i = 0; i < c->key_count; i++)
-        if (c->keys[i].len == 0 || c->keys[i].len > CONFIG_KEY_BLOB_MAX ||
-            !terminated(c->keys[i].comment, sizeof(c->keys[i].comment)))
-            return false;
-    return users_valid(c) && groups_valid(c);
+    return lists_valid(c, false);
 }
 
 

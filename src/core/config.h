@@ -236,6 +236,10 @@ typedef struct {
     uint8_t sys_clock;
     uint8_t psram_clock;
     uint8_t wifi_clock;
+    // Not in use yet: `httpd on` and the console on the UART are in the feature record until the
+    // settings store of docs/design/settings-store.md takes over (core/setrecords.c).
+    uint8_t httpd_on;
+    uint8_t console_uart;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them
