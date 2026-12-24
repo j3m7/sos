@@ -93,9 +93,11 @@ one the record doesn't have: a tampered account file can't redirect the password
 - **The bytes bound:** the associated data is exactly the stored lines
   `v=1\nname=<name>\nhost=<host>\nport=<port>\nuser=<user>\n`, the bytes as written and parsed
   (no case folding, no trimming; the port in the file's own digits), so nothing can differ between
-  what was bound and what is used ("IMAP.example.com", a trailing space, "0993"). Written to `<name>.part`, synced, then
-  renamed over the old one, so a reset never leaves half a file. A file that doesn't parse or
-  doesn't open is reported by `mail accounts` and not used.
+  what was bound and what is used ("IMAP.example.com", a trailing space, "0993"). `mail add` writes
+  the file to `<name>.new`, closes it and renames it into place, so a reset leaves no file or the
+  whole one, never half. A later change (`mail sent`) is staged and replaces it (`stage_commit()`):
+  the old file or the new one. A file that doesn't parse or doesn't open is reported by
+  `mail accounts` and not used.
 
 **Commands** (`mail add <name>` on the console): asks for the host (filled in from the address's
 domain for the known providers), the user name, the From address and the app password (a hidden
