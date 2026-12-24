@@ -98,6 +98,17 @@ static py_result_t run(const char *src) {
 // The script fails, and the report's last line starts with `what`.
 #define FAILS(src, what) do { CHECK_EQ(run(src), PY_FAILED); CHECK(strstr(err, "\n" what)); } while (0)
 
+TEST(a_builtin_stops) {                   // one call to the script, on endless items
+    interrupt_at = 0;
+    abort_at = 1000;
+    CHECK_EQ(run_in("sum(range(1 << 60))", HEAP), PY_STOPPED);
+    CHECK_EQ(run_in("try: max(range(1 << 60))\nexcept: pass", HEAP), PY_STOPPED);
+    abort_at = 0;
+    interrupt_at = 1000;
+    CHECK_EQ(run_in("try: -1.5 in range(1 << 60)\nexcept KeyboardInterrupt: print('stopped')", HEAP), PY_DONE);
+    CHECK_STR(out, "stopped\n");
+}
+
 TEST(scripts_run) {
     PRINTS("print('hello', 1 + 2)", "hello 3\n");
     PRINTS("print(0.1 + 0.2, 2 ** 100)", "0.30000000000000004 1267650600228229401496703205376\n");
@@ -171,7 +182,8 @@ TEST(nothing_carries_over) {
 
 TEST(memory_runs_out) {
     interrupt_at = abort_at = 0;
-    FAILS("a = []\nwhile True: a.append(bytearray(1000))", "MemoryError: ");
+    CHECK_EQ(run("a = []\nwhile True: a.append(bytearray(1000))"), PY_FAILED);
+    CHECK(strstr(err, "MemoryError: "));        // perhaps with no memory left for the lines above it
     CHECK_EQ(run_in("print(1)", PY_HEAP_MIN - 1), PY_NO_HEAP);
     // Every heap size from the smallest: it ends, one way or the other.
     unsigned done = 0, failed = 0;
@@ -319,6 +331,10 @@ TEST(known_upstream) {
            "from mm import *\nprint(a, b)", "1 2\n");
     FAILS("import io\nclass F(io.StringIO):\n def __init__(self, n):\n  self = n\n  super().__init__('a')\nF(3)", "TypeError: ");
     FAILS("import io\nclass F(io.StringIO):\n def __init__(self): self.i = super().__init__\nF.__init__(3)", "TypeError: ");
+    PRINTS("l = [1, 2, 3, 4, 5]\nl[4:] = l\nb = bytearray(b'abcd')\nb[1:2] = b\nprint(l, b)",
+           "[1, 2, 3, 4, 1, 2, 3, 4, 5] bytearray(b'aabcdcd')\n");
+    PRINTS("print('a\\nb\\r'.splitlines(), divmod(-(1 << 62), -1), b'x\\xe2'.decode('utf-8', 'ignore')[:1], '\u00e9a'[0])",
+           "['a', 'b'] (4611686018427387904, 0) x \u00e9\n");
     FAILS("class T(str): pass\nT.upper([])", "TypeError: ");
     PRINTS("class T(str): pass\nprint(T.upper(T('ab')), T('a b').split())", "AB ['a', 'b']\n");
     PRINTS("class P:\n @classmethod\n def n(c): return c.__name__\n def m(s): return 1\n"
@@ -354,7 +370,7 @@ TEST(raw_memory_is_out_of_reach) {
     }
 }
 
-TEST_MAIN(RUN(scripts_run); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
+TEST_MAIN(RUN(scripts_run); RUN(a_builtin_stops); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_carries_over);
           RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
           RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
           RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);

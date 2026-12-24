@@ -865,7 +865,7 @@ void mpz_set_from_bytes(mpz_t *z, bool big_endian, size_t len, const byte *buf) 
     z->len = 0;
     while (len) {
         while (len && num_bits < DIG_SIZE) {
-            d |= *buf << num_bits;
+            d |= (mpz_dig_t)*buf << num_bits; // Changed by SOS (SOS-CHANGES.md): not shifted as an int
             num_bits += 8;
             buf += delta;
             len--;

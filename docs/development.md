@@ -1768,6 +1768,16 @@ calls every function with them, so rows are short, shared, missing or of mixed k
 is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
 check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
 
+`python` runs any Python script through the real MicroPython with SOS's configuration
+(`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
+among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
+bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
+abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
+is one block to them, so under ASan its collector marks what is free or past an object's size
+(`lib/micropython/SOS-CHANGES.md`). Half the mutations put in or repeat words and lines of Python.
+`FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
+committed** before the user has decided: ask first.
+
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```

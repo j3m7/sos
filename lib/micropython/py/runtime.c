@@ -577,7 +577,9 @@ mp_obj_t MICROPY_WRAP_MP_BINARY_OP(mp_binary_op)(mp_binary_op_t op, mp_obj_t lhs
                     }
                     // to reduce stack usage we don't pass a temp array of the 2 items
                     mp_obj_tuple_t *tuple = MP_OBJ_TO_PTR(mp_obj_new_tuple(2, NULL));
-                    tuple->items[0] = MP_OBJ_NEW_SMALL_INT(mp_small_int_floor_divide(lhs_val, rhs_val));
+                    // Changed by SOS (SOS-CHANGES.md): upstream's PR #20158.
+                    // the quotient doesn't fit in a small int if lhs is the minimum value and rhs is -1
+                    tuple->items[0] = mp_obj_new_int(mp_small_int_floor_divide(lhs_val, rhs_val));
                     tuple->items[1] = MP_OBJ_NEW_SMALL_INT(mp_small_int_modulo(lhs_val, rhs_val));
                     return MP_OBJ_FROM_PTR(tuple);
                 }
@@ -1402,6 +1404,9 @@ mp_obj_t mp_iternext_allow_raise(mp_obj_t o_in) {
 // may raise other exceptions
 mp_obj_t mp_iternext(mp_obj_t o_in) {
     mp_cstack_check(); // enumerate, filter, map and zip can recursively call mp_iternext
+    #ifdef MICROPY_ITERNEXT_HOOK // Changed by SOS (SOS-CHANGES.md): sum(range(1 << 60)) can be stopped
+    MICROPY_ITERNEXT_HOOK
+    #endif
     const mp_obj_type_t *type = mp_obj_get_type(o_in);
     if (TYPE_HAS_ITERNEXT(type)) {
         MP_STATE_THREAD(stop_iteration_arg) = MP_OBJ_NULL;

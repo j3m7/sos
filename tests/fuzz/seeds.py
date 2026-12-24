@@ -974,7 +974,129 @@ def lua_la():
           call("mv", 6, [7, 3, 1, *one, *five, *five, 0]))
 
 
+# --- python: [mode][when], then a script; see fuzz_python.c -------------------------------------
+
+def python():
+    scripts = {
+        "numbers": """
+x = 2 ** 70 // 3 - 5 % 3
+print(x, -x >> 9, x & 0xffff, ~7, 1e3 / 7, round(2.5), divmod(-7, 2), pow(3, 200, 1001))
+print(int('ff', 16), float('1e-3'), hex(255), (300).to_bytes(2, 'big'), int.from_bytes(b'ab', 'little'))
+""",
+        "strings": """
+s = 'one,two;' * 3
+print(s.split(',', 2), s.replace('o', '00'), s.find('two'), s[2:-3], 'a' in s)
+print('%5d|%-4s|%.2f' % (7, 'x', 1.5), '{0:>8}|{a!r:^9}|{0:#x}'.format(42, a='b'), f'{len(s):05d}')
+print(b'ab'.decode(), 'caf\u00e9'.encode(), ' x '.strip())
+""",
+        "containers": """
+a = [3, 1, 2]
+a.sort(key=lambda v: -v)
+a.extend(range(4)); a.insert(1, 'z'); a[1:3] = [9, 9, 9]; del a[0]
+d = {k: v for k, v in zip('abc', a)}
+d.update(e=5); d.setdefault('f', []).append(1)
+t = {1, 2, 3} & {2, 3, 4} | frozenset([7])
+print(a, sorted(d.items()), t ^ {1}, (1, 2) + (3,) < (1, 3), a.pop(), d.pop('a'))
+""",
+        "classes": """
+class A:
+    n = 0
+    def __init__(self, v): self.v = v; A.n += 1
+    def __eq__(self, o): return self.v == o.v
+    def __lt__(self, o): return self.v < o.v
+    def __hash__(self): return hash(self.v)
+    def __getitem__(self, i): return self.v * i
+    def __len__(self): return 3
+    @property
+    def w(self): return self.v + 1
+    @staticmethod
+    def s(x): return x
+class B(A, object):
+    def __init__(self, v): super().__init__(v)
+    def __call__(self, *a, **k): return a, k
+    def __repr__(self): return 'B(%r)' % self.v
+b = B(2)
+print(b, b == B(2), b < A(3), {b: 1}[B(2)], b[4], len(b), b.w, b(1, *[2], x=3), A.s(5), isinstance(b, A))
+""",
+        "flow": """
+def g(n):
+    try:
+        for i in range(n):
+            got = yield i
+            if got: return got
+    finally:
+        print('end')
+it = g(5)
+print(next(it), it.send(None), list(g(3)))
+def h(): return (yield from g(2))
+class C:
+    def __enter__(self): return self
+    def __exit__(self, *e): return True
+with C() as c:
+    raise ValueError('x', 1)
+try:
+    try: 1 / 0
+    except ZeroDivisionError as e: raise KeyError(e) from e
+except (KeyError, OSError) as e: print(repr(e), list(h()))
+else: print('no')
+i = 0
+while True:
+    i += 1
+    if i < 5: continue
+    break
+""",
+        "scopes": """
+x = 1
+def f(a, b=2, *c, d, e=5, **k):
+    global x
+    n = 0
+    def inner():
+        nonlocal n
+        n += a
+        return n
+    x = inner() + inner()
+    return [a, b, c, d, e, k, (lambda q=x: q)()]
+print(f(1, d=4), f(1, 2, 3, *[4], d=5, **{'z': 6}), x)
+exec('y = x + 1')
+print(eval('y * 2'), (z := 3) + z)
+""",
+        "json-re": """
+import json, re
+d = json.loads('{"a": [1, 2.5, null, true, "\\u0041"], "b": {}}')
+print(json.dumps(d), json.dumps([1, (2, None)]))
+m = re.match(r'(\\w+)@(\\w+)(\\.[a-z]+)*?', 'me@host.org')
+print(m.group(1), m.group(2), re.sub('[a-c]', lambda m: m.group(0) * 2, 'xaybz'), re.compile('[, ]+').split('a, b c'))
+""",
+        "bytes": """
+import struct, array, binascii, io
+b = bytearray(struct.pack('<hIb', -2, 70000, 5))
+struct.pack_into('>H', b, 1, 513)
+print(struct.unpack('<hIb', b), struct.calcsize('2s3i'), binascii.hexlify(b), binascii.a2b_base64('aGk='))
+a = array.array('H', [1, 2, 3]); a.append(4); a.extend([5]); a[1:2] = array.array('H', [8, 9])
+s = io.BytesIO(b'abc'); s.seek(1); s.write(b'ZZZ'); print(a, s.getvalue(), b[2:4], b + b'x')
+t = io.StringIO('x;y'); print(t.read(1)); t.write('z'); print(t.getvalue())
+""",
+        "library": """
+import heapq, math, random, sys, gc, errno
+from collections import deque, namedtuple, OrderedDict
+h = []
+for v in (5, 1, 4): heapq.heappush(h, v)
+print(heapq.heappop(h), math.sqrt(2), math.floor(-1.5), errno.ENOENT)
+q = deque((1, 2, 3), 3); q.append(4); q.popleft()
+P = namedtuple('P', 'x y')
+print(list(q), P(1, 2).y, P(3, 4), OrderedDict([('b', 1), ('a', 2)]), sum(map(abs, filter(None, [-1, 0, 2]))))
+random.seed(1); random.randrange(10); gc.collect()
+sys.exit(3)
+""",
+    }
+    for i, (name, text) in enumerate(scripts.items()):
+        write("python", name, bytes([3, 0]) + text.lstrip().encode())
+        # The same with a small heap, a collection at almost every allocation, and stopped on the way.
+        if name in ("classes", "flow", "containers"):
+            write("python", name + "-stress", bytes([1 | 4 | (8 << i % 2), 20 + i]) + text.lstrip().encode())
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,
           tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
-          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la):
+          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, python):
     f()

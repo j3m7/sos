@@ -139,6 +139,26 @@ static void gc_mark_subtree(mp_state_mem_area_t *area, size_t block);
 static void gc_mark_subtree(size_t block);
 #endif
 static void gc_deal_with_stack_overflow(void);
+// Changed by SOS (SOS-CHANGES.md): under ASan the heap's free blocks, and what a block has past the size
+// asked for, are poisoned, so an access there is reported as it would be with malloc().
+#if defined(__SANITIZE_ADDRESS__)
+#define GC_POISON (1)
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define GC_POISON (1)
+#endif
+#endif
+#ifdef GC_POISON
+#include <sanitizer/asan_interface.h>
+#define GC_POISON_FREE(ptr, len) __asan_poison_memory_region((ptr), (len))
+#define GC_UNPOISON(ptr, len) __asan_unpoison_memory_region((ptr), (len))
+#else
+#define GC_POISON_FREE(ptr, len) (void)0
+#define GC_UNPOISON(ptr, len) (void)0
+#endif
+#define GC_POISON_TAIL(ptr, n_bytes, n_blocks) \
+    GC_POISON_FREE((byte *)(ptr) + (n_bytes), (n_blocks) * BYTES_PER_BLOCK - (n_bytes))
+
 static void gc_sweep_run_finalisers(void);
 static void gc_sweep_free_blocks(void);
 
@@ -203,6 +223,7 @@ static void gc_setup_area(mp_state_mem_area_t *area, void *start, void *end) {
 
     area->gc_last_free_atb_index = 0;
     area->gc_last_used_block = 0;
+    GC_POISON_FREE(area->gc_pool_start, gc_pool_block_len * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
 
     #if MICROPY_GC_SPLIT_HEAP
     area->next = NULL;
@@ -548,7 +569,11 @@ static void gc_mark_subtree(size_t block)
         void **ptrs = (void **)PTR_FROM_BLOCK(area, block);
         for (size_t i = n_blocks * BYTES_PER_BLOCK / sizeof(void *); i > 0; i--, ptrs++) {
             MICROPY_GC_HOOK_LOOP(i);
+            #ifdef GC_POISON // Changed by SOS (SOS-CHANGES.md): it reads past the object's size
+            void *ptr = gc_get_ptr(ptrs, 0);
+            #else
             void *ptr = *ptrs;
+            #endif
             // If this is a heap pointer that hasn't been marked, mark it and push
             // it's children to the stack.
             #if MICROPY_GC_SPLIT_HEAP
@@ -734,6 +759,7 @@ static void gc_sweep_free_blocks(void) {
                         #if CLEAR_ON_SWEEP
                         memset((void *)PTR_FROM_BLOCK(area, block), 0, BYTES_PER_BLOCK);
                         #endif
+                        GC_POISON_FREE((void *)PTR_FROM_BLOCK(area, block), BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
                     } else {
                         last_used_block = block;
                     }
@@ -1016,6 +1042,7 @@ found:
 
     GC_EXIT();
 
+    GC_UNPOISON(ret_ptr, n_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
     #if MICROPY_GC_CONSERVATIVE_CLEAR
     // be conservative and zero out all the newly allocated blocks
     memset((byte *)ret_ptr, 0, (end_block - start_block + 1) * BYTES_PER_BLOCK);
@@ -1027,6 +1054,7 @@ found:
     // to point to the heap and may prevent other blocks from being reclaimed.
     memset((byte *)ret_ptr + n_bytes, 0, (end_block - start_block + 1) * BYTES_PER_BLOCK - n_bytes);
     #endif
+    GC_POISON_TAIL(ret_ptr, n_bytes, n_blocks); // Changed by SOS (SOS-CHANGES.md)
 
     #if MICROPY_ENABLE_FINALISER
     if (has_finaliser) {
@@ -1117,6 +1145,7 @@ void gc_free(void *ptr) {
     // free head and all of its tail blocks
     do {
         ATB_ANY_TO_FREE(area, block);
+        GC_POISON_FREE((void *)PTR_FROM_BLOCK(area, block), BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
         block += 1;
     } while (ATB_GET_KIND(area, block) == AT_TAIL);
 
@@ -1221,7 +1250,9 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
     }
 
     // return original ptr if it already has the requested number of blocks
+    GC_UNPOISON(ptr_in, n_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md): below, the new tail or the copy
     if (new_blocks == n_blocks) {
+        GC_POISON_TAIL(ptr_in, n_bytes, n_blocks);
         GC_EXIT();
         return ptr_in;
     }
@@ -1232,6 +1263,7 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
         for (size_t bl = block + new_blocks, count = n_blocks - new_blocks; count > 0; bl++, count--) {
             ATB_ANY_TO_FREE(area, bl);
         }
+        GC_POISON_TAIL(ptr_in, n_bytes, n_blocks); // Changed by SOS (SOS-CHANGES.md)
 
         #if MICROPY_GC_SPLIT_HEAP
         if (MP_STATE_MEM(gc_last_free_area) != area) {
@@ -1267,6 +1299,7 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
 
         GC_EXIT();
 
+        GC_UNPOISON(ptr_in, new_blocks * BYTES_PER_BLOCK); // Changed by SOS (SOS-CHANGES.md)
         #if MICROPY_GC_CONSERVATIVE_CLEAR
         // be conservative and zero out all the newly allocated blocks
         memset((byte *)ptr_in + n_blocks * BYTES_PER_BLOCK, 0, (new_blocks - n_blocks) * BYTES_PER_BLOCK);
@@ -1274,6 +1307,7 @@ void *gc_realloc(void *ptr_in, size_t n_bytes, bool allow_move) {
         // zero out the additional bytes of the newly allocated blocks (see comment above in gc_alloc)
         memset((byte *)ptr_in + n_bytes, 0, new_blocks * BYTES_PER_BLOCK - n_bytes);
         #endif
+        GC_POISON_TAIL(ptr_in, n_bytes, new_blocks); // Changed by SOS (SOS-CHANGES.md)
 
         #if EXTENSIVE_HEAP_PROFILING
         gc_dump_alloc_table(&mp_plat_print);

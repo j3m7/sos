@@ -66,7 +66,8 @@ void py_hook(void) {
 }
 
 // On entering a function: a script with no loop never comes to MICROPY_VM_HOOK_LOOP, and functions
-// that call each other can run for hours without one.
+// that call each other can run for hours without one. And on each item a built-in takes from an
+// iterator: sum(range(1 << 60)) is one call.
 void py_enter_hook(void) {
     py_hook();
     if (MP_STATE_VM(vm_abort) || MP_STATE_THREAD(mp_pending_exception) != MP_OBJ_NULL) {

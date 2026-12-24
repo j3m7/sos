@@ -54,8 +54,10 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `py/objstr.c`, `py/objlist.c`, `py/objtuple.c`, `py/objarray.c` | Repeating a sequence, and an array's size, use `m_size_mul()`; a width in a format has a limit |
 | `py/objstringio.c` | A write far past the end changes nothing when there is no memory for it; `seek()` and `flush()` on a closed stream are an error |
 | `py/modstruct.c` | Counts and totals have a limit; offsets are compared as sizes, not as pointers |
-| `py/objrange.c` | The length is computed unsigned |
+| `py/objrange.c`, `py/mpz.c` | The length is computed unsigned; bytes made into an integer are shifted unsigned |
 | `py/sequence.c`, `py/objstr.c` | A slice's step, `center()`'s width and `rsplit()`'s limit are cut to what the sequence needs |
+| `py/objstr.c`, `py/objstrunicode.c` | `splitlines()` and a character taken by its index stop at the string's end |
+| `py/runtime.c` | `divmod()` of the smallest small integer by -1 makes a big one |
 
 ### Lengths and containers are looked at again after a script's code ran
 
@@ -66,12 +68,14 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `py/sequence.c`, `py/obj.h`, `py/objlist.c`, `py/objtuple.c` | Comparing, `count()` and `index()` read the list again after each comparison |
 | `py/objlist.c` | A list is empty while it is sorted, as in CPython, and gets its items back at the end |
 | `py/map.c`, `extmod/modheapq.c` | `RuntimeError` if the dictionary, set or heap changed during a comparison; the hash is taken before the table is looked at |
+| `py/objlist.c`, `py/objarray.c` | A list or an array assigned to a slice of itself is copied first |
 | `py/objdict.c` | A value is read before its key is compared or printed; `popitem()` has a check for its assert |
 
 ### Objects are what C takes them for
 
 | File | Change |
 |---|---|
+| `py/objint_mpz.c` | What takes an integer's low bits checks that it has an integer |
 | `py/parse.c` | `eval()` of source that ends in a backslash is a `SyntaxError`, not an assert |
 | `py/objtype.c` | `super()` checks its object when it's used; a base's `__init__` from C checks its object |
 | `py/objtype.c`, `py/runtime.c` | A built-in method reached through a script's class checks its object |
@@ -81,6 +85,13 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `py/objtype.c` | A script's class doesn't inherit its base's C protocol (so `json.load()` refuses a subclass of `StringIO`); a base that isn't made yet isn't handed out |
 | `py/runtime.c` | An operator an integer doesn't have is a `TypeError`, not an assert |
 | `py/modmicropython.c` | `heap_unlock()` undoes only a `heap_lock()` |
+
+### For the sanitizers, and for stopping
+
+| File | Change |
+|---|---|
+| `py/gc.c` | Built with ASan, the heap's free blocks, and what a block has past the size asked for, are poisoned. The heap is one block of `malloc()`'s, so without this an access past an object isn't seen. Nothing in other builds |
+| `py/runtime.c` | `MICROPY_ITERNEXT_HOOK`, on each item taken from an iterator. SOS looks there for a stop, or `sum(range(1 << 60))` would run until core 1 is stopped by force |
 
 ### Known upstream
 
@@ -104,6 +115,12 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | A slice's step | PR #20141 (its code) |
 | `center()` | PR #20142 (its code) |
 | `rsplit()` | PR #20146 (its code) |
+| A character by its index | PR #20143 (its code) |
+| A list put into itself | PR #20147 |
+| An array put into itself | PR #20148 (its code) |
+| An integer's low bits | PR #20153 (its code) |
+| `splitlines()` | PR #20157 (its code) |
+| `divmod()` | PR #20158 (its code) |
 | `__build_class__()` | PR #20151 (its code) |
 | `super()` whose object was assigned to | #17728 |
 | `from x import *` | #19621 |

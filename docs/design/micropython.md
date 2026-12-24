@@ -136,8 +136,9 @@ but names. It is reviewed as a move: one commit of renames, then the seams. It t
   for the rest of the session. Timers are SOS's (§7). Without it both stages work: tried on the PC,
   the first with a `finally`, the second against `while True: try: ... except: pass`, after which
   the interpreter ran the next code normally.
-- **One long C call sees neither:** a huge multiplication, sorting a big list, a regular expression
-  that backtracks, or a built-in fed by another (`sum(range(10**12))`: tried, the abort isn't seen).
+- **One long C call sees neither:** a huge multiplication, sorting a big list, or a regular expression
+  that backtracks. A built-in fed by an iterator (`sum(range(10**12))`) does see them, by a check that
+  SOS's copy has on each item (`MICROPY_ITERNEXT_HOOK`).
   The hard stop of lua-arena.md §5.7 ends it after 10 s, as for Lua. In Python this is easier to
   write by accident.
 - **What is left open** is closed by core 0's end-of-script path, as after a Lua error. Text a script
