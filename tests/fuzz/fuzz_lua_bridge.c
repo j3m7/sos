@@ -92,8 +92,13 @@ static void start(uint8_t how) {
     static const char *const lines[] = {"lua -e x", "lua /f.lua a b", "lua", "lua -b /f.lua", "lua -s -m 64K /f.lua"};
     stub_piped_in = how & 0x40;
     stub_piped_out = how & 0x80;
-    if (idle)
+    if (idle) {
         scheduled = how % 6 == 5 && !(how & 8);
+        // A shell's script: its user's, but root's (how & 0x20) is "nobody"'s, as is root's schedule's.
+        stub_sh.uid = how & 0x20 ? SHELL_UID_ROOT : 1000;
+        stub_mail_uid = how % 6 == 5 ? (how & 8 ? 1000 : SHELL_UID_NOBODY)
+                                     : how & 0x20 ? SHELL_UID_NOBODY : 1000;
+    }
     if (how % 6 < 5) {
         command(lines[how % 6]);
     } else {

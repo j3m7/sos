@@ -575,7 +575,8 @@ TEST(what_a_script_is_refused) {
                    "return r == nil and why:find('reset') ~= nil"));
     CHECK(lua_says("it = mail.messages('t1') return it().uid == 11"));
     CHECK_EQ(fs_remove(&FS_SYSTEM, STATE "/INBOX.state"), FS_OK);
-    CHECK(lua_says(FAILS "return fails('t1: ', function() while it() do end end)"));
+    CHECK(lua_says(FAILS "return fails('t1: ', function() while it() do end end) "
+                         "and fails('t1: ', it) and fails('t1: ', it)"));     // still why, not an end
     // Arguments that can't be: an error, and nothing asked of core 0.
     pages_asked = 0;
     CHECK(lua_says(FAILS "local many, m, l = {}, mail.move, mail.messages for i = 1, 501 do many[i] = i end "

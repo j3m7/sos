@@ -1062,7 +1062,7 @@ def lua_bridge():
     nobody, eof, line, long_line = (bytes([18, n]) for n in (0, 1, 2, 6))
     no_room, late, other_card, lua_stop, gone = (bytes([22, n]) for n in (0, 120, 130, 160, 195))
     text, code, prompt, background, schedule, user, piped = (
-        bytes([n]) for n in (0, 1, 2, 3, 5, 0x0d, 0x41))
+        bytes([n]) for n in (0, 1, 2, 3, 5, 0x0b, 0x43))
     word, opened = raw(b"hello"), code + shell + screen(1) + shell * 2 + size + shell * 2
     def move(n):                                    # two UIDs and a target: whole for n = 2
         return (bytes([5, types.index("MAIL_MOVE"), paths["/f.lua"], n, 96]) + struct.pack("<I", 10) +
@@ -1112,6 +1112,10 @@ def lua_bridge():
         "mail-ctrl-c": code + move(2) + both + ctrl_c + both + end + both,
         "mail-ends-moving": code + move(2) + poll + end + both,
         "mail-cut-moving": background + move(2) + poll + cut + poll,
+        "mail-user": user + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + poll,
+        "mail-root": bytes([0x20 | 4]) + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + both,
+        "mail-schedule": schedule + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + poll,
+        "mail-replaced": code + move(2) + poll + move(3) + poll + req("TIME") + poll * 2 + move(2) + poll * 4 + end + both,
         "mail-shell-gone": code + move(2) + both + gone + both + end + poll,
         "wall-time": text + req("WALL", data=word) + both + req("TIME") + both +
                      (req("TIMESYNC") + both) * 2 + end + both,

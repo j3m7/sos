@@ -78,13 +78,13 @@ static int messages_next(lua_State *L) {
         uint32_t after = field_u32(L, 1, "next"), uidvalidity = field_u32(L, 1, "uidvalidity");
         if (!after)
             return 0;                                               // the last page: nil, again and again
-        lua_settop(L, 0);
-        lua_pushnil(L);                                             // the old page may be freed first
-        lua_replace(L, lua_upvalueindex(UP_PAGE));
-        push_page(L, lua_tostring(L, lua_upvalueindex(UP_PATH)), uidvalidity, after);
-        lua_replace(L, lua_upvalueindex(UP_PAGE));
+        lua_newtable(L);                    // these may be freed first; the rest stays, so that a call
+        lua_setfield(L, 1, "messages");     // after a page that failed asks for that page again
         lua_pushinteger(L, 0);
         lua_replace(L, lua_upvalueindex(UP_AT));
+        push_page(L, lua_tostring(L, lua_upvalueindex(UP_PATH)), uidvalidity, after);
+        lua_replace(L, lua_upvalueindex(UP_PAGE));
+        lua_settop(L, 0);
     }
 }
 

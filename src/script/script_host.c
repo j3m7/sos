@@ -234,6 +234,7 @@ static bool script_alive(void) {
 _Static_assert(sizeof(script_ans.error) >= HTTP_ERROR_MAX, "script_ans.error must hold any HTTP error");
 
 static uint32_t taken;                  // the request in script_ans: its number
+static void mail_drop(void);
 
 // Is a request waiting? Its fields are core 0's own from the first look on (script_bridge.h).
 static bool req_take(void) {
@@ -253,6 +254,7 @@ static bool req_take(void) {
     script_ans.run = script_req.run;
     script_ans.len = script_req.len;
     taken = seq;
+    mail_drop();                        // a move whose request core 1 replaced before its answer
     return true;
 }
 

@@ -370,7 +370,15 @@ void script_net_drop(void) { net_busy = false; }
 // sos.mail on core 0: a move takes three passes, its request copied and checked at the first, as
 // script_mail.c does.
 static unsigned mail_passes;
+uint16_t stub_mail_uid;
+static void whose_mail(uint16_t uid) {
+    if (uid != stub_mail_uid) {
+        fprintf(stderr, "a script asked for the mail of uid %u\n", uid);
+        abort();
+    }
+}
 size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, const char **err) {
+    whose_mail(q->uid);
     read_text(q->path);
     *err = q->after % 2 ? "the folder was reset since" : NULL;
     memset(out, 'm', cap);
@@ -378,10 +386,12 @@ size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, co
 }
 bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size_t *len, const char **err) {
     static script_mail_ask_t a;
+    static uint32_t count;
     if (core1_stop_asked()) {
         fprintf(stderr, "a stopped script's move goes on\n");
         abort();
     }
+    whose_mail(q->uid);
     *len = 0;
     *err = NULL;
     if (!mail_passes) {
@@ -391,6 +401,10 @@ bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size
             return true;
         }
         read_text(a.to);
+        count = q->count;
+    } else if (q->count != count) {
+        fprintf(stderr, "a move goes on for another request\n");
+        abort();
     }
     if (++mail_passes < 3)
         return false;
@@ -425,7 +439,14 @@ bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *wh
     return true;
 }
 const fs_cred_t *files_cred_of(uint16_t uid) { (void)uid; return &FS_USER; }
-const fs_cred_t *files_cred_own(uint16_t uid) { (void)uid; return &FS_USER; }
+const fs_cred_t *files_cred_own(uint16_t uid) {
+    static fs_cred_t user;
+    if (uid == FS_USER.uid)
+        return &FS_USER;
+    user = FS_USER;
+    user.uid = user.gid = uid;
+    return &user;
+}
 void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
     shell_eprintf(sh, "%s %s", cmd, path);
 }
