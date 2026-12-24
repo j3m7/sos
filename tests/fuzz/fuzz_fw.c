@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/net/fw.c: packets as anyone can send them, saved rules, and rules as text. The first byte
-// picks which; packets get a right checksum half of the time.
+// picks which; packets get a right checksum half of the time, some of them with options.
 
 #include "fuzz.h"
 
@@ -29,7 +29,8 @@ static void packet(uint8_t how, const uint8_t *data, size_t size) {
     memcpy(b, data, have);
     if ((how & 8) && have >= 20) {
         uint32_t sum = 0;
-        b[0] = 0x45;
+        if (!(how & 32))
+            b[0] = 0x45;
         b[10] = b[11] = 0;
         for (unsigned i = 0; i < 20; i += 2)
             sum += (uint32_t)(b[i] << 8 | b[i + 1]);
@@ -40,7 +41,7 @@ static void packet(uint8_t how, const uint8_t *data, size_t size) {
     }
     fw_packet_t p;
     if (fw_read(&p, how >> 7, b, have, size)) {
-        need(p.len >= 20 && p.len <= size);
+        need(p.len >= 20 && p.len <= size && b[0] == 0x45);
         fw_limit_t l = {0};
         int rule, judged;
         fw_verdict_t v = fw_judge(&s, &p, &judged);

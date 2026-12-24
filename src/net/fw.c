@@ -186,7 +186,11 @@ fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw
     fw_action_t no = for_us ? refusal(p) : FW_SILENT;
     if (v == FW_REJECT)
         return no == FW_SILENT || within(l, false, now_ms) ? no : FW_LIMITED;
-    // Allowed. lwIP answers what it has no socket for, and echo requests.
+    // Allowed. lwIP answers what it has no socket for, and echo requests. A port that listens refuses
+    // all but the opening of a connection, as one that doesn't.
+    if (socket == FW_LISTENS && p->protocol == FW_TCP &&
+        (p->tcp_flags & (FW_TCP_SYN | FW_TCP_ACK)) != FW_TCP_SYN)
+        socket = FW_NO_SOCKET;
     if (socket == FW_LISTENS || no == FW_SILENT)
         return FW_TAKE;
     return within(l, no == FW_PROHIBITED, now_ms) ? FW_TAKE : FW_LIMITED;
@@ -234,7 +238,8 @@ static bool next(const char **text, char out[WORD]) {
     return n;
 }
 
-// A whole decimal number of at most max, up to `end`; -1 if it isn't one.
+// A whole decimal number of at most max, up to `end`; -1 if it isn't one. No zeros before it: 010 is
+// eight to some programs.
 static long number(const char *s, char end, long max, const char **after) {
     long v = 0;
     const char *t = s;
@@ -243,7 +248,7 @@ static long number(const char *s, char end, long max, const char **after) {
         if (v > max)
             return -1;
     }
-    if (t == s || *t != end)
+    if (t == s || *t != end || (*s == '0' && t > s + 1))
         return -1;
     if (after)
         *after = t + 1;
@@ -418,12 +423,15 @@ static bool load_rule(fw_rule_t *r, const uint8_t *in) {
 }
 
 bool fw_rules_load(fw_set_t *s, const uint8_t *in, size_t len) {
+    size_t n = len / FW_RULE_LEN, i = 0;
     s->rules = 0;
-    if (len % FW_RULE_LEN || len / FW_RULE_LEN > FW_RULES)
+    if (!(len % FW_RULE_LEN) && n <= FW_RULES)
+        while (i < n && load_rule(&s->rule[i], in + i * FW_RULE_LEN))
+            i++;
+    if (i * FW_RULE_LEN != len) {
+        memset(s->open, 0, sizeof(s->open));
         return false;
-    for (size_t i = 0; i < len / FW_RULE_LEN; i++)
-        if (!load_rule(&s->rule[i], in + i * FW_RULE_LEN))
-            return false;
-    s->rules = (uint8_t)(len / FW_RULE_LEN);
+    }
+    s->rules = (uint8_t)n;
     return true;
 }

@@ -99,6 +99,9 @@ TEST(headers) {
     p = got(icmp(FW_ECHO, 0x1234));
     CHECK_EQ(p.icmp_type, FW_ECHO);
     CHECK_EQ(p.icmp_id, 0x1234);
+    p = got(icmp(FW_ECHO_REPLY, 0x4321));       // `ping` knows its answers by it
+    CHECK_EQ(p.icmp_type, FW_ECHO_REPLY);
+    CHECK_EQ(p.icmp_id, 0x4321);
     p = got(ip(pkt, 47, THEM, US, 0));
     CHECK_EQ(p.protocol, 47);
 
@@ -116,13 +119,33 @@ TEST(broken_headers) {
 #define BAD(change) do { n = tcp(FW_TCP_SYN, 22); change; sum(pkt); CHECK(!read_n(&p, n, n)); } while (0)
     BAD(pkt[0] = 0x65);
     BAD(pkt[0] = 0x44);
-    BAD(pkt[0] = 0x46);                     // options
     BAD(put16(pkt + 2, 19));
     BAD(put16(pkt + 2, 41));
     BAD(pkt[6] = 0x20);                     // the first of several fragments
     BAD(pkt[7] = 1);                        // and a later one
     BAD(pkt[32] = 0x40);                    // TCP's own header, too short
     BAD(pkt[32] = 0x60);                    // and longer than the packet
+    // Options, with a checksum that is right for all of the header, then for its first 20 bytes only;
+    // and a header that says it is shorter.
+    n = tcp(FW_TCP_SYN, 22);
+    memmove(pkt + 24, pkt + 20, 20);
+    memset(pkt + 20, 0, 4);
+    pkt[0] = 0x46;
+    put16(pkt + 2, 44);
+    sum(pkt);
+    CHECK(!read_n(&p, 44, 44));
+    static const uint8_t first[] = {0x44, 0x46, 0x65};
+    for (unsigned i = 0; i < 3; i++) {
+        n = tcp(FW_TCP_SYN, 22);
+        pkt[0] = first[i];
+        put16(pkt + 10, 0);
+        uint32_t s = 0;
+        for (unsigned j = 0; j < 20; j += 2)
+            s += (uint32_t)(pkt[j] << 8 | pkt[j + 1]);
+        s = (s & 0xffff) + (s >> 16);
+        put16(pkt + 10, ~((s & 0xffff) + (s >> 16)) & 0xffff);
+        CHECK(!read_n(&p, n, n));
+    }
     n = tcp(FW_TCP_SYN, 22);
     pkt[6] = 0x40;                          // "don't fragment" is no fragment
     sum(pkt);
@@ -156,6 +179,7 @@ TEST(quotes) {
         put16(pkt + 2, 20 + 8 + 27);        // a byte short: no quote, but a good packet
         sum(pkt);
         CHECK(read_n(&p, 55, 55) && !p.quotes_echo);
+        CHECK(read_n(&p, 56, 56) && !p.quotes_echo);    // what is there is padding
         put16(pkt + 2, 56);
         sum(pkt);
         pkt[48] = FW_ECHO_REPLY;
@@ -167,6 +191,9 @@ TEST(quotes) {
         pkt[35] = 1;                        // a later fragment has no ICMP header
         CHECK(!got(n).quotes_echo);
         pkt[35] = 0;
+        pkt[28] = 0x46;                     // options: its ICMP header is elsewhere
+        CHECK(!got(n).quotes_echo);
+        pkt[28] = 0x45;
         pkt[20] = 13;                       // a timestamp request quotes nothing
         CHECK(!got(n).quotes_echo);
     }
@@ -202,11 +229,13 @@ TEST(answers_by_protocol) {
         CHECK_EQ(act(packet, socket, true), v == 0 ? FW_TAKE : v == 1 ? FW_SILENT : (reject)); \
         CHECK_EQ(act(packet, socket, false), v == 0 ? FW_TAKE : FW_SILENT); \
         CHECK_EQ(act(packet, FW_ANSWERS, true), FW_TAKE); \
+        CHECK_EQ(act(packet, FW_ANSWERS, false), FW_TAKE); \
         CHECK_EQ(rule, -1)
         LINE(tcp(FW_TCP_SYN, 22), FW_LISTENS, FW_RESET);
         LINE(tcp(FW_TCP_SYN, 23), FW_NO_SOCKET, FW_RESET);
         LINE(tcp(FW_TCP_ACK, 22), FW_NO_SOCKET, FW_RESET);
         LINE(tcp(FW_TCP_RST, 22), FW_NO_SOCKET, FW_SILENT);     // no reset for a reset
+        LINE(tcp(FW_TCP_RST | FW_TCP_ACK, 22), FW_NO_SOCKET, FW_SILENT);
         LINE(icmp(FW_ECHO, 1), FW_NO_SOCKET, FW_PROHIBITED);
         LINE(icmp(FW_ECHO_REPLY, 1), FW_NO_SOCKET, FW_SILENT);
         LINE(icmp(FW_UNREACHABLE, 1), FW_NO_SOCKET, FW_SILENT);
@@ -214,6 +243,46 @@ TEST(answers_by_protocol) {
         LINE(icmp(13, 1), FW_NO_SOCKET, FW_SILENT);
         LINE(udp(5000), FW_NO_SOCKET, FW_NO_PORT);
         LINE(ip(pkt, 47, THEM, US, 4), FW_NO_SOCKET, FW_NO_PROTOCOL);
+    }
+}
+
+// Each kind of rule: a packet it fits, and one of another protocol with the same number.
+TEST(kinds) {
+    enum { TCP22, TCP80, TCP8, UDP22, UDP80, UDP8, PING, TYPE13, GRE, PACKETS };
+    static const struct {
+        const char *rule;
+        unsigned fits;                      // bits: the packets it does
+    } kinds[] = {
+        {"drop any", (1u << PACKETS) - 1},
+        {"drop ssh", 1u << TCP22},
+        {"drop http", 1u << TCP80},
+        {"drop ping", 1u << PING},
+        {"drop icmp", 1u << PING | 1u << TYPE13},
+        {"drop icmp 13", 1u << TYPE13},
+        {"drop tcp", 1u << TCP22 | 1u << TCP80 | 1u << TCP8},
+        {"drop tcp 8", 1u << TCP8},
+        {"drop udp", 1u << UDP22 | 1u << UDP80 | 1u << UDP8},
+        {"drop udp 8", 1u << UDP8},
+        {"drop icmp 0", 0},                 // as a TCP or UDP packet's type reads
+        {"drop proto 47", 1u << GRE},
+        {"drop proto 6", 1u << TCP22 | 1u << TCP80 | 1u << TCP8},
+    };
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        rules(kinds[i].rule, NULL, NULL);
+        fw_packet_t p[PACKETS];
+        p[TCP22] = got(tcp(FW_TCP_SYN, 22));
+        p[TCP80] = got(tcp(FW_TCP_SYN, 80));
+        p[TCP8] = got(tcp(FW_TCP_SYN, 8));
+        p[UDP22] = got(udp(22));
+        p[UDP80] = got(udp(80));
+        p[UDP8] = got(udp(8));
+        p[PING] = got(icmp(FW_ECHO, 1));
+        p[TYPE13] = got(icmp(13, 1));
+        p[GRE] = got(ip(pkt, 47, THEM, US, 4));
+        for (unsigned k = 0; k < PACKETS; k++) {
+            CHECK_EQ(fw_judge(&set, &p[k], &rule), kinds[i].fits >> k & 1 ? FW_DROP : FW_ALLOW);
+            CHECK_EQ(rule, kinds[i].fits >> k & 1 ? 0 : -1);
+        }
     }
 }
 
@@ -283,16 +352,28 @@ TEST(limits) {
     CHECK_EQ(burst(tcp(FW_TCP_SYN, 22), FW_LISTENS, 50, 0), 50);        // draws no refusal
     CHECK_EQ(burst(tcp(FW_TCP_ACK, 22), FW_ANSWERS, 50, 0), 50);
     CHECK_EQ(burst(tcp(FW_TCP_RST, 22), FW_NO_SOCKET, 50, 0), 50);
+    // A port that listens refuses these, as one that doesn't.
+    CHECK_EQ(burst(tcp(FW_TCP_ACK, 22), FW_LISTENS, 50, 0), 0);
+    CHECK_EQ(burst(tcp(FW_TCP_SYN | FW_TCP_ACK, 22), FW_LISTENS, 50, 0), 0);
     now += 100;
     CHECK_EQ(burst(icmp(FW_ECHO, 1), FW_NO_SOCKET, 100, 0), 2);
     CHECK_EQ(burst(udp(9), FW_NO_SOCKET, 100, 0), 1);
     unsigned n = burst(icmp(FW_ECHO, 1), FW_NO_SOCKET, 10000, 1);       // 10 s
     CHECK(n >= 199 && n <= 201);
-    now += 1000000;                                     // a long rest saves up one second's
-    CHECK_EQ(burst(icmp(FW_ECHO, 1), FW_NO_SOCKET, 100, 0), 20);
+    static const uint32_t rests[] = {1000, 1000000, 214748365, 0xfffffff0};
+    for (unsigned i = 0; i < 4; i++) {                  // a long rest saves up one second's
+        now += rests[i];
+        CHECK_EQ(burst(icmp(FW_ECHO, 1), FW_NO_SOCKET, 100, 0), 20);
+        CHECK_EQ(burst(udp(9), FW_NO_SOCKET, 100, 0), 10);
+    }
     rules("reject ping", NULL, NULL);                   // counts as a refusal
     now += 1000;
     CHECK_EQ(burst(icmp(FW_ECHO, 1), FW_NO_SOCKET, 100, 0), 10);
+    rules("reject any", NULL, NULL);                    // no answer was due: silent, not limited
+    CHECK_EQ(act(icmp(13, 1), FW_NO_SOCKET, true), FW_SILENT);
+    burst(udp(9), FW_NO_SOCKET, 100, 0);
+    fw_packet_t p = got(icmp(13, 1));
+    CHECK_EQ(fw_decide(&set, &limit, &p, FW_NO_SOCKET, true, now, &rule), FW_SILENT);
 }
 
 TEST(text) {
@@ -325,6 +406,7 @@ TEST(text) {
         "drop any on eth0", "drop any on wifi from any", "drop any from any on any now",
         "drop proto 00000000000000000000000000047", "drop any from 000000000000000000001.2.3.4",
         "drop any from any on wifiwifiwifiwifiwifiwifiwifi", "drop tcp -1", "drop tcp 22x",
+        "drop any from 010.0.0.1", "drop any from 10.0.0.00", "drop tcp 022", "drop proto 00",
     };
     char out[FW_RULE_TEXT];
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
@@ -369,16 +451,25 @@ TEST(saved_rules) {
     CHECK_EQ(s.rules, FW_RULES);
     CHECK(!fw_rules_load(&s, many, sizeof(many)) && !s.rules);
     CHECK(!fw_rules_load(&s, many, FW_RULE_LEN + 1) && !s.rules);
+    for (unsigned what = FW_TCP_PORT; what <= FW_UDP_PORT; what += FW_UDP_PORT - FW_TCP_PORT) {
+        many[1] = (uint8_t)what;                        // no port 0: it couldn't be typed again
+        many[2] = many[3] = 0;
+        CHECK(!fw_rules_load(&s, many, FW_RULE_LEN));
+        memcpy(many, one, FW_RULE_LEN);
+    }
     static const uint8_t wrong[][2] = {{0, 3}, {1, FW_WHATS}, {1, FW_SSH}, {7, 1}, {8, 33}, {8, 4},
                                        {9, FW_INTERFACES}, {10, 1}, {11, 1}, {1, FW_PROTOCOL}};
     for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
         CHECK(fw_rules_load(&s, many, 2 * FW_RULE_LEN));
         many[FW_RULE_LEN + wrong[i][0]] = wrong[i][1];  // in the second: none is taken
+        s.open[FW_WIFI] = s.open[FW_WG] = true;
         CHECK(!fw_rules_load(&s, many, 2 * FW_RULE_LEN) && !s.rules);
+        CHECK(!s.open[FW_WIFI] && !s.open[FW_WG]);
         memcpy(many + FW_RULE_LEN, one, FW_RULE_LEN);
     }
 }
 
 TEST_MAIN(RUN(headers); RUN(broken_headers); RUN(quotes); RUN(answers_by_protocol);
+          RUN(kinds);
           RUN(first_rule_that_fits); RUN(zeros_are_closed); RUN(limits); RUN(text);
           RUN(saved_rules);)

@@ -93,12 +93,12 @@ fw_verdict_t fw_judge(const fw_set_t *s, const fw_packet_t *p, int *rule);
 // What the board's sockets have to do with a packet. The caller looks.
 typedef enum {
     FW_NO_SOCKET,
-    FW_LISTENS,                             // it opens a connection to a port that listens
+    FW_LISTENS,                             // no more than that its port listens
     FW_ANSWERS,                             // it belongs to something the board or a peer that was
                                             // let in has begun: docs/design/firewall.md §2
 } fw_socket_t;
 
-// How many answers an interface may still send.
+// How many answers an interface may still send: a second's worth at once, after a rest.
 typedef struct {
     uint32_t at_ms;
     uint16_t echoes, refusals;              // in 1/1000 of an answer
@@ -131,8 +131,8 @@ const char *fw_interface_name(unsigned interface);          // NULL: there is no
 int fw_interface_number(const char *name);                  // -1: there is none
 
 void fw_rule_save(const fw_rule_t *r, uint8_t out[FW_RULE_LEN]);
-// len bytes of rules into s. False, and s has none, if one isn't a rule this firmware knows: then the
-// set is unreadable, as leaving one out could open what it closed.
+// len bytes of rules into s. False if one isn't a rule this firmware knows, as leaving it out could
+// open what it closed: then s has no rules and is closed on every interface.
 bool fw_rules_load(fw_set_t *s, const uint8_t *in, size_t len);
 
 #endif
