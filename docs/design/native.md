@@ -487,7 +487,12 @@ way to a DMA channel, so what was checked stays as it was.
   zeroed before they are filled.
 - **Errors** are the usual C numbers, from one table that covers every `fs_err_t`. An unknown call number
   gives `ENOSYS`.
-- **No call works for long.** A `read` or `write` moves at most 4 KB and says how much it did.
+- **No call moves much.** A `read` or `write` moves at most 4 KB and says how much it did: core 0 cuts a
+  read, the runner a write, before it copies. A few calls can take longer in the layer, as they do for
+  the shell: the end of a directory that once held very many names, removing or emptying a large file
+  on a full card.
+- **To measure** on the board (§9): the inode that is looked at for each read and write, and the mode set
+  after each create, since a new file is made private and then widened.
 
 ### 12.3 Files
 
