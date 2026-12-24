@@ -949,7 +949,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
   backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483)
-  and every 64 KB scanned, and so do a plain search, the table library's `move`, `insert`, `remove`,
+  and every 64 KB scanned, and so do a plain search, `require`, the table library's `move`, `insert`, `remove`,
   `concat` and `sort` (every 1024 elements), and `sos.la` (at each row of a factorization or
   solve, and every 8192 elements otherwise). `getmetatable` gives `false` for SOS's own objects
   (`sos.la.floats`, a screen, a directory's iterator).

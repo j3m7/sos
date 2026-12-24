@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for the stop checks in src/lua/lstrlib_sos.c (#483) and src/lua/lua_tab.c (the
+// Unit tests for the stop checks in src/lua/lstrlib_sos.c (#483) and src/lua/lua_libtick.c (the
 // table library): a pattern that backtracks for
 // ever ends with "interrupted" once the tick says the script is being stopped, and a long match
 // nobody stops is unaffected by the tick.
@@ -84,8 +84,10 @@ TEST(long_steps_of_a_match_are_stopped) {
     static const char *const finds[] = {
         "local s = ('a'):rep(200000) return s:find('[' .. ('b'):rep(200000) .. 'a]*')",
         "return ('('):rep(200000):find('%b()')",
-        "local s = ('a'):rep(400000) return s:find('^(' .. ('a'):rep(40) .. '.-)%1b')",
+        "return ('(' .. ('x'):rep(100000) .. ')' .. ('a'):rep(5000)):find('^(%b()).-%1b')",
         "return ('a'):rep(200000):find('%f[' .. ('b'):rep(200000) .. ']')",
+        "return ('a'):rep(400000):find(('.'):rep(200000) .. 'b')",
+        "return ('a'):rep(5000):gsub('(b-)', ('%1'):rep(100000))",
     };
     for (size_t i = 0; i < sizeof(finds) / sizeof(finds[0]); i++) {
         char out[256];
@@ -129,6 +131,20 @@ TEST(the_table_library_s_loops_are_stopped) {
     stop_after = 0;
 }
 
+TEST(require_is_stopped) {
+    char out[256];
+    ticks = 0;
+    stop_after = 500;
+    CHECK(!run("local t = {} for i = 1, 1000 do t[i] = rawlen end package.searchers = t "
+               "require('x')", out, sizeof(out)));
+    CHECK(strstr(out, "interrupted") != NULL);
+    CHECK_EQ(ticks, 500u);
+    stop_after = 0;
+    CHECK(run("package.searchers = {function(n) return function() return n .. '!' end end} "
+              "return (require('m'))", out, sizeof(out)));
+    CHECK(!strcmp(out, "m!"));
+}
+
 TEST(the_table_library_nobody_stops_is_unaffected) {
     char out[256];
     ticks = stop_after = 0;
@@ -153,12 +169,14 @@ TEST_MAIN(
     luaL_requiref(L, "string", luaopen_string, 1);
     luaL_requiref(L, "table", luaopen_table, 1);
     luaL_requiref(L, "math", luaopen_math, 1);
-    lua_pop(L, 4);
+    luaL_requiref(L, "package", luaopen_package, 1);
+    lua_pop(L, 5);
     RUN(a_backtracking_match_is_stopped);
     RUN(a_long_match_nobody_stops_is_unaffected);
     RUN(a_plain_search_is_stopped);
     RUN(long_steps_of_a_match_are_stopped);
     RUN(the_table_library_s_loops_are_stopped);
+    RUN(require_is_stopped);
     RUN(the_table_library_nobody_stops_is_unaffected);
     lua_close(L);
 )
