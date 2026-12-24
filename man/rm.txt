@@ -30,9 +30,10 @@ DESCRIPTION
 
     An entry that can't go is reported with its path and why, and the rest
     is still deleted: a file a running command has open ("in use by
-    another command"), a read-only one, one whose directory's owner and
-    mode don't let you change it ("permission denied"), a name whose path
-    is longer than 255 characters. The directories above it stay, the
+    another command"; but root and the file's owner can remove one that
+    other users are only reading), a read-only one, one whose directory's
+    owner and mode don't let you change it ("permission denied"), a name
+    whose path is longer than 255 characters. The directories above it stay, the
     summary says how many entries are left, and the command fails.
 
     Refused, each path before anything of it is deleted (the other paths

@@ -36,8 +36,8 @@
 //   - A directory's size, from fs_dir_size(), fs_stat() and a listing: two 4096-byte blocks,
 //     the root's too, while its entries fit a block.
 //   - Times: whole seconds from 1970 to 2038 (0 to 0x7FFFFFFF). A file is stamped from the clock
-//     (fs_mem_set_time()) when it is made, and at fs_sync() and at its close if the handle made,
-//     emptied, wrote or cut it; a directory when it is made and whenever an entry is made in it,
+//     (fs_mem_set_time()) when it is made, and at fs_sync() and at its close if a handle open to
+//     write made, emptied, wrote or cut it; a directory when it is made and whenever an entry is made in it,
 //     removed from it, or renamed into or out of it (§4.4). fs_set_times() outside the range is
 //     FS_INVAL; fs_close_at() with such a time closes as fs_close() does.
 //   - Identity (decision 23): a number and a generation from the moment an entry is made, the
@@ -478,7 +478,7 @@ static fs_err_t m_open(fs_file_store_t *s, const fs_cred_t *who, const char *pat
         w.node = node_new(w.dir, w.name, false, &owner);
         if (w.node == NONE)
             return FS_NOSPC;
-        written = true;
+        written = flags & FS_O_WRITE;   // made by a handle that only reads: dated by node_new()
     }
     mem_file_t *f = file_of(s);
     *f = (mem_file_t){ .node = w.node, .serial = nodes[w.node].serial, .flags = flags,
