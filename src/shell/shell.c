@@ -156,6 +156,15 @@ void shell_save_settings(shell_t *sh) {
     save(sh);
 }
 
+// These rewrite what an older image must find as it left it, should this one's trial fail.
+bool shell_refused_on_trial(shell_t *sh, const char *what) {
+    if (!flashop_holding())
+        return false;
+    shell_eprintf(sh, "%s: " FLASHOP_HELD_TEXT "\n", what);
+    shell_job_failed(sh);
+    return true;
+}
+
 // --- information ---------------------------------------------------------------------------------
 
 // The release and commit, then which board and chip this is. The serial is the one the board shows over USB
@@ -1400,15 +1409,6 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
         shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 }
 
-// These rewrite what an older image must find as it left it, should this one's trial fail.
-bool shell_refused_on_trial(shell_t *sh, const char *what) {
-    if (!flashop_holding())
-        return false;
-    shell_eprintf(sh, "%s: " FLASHOP_HELD_TEXT "\n", what);
-    shell_job_failed(sh);
-    return true;
-}
-
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
@@ -1726,7 +1726,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
                                     "earlier run failed.)" : "");
         return;
     }
-    if (!shell_require_console(sh))
+    if (!shell_require_console(sh) || shell_refused_on_trial(sh, "rootsecret burn"))
         return;
     if (burn_stopped) {
         shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "

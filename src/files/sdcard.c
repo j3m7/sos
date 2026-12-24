@@ -35,7 +35,6 @@
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
 #include "time/tzshow.h"
-#include "core/flashop.h"
 #include "core/fullcheck_board.h"
 #include "core/health.h"
 #include "core/heaptag.h"
@@ -1942,8 +1941,6 @@ static bool start_encrypted(shell_t *sh) {
     if (!cardkey_ensure() || (k = cardkey_load(wrap)) != CARDKEY_OK) {
         if (k == CARDKEY_NO_MEMORY)
             shell_printf(sh, "format failed: out of memory\n");
-        else if (flashop_holding() && !settings_has_owner_secret())
-            shell_printf(sh, "format failed: " FLASHOP_HELD_TEXT "\n");
         else if (settings_save_refused())
             shell_printf(sh, "format failed: " SETTINGS_REFUSED_FMT, settings_save_refused());
         else if (cardkey_possible() && !settings_has_owner_secret())
@@ -2320,6 +2317,9 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         return;
     }
+    // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it.
+    if (!settings_has_owner_secret() && shell_refused_on_trial(sh, "sd format"))
+        return;
     if (!format_plain && !cardkey_possible()) {
         shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
                          "can't be encrypted: use `sd format plain`\n");

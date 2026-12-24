@@ -37,7 +37,6 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/pins.h"
-#include "core/flashop.h"
 #include "core/settings.h"
 #include "core/wdog.h"
 #include "core/fullcheck_board.h"
@@ -462,7 +461,6 @@ cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
 bool settings_has_owner_secret(void) { return true; }
-bool flashop_holding(void) { return false; }
 const char *settings_save_refused(void) { return NULL; }
 const char *health_gate(uint32_t gate) { (void)gate; return NULL; }
 const char *health_keys_ready(uint32_t gates) { (void)gates; return NULL; }
@@ -595,6 +593,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { (void)sh; (void)
 void progline_start(progline_t *p, shell_t *sh, bool want) { (void)p; (void)sh; (void)want; }
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) { (void)sh; (void)classes; (void)until_us; }
 void shell_refuse_root(shell_t *sh, const char *what) { (void)sh; (void)what; }
+bool shell_refused_on_trial(shell_t *sh, const char *what) { (void)sh; (void)what; return false; }
 bool shell_require_root(shell_t *sh) { (void)sh; return true; }
 void shell_save_settings(shell_t *sh) { (void)sh; }
 static unsigned given_up;               // log lines that say so
