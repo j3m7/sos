@@ -635,6 +635,25 @@ TEST(an_open_writes_error_is_kept_for_the_writes_and_syncs_after_it) {
     CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_NONE);
 }
 
+// A write that goes on in the open CMD25, a block of it refused, and a card so slow with the stop
+// that its status can't be read: whether the first call's blocks are there is unknown, and stays an
+// error.
+TEST(an_open_writes_unread_status_is_kept) {
+    uint8_t buf[512];
+    fresh(ENDS_BOTH);
+    CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    c.stop_status = 0x04;
+    c.refuse_at = 9;                            // the 2nd of the second call
+    c.stop_busy = 6000000;
+    CHECK(put(112, 4, 2) & SD_BLOCK_DEVICE_ERROR_NO_RESPONSE);
+    CHECK(!sif.state.ongoing_mlt_blk_wrt);
+    c.busy = c.stop_busy = 0;
+    c.refuse_at = -1;
+    CHECK_EQ(sd.read_blocks(&sd, buf, 104, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(put(112, 4, 2) != SD_BLOCK_DEVICE_ERROR_NONE);
+    CHECK(sd.sync(&sd) != SD_BLOCK_DEVICE_ERROR_NONE);
+}
+
 // The same error in a write that goes on in the open CMD25 and has a block refused: the card's
 // count (ACMD22) says what it kept, and the retry goes on from there.
 TEST(a_refused_block_with_a_status_error_goes_on_by_the_cards_count) {
@@ -825,6 +844,7 @@ TEST(an_abandoned_block_is_filled_with_ones) {
 
 TEST_MAIN(
     RUN(an_open_writes_error_is_reported_by_the_write_that_closes_it);
+    RUN(an_open_writes_unread_status_is_kept);
     RUN(an_open_writes_error_is_kept_for_the_writes_and_syncs_after_it);
     RUN(a_refused_block_with_a_status_error_goes_on_by_the_cards_count);
     RUN(a_slow_accepted_single_block_is_written_once);

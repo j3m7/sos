@@ -2622,7 +2622,11 @@ static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
                           "committed by then is lost (the log says how much)\n");
     // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
     // the line below said it was safe.
-    sdcard_unmount_by_hand("poweroff");
+    if (!sdcard_unmount_by_hand("poweroff") && !lost) {
+        shell_eprintf(sh, "poweroff: the card failed its last writes: the last changes may be "
+                          "missing\n");
+        lost = true;
+    }
 #endif
     clocks_reboot();                    // a power cut from here on is no sign against the clock
     if (!p->halt) {

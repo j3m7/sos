@@ -156,7 +156,9 @@ board reset was no better off, since the card keeps its power. Now:
   state's `lost_write`, and every write and sync fails with it until the card is started again or
   the caller clears it, as SOS does at a mount. A single report wasn't enough: the caller takes it
   for the failure of the write it is making (lwext4 then writes that block again, later), and the
-  one that was lost stays unknown. Before, a read closed the write without a word. After a
+  one that was lost stays unknown. Before, a read closed the write without a word. A card that stays
+  busy so long after the stop (about 4 s) that its status can't be read counts as one that failed:
+  what it kept is unknown. After a
   refused block, if the status has an error and ACMD22 gives no count, there is no retry either.
 - **The retry goes on from the abandoned block.** If the card kept it (one that doesn't check
   CRCs, or the 1 in 65,536 whose CRC fits), ACMD22's count is cut back so that it is written again.
