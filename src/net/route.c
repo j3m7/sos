@@ -106,7 +106,7 @@ static void by_static(const route_table_t *t, const route_t *r, uint32_t to, rou
 route_found_t route_find(const route_table_t *t, uint32_t to) {
     route_found_t f = {.state = ROUTE_NONE, .index = -1, .interface = FW_INTERFACES};
     unsigned ours = route_ours(t, to);
-    if (ours < FW_INTERFACES)
+    if (ours < FW_INTERFACES && ours != FW_WIFI)    // Wi-Fi's is what the network says: no shortcut
         return (route_found_t){.state = ROUTE_OK, .from = ROUTE_CONNECTED, .index = -1, .net = to,
                                .prefix = 32, .interface = (uint8_t)ours};
     if (to == UINT32_MAX || to >> 28 == 14)     // to all, and multicast (224.0.0.0/4)

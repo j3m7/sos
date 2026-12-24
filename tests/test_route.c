@@ -229,9 +229,16 @@ TEST(where_a_packet_may_come_in) {
     t.net[FW_WIFI] = (route_net_t){true, A(200, 1, 1, 5), A(200, 1, 1, 1), 24};
     CHECK(route_source_ok(&t, FW_WIFI, A(200, 1, 1, 9)) && !route_source_ok(&t, FW_WIFI, A(200, 1, 2, 9)));
     CHECK(route_source_ok(&t, FW_WG, A(200, 1, 1, 9)));     // its way out is the tunnel
+    add(&t, "200.1.1.0/24 wg");             // the same as Wi-Fi's: the static route's
+    CHECK(!route_source_ok(&t, FW_WIFI, A(200, 1, 1, 99)));
+    CHECK(route_take(&t, A(200, 1, 1, 0), 24));
     add(&t, "200.1.1.0/28 unreachable");
     CHECK(!route_source_ok(&t, FW_WIFI, A(200, 1, 1, 9)) && route_source_ok(&t, FW_WIFI, A(200, 1, 1, 99)));
     CHECK(!route_source_ok(&t, FW_INTERFACES, A(200, 1, 1, 9)));
+    // Two interfaces with one subnet: its way out is Wi-Fi, so only that one's.
+    t = home();
+    t.net[FW_WG].address = A(192, 168, 1, 23);
+    CHECK(route_source_ok(&t, FW_WIFI, A(192, 168, 1, 9)) && !route_source_ok(&t, FW_WG, A(192, 168, 1, 9)));
     // Nor can a wide public netmask pass for the tunnel's subnet.
     t = home();
     t.net[FW_WG].address = A(25, 0, 0, 2);
@@ -252,13 +259,26 @@ TEST(our_addresses) {
     CHECK_EQ(route_ours(&t, A(10, 99, 0, 1)), FW_INTERFACES);
     t.net[FW_WIFI].address = A(10, 99, 0, 2);       // the network gives it the tunnel's
     CHECK_EQ(route_ours(&t, A(10, 99, 0, 2)), FW_WG);
-    // To ourselves: that interface, whatever the routes. To all: Wi-Fi.
+    FINDS(&t, A(10, 99, 0, 2), ROUTE_OK, ROUTE_CONNECTED, FW_WG, 0);
+    add(&t, "10.99.0.0/28 192.168.1.2");
+    FINDS(&t, A(10, 99, 0, 2), ROUTE_OK, ROUTE_CONNECTED, FW_WG, 0);
+    CHECK_EQ(route_find(&t, A(10, 99, 0, 2)).prefix, 32);
+    // The network can't have what goes to the tunnel by giving the board its address.
+    static const uint32_t given[] = {A(10, 64, 0, 1), INTERNET};
+    for (unsigned i = 0; i < 2; i++) {
+        t = home();
+        add(&t, "default wg");
+        add(&t, "10.64.0.1 wg");
+        t.net[FW_WIFI].address = given[i];
+        FINDS(&t, given[i], ROUTE_OK, ROUTE_STATIC, FW_WG, 0);
+        t.net[FW_WG].up = false;
+        FINDS(&t, given[i], ROUTE_DOWN, ROUTE_STATIC, FW_WG, 0);
+    }
+    // To all: Wi-Fi.
     t = home();
     add(&t, "default wg");
-    add(&t, "192.168.1.22 unreachable");
-    t.net[FW_WIFI].gateway = 0;
     FINDS(&t, A(192, 168, 1, 22), ROUTE_OK, ROUTE_CONNECTED, FW_WIFI, 0);
-    CHECK_EQ(route_find(&t, A(192, 168, 1, 22)).prefix, 32);
+    t.net[FW_WIFI].gateway = 0;
     static const struct {
         uint32_t to, net;
         uint8_t prefix;

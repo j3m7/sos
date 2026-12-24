@@ -18,8 +18,17 @@ static void need(bool ok) {
         abort();
 }
 
+// `few`: one of a few addresses close to each other, so that they meet.
+static bool few;
+
 static uint32_t take32(const uint8_t **data, size_t *size) {
+    static const uint32_t near[] = {0x0a400000, 0x0a630000, 0xc0a80100, 0xcb007100,
+                                    0xac100000, 0x01010100, 0x64400000, 0xe0000000};
     uint32_t v = 0;
+    if (few) {
+        v = fuzz_byte(data, size);
+        return near[v >> 5] | (v & 3) | (v >> 2 & 7) << 6;
+    }
     for (int i = 0; i < 4; i++)
         v = v << 8 | fuzz_byte(data, size);
     return v;
@@ -70,11 +79,43 @@ static first_t first(const route_table_t *t, uint32_t to) {
     return (first_t){-1, -1, -1};
 }
 
+// The promise, in its own words: what root sends elsewhere never leaves by Wi-Fi, unless a private
+// subnet there that is longer than root's route has it.
+static void promise(const route_table_t *t, uint32_t to) {
+    static const struct {
+        uint8_t first, from, to, prefix;    // the first two bytes, and the space's own prefix
+    } spaces[] = {{10, 0, 255, 8}, {172, 16, 31, 12}, {192, 168, 168, 16}, {100, 64, 127, 10},
+                  {169, 254, 254, 16}};
+    if (to >= 0xe0000000 && (to < 0xf0000000 || to == 0xffffffff))
+        return;
+    int best = -1, target = FW_WIFI;
+    for (unsigned k = 0; k < t->routes; k++) {
+        const route_t *r = &t->fixed[k];
+        if ((r->prefix == 0 || (r->to ^ to) >> (32 - r->prefix) == 0) && r->prefix > best) {
+            best = r->prefix;
+            target = r->target;
+        }
+    }
+    if (t->unread)
+        target = ROUTE_UNREACHABLE;
+    const route_net_t *w = &t->net[FW_WIFI];
+    unsigned second = w->address >> 16 & 255;
+    bool inside = false;
+    for (unsigned i = 0; i < 5; i++)
+        inside |= w->address >> 24 == spaces[i].first && second >= spaces[i].from &&
+                  second <= spaces[i].to && w->prefix >= spaces[i].prefix;
+    route_found_t f = route_find(t, to);
+    if (target != FW_WIFI && !(inside && w->prefix > best))
+        need(!(f.state == ROUTE_OK && f.interface == FW_WIFI));
+}
+
 static void check(const route_table_t *t, uint32_t to) {
     route_found_t f = route_find(t, to);
     first_t is = first(t, to);
-    if (route_ours(t, to) < FW_INTERFACES) {
-        need(f.state == ROUTE_OK && t->net[f.interface].address == to && !f.gateway);
+    promise(t, to);
+    if (t->net[FW_WG].up && to && t->net[FW_WG].address == to) {
+        need(route_ours(t, to) == FW_WG);
+        need(f.state == ROUTE_OK && f.interface == FW_WG && !f.gateway);
     } else if (to == UINT32_MAX || (to >= 0xe0000000 && to < 0xf0000000)) {
         need(f.interface == FW_WIFI && !f.gateway && (f.state == ROUTE_OK || f.state == ROUTE_DOWN));
     } else if (is.fixed >= 0) {
@@ -84,6 +125,7 @@ static void check(const route_table_t *t, uint32_t to) {
         if (f.state == ROUTE_OK) {
             const route_net_t *n = &t->net[r->target];
             need(f.interface == r->target && n->up && n->address);
+            need(!has(n, to) || !f.gateway);
             need(f.gateway ? f.gateway == (r->gateway ? r->gateway : n->gateway)
                            : has(n, to) || r->target != FW_WIFI);
         }
@@ -111,12 +153,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     route_table_t t = {0};
+    few = how >> 7;
     for (unsigned i = 0; i < FW_INTERFACES; i++)
         t.net[i] = (route_net_t){.up = how >> (1 + i) & 1, .address = take32(&data, &size),
                                  .gateway = how >> (3 + i) & 1 ? take32(&data, &size) : 0,
                                  .prefix = fuzz_byte(&data, &size) % 33};
     uint32_t to = take32(&data, &size);
-    if (route_load(&t, data, size)) {
+    if (few) {
+        while (size) {
+            route_t r = {.prefix = fuzz_byte(&data, &size) % 33};
+            uint8_t target = fuzz_byte(&data, &size) & 3;
+            r.to = take32(&data, &size) & prefix_mask(r.prefix);
+            r.target = target == 3 ? ROUTE_UNREACHABLE : target & 1;
+            r.gateway = target == 2 ? take32(&data, &size) : 0;
+            if (!route_put(&t, &r))
+                break;
+        }
+    } else if (route_load(&t, data, size)) {
         for (unsigned i = 0; i < t.routes; i++) {
             uint8_t b[ROUTE_LEN];
             route_save(&t.fixed[i], b);
@@ -129,7 +182,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     for (unsigned i = 0; i < t.routes; i++)
         check(&t, t.fixed[i].to | (to & ~prefix_mask(t.fixed[i].prefix)));
     for (unsigned i = 0; i < FW_INTERFACES; i++) {
+        check(&t, t.net[i].address);
         check(&t, t.net[i].address ^ 1);
+        check(&t, t.net[i].address ^ 128);
         uint32_t gateway = route_gateway(&t, i, to);
         need(!gateway || t.net[i].up);
     }

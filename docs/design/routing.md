@@ -55,8 +55,8 @@ Not wanted: forwarding between interfaces. The board stays an end point (`IP_FOR
   Private addresses that a network claims do go to it: a provider's servers with such addresses
   need a route of their own.
 - An interface without an address counts as down.
-- The board's own addresses are not looked up in the routes. If two interfaces have the same one, it
-  is the tunnel's. Broadcast (255.255.255.255) and multicast go over Wi-Fi, as today.
+- A tunnel's own address is the tunnel's whatever the routes, also if Wi-Fi is given the same one.
+  Wi-Fi's own is looked up like any other, as the network picks it. Broadcast (255.255.255.255) and multicast go over Wi-Fi, as today.
 
 The table is replaced as a whole under lwIP's lock, as it is read in interrupts. A lookup walks at
 most a dozen entries in RAM.
@@ -155,7 +155,8 @@ and an explicit policy of the filter's for `wg`.
 2. The longest route for the source is looked up. If it is a connected or static one to another
    interface, up or down, the packet is dropped. `unreachable` counts as another interface. A host in
    the subnet of the interface it came in on passes if that subnet is the longest, also when §3
-   doesn't count it.
+   doesn't count it. So a Wi-Fi network can still pass for a part of a tunnel's range: a rule of the
+   filter's that allows by address should name the interface too.
 3. The default route doesn't count in this, nor do prefixes of /1, which some providers write in its
    place. Otherwise SSH from behind the LAN's router would stop with a tunnel as default.
 4. DHCP passes, and so does what answers a socket tied to the interface it came in on: WireGuard's,
