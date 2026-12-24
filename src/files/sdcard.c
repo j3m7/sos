@@ -363,11 +363,13 @@ static bool card_wait_end(shell_t *sh, bool log) {
     return false;
 }
 
-// sdcard_short_wait_begin(): over what the SD specification gives a card for a read (100 ms), or to
-// finish a write before it (500 ms at most).
+// sdcard_short_wait_begin(): over what the SD specification gives a card for a read (100 ms).
 #define CARD_SHORT_WAIT_MS 1000
 
 void sdcard_short_wait_begin(void) {
+    // First, with the driver's usual time: a write it left open. The read would stop it, and a stop
+    // cut short counts as a write that failed, for a card that was only slow.
+    card_sync(&card);
     card_wait_begin(CARD_SHORT_WAIT_MS);
 }
 

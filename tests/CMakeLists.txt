@@ -3330,6 +3330,8 @@ if (TARGET wolfcrypt_host)
         a_raw_job_on_a_failed_card_begins_in_time
         another_card_put_in_after_a_failed_one_mounts
         a_recovery_that_meets_a_bad_block
+        a_short_wait_does_not_cut_an_open_write
+        a_short_wait_after_a_write_that_never_ends
         a_short_wait_on_a_card_that_sends_no_data
         a_short_wait_on_a_card_busy_for_good)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})

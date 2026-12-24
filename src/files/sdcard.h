@@ -47,7 +47,8 @@ bool sdcard_mounted(void);
 
 // Around a short read of the mounted card that nobody asked for (the message at a login): a card
 // that has failed keeps the caller about a second in all, not the driver's 2 s a wait and three
-// tries. Reads cut so fail as usual. Core 0, from the main loop; nothing else in between.
+// tries. Reads cut so fail as usual. A write still open is finished first, in its usual time.
+// Core 0, from the main loop; nothing else in between.
 void sdcard_short_wait_begin(void);
 void sdcard_short_wait_end(void);
 

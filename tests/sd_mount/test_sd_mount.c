@@ -135,6 +135,7 @@ static struct {
     uint32_t stall_ms;
     uint32_t slow_ms;                   // a card that is ready, and sends each data token, only
                                         // this long after each command (an emulator's choice)
+    uint32_t stop_busy_ms;              // a multi-block write's stop: busy this long after it
 } cfg;
 
 static struct {
@@ -154,6 +155,8 @@ static struct {
     uint32_t wr_sector;
     unsigned wr_n;
     uint8_t wr_buf[514];
+    bool multi;                         // a CMD25 goes on: over deselects, until its stop token
+    uint64_t busy_until_ns;             // DO low until then, deselected meanwhile or not
     unsigned cmds, reads, writes;       // commands taken; CMD17s; CMD24s
 } sd = { .baud = 100000 };
 
@@ -260,6 +263,11 @@ static void card_command(void) {
         sd.wr = 1;
         sd.wr_sector = arg;
         sd.wr_n = 0;
+    } else if (index == 25 && arg < CARD_SECTORS) {
+        sd.writes++;
+        r_byte(0x00);
+        sd.multi = true;
+        sd.wr_sector = arg;
     } else if (index == 17) {
         if (arg >= CARD_SECTORS) {
             fprintf(stderr, "the card: a read past the card's end (%lu)\n", (unsigned long)arg);
@@ -314,7 +322,7 @@ static uint8_t exchange(uint8_t tx) {
         rx = 0x00;
     else if (sd.out_i < sd.out_n)
         rx = now_ns >= sd.out_from_ns ? sd.out[sd.out_i++] : 0xFF;
-    else if (now_ns < sd.low_until_ns)
+    else if (now_ns < sd.low_until_ns || now_ns < sd.busy_until_ns)
         rx = 0x00;
     else
         rx = 0xFF;
@@ -326,9 +334,16 @@ static uint8_t exchange(uint8_t tx) {
         if (sd.wr_n == sizeof(sd.wr_buf)) {
             memcpy(disk + (size_t)sd.wr_sector * 512, sd.wr_buf, 512);
             sd.wr = 0;
+            sd.wr_sector++;             // CMD25: the next block's
             sd.r_n = sd.r_i = 0;
             r_byte(0xE5);
         }
+    } else if (sd.multi && !sd.n_cmd && tx == 0xFC) {   // CMD25: a block's start token
+        sd.wr = 2;
+        sd.wr_n = 0;
+    } else if (sd.multi && !sd.n_cmd && tx == 0xFD) {   // and its stop token
+        sd.multi = false;
+        sd.busy_until_ns = now_ns + (uint64_t)cfg.stop_busy_ms * 1000000ull;
     } else if (sd.n_cmd || (tx & 0xC0) == 0x40) {
         sd.cmd[sd.n_cmd++] = tx;
         if (sd.n_cmd == 6) {
@@ -1099,6 +1114,44 @@ static void short_wait_on(read_as_t as) {
     CHECK(!expired);
     CHECK_EQ(given_up, 1);              // and the log says so
 }
+// A write the driver left open (an upload going on at the login) on a card slow to finish it: the
+// short wait isn't the write's, which has the driver's usual time and is not taken for failed.
+TEST(a_short_wait_does_not_cut_an_open_write) {
+    plain_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    static uint8_t out[1024], in[512];
+    memset(out, 0xa5, sizeof(out));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, out));
+    CHECK(sd.multi);                    // open
+    cfg.stop_busy_ms = 1500;
+    pass_top();
+    sdcard_short_wait_begin();
+    CHECK(sdcard_volume_read(SB_SECTOR + 1001, 1, in));
+    sdcard_short_wait_end();
+    CHECK(!expired);
+    CHECK(!sd.multi);
+    CHECK(!memcmp(in, out, sizeof(in)));
+    CHECK(sdcard_volume_sync());
+    CHECK(sdcard_volume_write(SB_SECTOR + 1002, 2, out));
+    CHECK(sdcard_volume_sync());
+    CHECK_EQ(given_up, 0);
+}
+// ... and on one that never finishes it: no reset.
+TEST(a_short_wait_after_a_write_that_never_ends) {
+    plain_card();
+    run(BY_BOOT);
+    static uint8_t buf[1024];
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, buf));
+    cfg.stop_busy_ms = 3600 * 1000;
+    pass_top();
+    t0_ns = now_ns;
+    sdcard_short_wait_begin();
+    CHECK(!sdcard_volume_read(SB_SECTOR + 1001, 1, buf));
+    sdcard_short_wait_end();
+    trace("  held for %.1f ms\n", t_ms());
+    CHECK(!expired);
+}
 TEST(a_short_wait_on_a_card_that_sends_no_data) { short_wait_on(READ_NO_TOKEN); }
 TEST(a_short_wait_on_a_card_busy_for_good) { short_wait_on(READ_BUSY); }
 
@@ -1139,6 +1192,8 @@ int main(int argc, char **argv) {
     RUN(a_raw_job_on_a_failed_card_begins_in_time);
     RUN(another_card_put_in_after_a_failed_one_mounts);
     RUN(a_recovery_that_meets_a_bad_block);
+    RUN(a_short_wait_does_not_cut_an_open_write);
+    RUN(a_short_wait_after_a_write_that_never_ends);
     RUN(a_short_wait_on_a_card_that_sends_no_data);
     RUN(a_short_wait_on_a_card_busy_for_good);
     if (test_unknown_names())
