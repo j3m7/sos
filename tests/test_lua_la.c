@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lauxlib.h"
@@ -31,6 +32,20 @@ void sos_lua_match_tick(lua_State *L) {
 }
 
 static lua_State *L;
+
+// The state's allocator, with a full collection at the at-th growth from here on (0: none).
+static unsigned collect_at;
+
+static void *alloc(void *ud, void *p, size_t osize, size_t nsize) {
+    (void)ud;
+    if (nsize == 0) {
+        free(p);
+        return NULL;
+    }
+    if ((p == NULL || nsize > osize) && collect_at && --collect_at == 0)
+        return NULL;                    // Lua collects, then asks again
+    return realloc(p, nsize);
+}
 
 // Run `code`; its first result (or error) as text into out. True if it ran without error.
 static bool run(const char *code, char *out, size_t cap) {
@@ -637,8 +652,49 @@ TEST(floats_take_only_number_keys) {
     CHECK(strstr(out, "index outside floats of 3") != NULL);
 }
 
+// lu() with a collection at each place in turn: the same factors, or a missing row is named.
+TEST(lu_holds_through_a_collection) {
+    static const char *const kinds[] = {"local function row(i) local r = table.create(6) "
+        "for j = 1, 6 do r[j] = (i * i * 7 + j * j * j * 3 + i * j) % 11 + 0.5 end return r end ",
+        "local function row(i) local r = sos.la.floats(6) "
+        "for j = 1, 6 do r[j] = (i * i * 7 + j * j * j * 3 + i * j) % 11 + 0.5 end return r end "};
+    for (unsigned k = 0; k < 2; k++) {
+        char code[1024], out[256];
+        unsigned whole = 0;
+        for (unsigned at = 1; at <= 12; at++) {
+            snprintf(code, sizeof(code), "%s"
+                     "local a, b = setmetatable({}, {__mode = 'v'}), {} "
+                     "for i = 1, 6 do a[i] = row(i) b[i] = row(i) end "
+                     "local want = sos.la.lu(b, 6) "
+                     "local indx = {} "
+                     "collect_at(%u) local got = sos.la.lu(a, 6, indx) collect_at(0) "
+                     "for i = 1, 6 do if got[i] ~= want[i] then return 'indx ' .. i end end "
+                     "return true", kinds[k], at);
+            bool ok = run(code, out, sizeof(out));
+            collect_at = 0;
+            CHECK(ok ? !strcmp(out, "true") : strstr(out, "row 1 isn't") != NULL);
+            whole += ok;
+        }
+        CHECK(whole >= 6);
+    }
+}
+
+TEST(a_range_may_end_at_the_last_integer) {
+    RUN_OK("local m = math.maxinteger local d, v = {[m] = 5}, {[m] = 2} "
+           "sos.la.sub(d, m, m, 2, v) return d[m] == 1.0");
+    RUN_OK("local m = math.maxinteger local d, v = {}, {[m] = 2} "
+           "sos.la.comb(d, m, m, 3, v) return d[m] == 6.0");
+}
+
+static int l_collect_at(lua_State *l) {
+    collect_at = (unsigned)luaL_checkinteger(l, 1);
+    return 0;
+}
+
 TEST_MAIN(
-    L = luaL_newstate();
+    L = lua_newstate(alloc, NULL, 1);
+    lua_pushcfunction(L, l_collect_at);
+    lua_setglobal(L, "collect_at");
     luaL_requiref(L, "_G", luaopen_base, 1);
     luaL_requiref(L, "string", luaopen_string, 1);
     luaL_requiref(L, "table", luaopen_table, 1);
@@ -673,5 +729,7 @@ TEST_MAIN(
     RUN(mv_into_floats_computes_in_single_precision);
     RUN(mv_takes_eight_pairs_mixed_rows_and_empty_sums);
     RUN(mv_refuses_bad_arguments_and_stops);
+    RUN(lu_holds_through_a_collection);
+    RUN(a_range_may_end_at_the_last_integer);
     lua_close(L);
 )

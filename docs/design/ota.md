@@ -1,0 +1,339 @@
+# Updating the firmware over the network: design note
+
+Status (2026-12-23): **design only, no SOS code is built.** The slots, the trial, confirming and
+going back were tried on dev-3 with a small test image (§10). It rests on the code (main f589f70b),
+Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source (pico-bootrom-rp2350
+c6cdb17; file names below are its). One independent review is folded in. A figure marked *estimate*
+hasn't been measured. §10 has what was tried, and what is still open.
+
+## 1. The problem
+
+A board gets new firmware only over USB: `tools/flash.sh`, or a `.uf2` copied in BOOTSEL mode. A
+board on a shelf has to be fetched. `update` should install an image that is on the board's card,
+and a bad image must not leave a board that needs a cable.
+
+**Out of scope:**
+
+- **The Pico 2 W** (the user, 2026-12-23). Two slots in its 4 MB leave 2,024 KB each at most, and
+  its release image is 2,109 KB. Leaving out mail (1,924 KB) or building for size (1,807 KB)
+  would fit, but build options and features are in flux. It stays on USB. Nothing here stops it
+  from joining later: the code is the same, only the slots' size differs.
+- **Downloading.** Releases publish no image while the Wi-Fi driver's license is open
+  ([build-targets.md](build-targets.md) §6), so there is nothing to download yet. The image
+  arrives by SFTP, or by `fetch` from a server of your own.
+- **Rollback protection in OTP** ([decision 8](../security/decisions.md)). No step here writes OTP.
+
+## 2. Decisions
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Which boards | **Taken (user, 2026-12-23):** the Pico Plus 2 W only |
+| 2 | How | This note's: two slots and the boot ROM's "try before you buy"; no bootloader of our own |
+| 3 | Slot size | This note's: 4 MB each (§3) |
+| 4 | Who may update | This note's: root |
+| 5 | What confirms a new image | **Taken (user, 2026-12-23):** the image itself, once it is healthy (§6); `update keep` does it by hand |
+| 6 | Whose signature counts without secure boot | **Taken (user, 2026-12-23):** the key the running image is signed with (§8) |
+| 7 | Is the console needed | **Taken (user, 2026-12-23):** no, root over SSH is enough. Whoever has root's SSH key and the signing key can replace the firmware |
+
+## 3. Flash layout
+
+A partition table with an A/B pair. The stores stay where they are, counted from the end of flash
+(`src/core/flashlayout.h`), so a board keeps its settings, host key and root secret.
+
+| Offset | Size | What |
+|---|---|---|
+| `0x000000` | 64 KB | the partition table (its two 4 KB places), the rest unused |
+| `0x010000` | 4 MB | slot A |
+| `0x410000` | 4 MB | slot B |
+| `0x810000` | 12 KB | copies of two of the old image's sectors, and the update record (§6) |
+| `0x813000` | 7.9 MB | free |
+| `0xff7000` | 36 KB | the nine stores, as today |
+
+The Plus 2 W's release image is 2,116 KB (v0.2.0), about half a slot. The ROM maps a slot of up to
+4 MB with one address register, and the free space stays in one piece for something else
+([board-plus2w.md](board-plus2w.md) §10, question 6).
+
+The unpartitioned space keeps read and write permission for the bootloader: `tools/provision.sh`
+writes a configuration there.
+
+## 4. How an update runs
+
+1. `update install <file>` refuses during a trial (§6). It checks what it can from the file: its
+   size, that it is an image for this board and carrier that can confirm itself (§7), and its
+   signature's key (§8).
+2. It marks the saved first sector (§6) invalid, then erases the **first** sector of the idle
+   slot. From here that slot can't start.
+3. It writes everything but the first sector, a sector per pass of the main loop, setting the
+   trial flag on the way (§5). The first sector stays in RAM.
+4. It checks the image's hash and signature over the sector in RAM and the rest as read back
+   from flash, not over the file, which could have changed meanwhile.
+5. It writes the first sector last, and reads it back. It reads the trial flag back too: if it
+   isn't set, `update` stops here and erases the first sector again. The hash can't tell, since it
+   is taken with the flag clear, and the ROM would start such an image without a trial. A power
+   cut before this leaves the old image as it was.
+6. It writes the update record, does what `wdog_reboot()` does before a restart (the clock's mark,
+   the log, `fs_sync_for_reset()`), and restarts with the ROM's `FLASH_UPDATE` boot type, naming
+   the slot. The ROM starts the new image once, on trial.
+7. The new image confirms itself (§6). If it doesn't, the next reset, whatever caused it, starts
+   the old one.
+
+**Time.** 530 sectors at 44 to 50 ms an erase (measured on configuration saves, psram.md §8) is
+about 25 s, and programming adds up to 9 s at about 1 ms a page (*estimate*). Interrupts are off
+for one sector's erase at a time, as in a configuration save now. The SDK erases 64 KB blocks
+when it is given that much at once, which is faster overall but holds interrupts off longer: the
+sectors are erased one by one.
+
+**Memory.** Two 4 KB buffers on the heap (the sector being written, and the first sector held
+back), and two for confirming (§7). All in SRAM: `flashop.c` refuses to program from anywhere else,
+but it doesn't see what the ROM's own calls are given. Not the stack.
+
+## 5. One image for USB and for updates
+
+An image with the trial flag needs a `FLASH_UPDATE` boot, so an image for USB must not have it.
+Two builds aren't needed: picotool clears the flag before it hashes or signs
+(`bintool.cpp:667-674`, and the same when it verifies, `:996-1003`), so the signature is good
+with the flag set or clear. It has to be so, since the ROM clears the flag in flash on
+confirmation and the signature must still hold. So `update` sets the flag itself, bit 15 of the
+flags in the last image definition, and the same signed `sos.bin` serves both.
+
+SOS hashes its own image too, for `health full`'s `image` check. It must clear the flag in what it
+hashes, or the check fails during a trial.
+
+## 6. The trial
+
+The ROM starts a trial image with the watchdog set to 16.7 s, but `wdog_start()` replaces that
+with SOS's own 8 s and the main loop feeds it. So the ROM's limit is gone as soon as SOS is up,
+and **SOS needs a deadline of its own**: when it passes unconfirmed, the board restarts, into the
+old image. Crashes and hangs need nothing new, since every reset goes back.
+
+**Confirming:** on its own, once all of this holds:
+
+- the boot's health checks passed and the configuration loaded;
+- 60 s have gone by in the main loop;
+- if Wi-Fi is set up and SSH has a key: the board has joined and sshd listens.
+
+The deadline is 5 minutes. The cost: an update while the access point is down is undone, and has
+to be started again. `update keep` confirms by hand.
+
+**During a trial the other slot is the only way back**, since the ROM never starts a trial image
+in a normal boot (`varm_launch_image.c:213`). So:
+
+- `update install` is refused, and nothing writes to the other slot;
+- `update back` is only a restart;
+- `poweroff --halt` is refused: `wdog_halt()` feeds the watchdog for ever and never gets to the
+  deadline.
+
+**What may be written during a trial.** The old image must find its stores as it left them. A
+refusal in `settings_save()` isn't enough: `settings_init()` seals a plain record by another way,
+`config reset` erases, and `hostkey_get()`, `rootsecret_ensure()` and `keysector_scrub_retired()`
+write at boot. So the rule sits under all of them, where flash is written (`core/flashop.c`),
+and each store says who it is:
+
+| Store | On trial |
+|---|---|
+| configuration, features, SSH host key, root secret | refused. Commands say "on trial: run 'update keep' first"; what the boot wanted to save is used from RAM |
+| wrong passwords, reset history | written. Older firmware leaves a newer history format alone, but takes a newer format of the count for none: a release that changes that loses the count if it is undone |
+| the update record and the saved sector | written |
+
+After confirmation what was held back is done: the upgrade save, a host key's new format, and the
+system clock's "passed" (`clocks_poll()` saves it at 180 s; lost, the next boot would take the
+clock for failed). What an image writes to the card isn't covered: a release that changes a format
+there says so.
+
+**The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:
+
+1. It turns the **watchdog off**, and nothing turns it on again: `wdog_feed()` only reloads it. SOS
+   must call `watchdog_enable()` right after, whether the call worked or not, or the board runs
+   without a watchdog until its next restart. It does so even with nothing to confirm, so SOS
+   doesn't call it then.
+2. It rewrites the sector that holds the trial flag, with the flag clear. A power cut here leaves
+   the old image, whole.
+3. It erases the other slot's first sector, if the choice at boot marked it.
+
+So there is no moment without an image that starts, as long as the ROM's write in 2 is right (§7,
+Confirming). A cut between 2 and 3 can start the old image
+again, and the update is undone though it was confirmed.
+
+**Which image starts later.** SOS images carry no version, so the two are equal, and the ROM treats
+the slots differently (`varm_flash_boot.c:238-327`):
+
+| Updated | At confirmation | Normal boots after |
+|---|---|---|
+| slot B | slot A's first sector is erased | B, the only one |
+| slot A | nothing is erased | A, which wins a tie; B if A's hash or signature is bad |
+
+**`update back`, after confirmation.** Before confirming, SOS copies the other slot's first sector
+to `0x810000`, with its slot and the hash of its image. `update back` checks the slot's body and
+that copy against the hash, and the image as an install does (that it can confirm itself, §7, and
+its signature, §8), and refuses if anything is wrong. An image flashed over USB may know nothing
+of trials. Then it does what an install does, with the slot itself as the source: it erases the
+first sector, rewrites the sector that holds the trial flag with the flag set, writes the first
+sector from the copy, and restarts with `FLASH_UPDATE`.
+
+The flag is in the last block, and that block may cross into another sector: in v0.2.0's Plus image
+the flag is in the last sector but one. So the sector is found from the block, never taken as the
+image's last. It holds code or data as well, so `update back` first copies it to `0x811000`: after
+a power cut while it is rewritten, the next `update back` restores it from there.
+
+Restoring the first sector alone would not do: the flag is in the last block, and without it the
+ROM would start the older image for good, with nothing to go back to. The running image stays
+confirmed until the older one has confirmed itself. `update back` warns that an older image may
+not read settings saved since.
+
+**What a failed trial leaves behind.** The update record holds the version tried, its slot, and
+what became of it: written before the restart, completed at confirmation, and by the deadline just
+before it restarts. An image that runs from the other slot, and finds a record that doesn't say
+"confirmed" and hasn't been reported, logs that the update was undone, with the record's reason or
+else the reset's, and marks it reported. The fault record survives too: the ROM
+uses watchdog scratch 2 and 3 for the restart's parameters, but before the new image starts. A
+fault's addresses must be said to be the failed image's, or someone looks them up in the wrong
+listing; a panic's text already prints as "message from another build". An image older than this
+code says none of it.
+
+## 7. What changes in SOS
+
+- **Reads of the stores.** `settings.c`, `featstore.c`, `keysector.c`, `rootflash.c`,
+  `failflash.c` and `history_board.c` read flash at `XIP_BASE + offset`. Started from a slot, the
+  ROM maps only that slot there, and an access beyond it is a bus fault: the board wouldn't boot.
+  They read through the untranslated window (`0x1c000000`) instead, by one helper in
+  `flashlayout.h`. Without a partition table that address reads the same bytes, so this step goes
+  to both boards and can be merged and tested alone. Erases and programs take physical offsets
+  already.
+- **"Does the image reach my store?"** Each store compares `__flash_binary_end` with its own
+  offset. In a slot the question is whether the image fits its slot; `cmake/image-fits.cmake`
+  gets that limit for the Plus.
+- **The image's end.** `image_view()` (`fullcheck_board.c`), `bootkey` (`shell.c`) and
+  `statecheck_board.c` read up to 4 KB past the image, cut at the flash's size. In a nearly full
+  slot that faults: they cut at the slot's.
+- **What the image says it is.** A record like `SOS-VERSION=`,
+  `SOS-UPDATE=<board>/<carrier>/1`, for `update` to look for; the number says that it reads its
+  stores from a slot and confirms itself. An image for a Pico 2 W, or from before this, is refused.
+- **Confirming** goes through `flashop_run()`, but not as the SDK's `rom_explicit_buy()` does it.
+  **Called like that on a board with PSRAM, `explicit_buy()` returns 0 and leaves the new image
+  broken** (§10): the sector with the trial flag stays erased or half written. The SDK's PSRAM setup
+  (`psram_initialize_internal()`) sends its command and leaves the byte that comes back in the
+  QMI's receive queue. The ROM then reads every flash status one byte late, doesn't wait for the
+  erase, and programs a busy flash. So, from RAM, with interrupts off and core 1 stopped, as
+  `flash_range_erase()` does it:
+
+  1. copy the flag's sector to SRAM and clear the flag in the copy; clean the XIP cache (the
+     PSRAM's unwritten lines);
+  2. `connect_internal_flash()` and `flash_exit_xip()`, which empties the queue;
+  3. `explicit_buy()`;
+  4. `flash_start_xip()`, which flushes the cache (or the last block still reads with the flag set)
+     and sets the PSRAM up again; then the QSPI pads and window 0's registers as they were;
+  5. compare the sector with the copy and, if it is wrong, write it again from the copy;
+  6. `watchdog_enable()`.
+
+  **The ROM's return value says nothing about the sector**, so step 5 always runs. All six are one
+  section: the sector may hold code, so nothing that lies in flash runs before it reads right. That
+  rules out `memcmp()`, `psram_reinitialize()`, `watchdog_enable()` and SOS's wrapper around
+  `flash_range_program()`: the compare is a loop of its own, and the repair calls the SDK's
+  function, `__real_flash_range_program()`. The code, the stack and both 4 KB buffers (the copy, and
+  the ROM's own) are in SRAM, as the PSRAM is away from step 2 to step 4. If the ROM's write went
+  wrong in slot B, slot A may be erased already, and until step 5 is done no image starts. After it,
+  SOS checks the image's hash.
+- **`update`**, root only:
+
+  | Command | Does |
+  |---|---|
+  | `update` | the running slot and version, what the other slot holds, the trial and its time left |
+  | `update install <file>` | §4; refused during a trial |
+  | `update keep` | confirms now |
+  | `update back` | on trial: restarts into the old image. Else: tries the other slot's image (§6) |
+
+  Started from an image outside a slot (an older layout), it says that the board must be flashed
+  over USB once.
+
+## 8. Signatures
+
+With secure boot the ROM starts only an image signed with a key in OTP. Without it the ROM checks
+the hash at most, and anyone who can put a file in front of root could have it installed. So
+`update` checks the image's own signature (secp256k1 over the SHA-256) on every board:
+
+- **secure boot on:** the key's hash must be in a usable boot key slot, as `bootkey` checks now;
+- **secure boot off:** the key must be the one the running image is signed with. The first image,
+  over USB, decides; there is nothing to configure;
+- **an unsigned running image:** `update` accepts an image whose hash is right, and says that
+  nothing vouches for it.
+
+This needs wolfCrypt's Koblitz curves, off today (`HAVE_ECC_KOBLITZ`); their size and the time of
+a check are to be measured. A second, Ed25519 signature beside the image would avoid that, but it
+is one more file to make, copy and lose.
+
+**The signature must cover what runs.** It covers what the image's load map lists and the words of
+the block its HASH_DEF counts. `bootkey_image_hash()` takes any ranges inside the file, and with
+secure boot off the ROM also acts on items that aren't hashed: a second load map after the
+HASH_DEF would win. A file could then hold a signed part taken from a real image, and other code
+that starts. So `update` accepts one shape only, the one our build makes:
+
+- a loop of two blocks: the first within the first 4 KB, the second the signed image definition,
+  which ends the file;
+- in the second, in this order: IMAGE_TYPE, VECTOR_TABLE (the image's first byte), ENTRY_POINT
+  (equal to the table's first two words), one LOAD_MAP covering the image from its first byte to
+  the block without a gap, HASH_DEF, SIGNATURE, HASH_VALUE;
+- HASH_DEF counts every word before SIGNATURE.
+
+Anything else is refused. A test runs this on the `sos.bin` just built, so that a picotool that
+writes another shape is noticed; the shape of an unsigned build is still to be read.
+
+The parser reads a file from outside. `bootkey.c` has a fuzzer (`tests/fuzz_bootkey.c`); what is
+added for the signature, the shape and the trial flag joins it.
+
+## 9. Building and flashing over USB
+
+- **`tools/flash.sh`** writes `sos.bin` at the start of flash, over the partition table. For the
+  Plus it writes the table, the image to slot A, and blanks slot B's first sector, so that the
+  image just flashed is the one that starts. `picotool` must keep reaching a running board
+  (`-f`).
+- **Moving a board over** is that one USB flash. Settings, host key and root secret stay.
+- **Going back** to firmware from before this: load its `.bin` at the start of flash. That
+  overwrites the table, and the stores are still in place. **Not its `.uf2`:** the ROM would put
+  that in a slot, where old firmware faults on its first look at a store, at every boot.
+- **`.uf2` of new firmware:** the ROM puts it in the slot that isn't in use, if slot A's entry
+  accepts the `rp2350-arm-s` family. The `.uf2`'s extra RP2350-E10 block at `0x10ffff00` would fall
+  in the host key's first copy; an A3 or A4 ignores it (datasheet D.2.1).
+- **The table** is hashed. Signing it matters only with an OTP flag we don't set.
+
+## 10. Tried on dev-3
+
+On 2026-12-23, with a 62 KB test image that isn't SOS, in §3's layout, on an A4 without secure boot,
+with the PSRAM set up as SOS does. The board's flash was saved before and put back after.
+
+| Tried | Result |
+|---|---|
+| A trial that isn't confirmed | the ROM's watchdog (16.7 s) restarts the board, into the old slot |
+| Confirming as the SDK does, PSRAM set up (three times) | broken: once the board hung with its watchdog off, and was in BOOTSEL after it was plugged in again (why wasn't looked into); twice `explicit_buy()` returned 0 with the flag's sector erased or mostly so, and the other slot not erased though the ROM's flags said it was. After one of the two the board was reset, and the old image started |
+| The same, with only the receive queue emptied first | right, 154 ms |
+| The same, with only the clock divider set | broken: it returned 0 with the sector erased |
+| Confirming as in §7 (without the copy and the compare, and with the ROM's calls and `psram_reinitialize()` for step 4; core 1 in a loop in RAM, not stopped) | right each time, 57 ms into slot A, 99 ms into slot B (one erase more); a 64 KB pattern in the PSRAM intact |
+| Which slot after | as §6's table: confirming B erases A; confirming A leaves B, and A starts |
+| A hang after confirming, the watchdog on again | restarted, into the confirmed image |
+| `update back`'s rewriting | right from B into A and from A into B |
+| A reset at each stage of an install (4) and of going back (5) | the running image started every time |
+| A reset at 8 moments inside `explicit_buy()`, into slot B | up to 54 ms the old image started, from 58 ms the new one; always one of them |
+| `picotool load` at the start of flash, as `flash.sh` does | works, and overwrites the table; SOS starts |
+| `provision.sh`'s load, with the table in place | works |
+
+The resets were the chip's, not power cuts: the flash finished what it was doing. **Still open:** a
+real power cut during an erase or a program, §7's steps 4 and 5 as written there, putting the flag's
+sector back from `0x811000`, B starting when A's hash is bad, `picotool load -p`, the A2, and secure
+boot. dev-3 has none, and dev-1, which has, is a Pico 2 W: the ROM's part of §8 stays untested until
+there is a secured Plus.
+
+`rom_reboot()` never restarts with a delay of 0 (RP2350-E30): always pass one.
+
+## 11. Steps
+
+Each is a pull request that leaves `main` working.
+
+| # | What | Done when |
+|---|---|---|
+| 0 | §10's experiments | done, 2026-12-23 |
+| 1 | the stores read through the untranslated window | both boards keep their settings and host key |
+| 2 | the partition table, `flash.sh`, the size limit, `update` (status only) | dev-3 runs from slot A, and from slot B, with its settings; smoke passes |
+| 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
+| 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
+
+Steps 2 to 4 are merged together or behind a build option: between 3 and 4 an update would have
+no way back.

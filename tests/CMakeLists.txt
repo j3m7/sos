@@ -2406,6 +2406,8 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     if (SOS_FUZZ)
         target_link_libraries(fuzz_json PRIVATE lua_host)
     endif()
+    sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
+    sos_fuzz_use(lua_la LINK lua_host)
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
