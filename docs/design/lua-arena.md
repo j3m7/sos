@@ -436,18 +436,22 @@ script stuck in C ended 10 s after Ctrl-C.
 ## 6. What it doesn't cover
 
 - **Not a security boundary.** Lua's C code runs privileged and could turn the MPU off. This
-  catches bugs; it does not hold code that is trying to get out. Running core 1 unprivileged or
-  in the non-secure state would, and is a different size of project (§12).
+  catches bugs; it does not hold code that is trying to get out, and what such code did could
+  outlast the reset, as privileged code can write the flash. Running core 1 unprivileged or in the
+  non-secure state would hold it, and is a different size of project (§12).
 - **Reads.** A stray read of core 0's memory succeeds. #1442 would have run exactly as it did
   until the bus fault; §5.6 is what would have kept the board up.
 - **Reads and writes inside the script's own memory.** An index that stays inside the arena
   reads or damages the script's own data. The arena is not cleared at the start, so such a read
   can return bytes an earlier user of the memory left there, as today. The host tests under ASan
   and MSan are the tool for these.
-- **Peripherals.** A stray write to a peripheral register is not caught (one to the pool through
-  its uncached address, 0x15000000, is: `core1_mpu.c` covers it). They are far from where a
+- **Peripherals and DMA.** A stray write to a peripheral register is not caught, and the MPU checks
+  only core 1's own accesses, not a DMA transfer's (a write to the pool through its uncached
+  address, 0x15000000, is caught: `core1_mpu.c` covers it). They are far from where a
   script's pointers live.
-- **§5.4's section and the script's SRAM block** are writable by design.
+- **§5.4's section and the script's SRAM block** are writable by design. What core 0 reads there is
+  checked for safety, not for truth: a damaged heartbeat, for one, can put off the hard stop, up to
+  the 60 s limit, or beyond it if it looks like a prompt waiting for a line.
 - **The Pico 2 W**, by decision.
 
 ## 7. Costs
