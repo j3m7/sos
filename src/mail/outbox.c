@@ -493,13 +493,19 @@ static bool gone(const fs_cred_t *who, const char *eml) {
 
 static const char *eml_left = "the message's copy in /var/mail/_out couldn't be removed";
 
-// The mark made (emptied if there). The handle on its own frame (noinline), off its callers'.
+// The mark made (emptied if there) and on the card when this returns, one from an earlier attempt
+// too: it may be as new. A heap too short for the commit leaves it for the group's (ext4.md §16).
+// The handle on its own frame (noinline), off its callers'.
 static __attribute__((noinline)) fs_err_t make_mark(const fs_cred_t *who, const char *mark) {
     fs_file_t f;
     fs_err_t err = fs_open(&f, who, mark, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
-    if (err == FS_OK)
-        err = fs_close(&f);
-    return err;
+    if (err != FS_OK)
+        return err;
+    err = fs_sync(&f);
+    fs_err_t closed = fs_close(&f);
+    if (err == FS_NOMEM)                    // again: a commit that ran out partway left the card
+        err = fs_sync_all();                // read-only, and this says so
+    return err == FS_OK || err == FS_NOMEM ? closed : err;
 }
 
 bool outbox_mark_inflight(const fs_cred_t *who, outbox_env_t *env, const char *draft_path) {
@@ -507,10 +513,8 @@ bool outbox_mark_inflight(const fs_cred_t *who, outbox_env_t *env, const char *d
     if (!mark_path(draft_path, mark, sizeof(mark)))
         return false;
     env->mark_before = there(who, mark);
-    if (!env->mark_before && make_mark(who, mark) != FS_OK)
-        return false;
-    env->mark_made = true;
-    return true;
+    env->mark_made = true;                  // even if the next fails: the settle removes it
+    return make_mark(who, mark) == FS_OK;
 }
 
 // The draft is still the one built (size and time as at the build): false if edited since. The
@@ -551,6 +555,8 @@ const char *outbox_settle(const fs_cred_t *who, const outbox_env_t *env, const c
             (void)fs_remove(who, mark);     // this attempt's: nothing went out
         return gone(who, env->eml) ? NULL : eml_left;
     case SMTP_MAYBE_SENT: {
+        if (env->mark_made && there(who, mark))
+            return NULL;                    // on the card since before the message went out
         err = make_mark(who, mark);
         return err == FS_OK ? NULL : "the draft couldn't be marked";
     }
