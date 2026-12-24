@@ -605,6 +605,7 @@ fake_conn_t *fake_connect(uint32_t ip, uint16_t port) {
         return NULL;
     struct tcp_pcb *pcb = new_pcb(c);
     pcb->remote_ip.addr = ip;
+    pcb->local_ip.addr = lwip_ntohl(0x0a000001);
     pcb->remote_port = port;
     pcb->mss = client_mss;
     pcb->snd_wnd_max = client_wnd;

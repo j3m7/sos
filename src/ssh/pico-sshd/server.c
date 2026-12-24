@@ -2701,6 +2701,20 @@ err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t
 }
 
 
+bool ssh_session_ends(const ssh_session_t *ss, uint32_t *client, uint32_t *ours)
+{
+	cyw43_arch_lwip_begin();                /* as above */
+	bool there = ss->cstate == CS_CONNECT && ss->client;
+	if (there) {
+		*client = lwip_ntohl(ip_2_ip4(&ss->client->remote_ip)->addr);
+		*ours = lwip_ntohl(ip_2_ip4(&ss->client->local_ip)->addr);
+	}
+	cyw43_arch_lwip_end();
+
+	return there;
+}
+
+
 err_t ssh_session_disconnect(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss ? ss->server : NULL;
