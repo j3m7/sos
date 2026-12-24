@@ -437,6 +437,9 @@ is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
 
 - **Output:** it sends Lua's own output (`lua_writestring`) to the output ring buffer
   (`sos_lua_write()`), since stdio isn't usable on core 1.
+- **Integers to text** (`lua_integer2str`, for `tostring`, `..`, `table.concat`, `print`): by
+  `lua_inttext.c`, which is faster than `snprintf` and leaves more of the flash cache to the rest
+  of the loop. `string.format` and floats still go through `snprintf`.
 - **Errors:** scripts get errors back as return values, so Lua's own error printing is
   dropped.
 - **C stack:** it limits nested C calls (`LUAI_MAXCCALLS` 20) to fit core 1's stack. Only
