@@ -24,6 +24,9 @@
 
 #include "fs_own.h"
 #include "test.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 
 #define DRAFTS "/var/mail/_drafts/t1"
 #define OUT    "/var/mail/_out/t1"
@@ -579,7 +582,71 @@ TEST(the_send_goes_as_its_cred) {
     CHECK(!exists(CONF_DRAFT) && !exists(CONF_DRAFT ".maybe") && !exists(env.eml));
 }
 
+#ifdef SOS_EXT4_TWIN_TEST
+// The power goes while the server's answer is awaited, or just after "sent" is settled: the draft
+// that comes back has its mark (#1578).
+static void cut_after_a_send(bool settled) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    fs_mem_ext4_record();
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
+    unsigned marked = fs_mem_ext4_recorded();
+    CHECK(marked > 0);
+    printf("  the mark: %u card writes before the message goes out\n", marked);
+    CHECK_EQ(send_built(), SMTP_S_READY);
+    CHECK_EQ(srv.messages, 1);
+    if (settled) {
+        CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+        CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_SENT, false) == NULL);
+        CHECK(!exists(DRAFT));
+        CHECK_EQ(fs_sync_all(), FS_OK);
+    }
+    unsigned n = fs_mem_ext4_recorded();
+    for (unsigned k = marked; k <= n; k++) {
+        fs_mem_ext4_cut(k);
+        CHECK(!exists(DRAFT) || outbox_maybe_sent(&FS_USER, DRAFT));
+    }
+    CHECK_EQ(exists(DRAFT), !settled);
+}
+
+TEST(a_cut_while_the_answer_is_awaited_leaves_the_mark) {
+    cut_after_a_send(false);
+}
+
+TEST(a_cut_after_sent_leaves_no_unmarked_draft) {
+    cut_after_a_send(true);
+}
+#else
+
+// The mark can't reach the card: not sent. A heap too short for the commit is no reason not to.
+TEST(a_mark_that_does_not_reach_the_card) {
+    fresh_card();
+    write_file(DRAFT, draft, sizeof(draft) - 1);
+    CHECK_EQ(build(NULL), OUTBOX_DONE);
+    fs_mem_fail(FS_MEM_SYNC, 1, FS_IO);
+    CHECK(!outbox_mark_inflight(&FS_USER, &env, DRAFT));
+    fs_mem_fail(FS_MEM_SYNC, 0, FS_OK);
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_NOT_SENT, false) == NULL);
+    CHECK(exists(DRAFT) && !outbox_maybe_sent(&FS_USER, DRAFT));
+    fs_mem_fail(FS_MEM_SYNC, 1, FS_NOMEM);
+    CHECK(outbox_mark_inflight(&FS_USER, &env, DRAFT));
+    fs_mem_fail(FS_MEM_SYNC, 0, FS_OK);
+    CHECK(outbox_maybe_sent(&FS_USER, DRAFT));
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_ROFS);       // "maybe sent": the mark is there, nothing to write
+    CHECK(outbox_settle(&FS_USER, &env, DRAFT, SMTP_MAYBE_SENT, false) == NULL);
+    fs_mem_fail(FS_MEM_OPEN, 0, FS_OK);
+    CHECK(outbox_maybe_sent(&FS_USER, DRAFT));
+}
+#endif
+
 TEST_MAIN(
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(a_cut_while_the_answer_is_awaited_leaves_the_mark);
+    RUN(a_cut_after_sent_leaves_no_unmarked_draft);
+#else
+    RUN(a_mark_that_does_not_reach_the_card);
+#endif
     RUN(a_build);
     RUN(a_big_body_in_bounded_steps);
     RUN(drafts_it_refuses);
