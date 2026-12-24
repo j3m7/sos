@@ -1,0 +1,10 @@
+<¤:me!u@h JOIN #sos
+:irc 332 me #sos :topic
+:irc 353 me = #sos :@a b c
+:irc 366 me #sos :End
+:a!u@h PRIVMSG #sos :hi all
+:a!u@h PRIVMSG #sos :ACTION waves
+
+hello all::a!u@h NICK :z
+:z!u@h KICK #sos me :out
+:b!u@h QUIT :x

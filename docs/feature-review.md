@@ -345,6 +345,30 @@ Keep one SSH session open beside the console.
 5. **[ssh]** `/quit`; **[console]** Ctrl-C.
    You should see: both back at the shell prompt.
 
+`irc` is the same with the rest of the world. These steps use an IRC server of yours on the
+network (any small one; `-p` when it has no certificate the board trusts) and a second client on
+it, in the channel `#review`.
+
+6. **[ssh]** `irc -p -n review1 <server>`
+   You should see: a full screen with `connecting`, then `-!- logged in: /join #channel, /help`.
+7. `/join #review`, then a line of text
+   You should see: `#review` at the bottom, who is there, and your line in the other client.
+8. In the other client: a line with a colour, one over 200 characters, and a message to `review1`
+   alone.
+   You should see: the first in plain text, the second wrapped, the third as `*<nick>* ...`.
+9. Ctrl-O, Enter on the other person; type a line; PgUp, PgDn; `/me waves`
+   You should see: the list of conversations; your line reaches only that person; the lines
+   scroll; `* review1 waves` in the other client.
+10. `mem` in another session, then `/quit bye`, then `mem` again
+    You should see: `irc` among the heap's users while it runs and at 0 after; the shell's screen as
+    it was; `bye` in the other client.
+11. `irc -p -n review1 <server>`, `/join #review`, then close the SSH client's window.
+    You should see: `review1` leaves in the other client within a few seconds.
+12. As a user with a home on the card: `irc setup`, answer with that server, `no` for TLS and the
+    nickname `review2`; then `irc show`, `irc`, `/quit`, `irc forget`, `irc`
+    You should see: the settings; a connection without another word; `settings removed`; then
+    `not set up`.
+
 ## 7. Wi-Fi
 
 1. **[console]** `wifi`
@@ -1176,12 +1200,12 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 
 1. **[host]** `just features`
    You should see: `cache ok: unknown boards and carriers, and MAIL or HTTPD with none, are
-   refused`, 20 combinations built into `build-features/<name>`, no warnings, and their sizes
+   refused`, 21 combinations built into `build-features/<name>`, no warnings, and their sizes
    (2026-12-23): about 2.08 MB of code for the full image, 1.86 MB without Lua. It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
    -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF
-   -DSOS_FEATURE_WIREGUARD=OFF &&
+   -DSOS_FEATURE_WIREGUARD=OFF -DSOS_FEATURE_IRC=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
@@ -1193,8 +1217,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD)`.
-5. `lua`, `mail`, `httpd`, `wg`
+   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD IRC)`.
+5. `lua`, `mail`, `httpd`, `wg`, `irc`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
    You should see: the card's files, the pager, the card mounted again, `sd check`'s report of
