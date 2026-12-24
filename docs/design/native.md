@@ -438,7 +438,8 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
   loaded); constants longer than the data; a GOT that isn't whole entries of 8 bytes; a sum that
   overflows;
 - a `data_alignment` that isn't a power of two up to 4096, or its offset not below it. The data region
-  starts on the MPU's 32 bytes, and the data at the first address in it with the asked offset;
+  starts on the MPU's 32 bytes, and the constants at the first address in it from which the data after
+  them gets the asked offset;
 - no room for all of it, the stack and the tables included; a file that shrank while it was read.
 
 **The constants can be written**, by their own program only. The format would let them go with the code
