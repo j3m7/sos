@@ -56,6 +56,15 @@ main loop, which feeds it on every pass; if the loop stops coming round for `SOS
 Nothing blocks the loop for long: Wi-Fi connects in the background and console questions
 (`setup`, passwords) wait for input without stopping it.
 
+- A mount waits at most 7 s for a card that has stopped answering (`sd: the card kept the board
+  waiting 7 s: not waited for any longer`), so that such a card doesn't reset the board, at boot
+  above all. While it stays in, the log writer's retry holds the loop for up to those 7 s once a
+  minute. The log then has a line for each read that failed, not that the mount did: take the
+  card out.
+- A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
+  reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
+  runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
+  Unplug the board for some seconds, or take the card out and put it in again.
 - After a watchdog reset the boot log shows `last reset: watchdog timeout` and `uptime`
   appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count.
 - A hard fault (bad memory access, undefined instruction, stack overflow, on either core) or

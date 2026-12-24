@@ -391,8 +391,37 @@ static void write_recovered(void) {
     write_time.failing = false;
 }
 static bool write_late(void) { return write_time.failing && !write_left(); }
-// `timeout`, or what is left of the allowance.
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): a limit on what a card may keep a caller waiting, set
+// by sd_wait_budget(). Two bounds, both of `ms`: the time since the last progress, and the sum of
+// the waits that failed. One that ended well costs nothing, however late: a long mount may have many.
+static struct {
+    uint32_t ms, left, since;  // ms 0: no limit
+    bool cut;                  // the wait going on has less than its own timeout
+    bool spent;                // one like that failed
+} budget;
+
+void sd_wait_budget(uint32_t ms) {
+    budget.ms = budget.left = ms;
+    budget.since = millis();
+    budget.cut = budget.spent = false;
+}
+void sd_wait_progress(void) { budget.since = millis(); }
+bool sd_wait_spent(void) { return budget.spent; }
+static void wait_done(uint32_t start, bool ok) {
+    if (ok || !budget.ms) return;
+    if (budget.cut) budget.spent = true;
+    const uint32_t waited = millis() - start;
+    budget.left -= waited < budget.left ? waited : budget.left;
+}
+// `timeout`, or what is left of the write's allowance or of the budget.
 static uint32_t wait_limit(uint32_t timeout) {
+    if (budget.ms) {
+        const uint32_t gone = millis() - budget.since;
+        const uint32_t still = gone < budget.ms ? budget.ms - gone : 0;
+        const uint32_t most = still < budget.left ? still : budget.left;
+        budget.cut = timeout > most;
+        if (budget.cut) timeout = most;
+    }
     if (!write_time.failing) return timeout;
     const uint32_t left = write_left();
     return timeout < left ? timeout : left;
@@ -418,6 +447,7 @@ static bool sd_wait_ready(sd_card_t *sd_card_p, uint32_t timeout) {
     do {
         resp = sd_spi_write_read(sd_card_p, 0xFF);
     } while (resp != 0xFF && millis() - start < timeout);
+    wait_done(start, resp == 0xFF);  // Changed by SOS
     /* Checking for 0xFF provides a little extra margin to 
     make sure that DO has gone high and stayed there.
     (the alternative is to accept the first non-zero byte) */
@@ -800,9 +830,11 @@ static bool sd_wait_token(sd_card_t *sd_card_p, uint8_t token) {
     const uint32_t timeout = wait_limit(sd_timeouts.sd_command);  // Changed by SOS
     do {
         if (token == sd_spi_read(sd_card_p)) {
+            wait_done(start, true);  // Changed by SOS
             return true;
         }
     } while (millis() - start < timeout);
+    wait_done(start, false);  // Changed by SOS
 
     DBG_PRINTF("sd_wait_token: timeout\n");
     return false;
@@ -1971,9 +2003,10 @@ static block_dev_err_t sd_init_medium(sd_card_t *sd_card_p) {
      * The host repeatedly issues ACMD41 until this bit is set to "0".
      */
     uint32_t start = millis();
+    const uint32_t timeout = wait_limit(sd_timeouts.sd_command);  // Changed by SOS
     do {
         status = sd_cmd(sd_card_p, ACMD41_SD_SEND_OP_COND, arg, true, &response);
-    } while (response & R1_IDLE_STATE && millis() - start < sd_timeouts.sd_command);
+    } while (response & R1_IDLE_STATE && millis() - start < timeout);
     // Initialization complete: ACMD41 successful
     if ((SD_BLOCK_DEVICE_ERROR_NONE != status) || (0x00 != response)) {
         sd_card_p->state.card_type = CARD_UNKNOWN;

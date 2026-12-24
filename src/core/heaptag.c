@@ -30,6 +30,7 @@ static atomic_size_t bulk_fallbacks;
 #pragma weak psheap_ready
 #pragma weak psheap_owns
 #pragma weak psheap_alloc
+#pragma weak psheap_alloc_top
 #pragma weak psheap_free
 #pragma weak psheap_usable
 #pragma weak psheap_resize_in_place
@@ -345,6 +346,15 @@ void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n) {
         (beyond_sram(n) || !room_for(n)))
         return NULL;
     return heap_realloc(tag, p, n);
+}
+
+void *heap_alloc_psram_top(heap_tag_t tag, size_t n) {
+    if (allowed(tag, HEAP_BULK) != HEAP_BULK || !ps_ready())
+        return NULL;
+    void *p = psheap_alloc_top(n);
+    if (p)
+        grew(tag, HEAP_POOL_PSRAM, psheap_usable(p));
+    return p;
 }
 
 bool heap_pool_ready(heap_pool_t pool) {
