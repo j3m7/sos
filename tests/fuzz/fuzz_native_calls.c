@@ -54,9 +54,24 @@ static fs_err_t c_set_mode(const fs_cred_t *who, const char *path, unsigned mode
     return check(who, path, fs_mem_backend.set_mode(who, path, mode));
 }
 
+// The top and the protected directories are root's; anyone may write in /pub.
+static void layout(void) {
+    (void)fs_set_mode(&FS_SYSTEM, "/", 0755);
+    (void)fs_mkdir(&FS_SYSTEM, "/sys");
+    (void)fs_mkdir(&FS_SYSTEM, "/var");
+    (void)fs_mkdir(&FS_SYSTEM, "/var/conf");
+    (void)fs_mkdir(&FS_SYSTEM, "/pub");
+    (void)fs_set_mode(&FS_SYSTEM, "/pub", 0777);
+}
+
+// Another card, with handles of the last one perhaps still open.
 static void card(void) {
     fs_mem_reset();
     fs_mem_set_capacity(CAPACITY);
+    layout();
+}
+
+static void start(void) {
     checked = fs_mem_backend;
     checked.open = c_open;
     checked.mkdir = c_mkdir;
@@ -64,12 +79,7 @@ static void card(void) {
     checked.replace = c_replace;
     checked.set_mode = c_set_mode;
     fs_init(&checked);
-    (void)fs_set_mode(&FS_SYSTEM, "/", 0755);
-    (void)fs_mkdir(&FS_SYSTEM, "/sys");
-    (void)fs_mkdir(&FS_SYSTEM, "/var");
-    (void)fs_mkdir(&FS_SYSTEM, "/var/conf");
-    (void)fs_mkdir(&FS_SYSTEM, "/pub");
-    (void)fs_set_mode(&FS_SYSTEM, "/pub", 0777);
+    card();
 }
 
 static uint32_t word(const uint8_t **data, size_t *size) {
@@ -86,21 +96,35 @@ static uint32_t word(const uint8_t **data, size_t *size) {
 int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     static native_calls_t c;
     static uint8_t room[SOS_IO_MAX + GUARD];
-    card();
+    start();
     if (!native_calls_begin(&c, &USER, "/pub"))
         abort();
     while (size) {
         uint8_t op = fuzz_byte(&in, &size);
         if (op == 0xFF) {                       // the card is changed, or the next write fails
-            if (fuzz_byte(&in, &size) & 1)
-                fs_mem_reset();
-            else
-                fs_mem_fail(FS_MEM_WRITE, 1, FS_IO);
+            static const fs_mem_op_t FAIL[] = { FS_MEM_WRITE, FS_MEM_SET_MODE, FS_MEM_REMOVE,
+                                                FS_MEM_SEEK, FS_MEM_READDIR, FS_MEM_CLOSE };
+            static const char *const TAKEN[] = { "/pub/a", "/pub/b" };
+            uint8_t what = fuzz_byte(&in, &size);
+            if (what < 6)
+                fs_mem_fail(FAIL[what], 1, FS_IO);
+            else if (what < 8)
+                (void)fs_remove(&FS_ROOT, TAKEN[what - 6]);     // from its reader too
+            else if (what == 8)
+                card();
             continue;
         }
         native_req_t req = { .number = op < 0xF0 ? op % 24 : word(&in, &size) };
         for (int i = 0; i < 4; i++)
             req.arg[i] = word(&in, &size);
+        // Flags worth having, more often than chance gives them.
+        static const uint32_t FLAGS[] = {
+            SOS_O_WRONLY | SOS_O_CREAT, SOS_O_RDWR | SOS_O_CREAT | SOS_O_TRUNC,
+            SOS_O_RDWR | SOS_O_APPEND, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_APPEND,
+            SOS_O_RDWR | SOS_O_CREAT | SOS_O_EXCL, SOS_O_WRONLY | SOS_O_TRUNC,
+        };
+        if (req.number == SOS_CALL_OPEN && req.arg[0] >= 4 && req.arg[0] < 10)
+            req.arg[0] = FLAGS[req.arg[0] - 4];
         uint8_t n = fuzz_byte(&in, &size);
         req.len = n < 0xF0 ? n : word(&in, &size);
         memset(room, 0xA5, sizeof room);

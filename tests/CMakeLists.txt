@@ -3398,6 +3398,7 @@ sos_split_test(mail_sync_ext4 test_mail_sync_ext4
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
+sos_ext4_twin(test_native_calls)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
 # A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card

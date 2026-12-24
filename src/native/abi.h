@@ -38,10 +38,10 @@ enum {
 };
 
 #define SOS_FD_FIRST 3
-#define SOS_IO_MAX   4096u              // the most a read or a write moves
+#define SOS_IO_MAX   4096u              // the most one read, write or readdir moves: more is cut to it
 #define SOS_PATH_MAX 255u               // a path's bytes
 
-// open()
+// open(). Any other bit is refused: a library drops those it adds itself (O_LARGEFILE, O_CLOEXEC).
 #define SOS_O_RDONLY 00000u
 #define SOS_O_WRONLY 00001u
 #define SOS_O_RDWR   00002u
@@ -70,18 +70,19 @@ typedef struct {
     uint32_t uid, gid;
 } sos_stat_t;
 
-_Static_assert(sizeof(sos_stat_t) == 40, "a promise to programs");
+#define SOS_STAT_V1 40u                 // its first form: less room than this is refused
+_Static_assert(sizeof(sos_stat_t) == SOS_STAT_V1, "a promise to programs");
 
-// What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), the name with
-// its zero byte in it. A buffer under SOS_DIRENT_MAX is refused.
+// What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
+// with a zero byte `name_at` bytes from its start (new fields come before the name). There is no
+// inode number: stat has it. A buffer under SOS_DIRENT_MAX is refused.
 typedef struct {
     uint16_t bytes;
+    uint8_t name_at;
     uint8_t kind;                       // SOS_DT_*
-    uint8_t zero;
-    char name[];
 } sos_dirent_t;
 
-#define SOS_DIRENT_MAX 260u
+#define SOS_DIRENT_MAX 320u             // room for the longest name, and for fields to come
 enum { SOS_DT_OTHER = 0, SOS_DT_DIR = 4, SOS_DT_REG = 8, SOS_DT_LNK = 10 };
 
 enum {

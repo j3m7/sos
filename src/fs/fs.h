@@ -252,7 +252,7 @@ fs_err_t fs_seek(fs_file_t *f, uint64_t pos);   // past the end of a written fil
 uint64_t fs_tell(const fs_file_t *f);           // 0 on a stale handle, as fs_size()
 uint64_t fs_size(const fs_file_t *f);
 fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id);
-// What fs_stat() says, of the open file, with no name: right after a rename too. The size counts what
+// What fs_stat() says, of the open file and not of its path, with no name. The size counts what
 // this handle wrote; the time is the card's, which a write moves at the close.
 fs_err_t fs_fstat(const fs_file_t *f, fs_stat_t *st);
 // At the position. Over ext4 a cut that would free more than 1 MB is FS_INVAL (#1297): lwext4

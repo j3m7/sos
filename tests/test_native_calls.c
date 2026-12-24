@@ -177,7 +177,42 @@ TEST(modes) {
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "/etc", 0777, 0), -SOS_EACCES);
 }
 
-// The mode couldn't be set: no file is left with another.
+// A path that ends in a slash or a dot names a directory.
+TEST(endings) {
+    setup();
+    put("a", "A");
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d/", 0755, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "a/", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_STAT, "a/", 48, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_STAT, "a/.", 48, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "a/", SOS_F_OK, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_CHMOD, "a/", 0600, 0), -SOS_ENOTDIR);
+    CHECK_EQ(c_open("a/", SOS_O_RDONLY, 0), -SOS_ENOTDIR);
+    CHECK_EQ(c_open("new/", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EISDIR);
+    CHECK_EQ(c_open("new/", SOS_O_RDONLY, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_ACCESS, "new", SOS_F_OK, 0), -SOS_ENOENT);
+    CHECK_EQ(c_open("d/", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    CHECK_EQ(c_open("/", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    CHECK_EQ(c_open("d", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0644), -SOS_EEXIST);
+    CHECK_EQ(c_rename("a", "b/"), -SOS_ENOTDIR);
+    CHECK_EQ(c_rename("a/", "b"), -SOS_ENOTDIR);
+    CHECK_EQ(c_rename("d", "."), -SOS_EINVAL);
+    CHECK_EQ(c_rename("d/", "e/"), 0);
+    CHECK_EQ(c_stat("e/").mode, SOS_S_IFDIR | 0755);
+    CHECK_EQ(c_stat("e/..").ino, c_stat(".").ino);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "e/.", 0755, 0), -SOS_EEXIST);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "f/.", 0755, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "a/.", 0755, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "e/.", 0, 0), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "a/", 0, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "e/", 0, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "x..", 0755, 0), 0);       // a name that only looks like it
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "x..", 0, 0), 0);
+    CHECK(holds("nothere/../a", "A"));                          // ".." is text
+}
+
+// The mode couldn't be set: no file is left with another. If it can't be removed either, nobody but
+// its owner can open it.
 TEST(a_failed_mode_leaves_nothing) {
     setup();
     fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
@@ -188,6 +223,10 @@ TEST(a_failed_mode_leaves_nothing) {
     fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
     CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0711, 0), -SOS_EIO);
     CHECK_EQ(on_path(SOS_CALL_ACCESS, "d", SOS_F_OK, 0), -SOS_ENOENT);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_IO);
+    CHECK_EQ(c_open("n", SOS_O_WRONLY | SOS_O_CREAT, 0644), -SOS_EIO);
+    CHECK_EQ(c_stat("n").mode, SOS_S_IFREG | 0600);
 }
 
 TEST(positions) {
@@ -306,7 +345,7 @@ TEST(stat_and_fstat) {
     CHECK_EQ(st.mode, SOS_S_IFREG | 0600);
     CHECK_EQ(st.uid, 1000);
     CHECK_EQ(data[sizeof st], 0xAA);
-    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, sizeof st - 1, 0, 0, 0), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_STAT_V1 - 1, 0, 0, 0), -SOS_EINVAL);
     CHECK_EQ(ans.len, 0);
     CHECK_EQ(serve(SOS_CALL_FSTAT, 9, sizeof st, 0, 0, 0), -SOS_EBADF);
     c_close(fd);
@@ -374,11 +413,10 @@ TEST(directories) {
     CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), 1);
     CHECK_EQ(on_path(SOS_CALL_OPENDIR, "/", 0, 0), -SOS_EMFILE);
     CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_DIRENT_MAX - 1, 0, 0, 0), -SOS_EINVAL);
-    CHECK_EQ(serve(SOS_CALL_READDIR, 0, SOS_IO_MAX + 1, 0, 0, 0), -SOS_EINVAL);
     int seen = 0, calls = 0;
     int32_t n;
     memset(data, 0xAA, sizeof data);
-    while ((n = serve(SOS_CALL_READDIR, 0, SOS_IO_MAX, 0, 0, 0)) > 0) {
+    while ((n = serve(SOS_CALL_READDIR, 0, 0xFFFFFFFFu, 0, 0, 0)) > 0) {
         calls++;
         CHECK_EQ(ans.len, n);
         for (int32_t at = 0; at < n;) {
@@ -386,8 +424,8 @@ TEST(directories) {
             memcpy(&e, data + at, sizeof e);
             CHECK_EQ(e.bytes, 8);
             CHECK_EQ(e.kind, SOS_DT_REG);
-            CHECK_EQ(e.zero, 0);
-            CHECK(!memcmp(data + at + 4, "f", 1) && !data[at + 7]);
+            CHECK_EQ(e.name_at, 4);
+            CHECK(data[at + e.name_at] == 'f' && !data[at + 7]);
             seen++;
             at += e.bytes ? e.bytes : n;
         }
@@ -415,6 +453,14 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_RENAME, 2, 0, 0, 0, 2), -SOS_ENOENT);
     CHECK_EQ(serve(SOS_CALL_RENAME, 0, 0, 0, 0, 2), -SOS_ENOENT);
     CHECK_EQ(serve(SOS_CALL_READ, 3, SOS_IO_MAX + 1, 0, 0, 0), -SOS_EBADF);      // open to write
+    // More than a call moves: cut to it, as C has it.
+    memset(data, 'q', sizeof data);
+    CHECK_EQ(serve(SOS_CALL_WRITE, 3, 0, 0, 0, SOS_IO_MAX), SOS_IO_MAX);
+    CHECK_EQ(serve(SOS_CALL_WRITE, 3, 0, 0, 0, SOS_IO_MAX), SOS_IO_MAX);
+    c_close(3);
+    memset(data, 'a', SOS_PATH_MAX);
+    CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
+    CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(14, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(23, 0, 0, 0, 0, 0), -SOS_ENOSYS);
@@ -458,6 +504,7 @@ TEST(a_reader_that_lost_its_file) {
     CHECK_EQ(c_read(fd, 5), 5);
     CHECK_EQ(fs_remove(&FS_ROOT, "/home/a"), FS_OK);
     CHECK_EQ(c_read(fd, 5), -SOS_ESTALE);
+    CHECK_EQ(c_lseek(fd, 0, SOS_SEEK_END), -SOS_ESTALE);
     CHECK_EQ(serve(SOS_CALL_FSTAT, (uint32_t)fd, SOS_IO_MAX, 0, 0, 0), -SOS_ESTALE);
     CHECK_EQ(c_close(fd), 0);
 }
@@ -494,6 +541,7 @@ TEST_MAIN(
     RUN(write_and_read_back);
     RUN(open_flags);
     RUN(modes);
+    RUN(endings);
     RUN(a_failed_mode_leaves_nothing);
     RUN(positions);
     RUN(append_writes_at_the_end);

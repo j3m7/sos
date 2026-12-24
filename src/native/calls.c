@@ -54,8 +54,22 @@ static native_dir_t *dir_of(native_calls_t *c, uint32_t n) {
     return n < NATIVE_DIRS && c->dirs[n].open ? &c->dirs[n] : NULL;
 }
 
-// The path in data[0..len) made absolute in `out`: 0, or an error's number.
-static int32_t path_in(const native_calls_t *c, const uint8_t *data, uint32_t len, char *out) {
+// How a path ends as the program wrote it. path_resolve() drops it, but a path that ends in a slash
+// or a dot names a directory and nothing else.
+typedef enum { END_NAME, END_SLASH, END_DOT } ending_t;
+
+static ending_t ending_of(const char *path, uint32_t len) {
+    if (path[len - 1] == '/')
+        return END_SLASH;
+    const char *last = strrchr(path, '/');
+    last = last ? last + 1 : path;
+    return !strcmp(last, ".") || !strcmp(last, "..") ? END_DOT : END_NAME;
+}
+
+// The path in data[0..len) made absolute in `out`: 0, or an error's number. "x/../a" is "a" even
+// where there is no x: ".." is taken off as text, as the shell's paths are.
+static int32_t path_in(const native_calls_t *c, const uint8_t *data, uint32_t len, char *out,
+                       ending_t *end) {
     char path[SOS_PATH_MAX + 1];
     if (len > SOS_PATH_MAX)
         return SOS_ENAMETOOLONG;
@@ -65,26 +79,26 @@ static int32_t path_in(const native_calls_t *c, const uint8_t *data, uint32_t le
         return SOS_EINVAL;
     memcpy(path, data, len);
     path[len] = 0;
+    *end = ending_of(path, len);
     return path_resolve(c->cwd, path, out, NATIVE_PATH) ? 0 : SOS_ENAMETOOLONG;
 }
 
-// The mode a create asked for, under the mask, and the flag that makes it private from the start.
-static unsigned made_mode(uint32_t mode, unsigned most) {
-    return mode & most & ~FS_UMASK;
-}
-
-static unsigned private_flag(unsigned mode) {
-    return mode & 077 ? 0 : FS_O_PRIVATE;
+// What is at c->path, for a path that ends as `end`: an error too when it must be a directory and isn't.
+static fs_err_t stat_as(const native_calls_t *c, ending_t end, fs_stat_t *st) {
+    fs_err_t err = fs_stat(&c->who, c->path, st);
+    return err == FS_OK && end != END_NAME && st->kind != FS_KIND_DIR ? FS_NOTDIR : err;
 }
 
 // A new file at c->path, open in *n, with its mode. FS_EXIST when there is one.
 static fs_err_t file_make(native_calls_t *c, native_file_t *n, unsigned access, uint32_t asked) {
-    unsigned mode = made_mode(asked, 0777), private = private_flag(mode);
-    fs_err_t err = fs_open(&n->f, &c->who, c->path, access | FS_O_CREATE | FS_O_EXCL | private);
-    if (err != FS_OK || mode == (private ? FS_MODE_FILE_PRIVATE : FS_MODE_FILE))
+    unsigned mode = asked & 0777 & ~FS_UMASK;
+    fs_err_t err = fs_open(&n->f, &c->who, c->path,
+                           access | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err != FS_OK || mode == FS_MODE_FILE_PRIVATE)
         return err;
+    // Private first, so that a failure or a power cut in between never leaves it open to more.
     err = fs_set_mode(&c->who, c->path, mode);
-    if (err != FS_OK) {                 // no file with a mode nobody asked for
+    if (err != FS_OK) {
         (void)fs_close(&n->f);
         (void)fs_remove(&c->who, c->path);
     }
@@ -101,13 +115,19 @@ static fs_err_t file_there(native_calls_t *c, native_file_t *n, unsigned access,
     return err == FS_OK ? fs_open(&n->f, &c->who, c->path, access | FS_O_CREATE | FS_O_TRUNC) : err;
 }
 
-static int32_t do_open(native_calls_t *c, uint32_t flags, uint32_t mode) {
+static int32_t do_open(native_calls_t *c, ending_t end, uint32_t flags, uint32_t mode) {
     static const uint8_t access_of[] = { FS_O_READ, FS_O_WRITE, FS_O_READ | FS_O_WRITE };
     uint32_t way = flags & 3;
     if (flags & ~(3u | SOS_O_CREAT | SOS_O_EXCL | SOS_O_TRUNC | SOS_O_APPEND) || way == 3 ||
         ((flags & SOS_O_EXCL) && !(flags & SOS_O_CREAT)) ||
         ((flags & (SOS_O_TRUNC | SOS_O_APPEND)) && way == SOS_O_RDONLY))
         return -SOS_EINVAL;
+    if (end != END_NAME) {              // a directory's, which isn't opened as a file, nor made here
+        fs_stat_t st;
+        fs_err_t there = stat_as(c, end, &st);
+        return there == FS_OK || (there == FS_NOENT && (flags & SOS_O_CREAT)) ? -SOS_EISDIR
+                                                                             : -native_errno(there);
+    }
     int i = 0;
     while (i < NATIVE_FILES && c->files[i].open)
         i++;
@@ -118,6 +138,8 @@ static int32_t do_open(native_calls_t *c, uint32_t flags, uint32_t mode) {
     fs_err_t err = FS_EXIST;
     if (flags & SOS_O_CREAT)
         err = file_make(c, n, access_of[way], mode);
+    if (err == FS_ISDIR && (flags & SOS_O_EXCL))
+        err = FS_EXIST;
     if (err == FS_EXIST && !(flags & SOS_O_EXCL))
         err = file_there(c, n, access_of[way], flags & SOS_O_TRUNC);
     if (err != FS_OK)
@@ -127,15 +149,11 @@ static int32_t do_open(native_calls_t *c, uint32_t flags, uint32_t mode) {
     return SOS_FD_FIRST + i;
 }
 
-// The size as it is now. fs_size() says 0 for a handle that has ended, so whether it has is asked
-// first, the cheap way; a reader that lost its file is told so, not that the card is gone.
+// The size as it is now. Not fs_size(): it says 0 for a handle that has ended, without an error.
 static fs_err_t size_of(const native_file_t *n, int64_t *size) {
-    fs_id_t id;
     fs_stat_t st;
-    fs_err_t err = fs_file_id(&n->f, &id);
-    if (err == FS_STALE)
-        err = fs_fstat(&n->f, &st);
-    *size = (int64_t)fs_size(&n->f);
+    fs_err_t err = fs_fstat(&n->f, &st);
+    *size = (int64_t)st.size;
     return err;
 }
 
@@ -215,7 +233,8 @@ static int32_t give_stat(fs_err_t err, const fs_stat_t *st, uint32_t room, uint8
                   : st->kind == FS_KIND_LINK ? SOS_S_IFLNK : 0;
     sos_stat_t out;
     memset(&out, 0, sizeof out);
-    out.bytes = sizeof out;
+    uint32_t give = room < sizeof out ? room : (uint32_t)sizeof out;
+    out.bytes = give;
     out.mode = kind | st->mode;
     out.size = st->size;
     out.mtime = st->mtime;
@@ -223,19 +242,19 @@ static int32_t give_stat(fs_err_t err, const fs_stat_t *st, uint32_t room, uint8
     out.gen = st->id.gen;
     out.uid = st->uid;
     out.gid = st->gid;
-    // A program made for a later firmware gives more room than this one fills.
-    if (room < sizeof out)
+    // A program made for another firmware has room for less than this one knows, or for more.
+    if (room < SOS_STAT_V1)
         return -SOS_EINVAL;
-    memcpy(data, &out, sizeof out);
-    *len = sizeof out;
-    return (int32_t)sizeof out;
+    memcpy(data, &out, give);
+    *len = give;
+    return (int32_t)give;
 }
 
-static int32_t do_access(const native_calls_t *c, uint32_t want) {
+static int32_t do_access(const native_calls_t *c, ending_t end, uint32_t want) {
     if (want & ~(SOS_R_OK | SOS_W_OK | SOS_X_OK))
         return -SOS_EINVAL;
     fs_stat_t st;
-    fs_err_t err = fs_stat(&c->who, c->path, &st);
+    fs_err_t err = stat_as(c, end, &st);
     if (err == FS_OK && want &&
         !fs_access_ok(&c->who, st.uid, st.gid, st.mode, st.kind == FS_KIND_DIR, want))
         err = FS_ACCES;
@@ -243,18 +262,31 @@ static int32_t do_access(const native_calls_t *c, uint32_t want) {
 }
 
 // The layer removes a file or an empty directory; C has a call for each.
-static int32_t do_remove(const native_calls_t *c, bool dir) {
+static int32_t do_remove(const native_calls_t *c, ending_t end, bool dir) {
     fs_stat_t st;
-    fs_err_t err = fs_stat(&c->who, c->path, &st);
+    fs_err_t err = stat_as(c, end, &st);
     if (err == FS_OK && (st.kind == FS_KIND_DIR) != dir)
         err = dir ? FS_NOTDIR : FS_ISDIR;
+    if (err == FS_OK && end == END_DOT)     // "d/." isn't a name d could be removed by
+        err = FS_INVAL;
     return -native_errno(err == FS_OK ? fs_remove(&c->who, c->path) : err);
 }
 
-static int32_t do_mkdir(const native_calls_t *c, uint32_t asked) {
-    unsigned mode = made_mode(asked, 01777), private = private_flag(mode);
-    fs_err_t err = fs_mkdir_flags(&c->who, c->path, private);
-    if (err == FS_OK && mode != (private ? FS_MODE_DIR_PRIVATE : FS_MODE_DIR)) {
+static int32_t do_chmod(const native_calls_t *c, ending_t end, uint32_t mode) {
+    fs_stat_t st;
+    fs_err_t err = stat_as(c, end, &st);
+    return -native_errno(err == FS_OK ? fs_set_mode(&c->who, c->path, mode) : err);
+}
+
+static int32_t do_mkdir(const native_calls_t *c, ending_t end, uint32_t asked) {
+    unsigned mode = asked & 01777 & ~FS_UMASK;
+    fs_stat_t st;
+    if (end == END_DOT) {               // never a new name: it is there, or its directory isn't
+        fs_err_t there = stat_as(c, end, &st);
+        return there == FS_OK ? -SOS_EEXIST : -native_errno(there);
+    }
+    fs_err_t err = fs_mkdir_flags(&c->who, c->path, FS_O_PRIVATE);      // as file_make()
+    if (err == FS_OK && mode != FS_MODE_DIR_PRIVATE) {
         err = fs_set_mode(&c->who, c->path, mode);
         if (err != FS_OK)
             (void)fs_remove(&c->who, c->path);
@@ -277,6 +309,7 @@ static int32_t do_opendir(native_calls_t *c) {
 static int32_t do_readdir(native_dir_t *d, uint32_t room, uint8_t *data, uint32_t *len) {
     if (room < SOS_DIRENT_MAX)
         return -SOS_EINVAL;
+    room = room < SOS_IO_MAX ? room : SOS_IO_MAX;
     uint32_t at = 0;
     for (int k = 0; k < DIRENTS_MAX && room - at >= SOS_DIRENT_MAX; k++) {
         fs_stat_t st;
@@ -289,6 +322,7 @@ static int32_t do_readdir(native_dir_t *d, uint32_t room, uint8_t *data, uint32_
         uint32_t bytes = (uint32_t)(sizeof(sos_dirent_t) + name + 3) & ~3u;
         sos_dirent_t head = {
             .bytes = (uint16_t)bytes,
+            .name_at = sizeof head,
             .kind = st.kind == FS_KIND_DIR  ? SOS_DT_DIR
                   : st.kind == FS_KIND_FILE ? SOS_DT_REG
                   : st.kind == FS_KIND_LINK ? SOS_DT_LNK : SOS_DT_OTHER,
@@ -305,29 +339,38 @@ static int32_t do_readdir(native_dir_t *d, uint32_t room, uint8_t *data, uint32_
 static int32_t do_rename(native_calls_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
     if (first > len)
         return -SOS_EINVAL;
-    int32_t e = path_in(c, data, first, c->path);
+    ending_t from, to;
+    int32_t e = path_in(c, data, first, c->path, &from);
     if (!e)
-        e = path_in(c, data + first, len - first, c->path2);
-    return e ? -e : -native_errno(fs_rename(&c->who, c->path, c->path2, FS_RENAME_REPLACE));
+        e = path_in(c, data + first, len - first, c->path2, &to);
+    if (e)
+        return -e;
+    if (from == END_DOT || to == END_DOT)
+        return -SOS_EINVAL;
+    fs_stat_t st;
+    fs_err_t err = stat_as(c, from == END_NAME ? to : from, &st);       // either slash: a directory moves
+    return -native_errno(err == FS_OK ? fs_rename(&c->who, c->path, c->path2, FS_RENAME_REPLACE)
+                                      : err);
 }
 
 // The calls that name one path.
 static int32_t by_path(native_calls_t *c, const native_req_t *req, uint8_t *data, uint32_t *len) {
     const uint32_t *arg = req->arg;
-    int32_t e = path_in(c, data, req->len, c->path);
+    ending_t end;
+    int32_t e = path_in(c, data, req->len, c->path, &end);
     if (e)
         return -e;
     switch (req->number) {
-    case SOS_CALL_OPEN:    return do_open(c, arg[0], arg[1]);
-    case SOS_CALL_ACCESS:  return do_access(c, arg[0]);
-    case SOS_CALL_UNLINK:  return do_remove(c, false);
-    case SOS_CALL_RMDIR:   return do_remove(c, true);
-    case SOS_CALL_MKDIR:   return do_mkdir(c, arg[0]);
-    case SOS_CALL_CHMOD:   return -native_errno(fs_set_mode(&c->who, c->path, arg[0]));
+    case SOS_CALL_OPEN:    return do_open(c, end, arg[0], arg[1]);
+    case SOS_CALL_ACCESS:  return do_access(c, end, arg[0]);
+    case SOS_CALL_UNLINK:  return do_remove(c, end, false);
+    case SOS_CALL_RMDIR:   return do_remove(c, end, true);
+    case SOS_CALL_MKDIR:   return do_mkdir(c, end, arg[0]);
+    case SOS_CALL_CHMOD:   return do_chmod(c, end, arg[0]);
     case SOS_CALL_OPENDIR: return do_opendir(c);
     default: {                          // SOS_CALL_STAT
         fs_stat_t st;
-        fs_err_t err = fs_stat(&c->who, c->path, &st);
+        fs_err_t err = stat_as(c, end, &st);
         return give_stat(err, &st, arg[0], data, len);
     }
     }
@@ -345,7 +388,7 @@ static int32_t by_file(native_calls_t *c, const native_req_t *req, uint8_t *data
         return -native_errno(fs_close(&n->f));
     case SOS_CALL_READ:
         return !(n->f.flags & FS_O_READ) ? -SOS_EBADF
-             : arg[1] > SOS_IO_MAX       ? -SOS_EINVAL : do_read(n, arg[1], data, len);
+             : do_read(n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, len);
     case SOS_CALL_LSEEK:
         return do_lseek(n, arg, data, len);
     default: {                          // SOS_CALL_FSTAT
@@ -364,7 +407,7 @@ static int32_t by_dir(native_calls_t *c, const native_req_t *req, uint8_t *data,
         d->open = false;
         return -native_errno(fs_closedir(&d->d));
     }
-    return req->arg[1] > SOS_IO_MAX ? -SOS_EINVAL : do_readdir(d, req->arg[1], data, len);
+    return do_readdir(d, req->arg[1], data, len);
 }
 
 bool native_calls_serve(native_calls_t *c, const native_req_t *req, uint8_t *data,
