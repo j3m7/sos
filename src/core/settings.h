@@ -102,6 +102,9 @@ const char *settings_take_away(settings_change_fn fn, void *arg, bool *held);
 
 // Is a console password set?
 bool settings_console_has_password(void);
+// There may be one: the record that would hold it couldn't be opened now. Nobody gets in as if there
+// were none.
+bool settings_console_password_unknown(void);
 // Set and save it. NULL, or why not: the one before still counts. Takes a few hundred milliseconds
 // (the slow derivation).
 const char *settings_console_set_password(const char *password);

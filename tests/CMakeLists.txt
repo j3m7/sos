@@ -1514,6 +1514,12 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_setstore PRIVATE wolfcrypt_host)
     add_test(NAME setstore COMMAND test_setstore)
 
+    # src/core/flashslot.c: rewriting a sector.
+    add_executable(test_flashslot test_flashslot.c ${SOS_ROOT}/src/core/flashslot.c)
+    target_include_directories(test_flashslot BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/flash ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    add_test(NAME flashslot COMMAND test_flashslot)
+
     # src/core/settings.c: the one way to save, over the real records, sealing and flash writing.
     add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
         ${SOS_ROOT}/src/core/setstore.c ${SOS_ROOT}/src/core/settab.c

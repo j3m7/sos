@@ -1898,8 +1898,7 @@ static int console_check_step(void) {
 // must not be open because of that: it stays locked, with only the commands that deal with it.
 static const char *console_no_keys(void) {
     if (rootsource_ok())
-        // There is a password, or there may be: nobody gets in as if there were none.
-        return settings_persistent() && settings_record(SETREC_IDENTITY, NULL) == SETREC_UNTRIED
+        return settings_console_password_unknown()
                    ? "the saved settings couldn't be opened, the console password among them.\n"
                      "`health` shows the checks' results, `reboot` tries again."
                    : NULL;

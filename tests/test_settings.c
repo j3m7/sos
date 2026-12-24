@@ -79,8 +79,11 @@ bool timesync_clock_set(void) { return false; }
 uint64_t time_us_64(void) { return 0; }
 void panic(const char *fmt, ...) { (void)fmt; abort(); }
 
+static bool no_root;
 static bool root(void *ctx, uint8_t out[KEYPROV_ROOT_LEN]) {
     (void)ctx;
+    if (no_root)
+        return false;
     memset(out, 0x5a, KEYPROV_ROOT_LEN);
     return true;
 }
@@ -581,6 +584,53 @@ TEST(reset) {
     CHECK_EQ(settings_network()->policies, 0);
 }
 
+// The power is cut at any write of `config reset`: the board is the old owner's as before, with their
+// password, or nobody's. Never open with their settings. A second reset finishes it.
+TEST(reset_is_cut) {
+    uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
+    unsigned kept = 0, gone = 0;
+    for (unsigned cut = 0; cut < 8; cut++) {
+        setup();
+        CHECK(!settings_console_set_password("the old password"));
+        CHECK(!settings_network_change(open_wg, &one));
+        memcpy(before, settings_owner_secret(), sizeof(before));
+        power = cut;
+        CHECK(settings_reset() == (cut >= 6));
+        restart();
+        if (settings_has_owner_secret()) {
+            kept++;
+            CHECK_MEM(settings_owner_secret(), before, sizeof(before));
+            CHECK(password_is("the old password"));
+        } else {
+            gone++;
+            CHECK(settings()->rtc_offset == 0 && !settings_network()->policies);
+            CHECK(!settings_console_has_password() && !settings_console_password_unknown());
+        }
+        CHECK(settings_reset());
+        restart();
+        CHECK(!settings_has_owner_secret() && !settings_set(rtc_offset, 2));
+    }
+    CHECK(kept == 2 && gone == 6);
+}
+
+// An identity that can't be opened now may hold a password: the console mustn't be open meanwhile.
+TEST(a_password_that_cannot_be_read) {
+    setup();
+    CHECK(!settings_console_password_unknown());
+    CHECK(!settings_console_set_password("the old password"));
+    no_root = true;
+    restart();
+    CHECK(settings_console_password_unknown() && !settings_console_has_password());
+    CHECK(settings_set(rtc_offset, 2) && settings_setup_begin());
+    no_root = false;
+    restart();
+    CHECK(!settings_console_password_unknown() && password_is("the old password"));
+    sector(SETREC_IDENTITY, 0)[60] ^= 1;                // damaged isn't unread: a new owner may come
+    sector(SETREC_IDENTITY, 1)[60] ^= 1;
+    restart();
+    CHECK(!settings_console_password_unknown());
+}
+
 // Provisioned, but the earlier owner's identity stayed, damaged.
 static void provision_beside(const char *name, const char *pw, bool damaged) {
     static uint8_t old[2][SETREC_SECTOR];
@@ -727,4 +777,5 @@ TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread)
           RUN(provisioning_is_cut); RUN(an_unsealed_record_beside_an_identity);
           RUN(provisioned_but_no_random_numbers); RUN(on_trial_nothing_is_written);
           RUN(old_contents); RUN(damage); RUN(newer);
-          RUN(leftovers_without_an_identity); RUN(setup_is_cancelled); RUN(reset);)
+          RUN(leftovers_without_an_identity); RUN(setup_is_cancelled); RUN(reset);
+          RUN(reset_is_cut); RUN(a_password_that_cannot_be_read);)

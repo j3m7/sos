@@ -362,6 +362,10 @@ bool settings_console_has_password(void) {
     return me.console_iterations != 0;
 }
 
+bool settings_console_password_unknown(void) {
+    return persistent && !provisioned && identity_rec.status == SETREC_UNTRIED;
+}
+
 // The password's verifier, into id.
 static const char *put_password(settings_identity_t *id, void *arg) {
     const char *password = arg;

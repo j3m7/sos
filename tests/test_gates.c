@@ -657,7 +657,7 @@ static int visit_flash(const char *path, const struct stat *st, int type, struct
         known |= !strcmp(flash_writers[i], rel);
     bool writes = count_in(code, "flash_range_erase(") || count_in(code, "flash_range_program(") ||
                   count_in(code, "flashslot_write(");
-    bool names = count_in(code, "SETREC_SECTOR_FROM_END(") || count_in(code, "FLASHOP_CONFIG");
+    bool names = count_in(code, "SECTOR_FROM_END(") || count_in(code, "FLASHOP_CONFIG");
     if (known != writes || names != !strcmp(rel, "core/settings.c"))
         printf("    %s writes flash, or names the settings' sectors\n", rel);
     CHECK_EQ(known, writes);
