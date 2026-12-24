@@ -119,6 +119,27 @@ its settings are gone by then: provisioning wipes one.
 encrypted. Its layout stays the same for good, so that any firmware can tell "newer" from "damaged".
 After it comes a list of fields, as today.
 
+**How a copy is known to be good.** As today, by two checks:
+
+- **A checksum** (CRC-32) in each copy, over the header and the contents as they are stored. It finds
+  damage: a torn write, a worn sector, a flipped bit. It needs no key, so even a board that can't open
+  a record can tell whether it is whole. It doesn't stop anyone who changes the record on purpose.
+- **The seal** (16 bytes, AES-GCM) covers the same bytes and can only be made with this board's key. It
+  finds a changed record, one from another board, and one put in another record's place. A provisioned
+  record is unsealed until its first boot, so until then it has the checksum only.
+
+Both are checked on both copies at boot, before a copy is used to repair the other, and in `health`,
+which names the bad one. Each copy is also **read back and checked right after it is written**, the
+first before the second is touched:
+
+| The check after writing fails for | Then |
+|---|---|
+| the first copy | the second still has the old state: it is not touched, the save fails, and the first is written again from it |
+| the second copy | the save counts, `health` warns, and the next boot repairs it |
+
+If a sector stays bad, `health` shows an error and later saves are refused: writing over the only
+good copy would risk everything at a power cut.
+
 **Two identical copies.** A save writes copy 1, then copy 2, in the same call. If one is known to be
 bad, that one goes first.
 
@@ -178,12 +199,11 @@ it.
    one).
 2. `fn` changes a copy, taken from the heap for the moment (up to 2.8 KB), and the bounds are
    checked.
-3. Both copies in flash are written. Then the change takes effect.
+3. Both copies in flash are written and checked. Then the change takes effect.
 
 If anything fails, nothing has changed, neither in flash nor in use. **Except for turning off and
 taking away:** `wg off`, `httpd off`, a removed key or user take effect at once even if they can't
-be saved, and the command says that they come back with a restart. If only the second copy fails,
-the save counts, `health` warns, and the next boot repairs it.
+be saved, and the command says that they come back with a restart. What a failed write leaves is in §5.
 
 **Commands that do more than save**, such as `user add` (a home on the card) or `group add` (a
 number that files then carry), must ask question 1 before they start. They get a flag beside
