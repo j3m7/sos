@@ -129,10 +129,10 @@ HTTP's start returns with the status, the reason and the headers in the payload 
 language takes them before it asks for the first piece, which overwrites them; so a download is several
 calls, not one.
 
-**What stays in `lua_core1.c`:** the bindings with their argument checks and messages, the time zone
-(it asks core 0 nothing), the hook and the running thread, the libraries, `require`'s search, the timers' table, loading and running, the errors'
-texts, `sos.fault`. An HTTP body kept in memory grows in Lua's buffer, piece by piece, so its loop is
-Lua's; the loop to a file isn't.
+**What stays in `lua_core1.c`:** the bindings with their argument checks and messages, the time zone (it
+asks core 0 nothing), the hook and the running thread, the libraries, `require`'s search, the timers'
+table, loading and running, the errors' texts, `sos.fault`. An HTTP body kept in memory grows in Lua's
+buffer, piece by piece, so its loop is Lua's; the loop to a file isn't.
 
 **Two places need care**
 
