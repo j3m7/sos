@@ -3153,8 +3153,9 @@ if (TARGET wolfcrypt_host)
         a_long_recovery_is_not_cut
         a_long_recovery_with_stalls_is_not_cut
         the_card_dies_in_the_owners_step
-        a_scan_of_a_failed_card_begins_in_time
+        a_job_on_the_volume_of_a_failed_card_is_refused_in_time
         a_raw_job_on_a_failed_card_begins_in_time
+        another_card_put_in_after_a_failed_one_mounts
         a_recovery_that_meets_a_bad_block)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()

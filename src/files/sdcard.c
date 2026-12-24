@@ -327,13 +327,13 @@ static void card_wait_progress(void) {
 }
 
 // The end of it: said and logged when the card used it up, though a mount may have come through
-// (its last part, the owners' step, then met a card that no longer answers).
-static void card_wait_end(shell_t *sh, bool log) {
+// (its last part, the owners' step, then met a card that no longer answers). False then.
+static bool card_wait_end(shell_t *sh, bool log) {
     bool spent = sd_wait_spent();
     sd_wait_budget(0);
     wait_limited = false;
     if (!spent)
-        return;
+        return true;
     if (sh)
         shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
                       CARD_WAIT_MS / 1000);
@@ -341,6 +341,7 @@ static void card_wait_end(shell_t *sh, bool log) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                "sd: the card kept the board waiting %u s: not waited for any longer",
                CARD_WAIT_MS / 1000);
+    return false;
 }
 
 // The card through the driver itself, as the library's glue did it (its glue.c, deleted with
@@ -1213,6 +1214,8 @@ static bool mount_in_time(shell_t *sh) {
         else if (!quiet)
             sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                    "sd: mount failed: %s (%d)", why.words, why.code);
+        if (why.code == EIO)                        // as in mount(): the next try starts the card
+            card.state.m_Status |= STA_NOINIT;
         return false;
     }
     if (m == FS_MOUNT_REFUSED) {
@@ -1253,7 +1256,10 @@ static bool mount(shell_t *sh) {
         return false;                       // (and a card job's waits on core 1 have no limit)
     card_wait_begin();
     bool ok = mount_in_time(sh);
-    card_wait_end(sh, ok || !quiet);
+    // A card that didn't answer is started afresh at the next try: it may be another one by then,
+    // which card detect would have told, on a board that has it.
+    if (!card_wait_end(sh, ok || !quiet) && !ok)
+        card.state.m_Status |= STA_NOINIT;
     return ok;
 }
 
@@ -2623,11 +2629,13 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     const char *no = NULL;
     if (mode == SDCARD_HOLD_VOLUME) {
         card_open_t open = card_open(NULL);
-        if (open == CARD_READY) {
+        if (open == CARD_READY && card_kind != KIND_UNKNOWN) {
             hold_volume_sectors = get_num_sectors_layer(&card);
             hold_raw_sectors = get_num_sectors_cached(&card);
         }
         no = open == CARD_NONE ? "no card"
+           : open == CARD_READY && card_kind == KIND_UNKNOWN
+               ? "the card's first sectors can't be read"
            : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
         *sectors = hold_volume_sectors;
     } else {
@@ -2663,9 +2671,18 @@ static bool hold_reaches(uint64_t lba, uint32_t count, uint32_t limit) {
     return holding && !hold_stop && count && lba <= limit && count <= limit - lba;
 }
 
+// Before a job goes to core 1, its command looks at the card from core 0 (`sd bench`), where a card
+// that has stopped answering has the limit of a mount.
 bool sdcard_hold_read_raw(uint64_t lba, uint32_t count, uint8_t *buf) {
-    return hold_reaches(lba, count, hold_raw_sectors) &&
-           read_blocks_logged(&card, buf, (uint32_t)lba, count) == SD_BLOCK_DEVICE_ERROR_NONE;
+    if (!hold_reaches(lba, count, hold_raw_sectors))
+        return false;
+    bool core0 = get_core_num() == 0;
+    if (core0)
+        card_wait_begin();
+    bool ok = read_blocks_logged(&card, buf, (uint32_t)lba, count) == SD_BLOCK_DEVICE_ERROR_NONE;
+    if (core0)
+        card_wait_end(NULL, true);
+    return ok;
 }
 
 bool sdcard_hold_read(uint64_t lba, uint32_t count, uint8_t *buf) {
@@ -2699,7 +2716,9 @@ bool sdcard_hold_erase_info(sdcard_erase_info_t *info) {
     memset(&erase_cache, 0, sizeof(erase_cache));
     if (!holding || hold_stop || hold_mode != SDCARD_HOLD_VOLUME || !card.erase_info)
         return false;
+    card_wait_begin();                          // core 0's: before the job starts
     bool has = card.erase_info(&card, &erase_cache);
+    card_wait_end(NULL, true);
     info->has_erase = has;
     info->ssr_ok = erase_cache.ssr_ok;
     info->discard = erase_cache.ssr_ok && erase_cache.discard_support;

@@ -593,8 +593,9 @@ encryption layer, the fault hook and the counters.
   how long (§5.6); phase 1 measures it (E2). In a mount only what goes on feeds the
   watchdog: the card started, or a read or write got through. A card that keeps the board waiting
   7 s without that, or whose failed waits add up to 7 s (`CARD_WAIT_MS`), its start and its header
-  reads included, isn't waited for any longer: the mount fails and the log says so. The quiet
-  retry of every minute goes on, and says nothing.
+  reads included, isn't waited for any longer, and the log, or the command's shell, says so: the
+  mount fails, or its last step does (the owners', §6 of permissions.md). The quiet retry of every
+  minute goes on, starts the card afresh, and says nothing.
   After a replay, which can write any block, the shape is checked again (below) before the journal
   is used; a mount without one pays nothing for it.
 - **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).

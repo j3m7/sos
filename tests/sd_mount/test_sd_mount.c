@@ -143,6 +143,7 @@ static struct {
     uint8_t cmd[6];
     unsigned n_cmd;
     bool app, idle, stuck;
+    bool unstarted;                     // powered, and no CMD0 yet: answers nothing
     uint8_t r[8];                       // the answer to the command (N_CR, R1 and its bytes)
     unsigned r_n, r_i;
     uint8_t out[600];                   // then the data: token, bytes, CRC16
@@ -214,6 +215,10 @@ static void card_command(void) {
           (unsigned long)arg);
     sd.r_n = sd.r_i = sd.out_n = sd.out_i = 0;
     sd.out_from_ns = 0;
+    if (index == 0)
+        sd.unstarted = false;
+    if (sd.unstarted)
+        return;
     if (cfg.silent || sd.stuck || cfg.do_low) {
         // No answer of its own: DO stays as exchange() has it.
         snprintf(doing, sizeof(doing), "%sCMD%u(%lu) sent to a card that %s", app ? "A" : "",
@@ -777,7 +782,7 @@ TEST(an_encrypted_card_is_known_again_once_it_answers) {
     CHECK_GIVEN_UP();
     cfg.all_bad = false;
     pass_top();
-    CHECK(sdcard_mount_retry());        // the same card, not started again
+    CHECK(sdcard_mount_retry());
     sdcard_info_t info;
     CHECK(sdcard_info(&info) && info.encrypted);
 }
@@ -893,33 +898,56 @@ TEST(the_card_dies_in_the_owners_step) {
     CHECK_EQ(given_up, 1);
 }
 
-// A card job's start of the card has the same limit, and the job's own waits have none.
-static void hold(sdcard_hold_mode_t mode) {
+// A card job's start of the card, and its command's look at it from core 0, have the same limit; the
+// job's own waits on core 1 have none.
+static bool hold(sdcard_hold_mode_t mode, const char **why) {
+    static char words[96];
     bad_card(READ_NO_TOKEN);
     CHECK(!sdcard_mount(NULL));
     pass_top();
     t0_ns = now_ns;
     uint64_t sectors;
-    char why[96];
-    bool ok = sdcard_hold_begin(mode, "sd scan", NULL, &sectors, why, sizeof(why));
+    bool ok = sdcard_hold_begin(mode, "sd job", NULL, &sectors, words, sizeof(words));
     CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
     CHECK(t_ms() < 9000);
-    CHECK(ok);                          // its size is known: the job can say what it can't read
-    if (ok) {
-        static uint8_t block[512];
-        t0_ns = now_ns;
-        CHECK(!sdcard_hold_read_raw(100, 1, block));
-        CHECK(t_ms() > 5000);           // three tries of 2 s
-        sdcard_hold_end();
-    }
+    *why = words;
+    return ok;
 }
 
-TEST(a_scan_of_a_failed_card_begins_in_time) {
-    hold(SDCARD_HOLD_VOLUME);
+TEST(a_job_on_the_volume_of_a_failed_card_is_refused_in_time) {
+    const char *why;
+    CHECK(!hold(SDCARD_HOLD_VOLUME, &why));
+    CHECK(strstr(why, "first sectors") != NULL);
 }
 
 TEST(a_raw_job_on_a_failed_card_begins_in_time) {
-    hold(SDCARD_HOLD_RAW);
+    const char *why;
+    static uint8_t block[512];
+    CHECK(hold(SDCARD_HOLD_RAW, &why));     // its size is known: the job says what it can't read
+    for (int i = 0; i < 3; i++)
+        CHECK(!sdcard_hold_read_raw(100, 1, block));
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    unsigned fed = feeds;
+    host_core = 1;
+    t0_ns = now_ns;
+    CHECK(!sdcard_hold_read_raw(100, 1, block));
+    CHECK(t_ms() > 5000);                   // three tries of 2 s
+    CHECK_EQ(feeds, fed);
+    host_core = 0;
+    sdcard_hold_end();
+}
+
+// A failed card taken out and another put in, on a board without card detect: the next try starts
+// it. (A card just powered answers nothing before its CMD0.)
+TEST(another_card_put_in_after_a_failed_one_mounts) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    memset(&cfg, 0, sizeof(cfg));
+    card_power_on();
+    sd.unstarted = true;
+    pass_top();
+    CHECK(sdcard_mount_retry());
 }
 
 // A block of it that can't be read ends it, in the time a card is given.
@@ -957,8 +985,9 @@ int main(int argc, char **argv) {
     RUN(a_long_recovery_is_not_cut);
     RUN(a_long_recovery_with_stalls_is_not_cut);
     RUN(the_card_dies_in_the_owners_step);
-    RUN(a_scan_of_a_failed_card_begins_in_time);
+    RUN(a_job_on_the_volume_of_a_failed_card_is_refused_in_time);
     RUN(a_raw_job_on_a_failed_card_begins_in_time);
+    RUN(another_card_put_in_after_a_failed_one_mounts);
     RUN(a_recovery_that_meets_a_bad_block);
     if (test_unknown_names())
         return 2;

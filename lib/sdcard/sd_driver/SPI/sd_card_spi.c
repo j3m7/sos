@@ -391,7 +391,7 @@ static void write_recovered(void) {
     write_time.failing = false;
 }
 static bool write_late(void) { return write_time.failing && !write_left(); }
-// Changed by SOS (lib/sdcard/SOS-CHANGES.md): a limit on what a card may keep a mount waiting, set
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): a limit on what a card may keep a caller waiting, set
 // by sd_wait_budget(). Two bounds, both of `ms`: the time since the last progress, and the sum of
 // the waits that failed. One that ended well costs nothing, however late: a long mount may have many.
 static struct {
