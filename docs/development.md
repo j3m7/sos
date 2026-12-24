@@ -1400,7 +1400,9 @@ CMake file, `CMakePresets.json`, another file under `config/` or anything under 
 Both take `--shard I/N` (first) for the Ith of N parts of that work, as CI splits it (#1068): the
 work is a list of (database, file) pairs, sorted, and pair k goes to part (k mod N) + 1.
 `tools/tidy.sh --list` prints the pairs instead of checking them, and
-`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once. `tools/tidy-including-check.sh`
+`tools/tidy-shard-check.sh N` checks that N parts cover every pair exactly once, that they read each
+of the host tests' files as often as the whole does, and that the repeats (below) were found.
+`tools/tidy-including-check.sh`
 checks `--including` against direct `#include` lines and its fallbacks. A change of a
 few sources (up to 12) isn't split: part 1 checks them all.
 

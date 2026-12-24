@@ -99,6 +99,19 @@ got=$(echo "$tmp/a.c" | "$root/tools/tidy-reads.py" compile_commands.json out 2>
 db a.c "$s" "$s -Wp,-DX=1" "$s -Xclang -DX=1"
 got=$(echo "$tmp/a.c" | "$root/tools/tidy-reads.py" compile_commands.json out 2>&1)
 [[ $got == "3 3 2" ]] || fail "options handed on: '$got'"
+db a.c "$s" "$s --sysroot=/" "$s --sysroot=/"
+got=$(echo "$tmp/a.c" | "$root/tools/tidy-reads.py" compile_commands.json out 2>&1)
+[[ $got == "3 3 2" ]] || fail "a long option: '$got'"
+
+# The same relative directory from two places, one with the header asked for.
+mkdir asked
+: >asked/maybe.h
+printf '#include "asked/maybe.h"\n#if __has_include("maybe.h")\nint m;\n#endif\n' >ask.c
+db ask.c "-I$tmp -Iasked" "-I$tmp -Iasked"
+sed -i "2s|\"directory\": \"$tmp\"|\"directory\": \"$tmp/bin\"|" compile_commands.json
+grep -q "$tmp/bin" compile_commands.json || fail "two directories: the database wasn't changed"
+got=$(echo "$tmp/ask.c" | "$root/tools/tidy-reads.py" compile_commands.json out 2>&1)
+[[ $got == "2 2 0" ]] || fail "two directories: '$got'"
 
 # Nothing to use: a file with no entry, a source that can't be scanned, no scanner.
 gives_up() {
@@ -118,16 +131,25 @@ printf '#!/bin/sh\nexit 1\n' >bin/clang-scan-deps
 chmod +x bin/clang-scan-deps
 PATH="$tmp/bin:$PATH" gives_up "the scanner failing" a.c
 printf '#!/bin/sh\nexit 0\n' >bin/clang-scan-deps
-got=$(echo "$tmp/a.c" | PATH="$tmp/bin:$PATH" "$root/tools/tidy-reads.py" compile_commands.json out)
-[[ $got == "1 1 1" ]] || fail "a scanner that says nothing: '$got'"
+PATH="$tmp/bin:$PATH" gives_up "a scanner that says nothing" a.c
 
-# Its answer is for another source, or there are two for one output: kept, and counted.
+# Its answer fits no entry: for another source, two for one output, a file that can't be read,
+# names make has quoted.
 printf '#!/bin/sh\necho "o1.o: %s/b.c"\n' "$tmp" >bin/clang-scan-deps
-got=$(echo "$tmp/a.c" | PATH="$tmp/bin:$PATH" "$root/tools/tidy-reads.py" compile_commands.json out)
-[[ $got == "1 1 1" ]] || fail "an answer for another source: '$got'"
+PATH="$tmp/bin:$PATH" gives_up "an answer for another source" a.c
 printf '#!/bin/sh\necho "o1.o: %s/a.c"\necho "o1.o: %s/a.c"\n' "$tmp" "$tmp" >bin/clang-scan-deps
-got=$(echo "$tmp/a.c" | PATH="$tmp/bin:$PATH" "$root/tools/tidy-reads.py" compile_commands.json out)
-[[ $got == "1 1 1" ]] || fail "two answers for one output: '$got'"
+PATH="$tmp/bin:$PATH" gives_up "two answers for one output" a.c
+printf '#!/bin/sh\necho "o1.o: %s/a.c %s/gone.h"\n' "$tmp" "$tmp" >bin/clang-scan-deps
+PATH="$tmp/bin:$PATH" gives_up "a file it includes that can't be read" a.c
+# shellcheck disable=SC2016    # the dollars are the name's
+: >'x$$y.h'
+: >"sp\\"
+: >ace.h
+# shellcheck disable=SC2016    # the dollars are the name's
+for name in 'x$$y.h' 'sp\ ace.h'; do
+    printf '#!/bin/sh\necho '\''o1.o: %s/a.c %s'\''\n' "$tmp" "$name" >bin/clang-scan-deps
+    PATH="$tmp/bin:$PATH" gives_up "a quoted name, $name" a.c
+done
 
 ((failed)) || echo "tidy-reads: passed"
 exit "$failed"

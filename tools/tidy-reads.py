@@ -24,10 +24,11 @@ when all of these are the same:
 <output directory>/counts has how many are kept of each file, "<file> <n>" a line.
 
 In doubt an entry is kept: one the scan has no answer for, one with a response file (@file) or
-an option that hands others on (-Wp, -Xclang), a file it includes that can't be read. Prints one line, "<entries> <kept> <kept in doubt>".
+an option that hands others on (-Wp, -Xclang), a file it includes that can't be read. Prints one
+line, "<entries> <kept> <kept in doubt>".
 
-Exits 1, with nothing to use, when the scan fails or a file named has no entry: the caller then
-reads every entry (tools/tidy.sh says so).
+Exits 1, with nothing to use, when the scan fails, its answer fits no entry at all, or a file
+named has no entry: the caller then reads every entry (tools/tidy.sh says so).
 """
 import json
 import os
@@ -198,6 +199,8 @@ def main():
         else:
             seen.add(k)
         kept.append(e)
+    if entries and doubt == len(entries):
+        sys.exit("tidy-reads: clang-scan-deps gave no usable answer for any entry")
     with open(os.path.join(out, "compile_commands.json"), "w", encoding="utf-8") as f:
         json.dump(kept, f)
     count = dict.fromkeys(sorted(want), 0)
