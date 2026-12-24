@@ -389,6 +389,22 @@ static fs_err_t may_take(const fs_cred_t *who, const char *path, fs_key_t key) {
     return fs_cred_is_root(who) || owner_test(who, path) == FS_OK ? FS_OK : FS_BUSY;
 }
 
+// A change clear_to_change() let through: the file, and its size as a reader who gives way sees it.
+typedef struct {
+    fs_key_t key;
+    bool read;                          // such a reader has it open
+    uint64_t size;
+} changing_t;
+
+static bool reader_size(const fs_cred_t *who, fs_key_t key, uint64_t *size) {
+    for (int i = 0; i < FS_HANDLES; i++)
+        if (gives_way(i, who, key)) {
+            *size = backend->size(&((fs_file_t *)records[i].handle)->store);
+            return true;
+        }
+    return false;
+}
+
 static void take_readers(const fs_cred_t *who, fs_key_t key) {
     for (int i = 0; i < FS_HANDLES; i++)
         if (gives_way(i, who, key))
@@ -396,14 +412,14 @@ static void take_readers(const fs_cred_t *who, fs_key_t key) {
 }
 
 // A change that clear_to_change() let through was made: only now do the readers lose the file, so
-// that a refused one interrupts nobody. After FS_IO nobody knows how far it got. A change that
-// `frees` the file (a remove, a replace of it) may cut it in steps, and stop after some of them for
-// want of room or memory, or as the card goes read-only: its readers must not take that for its end.
-static void changed(const fs_cred_t *who, const fs_key_t *key, fs_err_t err, bool frees) {
-    bool some = err == FS_IO ||
-                (frees && (err == FS_NOSPC || err == FS_NOMEM || err == FS_ROFS));
-    if ((err == FS_OK || some) && fs_table_readers(*key) > 0)
-        take_readers(who, *key);
+// that a refused one interrupts nobody. After FS_IO nobody knows how far it got. A remove or a
+// replace of a long file cuts it in steps and may fail after some of them: then the file is shorter,
+// and its readers must not take that for its end.
+static void changed(const fs_cred_t *who, const changing_t *c, fs_err_t err) {
+    uint64_t now;
+    if (c->read && (err == FS_OK || err == FS_IO ||
+                    (reader_size(who, c->key, &now) && now != c->size)))
+        take_readers(who, c->key);
 }
 
 // Before a remove of `path`, or a rename from or to it (§4.3), when the table has files in it
@@ -412,13 +428,13 @@ static void changed(const fs_cred_t *who, const fs_key_t *key, fs_err_t err, boo
 //     revoked, as logreaders.c did: only the name that goes away, so a rename refused
 //     because its destination exists revokes no one;
 //   - a file still open is FS_BUSY, unless all who have it open give way to `who` (may_take());
-//     the caller tells changed() how the change went, with the *key given here;
+//     the caller tells changed() how the change went, with the *c given here;
 //   - else its yielding readers (FS_O_YIELD) are revoked.
 // A name that isn't there passes, for the backend to say so; any other failure of the lookup
 // stops the call, since a busy file might go unseen.
 static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned want,
-                                bool yield, fs_key_t *changing) {
-    *changing = (fs_key_t){ 0, 0 };
+                                bool yield, changing_t *c) {
+    *c = (changing_t){ 0 };
     if (fs_table_in_use() == 0)
         return FS_OK;
     bool log = yield && path_is_in_log_dir(path);
@@ -436,7 +452,8 @@ static fs_err_t clear_to_change(const fs_cred_t *who, const char *path, unsigned
             return err;
     }
     fs_table_give_way(key);
-    *changing = key;
+    c->key = key;
+    c->read = reader_size(who, key, &c->size);
     return FS_OK;
 }
 
@@ -877,12 +894,12 @@ fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) 
 fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
-    fs_key_t key;
+    changing_t c;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_REMOVE, true, &key);
+        err = clear_to_change(who, path, FS_WANT_REMOVE, true, &c);
     if (err == FS_OK) {
         err = backend->remove(who, path);
-        changed(who, &key, err, true);
+        changed(who, &c, err);
     }
     fs_leave();
     return err;
@@ -895,7 +912,7 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     assert(to);
     fs_enter();
     fs_err_t err = change_ready(who, from);
-    fs_key_t source, over;
+    changing_t source, over;
     if (err == FS_OK && !path_ok(to))
         err = FS_INVAL;
     if (err == FS_OK && ((flags & ~FS_RENAME_REPLACE) != 0 || (flags && !backend->replace)))
@@ -909,11 +926,11 @@ fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsig
     if (err == FS_OK) {
         err = flags ? backend->replace(who, from, to) : backend->rename(who, from, to);
         // A name moved onto itself changes nothing.
-        bool same = flags ? source.hi == over.hi && source.lo == over.lo : !strcmp(from, to);
+        bool same = flags ? source.key.hi == over.key.hi && source.key.lo == over.key.lo : !strcmp(from, to);
         if (!same)
-            changed(who, &source, err, false);
+            changed(who, &source, err);
         if (flags && !same)
-            changed(who, &over, err, true);
+            changed(who, &over, err);
     }
     fs_leave();
     return err;
@@ -961,14 +978,14 @@ fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, 
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_enter();
     fs_err_t err = change_ready(who, path);
-    fs_key_t key;
+    changing_t c;
     if (err == FS_OK && !fs_cred_is_root(who))
         err = FS_ACCES;
     if (err == FS_OK)
-        err = clear_to_change(who, path, FS_WANT_ROOT, false, &key);
+        err = clear_to_change(who, path, FS_WANT_ROOT, false, &c);
     if (err == FS_OK) {
         err = backend->set_owner(who, path, uid, gid);
-        changed(who, &key, err, false);
+        changed(who, &c, err);
     }
     fs_leave();
     return err;

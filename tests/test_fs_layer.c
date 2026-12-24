@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "fs/fs.h"
+#include "fs/fs_backend.h"
 #include "fs/fs_table.h"
 #include "fs/fs_vol.h"
 
@@ -1746,6 +1747,49 @@ TEST(a_refused_change_leaves_the_readers) {
     CHECK_EQ(fs_table_in_use(), 0);
 }
 
+// A removal that fails: with nothing changed the readers read on; when it had cut the file already,
+// they lose it, so that nobody takes the cut for the file's end.
+#ifdef FS_LAYER_TEST_HOOKS
+#define BACKEND fs_ext4_backend
+#else
+#define BACKEND fs_mem_backend
+#endif
+static bool cuts_first;
+static fs_err_t failing_remove(const fs_cred_t *who, const char *path) {
+    if (cuts_first) {
+        fs_file_store_t s = { 0 };
+        fs_key_t key;
+        CHECK_EQ(BACKEND.open(&s, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC, &key),
+                 FS_OK);
+        CHECK_EQ(BACKEND.close(&s, NULL), FS_OK);
+    }
+    return FS_NOSPC;
+}
+
+TEST(a_removal_that_fails_partway) {
+    for (int cut = 0; cut < 2; cut++) {
+        alices_file();
+        fs_file_t r;
+        size_t put;
+        CHECK_EQ(fs_open(&r, &ALICE, "/w/f", FS_O_WRITE), FS_OK);
+        CHECK_EQ(fs_write(&r, "content", 7, &put), FS_OK);
+        CHECK_EQ(fs_close(&r), FS_OK);
+        fs_backend_t b = BACKEND;
+        b.remove = failing_remove;
+        fs_init(&b);
+        cuts_first = cut;
+        CHECK_EQ(fs_open(&r, &BOB, "/w/f", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_remove(&FS_ROOT, "/w/f"), FS_NOSPC);
+        if (cut) {
+            check_revoked(&r);
+        } else {
+            reads_on(&r);
+            CHECK_EQ(fs_close(&r), FS_OK);
+        }
+        fs_init(&BACKEND);
+    }
+}
+
 // A reader that yields (FS_O_YIELD) stands in nobody's way: whoever takes its file revokes it.
 TEST(yielding_reader_gives_way) {
     setup();
@@ -2753,6 +2797,7 @@ TEST_MAIN(
     RUN(who_may_write_but_does_not_own_waits);
     RUN(a_writer_gives_way_to_nobody);
     RUN(a_refused_change_leaves_the_readers);
+    RUN(a_removal_that_fails_partway);
     RUN(yielding_reader_gives_way);
     RUN(log_rename_revokes);
     RUN(log_rename_onto_log_revokes_none);
