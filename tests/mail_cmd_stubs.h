@@ -20,6 +20,8 @@
 
 #define STUB_IMAP_PORT 993
 #define STUB_SMTP_PORT 465
+#define STUB_STARTTLS_PORT 587     // the same SMTP server (any of the three speaks TLS from the start,
+#define STUB_OTHER_PORT 2525       // and with tls_opts_t.clear_first in the clear first)
 #define STUB_OUT_MAX 65536
 #define STUB_STACK_JUNK "mallory@example.net"  // what the stack holds between steps
 
@@ -32,7 +34,7 @@ typedef struct {
     size_t out_len;
     char err[STUB_OUT_MAX];
     size_t err_len;
-    const char *answers[8];         // the next questions' answers, in order (NULL: Ctrl-C)
+    const char *answers[10];         // the next questions' answers, in order (NULL: Ctrl-C)
     unsigned nanswers, answered;
     unsigned asked;                 // questions asked
     bool secret_asked;              // a question asked with `secret`
@@ -45,6 +47,11 @@ typedef struct {
     // The servers behind TLS: imap at STUB_IMAP_PORT, smtp at STUB_SMTP_PORT.
     fake_imap_t imap;
     fake_smtp_t smtp;
+    // Before TLS, with clear_first: the answers to EHLO and STARTTLS (NULL: silence, and the
+    // connection times out), and every byte the client sent there.
+    const char *clear_caps, *clear_go;
+    char clear_sent[256];
+    size_t clear_sent_len;
     unsigned imap_opens, smtp_opens;
     bool imap_fail_connect;         // the IMAP connection fails before TLS_READY
     bool smtp_fail_connect;

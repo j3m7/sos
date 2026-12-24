@@ -380,7 +380,7 @@ only the lookup scan is left (#357).
 
 ## 10. STARTTLS: study (2026-12-24)
 
-Status: approved 2026-12-24, both steps (§10.7). Step 1 is written; nothing uses it before step 2.
+Status: approved 2026-12-24, both steps (§10.7). Both are written; the board runs of step 2 are owed.
 
 **In short:** worth doing for sending (SMTP, port 587), not for reading (IMAP, port 143). The
 reason is iCloud, which D1 lists as supported: its server takes mail only on 587, so an iCloud
@@ -451,7 +451,7 @@ carries something across. So they are two separate things here:
 | `mail accounts`, `mail add`'s and `mail send`'s login | show and use the setting. `mail send` also compares it when it checks that the account hasn't changed since the question |
 | IMAP code | none |
 | Provisioning | none: mail accounts aren't in the provisioning file |
-| `tls roots add` | none, but it speaks TLS from the start, so it can't fetch the root of a server on 587. The message after an untrusted root must not suggest it with that port: it names the IMAP server instead. That is enough for iCloud (both servers end at the same root, and IMAP is checked first). For a server whose SMTP root is different: `tls roots approve` with a file on the card that holds its root and the roots approved before |
+| `tls roots add` | none, but it speaks TLS from the start, so it can't fetch the root of a server on 587. The message after an untrusted root must not suggest it with that port. It doesn't name the IMAP server either: `mail add` has logged in there by then, so that root is trusted already (for iCloud both servers end at the same one). It names `tls roots approve`, with the root added to the file on the card |
 | Documents | `man mail` (the new question, iCloud's settings), `man tls`, `README.md` (lists STARTTLS as not offered), `src/mail/README.md`, the port question's error text |
 
 Estimates, not measured: about 400 lines with the settings, 2-3 KB of flash, no static RAM. Heap:
@@ -508,7 +508,8 @@ answer. That gives an error, as blocking the port would.
 ### 10.6 Steps
 
 1. `tls.c`'s state, `starttls.c`, `smtp.c`'s start, the tests and the fuzzer. Nothing uses it yet.
-2. The account setting, `mail add`, the manual, the board runs.
+2. The account setting, `mail add`, the manual, the board runs. `src/mail/smtp_conn.c` is the one
+   shared function of §10.2.
 
 Independent of these, and small: `mail add` could offer to save an account whose SMTP login fails
 for reading only. Not proposed here; with step 2 iCloud no longer needs it.

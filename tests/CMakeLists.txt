@@ -2174,7 +2174,8 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/mail/mail_owner.c
     ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
-    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
+    ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
 add_executable(test_mail_reader ${MAIL_READER_SOURCES})
 target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
     ${CMAKE_CURRENT_SOURCE_DIR})
@@ -2209,7 +2210,7 @@ set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_s
     ${SOS_ROOT}/src/mail/mail_read.c)
 foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-        mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
+        mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()

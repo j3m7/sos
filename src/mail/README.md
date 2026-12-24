@@ -39,7 +39,7 @@ state file that it doesn't name, and their counts, read a folder at a time.
 
 ## `mail_cmd.c`, `store.c`: the command and the account files (board)
 
-`mail add <name>` (any user, for their own accounts; root for any user's as `<user>/<name>`) asks for the server, port, user, From address and app password;
+`mail add <name>` (any user, for their own accounts; root for any user's as `<user>/<name>`) asks for the servers, their ports, the sending server's security, user, From address and app password;
 the answers wait in a static form, not on the heap, because a question can be dropped without its
 answer ever arriving (the console locks, the session ends). The password's answer is sealed at
 once (`mailkey_seal()`), kept in the login job only until the session has encoded it, then wiped.
@@ -389,8 +389,12 @@ The whole conversation before TLS on port 587 ([docs/design/email.md](../../docs
 lines and nothing else, and it isn't given the account, so it can't leak it. No `STARTTLS` offered,
 any other answer, or bytes behind an answer in the same read end it, and `tls_start_tls()` refuses
 what is still unread after the last one: there is no login without TLS. It has no clock; the connection's timeout covers it. `smtp_start_greeted()` then starts `smtp.c` from zero with
-a new `EHLO`, inside TLS. `test_starttls`, `fuzz_starttls`. Not used, and not in the firmware, until
-accounts have the setting.
+a new `EHLO`, inside TLS. `test_starttls`, `fuzz_starttls`.
+
+`smtp_conn.c` opens the connection as the account says and steps this part, for `mail add`,
+`mail check` and `mail send` alike: `smtp_conn_poll()` stands in for `tls_poll()` until TLS is ready, and
+only then is the password unsealed. The part in the clear has about 1 KB on the heap, freed before
+the handshake.
 
 ## `smtp.c`, `smtp_reply.c`: sending (pure C, host tested, fuzzed; phase 4a)
 
@@ -510,7 +514,7 @@ for the server's `+`. The client's own fixed text (`imap_cmd_raw()`) must be pri
 ## `account.c`: account files (pure C, host tested, fuzzed)
 
 One file per account, `/var/conf/mail/<uid>/<name>`, in a strict `key=value` layout (account.h has
-it line by line; version 3): every value has one spelling, so what parses formats back to the same
+it line by line; version 3, or 4 with the line `smtp_tls=starttls`): every value has one spelling, so what parses formats back to the same
 bytes and the lines the password is bound to are exactly what the file says. The owner is the
 directory's, never a line of the file, but the bound lines gain `owner=<uid>`, so a file copied
 into another user's directory opens nothing. Files of versions 1 and 2 are refused ("made before

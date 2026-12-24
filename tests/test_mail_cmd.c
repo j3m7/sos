@@ -1296,7 +1296,7 @@ TEST(reply_on_a_swapped_card_leaves_its_draft) {
 
 static const char *const add_answers[] = {
     "imap.example.com", "",                 // IMAP server, port 993
-    "", "",                                 // SMTP server (smtp.example.com offered), port 465
+    "", "", "",                             // SMTP server (smtp.example.com offered), port 465, tls
     "me@example.com",                       // user
     "",                                     // From: the user
     "",                                     // messages kept per folder: the default
@@ -1309,10 +1309,10 @@ TEST(add_on_the_console) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(W.secret_asked);
-    CHECK_EQ(W.answered, 8u);
+    CHECK_EQ(W.answered, 9u);
     CHECK_EQ(W.imap_opens, 1u);
     CHECK_EQ(W.smtp_opens, 1u);
     CHECK(has(0, "new1"));
@@ -1320,6 +1320,148 @@ TEST(add_on_the_console) {
         show_output();
     CHECK(MAIL("mail", "accounts"));
     CHECK(stub_said("new1"));
+    stub_done();
+}
+
+// --- STARTTLS (docs/design/email.md §10) -----------------------------------------------------------
+
+#define CLEAR_LINES "EHLO [127.0.0.1]\r\nSTARTTLS\r\n"
+
+static const char *const add_587[] = {
+    "imap.example.com", "", "", "587",
+    "",                                     // starttls is offered for 587
+    "me@example.com", "", "", "secret pw",
+};
+
+// 587 offers starttls: both logins, the account saved with it, listed and checked.
+// In the clear go two lines, each time, and nothing else.
+TEST(starttls_from_mail_add_to_mail_check) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    W.console = true;
+    stub_answers(9, add_587);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK_EQ(W.answered, 9u);
+    CHECK_EQ(W.smtp_opens, 1u);
+    CHECK(!strcmp(W.clear_sent, CLEAR_LINES));
+    CHECK(strstr(W.smtp.log, "AUTH PLAIN") != NULL);
+    mail_account_t a;
+    mail_ref_t r = ref_of(0, "new1");
+    CHECK(mail_store_load(&r, &a) == NULL && a.smtp_starttls && a.smtp_port == 587);
+    memset(&a, 0, sizeof(a));
+    CHECK(MAIL("mail", "accounts"));
+    CHECK(stub_said("smtp smtp.example.com:587 starttls  user me@example.com"));
+    CHECK(MAIL("mail", "check", "new1"));
+    CHECK(!strcmp(W.clear_sent, CLEAR_LINES CLEAR_LINES));
+    stub_done();
+}
+
+// The question: another word is asked again, and what is answered is what is saved, whatever the port.
+TEST(the_security_question) {
+    static const struct {
+        const char *port, *first, *second;
+        bool starttls;
+    } cases[] = {{"465", "none", "", false}, {"587", "ssl", "", true}, {"587", "TLS", NULL, false},
+                 {"2525", "StartTLS", NULL, true}, {"", "", NULL, false}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        stub_reset();
+        mkdirs(CARD_CONF_TMP);
+        W.console = true;
+        const char *ans[10] = {"imap.example.com", "", "", cases[i].port, cases[i].first};
+        unsigned n = 5;
+        if (cases[i].second)
+            ans[n++] = cases[i].second;
+        ans[n++] = "me@example.com";
+        ans[n++] = "";
+        ans[n++] = "";
+        ans[n++] = "secret pw";
+        stub_answers(n, ans);
+        CHECK(MAIL("mail", "add", "new1"));
+        CHECK_EQ(W.answered, n);
+        CHECK_EQ(stub_said("there is no login without TLS"), cases[i].second != NULL);
+        mail_account_t a;
+        mail_ref_t r = ref_of(0, "new1");
+        CHECK(mail_store_load(&r, &a) == NULL);
+        CHECK_EQ(a.smtp_starttls, cases[i].starttls);
+        CHECK_EQ(W.clear_sent_len != 0, cases[i].starttls);
+        stub_done();
+    }
+}
+
+// No STARTTLS offered, refused, more sent than the answer, silence: nothing is saved, the server
+// never hears the user's name, and the message says why.
+TEST(starttls_refused_saves_nothing) {
+    static const struct {
+        const char *caps, *go, *why;
+    } cases[] = {
+        {"250-x\r\n250 SIZE 1000\r\n", "220 go\r\n", "doesn't offer TLS on this port"},
+        {"250-x\r\n250 AUTH PLAIN LOGIN\r\n", "220 go\r\n", "doesn't offer TLS on this port"},
+        {"501 no literals\r\n", "220 go\r\n", "refused EHLO: no literals"},
+        {"250-x\r\n250 STARTTLS\r\n", "454 later\r\n", "refused to start TLS: later"},
+        {"250-x\r\n250 STARTTLS\r\n", "220 go\r\n250 AUTH PLAIN\r\n", "more than its answer"},
+        {"250-x\r\n250 STARTTLS\r\n", NULL, "asking for TLS (STARTTLS) timed out"},
+        {NULL, NULL, "asking for TLS (STARTTLS) timed out"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        stub_reset();
+        mkdirs(CARD_CONF_TMP);
+        W.console = true;
+        W.clear_caps = cases[i].caps;
+        W.clear_go = cases[i].go;
+        stub_answers(9, add_587);
+        MAIL("mail", "add", "new1");
+        CHECK(W.failed != 0);
+        CHECK(stub_said(cases[i].why));
+        CHECK(stub_said("mail add: the account isn't saved"));
+        if (!stub_said(cases[i].why))
+            show_output();
+        CHECK(!has(0, "new1"));
+        CHECK(!strncmp(CLEAR_LINES, W.clear_sent, W.clear_sent_len));
+        CHECK_EQ(W.smtp.log_len, 0u);
+        stub_done();
+    }
+}
+
+// Account t1 of world(), with STARTTLS.
+static void world_starttls(void) {
+    world(false);
+    mail_account_t a;
+    mail_ref_t r = ref_of(OWNER_UID, ACCOUNT);
+    CHECK(mail_store_load(&r, &a) == NULL);
+    CHECK(mail_store_remove(&r) == NULL);
+    a.smtp_port = STUB_STARTTLS_PORT;
+    a.smtp_starttls = true;
+    CHECK(mailkey_seal(&a, "secret pw", 9) == NULL);
+    CHECK(mail_store_add(&a) == NULL);
+    memset(&a, 0, sizeof(a));
+    write_file(DRAFTS "/hello", draft);
+}
+
+TEST(a_send_with_starttls) {
+    world_starttls();
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK_EQ(W.smtp.messages, 1u);
+    CHECK(!strcmp(W.clear_sent, CLEAR_LINES));
+    CHECK(!exists_file(DRAFTS "/hello"));
+    stub_done();
+}
+
+// The offer gone on the way: not sent, the reason said, the draft kept and not marked.
+TEST(a_send_without_the_offer_of_tls) {
+    world_starttls();
+    W.clear_caps = "250-x\r\n250 AUTH PLAIN LOGIN\r\n";
+    const char *yes[] = {"yes"};
+    stub_answers(1, yes);
+    MAIL("mail", "send", ACCOUNT, "hello");
+    CHECK(stub_said("the server doesn't offer TLS on this port (no STARTTLS)"));
+    CHECK(W.failed != 0);
+    CHECK_EQ(W.smtp.messages, 0u);
+    CHECK_EQ(W.smtp.log_len, 0u);
+    CHECK(!strcmp(W.clear_sent, "EHLO [127.0.0.1]\r\n"));
+    CHECK(exists_file(DRAFTS "/hello"));
+    CHECK(!exists_file(DRAFTS "/hello.maybe"));
     stub_done();
 }
 
@@ -1346,7 +1488,7 @@ TEST(a_second_add_is_refused_while_the_first_is_asking) {
     CHECK_EQ(W.asked, asked);                       // no question of its own
     CHECK(W.other.ask.fn == NULL);
     // The first goes on to the end, untouched.
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     W.answered = 0;
     CHECK(stub_continue(100000));
     CHECK(has(0, "new1") && !has(0, "new2"));
@@ -1535,7 +1677,7 @@ TEST(add_drops_another_mailboxs_state) {
     write_file(NEW1_STATE "/INBOX.idx.new", "x");
     write_file(NEW1_STATE "/notes.txt", "x");           // not the sync's: left alone
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(stub_said("'new1' was another mailbox before: its sync state here (1 folder(s), 1 "
                     "local change(s) not sent) was removed"));
@@ -1559,7 +1701,7 @@ TEST(add_keeps_the_same_mailboxs_state) {
     write_file(NEW1_STATE "/owner", "imap.example.com\nme@example.com\n");
     write_state(NEW1_STATE "/INBOX.state", 2);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(!stub_said("was another mailbox"));
     CHECK(exists_file(NEW1_STATE "/INBOX.state"));
@@ -1570,7 +1712,7 @@ TEST(add_keeps_the_same_mailboxs_state) {
     mkdirs(NEW1_STATE);
     write_state(NEW1_STATE "/INBOX.state", 0);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(exists_file(NEW1_STATE "/INBOX.state") && exists_file(NEW1_STATE "/owner"));
     stub_done();
@@ -1587,7 +1729,7 @@ TEST(add_keeps_the_mailboxs_stamp_whole) {
     fs_stat_t st;                               // an old time: any write would change it
     CHECK_EQ(fs_set_times(&FS_SYSTEM, NEW1_STATE "/owner", 1000000000), FS_OK);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(!stub_said("was another mailbox"));
     CHECK(exists_file(NEW1_STATE "/INBOX.state"));
@@ -1600,7 +1742,7 @@ TEST(add_keeps_the_mailboxs_stamp_whole) {
     mkdirs(NEW1_STATE);
     write_file(NEW1_STATE "/owner", "imap.other.org\nold@other.org\n");
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     unsigned saves = 0;
     for (; saves < 4; saves++) {                // the accounts file's own renames come first
         fs_mem_fail(FS_MEM_RENAME, saves + 1, FS_NOSPC);
@@ -1608,7 +1750,7 @@ TEST(add_keeps_the_mailboxs_stamp_whole) {
         fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
         if (stub_said("couldn't be noted"))
             break;
-        stub_answers(8, add_answers);
+        stub_answers(9, add_answers);
     }
     CHECK(saves < 4);
     CHECK_EQ(fs_stat(&FS_SYSTEM, NEW1_STATE "/owner", &st), FS_OK);
@@ -1621,7 +1763,7 @@ TEST(add_keeps_the_mailboxs_stamp_whole) {
     mkdirs(NEW1_STATE);
     write_file(NEW1_STATE "/owner", old);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK_EQ(fs_sync_all(), FS_OK);
     fs_mem_ext4_record();
     CHECK(MAIL("mail", "add", "new1"));
@@ -1811,7 +1953,7 @@ static int all_owned_by(const char *dir, unsigned uid) {
 TEST(add_by_an_ordinary_user_makes_their_own_account) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(W.asked > 0u);
     CHECK(W.secret_asked);
@@ -1823,7 +1965,7 @@ TEST(add_by_an_ordinary_user_makes_their_own_account) {
     stub_done();
     // Not for another user, and not over one she has.
     stub_reset();
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "bob/new2"));
     CHECK(stub_said("named by its name alone"));
     CHECK_EQ(W.asked, 0u);
@@ -1835,7 +1977,7 @@ TEST(add_by_root_over_ssh) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.ssh_root = true;                                  // not the console: root over SSH
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(W.asked > 0u);
     CHECK(W.secret_asked);                              // the password is asked secret (no echo)
@@ -1909,7 +2051,7 @@ TEST(an_account_is_made_in_its_owners_directory_with_its_owners_files) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.ssh_root = true;                              // root adds an account on alice's behalf
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "alice/new1"));
     CHECK_EQ(W.failed, 0u);
     CHECK(has(1000, "new1") && !has(0, "new1"));
@@ -1934,7 +2076,7 @@ TEST(an_account_is_made_in_its_owners_directory_with_its_owners_files) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(has(0, "new1") && !has(1000, "new1"));
     CHECK_EQ(owner_of("/var/conf/mail/0/new1", &mode), 0);
@@ -2449,7 +2591,7 @@ TEST(add_cancelled_at_the_password) {
     CHECK(MAIL("mail", "add", "new1"));
     CHECK_EQ(W.imap_opens, 0u);
     CHECK(!has(0, "new1"));
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(has(0, "new1"));
     stub_done();
@@ -2461,7 +2603,7 @@ TEST(add_login_refused) {
     mkdirs(CARD_CONF_TMP);
     W.console = true;
     W.imap.lie = FAKE_REFUSE;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(!has(0, "new1"));
     CHECK_EQ(W.smtp_opens, 0u);
@@ -2515,7 +2657,7 @@ static void adding(void) {
     stub_reset();
     mkdirs(CARD_CONF_TMP);
     W.console = true;
-    stub_answers(8, add_answers);
+    stub_answers(9, add_answers);
 }
 
 static void drafted(void) {
@@ -2807,7 +2949,7 @@ TEST(add_says_the_memory_went_during_its_questions) {
     memory_left = 40 * 1024;
     W.before_answer = memory_goes;
     CHECK(MAIL("mail", "add", "new1"));
-    CHECK_EQ(W.asked, 8u);
+    CHECK_EQ(W.asked, 9u);
     CHECK(stub_said("mail add: not enough free memory for the login ("));
     CHECK_EQ(W.imap_opens, 0u);
     CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
@@ -4446,6 +4588,11 @@ TEST_MAIN(
     FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
     FREED(RUN(folders_case_groups_and_a_cut_name));
     FREED(RUN(add_on_the_console));
+    FREED(RUN(starttls_from_mail_add_to_mail_check));
+    FREED(RUN(the_security_question));
+    FREED(RUN(starttls_refused_saves_nothing));
+    FREED(RUN(a_send_with_starttls));
+    FREED(RUN(a_send_without_the_offer_of_tls));
     FREED(RUN(add_keeps_the_mailboxs_stamp_whole));
     FREED(RUN(a_second_add_is_refused_while_the_first_is_asking));
     FREED(RUN(a_second_remove_is_refused_while_the_first_is_asking));
