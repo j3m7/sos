@@ -46,8 +46,9 @@ void tls_command(shell_t *sh, char *args) {
 #define W(name) {name, NULL, 0}
 const shell_word_t tls_words[] = {
 #if SOS_HAVE_FILES
-    {"roots", (const shell_word_t[]){{"approve", NULL, SHELL_ROOT}, {"forget", NULL, SHELL_ROOT},
-                                     {"add", NULL, SHELL_ROOT},
+    {"roots", (const shell_word_t[]){{"approve", NULL, SHELL_ROOT | SHELL_SAVES},
+                                     {"forget", NULL, SHELL_ROOT},
+                                     {"add", NULL, SHELL_ROOT | SHELL_SAVES},
                                      END}, 0},
 #else
     W("roots"),

@@ -19,3 +19,6 @@ src/edit/edit.c | edit: | full-screen command, never piped
 # Console-only commands that change the card or arm its faults: they print no data to pipe.
 src/files/sdcard.c | usage: sd format | console-only, formats the card; no data output
 src/files/sdcard.c | usage: sd fault | console-only test command; no data output
+
+# Data: what the command was asked to show.
+src/shell/shell.c | hostname: %s | the name itself, for a pipe or a file

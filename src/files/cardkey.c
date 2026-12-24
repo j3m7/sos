@@ -42,13 +42,13 @@ cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
     return r == SDCRYPT_OK ? CARDKEY_OK : r == SDCRYPT_NO_MEMORY ? CARDKEY_NO_MEMORY : CARDKEY_NONE;
 }
 
-bool cardkey_ensure(void) {
+const char *cardkey_ensure(void) {
     if (!have_base)
-        return false;
+        return "this board has no root secret";
     // Saving makes the owner secret if there's none (core/settings.c), and keeps it only if the
     // save went through: an owner secret present here is a stored one, so a card is never
     // encrypted under a key that would be gone at the next boot (#372).
-    return settings_has_owner_secret() || (settings_save() && settings_has_owner_secret());
+    return settings_make_owner();
 }
 
 _Static_assert(CARDKEY_OWNERS_ID_LEN == SDCRYPT_OWNERS_ID_LEN, "the id's size");
@@ -60,5 +60,5 @@ bool cardkey_owners_id(uint8_t out[CARDKEY_OWNERS_ID_LEN]) {
 }
 
 bool cardkey_owner_ready(void) {
-    return settings_has_owner_secret() || (settings_save() && settings_has_owner_secret());
+    return !settings_make_owner();
 }

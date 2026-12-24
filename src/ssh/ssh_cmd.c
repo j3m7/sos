@@ -143,8 +143,19 @@ unsigned user_reset_all(void) {
     return stopped;
 }
 
+typedef struct { const char *name; uint16_t uid; unsigned keys; } user_change_t;
+
+static const char *user_add_change(sos_config_t *cfg, void *arg) {
+    user_change_t *u = arg;
+    return config_user_add(cfg, u->name, &u->uid);
+}
+
+static const char *user_del_change(sos_config_t *cfg, void *arg) {
+    user_change_t *u = arg;
+    return config_user_remove(cfg, u->name, &u->keys);
+}
+
 static void user_add(shell_t *sh, const char *name) {
-    uint16_t uid;
 #if SOS_HAVE_FILES
     // A uid that has had a user before (after `config reset` the uids start over) has no
     // credential record any more (user_reset_all(), `user del`): its new user couldn't log in, and
@@ -157,13 +168,14 @@ static void user_add(shell_t *sh, const char *name) {
         return;
     }
 #endif
-    const char *err = config_user_add(settings(), name, &uid);
+    user_change_t u = {.name = name};
+    const char *err = settings_change(user_add_change, &u);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
         shell_job_failed(sh);
         return;
     }
-    shell_save_settings(sh);
+    uint16_t uid = u.uid;
     shell_log_change(sh, "config: user added (%s, uid %u)", name, (unsigned)uid);
     shell_eprintf(sh, "added user %s (uid %u); 'key add %s <key>' trusts a key for it\n", name,
                   (unsigned)uid, name);
@@ -180,14 +192,14 @@ static void user_add(shell_t *sh, const char *name) {
 
 static void user_del(shell_t *sh, const char *name) {
     int uid = config_user_find(settings(), name);       // for the files' words below
-    unsigned keys;
-    const char *err = config_user_remove(settings(), name, &keys);
+    user_change_t u = {.name = name};
+    const char *err = settings_change(user_del_change, &u);
     if (err) {
         shell_eprintf(sh, "not removed: %s\n", err);
         shell_job_failed(sh);
         return;
     }
-    shell_save_settings(sh);
+    unsigned keys = u.keys;
     shell_log_change(sh, "config: user removed (%s), %u key%s with it", name, keys,
                      keys == 1 ? "" : "s");
     shell_eprintf(sh, "removed user %s", name);
@@ -235,9 +247,7 @@ void user_command(shell_t *sh, char *args) {
         }
         user_list(sh);
     } else if ((!strcmp(sub, "add") || !strcmp(sub, "del")) && name && !extra) {
-        // Neither is only a setting: a home on the card, their scheduled entries, their script.
-        if (!shell_require_root(sh) ||
-            shell_refused_on_trial(sh, !strcmp(sub, "add") ? "user add" : "user del"))
+        if (!shell_require_root(sh))
             return;
         if (!strcmp(sub, "add"))
             user_add(sh, name);
@@ -277,6 +287,10 @@ static void key_list(shell_t *sh) {
         print_key(sh, i, &c->keys[i]);
 }
 
+static const char *key_add_change(sos_config_t *cfg, void *key) {
+    return config_key_add(cfg, key);
+}
+
 // Parse and add one authorized_keys line for the users in `users` (names, comma-separated; root
 // among them). A key already trusted gains the users. Returns true if the key was added or
 // gained a user.
@@ -297,19 +311,19 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     if (!err) {
         memcpy(key.uids, uids, n * sizeof(uids[0]));
         key.uid_count = (uint8_t)n;
-        err = config_key_add(settings(), &key);
     }
+    if (!err && !gained.uid_count) {
+        shell_eprintf(sh, "already trusted for these users; nothing changed\n");
+        return true;
+    }
+    if (!err)
+        err = settings_change(key_add_change, &key);
     if (err) {
         shell_eprintf(sh, "not added: %s\n", err);
         shell_job_failed(sh);
         return false;
     }
     int at = config_key_index(settings(), key.blob, key.len);
-    if (!gained.uid_count) {
-        shell_eprintf(sh, "already trusted for these users; nothing changed\n");
-        return true;
-    }
-    shell_save_settings(sh);
     shell_eprintf(sh, had >= 0 ? "already trusted, now listed for these users:\n" : "trusted:\n");
     print_key(sh, (unsigned)at, &settings()->keys[at]);
     // The log says whom the change concerned: the users this line gave the key.
@@ -321,6 +335,17 @@ bool key_add_line(shell_t *sh, const char *line, const char *users) {
     shell_log_change(sh, "config: trusted key %s for %s (%s)", had >= 0 ? "also listed" : "added",
                      names, kname);
     return true;
+}
+
+typedef struct { unsigned index; int uid; bool gone; } key_del_t;     // uid -1: for everyone
+
+static const char *key_del_change(sos_config_t *cfg, void *arg) {
+    key_del_t *d = arg;
+    if (d->uid < 0)
+        config_key_remove(cfg, d->index);
+    else if (!config_key_remove_user(cfg, d->index, (uint16_t)d->uid, &d->gone))
+        return "the key is not listed for that user";
+    return NULL;
 }
 
 // `key add <users>` with no line: the users wait for the key that is pasted at the question. One
@@ -400,26 +425,31 @@ static void key_del(shell_t *sh, char *rest) {
         shell_job_failed(sh);
         return;
     }
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     unsigned index = (unsigned)(n - 1);
+    key_del_t del = {.index = index, .uid = -1};
+    bool held;
     char kname[CONFIG_KEY_COMMENT_MAX + 72];
     key_name(&c->keys[index], kname, sizeof(kname));        // before it is gone
     if (!user) {
         char names[USERS_TEXT_MAX];
         users_text(c, &c->keys[index], names, sizeof(names));
-        config_key_remove(c, index);
-        shell_save_settings(sh);
+        const char *why = settings_take_away(key_del_change, &del, &held);
+        if (!shell_taken_away(sh, why, held))
+            return;
         shell_log_change(sh, "config: trusted key removed, it was for %s (%s)", names, kname);
         shell_eprintf(sh, "removed key %ld\n", n);
     } else {
-        int uid = config_user_find(c, user);
-        bool gone = false;
-        if (uid < 0 || !config_key_remove_user(c, index, (uint16_t)uid, &gone)) {
+        del.uid = config_user_find(c, user);
+        if (del.uid < 0 || !config_key_has_user(&c->keys[index], (uint16_t)del.uid)) {
             shell_eprintf(sh, "key %ld is not listed for %s\n", n, user);
             shell_job_failed(sh);
             return;
         }
-        shell_save_settings(sh);
+        const char *why = settings_take_away(key_del_change, &del, &held);
+        if (!shell_taken_away(sh, why, held))
+            return;
+        bool gone = del.gone;
         shell_log_change(sh, "config: trusted key not listed for %s%s (%s)", user,
                          gone ? ", and removed" : "", kname);
         shell_eprintf(sh, "key %ld is no longer listed for %s%s\n", n, user,
@@ -506,9 +536,10 @@ static const shell_values_t other_users = SHELL_VALUES_INIT(tab_other_users);
 #define END {0}
 #define W(name) {name, NULL, 0}
 const shell_word_t key_words[] = {
-    W("list"), {"add", SHELL_VALUES_OF(user_name_values), SHELL_ROOT},
+    W("list"), {"add", SHELL_VALUES_OF(user_name_values), SHELL_ROOT | SHELL_SAVES},
     {"del", SHELL_VALUES_OF(key_numbers), SHELL_ROOT}, END};
 const shell_word_t user_words[] = {
-    W("list"), {"add", NULL, SHELL_ROOT}, {"del", SHELL_VALUES_OF(other_users), SHELL_ROOT}, END};
+    W("list"), {"add", NULL, SHELL_ROOT | SHELL_SAVES},
+    {"del", SHELL_VALUES_OF(other_users), SHELL_ROOT | SHELL_SAVES}, END};
 #undef W
 #undef END

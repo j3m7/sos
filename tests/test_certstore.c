@@ -157,19 +157,7 @@ size_t heap_free(void) {
 // --- firmware neighbours -----------------------------------------------------------------------
 
 static sos_config_t config;
-sos_config_t *settings(void) {
-    return &config;
-}
-
-static bool on_trial;
-bool flashop_holding(void) { return on_trial; }
-bool settings_save(void) {
-    return !on_trial;
-}
-
-const char *settings_save_refused(void) {
-    return NULL;
-}
+#include "settings_stub.h"
 
 static bool clock_set = true;
 bool timesync_clock_set(void) {
@@ -382,12 +370,13 @@ TEST(a_second_approve_is_refused_while_the_first_is_asking) {
     sh.ask.fn = NULL;
     asked = NULL;
     out[0] = '\0';                              // while new firmware is on trial: why it isn't saved
-    on_trial = true;
+    cant_save = "new firmware is on trial";
     char fg[] = "forget";
     certstore_command(&sh, fg);
     CHECK(strstr(out, "not saved: new firmware is on trial") != NULL);
-    CHECK(strstr(out, "the change holds only until a reboot") != NULL);
-    on_trial = false;
+    CHECK(strstr(out, "only until a restart") != NULL);
+    CHECK(!approved());
+    cant_save = NULL;
 }
 
 // `tls roots approve` and `forget` are root's, on any channel: an ordinary user's shell, over SSH
