@@ -1,0 +1,25 @@
+def g(n):
+    try:
+        for i in range(n):
+            got = yield i
+            if got: return got
+    finally:
+        print('end')
+it = g(5)
+print(next(it), it.send(None), list(g(3)))
+def h(): return (yield from g(2))
+class C:
+    def __enter__(self): return self
+    def __exit__(self, *e): return True
+with C() as c:
+    raise ValueError('x', 1)
+try:
+    try: 1 / 0
+    except ZeroDivisionError as e: raise KeyError(e) from e
+except (KeyError, OSError) as e: print(repr(e), list(h()))
+else: print('no')
+i = 0
+while True:
+    i += 1
+    if i < 5: continue
+    break

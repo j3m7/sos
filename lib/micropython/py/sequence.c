@@ -37,6 +37,9 @@
 // Implements backend of sequence * integer operation. Assumes elements are
 // memory-adjacent in sequence.
 void mp_seq_multiply(const void *items, size_t item_sz, size_t len, size_t times, void *dest) {
+    if (len == 0) { // Changed by SOS (SOS-CHANGES.md): [] * (1 << 60) went round for nothing
+        return;
+    }
     for (size_t i = 0; i < times; i++) {
         size_t copy_sz = item_sz * len;
         memcpy(dest, items, copy_sz);
