@@ -96,6 +96,7 @@ static err_t nif_init(struct netif *n) {
     n->name[0] = 'w';
     n->name[1] = 'l';
     n->flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
+    memcpy(n->name, "wg", 2);              // one the filter knows (src/net/fw_in.c)
     return ERR_OK;
 }
 
