@@ -233,10 +233,12 @@ common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-optio
 # A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1
 # for a file with compiler errors, which are findings on stdout; and for a crash, which isn't).
 # Anything else (a run killed, clang-tidy not runnable) fails the whole check.
+# One file a run: clang-tidy reads a file once for each program that builds it (src/fs/fs.c over
+# 100 times in the host tests), and several such files in one run wait for each other on one core.
 batch() {      # batch <database> [extra args...] < NUL-separated files
     local db=$1 status=0
     shift
-    xargs -0 -P "$jobs" -n 4 clang-tidy -p "$db" "${common[@]}" "$@" >>"$out" 2>>"$err" ||
+    xargs -0 -P "$jobs" -n 1 clang-tidy -p "$db" "${common[@]}" "$@" >>"$out" 2>>"$err" ||
         status=$?
     if [[ $status -ne 0 && $status -ne 123 ]]; then
         echo "tidy: clang-tidy failed (xargs status $status):" >&2
