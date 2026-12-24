@@ -23,6 +23,7 @@
 #include "test.h"
 
 #include "core/board.h"
+#include "core/featstore.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
@@ -42,6 +43,39 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us) { *sec = *us = 0; }
 unsigned int sos_net_rand(void) { return (unsigned int)rand(); }
 unsigned int sos_tcp_isn(unsigned int a, unsigned short b, unsigned int c, unsigned short d) {
     return a ^ c ^ ((unsigned int)b << 16) ^ d;
+}
+
+static char logged[128];
+void log_msg(int pri, const char *fmt, ...) {
+    (void)pri;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, ap);
+    va_end(ap);
+}
+
+// The feature record (core/featstore.c has tests of its own).
+static uint8_t record[FEATREC_MAX];
+static size_t record_len;
+static const char *record_why;
+static bool record_lost;
+static int record_saves;
+const char *featstore_read(featstore_read_fn fn, void *arg, bool *lost) {
+    *lost = record_lost;
+    if (!record_why)
+        fn(record, record_len, arg);
+    return record_why;
+}
+const char *featstore_change(featstore_change_fn fn, void *arg) {
+    if (record_why && !record_lost)
+        return record_why;
+    if (record_lost)
+        record_len = 0;
+    CHECK(fn(record, &record_len, sizeof(record), arg));
+    record_why = NULL;
+    record_lost = false;
+    record_saves++;
+    return NULL;
 }
 
 static bool radio = true;
@@ -598,6 +632,65 @@ TEST(stopping) {
     radio = true;
 }
 
+TEST(at_boot) {
+    CHECK(!httpd_running());
+    logged[0] = '\0';
+    httpd_boot();                                       // nothing saved: off, and nothing said
+    CHECK(!httpd_running() && httpd_at_boot() == HTTPD_BOOT_OFF && !logged[0]);
+    CHECK(httpd_set_at_boot(false) == NULL && record_saves == 0);       // as it is: no write
+    // Another feature's field is there, and stays through on and off.
+    CHECK(featrec_put(record, &record_len, FEATREC_MAX, 900, "x", 1));
+    size_t before = record_len, n;
+    CHECK(httpd_set_at_boot(true) == NULL);
+    CHECK(httpd_at_boot() == HTTPD_BOOT_ON && !httpd_running() && record_saves == 1);
+    CHECK(httpd_set_at_boot(true) == NULL && record_saves == 1);
+    CHECK(featrec_get(record, record_len, 900, &n) && n == 1);
+    radio = false;
+    httpd_boot();
+    CHECK(!httpd_running());
+    CHECK(strstr(logged, "not started at boot: the Wi-Fi chip") != NULL);
+    radio = true;
+    httpd_boot();
+    CHECK(httpd_running());
+    CHECK(strstr(logged, "started at boot") != NULL);
+    begin();                                            // the card; the server runs already
+    client_t *c = dial(0, 1460, 65535);
+    say(c, GET_PAGE);
+    passes(20);
+    CHECK(got(c, "HTTP/1.1 200 ", "alice's"));
+    end();
+    // Not saved: the setting is as it was.
+    record_why = "no memory";
+    CHECK(httpd_set_at_boot(false) == record_why && httpd_at_boot() == HTTPD_BOOT_ON);
+    record_why = NULL;
+    CHECK(httpd_set_at_boot(false) == NULL && httpd_at_boot() == HTTPD_BOOT_OFF);
+    CHECK_EQ(record_len, before);
+    // Not read at boot: said, and it isn't started. It may be on there, so `off` is saved.
+    CHECK(httpd_set_at_boot(true) == NULL);
+    on_reset();                                         // as a start of the board: nothing known
+    record_why = "no memory";
+    httpd_boot();
+    CHECK(!httpd_running() && strstr(logged, "no memory") != NULL);
+    CHECK(httpd_at_boot() == HTTPD_BOOT_UNKNOWN);
+    record_why = NULL;
+    int saves = record_saves;
+    CHECK(httpd_set_at_boot(false) == NULL && record_saves == saves + 1);
+    CHECK_EQ(record_len, before);
+    // One that is lost, another owner's: off, with nothing to save; `on` starts a new one.
+    record_why = "it doesn't open";
+    record_lost = true;
+    httpd_boot();
+    CHECK(!httpd_running() && strstr(logged, "doesn't open") != NULL);
+    CHECK(httpd_set_at_boot(false) == NULL && record_saves == saves + 1);
+    CHECK(httpd_set_at_boot(true) == NULL && httpd_at_boot() == HTTPD_BOOT_ON);
+    // `config reset`: the record is erased (core/settings.c), and what is kept here goes too.
+    httpd_boot();
+    CHECK(httpd_running());
+    on_reset();
+    CHECK(!httpd_running() && httpd_at_boot() == HTTPD_BOOT_OFF);
+    CHECK_EQ(blocks, 0);
+}
+
 static void net_up(void) {
     lwip_init();
     ip4_addr_t mask;
@@ -624,4 +717,5 @@ TEST_MAIN(
     RUN(one_gone_away);
     RUN(no_memory);
     RUN(stopping);
+    RUN(at_boot);
 )

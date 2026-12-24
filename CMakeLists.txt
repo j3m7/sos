@@ -289,6 +289,9 @@ set(SOS_SOURCES
     src/core/decimal.c
     src/core/config_tlv.c
     src/core/settings.c
+    src/core/featrec.c
+    src/core/featstore.c
+    src/core/flashslot.c
     src/core/keysector.c
     src/core/rootsecret.c
     src/core/rootflash.c
@@ -594,6 +597,14 @@ set(SOS_SOURCES_HTTPD
     src/httpd/httpd_host.c
     src/httpd/httpd_path.c
     src/httpd/httpd_tcp.c
+)
+# WIREGUARD: the tunnel (docs/design/wireguard.md).
+set(SOS_SOURCES_WIREGUARD
+    src/net/wg.c
+    src/net/wg_cmd.c
+    src/net/wg_conf.c
+    src/net/wg_if.c
+    src/net/wg_proto.c
 )
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})

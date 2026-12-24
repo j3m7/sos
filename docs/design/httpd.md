@@ -1,10 +1,10 @@
 # A web server for users' files: design note (#1441)
 
-Status (2026-12-22): **a design; step 1 of §13 is built** (the request's head and its path, with
-their tests and fuzzers; nothing in the image yet). The decisions in §2 are the user's, from
+Status (2026-12-23): **steps 1 to 3 of §13 are built**: the server, its command, and starting at
+boot. Step 4, the rules file, isn't. The decisions in §2 are the user's, from
 #1441 and the discussion of 2026-12-22, 8 to 10 and 12 to 14 as recommended. Decision 11 is this note's
 own. One independent review of step 1 and of this text
-against the code is folded in. Figures marked *estimate* are to be measured in step 2 (§13). It builds on
+against the code is folded in. A figure marked *estimate* hasn't been measured. It builds on
 [permissions.md](permissions.md) (owners and modes) and [groups.md](groups.md), both built.
 
 ## 1. The problem
@@ -28,7 +28,7 @@ logins. HTTPS isn't built, but the design keeps its place (§10).
 | 5 | Who may read | **Taken:** anyone who can reach the board. No limit on clients |
 | 6 | HTTPS | **Taken:** not now; the HTTP code sits on a transport interface so that it can be added (§10) |
 | 7 | Build option | **Taken:** `SOS_FEATURE_HTTPD`, wired as `MAIL` and `LUA` are (§11) |
-| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record has 33 bytes left (§8) |
+| 8 | Where the paths are set | **Taken (changed #1441):** fixed, `/var/www` and `/var/conf/httpd.conf`, not settings in flash. The sealed record is nearly full (§8) |
 | 9 | Rights for `/var/www` | **Taken (changed #1441):** read as "nobody" (`FS_USER`), not as its owner. Its owner is root, whose credential passes every test, so `chmod 0600` there would hide nothing |
 | 10 | Unpublishing one file | **Taken:** a user's file is served only if it also has the read bit for others, so `chmod 600 file` takes it off the web. New files are 0644, so they are served as made |
 | 11 | Open files | **This note's:** the file being sent stays open but gives way to anyone (§6) |
@@ -313,10 +313,12 @@ the console noticeably, and step 2 measures that.
 
 ## 8. Settings
 
-**In the sealed record, one byte: start at boot** (`httpd_on`, u8, the next free tag, 38; no
-schema bump, as tags 24 to 33 and 37). It costs 5 bytes. The longest payload is 3,999 of 4,032
-bytes since groups ([groups.md](groups.md) §4), so 28 are left after it. #1441 also wanted the
-system directory and the rules file's path there; one path of 32 characters would take 36.
+**In the feature record, one byte: start at boot** (`core/featrec.h`, tag 10). That record holds
+settings of single features, because the configuration's is nearly full: the user chose it for this
+one on 2026-12-23. It is sealed under the owner secret, so a board that isn't set up can't save the
+setting, and `httpd on` says so. When the record can't be read at boot, the server stays off and
+the log says why; `httpd` then says it doesn't know. Another feature's fields stay as they are (`featstore_change()`). `config reset` erases it. #1441 also wanted the system directory and the rules file's path
+in flash.
 
 They are constants in `core/cardpaths.h` instead:
 
@@ -324,7 +326,7 @@ They are constants in `core/cardpaths.h` instead:
 - `/var/conf/httpd.conf`. `/var/conf` is root's alone.
 
 Nothing is lost in safety: only root can change either place, as only root can change the
-settings. The tag exists in builds without the server too, so a board keeps its setting across
+settings. Builds without the server keep the field, so a board keeps its setting across
 images.
 
 **The rules file (step 4)** is read at start and by `httpd reload`. A file with an error is
@@ -355,9 +357,9 @@ gzip    on
 
 | Command | Who | What |
 |---|---|---|
-| `httpd` | everyone | running or not, the port, connections now, and counts since the start: requests, by status, bytes, refused |
+| `httpd` | everyone | running or not, whether it starts at boot, the port, connections now, and counts since the start: requests, by status, bytes, refused |
 | `httpd start`, `httpd stop` | root | now, until the next boot |
-| `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it |
+| `httpd on`, `httpd off` | root | at boot too: saves the setting, and starts or stops it now |
 | `httpd reload` | root | reads the rules file (step 4) |
 | `httpd check <path>` | everyone, for their own files | why a URL's file would or wouldn't be served |
 
@@ -437,7 +439,7 @@ Step 4 can wait until step 2 has been used for a while: its defaults may turn ou
 
 ## 14. What this changes in other notes
 
-- **config-format.md:** tag 38 and the new longest payload (step 3).
+- **config-format.md:** tag 38 is retired (step 3).
 - **permissions.md §5, fs-layout.md §2:** `/var/www` (step 2), `/var/conf/httpd.conf` (step 4).
 - **build-targets.md §4, building.md:** the option (step 2).
 - **#1441:** has decisions 3, 7 to 10 and 12 (2026-12-22).

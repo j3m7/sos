@@ -1,10 +1,11 @@
 # SD card checking: design note for `sd check`
 
 > **History (ext4 phase 4, 2026-12-17):** the FAT32/exFAT checker and repair this note
-> designed went in ext4 phase 4, step 3 (PR #1399; [ext4.md](ext4.md) §17). `sd check` now
-> reports what the mount of the ext4 card found ([ext4.md](ext4.md) §7); a card is repaired
-> with `e2fsck` on a computer, and an on-board check is to come as a card job
-> ([card-jobs.md](card-jobs.md)). This note is kept as written, as the record of the design.
+> designed went in ext4 phase 4, step 3 (PR #1399; [ext4.md](ext4.md) §17). On a
+> mounted card `sd check` now reports what the mount found ([ext4.md](ext4.md) §7); on one
+> unmounted by hand it checks the ext4 file system, read-only, as a card job (since 2026-12-22,
+> [card-jobs.md](card-jobs.md) §8). A card is repaired with `e2fsck` on a computer. This
+> note is kept as written, as the record of the design.
 
 > **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
 > serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,

@@ -54,7 +54,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD)
+foreach(f LUA MAIL HTTPD WIREGUARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -1199,7 +1199,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT}/wolfcrypt/src/ed25519.c ${WOLFSSL_ROOT}/wolfcrypt/src/curve25519.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/ge_operations.c ${WOLFSSL_ROOT}/wolfcrypt/src/fe_operations.c
         ${WOLFSSL_ROOT}/wolfcrypt/src/random.c ${WOLFSSL_ROOT}/wolfcrypt/src/coding.c
-        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c)
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha.c ${WOLFSSL_ROOT}/wolfcrypt/src/poly1305.c
+        ${WOLFSSL_ROOT}/wolfcrypt/src/chacha20_poly1305.c ${WOLFSSL_ROOT}/wolfcrypt/src/blake2s.c)
     target_compile_definitions(wolfcrypt_host PUBLIC WOLFSSL_USER_SETTINGS)
     target_include_directories(wolfcrypt_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host
         ${WOLFSSL_ROOT})
@@ -1224,6 +1225,21 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${SOS_ROOT}/src ${SOS_ROOT}/config)
     target_link_libraries(test_netrand PRIVATE wolfcrypt_host)
     add_test(NAME netrand COMMAND test_netrand)
+
+    # src/net/wg_proto.c: the WireGuard protocol, against a responder of the tests' own
+    # (wg_peer.h) and an exchange recorded with Linux (wg_linux_vector.h).
+    add_executable(test_wg_proto test_wg_proto.c ${SOS_ROOT}/src/net/wg_proto.c)
+    target_include_directories(test_wg_proto PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_proto PRIVATE wolfcrypt_host)
+    add_test(NAME wg_proto COMMAND test_wg_proto)
+    # And against Linux's own, where a user may make a network namespace (else skipped).
+    add_executable(wg_interop wg_interop.c ${SOS_ROOT}/src/net/wg_proto.c
+        ${SOS_ROOT}/src/net/ping_msg.c)
+    target_include_directories(wg_interop PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(wg_interop PRIVATE wolfcrypt_host)
+    add_test(NAME wg_interop COMMAND python3 ${SOS_ROOT}/tools/test/wg-interop.py
+        $<TARGET_FILE:wg_interop>)
+    set_tests_properties(wg_interop PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 
     # The same file's TCP initial sequence numbers (LWIP_HOOK_TCP_ISN) in the real lwIP above.
     if (TARGET lwip_host)
@@ -1321,6 +1337,25 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
+
+    # src/core/featrec.c: the feature record (docs/design/wireguard.md §5.5), really sealed.
+    add_executable(test_featrec test_featrec.c ${SOS_ROOT}/src/core/featrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_featrec PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_featrec PRIVATE wolfcrypt_host)
+    add_test(NAME featrec COMMAND test_featrec)
+    # src/core/featstore.c over it, and flashslot.c, with the flash in memory (tests/stubs/featstore).
+    add_executable(test_featstore test_featstore.c ${SOS_ROOT}/src/core/featstore.c
+        ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/seal.c
+        ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_featstore BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/featstore ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_featstore PRIVATE KEYPROV_TEST)
+    target_link_libraries(test_featstore PRIVATE wolfcrypt_host)
+    add_test(NAME featstore COMMAND test_featstore)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
@@ -2368,6 +2403,10 @@ sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heapta
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
+if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
+    sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
+    sos_fuzz_use(wg LINK wolfcrypt_host)
+endif()
 sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
@@ -2921,13 +2960,54 @@ sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
+# src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
+if (TARGET lwip_host AND TARGET wolfcrypt_host)
+    add_executable(test_wg_if test_wg_if.c ${SOS_ROOT}/src/net/wg_if.c
+        ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/core/heaptag.c)
+    # wolfcrypt_host's user_settings.h before the firmware's, which lwip_host's config/ brings.
+    target_include_directories(test_wg_if BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_if PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_if COMMAND test_wg_if)
+    # Around it: the settings, the manager and the command, with the board stood in for.
+    set(WG_CONF_SRC ${SOS_ROOT}/src/net/wg_conf.c ${SOS_ROOT}/src/core/featrec.c
+        ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    add_executable(test_wg_conf test_wg_conf.c ${WG_CONF_SRC})
+    target_include_directories(test_wg_conf PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_conf PRIVATE wolfcrypt_host)
+    add_test(NAME wg_conf COMMAND test_wg_conf)
+    add_executable(test_wg test_wg.c ${SOS_ROOT}/src/net/wg.c ${WG_CONF_SRC}
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_wg BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg COMMAND test_wg)
+    add_executable(test_wg_cmd test_wg_cmd.c ${SOS_ROOT}/src/net/wg_cmd.c
+        ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/shell/rights.c ${WG_CONF_SRC})
+    target_include_directories(test_wg_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(test_wg_cmd PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_cmd COMMAND test_wg_cmd)
+    # TCP both ways through it and Linux's WireGuard, where a user may make a namespace.
+    add_executable(wg_lwip wg_lwip.c ${SOS_ROOT}/src/net/wg_if.c ${SOS_ROOT}/src/net/wg_proto.c
+        ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(wg_lwip BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
+        ${CMAKE_CURRENT_SOURCE_DIR}/wolfcrypt_host ${SOS_ROOT}/src)
+    target_link_libraries(wg_lwip PRIVATE lwip_host wolfcrypt_host)
+    add_test(NAME wg_lwip COMMAND python3 ${SOS_ROOT}/tools/test/wg-interop.py --tcp
+        $<TARGET_FILE:wg_lwip>)
+    set_tests_properties(wg_lwip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+endif()
 # The web server whole, over the real lwIP above.
 if (TARGET lwip_host)
     add_executable(test_httpd_tcp test_httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd.c
         ${SOS_ROOT}/src/httpd/httpd_tcp.c ${SOS_ROOT}/src/httpd/httpd_conn.c
         ${SOS_ROOT}/src/httpd/httpd_file.c ${SOS_ROOT}/src/httpd/httpd_path.c
         ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_host.c
-        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+        ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC}
+        ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_httpd_tcp BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_link_libraries(test_httpd_tcp PRIVATE lwip_host)

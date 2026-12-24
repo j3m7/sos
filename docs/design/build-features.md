@@ -47,9 +47,9 @@ Wi-Fi driver's hooks for the `wifi` health check, `CYW43_CONFIG_FILE`, #268), an
 which is the pattern this note generalises.
 
 Since #250 also: every image is hashed (`pico_hash_binary`, unconditional since #262: the
-`image` health check compares against it), and the end of flash holds six 4 KB sectors
-(`core/flashlayout.h`, #255: keys, configuration A and B, root secret, wrong-password count,
-reset and RTC history).
+`image` health check compares against it), and the end of flash holds nine 4 KB sectors
+(`core/flashlayout.h`: keys, configuration A and B, root secret, wrong-password count,
+reset and RTC history, the host key's second copy, feature settings A and B).
 
 ### Who depends on whom
 
@@ -136,7 +136,7 @@ without the network stack, the SSH server and the TLS client cannot be reached o
 5. **The stored formats do not change with features.** The configuration record keeps every
    field (Wi-Fi, SSH keys, NTS server...) in every build; an absent feature ignores its fields
    and `config show` leaves them out. Likewise the flash layout (`core/flashlayout.h`) keeps
-   all six sectors, the SSH host key's included, in every build. A board can move between a
+   all its sectors, the SSH host key's included, in every build. A board can move between a
    full and a stripped image without losing or reformatting anything, and there is one format
    to test, seal and provision.
 6. **The security core is not optional** (decided by the user, 2026-11-27): the root secret and
@@ -782,10 +782,6 @@ Decided by the user, 2026-11-27:
 2. The plain Pico 2 is a target (decision 9, §4.8).
 3. Work starts once the open work has landed; the note is updated first (§10).
 
-Open:
-
-1. **Starting phase 1**: approved by the user, 2026-11-28, once #273, #274, #277 and #278
-   have merged (§10). Nothing in the stack merges before the user has looked at it.
-2. **A plain Pico 2 board** for testing §4.8. Until there is one, the `pico2` presets are
-   build-checked only (§8).
-3. **Merging this refresh:** reviewed; waits for the user, with the rest of the stack.
+Nothing is open. The three items once listed here are settled: the user approved phase 1 on
+2026-11-28 and it merged (#282), this note's refresh merged (#279), and a plain Pico 2 board
+isn't needed for testing §4.8, since that board is no longer a target ([build-targets.md](build-targets.md) §1).

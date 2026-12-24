@@ -163,10 +163,11 @@ isn't a candidate.
   changes no feature flags (§5.1), so the SD driver still drives GP16-19 at every mount retry
   and they can't be handed to `pin`.
 - Later (§5.4): the user's decision is to free them on the card-less image (§10, question 8),
-  for `pin`, Lua and the Qw/ST connector. That waits for the build to know there is no card
-  slot. Two points for that step, not decided here: what a saved `pin` setting on those pins
-  does when an image with the slot boots, and the RTC probe on GP4/5 (`rtc.c:71-85`), which
-  runs at boot and must neither disturb nor be fooled by whatever the user wired there.
+  for `pin`, Lua and the Qw/ST connector. *Done* through the carrier
+  (build-targets.md §3, #1090 and #1096): with none, `pins.c` reserves neither the RTC's pins
+  nor the card's. Of the two points this note left to that step, the RTC probe on GP4/5
+  is settled (with no carrier `rtc_init()` isn't called, build-targets.md §3), and there is no
+  saved `pin` setting to carry over to an image with the slot.
 
 ### 3.3 Sensors
 
@@ -289,7 +290,6 @@ bare Plus in about 100 µs (`rtc.c:71-85`), and everything downstream handles `R
 | Mail | card `/var/conf/mail`, `/var/mail` | `mail` fails at its first file |
 | Lua | card `/var/lua`, `autorun.lua` | `lua -e` works for root only (its gate, `/sys/bin/lua`, is on the card: groups.md §5); scripts from files and `sos.sd` don't |
 | SFTP, `tar`, `gzip`, `fetch` to a file, `>`/`tee`, `sha256sum <file>`, `edit` | card | fail with the message; pipes and `fetch` to the screen work |
-| Dir table (#1008) | RAM, for the card's directories | off by default anyway (`features.cmake:77`); nothing to index |
 | `sd check` (FSCK) | card | fails with the message |
 | Encrypted cards | key from the root secret (`cardkey_init()`, `main.c:280`) | key still derived (cheap; phase 3 needs it unchanged) |
 | Glitch detector | resets counted in the reset history (flash) and the RAM log | unchanged |
@@ -319,6 +319,9 @@ does not bound it from above. Accepted for phase 1; phase 3's RTC removes it. No
 (§11).
 
 ### 5.4 Later: the build knows there is no card slot
+
+*Done, the second way:* FILES follows the carrier ([build-targets.md](build-targets.md) §3, #1096),
+and `SOS_BOARD_SD_SLOT` was never added. What follows is the choice as it stood.
 
 Not in phase 1. Two ways, to be chosen when the step starts:
 
@@ -424,9 +427,9 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
   shouldn't break a configured PSRAM. The same holds for SOS's `flash_do_cmd()` (the JEDEC read,
   `health_board.c:166-171`). The cost and the check were measured in psram.md §8.1 (M3): about
   0.55 ms more per operation with dirty lines, and the PSRAM intact after every one.
-- PSRAM use (the heap's bulk class, Lua's PSRAM mode, the directory tables, mail and file
-  buffers) is a design of its own: [psram.md](psram.md). Its phases 0 to 2 are built; its status
-  paragraph says what is next. Not TCP buffers: lwIP's pools stay in SRAM (psram.md §3.2).
+- PSRAM use (the heap's bulk class, Lua's PSRAM mode, mail and file
+  buffers) is a design of its own: [psram.md](psram.md). It is done, all its phases
+  built (2026-12-19). Not TCP buffers: lwIP's pools stay in SRAM (psram.md §3.2).
 
 ## 8. Build, CI and tools
 
@@ -494,8 +497,8 @@ From the datasheet's revision history (`docs/rp2350/rp2350-datasheet.pdf`, appen
    §4.6). Board time, little code; no soak for now. Other hardware (the
    carrier board in `sos-board`, with an RV-8803 RTC, SD power switching and card detect) needs
    an RTC driver and its own pins: a design of its own.
-4. **PSRAM**: a design note first (§7): [psram.md](psram.md). Its phases 0 to 2 are built
-   (#1113 to #1131); 3 to 5 are issues, listed in its status paragraph.
+4. **PSRAM**: a design note first (§7): [psram.md](psram.md). Done, all its
+   phases built (2026-12-19); its status paragraph lists the pull requests.
 
 Each phase is a PR (or two) reviewed by the Reviewer, board-tested on dev-3, merged by its
 owner.

@@ -10,8 +10,9 @@
 #include "hardware/flash.h"
 #include "pico/stdlib.h"
 
+#include "core/featstore.h"
 #include "core/flashlayout.h"
-#include "core/flashop.h"
+#include "core/flashslot.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/log.h"
@@ -38,45 +39,9 @@ static const uint8_t *flash_slot_read(void *ctx, unsigned slot) {
     return (const uint8_t *)(XIP_BASE + SLOT_OFFSET(slot));
 }
 
-typedef struct {
-    unsigned slot;
-    const uint8_t *data;        // whole pages, programmed from where they are (in RAM)
-    size_t whole;               // their length: a multiple of FLASH_PAGE_SIZE
-    const uint8_t *tail;        // then one more page (the rest, padded), or NULL
-} write_job_t;
-
-static void do_write(void *param) {
-    const write_job_t *job = param;
-    flash_range_erase(SLOT_OFFSET(job->slot), FLASH_SECTOR_SIZE);
-    if (job->whole)
-        flash_range_program(SLOT_OFFSET(job->slot), job->data, job->whole);
-    if (job->tail)
-        flash_range_program(SLOT_OFFSET(job->slot) + job->whole, job->tail, FLASH_PAGE_SIZE);
-}
-
-// Programming works in whole pages. The record's whole pages are programmed straight from the
-// caller's buffer and only its last, partial page is copied (and padded with 0xff, which
-// leaves flash as erased), so this needs a page of stack and not a sector-sized buffer.
 static bool flash_slot_write(void *ctx, unsigned slot, const void *data, size_t len) {
     (void)ctx;
-    uint8_t tail[FLASH_PAGE_SIZE];
-    if (!persistent || len > CONFIG_SLOT_SIZE)
-        return false;
-    size_t whole = len / FLASH_PAGE_SIZE * FLASH_PAGE_SIZE, rest = len - whole;
-    // Flash can't be read while it is being programmed: whole pages must come from RAM. (What
-    // is shorter than a page, like the header that blanks a slot, is copied below wherever it
-    // is.)
-    uintptr_t at = (uintptr_t)data;
-    if (whole && at >= XIP_BASE && at < XIP_BASE + PICO_FLASH_SIZE_BYTES)
-        return false;
-    if (rest) {
-        memset(tail, 0xff, sizeof(tail));
-        memcpy(tail, (const uint8_t *)data + whole, rest);
-    }
-    // Interrupts (Wi-Fi, USB) pause while the sector is erased and programmed: tens of ms
-    // (core/flashop.h times it).
-    write_job_t job = { slot, data, whole, rest ? tail : NULL };
-    return flashop_run(do_write, &job);
+    return persistent && flashslot_write(SLOT_OFFSET(slot), data, len);
 }
 
 // The key the configuration is sealed under (KEYPROV_CONFIG_SEAL), derived once in
@@ -449,6 +414,7 @@ bool settings_was_reset(void) {
 bool settings_reset(void) {
     reset_this_run = true;
     bool ok = persistent && config_erase(&store);
+    featstore_erase();                  // sealed under the owner secret that just went
     config_defaults(&live);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
             "config: reset%s", ok ? "" : " (erasing the saved one failed)");

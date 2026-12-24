@@ -1,12 +1,12 @@
 # Card jobs on core 1: design note
 
-Since: `sd trim` (ext4.md §5.8) and `sd bench` (§9.1, #1469, stacked on it) are built.
+Since: `sd trim` (ext4.md §5.8) and `sd bench` (§9.1, #1469, PR #1479) are built and merged.
 
-Status (2026-12-16): phases 1, 2 and 4 of §11 are built and merged, tracked in #1277: the runner
+Status (2026-12-22): every phase of §11 is built and merged, and #1277 is closed: the runner
 (#1281, PR #1282), the card hold and core 1's counters (#1286, #1287), the frame and `sd scan`
 (#1292, PR #1294), and `sd probe` (#1296, PR #1301). `sd format` as a card job (phase 3; #1303,
-"stage 6") is built for the ext4 build, its board run on dev-3 to come. The ext4 check
-(phase 5; #1304, "stage 7"): the light and the full check are built (2026-12-22, §8).
+"stage 6", PR #1366), run on dev-3 and dev-1; and the ext4 check (phase 5; #1304, "stage 7"),
+the light check (PR #1504) and the full one (PR #1518, §8).
 
 As built for phase 3 (§9), decided by the user on 2026-12-16: the encryption header and its new
 key are written on core 0 before the task, and the key is shown then, before the long part. Only
@@ -384,8 +384,8 @@ writes past their real size onto earlier sectors. It is destructive and runs bef
 
 ## 8. Job 3: the ext4 check (`sd check`, after the migration)
 
-`sd check` becomes this job when ext4 replaces exFAT (ext4.md §7 has it reporting the mount
-state until then). It is read-only. Repair stays with `e2fsck` on a computer, with
+`sd check` is this job on a card unmounted by hand; on a mounted one it reports the mount's
+state (ext4.md §7). It is read-only. Repair stays with `e2fsck` on a computer, with
 cryptsetup for an encrypted card (`man sd`, REPAIRS AND RECOVERY). Repair on the board is a
 separate decision for later.
 

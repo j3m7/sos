@@ -52,7 +52,7 @@ the cached-AUTO trap in phase 3.
 |---|---|
 | Boards without the Wi-Fi chip | none in the target list (decision 1) |
 | Releases without the driver (THIRD_PARTY.md, 2026-12-02) | the driver is MIT since v2.0.0; the firmware blob's terms are still open (§6) |
-| RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's is unusable until board-plus2w.md phase 4 |
+| RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's was unusable until board-plus2w.md phase 4 ([psram.md](psram.md), done 2026-12-19) |
 | Attack surface: no radio code at all | `wifi off` leaves the code in but unreachable; weaker, accepted |
 | SOS as a base for other projects (phase 7, the app hook) | never started; dropped |
 
@@ -148,9 +148,10 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
    and its default there is off, never an AUTO cached in a build directory.
 4. **A real target would leave it out.**
 
-**One exception to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
+**Two exceptions to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
 smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
-shouldn't have to carry it.
+shouldn't have to carry it. `WIREGUARD` (31 KB) is a second one, on by default
+([wireguard.md](wireguard.md) §8).
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
@@ -187,7 +188,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | Builds | Count |
 |---|---|
 | each target, Debug and Release | 8 |
-| each option off on its own, on the default target | 3 (LUA, MAIL, HTTPD) |
+| each option off on its own, on the default target | 4 (LUA, MAIL, HTTPD, WIREGUARD) |
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |

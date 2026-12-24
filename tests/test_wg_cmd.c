@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Unit tests for src/net/wg_cmd.c: who may change the tunnel, the setup questions, what `wg`
+// says. The tunnel itself (net/wg.h) is stood in for; the keys are real.
+
+#include <stdarg.h>
+
+#include "test.h"
+
+#include "core/featstore.h"
+#include "core/health.h"
+#include "core/random.h"
+#include "net/wg.h"
+#include "net/wg_cmd.h"
+#include "net/wg_proto.h"
+
+#define PEER_KEY "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+static char out[4096];
+static bool failed;
+static int changes;
+
+static void say(const char *fmt, va_list ap) {
+    size_t n = strlen(out);
+    vsnprintf(out + n, sizeof(out) - n, fmt, ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    say(fmt, ap);
+    va_end(ap);
+}
+void shell_log_change(const shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    (void)fmt;
+    changes++;
+}
+void shell_job_failed(shell_t *sh) {
+    (void)sh;
+    failed = true;
+}
+void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
+    size_t n = strlen(out);
+    snprintf(out + n, sizeof(out) - n, "%s", prompt);
+    sh->ask.fn = answer;
+    sh->ask.arg = arg;
+    sh->ask.secret = secret;
+}
+static bool taken;
+bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
+    (void)sh;
+    (void)cmd;
+    (void)fns;
+    CHECK_EQ(n, 5);
+    return taken;
+}
+
+static const char *held, *unavailable, *load_err, *save_err, *on_err;
+const char *health_keys_ready(uint32_t gates) {
+    (void)gates;
+    return held;
+}
+bool random_bytes(void *ctx, uint8_t *o, size_t len) {
+    static uint8_t n;
+    (void)ctx;
+    memset(o, ++n, len);
+    return true;
+}
+const char *featstore_unavailable(void) { return unavailable; }
+
+static wg_conf_t saved;
+static bool load_lost;
+static wg_status_t st;
+static bool on;
+static int starts, saves;
+const char *wg_load(wg_conf_t *c) {
+    memset(c, 0, sizeof(*c));
+    if (!load_err)
+        *c = saved;
+    c->lost = load_err && load_lost;
+    return load_err;
+}
+const char *wg_save(const wg_conf_t *c) {
+    if (save_err)
+        return save_err;
+    saved = *c;
+    saves++;
+    return NULL;
+}
+void wg_forget(wg_conf_t *c) { memset(c, 0, sizeof(*c)); }
+const char *wg_on(void) {
+    if (!on_err)
+        on = true;
+    starts++;
+    return on_err;
+}
+void wg_off(void) { on = false; }
+bool wg_is_on(void) { return on; }
+void wg_status(wg_status_t *s) {
+    *s = st;
+    s->on = on;
+}
+
+static const shell_io_t io = {.name = "ssh0"};
+static shell_t root = {.io = &io, .uid = 0, .user = "root"};
+static shell_t alice = {.io = &io, .uid = 1000, .user = "alice"};
+
+static const char *type(shell_t *sh, const char *a) {
+    char w[2][32] = {"wg"};
+    char *argv[3] = {w[0], w[1], NULL};
+    if (a)
+        snprintf(w[1], sizeof(w[1]), "%s", a);
+    out[0] = '\0';
+    failed = false;
+    wg_commands[0].runv(sh, a ? 2 : 1, argv);
+    return out;
+}
+
+// Answer the open question; NULL is Ctrl-C.
+static const char *answer(const char *text) {
+    char b[128];
+    shell_answer_fn fn = root.ask.fn;
+    CHECK(fn != NULL);
+    if (!fn)
+        return "";
+    bool secret = root.ask.secret;
+    root.ask.fn = NULL;
+    out[0] = '\0';
+    failed = false;
+    if (text)
+        snprintf(b, sizeof(b), "%s", text);
+    fn(&root, text ? b : NULL, root.ask.arg);
+    if (secret && text && *text)
+        CHECK(!strstr(b, text));                        // wiped, right or wrong
+    return out;
+}
+
+static void fresh(void) {
+    memset(&saved, 0, sizeof(saved));
+    memset(&st, 0, sizeof(st));
+    held = unavailable = load_err = save_err = on_err = NULL;
+    on = taken = false;
+    starts = saves = changes = 0;
+    root.ask.fn = NULL;
+}
+
+static void set_up(void) {
+    type(&root, "setup");
+    answer("10.99.0.2/24");
+    answer(PEER_KEY);
+    answer("vpn.example.org");
+    answer("");
+    answer("");
+}
+
+TEST(rights_and_usage) {
+    fresh();
+    CHECK(strstr(type(&alice, "setup"), "needs root") && failed);
+    CHECK(strstr(type(&alice, "on"), "needs root") && failed);
+    CHECK(strstr(type(&alice, "off"), "needs root") && failed);
+    CHECK(strstr(type(&root, "start"), "usage:") && failed);
+    CHECK(!strcmp(type(&alice, NULL), "not set up ('wg setup', root)\n"));
+    CHECK(strstr(type(&alice, "key"), "no key yet") && failed);
+    CHECK(strstr(type(&root, "on"), "isn't set up") && failed);
+    CHECK(!on && !changes && !saves);
+}
+
+TEST(setup) {
+    fresh();
+    CHECK(strstr(type(&root, "setup"), "address in the tunnel (like 10.99.0.2/24): "));
+    CHECK(strstr(answer(""), "prefix length"));         // nothing to keep: asked again
+    CHECK(strstr(answer("10.99.0.0/24"), "address in the tunnel"));
+    CHECK(!strcmp(answer(" 10.99.0.2/24 "), "Peer's public key: "));
+    CHECK(strstr(answer("nonsense"), "44 characters"));
+    CHECK(strstr(answer(PEER_KEY), "name or address (:port if not 51820): ") == out + 7);
+    CHECK(strstr(answer("vpn.example.org:0"), "port must be"));
+    CHECK(strstr(answer("vpn.example.org"), "[25]: "));
+    CHECK(!root.ask.secret);
+    CHECK(strstr(answer("x"), "0 to 3600"));
+    CHECK(!strcmp(answer(""), "Preshared key (empty: none): "));
+    CHECK(root.ask.secret);
+    CHECK_EQ(saves, 0);
+    CHECK(strstr(answer("typo"), "44 characters"));
+    CHECK(root.ask.fn && root.ask.secret);              // only that one again
+    const char *said = answer(PEER_KEY);
+    CHECK(!failed && saves == 1 && changes == 1);
+    CHECK(saved.have_priv && saved.have_peer && saved.have_psk && !saved.on);
+    CHECK_EQ(saved.keepalive_s, 25);
+    CHECK_EQ(saved.port, 51820);
+    uint8_t pub[32];
+    char text[WG_CONF_KEY_TEXT];
+    CHECK(wg_public_key(saved.priv, pub));
+    wg_conf_key_text(pub, text);
+    CHECK(strstr(said, text) && strstr(said, "10.99.0.2/32") && strstr(said, "Then 'wg on'"));
+    wg_conf_key_text(saved.priv, text);
+    CHECK(!strstr(said, text));
+    CHECK(!strstr(said, PEER_KEY));                     // the preshared key isn't shown back
+    wg_conf_key_text(pub, text);
+    CHECK(strstr(type(&alice, "key"), text) == out);
+}
+
+TEST(setup_again_keeps_what_is_there) {
+    fresh();
+    set_up();
+    wg_conf_t was = saved;
+    was.have_psk = saved.have_psk = true;
+    was.on = saved.on = on = true;
+    memset(was.psk, 7, 32);
+    memset(saved.psk, 7, 32);
+    CHECK(strstr(type(&root, "setup"), "[10.99.0.2/24]: "));
+    CHECK(strstr(answer(""), PEER_KEY));
+    CHECK(strstr(answer(""), "[vpn.example.org:51820]: "));
+    answer("");
+    CHECK(strstr(answer("0"), "keep the saved one"));
+    CHECK(strstr(answer(""), "starts again"));
+    was.keepalive_s = 0;
+    CHECK_MEM(&saved, &was, sizeof(was));               // the private key and `on` too
+    CHECK_EQ(starts, 1);
+    type(&root, "setup");
+    for (int i = 0; i < 4; i++)
+        answer("");
+    answer("-");
+    CHECK(!saved.have_psk);
+}
+
+TEST(setup_that_ends_early) {
+    fresh();
+    type(&root, "setup");
+    answer("10.99.0.2/24");
+    CHECK(strstr(answer(NULL), "cancelled"));
+    CHECK(!root.ask.fn && !saves);
+    held = "trng";
+    set_up();
+    CHECK(strstr(out, "health check") && failed && !saves);
+    held = NULL;
+    save_err = "saving failed";
+    set_up();
+    CHECK(strstr(out, "not saved: saving failed") && failed && !changes);
+    unavailable = "no owner secret";
+    CHECK(strstr(type(&root, "setup"), "no owner secret") && failed);
+    CHECK(!root.ask.fn);
+    unavailable = NULL;
+    taken = true;
+    type(&root, "setup");
+    CHECK(!root.ask.fn);
+}
+
+// Not read for want of memory: setup must not go on to make another private key.
+TEST(settings_not_read_now_are_kept) {
+    fresh();
+    load_lost = false;
+    load_err = "can't be read now";
+    CHECK(strstr(type(&root, "setup"), "can't be read now") && failed);
+    CHECK(!root.ask.fn);
+    load_err = NULL;
+    type(&root, "setup");
+    answer("10.99.0.2/24");
+    answer(PEER_KEY);
+    answer("192.0.2.1");
+    answer("");
+    load_err = "can't be read now";             // only at the end
+    CHECK(strstr(answer(""), "not saved: can't be read now") && failed);
+    CHECK(!saves);
+}
+
+TEST(settings_that_do_not_open_can_be_replaced) {
+    fresh();
+    load_lost = true;
+    load_err = "the saved settings don't open";
+    CHECK(strstr(type(&root, NULL), "don't open") && failed);
+    CHECK(strstr(type(&root, "on"), "don't open") && !on);
+    CHECK(strstr(type(&root, "setup"), "don't open"));
+    CHECK(root.ask.fn != NULL);
+    answer("10.99.0.2/24");
+    answer(PEER_KEY);
+    answer("192.0.2.1");
+    answer("");
+    answer("");
+    CHECK(saves == 1 && saved.have_priv && wg_conf_complete(&saved));
+}
+
+TEST(on_and_off) {
+    fresh();
+    set_up();
+    changes = saves = 0;
+    CHECK(strstr(type(&root, "on"), "at every boot") && !failed);
+    CHECK(on && saved.on && saves == 1 && changes == 1);
+    type(&root, "on");
+    CHECK_EQ(saves, 1);                                 // no flash write for nothing
+    CHECK_EQ(starts, 1);
+    CHECK(!strcmp(type(&root, "off"), "wg: off\n"));
+    CHECK(!on && !saved.on);
+    on_err = "the Wi-Fi chip isn't working";
+    CHECK(strstr(type(&root, "on"), "Wi-Fi chip") && failed);
+    on_err = NULL;
+    type(&root, "on");
+    save_err = "flash";
+    saved.on = true;
+    CHECK(strstr(type(&root, "off"), "not at the next boot") && failed && !on);
+}
+
+TEST(status) {
+    fresh();
+    set_up();
+    CHECK(!strcmp(type(&alice, NULL), "tunnel:    off\naddress:   10.99.0.2/24\n"
+                                      "peer:      vpn.example.org:51820\n"));
+    on = true;
+    st.waiting = "for the Wi-Fi network";
+    CHECK(strstr(type(&alice, NULL), "waiting: for the Wi-Fi network\n"));
+    CHECK(!strstr(out, "handshake"));
+    st.waiting = NULL;
+    IP4_ADDR(&st.endpoint, 203, 0, 113, 7);
+    st.t.state = WG_IF_TRYING;
+    st.t.tries = 4;
+    st.t.port = 50001;
+    CHECK(strstr(type(&alice, NULL), "(203.0.113.7)\n"));
+    CHECK(strstr(out, "calling the peer") && strstr(out, "none yet, 4 sent since"));
+    CHECK(strstr(out, "No answer: check") && strstr(out, "from port: 50001 (UDP)\n"));
+    st.t.bad_responses = 1;
+    CHECK(strstr(type(&alice, NULL), "another preshared key"));
+    CHECK(!strstr(out, "No answer"));
+    st.t = (wg_if_stats_t){.state = WG_IF_UP, .ever = true, .session_ms = 1000, .rx_packets = 3,
+                           .rx_bytes = 5000000000u};
+    st.now_ms = 61000;
+    CHECK(strstr(type(&alice, NULL), "tunnel:    up\n") == out);
+    CHECK(strstr(out, "handshake: 60 s ago\n") && strstr(out, "5000000000 bytes, 3 packets"));
+    char priv[WG_CONF_KEY_TEXT];
+    wg_conf_key_text(saved.priv, priv);
+    CHECK(!strstr(out, priv));
+}
+
+TEST(line_in_net) {
+    fresh();
+    set_up();
+    out[0] = '\0';
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, ""));                            // off: no interface
+    on = true;
+    st.t.state = WG_IF_UP;
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    10.99.0.2/24, up\n"));
+    out[0] = '\0';
+    st.t.state = WG_IF_DOWN;
+    st.waiting = "for the Wi-Fi network";
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    10.99.0.2/24, waiting: for the Wi-Fi network\n"));
+    out[0] = '\0';
+    load_err = "the saved settings don't open";
+    wg_net_line(&alice);
+    CHECK(!strcmp(out, "wg:    waiting: for the Wi-Fi network\n"));
+}
+
+TEST_MAIN(RUN(rights_and_usage); RUN(setup); RUN(setup_again_keeps_what_is_there);
+          RUN(setup_that_ends_early); RUN(settings_not_read_now_are_kept);
+          RUN(settings_that_do_not_open_can_be_replaced);
+          RUN(on_and_off); RUN(status); RUN(line_in_net);)

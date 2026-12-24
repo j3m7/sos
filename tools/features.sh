@@ -43,6 +43,7 @@ combos=(
     "no-lua:-DSOS_FEATURE_LUA=OFF"
     "no-mail:-DSOS_FEATURE_MAIL=OFF"
     "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
+    "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"

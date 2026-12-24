@@ -1180,7 +1180,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    (2026-12-23): about 2.08 MB of code for the full image, 1.86 MB without Lua. It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
-   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF &&
+   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF
+   -DSOS_FEATURE_WIREGUARD=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
    You should see: the image built and signed with the dev key (`e2f7...0d51`). If it says
@@ -1192,8 +1193,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL HTTPD)`.
-5. `lua`, `mail`, `httpd`
+   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD)`.
+5. `lua`, `mail`, `httpd`, `wg`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
    You should see: the card's files, the pager, the card mounted again, `sd check`'s report of

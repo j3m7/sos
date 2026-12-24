@@ -24,6 +24,9 @@
 #include "core/settings.h"
 #include "net/wifi.h"
 #include "net/wifistat.h"
+#if SOS_HAVE_WIREGUARD
+#include "net/wg_cmd.h"
+#endif
 
 // The Wi-Fi chip's driver didn't start at boot (#546): say so instead of touching it.
 static bool no_radio(shell_t *sh, const char *what) {
@@ -88,6 +91,9 @@ static void cmd_net(shell_t *sh) {
     wifi_arp_counts(&arp_in, &arp_out);
     shell_printf(sh, "arp:   %u received, %u sent; keepalive %s\n", arp_in, arp_out,
                  wifi_keepalive() ? "on" : "off (testing)");
+#if SOS_HAVE_WIREGUARD
+    wg_net_line(sh);
+#endif
 }
 
 // --- static settings (#610) ----------------------------------------------------------------------
