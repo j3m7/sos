@@ -301,6 +301,8 @@ set(SOS_SOURCES
     src/core/settings.c
     src/core/featrec.c
     src/core/setrec.c
+    src/core/setrecords.c
+    src/core/settab.c
     src/core/featstore.c
     src/core/flashslot.c
     src/core/keysector.c
