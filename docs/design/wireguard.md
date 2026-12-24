@@ -281,7 +281,8 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
 
 **After the peer restarts** it knows no session, and the board has to call again. It does so 15 s
 after a packet of its own goes unanswered; with nothing but keepalives to send, when the session is
-due for renewal, about 2 minutes after it was made. A call from the peer doesn't hurry it: it can't
+due for renewal: about 2 minutes with a keepalive of 25 s, up to 3 with a longer one. With a
+keepalive of 0 an idle board doesn't call until it has something to send. A call from the peer doesn't hurry it: it can't
 be told from a stranger's without the X25519 this design refuses them, and a peer set up as in `man
 wg` has no address to call until the board has called. Kept so, and in the man page.
 

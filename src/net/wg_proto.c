@@ -445,7 +445,7 @@ wg_step_t wg_step(wg_t *w, uint64_t now_ms) {
     case WG_HS_SENT:
         return WG_STEP_NOTHING;
     }
-    w->hs = WG_HS_NONE;
+    drop_handshake(w);
     return WG_STEP_FAILED;
 }
 
