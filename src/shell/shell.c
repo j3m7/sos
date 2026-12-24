@@ -6,6 +6,7 @@
 #include "shell/fileform.h"
 #include "shell/words.h"
 #include "shell/console_hold.h"
+#include "shell/console_uart.h"
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/pin_cmd.h"
@@ -371,6 +372,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
+    console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
     shell_printf(sh, "wifi stats [chip] signal, noise, packet and pool counters [and the chip's]\n");
 #if SOS_HAVE_FILES
@@ -574,10 +576,11 @@ static void cmd_load_polls(shell_t *sh) {
         ssh_in += w->wakes[__builtin_ctz(WAKE_SSH_IN(i))];
         ssh_room += w->wakes[__builtin_ctz(WAKE_SSH_ROOM(i))];
     }
-    shell_printf(sh, "wakes: console %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
+    shell_printf(sh, "wakes: console %lu, console room %lu, ssh %lu, ssh room %lu, sftp %lu, ssh before login %lu "
                      "(%lu held to the gap), web %lu, net %lu, loop %lu; steps that gave way to typing "
                      "%lu\n",
-                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)], (unsigned long)ssh_in,
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE)],
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CONSOLE_ROOM)], (unsigned long)ssh_in,
                  (unsigned long)ssh_room, (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_SFTP)],
                  (unsigned long)w->wakes[__builtin_ctz(WAKE_SSH_PRE)],
                  (unsigned long)w->gap_holds, (unsigned long)w->wakes[__builtin_ctz(WAKE_HTTPD)],
@@ -3217,7 +3220,7 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands,
+static const shell_cmd_t *const command_tables[] = {commands, console_commands,
 #if SOS_HAVE_FILES
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,

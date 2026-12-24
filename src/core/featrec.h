@@ -40,7 +40,8 @@ enum {
     FEATREC_WG_KEEPALIVE = 8,
     FEATREC_WG_FLAGS = 9,                   // bit 0: on; the others are kept as they are
     FEATREC_HTTPD_ON = 10,                  // the web server at boot (httpd/httpd.c): 1 byte, 1
-    // The next free one: 11.
+    FEATREC_CONSOLE_UART = 11,              // the console on the UART too (shell/console_cmd.c): 1 byte, 1
+    // The next free one: 12.
 };
 
 typedef struct {

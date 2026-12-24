@@ -2,7 +2,7 @@
 
 ## Console
 
-The console runs over USB CDC (`/dev/ttyACM0` on Linux) and is mirrored on UART0 (GP0 TX / GP1 RX):
+The console runs over USB CDC (`/dev/ttyACM0` on Linux):
 
 ```sh
 picocom -b 115200 /dev/ttyACM0
@@ -34,7 +34,7 @@ and the RP2350 chip revision.
 ## Configuration
 
 The Wi-Fi network, hostname and trusted public keys are set by root, on the serial console
-(USB or UART) or in an SSH login as root (`ssh root@<host>`), and saved in flash. On a new board, connect to the console and run `setup`:
+(USB, or the UART once it is on) or in an SSH login as root (`ssh root@<host>`), and saved in flash. On a new board, connect to the console and run `setup`:
 
 ```
 sos# setup
@@ -70,6 +70,24 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `passwd` | set or change the console password |
 | `logout` | on the console: lock it again |
 | `config reset` | erase everything: no Wi-Fi network, no users but root, no trusted keys, no console password, hostname back to `sos`; locks the board's encrypted SD cards |
+
+### The UART console
+
+The same console can also run on UART0, for a debug probe or a carrier board: GP0 is TX, GP1 is RX,
+115200 baud. It is off by default. Root turns it on, and the board keeps that:
+
+```
+sos# console uart on
+```
+
+- **Turn it on while you can still get in, if you want it as the way in when USB and Wi-Fi both
+  fail.** It can't be turned on from outside. With it off, a board that neither USB nor SSH reaches
+  has to go through BOOTSEL: flash firmware again over USB, or use a debug probe on the SWD pins.
+- With it on, long output is slower on USB too: the UART has no buffer, so the board waits for
+  each byte, and SSH sessions wait with it.
+- GP0 and GP1 stay reserved for it while it is off: `pin` and the SD card-detect setting refuse
+  them.
+- `config reset` turns it off. A board that was never set up can't save it.
 
 ### The console password
 
@@ -120,7 +138,8 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
     port the line can read "disconnected" for a moment, and a single such reading used to lock
     a login made just then (#153). Unplugging still locks within about a second. Each change
     is logged at `debug` level (`log history debug` keeps it), to see what a terminal does.
-  - On the UART console there is no connection to watch, so only the idle lock applies.
+  - On the UART console ([below](#the-uart-console)) there is no connection to watch, so only the
+    idle lock applies.
   - Tools that open the port for each command (test scripts) are locked out at every close
     that lasts a second or more, once a password is set: use a board without a console
     password for those, or log in each time. A tool that reopens the port within a second

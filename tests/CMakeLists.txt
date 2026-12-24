@@ -413,6 +413,12 @@ add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c
 target_include_directories(test_pin_cmd_plus2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 set_target_properties(test_pin_cmd_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
 add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
+# src/shell/console_cmd.c: `console` and the UART console's setting (#1259).
+add_executable(test_console_cmd test_console_cmd.c ${SOS_ROOT}/src/shell/console_cmd.c
+    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_console_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME console_cmd COMMAND test_console_cmd)
 # src/shell/question.c: the takeover of an idle question is a recorded change that names the
 # question's own command (docs/design/users.md §8.1, §8.4).
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)

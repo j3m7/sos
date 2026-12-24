@@ -3346,7 +3346,7 @@ static int route_space(shell_t *sh) {
 }
 
 // What brings room where shell_write_space() sizes the output, in its order: the wake classes,
-// 0 when nothing wakes for it (the console: a short time instead), ROOM_NO_WAIT for none needed.
+// 0 when nothing wakes for it (cron's log: a short time instead), ROOM_NO_WAIT for none needed.
 static uint32_t room_wake(shell_t *sh) {
     if (to_ring(sh))                    // the next command, stepped in the same job, empties it
         return ROOM_NO_WAIT;

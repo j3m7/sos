@@ -1,0 +1,37 @@
+NAME
+    console - the ports the serial console is on
+
+SYNOPSIS
+    console
+    console uart on | off                       (root)
+
+DESCRIPTION
+    The console is always on USB. 'console uart on' puts it on the UART's
+    pins as well, for a debug probe or a carrier board: GP0 is TX, GP1 is
+    RX, 115200 baud, 8N1. The setting is saved and holds from now on, until
+    'console uart off'. It is off by default.
+
+    'console' alone shows both.
+
+    Both ports are one console: they show the same output, either can type,
+    and the password opens and locks them together.
+
+A SECOND WAY IN
+    If USB and Wi-Fi both fail, the UART is the only console left, but it
+    can't be turned on from outside. Turn it on beforehand on a board that
+    may need it.
+
+LIMITS
+    With the UART on, long output is slower, on USB too, and SSH sessions
+    wait while it prints: the board waits for each byte on the wire.
+
+    No other command uses GP0 and GP1, whether the UART is on or off.
+
+    The UART can't tell when its terminal goes away, so there only the idle
+    lock locks the console.
+
+    It needs a board that is set up; if it can't be saved, nothing changes.
+    'config reset' turns it off.
+
+SEE ALSO
+    pin, setup, passwd, logout
