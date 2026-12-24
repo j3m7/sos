@@ -74,13 +74,14 @@ static bool mpu_on(void) {
 }
 
 static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32_t cfsr,
+                                                                          uint32_t exc_return,
                                                                           const uint32_t *frame) {
-    contained = (fault_info_t){.cfsr = cfsr};
+    contained = (fault_info_t){.cfsr = cfsr, .program = fault_of_program(exc_return)};
     if (cfsr & CFSR_MMARVALID)
         contained.addr = m33_hw->mmfar;
     else if (cfsr & CFSR_BFARVALID)
         contained.addr = m33_hw->bfar;
-    if (fault_frame_ok(cfsr, (uintptr_t)frame, task_lo, task_hi)) {
+    if (fault_frame_ok(cfsr, exc_return, (uintptr_t)frame, task_lo, task_hi)) {
         contained.lr = frame[5];
         contained.pc = frame[6];
     }
@@ -101,7 +102,7 @@ static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(con
                                                                              uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
     if (fault_containable(get_core_num(), exc_return, cfsr, mpu_on()))
-        contained_wait(cfsr, frame);
+        contained_wait(cfsr, exc_return, frame);
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
     // stack overflow it wasn't pushed, so what's there isn't this fault's.

@@ -24,18 +24,34 @@ TEST(only_a_boxed_tasks_own_code_is_contained) {
     CHECK(!fault_containable(1, HANDLER, WRITE_FAULT, true));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR, true));
     CHECK(!fault_containable(1, THREAD_MSP, CFSR_IMPRECISERR | WRITE_FAULT, true));
+    // A program's late report is its own.
+    CHECK(fault_containable(1, 0xfffffffd, CFSR_IMPRECISERR, true));
+    CHECK(fault_containable(1, 0xffffffbc, CFSR_IMPRECISERR, true));
+    CHECK(!fault_containable(1, 0xfffffff5, CFSR_IMPRECISERR, true));   // from a handler
+    CHECK(!fault_containable(0, 0xfffffffd, CFSR_IMPRECISERR, true));
 }
 
 TEST(a_frame_is_read_only_where_it_was_pushed) {
-    CHECK(fault_frame_ok(WRITE_FAULT, 0x20001000, 0x20001000, 0x20001020));
-    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001004, 0x20001000, 0x20001020));    // its end is outside
-    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20000fe0, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001100, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(WRITE_FAULT, 0x20001002, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(CFSR_STKOF, 0x20001000, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(CFSR_MSTKERR, 0x20001000, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(CFSR_STKERR, 0x20001000, 0x20001000, 0x20001100));
-    CHECK(!fault_frame_ok(WRITE_FAULT, 0, 0, 0));
+    CHECK(fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0x20001000, 0x20001000, 0x20001020));
+    CHECK(!fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0x20001004, 0x20001000, 0x20001020));    // its end is outside
+    CHECK(!fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0x20000fe0, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0x20001100, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0x20001002, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_STKOF, THREAD_MSP, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_MSTKERR, THREAD_MSP, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(CFSR_STKERR, THREAD_MSP, 0x20001000, 0x20001000, 0x20001100));
+    CHECK(!fault_frame_ok(WRITE_FAULT, THREAD_MSP, 0, 0, 0));
+    CHECK(fault_frame_ok(WRITE_FAULT, 0xfffffffd, 0x20001000, 0x20001000, 0x20001020));
+    // From the Non-secure state: the same address, and it isn't its frame.
+    CHECK(!fault_frame_ok(WRITE_FAULT, 0xffffffbc, 0x20001000, 0x20001000, 0x20001020));
+}
+
+TEST(whose_fault_it_is) {
+    CHECK(!fault_of_program(THREAD_MSP));
+    CHECK(fault_of_program(0xfffffffd));
+    CHECK(fault_of_program(0xffffffed));            // with floating point registers
+    CHECK(fault_of_program(0xffffffb8));            // Non-secure, whichever stack
+    CHECK(fault_of_program(0xffffffbc));
 }
 
 static const char *text(fault_info_t f, const char *panic) {
@@ -47,6 +63,9 @@ static const char *text(fault_info_t f, const char *panic) {
 TEST(the_text) {
     CHECK_STR(text((fault_info_t){.pc = 0x1006a3c4, .cfsr = WRITE_FAULT, .addr = 0x2003f1a0}, NULL),
               "bad memory access at 0x1006a3c4 (write to 0x2003f1a0)");
+    CHECK_STR(text((fault_info_t){.pc = 0x11100040, .cfsr = WRITE_FAULT, .addr = 0x20000000,
+                                  .program = true}, NULL),
+              "bad memory access at 0x11100040 (address 0x20000000)");
     CHECK_STR(text((fault_info_t){.pc = 0x1006a3c4, .cfsr = CFSR_BFARVALID | 1u << 9,
                                   .addr = 0x50}, NULL),
               "bad memory access at 0x1006a3c4 (address 0x00000050)");
@@ -68,5 +87,6 @@ TEST(the_text) {
 TEST_MAIN(
     RUN(only_a_boxed_tasks_own_code_is_contained);
     RUN(a_frame_is_read_only_where_it_was_pushed);
+    RUN(whose_fault_it_is);
     RUN(the_text);
 )
