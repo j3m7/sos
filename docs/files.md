@@ -273,9 +273,9 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   directory being written. It ends with the counts, size, time and rate (`28258 files, 0
   directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
   line says the same for `dmesg` later.
-- **Memory:** about 21 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`, `zcat`,
-  `gzip` and `fetch` runs at a time. On a Pico Plus 2 W, zlib's 32 KB window and the remembered
-  paths are in PSRAM while it has room ([design](design/psram.md)).
+- **Memory:** `tar x` takes about 24 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`,
+  `zcat`, `gzip` and `fetch` runs at a time. On a Pico Plus 2 W, its own memory, zlib's 32 KB
+  window and the remembered paths are in PSRAM while it has room ([design](design/psram.md)).
 
 ### Making an archive
 
