@@ -1788,7 +1788,8 @@ programs failed, while six minutes of text found none.
 committed** before the user has decided: ask first.
 The board's sizes are 32 bits, so after a change to `lib/micropython` run the test and this fuzzer
 that way too; both then use the limits of 32 bits. It needs the 32-bit C library (on Arch
-`lib32-glibc` and `lib32-gcc-libs`):
+`lib32-glibc` and `lib32-gcc-libs`; on Debian and Ubuntu probably `gcc-multilib`, not tried). Neither
+`just test` nor CI does this: they need no such package.
 
 ```sh
 cmake -G Ninja -S tests -B build-fuzz32 -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON \
