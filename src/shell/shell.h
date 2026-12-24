@@ -899,6 +899,10 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...)
 // The tail alone ("root on the console", "alice (SHA256:... laptop) from 192.168.1.5", "a script").
 void shell_by(const shell_t *sh, char *out, size_t len);
 void shell_save_settings(shell_t *sh);
+// New firmware is on trial (core/flashop.h): true after saying that `what` waits for its end, and
+// failing the job. For a command that changes more than the settings, which can't be saved then:
+// after a restart they would be back, and the rest not.
+bool shell_refused_on_trial(shell_t *sh, const char *what);
 
 // The channel is gone (session ended): cancel a running job so it frees its resources, answer
 // an open question with NULL (cancelled: its callback frees what it holds; one that asks again

@@ -85,7 +85,7 @@ the other side knows at once and doesn't wait for a timeout.
 - **Never an answer** to an ICMP error, to a broadcast or multicast address, or to a source that is
   none (RFC 1122 §3.2.2).
 - **Answers are limited** for each interface: 10 a second for resets and ICMP errors together, 20 a
-  second for echo replies. lwIP has no limit, and a flood of small packets with a false source would
+  second for echo replies, and after a rest a second's worth at once. lwIP has no limit, and a flood of small packets with a false source would
   have the board send as many to someone else. Most answers are lwIP's own, so the filter drops the
   packet that would draw one over the limit, and counts it. Resets that lwIP sends within a
   connection aren't limited.

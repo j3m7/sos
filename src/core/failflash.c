@@ -45,13 +45,13 @@ static bool store_program(void *ctx, unsigned page, const uint8_t *data) {
     (void)ctx;
     flash_job_t job = { page, data };
     return usable && page < FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE &&
-           flashop_run(do_flash, &job);
+           flashop_run(FLASHOP_FAILCOUNT, do_flash, &job);
 }
 
 static bool store_erase(void *ctx) {
     (void)ctx;
     flash_job_t job = { 0, NULL };
-    return usable && flashop_run(do_flash, &job);
+    return usable && flashop_run(FLASHOP_FAILCOUNT, do_flash, &job);
 }
 
 static const failcount_store_t store = { NULL, store_read, store_program, store_erase };

@@ -235,7 +235,9 @@ void user_command(shell_t *sh, char *args) {
         }
         user_list(sh);
     } else if ((!strcmp(sub, "add") || !strcmp(sub, "del")) && name && !extra) {
-        if (!shell_require_root(sh))
+        // Neither is only a setting: a home on the card, their scheduled entries, their script.
+        if (!shell_require_root(sh) ||
+            shell_refused_on_trial(sh, !strcmp(sub, "add") ? "user add" : "user del"))
             return;
         if (!strcmp(sub, "add"))
             user_add(sh, name);

@@ -52,13 +52,13 @@ static bool store_program(void *ctx, unsigned page, const uint8_t *data) {
     (void)ctx;
     flash_job_t job = { page, data };
     return usable && page < FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE &&
-           flashop_run(do_flash, &job);
+           flashop_run(FLASHOP_ROOT, do_flash, &job);
 }
 
 static bool store_erase(void *ctx) {
     (void)ctx;
     flash_job_t job = { 0, NULL };
-    return usable && flashop_run(do_flash, &job);
+    return usable && flashop_run(FLASHOP_ROOT, do_flash, &job);
 }
 
 // Asked only when the secret is made (rootsecret_ensure() on a fresh board): refused while a

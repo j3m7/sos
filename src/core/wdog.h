@@ -5,6 +5,7 @@
 #define SOS_WDOG_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 // Hardware watchdog. Everything runs from the main loop, so only the main loop (and long boot
 // steps such as the Wi-Fi connect) feed it: if the loop stops coming round for SOS_WATCHDOG_MS,
@@ -12,6 +13,9 @@
 
 // Record why the last reset happened, then start the watchdog. Call once, early in main().
 void wdog_start(void);
+
+// Start it again after the boot ROM turned it off (core/updrun.c).
+void wdog_rearm(void);
 
 // Reload the watchdog counter.
 void wdog_feed(void);
@@ -23,6 +27,12 @@ bool wdog_caused_reset(void);
 // to the card first. Doesn't return. The caller logs why. The next boot doesn't count it as a
 // watchdog timeout (wdog_caused_reset()), so /autorun.lua runs after it.
 void wdog_reboot(void) __attribute__((noreturn));
+
+#if SOS_BOARD_PLUS2
+// The same, into the image in the update slot at `slot_offset`, once, on trial (docs/design/ota.md
+// §4). Returns only if the boot ROM refuses.
+void wdog_reboot_update(uint32_t slot_offset);
+#endif
 
 // Stop for good, as `poweroff --halt` does once the card is unmounted: core 0 stays here,
 // feeding the watchdog (a halt is not a hang) and blinking the LED five times a second, a
