@@ -440,7 +440,14 @@ char *ip4addr_ntoa(const ip_addr_t *addr) {
 
 // --- the lock and the interrupt points --------------------------------------------------------------
 
+static unsigned lock_takes;
+
+unsigned fake_lwip_lock_takes(void) {
+    return lock_takes;
+}
+
 void cyw43_arch_lwip_begin(void) {
+    lock_takes++;
     lock_depth++;
 }
 

@@ -2056,6 +2056,13 @@ static void ssh_session_service(ssh_session_t *ss)
 	ssh_server_t *st = ss->server;
 	int res, err;
 
+	/* An empty slot has nothing to do, and the lock costs several times the rest of the pass
+	   (#1261). Interrupt context fills it at any time, setting its state last and then waking the
+	   loop (session_take()): one filled just now is served in the next pass, as one filled just
+	   after the lock was. */
+	if (ss->cstate == CS_NONE)
+		return;
+
 	/* Interrupt context may reclaim a CS_CLOSING slot whose exit has been sent for a new
 	   connection at any time, so decide what to do with closed and closing sessions under the
 	   lock. Past this block the session is in CS_ACCEPT, CS_CONNECT or the output-draining part
