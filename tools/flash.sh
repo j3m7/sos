@@ -59,6 +59,9 @@
 # start of flash, over a partition table if there was one. The stores at the end of flash stay as
 # they are either way.
 #
+# A board can take longer to show up in BOOTSEL than picotool waits (about 6 s). picotool then
+# stops before it writes anything; this waits for the board, by its serial, and loads once more.
+#
 #   -n  check only: say what would happen, send nothing to the board
 #   -w  where to build the helper (default: a temporary directory)
 #
@@ -269,6 +272,45 @@ command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 ser=()
 serial=${serial:-${SOS_FLASH_SERIAL:-}}
 [[ -n $serial ]] && ser=(--ser "${serial^^}")
+
+# in_bootsel: whether the board is on USB in its bootloader, read from sysfs as boards.sh does.
+in_bootsel() {
+    local d
+    for d in "${SOS_USB_DEVICES:-/sys/bus/usb/devices}"/*/; do
+        [[ $(cat "$d/idVendor" "$d/idProduct" "$d/serial" 2>/dev/null | tr -s '[:space:]' ' ') == \
+            "2e8a 000f ${serial^^} " ]] && return 0
+    done
+    return 1
+}
+
+# load <options...>: `picotool load` for this board, and once more if it came up too late. Only
+# then: picotool says "Despite the reboot attempt, no accessible ... devices" when it gave up
+# looking, before the load began. A load that failed in any other way may have written something
+# and ends the run. SOS_FLASH_BOOTSEL_WAIT: how long to wait, in seconds (the tests').
+load() {
+    local status said end
+    set +e
+    picotool load "$@" "${ser[@]}" | tee "$work/load.log"
+    status=${PIPESTATUS[0]}
+    set -e
+    [[ $status -ne 0 ]] || return 0
+    said=$(tr -s '[:space:]' ' ' < "$work/load.log")        # picotool wraps its lines
+    [[ -n $serial && $said == *"Despite the reboot attempt, no accessible"* ]] || exit "$status"
+    echo "flash: picotool stopped looking for the board before it wrote anything; waiting for" \
+        "${serial^^} in BOOTSEL"
+    end=$((SECONDS + ${SOS_FLASH_BOOTSEL_WAIT:-20}))
+    until in_bootsel; do
+        if ((SECONDS >= end)); then
+            echo "flash: ${serial^^} didn't show up in BOOTSEL. Nothing was written." >&2
+            exit "$status"
+        fi
+        sleep 0.5
+    done
+    sleep 1                             # udev: until this user may open it
+    echo "flash: it is there now; loading once more"
+    picotool load "$@" "${ser[@]}"
+}
+
 if [[ -n $slots ]]; then
     # One file from the start of flash: the table, blank up to slot A, the image. Then slot B's
     # first sector is blanked. In that order, so that a load cut short leaves what is in B to
@@ -279,11 +321,11 @@ if [[ -n $slots ]]; then
     ((table > 0 && table <= 4096)) || { echo "the partition table is $table bytes" >&2; exit 1; }
     head -c $((0x10000 - table)) /dev/zero | tr '\0' '\377' | cat "$work/table.bin" - "$image" \
         > "$work/flash.bin"
-    picotool load -v --ignore-partitions "$work/flash.bin" -t bin -o 0x10000000 -F "${ser[@]}"
+    load -v --ignore-partitions "$work/flash.bin" -t bin -o 0x10000000 -F
     picotool erase -r 0x10410000 0x10411000 -F "${ser[@]}"
     picotool reboot "${ser[@]}"
     exit 0
 fi
 # picotool wants the file first, then its type and offset, then the options that pick and
 # reboot the device, together at the end.
-picotool load -v -x "$image" -t bin -o 0x10000000 -f "${ser[@]}"
+load -v -x "$image" -t bin -o 0x10000000 -f

@@ -69,6 +69,15 @@ if [[ \$1 == load ]]; then
     echo "\$*" > "$tmp/load-args"
     "$lock" holder --board bench > "$tmp/load-holder" 2>/dev/null || echo free > "$tmp/load-holder"
     [[ \${FAKE_LOAD_FAIL:-} ]] && { echo "ERROR: fake load failure" >&2; exit 1; }
+    # FAKE_LATE=<n>: the first n loads give up looking for the board, as picotool 2.3.1 says it;
+    # FAKE_SHOWS=<serial>: that one shows up in BOOTSEL a second later.
+    if [[ \$(grep -c '^load' "$tmp/slot-calls") -le \${FAKE_LATE:-0} ]]; then
+        printf '%s\n' "" "Despite the reboot attempt, no accessible RP-series devices in BOOTSEL mode" \\
+            "were found with serial number X. It is possible the device is not responding."
+        [[ \${FAKE_SHOWS:-} ]] && (sleep 1; echo "\$FAKE_SHOWS" > "$tmp/usb-late/1-4/serial"
+            echo 000f > "$tmp/usb-late/1-4/idProduct") > /dev/null 2>&1 &
+        exit 249
+    fi
     exit 0
 fi
 [[ \${FAKE_FAIL:-} ]] && { echo "ERROR: fake failure" >&2; exit 1; }
@@ -676,6 +685,41 @@ for image in key1 mark; do
         failed=$((failed + 1))
     fi
 done
+# A board that shows up in BOOTSEL after picotool stopped looking: waited for, by its serial, and
+# loaded once more, for both kinds of image; a slot image's other steps follow once.
+mkdir -p "$tmp/usb-late/1-4"
+late() {        # late <image> [VAR=...]: the board still runs its firmware when picotool gives up
+    echo 2e8a > "$tmp/usb-late/1-4/idVendor"
+    echo 0009 > "$tmp/usb-late/1-4/idProduct"
+    echo "$plus" > "$tmp/usb-late/1-4/serial"
+    slotrun "$1" SOS_USB_DEVICES="$tmp/usb-late" SOS_FLASH_BOOTSEL_WAIT=3 FAKE_LATE=1 "${@:2}"
+}
+steps() {       # steps <description> <picotool's commands, in order>
+    local got
+    got=$(cut -d' ' -f1 "$tmp/slot-calls" | xargs)
+    [[ $got == "$2" ]] || { echo "FAIL: $1: picotool was run as: $got (wanted $2)"; failed=$((failed + 1)); }
+}
+out=$(late "$tmp/key1.bin" FAKE_SHOWS=$plus)
+check 0 "it is there now; loading once more" "a late board" "$out" "$?"
+steps "a late board" "load load"
+[[ $(sort -u "$tmp/slot-calls" | wc -l) -eq 1 ]] ||
+    { echo "FAIL: the second load differs: $(cat "$tmp/slot-calls")"; failed=$((failed + 1)); }
+out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus)
+check 0 "it is there now; loading once more" "a late board, a slot image" "$out" "$?"
+steps "a late board, a slot image" "load load erase reboot"
+out=$(late "$tmp/slot.bin" FAKE_SHOWS=$plus FAKE_LATE=2)
+check 249 "loading once more" "late twice: no third load" "$out" "$?"
+steps "late twice" "load load"
+out=$(late "$tmp/key1.bin")
+check 249 "Nothing was written" "a board that never shows up" "$out" "$?"
+steps "a board that never shows up" "load"
+out=$(late "$tmp/key1.bin" FAKE_SHOWS=$other)
+check 249 "Nothing was written" "another board shows up" "$out" "$?"
+steps "another board shows up" "load"
+out=$(late "$tmp/key1.bin" FAKE_LOAD_FAIL=1 FAKE_SHOWS=$plus)
+check 1 "fake load failure" "any other failure" "$out" "$?"
+steps "any other failure" "load"
+
 run 0 "it goes in update slot A" "-n says where it goes" "$C" SOS_FLASH_SERIAL=$plus \
     FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/slot.bin"
 
