@@ -74,6 +74,14 @@ void log_msg(int priority, const char *fmt, ...) {
     strncat(logged, "\n", sizeof(logged) - strlen(logged) - 1);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
+static bool on_trial;
+bool shell_refused_on_trial(shell_t *sh, const char *what) {
+    if (on_trial) {
+        shell_eprintf(sh, "%s: on trial\n", what);
+        shell_job_failed(sh);
+    }
+    return on_trial;
+}
 void shell_save_settings(shell_t *sh) { (void)sh; saved++; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)secret; (void)arg;
@@ -433,6 +441,25 @@ TEST(user_del_removes_her_scheduled_entries) {
     cron_task = false;
     user_reset_all();
     CHECK_EQ(cron_asked_uid, 0xffff);               // every user's
+}
+
+// A change that can't be saved: nothing that would stay is done, or she would be back after a
+// restart without her entries.
+TEST(users_stay_as_they_are_on_trial) {
+    fresh(true);
+    run("user", "add alice");
+    run("key", "add alice " KEY_A);
+    on_trial = true;
+    failed = 0;
+    run("user", "del alice");
+    CHECK_EQ(failed, 1);
+    CHECK(said("user del: on trial"));
+    CHECK(!said("removed"));
+    run("user", "add bob");
+    CHECK(said("user add: on trial"));
+    on_trial = false;
+    CHECK_EQ(config.user_count, 1);
+    CHECK_EQ(config.key_count, 1);
 }
 
 TEST(user_del_the_last_key_warns) {
@@ -1254,7 +1281,7 @@ TEST_MAIN(
     RUN(user_usage);
     RUN(user_del_removes_a_user_and_the_keys_only_it_had);
     RUN(user_del_removes_her_scheduled_entries);
-    RUN(user_del_the_last_key_warns);
+    RUN(users_stay_as_they_are_on_trial); RUN(user_del_the_last_key_warns);
     RUN(user_del_stops_her_script_and_hands_her_record_to_nobody);
     RUN(user_del_refuses_root_and_strangers);
     RUN(key_list_shows_users);

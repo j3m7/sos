@@ -1,9 +1,8 @@
 # Updating the firmware over the network: design note
 
 Status (2026-12-24): **steps 1 to 4 of §11 are written: `update install` writes an image into the
-idle slot and starts it on trial, and `update keep` and `update back` work as §6 says. Steps 3 and 4
-haven't run on a board yet.** The trial, confirming and going back were tried on dev-3
-with a small test image, SOS in the slots with its own (§10). The note rests on the code (main
+idle slot and starts it on trial, and `update keep` and `update back` work as §6 says.** All of it has run on
+dev-3 (§10). The note rests on the code (main
 f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source
 (pico-bootrom-rp2350 c6cdb17; file names below are its). One independent review is folded in. A
 figure marked *estimate* hasn't been measured. §10 has what was tried, and what is still open.
@@ -147,10 +146,9 @@ missing copy. An image on trial
 runs at 150 MHz, whatever `clocks sys` says: what became of a higher clock couldn't be saved, and
 the old image would take the new one's crash for the clock's. The setting counts again from the next
 start. A new host key can't be made on trial either, as it couldn't be stored: a board that needs one
-goes back, or is kept by hand.
-`config reset`, `setup`, `rootsecret forget` and `poweroff --halt` are refused as a whole.
-What an image writes to the card isn't covered: a release that changes a format
-there says so.
+goes back, or is kept by hand. `config reset`, `setup`, `rootsecret forget`, `user add`, `user del` and
+`poweroff --halt` are refused as a whole. What an image writes to the card isn't covered: a release
+that changes a format there says so.
 
 **The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:
 
@@ -341,7 +339,7 @@ with the PSRAM set up as SOS does. The board's flash was saved before and put ba
 | `provision.sh`'s load, with the table in place | works |
 
 The resets were the chip's, not power cuts: the flash finished what it was doing. **Still open:** a
-real power cut during an erase or a program, §7's steps 4 and 5 as written there, putting the flag's
+power cut inside `explicit_buy()` or in `update back`'s rewriting (one in an install was tried, below), putting the flag's
 sector back from `0x811000`, B starting when A's hash is bad, `picotool load -p`, the A2, and secure
 boot. dev-3 has none, and dev-1, which has, is a Pico 2 W: the ROM's part of §8 stays untested until
 there is a secured Plus.
@@ -364,6 +362,25 @@ there is a secured Plus.
 
 Not tried: a Plus with secure boot, power lost during a flash or a load cut in the middle, a `.uf2` dragged to the USB drive.
 
+**`update install` and the trial** (2026-12-24, image 10d4baba, over SSH, 218 MHz outside the trial, the
+whole flash saved and verified before):
+
+| What | Result |
+|---|---|
+| a good image, from A into B and from B into A | about 40 s to check, write and restart; SSH back 11 to 17 s after the start; kept after 63 s; the same settings and host key |
+| `update keep`, then a restart | starts, at 218 MHz again |
+| `update back` after keeping, from A and from B | the older image, on trial, kept |
+| gone back from its trial: `update back`, `reboot`, a hang, a hard fault, no Wi-Fi (after 5 minutes) | each time the old image, with the right reason in `update` and the log |
+| a hang after it was kept | the watchdog restarts into the kept image |
+| refused: damaged, cut short, another key, for the Pico 2 W | 1 to 5 s, nothing written |
+| the check of hash and signature | at most 5 s for the whole refused install; pings every 0.2 s went on |
+| a setting saved, a second install, during the trial | refused, with the reason |
+| Ctrl-C and a reset in the middle of writing | the running image as it was |
+| the card pulled out, and the USB plug pulled, in the middle of writing | the running image as it was; the card's files intact |
+
+Not tried: settings saved in a newer format after a trial, a host key made during one, two images of
+different releases with different stores.
+
 ## 11. Steps
 
 Each is a pull request that leaves `main` working.
@@ -373,7 +390,7 @@ Each is a pull request that leaves `main` working.
 | 0 | §10's experiments | done, 2026-12-23 |
 | 1 | the stores read through the untranslated window | done, 2026-12-23: both boards keep their settings and host key |
 | 2 | the partition table, `flash.sh`, the size limit, `update` (status only) | done, 2026-12-23: dev-3 runs from slot A, and from slot B, with its settings; smoke passes |
-| 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
-| 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
+| 3 | `update install`: checks, writing, signature | done, 2026-12-24: a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
+| 4 | the trial: deadline, `keep`, `back`, held saves, the update record | done, 2026-12-24, on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
 
 Steps 3 and 4 are merged together: between them an update would have no way back. Step 2 can go in before them: it installs nothing.

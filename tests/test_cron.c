@@ -292,11 +292,11 @@ int cron_port_unlink(const char *path) {
 bool cron_port_off(void) {
     return off;
 }
-bool cron_port_set_off(bool o) {
+const char *cron_port_set_off(bool o) {
     if (off_save_fails)
-        return false;
+        return "on trial";
     off = o;
-    return true;
+    return NULL;
 }
 uint32_t cron_port_marker(void) {
     return marker;
@@ -1332,7 +1332,7 @@ TEST(cron_off_persists_and_off_stop) {
     CHECK(!cron_task_running());
     CHECK(!strcmp(slow_reason, "cron off --stop"));
     off_save_fails = true;
-    CHECK(says(&con, &con_chan, "cron on", "cron: the setting couldn't be saved"));
+    CHECK(says(&con, &con_chan, "cron on", "cron: the setting couldn't be saved: on trial"));
     CHECK(off);
     cron_reset();
 }

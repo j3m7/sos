@@ -37,8 +37,8 @@ DESCRIPTION
     before, the firmware from before runs again. It logs why, and 'update'
     shows it. So an update while the access point is off is undone.
 
-    Until it is kept, settings can't be saved, and 'config reset', 'setup' and
-    'poweroff --halt' are refused.
+    Until it is kept, settings can't be saved, and 'config reset', 'setup',
+    'user add', 'user del' and 'poweroff --halt' are refused.
 
     'tools/flash.sh' puts an image in slot A over USB, and blanks slot B. The
     settings, keys and history are outside the slots: both images use the same

@@ -37,6 +37,7 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/pins.h"
+#include "core/flashop.h"
 #include "core/settings.h"
 #include "core/wdog.h"
 #include "core/fullcheck_board.h"
@@ -461,6 +462,7 @@ cardkey_result_t cardkey_load(uint8_t out[CARDKEY_LEN]) {
 static sos_config_t config;
 sos_config_t *settings(void) { return &config; }
 bool settings_has_owner_secret(void) { return true; }
+bool flashop_holding(void) { return false; }
 const char *settings_save_refused(void) { return NULL; }
 const char *health_gate(uint32_t gate) { (void)gate; return NULL; }
 const char *health_keys_ready(uint32_t gates) { (void)gates; return NULL; }

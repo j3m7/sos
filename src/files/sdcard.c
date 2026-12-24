@@ -35,6 +35,7 @@
 #include "core/decimal.h"
 #include "shell/pin_cmd.h"
 #include "time/tzshow.h"
+#include "core/flashop.h"
 #include "core/fullcheck_board.h"
 #include "core/health.h"
 #include "core/heaptag.h"
@@ -1941,6 +1942,8 @@ static bool start_encrypted(shell_t *sh) {
     if (!cardkey_ensure() || (k = cardkey_load(wrap)) != CARDKEY_OK) {
         if (k == CARDKEY_NO_MEMORY)
             shell_printf(sh, "format failed: out of memory\n");
+        else if (flashop_holding() && !settings_has_owner_secret())
+            shell_printf(sh, "format failed: " FLASHOP_HELD_TEXT "\n");
         else if (settings_save_refused())
             shell_printf(sh, "format failed: " SETTINGS_REFUSED_FMT, settings_save_refused());
         else if (cardkey_possible() && !settings_has_owner_secret())
