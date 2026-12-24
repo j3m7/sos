@@ -949,14 +949,22 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Stopping:** Ctrl-C ends the script even if it catches errors with `pcall` or `xpcall`: from
   then on, any code it runs outside a `pcall` raises "interrupted" again. A pattern match that
   backtracks for minutes is stopped the same way: the matcher checks every 1024 steps (#483)
-  and every 64 KB scanned, and so do a plain search, `require`, the table library's `move`, `insert`, `remove`,
-  `concat` and `sort` (every 1024 elements), and `sos.la` (at each row of a factorization or
+  and every 64 KB scanned, and so do a plain search, `require`, the table library's `move`,
+  `insert`, `remove`, `concat` and `sort` (every 1024 elements), and `sos.la` (at each row of a factorization or
   solve, and every 8192 elements otherwise). `getmetatable` gives `false` for SOS's own objects
   (`sos.la.floats`, a screen, a directory's iterator).
   The other library calls have no check, and none is known to run long: their work is bounded by
   the script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
-  Should one ever not return, core 0, SSH and the watchdog keep running, but no other script
-  can start until it does (docs/design/lua-stop.md has the core 1 reset designed for that).
+  Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
+  script is then cut off 10 s after the stop and the next one can start: `dmesg` says so, and after
+  `core1 stop` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so
+  core 1 was reset`). On a Pico 2 W no other script can start until the call
+  returns.
+
+- **A crash in the C code under a script** (a bug in SOS, never the script's own mistake) resets a
+  Pico 2 W. On a Pico Plus 2 W only the script ends, with a message such as `lua: x.lua stopped:
+  bad memory access at 0x...`: while a script runs, core 1 can't write to core 0's
+  memory. `dmesg` has the details, and `health` warns until the next boot.
 
 - **Reading files:** `sos.read`, `sos.lines`, `sos.copy`, `require`, `sos.list` and `sos.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file

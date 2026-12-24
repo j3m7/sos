@@ -590,9 +590,15 @@ encryption layer, the fault hook and the counters.
   needs-recovery flag stays set, and the next mount replays the log.
 - **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
   it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
-  how long (§5.6); phase 1 measures it (E2).
-  After a replay, which can write any block, the shape is checked again (below) before the journal
-  is used; a mount without one pays nothing for it.
+  how long (§5.6); phase 1 measures it (E2). After a replay, which can write any block, the shape
+  is checked again (below) before the journal is used; a mount without one pays nothing for it.
+  In a mount only what goes on feeds the watchdog: the card started, or a read or write got
+  through. A card that keeps the board waiting 7 s without that, or whose failed waits add up to
+  7 s (`CARD_WAIT_MS`), its start and its header reads included, isn't waited for any longer, and
+  the log, or the command's shell, says so: the mount fails, or its last step does (the owners',
+  §6 of permissions.md). The quiet retry of every minute goes on and starts the card afresh; it
+  logs the reads that fail, not that the mount did. It gives a card that kept the last try waiting
+  2 s (`CARD_RETRY_WAIT_MS`), enough for one that works, and all 7 s every 10 minutes.
 - **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).
 - **A card pulled out, or a reset:** the journal replays at the next mount. A card that stops
   answering is dropped outside any file-system call, as `settle_lost()` does now.

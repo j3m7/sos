@@ -72,7 +72,7 @@ for f in "${changed[@]}"; do
             else
                 named "$diff"
             fi ;;
-        .clang-tidy | tools/tidy.sh | tools/tidy-changed.sh | \
+        .clang-tidy | tools/tidy.sh | tools/tidy-reads.py | tools/tidy-changed.sh | \
         */CMakeLists.txt | CMakePresets.json | cmake/* | lib/*)
             full=$f how=changed ;;
         src/*.h | tools/host/*.h | config/*.h | tests/*.h)

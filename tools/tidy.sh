@@ -11,6 +11,8 @@
 #                                these side by side (#1068)
 #   tools/tidy.sh --list [--shard I/N] [file...]
 #                                the work, one "<database> <file>" line each, without checking
+#   tools/tidy.sh --list-reads [--shard I/N] [file...]
+#                                the host tests' files of that work, "<file> <times read>" each
 #   tools/tidy.sh --including <header> [--including <header>...] [file...]
 #                                also (or only, with no file named) the sources that include one
 #                                of those headers, directly or not, in each database: what
@@ -18,6 +20,11 @@
 #                                conditional includes and generated headers count as clang-tidy
 #                                sees them. If the scan fails, every source is checked, and the
 #                                log says why ("scan failed: full check").
+#
+# clang-tidy reads a file once for every entry in its database, and in build-tests/ each program
+# that builds a file adds one. tools/tidy-reads.py leaves out the entries that would read the same
+# text again; if it fails, every entry is read, and the log says so ("every entry is read").
+# SOS_TIDY_ALL_READS=1 reads every entry anyway.
 #
 # SOS_TIDY_JOBS: how many clang-tidy runs at once (default: one per core); pr-ready.sh gives
 # half the cores, as the host tests run beside it.
@@ -45,7 +52,7 @@ jobs=${SOS_TIDY_JOBS:-$(nproc 2>/dev/null || echo 4)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo "tidy: SOS_TIDY_JOBS=$jobs isn't a count" >&2; exit 2; }
 root=$PWD
 
-shard=1 shards=1 list=false
+shard=1 shards=1 list=false list_reads=false
 including=()
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -60,6 +67,9 @@ while [[ $# -gt 0 ]]; do
             fi ;;
         --list)
             list=true
+            shift ;;
+        --list-reads)
+            list_reads=true
             shift ;;
         --including)
             [[ -n ${2:-} ]] || { echo "usage: $0 ... --including <header> ..." >&2; exit 2; }
@@ -142,6 +152,7 @@ opt = files("build-tidy") - fw         # built only with the options on
 def users(db, srcs, extra):
     """The sources of srcs that include a header of `including` in database db; None if the
     scan failed (it says why on stderr)."""
+    extra = extra + ["-D__clang_analyzer__"]     # clang-tidy defines it: an include may hang on it
     entries = [e for e in json.load(open(f"{root}/{db}/compile_commands.json")) if e["file"] in srcs]
     for e in entries:
         if "arguments" in e:
@@ -219,23 +230,48 @@ if $list; then
     for f in "${opt[@]}"; do echo "build-tidy ${f#"$root"/}"; done
     exit 0
 fi
+out=$(mktemp) err=$(mktemp) reads=$(mktemp -d)
+trap 'rm -rf "$out" "$err" "$reads"' EXIT
+
+# The database the host's files are read from: build-tests/ less its repeats, or itself.
+host_db=build-tests
+if [[ ${#host[@]} -gt 0 && ${SOS_TIDY_ALL_READS:-0} != 1 ]]; then
+    if counts=$(printf '%s\n' "${host[@]}" |
+            tools/tidy-reads.py build-tests/compile_commands.json "$reads" 2>"$err"); then
+        host_db=$reads
+        read -r all_reads kept doubt <<<"$counts"
+        echo "tidy: the host tests' files: $kept reads of $all_reads entries ($doubt kept in doubt)" >&2
+    else
+        tail -n 5 "$err" >&2
+        echo "tidy: repeats not found: every entry is read" >&2
+    fi
+fi
+if $list_reads; then
+    if [[ $host_db == build-tests ]]; then
+        for f in "${host[@]}"; do echo "${f#"$root"/} all"; done
+    else
+        sed "s|^$root/||" "$reads/counts"
+    fi
+    exit 0
+fi
 if [[ ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 && ${#opt[@]} -eq 0 ]]; then
     echo "tidy: nothing in this part$part: no findings"
     exit 0
 fi
 
-out=$(mktemp) err=$(mktemp)
-trap 'rm -f "$out" "$err"' EXIT
-filter="^$root/(src|tools/host)/"
+# The host tests' include path spells our headers tests/../src/...
+filter="^$root/(tests/\.\./)?(src|tools/host)/"
 common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-option)
 
 # A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1
 # for a file with compiler errors, which are findings on stdout; and for a crash, which isn't).
 # Anything else (a run killed, clang-tidy not runnable) fails the whole check.
+# One file a run: a file can take minutes (src/fs/fs.c, when every entry is read), and several
+# such files in one run wait for each other on one core.
 batch() {      # batch <database> [extra args...] < NUL-separated files
     local db=$1 status=0
     shift
-    xargs -0 -P "$jobs" -n 4 clang-tidy -p "$db" "${common[@]}" "$@" >>"$out" 2>>"$err" ||
+    xargs -0 -P "$jobs" -n 1 clang-tidy -p "$db" "${common[@]}" "$@" >>"$out" 2>>"$err" ||
         status=$?
     if [[ $status -ne 0 && $status -ne 123 ]]; then
         echo "tidy: clang-tidy failed (xargs status $status):" >&2
@@ -247,7 +283,7 @@ batch() {      # batch <database> [extra args...] < NUL-separated files
 batch_errors=0
 
 if [[ ${#host[@]} -gt 0 ]]; then
-    batch build-tests < <(printf '%s\0' "${host[@]}")
+    batch "$host_db" < <(printf '%s\0' "${host[@]}")
 fi
 if [[ ${#fw[@]} -gt 0 || ${#opt[@]} -gt 0 ]]; then
     # The firmware is compiled by arm-none-eabi-gcc: give clang the target and newlib's headers
@@ -262,7 +298,7 @@ fi
 
 # One report per finding (a header's finding comes once per file that includes it), in SOS's
 # files only: the analyzer reports a path that ends in a library header there.
-findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sort -u || true)
+findings=$(grep -E "^$root/.*: (warning|error): " "$out" | sed 's|/tests/\.\./|/|' | sort -u || true)
 echo "tidy: $((${#host[@]} + ${#fw[@]} + ${#opt[@]})) files (${#host[@]} host, ${#fw[@]} firmware, ${#opt[@]} option-gated)$part"
 # A run that failed without a finding on stdout crashed or couldn't start: not "no findings".
 if [[ $batch_errors -ne 0 && -z $(grep -E "^$root/.*: error: " "$out" || true) ]]; then

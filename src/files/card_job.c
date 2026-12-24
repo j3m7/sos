@@ -187,7 +187,7 @@ void card_job_task(void *arg) {
 // --- core 0 ------------------------------------------------------------------------------------
 
 static void release(card_job_t *j) {
-    size_t len = sizeof(*j) + j->work_len;
+    unsigned len = (unsigned)(sizeof(*j) + j->work_len);
     sdcrypt_wipe(j, len);               // a Volume job's work may hold the decrypted volume
     heap_release(HEAP_FILES, j);
 }
