@@ -13,6 +13,7 @@
 
 static sdfault_state_t st;
 static struct { uint32_t at, reads; } rd;     // the read fault: at 0 when none is armed
+static struct { uint32_t at, blocks; bool reset; } cut;     // the cut block: the same
 
 bool sdfault_arm(sdfault_mode_t mode, uint32_t n) {
     if ((mode != SDFAULT_FAIL && mode != SDFAULT_REBOOT) || n == 0 || n > SDFAULT_MAX_N)
@@ -27,6 +28,7 @@ bool sdfault_arm(sdfault_mode_t mode, uint32_t n) {
 void sdfault_off(void) {
     memset(&st, 0, sizeof(st));
     memset(&rd, 0, sizeof(rd));
+    memset(&cut, 0, sizeof(cut));
 }
 
 sdfault_action_t sdfault_write(void) {
@@ -65,4 +67,26 @@ bool sdfault_read(void) {
 void sdfault_read_state(uint32_t *at, uint32_t *reads) {
     *at = rd.at;
     *reads = rd.reads;
+}
+
+bool sdfault_arm_cut(uint32_t n, bool reset) {
+    if (n == 0 || n > SDFAULT_MAX_N)
+        return false;
+    cut.at = n;
+    cut.blocks = 0;
+    cut.reset = reset;
+    return true;
+}
+
+bool sdfault_cut(void) {
+    if (!cut.at || ++cut.blocks != cut.at)
+        return false;
+    cut.at = 0;
+    return true;
+}
+
+void sdfault_cut_state(uint32_t *at, uint32_t *blocks, bool *reset) {
+    *at = cut.at;
+    *blocks = cut.blocks;
+    *reset = cut.reset;
 }
