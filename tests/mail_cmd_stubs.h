@@ -101,7 +101,7 @@ typedef struct {
     unsigned hurries;               // shell_job_ready() calls (#1079)
     // What the steps said they wait for (#1263), since stub_reset(): steps that waited for the
     // network, and the shortest and longest of those waits; steps that went on without saying
-    // anything (one that wrote output may: the output's room paces it); and steps that found
+    // anything; and steps that found
     // bytes to move right after such a wait, with a server that isn't slowed down (what they
     // moved was there before the wait, which nothing would have ended early on the board).
     // stub_done() fails on either of the last two.

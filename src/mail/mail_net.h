@@ -28,7 +28,11 @@ void mail_net_step(void);
 void mail_net_next(shell_t *sh, bool awaited);
 
 // At the end of a step in which the connection was still opening: every stage of it wakes the
-// loop (tls.c), its timeout doesn't.
+// loop (tls.c), its timeout doesn't. Ready at once if bytes moved in the clear (STARTTLS): more
+// may be there, or the handshake has just begun.
 void mail_net_wait(shell_t *sh);
+
+// Bytes moved past mail_net_io(), in the clear before STARTTLS (smtp_conn.c).
+void mail_net_moved(void);
 
 #endif

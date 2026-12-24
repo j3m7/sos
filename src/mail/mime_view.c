@@ -623,6 +623,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
         return fail(v, "the view file can't be read", &replaced), replaced;
     if (got) {
         shell_write(sh, (const char *)v->ibuf, got);
+        shell_job_ready(sh);                // until there is no room (above)
         return true;
     }
     mime_view_status_t st = MIME_VIEW_DONE;

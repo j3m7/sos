@@ -42,7 +42,6 @@ static unsigned reads_this_step;
 static size_t written_this_step;
 static bool moved_this_step;        // bytes to or from a server
 static bool said_this_step, waited_this_step, waited_last_step;
-static bool handshake_this_step;    // after STARTTLS: the fake one ends without the wake of a real one
 static uint64_t clock_us = 1000000;
 
 // --- the clock --------------------------------------------------------------------------------
@@ -417,8 +416,7 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
     if (sh->job.fn) {
         reads_this_step = 0;
         written_this_step = 0;
-        moved_this_step = said_this_step = waited_this_step = handshake_this_step = false;
-        size_t out_was = W.out_len;
+        moved_this_step = said_this_step = waited_this_step = false;
         bool cancel = cancel_at && *steps >= cancel_at;
         shell_job_fn job = sh->job.fn;
         void *arg = sh->job.arg;
@@ -427,14 +425,13 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
                 sh->job.fn = NULL;
                 sh->job.arg = NULL;
             }
-        } else if (sh->job.fn == job && sh->job.arg == arg && !said_this_step &&
-                   W.out_len == out_was) {      // (a job it handed over to starts at once)
-            W.silent_steps++;
+        } else if (sh->job.fn == job && sh->job.arg == arg && !said_this_step) {
+            W.silent_steps++;               // (a job it handed over to starts at once)
         }
         if (waited_last_step && moved_this_step && !cancel && !W.reads_per_step &&
             !W.smtp_write_blocked && !W.imap_write_per_step && !W.smtp_write_per_step)
             W.missed_steps++;
-        waited_last_step = waited_this_step && !handshake_this_step;
+        waited_last_step = waited_this_step;
         (*steps)++;
         if (stub_holders > stub_most_holders)
             stub_most_holders = stub_holders;
@@ -1071,7 +1068,6 @@ bool tls_start_tls(tls_conn_t *c) {
         return false;
     }
     c->clear = false;
-    handshake_this_step = true;
     W.smtp.out_len = 0;                 // it greeted in the clear, and doesn't again
     return true;
 }

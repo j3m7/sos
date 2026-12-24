@@ -46,5 +46,12 @@ void mail_net_next(shell_t *sh, bool awaited) {
 }
 
 void mail_net_wait(shell_t *sh) {
-    shell_job_wait_event(sh, WAKE_NET, shell_now_us() + SHELL_WAIT_MAX_US);
+    if (step.moved)
+        shell_job_ready(sh);
+    else
+        shell_job_wait_event(sh, WAKE_NET, shell_now_us() + SHELL_WAIT_MAX_US);
+}
+
+void mail_net_moved(void) {
+    step.moved = true;
 }
