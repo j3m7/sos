@@ -55,7 +55,7 @@ expect("all inside" pass "4 functions listed, lua 256 bytes, files 256 bytes"
        "${groups}${lua}${copy}${next}")
 expect("another file's function of that name elsewhere" pass "4 functions listed"
        "${groups}${lua}${copy}${next}10002000 t next_entry\n")
-expect("the same, listed before the group's own" pass "aren't in this image" "${groups}10000100 t next_entry\n${lua}${copy}")
+expect("a shared name with copies only elsewhere" pass "shared and not in the group: next_entry tlsf_free" "${groups}10000100 t next_entry\n${lua}${copy}")
 expect("three on lines that follow each other" fail "outside its group: tlsf_free (files)"
        "${groups}${lua}${copy}10000300 T tlsf_free\n10000310 t tlsf_free.part.0\n10002000 t tlsf_free.part.1\n")
 expect("a stub in the group, the function elsewhere" fail "outside its group: tlsf_free (files)"
@@ -64,7 +64,7 @@ expect("a cold part elsewhere" pass "4 functions listed"
        "${groups}${lua}${copy}${next}10002000 t tlsf_free.cold\n")
 expect("the compiler's suffix" pass "4 functions listed"
        "${groups}${lua}${copy}10000310 t next_entry.isra.0\n10000320 T tlsf_free\n")
-expect("not in the image" pass "2 of them aren't in this image: luaV_execute memcpy"
+expect("not in the image" pass "2 of them aren't in this image, or shared and not in the group: luaV_execute memcpy"
        "${groups}${next}")
 expect("elsewhere in flash" fail "outside its group: luaV_execute (lua)"
        "${groups}10002000 T luaV_execute\n${copy}${next}")
@@ -78,7 +78,7 @@ expect("two at once" fail "luaV_execute (lua), memcpy (lua)"
 expect("linked without the list" fail "no sos_hot_lua_start" "10001000 T main\n${lua}${copy}${next}")
 expect("no symbols" fail "can't be read" "")
 file(APPEND "${WORK}/list" "sos_hot_more_start = .;
-    *strange.o(.text*)
+	*strange.o(.text*)
 ")
 expect("a line of another form" fail "a line that isn't understood"
        "${groups}10000500 T sos_hot_more_start\n10000600 T sos_hot_more_end\n${lua}${copy}${next}")

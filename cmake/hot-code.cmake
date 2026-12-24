@@ -53,8 +53,8 @@ foreach(line IN LISTS lines)
     elseif (line MATCHES "^sos_hot_[a-z]+_end = ")
         set(group "")
     else()
-        if (NOT line MATCHES "^    \\*")
-            continue()                      # a comment or an empty line
+        if (NOT line MATCHES "\\.o\\(" AND NOT line MATCHES "\\(\\.text")
+            continue()                      # a comment, an empty line, or the SDK's own last line
         endif()
         if (line MATCHES "\\(\\.text\\.([A-Za-z0-9_]+) \\.text\\.([A-Za-z0-9_]+)\\.\\*\\)"
                 AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_2)
@@ -101,5 +101,5 @@ list(LENGTH absent missing)
 message("hot code: ${count} functions listed${sizes}")
 if (missing)
     list(JOIN absent " " absent)
-    message("hot code: ${missing} of them aren't in this image: ${absent}")
+    message("hot code: ${missing} of them aren't in this image, or shared and not in the group: ${absent}")
 endif()

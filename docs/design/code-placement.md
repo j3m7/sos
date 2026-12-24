@@ -65,7 +65,9 @@ When it fails:
 - the function runs from RAM now: take the line out. **Never name a function that has to run from
   RAM**: the list would pull it into flash, and it would crash while flash is written;
 - another file has a new function of the same name: rename that one, or mark the line `/* shared */`.
-  The check can't tell the two apart, so it then accepts copies elsewhere: for the few that need it.
+  The check can't tell the two apart, so it then accepts copies elsewhere: for the few that need it;
+- the compiler put a part of the function (`.part.0`) with the code it thinks unlikely
+  (`.text.unlikely`): take the line out; its group can't hold it.
 
 When a line is named as missing in a full build (Lua and a card), the function was renamed or
 inlined: correct the line or take it out.
