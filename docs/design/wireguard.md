@@ -1,7 +1,7 @@
 # WireGuard: design note
 
-Status (2026-12-23): phases 1 to 3 are written and host tested. The firmware has the tunnel when built
-with `-DSOS_FEATURE_WIREGUARD=ON`, and it has run on one board, a Pico Plus 2 W (§3.4). The queue
+Status (2026-12-23): phases 1 to 3 are written and host tested. The firmware has the tunnel
+unless built with `-DSOS_FEATURE_WIREGUARD=OFF`, and it has run on one board, a Pico Plus 2 W (§3.4). The queue
 results come from a host prototype, the CPU figures from instruction counts; §3 says how far each
 can be trusted. §8 lists what the user has decided and still has to.
 
@@ -285,8 +285,10 @@ assembly goes in, not the structure.
 3. Version 1 with one peer and one subnet, not all traffic through the tunnel: **decided** (the
    user, 2026-12-23).
 4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
+5. Built by default: **decided** (the user, 2026-12-23). The tunnel itself starts only after
+   `wg setup` and `wg on`; until then it costs 496 bytes of static RAM and 30 KB of flash
+   (Pico 2 W, Release).
 
 Wanted:
 
-5. Off by default until it has run for a while (recommended, and so now), or built by default.
 6. "SSH only through the tunnel": later (recommended), or in version 1.
