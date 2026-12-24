@@ -82,8 +82,9 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
     message handler is skipped while stopping: an error raised by the hook runs the handler with
     hooks off. `setmetatable` is wrapped to refuse `__gc`, since finalizers also run with hooks
     off, including all of them at `lua_close()`.
-  - **Not covered:** one long call into C (a pattern match that backtracks for minutes, say)
-    can't be interrupted until it returns.
+  - **Not covered:** one long call into C that has no check of its own can't be interrupted until
+    it returns. These have one: the pattern matcher and the plain search (`lstrlib_sos.c`), the
+    table library and `require` (`lua_libtick.c`), `load`'s reader (`lua_sandbox.c`) and `sos.la`.
 - **Memory** (`lua_mem.c`, docs/design/lua-arena.md §5.1): on the Plus 2 W (`LUA_ARENA`) the runner
   takes the script's whole limit as one arena when it starts, and Lua's allocator is a TLSF over it:
   a script never enters the allocators core 0 uses. On the Pico 2 W its blocks come from the heap
