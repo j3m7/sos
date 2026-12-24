@@ -22,8 +22,14 @@ typedef enum {
 } block_dev_err_t;
 typedef struct {
     struct {
+        bool ongoing_mlt_blk_wrt;
+    } state;
+} sd_spi_if_t;
+typedef struct {
+    struct {
         uint32_t sectors;
     } state;
+    sd_spi_if_t *spi_if_p;
 } sd_card_t;
 typedef enum { CMD12_STOP_TRANSMISSION = 12 } cmdSupported;
 #define TRACE_PRINTF(...) ((void)0)
@@ -73,7 +79,8 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *c, uint8_t *buf, uint32_t at
 
 #include "sd_read_fns.inc"
 
-static sd_card_t sd = {{SECTORS}};
+static sd_spi_if_t spi_if;              // no write open
+static sd_card_t sd = {{SECTORS}, &spi_if};
 static uint8_t buf[64 * 512];
 
 static bool holds(uint32_t at, uint32_t n) {
