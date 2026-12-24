@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#ifndef SOS_METER_H
+#define SOS_METER_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// What a `time <line>` used (#1014). The shell takes a meter for the line and enters it around the
+// line's own code: its start, its steps, its keys and answers, wherever the line runs (the
+// foreground, a background entry, a detached shell). What runs outside that isn't counted.
+//
+// Meters live in a small table, never on the heap, and are known by a number: 0 is none, and a
+// number kept after its meter was dropped finds nothing, though the place has a new owner. So
+// nothing here can dangle, whoever still holds a number: core 1's task, the timer's interrupt.
+// With the table full a line has no meter and shows its elapsed time only.
+//
+// Core 0 only, the main loop, but for meter_core1_sample(), which its timer interrupt calls.
+// Pure C; the caller gives the time.
+#define METERS 4
+
+typedef uint8_t meter_id_t;
+
+typedef struct {
+    uint64_t cpu_us;            // core 0, inside the line's code (interrupts during it included)
+    bool core1;                 // it started a task on core 1
+    uint32_t core1_ms;          // that task's busy time, by the sampler
+} meter_figures_t;
+
+meter_id_t meter_take(void);                    // 0: the table is full
+void meter_drop(meter_id_t *id);                // gives it back and sets *id to 0; 0 is fine
+// The line's code begins and ends: `was` is what meter_enter() returned. Entering 0 changes
+// nothing, so what a line runs inside its step (a script's lines) counts as the line's.
+meter_id_t meter_enter(meter_id_t id, uint64_t now_us);
+void meter_leave(meter_id_t was, uint64_t now_us);
+// The figures so far, the present call's part included. False for a number with no meter.
+bool meter_read(meter_id_t id, uint64_t now_us, meter_figures_t *out);
+unsigned meter_in_use(void);
+
+// Core 1's runner (core/core1.c): a task starts, for the meter entered now if any; and is over.
+void meter_core1_start(void);
+void meter_core1_end(void);
+// The sampler (main.c): core 1 has been busy for `us` more.
+void meter_core1_sample(uint32_t us);
+
+#endif
