@@ -245,16 +245,16 @@ bool setrec_repair(const setrec_store_t *store, uint8_t *work) {
     return !info.unequal || copy_over(store, (unsigned)info.use, work);
 }
 
-// Which of two whole copies counts, for erasing that one last: an unsealed one before all, then one
-// from newer firmware, then the higher number. True if it is b.
+// Which of two whole copies counts, for erasing that one last, in inspect()'s order: one from newer
+// firmware before all, then an unsealed one, then the higher number. True if it is b.
 static bool second_counts(const uint8_t *a, const uint8_t *b) {
-    bool plain_a = a[SETREC_OFF_FLAGS] == 0, plain_b = b[SETREC_OFF_FLAGS] == 0;
-    if (plain_a != plain_b)
-        return plain_b;
     bool newer_a = a[SETREC_OFF_FORMAT] > SETREC_FORMAT;
     bool newer_b = b[SETREC_OFF_FORMAT] > SETREC_FORMAT;
     if (newer_a != newer_b)
         return newer_b;
+    bool plain_a = a[SETREC_OFF_FLAGS] == 0, plain_b = b[SETREC_OFF_FLAGS] == 0;
+    if (plain_a != plain_b)
+        return plain_b;
     return (int32_t)(get(b + SETREC_OFF_SEQ, 4) - get(a + SETREC_OFF_SEQ, 4)) > 0;
 }
 

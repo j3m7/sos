@@ -134,6 +134,8 @@ def setrec():
           bytes([2, 1, 6, 9, 3, 4]))
     write("setrec", "damaged", bytes([0]) + copy(64, len(a), a, 1, 40, 1) +
           copy(64, len(a), a, 1, 40, 1) + save + bytes([2, 1, 6, 9]))
+    write("setrec", "newer-beside-unsealed", bytes([1]) + copy(4, len(a), a, 1) +
+          copy(8, len(a), a, 2, 1) + bytes([0x14, 64, 0]))
     write("setrec", "a-dead-sector", bytes([0]) + copy(0, len(a), a, 1) + copy(0, len(a), a, 1) +
           bytes([0x20, 1, 6, 9, 0x60, 1, 6, 9, 3]))
 
