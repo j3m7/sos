@@ -122,8 +122,8 @@ flash and write and execute all of the programs' memory: its box is wider than t
   can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
   last user left: mail, another user's file), and every register, the floating point unit's and
   the double coprocessor's included. When a system call returns, the registers a call must
-  preserve get the program's own values back, and the others are cleared. What clearing several
-  MB of PSRAM costs is to be measured.
+  preserve get the program's own values back, and the others are cleared. Clearing takes
+  about 0.1 s per MB of PSRAM (phase 2).
 - **Nothing of the program outlives it.** The floating point unit saves its registers late, into
   the stack frame of the code that was interrupted. Left pending when a program ends, that write
   could land in memory given to someone else. So core 1 is reset after every native program,
@@ -327,6 +327,16 @@ Each ends with something that can be judged, and a reason to stop.
    at core 0 and wait for an interrupt; loop for ever; pass bad pointers; use the floating point
    unit and exit.
    *Stop if* any of them does anything but end itself.
+   *Result, 2026-12-24:* none did. 39 programs (`core1 box`, `src/native/box_progs.c`) ran once on a
+   Pico Plus 2 W at 218 MHz: 7 that behave ended with 0, 30 were stopped by the processor for the
+   expected reason, and the two endless ones by core 0, which could interrupt them meanwhile. The
+   test words in core 0's memory were untouched, nothing was reset, and Lua ran before and after.
+   *Measured:* clearing 64 KB of PSRAM takes 6 to 7 ms, so 6 MB would take about 0.6 s (calculated);
+   a call that is refused at once takes 1.6 us there and back, the program's loop included.
+   *Not covered:* the double coprocessor open to a program (it was closed, and one read of it was
+   refused); a block of SRAM as a third region; an interrupt other than the pause a flash write asks
+   for, and a real flash write beside a program; programs in more than 64 KB; what a program can
+   learn from the time its reads take, as the cores share a cache.
 3. **System calls, the loader, the library, the shell** (§5 to §8). Programs built on the PC.
    *Measured:* a system call's cost, a program's start, core 0's slowdown beside one.
 4. **The compiler built on the PC runs on the board** and compiles small programs.
@@ -379,7 +389,9 @@ host like the rest of SOS.
 - **Speed here.** YasOS places code, caches and clocks differently, and its times may not carry
   over. #700's estimate for a different compiler, interpreted, was 6 to 45 minutes.
 - **The MPU, privilege and coprocessor rules** are from Arm's and Raspberry Pi's documents.
-- **The Non-secure way out** (§4) and its remedy are from reading; nothing was tried on a board.
+- **The Non-secure way out** (§4): on the board, code in both parts of the boot ROM was refused by the
+  Non-secure MPU at its first instruction (phase 2). That Non-secure code couldn't reach the flash or
+  OTP even so is from the datasheet (§10.6) and the settings read on the board, not from an attempt.
 - **The YAFF loader:** that so little is needed is from the file's tables. None was written.
 - **Atomics:** a search of the compiler, linked with its library, found no exclusive access. What
   the fork makes of a program's own atomics wasn't tried.

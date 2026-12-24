@@ -47,6 +47,10 @@ bool fault_contained(fault_info_t *f);
 const char *fault_panic_text(const fault_info_t *f);
 // Core 0, once it has reset core 1.
 void fault_contained_clear(void);
+#ifdef SOS_BOX_TEST
+// Core 0, core 1 held: the last contained fault, cleared or not, and forgets it (all zero: none).
+fault_info_t fault_test_take(void);
+#endif
 
 // For testing: stop in the named way ("fault", "stack", "panic", "hang"). Returns only if `how`
 // isn't one of them.
