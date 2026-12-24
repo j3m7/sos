@@ -2323,7 +2323,7 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     CHECK_HAS("1 files, 0 directories, 0 skipped: ");
     CHECK(steps > 44);
     CHECK_EQ(step_lookups, 10);             // replacing the file, one piece (files_install_part())
-    CHECK_EQ(feeds, 0);
+    CHECK_EQ(feeds, 4);                     // before each of its card calls
     check_released();
 
     cancel_after = 20;
