@@ -350,6 +350,8 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         mail_reader_run(s, argv[2], argc == 4 ? argv[3] : NULL);
     else if (argc == 4 && !strcmp(argv[1], "send"))
         mail_send_cmd(s, argv[2], argv[3]);
+    else if (argc == 4 && !strcmp(argv[1], "sync"))
+        mail_sync_run(s, argv[2], argv[3]);
     return true;
 }
 static const shell_cmd_t t_mail[] = {{"mail", NULL, NULL, NULL, 0}, {0}};
@@ -1814,13 +1816,170 @@ TEST(h_in_the_message_view_says_the_readers_keys_not_the_pagers) {
     keys("\r");
     keys("h");
     CHECK(shows(t_rows - 1,
-                "r reply, g all, m new, d delete, N unread, F flag, s move, J/K other, q back"));
+                "r reply, g all, m new, d del, N unread, F flag, s move, $ sync, J/K msg, q back"));
     CHECK(!shows(t_rows - 1, "d/u half"));
     CHECK(row_with("Body of message 2") >= 0);          // still the message
     CHECK(!(state_rec(2)->state & MAIL_REC_DELETE));
     keys("?");
-    CHECK(shows(t_rows - 1, "d delete"));
+    CHECK(shows(t_rows - 1, "d del"));
     keys("q");
+    keys("q");
+    nothing_left();
+}
+
+TEST(h_and_the_question_mark_in_the_list_say_its_keys_in_an_empty_one_too) {
+    static const char said[] =
+        "Enter read, d/u delete, N unread, F flag, s move, r/g/m write, $ sync, q quit";
+    fresh();
+    folder(2);
+    run_mail("mail");
+    keys("h");
+    CHECK(says(said));
+    CHECK_EQ(cursor_row(), 0);
+    keys("j");                                          // gone with the next key
+    CHECK(!shows(t_rows - 1, "Enter read"));
+    keys("?");
+    CHECK(says(said));
+    keys("q");
+    nothing_left();
+    fresh();
+    (void)fs_remove(&FS_SYSTEM, STATE);
+    run_mail("mail");
+    keys("h");
+    CHECK(says(said));
+    keys("q");
+    nothing_left();
+}
+
+TEST(dollar_in_the_message_view_closes_it_and_syncs_the_folder) {
+    fresh();
+    folder(3);
+    server(5);
+    reader_reads_per_step = 1;
+    run_mail("mail");
+    keys("\r");
+    CHECK(row_with("Body of message 3") >= 0);
+    poll("$");
+    poll(NULL);
+    CHECK(lock_held());                                 // the sync's
+    CHECK_EQ(row_with("Body of message 3"), -1);
+    CHECK(says("syncing"));
+    job_ends();
+    CHECK(says("INBOX: 2 new"));
+    CHECK(shows(0, "Subject 5"));
+    CHECK(shows(cursor_row(), "Subject 3"));            // still on the message that was open
+    keys("q");
+    nothing_left();
+    // Another shell has the lock: said in the list, nothing else done.
+    fresh();
+    folder(2);
+    run_mail("mail");
+    keys("\r");
+    CHECK(mail_lock_take());
+    keys("$");
+    CHECK(says("busy"));
+    CHECK_EQ(row_with("Body of message"), -1);
+    mail_lock_release();
+    keys("q");
+    nothing_left();
+}
+
+// `mail sync work INBOX` typed in another shell, run to its end; the reader's gets no pass.
+static void another_shell_syncs(void) {
+    static shell_t other;
+    static fake_t term;
+    static const char line[] = "mail sync work INBOX\r";
+    memset(&other, 0, sizeof(other));
+    memset(&term, 0, sizeof(term));
+    shell_init(&other, &io_ssh, &term);
+    other.uid = OWNER;
+    uint32_t before = mail_sync_count();
+    term.in = line;
+    term.in_len = sizeof(line) - 1;
+    for (int i = 0; i < 20000 && mail_sync_count() == before; i++) {
+        fake_now_us += 5000;
+        reader_net_step();
+        shell_poll(&other);
+    }
+    CHECK_EQ(mail_sync_count(), before + 1);
+    for (int i = 0; i < 10; i++)
+        shell_poll(&other);
+    CHECK(strstr(term.out, "2 new") != NULL);
+    CHECK(!lock_held());
+    shell_end(&other);
+}
+
+// The longest an idle view waits for its next step (fshost.h), then the passes that sets going.
+static void idle(void) {
+    fake_now_us += FSHOST_IDLE_US;
+    settle();
+}
+
+TEST(a_sync_in_another_shell_shows_in_the_list_with_no_key) {
+    fresh();
+    folder(3);
+    (void)fs_remove(&FS_SYSTEM, IDX);                 // rows cached as having no summary
+    server(5);
+    run_mail("mail");
+    keys("j");                                          // on 2
+    CHECK_EQ(cursor_row(), 1);
+    CHECK(shows(1, "(no summary: $ builds it)"));
+    another_shell_syncs();
+    idle();
+    CHECK(shows(0, "Subject 5") && shows(1, "Subject 4") && shows(2, "Subject 3"));
+    CHECK_EQ(row_with("no summary"), -1);
+    CHECK(shows(cursor_row(), "Subject 2"));
+    unsigned reads = fs_mem_calls(FS_MEM_OPEN);         // once, not at every pass after
+    idle();
+    idle();
+    CHECK_EQ(fs_mem_calls(FS_MEM_OPEN), reads);
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_in_another_shell_waits_for_the_open_message_or_question) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    keys("\r");                                         // 3, in the pager
+    another_shell_syncs();
+    idle();
+    CHECK(row_with("Body of message 3") >= 0);
+    keys("q");
+    CHECK(shows(0, "Subject 5"));
+    CHECK(shows(cursor_row(), "Subject 3"));
+    keys("q");
+    nothing_left();
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    keys("sArch");                                      // the folder being typed
+    another_shell_syncs();
+    idle();
+    CHECK(says("Move to folder: Arch"));
+    CHECK(shows(0, "Subject 3"));
+    keys(CTRLC);
+    CHECK(shows(0, "Subject 5"));
+    CHECK(shows(cursor_row(), "Subject 3"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(a_sync_in_another_shell_with_the_card_out_is_read_when_it_is_back) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    another_shell_syncs();
+    mounted = false;
+    idle();
+    CHECK(shows(0, "Subject 3"));
+    CHECK(says("the card isn't mounted"));
+    mounted = true;
+    idle();
+    CHECK(shows(0, "Subject 5"));
     keys("q");
     nothing_left();
 }
@@ -3354,6 +3513,11 @@ TEST_MAIN(
     RUN(a_tall_terminal_is_all_used_with_psram_and_65_rows_of_it_without);
     RUN(a_detached_session_goes_on_reading_without_drawing_and_draws_again_when_back);
     RUN(h_in_the_message_view_says_the_readers_keys_not_the_pagers);
+    RUN(h_and_the_question_mark_in_the_list_say_its_keys_in_an_empty_one_too);
+    RUN(dollar_in_the_message_view_closes_it_and_syncs_the_folder);
+    RUN(a_sync_in_another_shell_shows_in_the_list_with_no_key);
+    RUN(a_sync_in_another_shell_waits_for_the_open_message_or_question);
+    RUN(a_sync_in_another_shell_with_the_card_out_is_read_when_it_is_back);
     RUN(an_empty_list_is_read_again_and_a_sync_elsewhere_fills_it);
     RUN(the_account_list_tells_a_card_out_or_replaced_in_the_card_words);
     RUN(without_a_terminal_the_reader_is_refused);

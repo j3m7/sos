@@ -51,6 +51,10 @@ void mail_sync_run(shell_t *sh, const char *account, const char *folder);
 // While that sync runs: false if none does, else its progress in `out` ("syncing: 37 new, 1.2
 // MB"), at most `cap` bytes. Never takes anything, safe to call every pass.
 bool mail_sync_progress(char *out, size_t cap);
+// How many syncs have ended since the boot, any shell's, cron's, of any account and however they
+// ended. For a reader that keeps what it read of a folder: a count that moved says to read it
+// again. Safe to call every pass.
+uint32_t mail_sync_count(void);
 
 // `mail move`: message `uid` of `folder` (as for mail_sync_run(); NULL: INBOX), chosen when the
 // folder's UIDVALIDITY was `uidvalidity`, to `target`, a folder the server lists (as the server
