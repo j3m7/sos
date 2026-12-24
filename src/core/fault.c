@@ -170,8 +170,8 @@ const char *fault_panic_text(const fault_info_t *f) {
 }
 
 // Called where the task can't go on. In a boxed task's own code: into the fault handler, which
-// contains it. Anywhere else, a program's runner included, it returns, and the caller resets the chip. No canary of its own: it
-// is called where one has failed.
+// contains it. Anywhere else, a program's runner included, it returns, and the caller resets the
+// chip. No canary of its own: it is called where one has failed.
 static void __attribute__((noinline, no_stack_protector)) trap_if_contained(uint32_t kind,
                                                                              uint32_t at,
                                                                              uint32_t arg) {

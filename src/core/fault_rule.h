@@ -51,7 +51,8 @@ static inline __attribute__((always_inline)) bool fault_of_program(uint32_t exc_
 // handler, and
 // - for a task held by the MPU itself (Lua's), not a late report, which may be from before that;
 // - for one that runs an unprivileged program (`program`), a fault of the program's, late or not: a
-//   program must not be able to reset the chip. The runner beside it is privileged and may write
+//   program must not be able to reset the chip. (A late report that first arrives in the handler of
+//   its call still would; none is known to be possible from the memory it may write.) The runner beside it is privileged and may write
 //   everything, so its own fault is never contained.
 static inline __attribute__((always_inline)) bool fault_containable(unsigned core,
                                                                      uint32_t exc_return,

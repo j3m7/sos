@@ -425,7 +425,8 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
         bgcheck_core1_in_t in;
         gather(&in);
         bgcheck_judge_core1(&check_state, &in, out);
-        // Until the next boot: these are bugs in the C code under a task (a program's own aren't counted).
+        // Until the next boot: these are bugs in the C code under a task (a program's own aren't
+        // counted).
         if (faults && out->status != HEALTH_FAIL) {
             out->status = HEALTH_WARN;
             snprintf(out->text, sizeof(out->text), "%.40s; %u since boot", last_fault, faults);
