@@ -414,7 +414,9 @@ set(SOS_SOURCES
     src/net/wifistat.c
     src/net/netrand.c
     src/net/fw.c
+    src/net/fw_cmd.c
     src/net/fw_in.c
+    src/net/fw_live.c
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
@@ -500,6 +502,7 @@ set(SOS_SOURCES_FILES
     src/files/du.c
     src/files/modes.c
     src/files/tail.c
+    src/files/motd.c
     src/files/glob_fs.c
     src/files/walk.c
     src/files/stage.c
@@ -568,6 +571,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_dir.c
     src/lua/lua_headers.c
     src/lua/lua_mem.c
+    src/lua/lua_inttext.c
     src/lua/lua_numeral.c
     src/lua/lua_seed.c
     src/lua/lua_repl.c

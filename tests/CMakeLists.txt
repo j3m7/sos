@@ -222,6 +222,13 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # The `fw` command over the real rules and trial.
+    add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/shell/rights.c)
+    target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
+        ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
+    add_test(NAME fw_cmd COMMAND test_fw_cmd)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()
@@ -1126,6 +1133,13 @@ target_link_options(test_cron_file PRIVATE -Wl,--wrap=fs_open -Wl,--wrap=fs_mkdi
     -Wl,--wrap=fs_rename -Wl,--wrap=fs_remove)
 add_test(NAME cron_file COMMAND test_cron_file)
 
+# src/files/motd.c: the message shown at a login.
+add_executable(test_motd test_motd.c ${SOS_ROOT}/src/files/motd.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_motd PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_motd PRIVATE -Wl,--wrap=fs_open)
+add_test(NAME motd COMMAND test_motd)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)
@@ -1871,6 +1885,11 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_executable(test_lua_fp_pool test_lua_fp_pool.c ${SOS_ROOT}/src/lua/lua_fp_pool.c)
     target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
     add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
+
+    # src/lua/lua_inttext.c: Lua's integers come out as snprintf writes them.
+    add_executable(test_lua_inttext test_lua_inttext.c ${SOS_ROOT}/src/lua/lua_inttext.c)
+    target_include_directories(test_lua_inttext PRIVATE ${SOS_ROOT}/src)
+    add_test(NAME lua_inttext COMMAND test_lua_inttext)
 
     # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
     add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
@@ -2661,6 +2680,27 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+    if (TARGET wolfcrypt_host)
+        # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/lua/lua_held.c
+            ${SOS_ROOT}/src/lua/lua_hash.c ${SOS_ROOT}/src/lua/lua_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
+            ${SOS_ROOT}/src/lua/lua_opts.c ${SOS_ROOT}/src/lua/lua_rights.c ${SOS_ROOT}/src/lua/lua_script.c
+            ${SOS_ROOT}/src/lua/lua_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
+            ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
+            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/fake_core1.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/service_stubs.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
+        sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
+        sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
+        foreach (t replay_lua_bridge fuzz_lua_bridge)
+            if (TARGET ${t})
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
     sos_fuzz(python)
@@ -3213,6 +3253,7 @@ sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
+sos_ext4_twin(test_motd)
 sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
@@ -3221,6 +3262,10 @@ sos_ext4_twin(test_httpd_conn)
 add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/fw_live.c: its rules in use, and changes on trial.
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c)
+target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fw_live COMMAND test_fw_live)
 
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
@@ -3356,7 +3401,11 @@ if (TARGET wolfcrypt_host)
         a_job_on_the_volume_of_a_failed_card_is_refused_in_time
         a_raw_job_on_a_failed_card_begins_in_time
         another_card_put_in_after_a_failed_one_mounts
-        a_recovery_that_meets_a_bad_block)
+        a_recovery_that_meets_a_bad_block
+        a_short_wait_does_not_cut_an_open_write
+        a_short_wait_after_a_write_that_never_ends
+        a_short_wait_on_a_card_that_sends_no_data
+        a_short_wait_on_a_card_busy_for_good)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 endif()

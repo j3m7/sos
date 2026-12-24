@@ -217,7 +217,7 @@ typedef struct {
                                     // over ext4 a hash key)
     uint32_t arg;                   // LR_INFO: the table's argument
     lua_file_mark_t mark;           // LR_READ: the mark an earlier chunk gave (all 0: none)
-    bool run;                       // LR_READ: the read is the script's own, opened to run (the
+    uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
 } lua_req_t;

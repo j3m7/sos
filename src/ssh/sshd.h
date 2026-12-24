@@ -71,4 +71,8 @@ typedef struct {
 } sshd_session_info_t;
 bool sshd_session(unsigned i, sshd_session_info_t *info);
 
+// The connection behind this shell: the client's address, the one of ours it came to (both as
+// numbers, 10.0.0.1 is 0x0a000001), and when it was accepted. False: the shell isn't on one now.
+bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us);
+
 #endif

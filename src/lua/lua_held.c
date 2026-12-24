@@ -160,7 +160,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ | (run ? FS_O_EXEC : 0));
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return err;
+            return (int)err;
         }
         h->opened_run = run;
         opened(h);
@@ -175,7 +175,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         err = mark_stat(h, path, &h->mark);
         if (err != FS_OK) {
             lua_held_release(h);
-            return err;
+            return (int)err;
         }
     }
     if (file_changed(expect, &h->mark, offset, fs_size(&h->f))) {
@@ -192,7 +192,7 @@ int lua_held_read_id(lua_held_t *h, const char *path, uint64_t offset, uint32_t 
         err = fs_read(&h->f, buf, cap, got);
     if (err != FS_OK) {
         lua_held_release(h);
-        return err;
+        return (int)err;
     }
     *mark = h->mark;
     h->pos += *got;
@@ -269,7 +269,7 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
         fs_err_t err = fs_opendir(&h->d, held_who(h), path);
         if (err != FS_OK) {
             h->kind = LUA_HELD_NONE;
-            return err;
+            return (int)err;
         }
         opened(h);
         // The identity (fs_dir_id()): the inode number, which stays when a directory grows. One
@@ -296,7 +296,7 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
             }
             if (err != FS_OK) {
                 lua_held_release(h);
-                return err;
+                return (int)err;
             }
         }
     }
@@ -319,7 +319,7 @@ static int list_page(lua_held_t *h, const char *path, uint64_t *resume, uint32_t
         }
         if (err != FS_OK) {
             lua_held_release(h);
-            return err;
+            return (int)err;
         }
         if (!h->carry.name[0]) {                // the end: let go of the directory
             close_open(h);

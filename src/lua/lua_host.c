@@ -235,8 +235,8 @@ static uint32_t taken;                  // the request in lua_ans: its number
 // Is a request waiting? Its fields are core 0's own from the first look on (lua_bridge.h).
 static bool req_take(void) {
     uint32_t seq = lua_req.seq;
-    if (seq == lua_ans.seq)
-        return false;
+    if (seq == lua_ans.seq || job_state() == CORE1_DONE)
+        return false;                   // (a script that is over waits for no answer)
     if (seq == taken)
         return true;                    // taken up in an earlier pass
     __dmb();                            // the fields after their number, as core 1 wrote them (#518)
@@ -370,8 +370,8 @@ static void serve_read(void) {
             lua_ans.result = LUA_REQ_NOT_FOUND;
         return;
     }
-    lua_ans.len = n;
-    lua_ans.result = n;
+    lua_ans.len = (uint32_t)n;
+    lua_ans.result = (int64_t)n;
 }
 
 // The card a write's first chunk landed on (lua_bridge.h, LR_WRITE_*). Not a Lua permission
@@ -958,7 +958,7 @@ static bool serve_net(void) {
     }
     size_t len;
     const char *err;
-    if (!lua_net_serve(lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
+    if (!lua_net_serve((int)lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
                        &len, &err))
         return false;
     if (err)
