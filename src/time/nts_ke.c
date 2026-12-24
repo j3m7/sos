@@ -35,6 +35,15 @@ size_t nts_ke_build_request(uint8_t *buf, size_t buflen) {
     return (size_t)(p - buf);
 }
 
+// Is the text only what a host name or an address can be made of: ASCII from '!' to '~'? (RFC 8915
+// 4.1.7: the server's name is ASCII. It is resolved, logged and shown.)
+static bool visible_ascii(const uint8_t *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (s[i] <= ' ' || s[i] > '~')
+            return false;
+    return true;
+}
+
 nts_ke_status_t nts_ke_parse(const uint8_t *buf, size_t len, nts_ke_result_t *res,
                              const char **reason) {
     memset(res, 0, sizeof(*res));
@@ -117,7 +126,7 @@ nts_ke_status_t nts_ke_parse(const uint8_t *buf, size_t len, nts_ke_result_t *re
             }
             break;
         case NTS_KE_NTPV4_SERVER:
-            if (blen == 0 || blen > NTS_KE_SERVER_MAX || memchr(body, '\0', blen))
+            if (blen == 0 || blen > NTS_KE_SERVER_MAX || !visible_ascii(body, blen))
                 why = "malformed server record";
             else {
                 memcpy(res->server, body, blen);

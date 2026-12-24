@@ -453,6 +453,20 @@ TEST(hello_of_tls13_only) {
 // The other words: an alert with words of its own, one without (its number), a fatal error
 // with no alert known, an error with no words. Each fits the connection's error buffer with
 // the longest prefix a handshake gives it, for either kind of connection.
+TEST(a_certificates_name_is_one_line) {
+    char out[12];
+    tls_name_text(out, sizeof(out), "Caf\xc3\xa9 R11", 9);
+    CHECK(!strcmp(out, "Caf\xc3\xa9 R11"));
+    tls_name_text(out, sizeof(out), "a\nb\tc\x1b[m\x7f", 9);
+    CHECK(!strcmp(out, "a?b?c?[m?"));
+    tls_name_text(out, sizeof(out), "0123456789abcdef", 16);        // cut to fit
+    CHECK(!strcmp(out, "0123456789a"));
+    tls_name_text(out, sizeof(out), "ab\0cd", 5);                   // up to a NUL
+    CHECK(!strcmp(out, "ab"));
+    tls_name_text(out, sizeof(out), "", 0);
+    CHECK(!out[0]);
+}
+
 TEST(error_words) {
     CHECK(!strcmp(words(FATAL_ERROR, handshake_failure, false),
                   "TLS handshake: the server found no cipher suite, group or signature in common "
@@ -596,6 +610,7 @@ int main(void) {
     RUN(hello_offers_tls13_and_modern_tls12);
     RUN(hello_of_tls13_only);
     RUN(error_words);
+    RUN(a_certificates_name_is_one_line);
     RUN(freed_after_a_yield);
     RUN(serial_zero_root_in_the_chain);
     RUN(cross_signed_top_verifies_with_the_twin);
