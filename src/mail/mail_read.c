@@ -21,6 +21,7 @@
 #include "fs/fs.h"
 #include "mail/account.h"
 #include "mail/folder.h"
+#include "mail/folderlist.h"
 #include "mail/change.h"
 #include "mail/imap.h"
 #include "mail/index.h"
@@ -65,8 +66,61 @@ static __attribute__((noinline)) bool there(const fs_cred_t *who, const char *pa
     return fs_stat(who, path, &st) == FS_OK;
 }
 
+mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref) {
+    char path[MAIL_SYNC_PATH_MAX];
+    fs_stat_t st;
+    if (!mail_path(MAIL_P_STATE, ref, MAIL_FLIST_NAME, path, sizeof(path)) ||
+        fs_stat(who, path, &st) != FS_OK)
+        return NULL;                            // the usual case until a sync has run: no block
+    mail_flist_t *l = heap_alloc_or_reclaim_in(HEAP_MAIL, FS_HEAP_FILES, sizeof(*l));
+    if (!l)
+        return NULL;
+    size_t got = 0;
+    bool ok = fs_open(&l->f, who, path, FS_O_READ) == FS_OK;
+    if (ok) {
+        uint64_t size = fs_size(&l->f);
+        ok = size <= sizeof(l->text) &&
+             fs_read(&l->f, l->text, (size_t)size, &got) == FS_OK && got == size;
+        fs_close(&l->f);
+    }
+    l->n = ok ? mail_flist_parse(l->text, got, l->item, &l->more) : -1;
+    if (l->n < 0) {
+        heap_release(HEAP_MAIL, l);
+        return NULL;
+    }
+    return l;
+}
+
+// The card name of the folder the server's saved list calls `folder`, or shows so: the one place
+// the server's own delimiter is known. The server's name first, as a shown one may be another's.
+// False if the list doesn't have it (or there is none); true with mapped "" if the card can't keep
+// its name.
+static __attribute__((noinline)) bool listed(const fs_cred_t *who, const mail_ref_t *ref,
+                                             const char *folder, char *mapped, size_t cap) {
+    mail_flist_t *l = mail_flist_load(who, ref);
+    if (!l)
+        return false;
+    int at = -1;
+    size_t len = strlen(folder);
+    for (int i = 0; i < l->n && at < 0; i++)
+        if (l->item[i].len == len && !memcmp(l->text + l->item[i].off, folder, len))
+            at = i;
+    for (int i = 0; i < l->n && at < 0; i++) {
+        char shown[IMAP_TOKEN_MAX * 3 + 1];
+        if (mail_folder_display(l->text + l->item[i].off, l->item[i].len, shown, sizeof(shown)) &&
+            !strcmp(shown, folder))
+            at = i;
+    }
+    if (at >= 0 && mail_folder_map(l->text + l->item[at].off, l->item[at].len, l->item[at].delim,
+                                   mapped, cap))
+        mapped[0] = '\0';                       // a name the card can't keep: never synced
+    heap_release(HEAP_MAIL, l);
+    return at >= 0;
+}
+
 // The folder's card name ("" for INBOX) from what the user typed: INBOX, a name as the server has
-// it (modified UTF-7) or as shown (UTF-8), with '/' or '.' between levels. The first whose state
+// it (modified UTF-7) or as shown (UTF-8), its levels as the saved folder list says, else with '/'
+// or '.' between them. The first whose state
 // file exists. False if none has been synced. On its own frame (noinline): its encoded name is
 // off load()'s, which holds the state file's handle. Declared in mail_read.h for the reader.
 __attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const mail_ref_t *ref,
@@ -76,6 +130,11 @@ __attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const m
         mapped[0] = '\0';
         return mail_path_folder(ref, "", NULL, 0, state, state_cap) && there(who, state);
     }
+    // A folder the list has is that one, synced or not: guessing on would find another ("a.b" not
+    // synced yet, taken for "a/b").
+    if (listed(who, ref, folder, mapped, cap))
+        return mapped[0] && mail_path_folder(ref, mapped, NULL, 0, state, state_cap) &&
+               there(who, state);
     char enc[IMAP_TOKEN_MAX + 1];
     const char *forms[2] = {folder, NULL};
     if (mutf7_encode(folder, strlen(folder), enc, sizeof(enc)) && strcmp(enc, folder))
@@ -88,6 +147,7 @@ __attribute__((noinline)) bool mail_folder_resolve(const fs_cred_t *who, const m
             if (mail_path_folder(ref, mapped, NULL, 0, state, state_cap) && there(who, state))
                 return true;
         }
+    mapped[0] = '\0';
     return false;
 }
 

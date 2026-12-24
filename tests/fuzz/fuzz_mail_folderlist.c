@@ -18,7 +18,8 @@ static mail_flist_item_t items[MAIL_FLIST_MAX];
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const char *text = (const char *)data;
-    int n = mail_flist_parse(text, size, items);
+    bool more;
+    int n = mail_flist_parse(text, size, items, &more);
     if (n < -1 || n > MAIL_FLIST_MAX)
         abort();
     size_t at = strlen(MAIL_FLIST_HEADER);
@@ -30,7 +31,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             abort();
         at += k;
     }
-    if (n >= 0 && at != size)
+    if (n >= 0 && (at + (more ? 2 : 0) != size || (more && memcmp(text + at, MAIL_FLIST_MORE, 2))))
         abort();
 
     char mapped[MAIL_FOLDER_MAX + 1], shown[MAIL_FOLDER_MAX + 1];

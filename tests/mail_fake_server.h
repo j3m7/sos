@@ -125,6 +125,7 @@ typedef struct {
     size_t line_len;
     bool closed;
     unsigned commands;                      // command lines answered on this connection
+    char delim;                             // LIST's hierarchy delimiter; 0: '/'
     unsigned caps;                          // FAKE_CAP_*; 0: MOVE and UIDPLUS
     char log[FAKE_IMAP_LOG_MAX];            // every command line received, '\n' after each
     size_t log_len;                         // (kept across connections; the test clears it)

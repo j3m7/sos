@@ -1872,6 +1872,7 @@ add_test(NAME mailbox COMMAND test_mailbox)
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
     ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
+    ${SOS_ROOT}/src/mail/folderlist.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/files/stage.c
@@ -1926,7 +1927,7 @@ add_test(NAME mail_outbox COMMAND test_mail_outbox)
 # and the fake servers (#516).
 set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
     ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder header imap_cmd imap_parse maildir mail_owner mailpath mail_save
+foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
         mime_view mutf7 outbox reply reply_mark session smtp smtp_reply state store summary sync
         index)

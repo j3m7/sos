@@ -1563,9 +1563,10 @@ static reader_t *build(shell_t *sh, const char *account, const char *folder, boo
                                       sizeof(state));
     if (!synced && !inbox) {
         // Never synced: the list is empty, and `$` makes the folder, at the path the sync gives it
-        // once it knows the server's delimiter (reload_after()). Until then this name's own path,
-        // which has no state, never one that is another folder's.
-        bool ok = !mail_folder_map(folder, strlen(folder), '/', mapped, sizeof(mapped)) &&
+        // once it knows the server's delimiter (reload_after()). Until then the path the saved
+        // folder list gives it, or this name's own, which has no state: never another folder's.
+        bool ok = (mapped[0] ||
+                   !mail_folder_map(folder, strlen(folder), '/', mapped, sizeof(mapped))) &&
                   mapped[0] && mail_path_folder(&ref, mapped, NULL, 0, state, sizeof(state));
         if (!ok) {
             snprintf(why, cap, "%s: that folder's name can't be kept on the card", account);

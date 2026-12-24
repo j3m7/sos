@@ -1346,6 +1346,94 @@ TEST(a_second_remove_is_refused_while_the_first_is_asking) {
     stub_done();
 }
 
+// The server's folders kept on the card (mail-reader-2.md §2): saved by a sync, written again only
+// when LIST says something else, and what tells the commands a server's own delimiter.
+#define FLIST STATEDIR "/server-folders"
+
+static bool flist_is(const char *want) {
+    char have[512];
+    size_t got = 0;
+    if (fs_mem_get(FLIST, have, sizeof(have) - 1, &got) != FS_OK || got >= sizeof(have))
+        return false;
+    have[got] = '\0';
+    if (strcmp(have, want))
+        printf("server-folders:\n%s", have);
+    return !strcmp(have, want);
+}
+
+TEST(a_sync_keeps_the_servers_folder_list) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(exists_file(FLIST));
+    char first[512];
+    size_t got = 0;
+    CHECK_EQ(fs_mem_get(FLIST, first, sizeof(first) - 1, &got), FS_OK);
+    first[got < sizeof(first) ? got : 0] = '\0';
+    CHECK(!strncmp(first, "SOSFLD1\n0008 2f INBOX\n", 22));
+    CHECK(strstr(first, " 2f Sent\n") != NULL);
+    fs_id_t a, b;
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, FLIST, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &a), FS_OK);
+    fs_close(&f);
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));              // the same LIST: not written
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, FLIST, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_file_id(&f, &b), FS_OK);
+    fs_close(&f);
+    CHECK(!memcmp(&a, &b, sizeof(a)));
+    CHECK(fake_imap_add_box(&W.imap, "Later", false) != NULL);  // a new folder: written
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    size_t n = strlen(first);
+    snprintf(first + n, sizeof(first) - n, "0008 2f Later\n");
+    CHECK(flist_is(first));
+    write_file(FLIST, "not a list\n");                         // spoilt: made good
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(flist_is(first));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
+// "a.b" and "a/b" are two folders; the one not synced yet is never taken for the other.
+TEST(a_listed_folder_not_synced_is_not_another_one) {
+    world(false);
+    three_messages();
+    CHECK(fake_imap_add_box(&W.imap, "a/b", false) != NULL);
+    CHECK(fake_imap_add_box(&W.imap, "a.b", false) != NULL);
+    CHECK(MAIL("mail", "sync", ACCOUNT, "a/b"));
+    CHECK(MAIL("mail", "list", ACCOUNT, "a/b"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(MAIL("mail", "list", ACCOUNT, "a.b"));
+    CHECK_EQ(W.failed, 1u);
+    CHECK(stub_said("hasn't been synced"));
+    CHECK(MAIL("mail", "sync", ACCOUNT, "a.b"));
+    CHECK(MAIL("mail", "list", ACCOUNT, "a.b"));
+    CHECK_EQ(W.failed, 1u);
+    stub_done();
+}
+
+TEST(a_folder_of_a_server_with_another_delimiter_is_found) {
+    world(false);
+    three_messages();
+    W.imap.delim = ':';
+    fake_box_t *b = fake_imap_add_box(&W.imap, "Work:2024", false);
+    CHECK(b != NULL);
+    CHECK(MAIL("mail", "sync", ACCOUNT, "Work:2024"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK(exists_file(STATEDIR "/.Work.2024.state"));
+    CHECK(MAIL("mail", "list", ACCOUNT, "Work:2024"));
+    CHECK_EQ(W.failed, 0u);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, FLIST), FS_OK);              // without the list: as before it
+    CHECK(MAIL("mail", "list", ACCOUNT, "Work:2024"));
+    CHECK_EQ(W.failed, 1u);
+    CHECK(stub_said("hasn't been synced"));
+    write_file(FLIST, "SOSFLD1\n0000 3a Work:2024\nbroken\n"); // a broken list is none
+    CHECK(MAIL("mail", "list", ACCOUNT, "Work:2024"));
+    CHECK_EQ(W.failed, 2u);
+    stub_done();
+}
+
 // #527 (F047): a name that was another mailbox before (mail remove keeps the state on the card)
 // gets that mailbox's sync state removed at mail add, its pending changes counted; the same
 // mailbox, or a state from before the stamp, keeps it.
@@ -1377,6 +1465,7 @@ TEST(add_drops_another_mailboxs_state) {
     write_file(NEW1_STATE "/owner", "imap.other.org\nold@other.org\n");
     write_state(NEW1_STATE "/INBOX.state", 2);
     write_file(NEW1_STATE "/folders", "Archive\n");
+    write_file(NEW1_STATE "/server-folders", "SOSFLD1\n0000 2f Old\n");
     write_file(NEW1_STATE "/INBOX.idx", "x");          // its summary index (#961)
     write_file(NEW1_STATE "/INBOX.idx.new", "x");
     write_file(NEW1_STATE "/notes.txt", "x");           // not the sync's: left alone
@@ -1387,6 +1476,7 @@ TEST(add_drops_another_mailboxs_state) {
                     "local change(s) not sent) was removed"));
     CHECK(!exists_file(NEW1_STATE "/INBOX.state") && !exists_file(NEW1_STATE "/folders"));
     CHECK(!exists_file(NEW1_STATE "/INBOX.idx") && !exists_file(NEW1_STATE "/INBOX.idx.new"));
+    CHECK(!exists_file(NEW1_STATE "/server-folders"));  // the old mailbox's (mail-reader-2.md §2)
     CHECK(exists_file(NEW1_STATE "/notes.txt"));
     char own[128] = "";
     size_t got = 0;
@@ -2475,7 +2565,8 @@ TEST(sync_takes_its_block_after_list) {
         CHECK_EQ(W.failed, 1u);
         CHECK(strstr(W.imap.log, "LIST") != NULL);
         CHECK(strstr(W.imap.log, "EXAMINE") == NULL);
-        CHECK_EQ(files_in(STATEDIR), 0u);
+        CHECK_EQ(files_in(STATEDIR), 1u);           // what LIST said, and no folder's state
+        CHECK(exists_file(STATEDIR "/server-folders"));
         CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
         lock_is_free();
     }
@@ -4225,6 +4316,9 @@ TEST_MAIN(
     FREED(RUN(add_on_the_console));
     FREED(RUN(a_second_add_is_refused_while_the_first_is_asking));
     FREED(RUN(a_second_remove_is_refused_while_the_first_is_asking));
+    FREED(RUN(a_sync_keeps_the_servers_folder_list));
+    FREED(RUN(a_listed_folder_not_synced_is_not_another_one));
+    FREED(RUN(a_folder_of_a_server_with_another_delimiter_is_found));
     FREED(RUN(add_drops_another_mailboxs_state));
     FREED(RUN(add_keeps_the_same_mailboxs_state));
     FREED(RUN(sync_reads_the_targets_file));

@@ -65,11 +65,17 @@ size_t mail_flist_line(char out[MAIL_FLIST_LINE_MAX], unsigned attrs, char delim
     return PREFIX_LEN + n + 1;
 }
 
-int mail_flist_parse(const char *text, size_t n, mail_flist_item_t items[MAIL_FLIST_MAX]) {
+int mail_flist_parse(const char *text, size_t n, mail_flist_item_t items[MAIL_FLIST_MAX],
+                     bool *more) {
+    *more = false;
     if (n < HEADER_LEN || n > MAIL_FLIST_FILE_MAX || memcmp(text, MAIL_FLIST_HEADER, HEADER_LEN))
         return -1;
     int count = 0;
     for (size_t at = HEADER_LEN; at < n;) {
+        if (n - at == 2 && !memcmp(text + at, MAIL_FLIST_MORE, 2)) {
+            *more = true;
+            break;
+        }
         const char *line = text + at, *end = memchr(line, '\n', n - at);
         size_t len = end ? (size_t)(end - line) : 0;
         unsigned attrs, delim;

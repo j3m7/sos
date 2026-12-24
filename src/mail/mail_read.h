@@ -15,14 +15,27 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
+#include "mail/folderlist.h"
 #include "mail/mailpath.h"
 #include "shell/shell.h"
 
+// The account's saved folder list (folderlist.h), read as `who`: NULL when there is none, it
+// breaks a rule, can't be read, or there is no memory for it (12 KB while it is held; give it back
+// with heap_release(HEAP_MAIL, ...)).
+typedef struct {
+    fs_file_t f;                                // open only while it is read
+    int n;
+    bool more;                                  // the server has folders not in it
+    mail_flist_item_t item[MAIL_FLIST_MAX];
+    char text[MAIL_FLIST_FILE_MAX];             // the file's bytes: the items' names are in it
+} mail_flist_t;
+mail_flist_t *mail_flist_load(const fs_cred_t *who, const mail_ref_t *ref);
+
 // Where a folder is, as `mail list` finds it (the mail reader opens a folder the same way): from
-// what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown, with '/'
-// or '.' between levels), the folder's card name into `mapped` ("" for INBOX) and its state file
+// what the user typed (INBOX, the server's name in modified UTF-7, or the name as shown; by the
+// saved folder list, else with '/' or '.' between levels), the folder's card name into `mapped` ("" for INBOX) and its state file
 // into `state`, as `who` (the account's owner's credential). False if none of those spellings has
-// been synced. Keep the name as it was typed for anything sent to the server (`mail sync`'s folder argument accepts the server's
+// been synced: `mapped` is then the card name the folder will have if the list has it, else "". Keep the name as it was typed for anything sent to the server (`mail sync`'s folder argument accepts the server's
 // name, the shown name or INBOX, mail_cmd.c only_matches()), not `mapped`, which is the card's.
 bool mail_folder_resolve(const fs_cred_t *who, const mail_ref_t *ref, const char *folder,
                          char *mapped, size_t cap, char *state, size_t state_cap);
