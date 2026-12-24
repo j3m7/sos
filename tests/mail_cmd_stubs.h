@@ -99,6 +99,15 @@ typedef struct {
     // shell_write_space()'s answer (stub_reset(): 4096); 0 is a full ring or a slow client.
     int write_space;
     unsigned hurries;               // shell_job_ready() calls (#1079)
+    // What the steps said they wait for (#1263), since stub_reset(): steps that waited for the
+    // network, and the shortest and longest of those waits; steps that went on without saying
+    // anything (one that wrote output may: the output's room paces it); and steps that found
+    // bytes to move right after such a wait, with a server that isn't slowed down (what they
+    // moved was there before the wait, which nothing would have ended early on the board).
+    // stub_done() fails on either of the last two.
+    bool smtp_write_blocked;        // the SMTP server takes nothing
+    unsigned net_waits, silent_steps, missed_steps;
+    uint64_t net_wait_min_us, net_wait_max_us;
     // The reader's capture (shell_capture_call(), run by stub_capture() below): what the work and
     // the jobs it handed over to printed (instead of out/err) and whether one failed (instead of
     // `failed`), how the capture ended, and the feeds it took.

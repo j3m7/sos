@@ -557,10 +557,12 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
                 header_feed(v, v->ibuf, got);
             if (!(v->flags & MIME_VIEW_HEADER_ONLY))
                 mime_parse_feed((mime_parse_t *)v->walker, v->ibuf, got);
+            shell_job_ready(sh);            // the next piece: card work, as below
             return true;
         }
         if (!start_body(v, &replaced))
             return replaced;
+        shell_job_ready(sh);
         return true;
     }
     if (v->phase == P_BODY) {
@@ -572,6 +574,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
             chain_feed(v, v->ibuf, got);
             v->pos += got;
         }
+        shell_job_ready(sh);
         if (got && v->pos < v->end && !v->werr)
             return true;
         chain_end(v);
@@ -600,6 +603,7 @@ static bool view_step(shell_t *sh, void *arg, bool cancel) {
                 return fail(v, "the view file can't be read", &replaced), replaced;
             in_opened(v);
             v->phase = P_OUTPUT;
+            shell_job_ready(sh);
             return true;
         }
         mime_view_status_t st = MIME_VIEW_DONE;

@@ -17,6 +17,7 @@
 #include "core/heaptag.h"
 #include "core/keyprov.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #include "core/random.h"
 #include "core/settings.h"
 #include "edit/edit.h"
@@ -39,6 +40,9 @@ stub_world_t W;
 static bool card_in;                // the card in memory (fs_mem.h), mounted
 static unsigned reads_this_step;
 static size_t written_this_step;
+static bool moved_this_step;        // bytes to or from a server
+static bool said_this_step, waited_this_step, waited_last_step;
+static bool handshake_this_step;    // after STARTTLS: the fake one ends without the wake of a real one
 static uint64_t clock_us = 1000000;
 
 // --- the clock --------------------------------------------------------------------------------
@@ -149,6 +153,19 @@ int shell_write_space(shell_t *sh) {
     return W.write_space;
 }
 
+void shell_job_wait_room(shell_t *sh, uint64_t until_us) {
+    (void)sh;
+    (void)until_us;
+    said_this_step = true;
+}
+
+bool shell_job_room(shell_t *sh, int need) {
+    if (shell_write_space(sh) >= need)
+        return true;
+    shell_job_wait_room(sh, 0);
+    return false;
+}
+
 bool shell_output_piped(const shell_t *sh) {
     (void)sh;
     return capt.active && capt.capturing;     // to_pipe (shell_core.c)
@@ -165,6 +182,22 @@ void shell_job_failed(shell_t *sh) {
 void shell_job_ready(shell_t *sh) {     // the main loop's sleep (#1079): counted
     (void)sh;
     W.hurries++;
+    said_this_step = true;
+}
+
+void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until_us) {
+    (void)sh;
+    uint64_t now = shell_now_us(), us = until_us - now;
+    if (classes != WAKE_NET || until_us <= now || us > SHELL_WAIT_MAX_US) {
+        fprintf(stderr, "a mail job's wait: classes %#x, %lld us\n", (unsigned)classes, (long long)us);
+        exit(1);
+    }
+    said_this_step = waited_this_step = true;
+    W.net_waits++;
+    if (!W.net_wait_min_us || us < W.net_wait_min_us)
+        W.net_wait_min_us = us;
+    if (us > W.net_wait_max_us)
+        W.net_wait_max_us = us;
 }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
@@ -384,6 +417,8 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
     if (sh->job.fn) {
         reads_this_step = 0;
         written_this_step = 0;
+        moved_this_step = said_this_step = waited_this_step = handshake_this_step = false;
+        size_t out_was = W.out_len;
         bool cancel = cancel_at && *steps >= cancel_at;
         shell_job_fn job = sh->job.fn;
         void *arg = sh->job.arg;
@@ -392,7 +427,14 @@ static bool step_once(unsigned *steps, unsigned cancel_at) {
                 sh->job.fn = NULL;
                 sh->job.arg = NULL;
             }
+        } else if (sh->job.fn == job && sh->job.arg == arg && !said_this_step &&
+                   W.out_len == out_was) {      // (a job it handed over to starts at once)
+            W.silent_steps++;
         }
+        if (waited_last_step && moved_this_step && !cancel && !W.reads_per_step &&
+            !W.smtp_write_blocked && !W.imap_write_per_step && !W.smtp_write_per_step)
+            W.missed_steps++;
+        waited_last_step = waited_this_step && !handshake_this_step;
         (*steps)++;
         if (stub_holders > stub_most_holders)
             stub_most_holders = stub_holders;
@@ -599,6 +641,10 @@ void stub_reset(void) {
     W.reads_per_step = 0;
     W.write_space = 4096;
     W.hurries = 0;
+    W.net_waits = W.silent_steps = W.missed_steps = 0;
+    W.net_wait_min_us = W.net_wait_max_us = 0;
+    waited_last_step = false;
+    W.smtp_write_blocked = false;
     W.smtp_write_per_step = W.imap_write_per_step = 0;
     W.ms_per_step = 0;
     W.log_len = 0;
@@ -629,6 +675,11 @@ void stub_reset(void) {
 }
 
 void stub_done(void) {
+    if (W.silent_steps || W.missed_steps) {
+        fprintf(stderr, "mail jobs: %u steps said nothing of what they wait for, %u waited for "
+                        "what was there already\n", W.silent_steps, W.missed_steps);
+        exit(1);
+    }
     card_in = false;
 }
 
@@ -1020,6 +1071,7 @@ bool tls_start_tls(tls_conn_t *c) {
         return false;
     }
     c->clear = false;
+    handshake_this_step = true;
     W.smtp.out_len = 0;                 // it greeted in the clear, and doesn't again
     return true;
 }
@@ -1043,6 +1095,7 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
         return 0;                           // nothing more has arrived in this step
     reads_this_step++;
     int r = c->io.read(c->io.ctx, buf, len);
+    moved_this_step |= r > 0;
     if (r < 0)
         c->closed_by_server = true;
     return r;
@@ -1051,6 +1104,8 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
 int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     if (!c || c->fail || c->clear)
         return -1;
+    if (W.smtp_write_blocked && c->write_per_step == &W.smtp_write_per_step)
+        return 0;
     size_t most = c->write_per_step ? *c->write_per_step : 0;
     if (most) {                             // a server that takes the bytes slowly
         size_t room = most > written_this_step ? most - written_this_step : 0;
@@ -1062,6 +1117,7 @@ int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     int w = c->io.write(c->io.ctx, buf, len);
     if (w > 0)
         written_this_step += (size_t)w;
+    moved_this_step |= w > 0;
     return w;
 }
 
