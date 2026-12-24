@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A small record format for the read-only tables a script asks core 0 for (sos.sensors, sos.mem,
-// ...; the LR_INFO request in lua_bridge.h). Core 0 writes named values and nested tables into
+// ...; the LR_INFO request in script_bridge.h). Core 0 writes named values and nested tables into
 // the request's data with the lua_info_* writer; core 1 turns them into one Lua table with
 // lua_info_push(). So a new table needs code on core 0 only.
 //

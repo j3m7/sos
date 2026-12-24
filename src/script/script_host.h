@@ -4,8 +4,8 @@
 // Lua scripts, run on core 1 (src/lua/lua_core1.c), as seen from core 0: the `lua` command and the
 // main-loop hook that answers the script's requests.
 
-#ifndef SOS_LUA_HOST_H
-#define SOS_LUA_HOST_H
+#ifndef SOS_SCRIPT_HOST_H
+#define SOS_SCRIPT_HOST_H
 
 #include "script/script_opts.h"
 #include "shell/shell.h"
@@ -18,14 +18,14 @@ void lua_command(shell_t *sh, int argc, char **argv);
 // Answer the running script's requests, log a background script's output, and start
 // /var/lua/autorun.lua a few seconds after boot. main_loop: called from the main loop itself, where HTTPS
 // requests are served too; shell jobs pass false.
-void lua_host_poll(bool main_loop);
+void script_host_poll(bool main_loop);
 
 // How long the running script has been running, in seconds; 0 if none runs. For the `core1`
 // health check.
-uint32_t lua_host_job_seconds(void);
+uint32_t script_host_job_seconds(void);
 // A script runs with its arena in the PSRAM pool: the psram-march check then keeps nothing free for
 // one, since the arena is already out of the pool (docs/design/lua-arena.md §5.1).
-bool lua_host_in_psram(void);
+bool script_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
@@ -33,34 +33,34 @@ bool lua_host_in_psram(void);
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
 // NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
 // board without PSRAM). Its state by handle until the next one ends: running,
-// then how it ended. lua_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
-// lua_host_poll() passes.
-typedef enum { LUA_BG_RUNNING, LUA_BG_OK, LUA_BG_FAILED, LUA_BG_STOPPED } lua_bg_state_t;
-const char *lua_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
+// then how it ended. script_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
+// script_host_poll() passes.
+typedef enum { SCRIPT_BG_RUNNING, SCRIPT_BG_OK, SCRIPT_BG_FAILED, SCRIPT_BG_STOPPED } script_bg_state_t;
+const char *script_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
                               uint16_t uid, const char *name, uint32_t *handle);
-lua_bg_state_t lua_host_bg_state(uint32_t handle);
-void lua_host_bg_stop(uint32_t handle);
+script_bg_state_t script_host_bg_state(uint32_t handle);
+void script_host_bg_stop(uint32_t handle);
 
 // A script (or the prompt) is running or ending.
-bool lua_host_running(void);
+bool script_host_running(void);
 
 // The working directory the running script resolves its relative paths against (start_job()
 // copied it from the starting shell's), or NULL if none runs; *sh is the shell that started it,
 // NULL for `lua -b` and cron's. For rm -r's check (#881): the shell may have moved on.
-const char *lua_host_cwd(const shell_t **sh);
+const char *script_host_cwd(const shell_t **sh);
 
 // `sh` is about to be freed (an SSH session's shell, after shell_end()): forget it if it started
-// the running script, and end the Lua prompt there, as lua_host_poll() would on its next pass.
+// the running script, and end the Lua prompt there, as script_host_poll() would on its next pass.
 // shell_end() has already cancelled a script running as its job.
-void lua_host_forget(shell_t *sh);
+void script_host_forget(shell_t *sh);
 
 // `user del` (docs/design/permissions.md §8): stop the running script if `uid` started it, as
 // `core1 stop` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
 // and "nobody"'s scripts are never stopped this way.
-bool lua_host_stop_user(uint16_t uid);
+bool script_host_stop_user(uint16_t uid);
 
 // Whether `uid` started the running script (`group leave` says so, groups.md §6: a change of groups
 // counts at a script's next start, and what runs keeps running). False for root and "nobody".
-bool lua_host_user_running(uint16_t uid);
+bool script_host_user_running(uint16_t uid);
 
 #endif

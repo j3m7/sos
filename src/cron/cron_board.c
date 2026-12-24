@@ -24,7 +24,7 @@
 #include "time/tzrule.h"
 #include "time/tzshow.h"
 #if SOS_HAVE_LUA
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL
 #include "mail/mime_view.h"
@@ -134,7 +134,7 @@ const char *cron_port_untrusted(uint16_t uid, const char *path) {
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
 #if SOS_HAVE_LUA
-    return lua_host_start_bg(path, tag, opts, uid, name, handle);
+    return script_host_start_bg(path, tag, opts, uid, name, handle);
 #else
     (void)path;
     (void)tag;
@@ -148,12 +148,12 @@ const char *cron_port_lua_start(const char *path, const char *tag, const script_
 
 int cron_port_lua_state(uint32_t handle) {
 #if SOS_HAVE_LUA
-    switch (lua_host_bg_state(handle)) {
-    case LUA_BG_RUNNING:
+    switch (script_host_bg_state(handle)) {
+    case SCRIPT_BG_RUNNING:
         return CRON_LUA_RUNNING;
-    case LUA_BG_OK:
+    case SCRIPT_BG_OK:
         return CRON_LUA_OK;
-    case LUA_BG_STOPPED:
+    case SCRIPT_BG_STOPPED:
         return CRON_LUA_STOPPED;
     default:
         return CRON_LUA_FAILED;
@@ -166,7 +166,7 @@ int cron_port_lua_state(uint32_t handle) {
 
 void cron_port_lua_stop(uint32_t handle) {
 #if SOS_HAVE_LUA
-    lua_host_bg_stop(handle);
+    script_host_bg_stop(handle);
 #else
     (void)handle;
 #endif
@@ -177,7 +177,7 @@ void cron_port_shell_gone(shell_t *sh) {
     mime_view_forget(sh);
 #endif
 #if SOS_HAVE_LUA
-    lua_host_forget(sh);
+    script_host_forget(sh);
 #endif
     (void)sh;
 }

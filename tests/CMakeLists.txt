@@ -2674,7 +2674,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/lua/lua_host.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c
             ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/lua/lua_script.c
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c

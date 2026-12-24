@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 0's side of a running Lua script (src/lua/lua_host.c) against a core 1 that writes anything, at
+// Core 0's side of a running Lua script (src/script/script_host.c) against a core 1 that writes anything, at
 // any moment: requests of every type with hostile fields, payloads and numbers, output indexes that
 // can't be, and bytes changed under core 0 at each barrier it passes. Everything the service itself is
 // made of is real, over the file layer's card in memory; tests/lua_service has the rest.
@@ -19,7 +19,7 @@
 #include "core/heaptag.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 
 #include "fuzz.h"
 #include "lua_service/fake_core1.h"
@@ -87,7 +87,7 @@ static void command(const char *line) {
 }
 
 static void start(uint8_t how) {
-    bool idle = !lua_host_running();
+    bool idle = !script_host_running();
     static const char *const lines[] = {"lua -e x", "lua /f.lua a b", "lua", "lua -b /f.lua", "lua -s -m 64K /f.lua"};
     stub_piped_in = how & 0x40;
     stub_piped_out = how & 0x80;
@@ -97,7 +97,7 @@ static void start(uint8_t how) {
         command(lines[how % 6]);
     } else {
         uint32_t handle;
-        lua_host_start_bg("/f.lua", "cron 3", &(script_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
+        script_host_start_bg("/f.lua", "cron 3", &(script_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
                           how & 8 ? "ann" : "", &handle);
     }
 }
@@ -114,8 +114,8 @@ static void answer(uint8_t how) {
 static void step(void) {
     uint8_t what = next();
     switch (what % 24) {
-    case 0: case 1: lua_host_poll(true); break;
-    case 2:  lua_host_poll(false); break;
+    case 0: case 1: script_host_poll(true); break;
+    case 2:  script_host_poll(false); break;
     case 3: case 4: stub_shell_step(); break;
     case 5: case 6: case 7: case 8: fake_core1_request(next() % 34); break;
     case 9:  fake_core1_http(); break;
@@ -173,14 +173,14 @@ static void finish(void) {
     stub_piped_in = false;
     stub_room = 512;
     stub_card = stub_card ? stub_card : 1;
-    for (int i = 0; i < 200 && (lua_host_running() || stub_held()); i++) {
+    for (int i = 0; i < 200 && (script_host_running() || stub_held()); i++) {
         if (stub_shell_question())
             stub_shell_answer(SHELL_EOF);
         stub_shell_step();
-        lua_host_poll(true);
+        script_host_poll(true);
         stub_pass_us(50000);
     }
-    must(!lua_host_running(), "a script that ended isn't collected");
+    must(!script_host_running(), "a script that ended isn't collected");
     must(stub_held() == 0, "something of an ended script is still held");
     must(stub_holders == 0, "a file is still held");
     must(heap_tag_used(HEAP_LUA) == 0 && heap_tag_used(HEAP_HTTP) == 0 && heap_tag_used(HEAP_EDIT) == 0,

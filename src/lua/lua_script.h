@@ -3,7 +3,7 @@
 //
 // What a script started from a file is given before its first line: the words after its name
 // (`lua <file> <arg>...`, #1135) and its own directory on package.path (#1141). Core 0 packs the
-// words when the job starts (lua_host.c); core 1 unpacks them in the script's state
+// words when the job starts (script_host.c); core 1 unpacks them in the script's state
 // (lua_core1.c). Plain C and the Lua C API, so it's tested on the host (tests/test_lua_script.c).
 
 #ifndef SOS_LUA_SCRIPT_H

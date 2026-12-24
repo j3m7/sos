@@ -13,10 +13,10 @@
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 
-#include "lua/lua_bridge.h"
 #include "lua/lua_info.h"
 #include "net/ping.h"
 #include "net/wifi.h"
+#include "script/script_bridge.h"
 
 #define SCAN_TIMEOUT_US 5000000         // a scan takes about 0.5 s
 #define DNS_TIMEOUT_US  20000000        // as ping's backstop: lwIP's own retries end sooner

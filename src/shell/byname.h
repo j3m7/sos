@@ -45,7 +45,7 @@ typedef enum {
 
 // The interpreter a first line names, for the gate and for Tab: Lua's gate file itself, so
 // `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
-// (lua_host.c, docs/design/groups.md §5).
+// (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting

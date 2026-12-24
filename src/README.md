@@ -38,7 +38,7 @@ boot:  stack paint, stdio, log, watchdog, clock from RTC, wolfSSL/wolfSSH,
 loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted key exist)
        timesync_poll    nts_poll           shell_poll + chat_deliver (console)
        sshd_poll (SSH sessions, each: shell_poll + chat_deliver)
-       lua_host_poll    cron_poll          log_flush               LED blink    loop_sleep
+       script_host_poll    cron_poll          log_flush               LED blink    loop_sleep
 ```
 
 `loop_sleep()` (`core/loopwake.h`) waits at most 100 ms, until the earliest time a poll asked for

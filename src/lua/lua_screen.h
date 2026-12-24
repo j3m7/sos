@@ -40,7 +40,7 @@
 
 #include "lua.h"
 
-// --- what crosses to core 0 (LR_SCREEN, lua_bridge.h) -------------------------------------------
+// --- what crosses to core 0 (LR_SCREEN, script_bridge.h) -------------------------------------------
 
 // LR_SCREEN's offset: what is asked.
 #define LUA_SCREEN_OPEN  1      // -> data: u16 rows, u16 cols (little-endian)
@@ -50,7 +50,7 @@
 #define LUA_SCREEN_CLOSE 4
 #define LUA_SCREEN_FOREVER UINT32_MAX
 
-// The most bytes one request carries (LUA_REQ_DATA).
+// The most bytes one request carries (SCRIPT_REQ_DATA).
 #define LUA_SCREEN_DATA 4096
 // The most keys one LUA_SCREEN_KEY answer carries.
 #define LUA_SCREEN_KEYS_MAX 64

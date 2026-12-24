@@ -56,7 +56,7 @@ blocks the main loop or is cut into steps of a few ms that a shell job takes in 
   review that way.
 
 Core 1 is free whenever no task runs, and it is held in reset 30 s after the last one ends
-(`lua_host.c:909`). A card job on core 1 can be written as a plain program: loops over the
+(`script_host.c:909`). A card job on core 1 can be written as a plain program: loops over the
 card, one pass after another. Core 0 keeps the main loop, the watchdog, SSH and the console.
 
 **Core 1 isn't Lua's.** Today the code reads as if it were: Lua's files start core 1
@@ -71,10 +71,10 @@ Lua, which is why the runner is built here.
 | Piece | Where | Use here |
 |---|---|---|
 | Launching core 1 on demand, its stack from the heap, `multicore_reset_core1()` to stop it | `lua_core1.c:2049-2072` | Moves into the runner (§3) |
-| Parking core 1 after 30 s with no script | `park_check()`, `lua_host.c:909` | Moves into the runner, for every task kind |
+| Parking core 1 after 30 s with no script | `park_check()`, `script_host.c:909` | Moves into the runner, for every task kind |
 | A non-Lua program on core 1, launched and reset by its own code | `psramtest_board.c:144-252` | Becomes a runner client, like any other task |
 | The hold, and raw access to the volume through it, decrypted on an encrypted card | `sdcard_ext4_test_begin/read/write/sync/end`, `sdcard.c:2012-2058` | Becomes the card job's block interface (§5.4) |
-| A job's state, cancel flag, heartbeat and output ring shared between the cores | `lua_bridge.h` (`lua_job_t`, `lua_beat_t`, `lua_out_t`) | The state, stop flag and heartbeat move into the runner (§3); a card job has rings of its own (§5.2) |
+| A job's state, cancel flag, heartbeat and output ring shared between the cores | `script_bridge.h` (`script_job_t`, `lua_beat_t`, `lua_out_t`) | The state, stop flag and heartbeat move into the runner (§3); a card job has rings of its own (§5.2) |
 | Waking core 0's loop from core 1 | `loop_wake(WAKE_CORE1)`, wake-on-event.md §3.3 | Output and the job's end |
 | Core 1 paused for flash writes | `flash_safe_execute_core_init()` | Called first thing on core 1 by the runner, as Lua and `psram test` do now |
 | The `core1` health check's heartbeat | health.md §9.5 | Fed by the job, per block |
@@ -106,17 +106,17 @@ What it does, and who does it today:
 |---|---|
 | `core1_start(kind, arg)`: refuses if a task runs ("core 1 is running <name>"). If core 1 is parked, it takes the stack from the heap, launches the runner's loop, and waits up to 100 ms for `multicore_lockout_ready()`. Then it hands the task to the loop | `lua_core1_start()`, which doesn't wait for the lockout; `psram test`'s own `core1_start()`, which does (`psramtest_board.c:231-238`) |
 | On core 1, once per launch: `flash_safe_execute_core_init()`; painting the stack before each task | `core1_main()`, `core1_entry()`, each their own copy |
-| `core1_running()`, `core1_task_name()`, `core1_task_started()`: what runs now and since when, for refusals, `health`, `lua ps` | `lua_job.state`, `lua_core1_up()`, `lua_core1_lent()`, the script's name and `run_s` |
-| `core1_stop()` and `core1_stop_asked()`: the one cancel flag, which every kind polls, and when it was set | `lua_job.cancel`, Lua's only; read by the `core1` health check (`lua_check.c:37-49`) |
-| The heartbeat: a word the task adds to, and a "waiting" mark, read by the `core1` health check and by `load`'s core 1 figure | `lua_beat` (`lua_bridge.h`), Lua's only; `load` samples `lua_job.state` and `lua_beat.waiting` (`main.c:240-265`) |
+| `core1_running()`, `core1_task_name()`, `core1_task_started()`: what runs now and since when, for refusals, `health`, `lua ps` | `script_job.state`, `lua_core1_up()`, `lua_core1_lent()`, the script's name and `run_s` |
+| `core1_stop()` and `core1_stop_asked()`: the one cancel flag, which every kind polls, and when it was set | `script_job.cancel`, Lua's only; read by the `core1` health check (`lua_check.c:37-49`) |
+| The heartbeat: a word the task adds to, and a "waiting" mark, read by the `core1` health check and by `load`'s core 1 figure | `lua_beat` (`script_bridge.h`), Lua's only; `load` samples `script_job.state` and `lua_beat.waiting` (`main.c:240-265`) |
 | `core1_wake()`: core 1 wakes core 0's loop | `loop_wake(WAKE_CORE1)`, called from Lua's code |
 | The task's end: `entry` returns, then the runner marks it done and wakes core 0 | `LJ_DONE` in `core1_main()` |
 | Parking: 30 s after the last task, whatever the kind, core 1 is reset from its idle loop and its stack freed | `park_check()` and `lua_core1_stop()`, Lua's only, which also only reset an idle core (`lua_core1.c:2064-2065`) |
-| `core1_up()`: whether the stack is allocated, for memory admission | `lua_core1_up()`, which `lua_mem_start_admit()` uses (`lua_host.c:1379`) |
+| `core1_up()`: whether the stack is allocated, for memory admission | `lua_core1_up()`, which `lua_mem_start_admit()` uses (`script_host.c:1379`) |
 | The stack's size and peak, for the `stack` health check and `mem` | `LUA_CORE1_STACK` and `lua_core1_stack_peak()` (`health_board.c:84`, `shell.c:778-781`) |
 
 **What stays with each kind:** its own shared state with core 0 (Lua's request mailbox and
-output ring in `lua_bridge.h`, a card job's rings in §5.2), how it reacts to the stop, and its
+output ring in `script_bridge.h`, a card job's rings in §5.2), how it reacts to the stop, and its
 own rules for memory. A runtime that keeps a warm state between tasks (Lua's
 interactive prompt) holds core 1 for as long as that state lives, as one task.
 
@@ -198,7 +198,7 @@ health check, as a stuck script is today, and core 1 stays with it until the boa
 ### 5.2 Shared state
 
 Whether the task is running or over, and whether a stop was asked, is the runner's to say
-(§3). The card job's own part, in the style of `lua_bridge.h`:
+(§3). The card job's own part, in the style of `script_bridge.h`:
 
 ```c
 typedef struct {

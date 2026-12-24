@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for sos.health()'s paging (src/script/script_health_table.c, #1120): a full registry with
-// the longest texts is more than one LUA_REQ_DATA page, so core 0 writes it in pages that core 1
+// the longest texts is more than one SCRIPT_REQ_DATA page, so core 0 writes it in pages that core 1
 // joins. Here with the real writer (lua_info.c) and real Lua tables, as core 1 reads them.
 
 #include <stdarg.h>
@@ -13,7 +13,7 @@
 #include "lualib.h"
 #include "core/health.h"
 #include "core/log.h"
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 #include "script/script_health_table.h"
 #include "lua/lua_info.h"
 #include "test.h"
@@ -31,7 +31,7 @@ static health_step_t step(void **s, bool c, health_result_t *o) {
 
 static char names[HEALTH_MAX][24];
 static health_check_t table[HEALTH_MAX];
-static uint8_t page[LUA_REQ_DATA];
+static uint8_t page[SCRIPT_REQ_DATA];
 
 // HEALTH_MAX checks with long names, every one run with a text of the longest length.
 static void setup(void) {

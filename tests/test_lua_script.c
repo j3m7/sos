@@ -167,7 +167,7 @@ TEST(a_directory_a_template_cannot_name_is_left_out) {
 }
 
 TEST(a_path_at_the_limit) {
-    // LUA_PATH_MAX is 256: a 255-byte path. The directory goes on whole; nothing is cut.
+    // SCRIPT_REQ_PATH_MAX is 256: a 255-byte path. The directory goes on whole; nothing is cut.
     char path[256], want[1024];
     memset(path, 'd', sizeof(path));
     path[0] = '/';

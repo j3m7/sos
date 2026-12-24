@@ -57,7 +57,7 @@ typedef struct {
 // What a script with this limit needs of the runner (core1_memory_take()): the block it shares
 // with core 0 and, with LUA_ARENA, the arena, in the PSRAM pool (psram) or in SRAM.
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram);
-// Where the request payload (LUA_REQ_DATA bytes) and the output ring (LUA_OUT_SIZE) are in that
+// Where the request payload (SCRIPT_REQ_DATA bytes) and the output ring (SCRIPT_OUT_SIZE) are in that
 // block; the arena's allocator and the float conversions' memory (lua_fp.h) are in front of them.
 uint8_t *lua_mem_req_data(const core1_mem_t *mem);
 char *lua_mem_out_buf(const core1_mem_t *mem);

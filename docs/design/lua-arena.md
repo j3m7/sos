@@ -56,11 +56,11 @@ which the file jobs, the editor and the directory tables share. No set of 8 rang
 script's blocks from the rest.
 
 **3.2 The statics core 1 writes are scattered through `.bss`.** From the image's symbols (at
-52481a9a; `lua_job` has grown since, and step 2 lists them again):
+52481a9a; `script_job` has grown since, and step 2 lists them again):
 
 | Where | Statics core 1 writes | Bytes |
 |---|---|---|
-| `lua_host.c` (shared with core 0) | `lua_job`, `lua_req`, `lua_out` | 1,636 |
+| `script_host.c` (shared with core 0) | `script_job`, `script_req`, `lua_out` | 1,636 |
 | `core/core1.c` | `core1_task` | 16 |
 | `core/loopwake.c` | `wake` (core 1 wakes the main loop) | 16 |
 | `lua_core1.c` | `mem`, `main_L`, `running_L`, `next_timer_id`, `http_open`, `tick_alarm` | 41 |
@@ -118,7 +118,7 @@ nowhere else.
   start and frees it once the task has been collected, however it ended: a small SRAM block of
   the size the kind asks for, and the arena. An SRAM arena is one piece with that block. The
   runner knows nothing of what is inside: the request payload, the output ring and the TLSF are
-  Lua's. It replaces `alloc_buffers()` and `free_buffers()` in `lua_host.c`. The sizes come from
+  Lua's. It replaces `alloc_buffers()` and `free_buffers()` in `script_host.c`. The sizes come from
   the task's kind and its client, not from constants in the runner: another kind may want more
   than a script's 2 MB (§13).
 - **Whether it fits** is asked by the runner too, in the same place, for one piece of each. What
@@ -173,7 +173,7 @@ it is why the default comes down (§5.2).
   `-p` stays accepted on the Plus 2 W so cron lines and habits keep working.
 - **Cron follows the default**, so on the Plus 2 W a cron task moves to PSRAM unless its line
   says `-s`. A script that faults ends as a failed task with the fault's message, like any error.
-- **Autorun** is started in SRAM explicitly today and takes no options (`lua_host.c`, #1137).
+- **Autorun** is started in SRAM explicitly today and takes no options (`script_host.c`, #1137).
   On the Plus 2 W it moves to PSRAM with the default (§10, answer 2): an autorun script is
   usually there for as long as the board is up, and in SRAM it would hold its whole 64 KB arena
   out of the heap all that time. It still takes no options.
@@ -262,7 +262,7 @@ checks it like the rest.
   what it is about to check once, checks the copy and uses only the copy: a word read twice from
   memory core 1 can write may differ the second time. The checks assume hostile values, not just
   a slip's, so that a later kind can rest on them (§13). This is
-  #415's "what core 0 trusts from core 1"; the field-by-field audit of `lua_host.c` is part of
+  #415's "what core 0 trusts from core 1"; the field-by-field audit of `script_host.c` is part of
   the step, and the review's first list for it is kept out of this public note.
 
 **Built (2026-12-23), with these differences:**

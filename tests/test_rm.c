@@ -31,7 +31,7 @@
 #include "files/walk.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 #include "shell/pipe.h"
 #include "shell/script.h"
 #include "shell/shell.h"
@@ -204,11 +204,11 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
     return script_cwd;
 }
 
-// The running Lua script's (lua_host.c's lua_host_cwd()): its working directory, its shell.
+// The running Lua script's (script_host.c's script_host_cwd()): its working directory, its shell.
 static const char *lua_cwd;     // NULL: none runs
 static const shell_t *lua_sh;
 
-const char *lua_host_cwd(const shell_t **s) {
+const char *script_host_cwd(const shell_t **s) {
     *s = lua_sh;
     return lua_cwd;
 }

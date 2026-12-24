@@ -3,7 +3,7 @@
 //
 // sos.input (#1138): a script asks the person at the shell that started it for a line. Core 1's
 // side of the question is a request to core 0 (lua_core1.c), which poses it in that shell as one
-// of the shell's own questions (lua_host.c); this is the Lua function around the request: its
+// of the shell's own questions (script_host.c); this is the Lua function around the request: its
 // argument, the prompt as the shell may show it, and what the script gets back. Pure Lua C API,
 // so it's tested on the host with a fake question (tests/test_lua_input.c).
 

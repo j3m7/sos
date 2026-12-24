@@ -18,6 +18,6 @@ headers (last paragraph); one of those, `lua_screen.h` for `script_screen_view.c
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
 
-Still in `src/lua` and shared in all but name: core 0's side (`lua_host.c`), the mailbox
-(`lua_bridge.h`), the tables' format (`lua_info.h`), the screen's (`lua_screen.h`), and core 1's
+Still in `src/lua` and shared in all but name: core 0's side (`script_host.c`), the mailbox
+(`script_bridge.h`), the tables' format (`lua_info.h`), the screen's (`lua_screen.h`), and core 1's
 side of the mailbox (`lua_core1.c`). They move next. `src/lua/README.md` describes how the parts work together.

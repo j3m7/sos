@@ -21,8 +21,8 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/psheap.h"
-#include "lua/lua_bridge.h"
 #include "lua/lua_mem.h"
+#include "script/script_bridge.h"
 #include "test.h"
 #include "tlsf.h"
 
@@ -81,10 +81,10 @@ static void pieces(bool psram) {
     CHECK_EQ(heap_pool_of(mem.block), HEAP_POOL_SRAM);
     CHECK_EQ(heap_pool_of(mem.arena), psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM);
     CHECK_EQ(mem.arena == mem.block + mem.block_len, !psram);       // one piece in SRAM
-    CHECK((uint8_t *)lua_mem_out_buf(&mem) + LUA_OUT_SIZE <= mem.block + mem.block_len);
+    CHECK((uint8_t *)lua_mem_out_buf(&mem) + SCRIPT_OUT_SIZE <= mem.block + mem.block_len);
     // The payload and the ring aren't the allocator's: filling them leaves it working.
-    memset(lua_mem_req_data(&mem), 0xff, LUA_REQ_DATA);
-    memset(lua_mem_out_buf(&mem), 0xff, LUA_OUT_SIZE);
+    memset(lua_mem_req_data(&mem), 0xff, SCRIPT_REQ_DATA);
+    memset(lua_mem_out_buf(&mem), 0xff, SCRIPT_OUT_SIZE);
     void *a = lua_mem_alloc(&m, NULL, 0, 100);
     CHECK(a && in_arena(a, 100));
     end();                                  // `a` still held, as after a script that was cut off

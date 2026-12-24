@@ -12,7 +12,7 @@
 // that hasn't run has status "none" and no ago_s.
 //
 // The checks start at index `from` and go on while they fit the writer's room: with HEALTH_MAX
-// checks and long texts the whole list is more than one LUA_REQ_DATA page (#1120). `next` is the
+// checks and long texts the whole list is more than one SCRIPT_REQ_DATA page (#1120). `next` is the
 // index to ask for next and `more` says whether there are checks left; core 1 joins the pages.
 // The first check of a page always fits (one check is at most a few hundred bytes).
 void script_health_table(lua_info_t *w, unsigned from);

@@ -7,7 +7,7 @@
 // the script does. The script's output goes to the shell that started it, as fast as that
 // shell's channel takes it.
 
-#include "lua/lua_host.h"
+#include "script/script_host.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +42,7 @@
 #include "fs/fs.h"
 #include "script/script_held.h"
 #endif
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_fp.h"
@@ -62,16 +62,16 @@
 #include "time/timesync.h"
 
 
-lua_job_t lua_job;                      // core 0's (lua_bridge.h)
-lua_ans_t lua_ans;
-volatile uint32_t lua_out_tail;
-CORE1_STATIC_LUA lua_left_t lua_left;   // core 1's
-CORE1_STATIC_LUA lua_req_t lua_req;
-CORE1_STATIC_LUA volatile uint32_t lua_out_head;
+script_job_t script_job;                      // core 0's (script_bridge.h)
+script_ans_t script_ans;
+volatile uint32_t script_out_tail;
+CORE1_STATIC_LUA script_left_t script_left;   // core 1's
+CORE1_STATIC_LUA script_req_t script_req;
+CORE1_STATIC_LUA volatile uint32_t script_out_head;
 
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
 static char *owner_code;                // `lua -e` source, freed when the script ends
-static char *owner_args;                // the words after a script's name (lua_job.args), likewise
+static char *owner_args;                // the words after a script's name (script_job.args), likewise
 static bool background;                 // started with `lua -b` or at boot: output to the log
 // Who started the running script (permissions.md §8, §10), recorded at its start: `core1 stop` and
 // the path and arguments `core1` shows are for them and root. The uid is kept, since `owner`
@@ -81,7 +81,7 @@ static bool background;                 // started with `lua -b` or at boot: out
 static uint16_t starter_uid;
 static char starter_name[SHELL_USER_MAX + 1];
 static bool sched_started;
-// Whose a background script is that no shell started (cron's Lua tasks, lua_host_start_bg()): an
+// Whose a background script is that no shell started (cron's Lua tasks, script_host_start_bg()): an
 // ordinary user's task has its user's uid and name, and is not "started by root's schedule". Else
 // (root's task, the boot's autorun) "nobody", and it is. Set around start_job() only.
 static uint16_t bg_uid = SHELL_UID_NOBODY;
@@ -118,11 +118,11 @@ static char job_tag[48];
 
 // A network request not answered yet is served again after this at the latest: its answer wakes
 // the loop (WAKE_NET), its timeouts don't.
-#define LUA_NET_POLL_US 100000u
+#define SCRIPT_NET_POLL_US 100000u
 static log_quota_t script_quota;
 
 #if SOS_HAVE_FILES
-// A user's scheduled script (lua_host_start_bg() with a user): what it prints and logs goes to
+// A user's scheduled script (script_host_start_bg() with a user): what it prints and logs goes to
 // the cron.log of their home, as them, not to the board's log (permissions.md §8.1). If that
 // can't be written it is said once in the log, and the lines go nowhere.
 static bool job_to_file;
@@ -171,11 +171,11 @@ static void script_log(int level, const char *text) {
     job_line(level, text);
 }
 static uint64_t job_start_us;
-// Each job's number (lua_host_start_bg()'s handle), and how the last background job ended.
+// Each job's number (script_host_start_bg()'s handle), and how the last background job ended.
 static uint32_t job_gen;
-// Read only by lua_host_bg_state() (cron's, card-only): with no card, GCC drops both (#1097).
+// Read only by script_host_bg_state() (cron's, card-only): with no card, GCC drops both (#1097).
 static uint32_t done_gen;
-static lua_bg_state_t done_state;
+static script_bg_state_t done_state;
 
 // Where the script is: CORE1_IDLE while core 1 holds no script of ours; else the runner's state
 // (core/core1.h), from its start until finish() ends it.
@@ -228,27 +228,27 @@ static bool script_alive(void) {
 
 // Core 0's messages reach the script whole (#220). The longest are http_error()'s, bounded by
 // HTTP_ERROR_MAX; the rest (the file layer's, paths, "interrupted") are shorter.
-_Static_assert(sizeof(lua_ans.error) >= HTTP_ERROR_MAX, "lua_ans.error must hold any HTTP error");
+_Static_assert(sizeof(script_ans.error) >= HTTP_ERROR_MAX, "script_ans.error must hold any HTTP error");
 
-static uint32_t taken;                  // the request in lua_ans: its number
+static uint32_t taken;                  // the request in script_ans: its number
 
-// Is a request waiting? Its fields are core 0's own from the first look on (lua_bridge.h).
+// Is a request waiting? Its fields are core 0's own from the first look on (script_bridge.h).
 static bool req_take(void) {
-    uint32_t seq = lua_req.seq;
-    if (seq == lua_ans.seq || job_state() == CORE1_DONE)
+    uint32_t seq = script_req.seq;
+    if (seq == script_ans.seq || job_state() == CORE1_DONE)
         return false;                   // (a script that is over waits for no answer)
     if (seq == taken)
         return true;                    // taken up in an earlier pass
     __dmb();                            // the fields after their number, as core 1 wrote them (#518)
-    lua_ans.type = lua_req.type;
-    memcpy(lua_ans.path, lua_req.path, sizeof(lua_req.path));
-    lua_ans.path[sizeof(lua_req.path) - 1] = '\0';
-    lua_ans.offset = lua_req.offset;
-    lua_ans.place = lua_req.place;
-    lua_ans.arg = lua_req.arg;
-    lua_ans.mark = lua_req.mark;
-    lua_ans.run = lua_req.run;
-    lua_ans.len = lua_req.len;
+    script_ans.type = script_req.type;
+    memcpy(script_ans.path, script_req.path, sizeof(script_req.path));
+    script_ans.path[sizeof(script_req.path) - 1] = '\0';
+    script_ans.offset = script_req.offset;
+    script_ans.place = script_req.place;
+    script_ans.arg = script_req.arg;
+    script_ans.mark = script_req.mark;
+    script_ans.run = script_req.run;
+    script_ans.len = script_req.len;
     taken = seq;
     return true;
 }
@@ -256,58 +256,58 @@ static bool req_take(void) {
 // It is answered: core 1 goes on.
 static void req_done(void) {
     __dmb();
-    lua_ans.seq = taken;
+    script_ans.seq = taken;
     __sev();
 }
 
 // The payload as a string of core 0's own, in place of the path, which the caller has used: up to
-// LUA_PATH_MAX bytes, as much as any request's text is used of.
-_Static_assert(LUA_PATH_MAX >= SHELL_LINE_MAX && LUA_PATH_MAX > LOG_LINE_MAX &&
-               LUA_PATH_MAX > LUA_REBOOT_WHY_MAX, "req_text() holds a message, a line or a reason");
+// SCRIPT_REQ_PATH_MAX bytes, as much as any request's text is used of.
+_Static_assert(SCRIPT_REQ_PATH_MAX >= SHELL_LINE_MAX && SCRIPT_REQ_PATH_MAX > LOG_LINE_MAX &&
+               SCRIPT_REQ_PATH_MAX > SCRIPT_REBOOT_WHY_MAX, "req_text() holds a message, a line or a reason");
 static const char *req_text(void) {
-    memcpy(lua_ans.path, lua_job.data, sizeof(lua_ans.path) - 1);
-    lua_ans.path[sizeof(lua_ans.path) - 1] = '\0';
-    return lua_ans.path;
+    memcpy(script_ans.path, script_job.data, sizeof(script_ans.path) - 1);
+    script_ans.path[sizeof(script_ans.path) - 1] = '\0';
+    return script_ans.path;
 }
 
 // Bytes in the output ring. Never more than it holds: after a head that can't be, its last bytes.
 static uint32_t out_waiting(void) {
-    uint32_t head = lua_out_head, n = head - lua_out_tail;
-    if (n > LUA_OUT_SIZE) {
-        lua_out_tail = head - LUA_OUT_SIZE;
-        n = LUA_OUT_SIZE;
+    uint32_t head = script_out_head, n = head - script_out_tail;
+    if (n > SCRIPT_OUT_SIZE) {
+        script_out_tail = head - SCRIPT_OUT_SIZE;
+        n = SCRIPT_OUT_SIZE;
     }
     return n;
 }
 
 static void out_drop(void) {
-    lua_out_tail = lua_out_head;
+    script_out_tail = script_out_head;
 }
 
 // lua_kind's `cut`: core 1 was reset under the script. Its statics are core 0's now, and hold
 // whatever it had written: they get the answer a script that failed leaves.
-void lua_host_cut(const char *why) {
-    lua_ans.seq = taken = lua_req.seq;          // no request of its is answered any more
+void script_host_cut(const char *why) {
+    script_ans.seq = taken = script_req.seq;          // no request of its is answered any more
 #if LUA_ARENA
     lua_fp_forget();
 #endif
-    lua_left.ok = false;
-    lua_left.mem_peak = 0;
-    lua_left.repl_done = lua_job.repl_seq;
-    lua_left.repl_incomplete = 0;
-    lua_left.repl_names_len = 0;
-    snprintf(lua_left.error, sizeof(lua_left.error), "%s", why);
+    script_left.ok = false;
+    script_left.mem_peak = 0;
+    script_left.repl_done = script_job.repl_seq;
+    script_left.repl_incomplete = 0;
+    script_left.repl_names_len = 0;
+    snprintf(script_left.error, sizeof(script_left.error), "%s", why);
 }
 
 // Why the script failed, once core 1 is done with it.
 static const char *left_error(void) {
-    lua_left.error[sizeof(lua_left.error) - 1] = '\0';
-    return lua_left.error;
+    script_left.error[sizeof(script_left.error) - 1] = '\0';
+    return script_left.error;
 }
 
 static bool req_error(const char *msg) {
-    snprintf(lua_ans.error, sizeof(lua_ans.error), "%s", msg);
-    lua_ans.result = -1;
+    snprintf(script_ans.error, sizeof(script_ans.error), "%s", msg);
+    script_ans.result = -1;
     return false;
 }
 
@@ -316,7 +316,7 @@ static bool req_error(const char *msg) {
 
 // Normalize the request's path and make sure the card is there.
 static bool req_path(char *out) {
-    if (!path_resolve("/", lua_ans.path, out, LUA_PATH_MAX))
+    if (!path_resolve("/", script_ans.path, out, SCRIPT_REQ_PATH_MAX))
         return req_error("path too long");
     if (!sdcard_mount(NULL))
         return req_error("no SD card");
@@ -338,7 +338,7 @@ static bool req_may_write(const char *path) {
 static script_held_t held;
 
 // A read or stat failure that means nothing is there: sos.read and sos.stat give
-// LUA_REQ_NOT_FOUND for it (a missing entry, a missing or file directory on the way, a name no
+// SCRIPT_REQ_NOT_FOUND for it (a missing entry, a missing or file directory on the way, a name no
 // card can hold).
 static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR || err == FS_INVAL ||
@@ -346,15 +346,15 @@ static bool not_found(fs_err_t err) {
 }
 
 static void serve_read(void) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     size_t n = 0;
     if (!req_path(path)) {
         script_held_release(&held);
         return;
     }
-    held.run = lua_ans.run;                     // the script's own file is read to run (§4)
-    int r = script_held_read_id(&held, path, lua_ans.offset, files_card(), time_us_64(),
-                             &lua_ans.mark, lua_job.data, LUA_REQ_DATA, &n, &lua_ans.mark);
+    held.run = script_ans.run;                     // the script's own file is read to run (§4)
+    int r = script_held_read_id(&held, path, script_ans.offset, files_card(), time_us_64(),
+                             &script_ans.mark, script_job.data, SCRIPT_REQ_DATA, &n, &script_ans.mark);
     held.run = false;
     if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
@@ -367,23 +367,23 @@ static void serve_read(void) {
     if (r != FS_OK) {
         req_error(fs_strerror((fs_err_t)r));
         if (not_found((fs_err_t)r))
-            lua_ans.result = LUA_REQ_NOT_FOUND;
+            script_ans.result = SCRIPT_REQ_NOT_FOUND;
         return;
     }
-    lua_ans.len = (uint32_t)n;
-    lua_ans.result = (int64_t)n;
+    script_ans.len = (uint32_t)n;
+    script_ans.result = (int64_t)n;
 }
 
-// The card a write's first chunk landed on (lua_bridge.h, LR_WRITE_*). Not a Lua permission
+// The card a write's first chunk landed on (script_bridge.h, LR_WRITE_*). Not a Lua permission
 // (#415): the host's file service keeping one write on one card (#446).
 static files_card_t write_card;
 
 static void serve_write(void) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     fs_file_t f;
     if (!req_path(path) || !req_may_write(path))
         return;
-    if (lua_ans.len > LUA_REQ_DATA) {
+    if (script_ans.len > SCRIPT_REQ_DATA) {
         req_error("too long");
         return;
     }
@@ -391,7 +391,7 @@ static void serve_write(void) {
     // (#990: an open FatFs DIR didn't see its directory grow past the size it opened with).
     if ((held.kind != SCRIPT_HELD_NONE && !strcmp(held.path, path)) || script_held_is_child(&held, path))
         script_held_release(&held);
-    if (lua_ans.offset == LR_WRITE_MORE) {
+    if (script_ans.offset == LR_WRITE_MORE) {
         if (files_card_changed(write_card)) {
             req_error(FILES_CARD_CHANGED);
             return;
@@ -402,8 +402,8 @@ static void serve_write(void) {
     // A download's .part (LR_WRITE_NEW) is private until it takes its mode at the finish's rename
     // (permissions.md §5).
     unsigned mode = FS_O_WRITE | FS_O_CREATE |
-                    (lua_ans.offset == LR_WRITE_FIRST ? FS_O_TRUNC
-                     : lua_ans.offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
+                    (script_ans.offset == LR_WRITE_FIRST ? FS_O_TRUNC
+                     : script_ans.offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
     fs_err_t err = fs_open(&f, script_cred, path, mode);
     if (err == FS_EXIST) {
         req_error("exists (move or remove it)");
@@ -411,32 +411,32 @@ static void serve_write(void) {
     }
     size_t n = 0;
     if (err == FS_OK) {
-        fs_err_t we = fs_write(&f, lua_job.data, lua_ans.len, &n);
+        fs_err_t we = fs_write(&f, script_job.data, script_ans.len, &n);
         fs_err_t ce = fs_close(&f);
         // A short write (FS_NOSPC) is said after the close's own result, as before.
         err = we == FS_NOSPC ? FS_OK : we;
         if (err == FS_OK)
             err = ce;
-        if (err == FS_OK && n != lua_ans.len)
+        if (err == FS_OK && n != script_ans.len)
             err = FS_NOSPC;                     // card full
     }
     if (err != FS_OK) {
         req_error(fs_strerror(err));
         return;
     }
-    lua_ans.result = (int64_t)n;
+    script_ans.result = (int64_t)n;
 }
 
 static void serve_list(void) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     if (!req_path(path)) {
         script_held_release(&held);
         return;
     }
     uint32_t used = 0;
     int64_t count = 0;
-    int r = script_held_list(&held, path, &lua_ans.place, &lua_ans.arg, files_card(),
-                          time_us_64(), lua_job.data, LUA_REQ_DATA, &used, &count);
+    int r = script_held_list(&held, path, &script_ans.place, &script_ans.arg, files_card(),
+                          time_us_64(), script_job.data, SCRIPT_REQ_DATA, &used, &count);
     if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(FILES_CARD_CHANGED);
         return;
@@ -449,20 +449,20 @@ static void serve_list(void) {
         req_error(fs_strerror((fs_err_t)r));
         return;
     }
-    lua_ans.len = used;
-    lua_ans.result = count;
+    script_ans.len = used;
+    script_ans.result = count;
 }
 
 // The pending LR_REMOVE names an entry of the directory held (script_held_is_child()).
 static bool removes_held_child(void) {
-    char path[LUA_PATH_MAX];
-    return path_resolve("/", lua_ans.path, path, sizeof(path)) && script_held_is_child(&held, path);
+    char path[SCRIPT_REQ_PATH_MAX];
+    return path_resolve("/", script_ans.path, path, sizeof(path)) && script_held_is_child(&held, path);
 }
 
 // An entry of the held directory was removed: the entry read for its next page may be it.
 static void removed_held_child(void) {
-    char path[LUA_PATH_MAX];
-    if (path_resolve("/", lua_ans.path, path, sizeof(path)))
+    char path[SCRIPT_REQ_PATH_MAX];
+    if (path_resolve("/", script_ans.path, path, sizeof(path)))
         script_held_removed(&held, path);
 }
 
@@ -470,15 +470,15 @@ static void removed_held_child(void) {
 // SCRIPT_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays (a file an
 // outer sos.lines loop reads).
 static void serve_dir_close(void) {
-    char path[LUA_PATH_MAX];
-    if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", lua_ans.path, path, sizeof(path)) &&
+    char path[SCRIPT_REQ_PATH_MAX];
+    if (held.kind == SCRIPT_HELD_DIR && path_resolve("/", script_ans.path, path, sizeof(path)) &&
         !strcmp(path, held.path))
         script_held_release(&held);
 }
 
 // sos.remove and sos.mkdir: fs_remove() or fs_mkdir(), as the script.
 static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     if (!req_path(path) || !req_may_write(path))
         return;
     fs_err_t err = op(script_cred, path);
@@ -490,11 +490,11 @@ static void serve_change(fs_err_t (*op)(const fs_cred_t *, const char *)) {
 // (288 bytes) is in this frame only, not in serve_rename()'s or serve_stat()'s under their own
 // work, nor in autorun_check()'s under the job's start.
 static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const char *path,
-                                                  lua_stat_t *st) {
+                                                  script_stat_t *st) {
     fs_stat_t fst;
     fs_err_t err = fs_stat(who, path, &fst);
     if (err == FS_OK)
-        *st = (lua_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
+        *st = (script_stat_t){ .size = fst.size, .time = fst.mtime, .dir = fst.kind == FS_KIND_DIR,
                             .dated = true };
     return err;
 }
@@ -502,7 +502,7 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
 // sos.rename: both paths must be ones a script may change. With offset 1, a file at `to` is
 // removed first (not a directory), so the rename replaces it; there's a moment with only `from`.
 static void serve_rename(void) {
-    char from[LUA_PATH_MAX], to[LUA_PATH_MAX];
+    char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
     if (!req_path(from) || !req_may_write(from))
         return;
     if (!path_resolve("/", req_text(), to, sizeof(to))) {
@@ -520,7 +520,7 @@ static void serve_rename(void) {
         return;
     }
     // A download's .part put in place: only on the card its pieces went to (#446).
-    if ((lua_ans.offset & LR_RENAME_FINISH) && files_card_changed(write_card)) {
+    if ((script_ans.offset & LR_RENAME_FINISH) && files_card_changed(write_card)) {
         req_error(FILES_CARD_CHANGED);
         return;
     }
@@ -528,11 +528,11 @@ static void serve_rename(void) {
     // the rename then says why it can't be done, as before.
     // The finished .part takes the mode of the file it replaces, or a new file's, before that file
     // goes (fs_take_mode()); failing, it stays private. As the script, as every call here.
-    if (lua_ans.offset & LR_RENAME_FINISH)
+    if (script_ans.offset & LR_RENAME_FINISH)
         fs_take_mode(script_cred, from, to, FS_MODE_FILE);
-    lua_stat_t ts;
+    script_stat_t ts;
     bool removed = false;
-    if ((lua_ans.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK) {
+    if ((script_ans.offset & LR_RENAME_REPLACE) && strcmp(to, "/") && stat_at(script_cred, to, &ts) == FS_OK) {
         if (ts.dir) {
             req_error("a directory is in the way");
             return;
@@ -548,14 +548,14 @@ static void serve_rename(void) {
     if (err != FS_OK) {
         req_error(fs_strerror(err));
         if (removed)
-            lua_ans.result = LUA_REQ_RENAME_REMOVED;
+            script_ans.result = SCRIPT_REQ_RENAME_REMOVED;
     }
 }
 
 // sos.copy's first question: do `from` and `to` name one entry (samepath.h)?
 // Copying a file onto itself would truncate it (the first write creates `to` anew).
 static void serve_same(void) {
-    char from[LUA_PATH_MAX], to[LUA_PATH_MAX];
+    char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
     if (!req_path(from))
         return;
     if (!path_resolve("/", req_text(), to, sizeof(to))) {
@@ -567,15 +567,15 @@ static void serve_same(void) {
         req_error("path too long");
         return;
     }
-    lua_ans.result = same == SAMEPATH_SAME;
+    script_ans.result = same == SAMEPATH_SAME;
 }
 
-// sos.stat: size, kind and time; LUA_REQ_NOT_FOUND if there's nothing at the path.
+// sos.stat: size, kind and time; SCRIPT_REQ_NOT_FOUND if there's nothing at the path.
 static void serve_stat(void) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     if (!req_path(path))
         return;
-    lua_stat_t st = {0};
+    script_stat_t st = {0};
     if (!strcmp(path, "/")) {                   // the root: a directory, no size or time
         st.dir = true;
     } else {
@@ -584,12 +584,12 @@ static void serve_stat(void) {
         if (err != FS_OK) {
             req_error(fs_strerror(err));
             if (not_found(err))
-                lua_ans.result = LUA_REQ_NOT_FOUND;
+                script_ans.result = SCRIPT_REQ_NOT_FOUND;
             return;
         }
     }
-    memcpy(lua_job.data, &st, sizeof(st));
-    lua_ans.len = sizeof(st);
+    memcpy(script_job.data, &st, sizeof(st));
+    script_ans.len = sizeof(st);
 }
 
 // sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
@@ -597,17 +597,17 @@ static void serve_stat(void) {
 
 // sos.hashfile's step (SCRIPT_HASH_FILE): result the bytes hashed, 0 at the end.
 static void serve_hash_file(void) {
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     uint64_t got;
     if (!req_path(path)) {
         script_hash_drop();
         return;
     }
-    const char *err = script_hash_file(script_cred, path, lua_job.data, LUA_REQ_DATA, HASH_FILE_STEP_US, &got);
+    const char *err = script_hash_file(script_cred, path, script_job.data, SCRIPT_REQ_DATA, HASH_FILE_STEP_US, &got);
     if (err)
         req_error(err);
     else
-        lua_ans.result = (int64_t)got;
+        script_ans.result = (int64_t)got;
 }
 
 // Before any request: the script has moved on from what it read, so what is held is let go of,
@@ -624,9 +624,9 @@ static void serve_hash_file(void) {
 // didn't see entries past the size it opened with (#990). Kept over ext4, whose listing in hash
 // order may or may not show an entry made during it. True if an LR_REMOVE keeps it.
 static bool held_before(void) {
-    bool kept_for_remove = lua_ans.type == LR_REMOVE && removes_held_child();
-    if (lua_ans.type != LR_READ && lua_ans.type != LR_LIST && lua_ans.type != LR_WRITE &&
-        lua_ans.type != LR_DIR_CLOSE && !kept_for_remove)
+    bool kept_for_remove = script_ans.type == LR_REMOVE && removes_held_child();
+    if (script_ans.type != LR_READ && script_ans.type != LR_LIST && script_ans.type != LR_WRITE &&
+        script_ans.type != LR_DIR_CLOSE && !kept_for_remove)
         script_held_release(&held);
     return kept_for_remove;
 }
@@ -641,17 +641,17 @@ static void held_idle(void) { script_held_idle(&held, time_us_64()); }
 
 // A request about the card's files: answered, and true; false if it isn't one.
 static bool serve_file(bool kept_for_remove) {
-    switch (lua_ans.type) {
+    switch (script_ans.type) {
     case LR_READ:   serve_read(); break;
     case LR_WRITE:  serve_write(); break;
     case LR_LIST:   serve_list(); break;
     case LR_DIR_CLOSE: serve_dir_close(); break;
     case LR_REMOVE:
-        if (lua_ans.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
+        if (script_ans.offset == LR_REMOVE_CLEANUP && files_card_changed(write_card))
             req_error(FILES_CARD_CHANGED);  // the name is another card's now (#446)
         else
             serve_change(fs_remove);
-        if (kept_for_remove && !lua_ans.error[0])
+        if (kept_for_remove && !script_ans.error[0])
             removed_held_child();
         break;
     case LR_MKDIR:  serve_change(fs_mkdir); break;
@@ -664,11 +664,11 @@ static bool serve_file(bool kept_for_remove) {
 }
 #else
 // No card on this board (build-targets.md §3): the file functions stay in the sos table, and
-// each answers nil, LUA_NO_CARD, as they do with a card taken out, so a script that checks
+// each answers nil, SCRIPT_NO_CARD, as they do with a card taken out, so a script that checks
 // runs unchanged. sos.features().FILES says so up front.
 static void serve_hash_file(void) {
     script_hash_drop();
-    req_error(LUA_NO_CARD);
+    req_error(SCRIPT_NO_CARD);
 }
 
 static bool held_before(void) { return false; }
@@ -678,10 +678,10 @@ static void held_idle(void) {}
 
 static bool serve_file(bool kept_for_remove) {
     (void)kept_for_remove;
-    switch (lua_ans.type) {
+    switch (script_ans.type) {
     case LR_READ: case LR_WRITE: case LR_LIST: case LR_DIR_CLOSE: case LR_REMOVE:
     case LR_MKDIR: case LR_RENAME: case LR_STAT: case LR_SAME:
-        req_error(LUA_NO_CARD);
+        req_error(SCRIPT_NO_CARD);
         return true;
     default:
         return false;
@@ -689,7 +689,7 @@ static bool serve_file(bool kept_for_remove) {
 }
 #endif
 
-// sos.reboot([why]). Refused in the first LUA_REBOOT_MIN_S after boot: a normal restart runs
+// sos.reboot([why]). Refused in the first SCRIPT_REBOOT_MIN_S after boot: a normal restart runs
 // /var/lua/autorun.lua again (only a crash or watchdog reset skips it), so a script that
 // reboots at once would otherwise loop. A script whose shell has gone changes nothing more, this included.
 static void serve_reboot(void) {
@@ -704,10 +704,10 @@ static void serve_reboot(void) {
                 "root's schedule or the boot", job_tag);
         return;
     }
-    if (up_s < LUA_REBOOT_MIN_S) {
-        char msg[sizeof(lua_ans.error)];
+    if (up_s < SCRIPT_REBOOT_MIN_S) {
+        char msg[sizeof(script_ans.error)];
         snprintf(msg, sizeof(msg), "refused: up %u s, reboot needs %u", (unsigned)up_s,
-                 (unsigned)LUA_REBOOT_MIN_S);
+                 (unsigned)SCRIPT_REBOOT_MIN_S);
         req_error(msg);
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot after %u s up: refused",
                 job_tag, (unsigned)up_s);
@@ -721,24 +721,24 @@ static void serve_reboot(void) {
 
 // sos.hash, sos.hmac, sos.hashfile: one step (script_hash.c).
 static void serve_hash(void) {
-    if (lua_ans.offset == SCRIPT_HASH_FILE) {
+    if (script_ans.offset == SCRIPT_HASH_FILE) {
         serve_hash_file();
         return;
     }
-    if (lua_ans.len > LUA_REQ_DATA) {
+    if (script_ans.len > SCRIPT_REQ_DATA) {
         req_error("too long");
         return;
     }
     size_t n = 0;
     uint8_t digest[SCRIPT_HASH_MAX];
-    const char *err = script_hash_step(lua_ans.offset, lua_ans.arg, lua_job.data, lua_ans.len,
+    const char *err = script_hash_step(script_ans.offset, script_ans.arg, script_job.data, script_ans.len,
                                     digest, &n);
     if (err) {
         req_error(err);
         return;
     }
-    memcpy(lua_job.data, digest, n);
-    lua_ans.len = (uint32_t)n;
+    memcpy(script_job.data, digest, n);
+    script_ans.len = (uint32_t)n;
 }
 
 // sos.wall(msg): to every shell, from the script (its tag as the sender). It shares the log's
@@ -758,19 +758,19 @@ static void serve_wall(void) {
     else if (n < 0)
         req_error("other shells haven't read the last messages yet: try again");
     else
-        lua_ans.result = n;
+        script_ans.result = n;
 }
 
 // sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
-// every LUA_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
+// every SCRIPT_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
 static void serve_timesync(void) {
     static uint64_t last_us;
     static bool started;
     uint64_t now = time_us_64();
-    if (started && now - last_us < (uint64_t)LUA_TIMESYNC_MIN_S * 1000000) {
-        char msg[sizeof(lua_ans.error)];
+    if (started && now - last_us < (uint64_t)SCRIPT_TIMESYNC_MIN_S * 1000000) {
+        char msg[sizeof(script_ans.error)];
         snprintf(msg, sizeof(msg), "a script started one %u s ago (at most one per %u s)",
-                 (unsigned)((now - last_us) / 1000000), (unsigned)LUA_TIMESYNC_MIN_S);
+                 (unsigned)((now - last_us) / 1000000), (unsigned)SCRIPT_TIMESYNC_MIN_S);
         req_error(msg);
         return;
     }
@@ -785,33 +785,33 @@ static void serve_timesync(void) {
 
 // sos.random(n): bytes from wolfCrypt's DRBG, seeded by the chip's TRNG (core/random.h).
 static void serve_random(void) {
-    uint32_t n = lua_ans.offset;
-    if (n > LUA_REQ_DATA || !random_bytes(NULL, lua_job.data, n)) {
+    uint32_t n = script_ans.offset;
+    if (n > SCRIPT_REQ_DATA || !random_bytes(NULL, script_job.data, n)) {
         req_error("no random bytes");
         return;
     }
-    lua_ans.len = n;
+    script_ans.len = n;
 }
 
 // sos.sensors, sos.mem, ...: a read-only table (script_health.c).
 static void serve_info(void) {
-    if (lua_ans.offset == LH_DMESG && !sched_started) {     // the log is root's (permissions.md §10)
+    if (script_ans.offset == LH_DMESG && !sched_started) {     // the log is root's (permissions.md §10)
         req_error("not allowed: only a script started by root's schedule or the boot may read "
                   "the log");
         return;
     }
-    size_t n = lua_ans.offset < LH_TABLES
-        ? script_health_fill((script_health_table_t)lua_ans.offset, lua_ans.arg, lua_job.data,
-                          LUA_REQ_DATA) : 0;
+    size_t n = script_ans.offset < LH_TABLES
+        ? script_health_fill((script_health_table_t)script_ans.offset, script_ans.arg, script_job.data,
+                          SCRIPT_REQ_DATA) : 0;
     if (!n)
         req_error("no such table, or it didn't fit");
-    lua_ans.len = (uint32_t)n;
+    script_ans.len = (uint32_t)n;
 }
 
 // --- HTTPS (sos.http) ----------------------------------------------------------------------------
 //
 // The script's request (one at a time) belongs to core 0; core 1 sees only what the answers copy
-// out. HTTPS requests are answered from the main loop only (lua_host_poll(true)), never from
+// out. HTTPS requests are answered from the main loop only (script_host_poll(true)), never from
 // inside a shell job: the TLS handshake needs stack, and an SSH session's job runs deep inside
 // sshd_poll().
 
@@ -824,22 +824,22 @@ static void http_drop(void) {
     http_started = false;
 }
 
-_Static_assert(HTTP_HEADERS_MAX <= LUA_REQ_DATA, "the headers must fit in one answer");
-_Static_assert(HTTP_REASON_MAX < LUA_PATH_MAX, "the reason must fit in lua_ans.path");
+_Static_assert(HTTP_HEADERS_MAX <= SCRIPT_REQ_DATA, "the headers must fit in one answer");
+_Static_assert(HTTP_REASON_MAX < SCRIPT_REQ_PATH_MAX, "the reason must fit in script_ans.path");
 
 // The request the script packed (script_http_ask.h), unpacked from a copy; its body, which may be too
 // large for the payload, is only copied from where the script has it.
 static http_req_t *start_http(const char **err) {
-    size_t len = lua_ans.len;
+    size_t len = script_ans.len;
     http_opts_t o;
     // the caller's headers: secret (psram.md §3.3)
-    script_http_ask_t *ask = len <= LUA_REQ_DATA
+    script_http_ask_t *ask = len <= SCRIPT_REQ_DATA
         ? heap_alloc_in(HEAP_HTTP, HEAP_INTERNAL, sizeof(*ask) + len) : NULL;
     if (!ask) {
         *err = "out of memory";
         return NULL;
     }
-    memcpy(ask->packed, lua_job.data, len);
+    memcpy(ask->packed, script_job.data, len);
     http_req_t *r = NULL;
     if (!script_http_unpack(ask, len, &o) || !core1_owns(o.body, o.body_len))
         *err = "not a request";
@@ -868,15 +868,15 @@ static bool serve_http_request(void) {
     if (st < HTTP_BODY)
         return false;
     const http_resp_t *p = http_response(http);
-    snprintf(lua_ans.path, sizeof(lua_ans.path), "%s", p->reason);
-    memcpy(lua_job.data, p->hdr, p->hdr_len);
-    lua_ans.len = (uint32_t)p->hdr_len;
-    lua_ans.arg = p->left_out;
-    lua_ans.result = p->status;
+    snprintf(script_ans.path, sizeof(script_ans.path), "%s", p->reason);
+    memcpy(script_job.data, p->hdr, p->hdr_len);
+    script_ans.len = (uint32_t)p->hdr_len;
+    script_ans.arg = p->left_out;
+    script_ans.result = p->status;
     return true;
 }
 
-_Static_assert(sizeof(lua_http_stats_t) + HTTP_URL_MAX + 1 <= LUA_REQ_DATA,
+_Static_assert(sizeof(script_http_stats_t) + HTTP_URL_MAX + 1 <= SCRIPT_REQ_DATA,
                "the timings and the URL must fit in one answer");
 
 static uint32_t clamp_u32(uint64_t v) {
@@ -886,7 +886,7 @@ static uint32_t clamp_u32(uint64_t v) {
 // The finished request's timings and last URL, into the answer that ends its body (the handshake
 // is truncated to whole milliseconds on core 1, as the `http` command prints it).
 static void http_stats(void) {
-    lua_http_stats_t s = {
+    script_http_stats_t s = {
         .redirects = http_redirects(http),
         .headers_ms = http_headers_ms(http),
         .elapsed_ms = http_elapsed_ms(http),
@@ -905,8 +905,8 @@ static void http_stats(void) {
         memcpy(s.cert_subject, ts->cert_subject, sizeof(s.cert_subject));
         memcpy(s.cert_issuer, ts->cert_issuer, sizeof(s.cert_issuer));
     }
-    memcpy(lua_job.data, &s, sizeof(s));
-    snprintf((char *)lua_job.data + sizeof(s), HTTP_URL_MAX + 1, "%s", http_url(http));
+    memcpy(script_job.data, &s, sizeof(s));
+    snprintf((char *)script_job.data + sizeof(s), HTTP_URL_MAX + 1, "%s", http_url(http));
 }
 
 // Answer LR_HTTP_READ with as much of the body as there is now, up to a full answer.
@@ -914,8 +914,8 @@ static bool serve_http_read(void) {
     if (!http)
         return !req_error("no request");
     uint32_t got = 0;
-    while (got < LUA_REQ_DATA) {
-        int n = http_read(http, lua_job.data + got, LUA_REQ_DATA - got);
+    while (got < SCRIPT_REQ_DATA) {
+        int n = http_read(http, script_job.data + got, SCRIPT_REQ_DATA - got);
         if (n <= 0)
             break;
         got += (uint32_t)n;
@@ -932,8 +932,8 @@ static bool serve_http_read(void) {
         http_stats();
         http_drop();                            // the end: len 0, and the timings
     }
-    lua_ans.len = got;
-    lua_ans.result = got;
+    script_ans.len = got;
+    script_ans.result = got;
     return true;
 }
 
@@ -943,7 +943,7 @@ static bool serve_http(void) {
         http_drop();
         return !req_error("interrupted");
     }
-    switch (lua_ans.type) {
+    switch (script_ans.type) {
     case LR_HTTP_REQUEST: return serve_http_request();
     case LR_HTTP_READ:    return serve_http_read();
     default:              http_drop(); return true;     // LR_HTTP_CLOSE
@@ -958,35 +958,35 @@ static bool serve_net(void) {
     }
     size_t len;
     const char *err;
-    if (!script_net_serve((int)lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
+    if (!script_net_serve((int)script_ans.type, script_ans.path, script_ans.offset, script_job.data, SCRIPT_REQ_DATA,
                        &len, &err))
         return false;
     if (err)
         req_error(err);
     else
-        lua_ans.len = (uint32_t)len;
+        script_ans.len = (uint32_t)len;
     return true;
 }
 
 // Answer the pending request, if it can be answered here and now.
 static void serve(bool main_loop) {
     bool kept_for_remove = held_before();       // what the script read is let go of, mostly
-    if (lua_ans.type == LR_STDIN) {
+    if (script_ans.type == LR_STDIN) {
         // Answered from lua_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
-        lua_ans.len = 0;
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        script_ans.len = 0;
         if (stdin_piped && !core1_stop_asked() && script_alive())
             return;
         if (core1_stop_asked() || !script_alive())
             req_error("interrupted");
-    } else if (lua_ans.type == LR_INPUT) {
+    } else if (script_ans.type == LR_INPUT) {
         // Asked from lua_step() (serve_input()) and answered by the person (input_answer());
         // here only when the script is stopping or has nobody to ask.
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
-        lua_ans.len = 0;
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        script_ans.len = 0;
         if (core1_stop_asked() || !script_alive())
             req_error("interrupted");
         else if (input_nobody())
@@ -995,52 +995,52 @@ static void serve(bool main_loop) {
             req_error("the screen is open: read keys with s:key(), or close it first");
         else
             return;
-    } else if (lua_ans.type == LR_SCREEN) {
+    } else if (script_ans.type == LR_SCREEN) {
         // Opened from lua_step() (serve_screen_open()) and answered by the screen's view after;
         // here only when the script is stopping, has no terminal, or no screen is open.
         // Nothing of the request is touched until it is answered here: a draw's length is
         // the view's to read.
         bool stopping = core1_stop_asked() || !script_alive();
         if (!stopping && (screen_view_open() ||
-                          (lua_ans.offset == LUA_SCREEN_OPEN && !input_nobody())))
+                          (script_ans.offset == LUA_SCREEN_OPEN && !input_nobody())))
             return;
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
-        lua_ans.len = 0;
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        script_ans.len = 0;
         if (stopping)
             req_error("interrupted");
-        else if (lua_ans.offset == LUA_SCREEN_OPEN)
+        else if (script_ans.offset == LUA_SCREEN_OPEN)
             req_error(background ? "no screen: the script runs in the background"
                                  : "no screen at the lua prompt: it reads the keyboard itself");
-        else if (lua_ans.offset != LUA_SCREEN_CLOSE)    // (a close of a closed screen is done)
+        else if (script_ans.offset != LUA_SCREEN_CLOSE)    // (a close of a closed screen is done)
             req_error("the screen isn't open");
-    } else if (lua_ans.type == LR_HTTP_REQUEST || lua_ans.type == LR_HTTP_READ ||
-               lua_ans.type == LR_HTTP_CLOSE) {
+    } else if (script_ans.type == LR_HTTP_REQUEST || script_ans.type == LR_HTTP_READ ||
+               script_ans.type == LR_HTTP_CLOSE) {
         if (!main_loop)
             return;
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
         if (!serve_http()) {                    // not yet: again next pass, which its data
-            loop_due(time_us_64() + LUA_NET_POLL_US);   // wakes (WAKE_NET); its timeouts don't
+            loop_due(time_us_64() + SCRIPT_NET_POLL_US);   // wakes (WAKE_NET); its timeouts don't
             return;
         }
         http_started = false;
-    } else if (lua_ans.type == LR_SCAN || lua_ans.type == LR_RESOLVE ||
-               lua_ans.type == LR_PING) {
+    } else if (script_ans.type == LR_SCAN || script_ans.type == LR_RESOLVE ||
+               script_ans.type == LR_PING) {
         if (!main_loop)
             return;
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
         if (!serve_net()) {                     // as above
-            loop_due(time_us_64() + LUA_NET_POLL_US);
+            loop_due(time_us_64() + SCRIPT_NET_POLL_US);
             return;
         }
     } else {
-        lua_ans.result = 0;
-        lua_ans.error[0] = '\0';
-        switch (lua_ans.type) {
+        script_ans.result = 0;
+        script_ans.error[0] = '\0';
+        switch (script_ans.type) {
         case LR_LOG: {
-            int level = (int)lua_ans.offset;    // checked by sos.log on core 1; checked again
+            int level = (int)script_ans.offset;    // checked by sos.log on core 1; checked again
             if (level < SOS_LOG_ERR || level > SOS_LOG_DEBUG)
                 level = SOS_LOG_NOTICE;
             script_log(level, req_text());
@@ -1052,7 +1052,7 @@ static void serve(bool main_loop) {
             if (tv.tv_sec < 1704067200)         // before 2024: not set
                 req_error("the clock isn't set");
             else
-                lua_ans.result = tv.tv_sec;
+                script_ans.result = tv.tv_sec;
             break;
         }
         case LR_INFO:   serve_info(); break;
@@ -1115,18 +1115,18 @@ static const core1_mem_t *take_memory(uint32_t limit, bool psram) {
     const core1_mem_t *mem = core1_memory_take(&want);
     if (!mem)
         return NULL;
-    lua_job.data = lua_mem_req_data(mem);
-    lua_job.out = lua_mem_out_buf(mem);
+    script_job.data = lua_mem_req_data(mem);
+    script_job.out = lua_mem_out_buf(mem);
     return mem;
 }
 
 // Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(void) {
     out_drop();
-    lua_ans.seq = taken = lua_req.seq;      // and nothing left to answer
-    lua_job.data = NULL;
-    lua_job.out = NULL;
-    lua_job.mem = NULL;
+    script_ans.seq = taken = script_req.seq;      // and nothing left to answer
+    script_job.data = NULL;
+    script_job.out = NULL;
+    script_job.mem = NULL;
 }
 
 // A start that didn't happen after all: the runner frees core 1's stack too if it was taken for it.
@@ -1148,15 +1148,15 @@ static void finish(void) {
     script_hash_drop();                    // one the script didn't finish
     heap_release(HEAP_LUA, owner_code);
     owner_code = NULL;
-    lua_job.code = NULL;
+    script_job.code = NULL;
     heap_release(HEAP_LUA, owner_args);
     owner_args = NULL;
     if (input_asked && owner)           // (every path ends the question first: a guard)
         shell_question_drop(owner, input_answer);
     input_asked = false;
     input_over_told = false;
-    lua_job.args = NULL;
-    lua_job.args_len = 0;
+    script_job.args = NULL;
+    script_job.args_len = 0;
     drop_memory();                      // core1_end() frees it, below
     if (repl && owner)                  // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
@@ -1201,9 +1201,9 @@ static void bg_drain(void) {
     __dmb();
     size_t room = bg_room();
     for (uint32_t n = out_waiting(); n; n--) {
-        char c = lua_job.out[lua_out_tail % LUA_OUT_SIZE];
+        char c = script_job.out[script_out_tail % SCRIPT_OUT_SIZE];
         __dmb();
-        lua_out_tail++;
+        script_out_tail++;
         if (c == '\n' || bg_len == room) {     // a long line continues on the next one
             bg_flush_line();
             if (c == '\n')
@@ -1246,8 +1246,8 @@ static void bg_poll(void) {
     script_log_dropped();
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
     done_gen = job_gen;
-    done_state = lua_left.ok ? LUA_BG_OK : core1_stop_asked() ? LUA_BG_STOPPED : LUA_BG_FAILED;
-    if (lua_left.ok)
+    done_state = script_left.ok ? SCRIPT_BG_OK : core1_stop_asked() ? SCRIPT_BG_STOPPED : SCRIPT_BG_FAILED;
+    if (script_left.ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s finished after %u s", job_desc, s);
     else if (core1_stop_asked())
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: %s stopped after %u s", job_desc, s);
@@ -1282,7 +1282,7 @@ static void stop_release(void) {
     finish();
 }
 
-void lua_host_poll(bool main_loop) {
+void script_host_poll(bool main_loop) {
 #if SOS_HAVE_FILES
     autorun_check();                            // the card's autorun.lua
     loop_due(autorun_due());
@@ -1301,7 +1301,7 @@ void lua_host_poll(bool main_loop) {
     if (repl && owner && job_state() != CORE1_IDLE && !repl_job_runs(owner) &&
         !shell_question_pending(owner, repl_answer)) {
         owner = NULL;
-        lua_job.repl_quit = true;
+        script_job.repl_quit = true;
         job_stop();
     }
     // The prompt ended while its shell waited for a line: stopped from elsewhere (`core1 stop`).
@@ -1311,9 +1311,9 @@ void lua_host_poll(bool main_loop) {
         out_drop();
         shell_hide_input(sh);
         shell_question_drop(sh, repl_answer);
-        if (lua_left.ok)
+        if (script_left.ok)
             shell_eprintf(sh, "lua: the prompt was stopped ('core1 stop')\n");
-        else                                    // cut off (lua_host_cut()): why
+        else                                    // cut off (script_host_cut()): why
             shell_eprintf(sh, "lua: %s\n", left_error());
         shell_show_input(sh);
         finish();
@@ -1361,15 +1361,15 @@ static void drain(shell_t *sh) {
         int space = shell_write_space(sh) / 2;  // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
-        uint32_t start = lua_out_tail % LUA_OUT_SIZE;
+        uint32_t start = script_out_tail % SCRIPT_OUT_SIZE;
         uint32_t n = left;
-        if (n > LUA_OUT_SIZE - start)
-            n = LUA_OUT_SIZE - start;           // up to the end of the ring
+        if (n > SCRIPT_OUT_SIZE - start)
+            n = SCRIPT_OUT_SIZE - start;           // up to the end of the ring
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, lua_job.out + start, n);
+        shell_write(sh, script_job.out + start, n);
         __dmb();
-        lua_out_tail += n;
+        script_out_tail += n;
         left -= n;
         __sev();                                // core 1 may be waiting for room
     }
@@ -1383,24 +1383,24 @@ static void drain(shell_t *sh) {
 static void serve_stdin(shell_t *sh) {
     if (!req_take())
         return;
-    if (lua_ans.type != LR_STDIN || !stdin_piped)
+    if (script_ans.type != LR_STDIN || !stdin_piped)
         return;
-    uint32_t want = lua_ans.offset;
-    if (want == 0 || want > LUA_REQ_DATA)
-        want = LUA_REQ_DATA;
-    int n = shell_read_in(sh, lua_job.data, want);
+    uint32_t want = script_ans.offset;
+    if (want == 0 || want > SCRIPT_REQ_DATA)
+        want = SCRIPT_REQ_DATA;
+    int n = shell_read_in(sh, script_job.data, want);
     if (n == 0)
         return;
-    lua_ans.error[0] = '\0';
+    script_ans.error[0] = '\0';
     if (n == SHELL_IN_END) {
-        lua_ans.len = 0;
-        lua_ans.result = 0;
+        script_ans.len = 0;
+        script_ans.result = 0;
     } else if (n < 0) {
-        lua_ans.len = 0;
+        script_ans.len = 0;
         req_error("input failed");          // SHELL_IN_FAILED: what came is incomplete
     } else {
-        lua_ans.len = (uint32_t)n;
-        lua_ans.result = n;
+        script_ans.len = (uint32_t)n;
+        script_ans.result = n;
     }
     req_done();
 }
@@ -1414,10 +1414,10 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel);
 static bool serve_input(shell_t *sh) {
     if (!req_take())
         return false;
-    if (lua_ans.type != LR_INPUT || core1_stop_asked() || out_waiting())
+    if (script_ans.type != LR_INPUT || core1_stop_asked() || out_waiting())
         return false;                   // (a stopping script's is answered by serve())
     if (stdin_piped || shell_output_piped(sh)) {
-        lua_ans.len = 0;
+        script_ans.len = 0;
         req_error(INPUT_NO_TERMINAL);
         req_done();
         return false;
@@ -1448,19 +1448,19 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     }
     if (!answer) {
         job_stop();
-        owner = NULL;                   // lua_host_poll() answers the request and finishes up
+        owner = NULL;                   // script_host_poll() answers the request and finishes up
         return;
     }
-    if (req_take() && lua_ans.type == LR_INPUT) {
-        lua_ans.error[0] = '\0';
+    if (req_take() && script_ans.type == LR_INPUT) {
+        script_ans.error[0] = '\0';
         if (answer == SHELL_EOF) {
-            lua_ans.len = 0;
-            lua_ans.result = 0;
+            script_ans.len = 0;
+            script_ans.result = 0;
         } else {
             size_t n = strlen(answer);  // a shell line: at most SHELL_LINE_MAX bytes
-            memcpy(lua_job.data, answer, n);
-            lua_ans.len = (uint32_t)n;
-            lua_ans.result = 1;
+            memcpy(script_job.data, answer, n);
+            script_ans.len = (uint32_t)n;
+            script_ans.result = 1;
         }
         req_done();
     }
@@ -1512,15 +1512,15 @@ static void put16(uint8_t *p, unsigned v) {
 }
 
 static void screen_answer(int64_t result) {
-    lua_ans.result = result;
+    script_ans.result = result;
     req_done();
 }
 
 // The size as the script gets it, at data[0..3].
 static void screen_size_out(const lscr_t *s) {
-    put16(lua_job.data, (unsigned)s->scr.rows);
-    put16(lua_job.data + 2, (unsigned)s->scr.cols);
-    lua_ans.len = 4;
+    put16(script_job.data, (unsigned)s->scr.rows);
+    put16(script_job.data + 2, (unsigned)s->scr.cols);
+    script_ans.len = 4;
 }
 
 static void lscr_begin(void *ctx) {
@@ -1572,16 +1572,16 @@ static void lscr_resize(void *self, int rows, int cols) {
 static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
     if (!req_take())
         return FSHOST_NOW;
-    if (lua_ans.type != LR_SCREEN)
-        return FSHOST_NOW;              // (served by lua_host_poll(), or not yet)
-    uint32_t len = lua_ans.len < LUA_REQ_DATA ? lua_ans.len : LUA_REQ_DATA;
-    lua_ans.error[0] = '\0';
-    lua_ans.len = 0;
+    if (script_ans.type != LR_SCREEN)
+        return FSHOST_NOW;              // (served by script_host_poll(), or not yet)
+    uint32_t len = script_ans.len < SCRIPT_REQ_DATA ? script_ans.len : SCRIPT_REQ_DATA;
+    script_ans.error[0] = '\0';
+    script_ans.len = 0;
     const char *why;
     bool end;
-    switch (lua_ans.offset) {
+    switch (script_ans.offset) {
     case LUA_SCREEN_DRAW:
-        if (!lsv_draw(&s->v, lua_job.data, len, s->scr.rows, s->scr.cols, &end, &why)) {
+        if (!lsv_draw(&s->v, script_job.data, len, s->scr.rows, s->scr.cols, &end, &why)) {
             req_error(why);
             screen_answer(-1);
             break;
@@ -1591,7 +1591,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         screen_answer(0);
         break;
     case LUA_SCREEN_KEY: {
-        uint32_t ms = lua_ans.arg;
+        uint32_t ms = script_ans.arg;
         if (!s->key_asked) {
             s->key_asked = true;
             s->key_until = ms == LUA_SCREEN_FOREVER ? 0 : now + (uint64_t)ms * 1000u;
@@ -1603,8 +1603,8 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         uint32_t keys[LUA_SCREEN_KEYS_MAX];
         int n = lsv_take(&s->v, keys, LUA_SCREEN_KEYS_MAX);
         screen_size_out(s);
-        memcpy(lua_job.data + 4, keys, (size_t)n * sizeof(uint32_t));
-        lua_ans.len = 4 + (uint32_t)n * 4;
+        memcpy(script_job.data + 4, keys, (size_t)n * sizeof(uint32_t));
+        script_ans.len = 4 + (uint32_t)n * 4;
         screen_answer(n);
         break;
     }
@@ -1634,12 +1634,12 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         fshost_close(h, 0);
         return FSHOST_NOW;
     }
-    lua_host_poll(false);               // the script's other requests (its files, the time)
+    script_host_poll(false);               // the script's other requests (its files, the time)
     __dmb();
     uint32_t printed = out_waiting();
     if (printed) {                      // while the screen is open: nowhere to go
         s->dropped += printed;
-        lua_out_tail += printed;
+        script_out_tail += printed;
         __sev();                        // core 1 may be waiting for room
     }
     if (!owner || job_state() == CORE1_DONE || job_state() == CORE1_IDLE) {
@@ -1654,9 +1654,9 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         if (!s->sized && now < s->open_by)
             return s->open_by;
         s->opened = true;
-        if (req_take() && lua_ans.type == LR_SCREEN &&
-            lua_ans.offset == LUA_SCREEN_OPEN) {
-            lua_ans.error[0] = '\0';
+        if (req_take() && script_ans.type == LR_SCREEN &&
+            script_ans.offset == LUA_SCREEN_OPEN) {
+            script_ans.error[0] = '\0';
             screen_size_out(s);
             screen_answer(0);
         }
@@ -1710,11 +1710,11 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
 static bool serve_screen_open(shell_t *sh) {
     if (!req_take())
         return false;
-    if (lua_ans.type != LR_SCREEN || lua_ans.offset != LUA_SCREEN_OPEN || core1_stop_asked() ||
+    if (script_ans.type != LR_SCREEN || script_ans.offset != LUA_SCREEN_OPEN || core1_stop_asked() ||
         out_waiting() || lscr)
         return false;                   // (a stopping script's is answered by serve())
-    lua_ans.error[0] = '\0';
-    lua_ans.len = 0;
+    script_ans.error[0] = '\0';
+    script_ans.len = 0;
     if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh)) {
         req_error(shell_in_background(sh) ? "no screen: the script runs in the background"
                                           : "no screen: the script runs in a pipe or a shell "
@@ -1745,11 +1745,11 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
         return job_gone_say(sh, "script", cancel);
     if (cancel) {                               // Ctrl-C, or the session ended
         job_stop();
-        owner = NULL;                           // lua_host_poll() finishes up
+        owner = NULL;                           // script_host_poll() finishes up
         return false;
     }
     serve_stdin(sh);                            // sos.stdin: the pipe is read from here
-    lua_host_poll(false);                       // answer a request without waiting a pass
+    script_host_poll(false);                       // answer a request without waiting a pass
     drain(sh);
     if (serve_screen_open(sh))                  // sos.screen: the job is the screen's view now,
         return true;                            // and this job again once it closes
@@ -1757,7 +1757,7 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
         return false;                           // starts this job again
     if (job_state() != CORE1_DONE || out_waiting())
         return true;
-    if (!lua_left.ok) {                          // the script's error: a message, and what it
+    if (!script_left.ok) {                          // the script's error: a message, and what it
         shell_eprintf(sh, "lua: %s\n", left_error());     // printed is incomplete
         shell_job_failed(sh);
     }
@@ -1774,9 +1774,9 @@ static bool lua_step(shell_t *sh, void *arg, bool cancel) {
 // (and drops an unfinished statement); Ctrl-C at the prompt drops the unfinished statement.
 // Ctrl-D on an empty line, or "exit", leaves.
 
-_Static_assert(LUA_LINE_MAX >= SHELL_LINE_MAX, "a shell line must fit in lua_job.repl_line");
+_Static_assert(SCRIPT_LINE_MAX >= SHELL_LINE_MAX, "a shell line must fit in script_job.repl_line");
 
-static char repl_pending[LUA_LINE_MAX + 1];    // the line to hand over
+static char repl_pending[SCRIPT_LINE_MAX + 1];    // the line to hand over
 static bool repl_sent;                          // ...handed over to core 1
 static bool repl_reset_next;                    // drop the unfinished statement with the next line
 static bool repl_more;                          // the statement continues: ">> "
@@ -1789,29 +1789,29 @@ static bool repl_more;                          // the statement continues: ">> 
 #define REPL_TAB_WAIT_US 20000
 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
-    if (owner != sh || !repl || job_state() != CORE1_RUNNING || lua_repl_busy() || !lua_job.data)
+    if (owner != sh || !repl || job_state() != CORE1_RUNNING || script_repl_busy() || !script_job.data)
         return false;
     size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
     while (s > 0 && strchr(LUA_COMPLETE_CHARS, sh->le.text[s - 1]))
         s--;
-    size_t n = sh->le.cursor - s;           // <= SHELL_LINE_MAX <= LUA_LINE_MAX
-    memcpy(lua_job.repl_line, sh->le.text + s, n);
-    lua_job.repl_line[n] = '\0';
-    lua_job.repl_complete = true;
+    size_t n = sh->le.cursor - s;           // <= SHELL_LINE_MAX <= SCRIPT_LINE_MAX
+    memcpy(script_job.repl_line, sh->le.text + s, n);
+    script_job.repl_line[n] = '\0';
+    script_job.repl_complete = true;
     __dmb();
-    lua_job.repl_seq++;
+    script_job.repl_seq++;
     __sev();
     uint64_t until = time_us_64() + REPL_TAB_WAIT_US;
-    while (lua_repl_busy() && time_us_64() < until)
+    while (script_repl_busy() && time_us_64() < until)
         tight_loop_contents();
-    if (lua_repl_busy())
+    if (script_repl_busy())
         return false;
     __dmb();
-    lua_job.repl_complete = false;
-    // Each name copied before it is used (lua_bridge.h), into the answer's path: no request waits at
+    script_job.repl_complete = false;
+    // Each name copied before it is used (script_bridge.h), into the answer's path: no request waits at
     // the prompt. A name too long for a line is of no use there.
-    uint32_t len = lua_left.repl_names_len;
-    const char *p = (const char *)lua_job.data, *end = p + (len < LUA_REQ_DATA ? len : LUA_REQ_DATA);
+    uint32_t len = script_left.repl_names_len;
+    const char *p = (const char *)script_job.data, *end = p + (len < SCRIPT_REQ_DATA ? len : SCRIPT_REQ_DATA);
     while (p < end) {
         size_t n_name = 0;
         bool whole = true;
@@ -1819,13 +1819,13 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
             char ch = *p++;
             if (!ch)
                 break;
-            whole = n_name < sizeof(lua_ans.path) - 1;
+            whole = n_name < sizeof(script_ans.path) - 1;
             if (whole)
-                lua_ans.path[n_name++] = ch;
+                script_ans.path[n_name++] = ch;
         }
-        lua_ans.path[n_name] = '\0';
+        script_ans.path[n_name] = '\0';
         if (whole)
-            fn(lua_ans.path, NULL, arg);
+            fn(script_ans.path, NULL, arg);
     }
     return false;
 }
@@ -1841,7 +1841,7 @@ static bool repl_ended(shell_t *sh) {
     drain(sh);
     if (out_waiting())
         return true;
-    if (!lua_left.ok) {                          // the script's error: a message, and what it
+    if (!script_left.ok) {                          // the script's error: a message, and what it
         shell_eprintf(sh, "lua: %s\n", left_error());     // printed is incomplete
         shell_job_failed(sh);
     }
@@ -1853,38 +1853,38 @@ static bool repl_ended(shell_t *sh) {
 static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "prompt", cancel);
-    if (cancel) {           // Ctrl-C (or the session ended: then lua_host_poll() closes the prompt)
+    if (cancel) {           // Ctrl-C (or the session ended: then script_host_poll() closes the prompt)
         job_stop();
         repl_reset_next = true;
         repl_more = false;
         repl_ask(sh);
         return false;
     }
-    lua_host_poll(false);
+    script_host_poll(false);
     if (job_state() == CORE1_DONE)
         return repl_ended(sh);
     if (!repl_sent) {
-        if (lua_repl_busy())
+        if (script_repl_busy())
             return true;                        // still stopping a line interrupted with Ctrl-C
         out_drop();            // what that line printed after Ctrl-C
         core1_stop_clear();
-        memcpy(lua_job.repl_line, repl_pending, sizeof(lua_job.repl_line));
-        lua_job.repl_complete = false;          // a line, even after a Tab that timed out
-        lua_job.repl_reset = repl_reset_next;
+        memcpy(script_job.repl_line, repl_pending, sizeof(script_job.repl_line));
+        script_job.repl_complete = false;          // a line, even after a Tab that timed out
+        script_job.repl_reset = repl_reset_next;
         repl_reset_next = false;
         __dmb();
-        lua_job.repl_seq++;
+        script_job.repl_seq++;
         __sev();
         repl_sent = true;
         return true;
     }
     drain(sh);
     __dmb();
-    if (lua_repl_busy() || out_waiting())
+    if (script_repl_busy() || out_waiting())
         return true;
     http_drop();                                // one that an error in the line left open
     script_hash_drop();                            // and a hash (sos.hashfile's file) it left
-    repl_more = lua_left.repl_incomplete;
+    repl_more = script_left.repl_incomplete;
     repl_ask(sh);
     return false;
 }
@@ -1894,10 +1894,10 @@ static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "prompt", cancel);
     if (cancel) {
-        owner = NULL;                           // lua_host_poll() finishes up
+        owner = NULL;                           // script_host_poll() finishes up
         return false;
     }
-    lua_host_poll(false);
+    script_host_poll(false);
     if (job_state() != CORE1_DONE) {
         drain(sh);
         return true;
@@ -1920,7 +1920,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     if (owner != sh || !repl || job_state() == CORE1_IDLE)
         return;                         // (the prompt has gone: a guard)
     if (answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
-        lua_job.repl_quit = true;
+        script_job.repl_quit = true;
         job_stop();                     // in case a line is still stopping
         __sev();
         shell_run_job(sh, repl_quit_step, JOB_ARG);
@@ -1944,7 +1944,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
 // command where the user sees the answer (permissions.md §3), and again at each read of the
 // load (script_held_read_id(): the run flag). NULL, or why not.
 static const char *may_run(const fs_cred_t *who, const char *path) {
-    static char why[LUA_PATH_MAX + 40];
+    static char why[SCRIPT_REQ_PATH_MAX + 40];
     fs_file_t *f = heap_alloc_in(HEAP_LUA, HEAP_FAST, sizeof(*f));
     if (!f)
         return "out of memory";
@@ -1991,7 +1991,7 @@ static __attribute__((noinline)) const char *gate_refusal(const shell_t *sh) {
 static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
     uint16_t uid = sh ? script_uid(sh) : script_uid_of(bg_uid);
     const char *name = sh ? sh->user : bg_name;
-    char home[LUA_HOME_MAX];
+    char home[SCRIPT_HOME_MAX];
     out[0] = '\0';
     if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
         return;
@@ -2049,9 +2049,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #endif
     // Nothing of the last script's, on either side.
     core1_statics_clear(__core1_lua_start, __core1_lua_end);
-    memset(&lua_job, 0, sizeof(lua_job));
-    lua_ans.seq = taken = 0;
-    lua_out_tail = 0;
+    memset(&script_job, 0, sizeof(script_job));
+    script_ans.seq = taken = 0;
+    script_out_tail = 0;
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.
     if (!core1_stack_take())
@@ -2068,8 +2068,8 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
             give_memory();
             return "out of memory";
         }
-        lua_job.code = owner_code;
-        lua_job.code_len = strlen(owner_code);
+        script_job.code = owner_code;
+        script_job.code_len = strlen(owner_code);
         snprintf(job_desc, sizeof(job_desc), "lua -e %s", code);
         snprintf(job_tag, sizeof(job_tag), "lua -e");
     } else if (path) {
@@ -2081,26 +2081,26 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
                 return "out of memory";
             }
             lua_script_pack(owner_args, nargs, args);
-            lua_job.args = owner_args;
-            lua_job.args_len = args_len;
+            script_job.args = owner_args;
+            script_job.args_len = args_len;
         }
-        snprintf(lua_job.path, sizeof(lua_job.path), "%s", path);
+        snprintf(script_job.path, sizeof(script_job.path), "%s", path);
         snprintf(job_desc, sizeof(job_desc), "%s", path);
         snprintf(job_tag, sizeof(job_tag), "%s", tag ? tag : path);
     } else {
-        lua_job.repl = true;
+        script_job.repl = true;
         snprintf(job_desc, sizeof(job_desc), "the prompt");
         snprintf(job_tag, sizeof(job_tag), "lua prompt");
     }
-    snprintf(lua_job.cwd, sizeof(lua_job.cwd), "%s", cwd);
+    snprintf(script_job.cwd, sizeof(script_job.cwd), "%s", cwd);
 #if SOS_HAVE_FILES
-    job_home(lua_job.home, sizeof(lua_job.home), sh);
+    job_home(script_job.home, sizeof(script_job.home), sh);
 #endif
-    snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
-    snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
-    lua_job.mem_limit = limit;
-    lua_job.psram = psram;
-    lua_job.mem = mem;
+    snprintf(script_job.tz_name, sizeof(script_job.tz_name), "%s", settings()->tz_name);
+    snprintf(script_job.tz_rule, sizeof(script_job.tz_rule), "%s", settings()->tz_rule);
+    script_job.mem_limit = limit;
+    script_job.psram = psram;
+    script_job.mem = mem;
     owner = bg ? NULL : sh;
     background = bg;
     starter_uid = sh ? sh->uid : bg_uid;
@@ -2119,10 +2119,10 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     if (why) {
         heap_release(HEAP_LUA, owner_code);
         owner_code = NULL;
-        lua_job.code = NULL;
+        script_job.code = NULL;
         heap_release(HEAP_LUA, owner_args);
         owner_args = NULL;
-        lua_job.args = NULL;
+        script_job.args = NULL;
         owner = NULL;
         background = false;
         cred_drop();
@@ -2182,7 +2182,7 @@ static void autorun_check(void) {
                 "('sd info')", AUTORUN_PATH);
         return;
     }
-    lua_stat_t st;
+    script_stat_t st;
     fs_err_t found = stat_at(&FS_USER, AUTORUN_PATH, &st);
     if (found != FS_OK) {
         if (found != FS_NOENT && found != FS_NOPATH && found != FS_NOTDIR)  // none: quiet
@@ -2205,18 +2205,18 @@ static void autorun_check(void) {
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "lua: running %s in the background", AUTORUN_PATH);
 }
 
-// --- what only the card's code asks for: cron's background scripts (lua_host.h), and the
+// --- what only the card's code asks for: cron's background scripts (script_host.h), and the
 // script's directory for rm's check of the directories in use (files/rm_cwd.c) -------------
 
-const char *lua_host_cwd(const shell_t **sh) {
+const char *script_host_cwd(const shell_t **sh) {
     *sh = owner;
     int state = job_state();
-    if ((state != CORE1_START && state != CORE1_RUNNING) || !lua_job.cwd[0])
+    if ((state != CORE1_START && state != CORE1_RUNNING) || !script_job.cwd[0])
         return NULL;
-    return lua_job.cwd;
+    return script_job.cwd;
 }
 
-const char *lua_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
+const char *script_host_start_bg(const char *path, const char *tag, const script_opts_t *opts,
                               uint16_t uid, const char *name, uint32_t *handle) {
     // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
     // "nobody"'s, as the boot's script.
@@ -2245,15 +2245,15 @@ const char *lua_host_start_bg(const char *path, const char *tag, const script_op
     return NULL;
 }
 
-lua_bg_state_t lua_host_bg_state(uint32_t handle) {
+script_bg_state_t script_host_bg_state(uint32_t handle) {
     if (handle == job_gen && job_state() != CORE1_IDLE)
-        return LUA_BG_RUNNING;
+        return SCRIPT_BG_RUNNING;
     if (handle == done_gen)
         return done_state;
-    return LUA_BG_FAILED;                       // not a background job's handle, or long gone
+    return SCRIPT_BG_FAILED;                       // not a background job's handle, or long gone
 }
 
-void lua_host_bg_stop(uint32_t handle) {
+void script_host_bg_stop(uint32_t handle) {
     if (handle != job_gen || job_state() == CORE1_IDLE || !background)
         return;
     job_stop();
@@ -2262,28 +2262,28 @@ void lua_host_bg_stop(uint32_t handle) {
 
 // --- the lua command ---------------------------------------------------------------------------
 
-bool lua_host_running(void) {
+bool script_host_running(void) {
     return job_state() != CORE1_IDLE;
 }
 
-uint32_t lua_host_job_seconds(void) {
+uint32_t script_host_job_seconds(void) {
     return job_state() == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
-bool lua_host_in_psram(void) {
-    return job_state() != CORE1_IDLE && lua_job.psram;
+bool script_host_in_psram(void) {
+    return job_state() != CORE1_IDLE && script_job.psram;
 }
 
-void lua_host_forget(shell_t *sh) {
+void script_host_forget(shell_t *sh) {
     if (!sh || owner != sh)
         return;
-    owner = NULL;                               // lua_host_poll() finishes up
+    owner = NULL;                               // script_host_poll() finishes up
     if (input_asked) {                          // sos.input: its question went with the shell,
         input_asked = false;                    // and the script stops as with a running job
         job_stop();
     }
     if (repl && job_state() != CORE1_IDLE) {     // the prompt: its question was dropped
-        lua_job.repl_quit = true;
+        script_job.repl_quit = true;
         job_stop();
     }
 }
@@ -2296,13 +2296,13 @@ static const char *starter_text(void) {
 #define PS_ARGS_MAX 61                  // `core1` shows this much of a script's arguments: a
                                         // space and 60 characters
 
-void lua_host_show(shell_t *sh) {
+void script_host_show(shell_t *sh) {
     unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
     const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
     // The script's words after its name, single-spaced and cut to fit (#1135).
     char words[PS_ARGS_MAX + 4] = "";
     size_t n = 0;
-    for (size_t at = 0; at < lua_job.args_len && n <= PS_ARGS_MAX;
+    for (size_t at = 0; at < script_job.args_len && n <= PS_ARGS_MAX;
          at += strlen(owner_args + at) + 1)
         n = n == PS_ARGS_MAX ? n + 1            // full, and another word: cut
                              : n + (size_t)snprintf(words + n, PS_ARGS_MAX + 1 - n, " %s",
@@ -2320,11 +2320,11 @@ void lua_host_show(shell_t *sh) {
                  core1_stop_asked() ? "stopping"
                  : input_asked      ? "waiting for an answer"
                                     : "running",
-                 s, lua_job.psram ? "PSRAM" : "SRAM",
-                 script_opts_size_text(lua_job.mem_limit, limit, sizeof(limit)));
+                 s, script_job.psram ? "PSRAM" : "SRAM",
+                 script_opts_size_text(script_job.mem_limit, limit, sizeof(limit)));
 }
 
-void lua_host_stop(shell_t *sh) {
+void script_host_stop(shell_t *sh) {
     if (!script_may_control(sh, starter_uid)) {
         shell_eprintf(sh, "core1 stop: the script was started by %s: only they and root may stop "
                           "it\n", starter_text());
@@ -2333,20 +2333,20 @@ void lua_host_stop(shell_t *sh) {
     }
     shell_eprintf(sh, "stopping %s\n", job_desc);
     if (repl)
-        lua_job.repl_quit = true;               // the prompt: leave it, not just the line
+        script_job.repl_quit = true;               // the prompt: leave it, not just the line
     job_stop_elsewhere();
 }
 
-bool lua_host_user_running(uint16_t uid) {
+bool script_host_user_running(uint16_t uid) {
     return job_state() != CORE1_IDLE && starter_uid == uid && !shell_user_is_root(uid) &&
            uid != SHELL_UID_NOBODY;
 }
 
-bool lua_host_stop_user(uint16_t uid) {
-    if (!lua_host_user_running(uid))
+bool script_host_stop_user(uint16_t uid) {
+    if (!script_host_user_running(uid))
         return false;
     if (repl)
-        lua_job.repl_quit = true;               // the prompt: leave it, not just the line
+        script_job.repl_quit = true;               // the prompt: leave it, not just the line
     job_stop_elsewhere();
     return true;
 }
@@ -2383,7 +2383,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     const char *code = NULL, *file = NULL, *err;
-    char path[LUA_PATH_MAX];
+    char path[SCRIPT_REQ_PATH_MAX];
     bool bg = false;
     int nargs = 0;                              // the words after <file>: the script's (#1135)
     char **args = NULL;
@@ -2399,7 +2399,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     } else if (opt) {
 #if !SOS_HAVE_FILES // no script file to run: -e and the prompt stay
         shell_eprintf(sh, "usage: lua " SCRIPT_OPTS_USE " [-e <code>]  ("
-                          LUA_NO_CARD ": no script files)\n");
+                          SCRIPT_NO_CARD ": no script files)\n");
         shell_job_failed(sh);
         return;
 #else
@@ -2438,7 +2438,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
                       "'core1', 'core1 stop'.\n", job_desc);
         return;
     }
-    if (lua_job.repl) {
+    if (script_job.repl) {
         repl = true;
         repl_more = repl_reset_next = false;
         repl_hist = heap_alloc(HEAP_LUA, SHELL_HISTORY_BYTES);

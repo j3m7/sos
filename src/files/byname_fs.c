@@ -108,7 +108,7 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
 }
 
 // May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
-// lua_host.c, script_fs.c). A Lua script's is the one it runs as, "nobody" for root's shell
+// script_host.c, script_fs.c). A Lua script's is the one it runs as, "nobody" for root's shell
 // (script_uid()), so what root can run by name is what its Lua can read and execute; a shell
 // script's is the caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
@@ -132,7 +132,7 @@ static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return ok;
 }
 
-// Lua's gate (docs/design/groups.md §5), as start_job() tests it (gate_refusal() in lua_host.c):
+// Lua's gate (docs/design/groups.md §5), as start_job() tests it (gate_refusal() in script_host.c):
 // the caller's credential is the starter's, a shell with no channel being nobody. NULL if Lua may
 // be started, else why, for `which`'s "not allowed: ...".
 static const char *lua_gate(void *ctx) {

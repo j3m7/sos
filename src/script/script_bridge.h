@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Shared state between the Lua interpreter on core 1 (src/lua/lua_core1.c) and core 0
-// (src/lua/lua_host.c). Core 1 never touches the SD card, the network, the log or the shells: it
+// (src/script/script_host.c). Core 1 never touches the SD card, the network, the log or the shells: it
 // asks core 0 through a single request mailbox and writes script output into a ring buffer that
 // core 0 drains into the shell that started the script.
 //
@@ -15,8 +15,8 @@
 // Hand-over is with counters plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
 // the data, then moves its counter; the other side sees that, then reads the data.
 
-#ifndef SOS_LUA_BRIDGE_H
-#define SOS_LUA_BRIDGE_H
+#ifndef SOS_SCRIPT_BRIDGE_H
+#define SOS_SCRIPT_BRIDGE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -26,22 +26,22 @@
 #include "core/config.h"
 #include "core/core1_mem.h"
 
-#define LUA_PATH_MAX   256
-#define LUA_HOME_MAX   (sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX)   // "/home/<name>" and its NUL
+#define SCRIPT_REQ_PATH_MAX   256
+#define SCRIPT_HOME_MAX   (sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX)   // "/home/<name>" and its NUL
 // What core 0 answers every file request with on a board with no card (SOS_HAVE_FILES 0): the
-// file functions stay, and fail as they do with the card taken out (lua_host.c, serve_file()).
-#define LUA_NO_CARD    "no card on this board"
-#define LUA_REQ_DATA   4096         // payload per request (file data, directory entries)
-#define LUA_OUT_SIZE   2048         // output ring buffer
-#define LUA_LINE_MAX   256          // one line at the interactive prompt (SHELL_LINE_MAX)
-#define LUA_REBOOT_MIN_S 600        // sos.reboot() is refused before the board has been up this long
-#define LUA_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
-#define LUA_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
+// file functions stay, and fail as they do with the card taken out (script_host.c, serve_file()).
+#define SCRIPT_NO_CARD    "no card on this board"
+#define SCRIPT_REQ_DATA   4096         // payload per request (file data, directory entries)
+#define SCRIPT_OUT_SIZE   2048         // output ring buffer
+#define SCRIPT_LINE_MAX   256          // one line at the interactive prompt (SHELL_LINE_MAX)
+#define SCRIPT_REBOOT_MIN_S 600        // sos.reboot() is refused before the board has been up this long
+#define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
+#define SCRIPT_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
 // Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in Lua's
-// part of core 1's statics (core/core1_statics.h): lua_left, lua_req, lua_out_head. What core 0
+// part of core 1's statics (core/core1_statics.h): script_left, script_req, script_out_head. What core 0
 // writes is not, so nothing on core 1 can change it once the rest of the memory is protected:
-// lua_job, lua_ans, lua_out_tail. A bug on core 1 can leave anything at all in the first kind and
+// script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
 // in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
 // and uses only that.
 
@@ -51,14 +51,14 @@
 typedef struct {
     const char *code;               // `lua -e` source (core 0 owns it), or NULL: run `path`
     size_t code_len;
-    char path[LUA_PATH_MAX];        // script file (absolute)
+    char path[SCRIPT_REQ_PATH_MAX];        // script file (absolute)
     const char *args;               // the words after it (`lua <file> <arg>...`, #1135), packed
     size_t args_len;                // by lua_script_pack() (core 0 owns them); NULL, 0: none
-    char cwd[LUA_PATH_MAX];         // working directory for relative paths in the script
+    char cwd[SCRIPT_REQ_PATH_MAX];         // working directory for relative paths in the script
     // A user's home ("/home/<name>"), whose lib directory is on the script's package.path
     // (lua_script_path()): the user the script runs as, when the home is theirs. Empty: root's
     // scripts, "nobody"'s, a card with no such home. Set by core 0 at the start.
-    char home[LUA_HOME_MAX];
+    char home[SCRIPT_HOME_MAX];
     // The time zone when the script started (sos.localdate, sos.localtime, sos.zone; #240):
     // copied from the configuration here, so a change on core 0 meanwhile can't tear the rule
     // core 1 is reading. Empty: UTC.
@@ -67,24 +67,24 @@ typedef struct {
     uint32_t mem_limit;             // bytes the script may allocate
     bool psram;                     // its state in the PSRAM pool (psram.md §6), else SRAM
     const core1_mem_t *mem;         // the block and the arena, the runner's (lua_mem_begin())
-    uint8_t *data;                  // the requests' payload, LUA_REQ_DATA bytes, and the output
-    char *out;                      // ring, LUA_OUT_SIZE: in the block, written by both cores
+    uint8_t *data;                  // the requests' payload, SCRIPT_REQ_DATA bytes, and the output
+    char *out;                      // ring, SCRIPT_OUT_SIZE: in the block, written by both cores
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
     // Interactive prompt, one line at a time: core 0 fills repl_line and repl_reset, then adds one
-    // to repl_seq; core 1 runs the line, sets lua_left's repl_incomplete and then its repl_done to
+    // to repl_seq; core 1 runs the line, sets script_left's repl_incomplete and then its repl_done to
     // the same number.
     volatile uint32_t repl_seq;
     volatile bool repl_quit;        // leave the prompt (core 1 then ends the job)
     bool repl_reset;                // drop the unfinished statement before this line (Ctrl-C)
-    char repl_line[LUA_LINE_MAX + 1];
+    char repl_line[SCRIPT_LINE_MAX + 1];
     // Tab at the prompt (lua/lua_complete.h): with repl_complete set, repl_line is a name being
     // typed, not a line to run. Core 1 writes the names that could finish it into `data` (each
     // ending in NUL: repl_names_len bytes), leaves the statement and everything else alone, and
     // answers as for a line. Core 0 clears repl_complete before it sends a line.
     bool repl_complete;
-} lua_job_t;
+} script_job_t;
 
-extern lua_job_t lua_job;
+extern script_job_t script_job;
 
 // Core 1's: what the script leaves for core 0.
 typedef struct {
@@ -96,21 +96,21 @@ typedef struct {
     char error[256];
     uint32_t mem_peak;
     uint32_t run_ms;
-} lua_left_t;
+} script_left_t;
 
-extern lua_left_t lua_left;
+extern script_left_t script_left;
 
-// lua_kind's `cut` (core/core1.h), on core 0: in lua_host.c.
-void lua_host_cut(const char *why);
+// lua_kind's `cut` (core/core1.h), on core 0: in script_host.c.
+void script_host_cut(const char *why);
 // `core1` and `core1 stop` while a script runs: shown and stopped for its starter and root, and
 // that one runs, and whose, for everyone (script_rights.h).
 struct shell;
-void lua_host_show(struct shell *sh);
-void lua_host_stop(struct shell *sh);
+void script_host_show(struct shell *sh);
+void script_host_stop(struct shell *sh);
 
 // The prompt's line, or its Tab, is with core 1.
-static inline bool lua_repl_busy(void) {
-    return lua_job.repl_seq != lua_left.repl_done;
+static inline bool script_repl_busy(void) {
+    return script_job.repl_seq != script_left.repl_done;
 }
 
 
@@ -132,16 +132,16 @@ typedef enum {
     LR_MKDIR,                       // path
     LR_RENAME,                      // path: from, data: to (NUL-terminated), offset:
                                     // LR_RENAME_* (below; 1: replace a file already at `to`)
-    LR_STAT,                        // path -> data: lua_stat_t (result LUA_REQ_NOT_FOUND: none)
+    LR_STAT,                        // path -> data: script_stat_t (result SCRIPT_REQ_NOT_FOUND: none)
     LR_SAME,                        // path: from, data: to (NUL-terminated) -> result 1 if they
                                     // name one entry, as the card resolves them (#492), else 0
     LR_HASH,                        // offset: step, arg: algorithm (script_hash.h), data/len: key or
                                     // message -> after the last step, data/len: the digest
     LR_REBOOT,                      // data: why (may be empty) -> restarts the board, or an
-                                    // error (up for less than LUA_REBOOT_MIN_S)
+                                    // error (up for less than SCRIPT_REBOOT_MIN_S)
     LR_WALL,                        // data: the message -> result: the shells it went to
-    LR_TIMESYNC,                    // start an NTS sync (at most one per LUA_TIMESYNC_MIN_S)
-    LR_RANDOM,                      // offset: bytes wanted (up to LUA_REQ_DATA) -> data/len
+    LR_TIMESYNC,                    // start an NTS sync (at most one per SCRIPT_TIMESYNC_MIN_S)
+    LR_RANDOM,                      // offset: bytes wanted (up to SCRIPT_REQ_DATA) -> data/len
     // Like LR_HTTP_*, these take a while and are answered from the main loop once done:
     LR_SCAN,                        // -> data: lua_info.h records, a list of {ssid, rssi}
     LR_RESOLVE,                     // path: the name -> data: records {address}
@@ -158,7 +158,7 @@ typedef enum {
     // What is piped into the script (`<command> | lua <file>`, #336): answered only from the
     // script's job step on core 0, where the shell knows it is the command reading the pipe, so
     // this can wait for the command before to write. Ctrl-C answers it at once with an error.
-    LR_STDIN,                       // offset: bytes wanted (1 to LUA_REQ_DATA) -> data/len (len 0:
+    LR_STDIN,                       // offset: bytes wanted (1 to SCRIPT_REQ_DATA) -> data/len (len 0:
                                     // the end, or nothing piped in); result < 0: the input failed
     // A line from the person at the script's shell (sos.input, #1138): asked from the script's
     // job step as a question of that shell, and answered when the person does, so this waits as
@@ -171,7 +171,7 @@ typedef enum {
     // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
     LR_SCREEN,                      // offset: LUA_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
-} lua_req_type_t;
+} script_req_type_t;
 
 // LR_WRITE's offset: one write is a first chunk, then continuations, all on core 1 in a row. The
 // host takes the card a first chunk lands on, and refuses a continuation once it changed: after a
@@ -207,11 +207,11 @@ typedef struct {
 // pieces is not the one that was allowed to run.
 #define SCRIPT_MARK_MODE 0x10000u
 
-// Core 1's: the request. The payload is in lua_job.data.
+// Core 1's: the request. The payload is in script_job.data.
 typedef struct {
     volatile uint32_t seq;          // one more than the last answer's: a request is waiting
-    lua_req_type_t type;
-    char path[LUA_PATH_MAX];
+    script_req_type_t type;
+    char path[SCRIPT_REQ_PATH_MAX];
     uint32_t offset;
     uint64_t place;                 // LR_LIST: the place to go on from (64 bits: fs_dir_tell(),
                                     // over ext4 a hash key)
@@ -220,36 +220,36 @@ typedef struct {
     uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
                                     // starter's read and execute, permissions.md §4)
     uint32_t len;
-} lua_req_t;
+} script_req_t;
 
-extern lua_req_t lua_req;
+extern script_req_t script_req;
 
 // Core 0's: the answer, which it also works in: the request's fields are copied here once, when it
-// is taken up (req_take(), lua_host.c), the path terminated, and those with an answer of
+// is taken up (req_take(), script_host.c), the path terminated, and those with an answer of
 // their own (path, place, arg, mark, len) are changed in place.
 typedef struct {
     volatile uint32_t seq;          // the last request answered
-    lua_req_type_t type;
-    char path[LUA_PATH_MAX + 1];    // or the payload's text (req_text()): a message of a line
+    script_req_type_t type;
+    char path[SCRIPT_REQ_PATH_MAX + 1];    // or the payload's text (req_text()): a message of a line
     uint32_t offset;
     uint64_t place;                 // LR_LIST: the next place
     uint32_t arg;
     script_file_mark_t mark;           // LR_READ: this chunk's mark (script_held_read_id(), #698)
     bool run;
     uint32_t len;
-    int64_t result;                 // < 0: failed (error has why); LUA_REQ_NOT_FOUND: no such file
-    char error[128];                // any message from core 0: see the assert in lua_host.c
-} lua_ans_t;
+    int64_t result;                 // < 0: failed (error has why); SCRIPT_REQ_NOT_FOUND: no such file
+    char error[128];                // any message from core 0: see the assert in script_host.c
+} script_ans_t;
 
-extern lua_ans_t lua_ans;
+extern script_ans_t script_ans;
 
 // LR_READ result when the file or a directory on its path doesn't exist (require tries the next
 // path; any other failure, such as no SD card, stops the search).
-#define LUA_REQ_NOT_FOUND (-2)
+#define SCRIPT_REQ_NOT_FOUND (-2)
 
 // LR_RENAME result with LR_RENAME_REPLACE: the file at `to` was removed, then the rename failed.
 // Neither is at `to` now: a download keeps its .part (#519).
-#define LUA_REQ_RENAME_REMOVED (-3)
+#define SCRIPT_REQ_RENAME_REMOVED (-3)
 
 // LR_STAT's answer. time: seconds since 1970 (the card's timestamps are UTC), 0 included;
 // dated: there is a time (every file and directory has one; the root, given no stat, none).
@@ -258,7 +258,7 @@ typedef struct {
     int64_t time;
     bool dir;
     bool dated;
-} lua_stat_t;
+} script_stat_t;
 
 // LR_LIST packs entries into data as: uint32 size, uint8 is_dir, name, NUL; result = count,
 // len = bytes used. A listing that doesn't fit continues with the place and arg the last answer
@@ -268,7 +268,7 @@ typedef struct {
 // names in lower case.
 
 // The LR_HTTP_READ answer that ends the body (len 0) carries the request's timings in data, then
-// (at data + sizeof(lua_http_stats_t)) the last hop's URL, NUL-terminated (http_url(): the one
+// (at data + sizeof(script_http_stats_t)) the last hop's URL, NUL-terminated (http_url(): the one
 // asked for, or where its redirects led).
 typedef struct {
     uint32_t redirects;             // redirects followed
@@ -284,12 +284,12 @@ typedef struct {
     int64_t cert_not_before, cert_not_after;    // seconds since 1970, 0 if unreadable
     char cert_subject[64];
     char cert_issuer[128];
-} lua_http_stats_t;
+} script_http_stats_t;
 
 // --- output: core 1 writes, core 0 reads -------------------------------------------------------
 
-// The ring is lua_job.out. Bytes put in and taken out since the start: they wrap.
-extern volatile uint32_t lua_out_head;      // core 1's
-extern volatile uint32_t lua_out_tail;      // core 0's
+// The ring is script_job.out. Bytes put in and taken out since the start: they wrap.
+extern volatile uint32_t script_out_head;      // core 1's
+extern volatile uint32_t script_out_tail;      // core 0's
 
 #endif

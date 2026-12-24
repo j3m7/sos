@@ -26,10 +26,10 @@
 #include "files/stage.h"
 #include "hardware/sync.h"
 #include "lua/lua_fp.h"
-#include "lua/lua_host.h"
 #include "net/http.h"
 #include "pico/stdlib.h"
 #include "script/script_health.h"
+#include "script/script_host.h"
 #include "script/script_net.h"
 #include "time/timesync.h"
 
@@ -276,7 +276,7 @@ void stub_shell_gone(void) {
     if (job.fn)
         stub_shell_cancel();
     memset(&ask, 0, sizeof(ask));
-    lua_host_forget(&stub_sh);
+    script_host_forget(&stub_sh);
 }
 
 // --- HTTP and the network ------------------------------------------------------------------------

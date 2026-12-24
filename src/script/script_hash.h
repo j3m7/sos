@@ -3,7 +3,7 @@
 //
 // Core 0's side of sos.hash and sos.hmac: wolfCrypt's hashes, run on core 0 because wolfCrypt
 // allocates through the TLS module's accounting hooks (src/tls/tls.c), which only core 0 may
-// use. One hash or HMAC at a time, streamed in LR_HASH requests (lua_bridge.h). sos.hashfile's
+// use. One hash or HMAC at a time, streamed in LR_HASH requests (script_bridge.h). sos.hashfile's
 // file is read here too (SCRIPT_HASH_FILE), so its bytes never go to core 1.
 
 #ifndef SOS_SCRIPT_HASH_H
@@ -15,10 +15,10 @@
 
 #include "fs/fs.h"
 
-// LR_HASH's steps (lua_req.offset).
+// LR_HASH's steps (script_req.offset).
 enum { SCRIPT_HASH_BEGIN, SCRIPT_HASH_UPDATE, SCRIPT_HASH_FINAL, SCRIPT_HASH_FILE };
 
-// The algorithms (lua_req.arg's low byte), and SCRIPT_HASH_HMAC or-ed in for an HMAC.
+// The algorithms (script_req.arg's low byte), and SCRIPT_HASH_HMAC or-ed in for an HMAC.
 enum { SCRIPT_HASH_SHA1, SCRIPT_HASH_SHA256, SCRIPT_HASH_SHA384, SCRIPT_HASH_SHA512, SCRIPT_HASH_ALGS };
 #define SCRIPT_HASH_HMAC 0x100u
 #define SCRIPT_HASH_MAX 64                 // the longest digest (SHA-512)
