@@ -4,6 +4,9 @@ Lua 5.5 (`lib/lua`) runs on the second core, so a script can compute flat out wi
 the main loop on core 0. Core 1 only computes. Anything that touches the system (the card, the
 log, the clock, a shell) is a request that core 0 answers.
 
+The files that name no language are in `src/script` (its README lists them): `script_held.c`,
+`script_rights.c` and others below.
+
 ```
 core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   interpreter, `sos` library  ──req──►  lua_host_poll(): one request per pass

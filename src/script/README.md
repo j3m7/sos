@@ -11,7 +11,7 @@ request is made once. Nothing here includes a language's own headers.
 | `script_opts.c` | the options before a script: `-p`, `-s`, `-m <size>`; cron's too |
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
 | `script_codec.c` | base64 and hex, on core 1 |
-| `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked on trust of nothing |
+| `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked with every length checked |
 | `script_net.c` | Wi-Fi scan, name lookup and ping |
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
