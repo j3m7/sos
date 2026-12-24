@@ -197,7 +197,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   password, SSH host key, WireGuard key), its settings, and its network rules. Each is kept as two
   identical copies, a sector each, with a checksum. A power cut while saving leaves the state before
   or the new one, and one bad sector loses nothing: the next start writes the bad copy again.
-  `config` shows the records, and `health` checks both copies. They survive reflashing.
+  `health` checks both copies. They survive reflashing.
 - They're stored sealed (AES-256-GCM under keys derived from the board's root secret): the flash
   contents don't show the Wi-Fi password, and a record someone else wrote doesn't load. On an
   open board (no secure boot) the root secret is itself in flash, so this protects nothing yet

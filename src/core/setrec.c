@@ -236,7 +236,7 @@ setrec_saved_t setrec_save_made(const setrec_store_t *store, setrec_make_fn make
     wipe(work + total, SETREC_SECTOR - total);      // the list before may have been longer
     if (!sealed) {
         wipe(work, total);
-        return SETREC_NOT_SAVED;
+        return SETREC_NOT_SEALED;
     }
     put(work + SETREC_OFF_CRC, 4, copy_crc(work, stored));
 

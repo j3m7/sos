@@ -53,8 +53,9 @@ int wolfSSH_MakeEd25519Key(uint8_t *out, uint32_t out_size, uint32_t size) {
     return key_size;
 }
 
-static const char *keys_held_by;            // the check that shuts the gate for new keys
-const char *health_gate(uint32_t gate) { return (gate & HEALTH_GATE_KEYS) ? keys_held_by : NULL; }
+static const char *keys_held_by;            // the check that shuts the gate
+static uint32_t held_gate;
+const char *health_gate(uint32_t gate) { return (gate & held_gate) ? keys_held_by : NULL; }
 const char *health_keys_ready(uint32_t gates) { return health_gate(gates); }
 
 static char last_log[512];
@@ -138,8 +139,9 @@ TEST(a_key_that_cannot_be_stored_is_not_used) {
     CHECK(strstr(last_log, "key generation failed"));
 }
 
-TEST(a_failed_health_check_refuses_a_new_key) {
+static void a_failed_check(uint32_t gate) {
     factory();
+    held_gate = gate;
     owner = true;
     keys_held_by = "trng";
     CHECK(!get() && !keys_made && gave_up());
@@ -150,6 +152,11 @@ TEST(a_failed_health_check_refuses_a_new_key) {
     CHECK_EQ(get(), 1);
     keys_held_by = "trng";                      // a key there is, is used all the same
     CHECK_EQ(get(), 1);
+}
+
+TEST(a_failed_health_check_refuses_a_new_key) {
+    a_failed_check(HEALTH_GATE_KEYS);
+    a_failed_check(HEALTH_GATE_CRYPTO);         // it couldn't be sealed
 }
 
 TEST(on_trial_nothing_is_stored) {

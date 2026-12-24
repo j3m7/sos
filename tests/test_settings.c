@@ -668,6 +668,38 @@ TEST(sealing_keeps_failing) {
     }
 }
 
+static const char *bad_policy(settings_network_t *net, void *arg) {
+    (void)arg;
+    net->policies = 250;
+    return NULL;
+}
+
+// A value that isn't taken makes no owner, and erases nothing.
+TEST(out_of_bounds_makes_no_owner) {
+    setup();
+    CHECK(settings_reset());
+    memset(sector(SETREC_NETWORK, 0), 0x33, 64);                // an earlier owner's
+    restart();
+    unsigned before = writes;
+    CHECK(strstr(settings_set(sd_clock, 0xffff), "bounds"));
+    CHECK(strstr(settings_network_change(bad_policy, NULL), "bounds"));
+    CHECK(writes == before && !settings_has_owner_secret());
+}
+
+// The first save meets a sector that takes nothing: `health` is told.
+TEST(a_first_save_that_cannot_be_written) {
+    setup();
+    CHECK(settings_reset());
+    restart();
+    failing = HEALTH_GATE_CRYPTO;
+    CHECK(settings_set(rtc_offset, 1) && !settings_record_stuck(SETREC_IDENTITY));
+    failing = 0;
+    broken = true;
+    CHECK(settings_set(rtc_offset, 1) && settings_record_stuck(SETREC_IDENTITY));
+    broken = false;
+    CHECK(!settings_set(rtc_offset, 1) && !settings_record_stuck(SETREC_IDENTITY));
+}
+
 // Without the identity the others don't open: that is said, not "nothing saved".
 TEST(unread) {
     for (unsigned newer = 0; newer < 2; newer++) {
@@ -687,7 +719,8 @@ TEST(unread) {
     }
 }
 
-TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread);
+TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread); RUN(out_of_bounds_makes_no_owner);
+          RUN(a_first_save_that_cannot_be_written);
           RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
           RUN(a_password_that_is_not_saved_is_not_asked_for); RUN(a_provisioned_board);

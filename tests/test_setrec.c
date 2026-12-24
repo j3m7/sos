@@ -376,7 +376,7 @@ TEST(sealing_fails) {
     save(5, &how);
     memcpy(before, flash, sizeof(flash));
     seal.random = NULL;
-    CHECK_EQ(save(6, &how), SETREC_NOT_SAVED);
+    CHECK_EQ(save(6, &how), SETREC_NOT_SEALED);
     CHECK(!memcmp(flash, before, sizeof(flash)));
 }
 

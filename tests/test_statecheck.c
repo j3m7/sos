@@ -86,7 +86,7 @@ TEST(config_one_copy_bad) {
 TEST(config_a_record_that_cannot_be_used) {
     statecheck_record_t *rec[] = {&cfg.identity, &cfg.system, &cfg.network};
     static const char *const name[] = {"identity: ", "system: ", "network: "};
-    static const char *const then[] = {"not set up", "not set up", "network is closed"};
+    static const char *const then[] = {"not set up", "not set up", "no tunnel until 'fw reset'"};
     static const struct { setrec_status_t st; setrec_copy_t copy; const char *text; } gone[] = {
         {SETREC_NEWER, SETREC_COPY_NEWER, "newer firmware's, kept"},
         {SETREC_NEWER, SETREC_COPY_GOOD, "newer firmware's, kept"},     // the table said so
@@ -134,6 +134,21 @@ TEST(config_not_set_up) {
     cfg.system.info.copy[1] = SETREC_COPY_EMPTY;
     CHECK_EQ(judged(), HEALTH_WARN);
     CHECK(says("not sealed yet"));
+    for (unsigned i = 0; i < 2; i++) {                  // and it won't be
+        cfg.identity.stuck = i;
+        cfg.system.stuck = !i;
+        CHECK_EQ(judged(), HEALTH_FAIL);
+        CHECK(says("can't be written"));
+    }
+    cfg.system = never();                               // the first save of all
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("identity: can't be written"));
+    fine();
+    cfg.network = never();
+    CHECK_EQ(judged(), HEALTH_PASS);
+    cfg.network.stuck = true;
+    CHECK_EQ(judged(), HEALTH_FAIL);
+    CHECK(says("network: can't be written"));
     fine();                                             // a `setup` cut short
     cfg.system = cfg.network = never();
     CHECK_EQ(judged(), HEALTH_WARN);

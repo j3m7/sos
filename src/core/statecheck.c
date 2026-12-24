@@ -56,9 +56,14 @@ static bool judge_record(const statecheck_record_t *r, const char *name, const c
     }
 }
 
-// A record in use whose other copy isn't the same; stuck: only if it can't be made so.
+// A record in use whose other copy isn't the same; stuck: only if it can't be made so. Or a first
+// save that couldn't be written.
 static bool judge_copies(const statecheck_record_t *r, const char *name, bool stuck,
                          health_result_t *out) {
+    if (stuck && r->stuck && r->status == SETREC_NEVER) {
+        result(out, HEALTH_FAIL, "%s: can't be written; nothing is saved", name);
+        return true;
+    }
     if (r->status != SETREC_OK || (stuck ? !r->stuck : !r->info.unequal))
         return false;
     unsigned bad = r->info.use == 0 ? 1 : 0;
@@ -78,10 +83,15 @@ void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out)
     }
     // Provisioning's, until the first boot has sealed it. The identity comes with the seal.
     if (sys->status == SETREC_OK && sys->info.copy[sys->info.use] == SETREC_COPY_PLAIN) {
-        result(out, HEALTH_WARN, "system: provisioned, not sealed yet (see dmesg)");
+        if (id->stuck || sys->stuck)
+            result(out, HEALTH_FAIL, "system: provisioned, but sealing can't be written (see dmesg)");
+        else
+            result(out, HEALTH_WARN, "system: provisioned, not sealed yet (see dmesg)");
         return;
     }
     if (id->status == SETREC_NEVER) {
+        if (judge_copies(id, "identity", true, out))
+            return;
         if (saved(sys) || saved(net))
             result(out, HEALTH_FAIL, "identity: missing, so nothing else opens; not set up");
         else
@@ -90,7 +100,7 @@ void statecheck_judge_config(const statecheck_config_t *c, health_result_t *out)
     }
     if (judge_record(id, "identity", "not set up", out) ||
         judge_record(sys, "system", "not set up", out) ||
-        judge_record(net, "network", "the network is closed", out) ||
+        judge_record(net, "network", "no tunnel until 'fw reset'", out) ||
         judge_copies(id, "identity", true, out) || judge_copies(sys, "system", true, out) ||
         judge_copies(net, "network", true, out) || judge_copies(id, "identity", false, out) ||
         judge_copies(sys, "system", false, out) || judge_copies(net, "network", false, out))

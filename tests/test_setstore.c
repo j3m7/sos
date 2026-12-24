@@ -204,7 +204,7 @@ TEST(nothing_is_written) {
     CHECK_EQ(save(&how), SETREC_REFUSED);
     cfg.sd_clock = 0;
     have_random = false;                                // it can't be sealed
-    CHECK_EQ(save(&how), SETREC_NOT_SAVED);
+    CHECK_EQ(save(&how), SETREC_NOT_SEALED);
     CHECK_EQ(s.status, SETREC_OK);
     seal.have_key = false;                              // it can't be opened
     CHECK_EQ(boot(NULL), SETREC_UNTRIED);
@@ -257,7 +257,7 @@ TEST(a_sector_goes_bad) {
     CHECK_EQ(boot(NULL), SETREC_NEVER);
     CHECK_EQ(save(&how), SETREC_SAVED);
     have_random = false;
-    CHECK_EQ(save(&how), SETREC_NOT_SAVED);
+    CHECK_EQ(save(&how), SETREC_NOT_SEALED);
     CHECK(!s.stuck);
 }
 

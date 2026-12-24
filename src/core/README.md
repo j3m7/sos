@@ -664,13 +664,12 @@ host's wolfCrypt by `tests/test_selftest.c`).
   in `statecheck.c` (`tests/test_statecheck.c`); `statecheck_board.c` gathers what each reads
   (the `hostkey` and `card` reads are their subsystems': `ssh/hostkey_check.c`,
   `files/card_check.c`, docs/design/build-features.md §4.3):
-  each config slot through `settings_config_slot()` (`config_slot_info()`: kind and sequence
-  number, never contents, with the seal key `settings.c` already holds), what
+  the three settings records through `settings_record_check()` (each copy's state and the revision,
+  never contents, with the seal keys `settings.c` already holds), what
   `rootsource_init()` recorded and the OTP page's soft-lock register, the named OTP rows only
   (CRIT1 0x040-0x047, BOOT_FLAGS1 0x04b-0x04d, the boot key slots 0x080-0x0bf; never the root
   secret's pages) with each boot key row's ECC recomputed from its raw bits and compared with the
-  corrected alias, the failcount sector (`failcount_inspect()`), `hostkey.c`'s digest of the
-  stored page against the page now (the record is never opened), and on the card `/sys/log`,
+  corrected alias, the failcount sector (`failcount_inspect()`), whether there is a host key (`hostkey_health()`), and on the card `/sys/log`,
   `/var/conf/tls` and `/var/conf/tls/roots.pem` (2 KB per step, under `files_hold()`), yielding
   to a card job, a format, a card unmounted by hand and open files (`sdcard_health_state()`,
   `files_busy()`).

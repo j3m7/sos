@@ -34,14 +34,12 @@ void hostkey_init(void) {
     settings_on_owner_gone(owner_gone);
 }
 
+// A new key is random numbers, and is stored sealed: refused while a check holding either gate fails.
+// No host key means no sshd; the console still works.
+#define GATES (HEALTH_GATE_KEYS | HEALTH_GATE_CRYPTO)
+
 static const char *make_new(settings_identity_t *id, void *arg) {
     (void)arg;
-    // A new key is random numbers: refused while a check holding HEALTH_GATE_KEYS fails. No host
-    // key means no sshd; the console still works.
-    if (health_keys_ready(HEALTH_GATE_KEYS)) {
-        refused = true;
-        return "a health check failed (see `health`)";
-    }
     int n = wolfSSH_MakeEd25519Key(id->host_key, sizeof(id->host_key), WOLFSSH_ED25519KEY);
     if (n <= 0 || n > IDENTITY_HOST_KEY_MAX)
         return "key generation failed";
@@ -57,7 +55,7 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
         return true;
     // A refusal lasts only as long as the check fails (the latest result counts): asked again
     // once the gate is open.
-    if (gave_up && refused && !health_gate(HEALTH_GATE_KEYS))
+    if (gave_up && refused && !health_gate(GATES))
         gave_up = refused = false;
     if (gave_up)
         return false;
@@ -70,7 +68,9 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
         said_no_owner = true;
         return false;
     }
-    const char *why = settings_identity_change(make_new, NULL);
+    refused = health_keys_ready(GATES) != NULL;
+    const char *why = refused ? "a health check failed (see `health`)"
+                              : settings_identity_change(make_new, NULL);
     if (why) {
         gave_up = true;                     // a reboot tries again
         held_back = flashop_holding();

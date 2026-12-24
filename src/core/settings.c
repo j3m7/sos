@@ -124,6 +124,8 @@ static void owner_keys(void) {
     static const char system_info[] = "SOS v1 system record key";
     static const char network_info[] = "SOS v1 network record key";
     bool can = have_base && has_owner(&me);
+    keyprov_wipe(system_seal.key, sizeof(system_seal.key));
+    keyprov_wipe(network_seal.key, sizeof(network_seal.key));
     system_seal.have_key = can && keyprov_hkdf(base, sizeof(base), me.owner_secret,
                                                sizeof(me.owner_secret),
                                                (const uint8_t *)system_info,
@@ -222,13 +224,21 @@ void settings_setup_end(void) {
 
 // --- saving --------------------------------------------------------------------------------------
 
+#define OUT_OF_BOUNDS "a value is out of bounds"
+
+// Asked before an owner is made for it, as that erases what an earlier one left.
+static bool fits(const setstore_t *s, const void *rec) {
+    return settab_check(s->table, rec, NULL) == SETTAB_OK;
+}
+
 static const char *write_record(setstore_t *s, const void *rec, bool replace) {
     setrec_save_t h = how(replace);
     save_refused = NULL;
     setrec_saved_t r = setstore_save(s, rec, &h, buf);
     const char *why = r == SETREC_SAVED || r == SETREC_SAVED_ONE ? NULL
-                    : r == SETREC_REFUSED ? "a value is out of bounds"
-                    : save_refused ? refused_by(save_refused) : "writing them to flash failed";
+                    : r == SETREC_REFUSED ? OUT_OF_BOUNDS
+                    : save_refused ? refused_by(save_refused)
+                    : r == SETREC_NOT_SEALED ? "sealing them failed" : "writing them to flash failed";
     if (why)
         log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: %s not saved: %s", s->table->name, why);
     else
@@ -251,6 +261,10 @@ static const char *new_owner(settings_identity_t *id) {
     if (!random_bytes(NULL, id->owner_secret, sizeof(id->owner_secret)) || !has_owner(id)) {
         keyprov_wipe(id->owner_secret, sizeof(id->owner_secret));
         return "no random numbers to make the owner secret with";
+    }
+    if (!fits(&identity_rec, id)) {
+        keyprov_wipe(id->owner_secret, sizeof(id->owner_secret));
+        return OUT_OF_BOUNDS;
     }
     bool ok = setstore_erase(&identity_rec) && setstore_erase(&network_rec);
     if (!provisioned)
@@ -314,6 +328,8 @@ const char *settings_make_owner(void) {
 // Write cfg, for an owner who is made if there is none.
 static const char *save(const sos_config_t *cfg) {
     const char *why = settings_may_save();
+    if (!why && !fits(&system_rec, cfg))
+        why = OUT_OF_BOUNDS;
     if (!why)
         why = settings_make_owner();
     return why ? why : write_record(&system_rec, cfg, replacing);
@@ -601,6 +617,8 @@ static const char *network_change(settings_network_fn fn, void *arg, bool replac
         return why;
     settings_network_t copy = network;          // zero if the record is damaged
     why = fn(&copy, arg);
+    if (!why && !fits(&network_rec, &copy))
+        why = OUT_OF_BOUNDS;
     if (!why)
         why = settings_make_owner();
     if (!why)

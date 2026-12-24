@@ -95,7 +95,8 @@ typedef struct {
 typedef enum {
     SETREC_SAVED,
     SETREC_SAVED_ONE,           // saved, but the other copy couldn't be written: it needs a repair
-    SETREC_NOT_SAVED,           // sealing or writing failed: what counted before still does
+    SETREC_NOT_SAVED,           // writing failed: what counted before still does
+    SETREC_NOT_SEALED,          // sealing failed: nothing was written
     SETREC_REFUSED,             // nothing tried: a malformed or too long list, a record from newer
                                 // firmware, one that couldn't be tried, or a damaged one without
                                 // `replace_damaged`

@@ -49,11 +49,13 @@ setrec_saved_t setstore_save(setstore_t *s, const void *rec, const setrec_save_t
     wipe(buf, SETREC_SECTOR);
     if (r == SETREC_REFUSED)
         return r;
-    // What is there now: a write that failed leaves the copies different, one that couldn't be
-    // sealed doesn't.
     s->info = setrec_inspect(s->store, buf);
-    if (r == SETREC_NOT_SAVED) {
-        s->stuck = s->stuck || s->info.unequal || s->info.status != SETREC_OK;
+    if (r == SETREC_NOT_SEALED) {
+        ;                                   // nothing was written
+    } else if (r == SETREC_NOT_SAVED) {
+        // Not if both hold the state before again.
+        s->stuck = s->stuck || s->info.unequal || s->info.status != SETREC_OK ||
+                   s->info.copy[s->info.use] == SETREC_COPY_PLAIN;
     } else {
         s->status = SETREC_OK;
         s->tag = 0;
