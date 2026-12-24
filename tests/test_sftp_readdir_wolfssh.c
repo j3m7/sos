@@ -144,6 +144,13 @@ static void chmod_path(uint32_t id, const char *path, uint32_t mode) {
     sftp(9, id, b, (size_t)(p - b));                // SETSTAT
 }
 
+static void rename_path(uint32_t id, const char *from, const char *to) {
+    uint8_t b[300];
+    uint8_t *p = putstr(b, from, strlen(from));
+    p = putstr(p, to, strlen(to));
+    sftp(18, id, b, (size_t)(p - b));               // RENAME
+}
+
 static void open_read(uint32_t id, const char *path) {
     uint8_t b[300];
     uint8_t *p = putstr(b, path, strlen(path));
@@ -810,6 +817,52 @@ TEST(a_right_taken_away_hides_the_attributes) {
     sh_end();
 }
 
+// The same for the way to the directory, and for a directory moved from under its name, another
+// one with the same rights now there.
+TEST(a_directory_out_of_reach_or_moved_hides_the_attributes) {
+    for (int moved = 0; moved < 3; moved++) {
+        nmsgs = 0;
+        invalid_once_open = false;
+        sftp_session();
+        opendir(1, "/p/d");
+        readdir(2);
+        if (moved == 2) {
+            rename_path(3, "/p", "/q");
+        } else if (moved) {
+            rename_path(3, "/p/d", "/p/old");
+            rename_path(4, "/p/e", "/p/d");
+        } else {
+            chmod_path(3, "/p", 0600);
+        }
+        readdir(5);
+        sh_begin(SH_LOGGED_IN);
+        sh_server()->sftp_step_cb = step_cb;        // uid 1000
+        static const char *const dirs[] = {"/p", "/p/d", "/p/e"};
+        for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+            CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, dirs[i], 1000, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        for (int i = 0; i < 2 * WOLFSSH_MAX_SFTP_READDIR; i++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/p/d/f%02d.txt", i);
+            CHECK_EQ(fs_mem_put(path, "", 0), FS_OK);
+        }
+        send_all();
+        collect();
+        CHECK_EQ(status_of(3), FX_OK);
+        if (moved == 1)
+            CHECK_EQ(status_of(4), FX_OK);
+        char text[4096];
+        name_text(2, text, sizeof(text));
+        CHECK_EQ(count_of(text, "|flags=15 "), WOLFSSH_MAX_SFTP_READDIR);
+        name_text(5, text, sizeof(text));
+        CHECK_EQ(count_of(text, "|flags=0\n"), WOLFSSH_MAX_SFTP_READDIR);
+        sh_server()->sftp_step_cb = NULL;
+        sh_end();
+    }
+}
+
 // A name whose whole path is past wolfSSH's 256 bytes has its attributes too (its own readdir
 // gave none).
 TEST(a_long_name_has_its_attributes) {
@@ -850,10 +903,10 @@ TEST(a_one_letter_name_at_the_root_lists_as_it_is) {
 }
 
 #ifndef SOS_EXT4_TWIN_TEST
-// An entry costs one read of the directory and no lookup by its path (a reply costs one); a read that fails is a
-// FAILURE, never the end.
-TEST(an_entry_is_looked_up_once_and_a_failed_read_is_no_end) {
-    for (int fails = 0; fails < 2; fails++) {
+// An entry costs one read of the directory and no lookup by its path; a reply costs one lookup,
+// the directory's. A read or a lookup that fails is a FAILURE, never the end or bare names.
+TEST(no_entry_is_looked_up_and_a_failed_read_is_no_end) {
+    for (int fails = 0; fails < 3; fails++) {
         nmsgs = 0;
         sftp_session();
         opendir(1, "/d");
@@ -862,8 +915,10 @@ TEST(an_entry_is_looked_up_once_and_a_failed_read_is_no_end) {
         sh_begin(SH_LOGGED_IN);
         big_dir(FILES);
         unsigned stats = fs_mem_calls(FS_MEM_STAT);
-        if (fails)
+        if (fails == 1)
             fs_mem_fail(FS_MEM_READDIR, WOLFSSH_MAX_SFTP_READDIR + 2, FS_IO);
+        if (fails == 2)
+            fs_mem_fail(FS_MEM_STAT, 2, FS_IO);
         send_all();
         collect();
         CHECK_EQ(names_in(2), WOLFSSH_MAX_SFTP_READDIR);
@@ -888,9 +943,10 @@ TEST_MAIN(
     RUN(names_removed_during_a_listing);
     RUN(a_listing_needs_read_and_search_on_the_directory);
     RUN(a_right_taken_away_hides_the_attributes);
+    RUN(a_directory_out_of_reach_or_moved_hides_the_attributes);
     RUN(a_long_name_has_its_attributes);
     RUN(a_one_letter_name_at_the_root_lists_as_it_is);
 #ifndef SOS_EXT4_TWIN_TEST
-    RUN(an_entry_is_looked_up_once_and_a_failed_read_is_no_end);
+    RUN(no_entry_is_looked_up_and_a_failed_read_is_no_end);
 #endif
 )

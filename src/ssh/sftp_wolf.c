@@ -127,8 +127,8 @@ static int SFTP_SetModeHandle(void *fs, WFD handle, word32 mode) {
 typedef struct {
     fs_dir_t dir;
     fs_stat_t st;                       // the entry last read
-    unsigned unasked;                   // entries still to read before dir_searchable() again
-    bool shown;                         // its last answer
+    unsigned unasked;                   // entries still to read before dir_ask() again
+    bool shown;                         // dir_ask()'s last answer
     char path[];                        // as OPENDIR gave it
 } sftp_dir_t;
 
@@ -196,22 +196,27 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     atr->atime = atr->mtime;
 }
 
-// Whether the session may still search the directory and the way to it, and it is still the one at
-// its path. fs_readdir() doesn't ask: the layer tests a directory's rights when it is opened.
-static bool dir_searchable(sftp_dir_t *d) {
-    const fs_cred_t *who = sftp_fs_cred();
+// d->shown: whether the session may still search the directory and the way to it, and it is still
+// the one at its path. fs_readdir() doesn't ask: the layer tests a directory's rights when it is
+// opened. False when that can't be told (a failed read), which is no answer about the rights.
+static bool dir_ask(sftp_dir_t *d, const fs_cred_t *who) {
     fs_id_t id;
-    if (!who || sftp_fs_stat(d->path, &d->st) != 0 || fs_dir_id(&d->dir, &id) != FS_OK)
+    d->shown = false;
+    fs_err_t err = fs_stat(who, d->path, &d->st);
+    if (sftp_fs_refused(err) || err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR)
+        return true;                    // refused, or moved away
+    if (err != FS_OK || fs_dir_id(&d->dir, &id) != FS_OK)
         return false;
-    return d->st.id.ino == id.ino && d->st.id.gen == id.gen &&
-           fs_access_ok(who, d->st.uid, d->st.gid, d->st.mode, true, FS_ACC_X);
+    d->shown = d->st.id.ino == id.ino && d->st.id.gen == id.gen &&
+               fs_access_ok(who, d->st.uid, d->st.gid, d->st.mode, true, FS_ACC_X);
+    return true;
 }
 
 // A listing's next entry, by wolfSSH's hook: its name and attributes as the one fs_readdir() gave
 // them. wolfsftp.c's own readdir looks each name up again by its path, which costs the Pico 2 W's
 // small block cache several card reads an entry. That lookup also tested the rights again, so
-// that a right taken away hid the attributes in a listing already open: dir_searchable() is asked
-// for it, before the first entry and then once for as many as a reply holds. While it says no,
+// that a right taken away hid the attributes in a listing already open: dir_ask() asks for it
+// before the first entry and then once for as many as a reply holds. While it says no,
 // the names are listed without attributes, as they were.
 //
 // The answers, as the patched wolfsftp.c takes them (wolfsftp-readdir-bound.patch): WS_MEMORY_E
@@ -223,10 +228,12 @@ static int SFTP_Name_readdir(void *fs, WDIR *dir, WS_SFTPNAME *out) {
     (void)fs;
     // A directory opened while the session's login was good is read no further once it isn't:
     // the handle carries no credential of its own, so the session being served is asked again.
-    if (!d || !sftp_fs_cred())
+    const fs_cred_t *who = sftp_fs_cred();
+    if (!d || !who)
         return WS_MEMORY_E;
     if (d->unasked == 0) {
-        d->shown = dir_searchable(d);
+        if (!dir_ask(d, who))
+            return WS_MEMORY_E;
         d->unasked = WOLFSSH_MAX_SFTP_READDIR;
     }
     d->unasked--;
@@ -262,7 +269,8 @@ static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
 }
 
 // STAT and LSTAT. As the FatFs port: "/" (any name under 3 characters that starts with '/', which
-// takes in a one-letter name at the root) is a directory with no size or time, unread. The port's drives ("0:/") went with FatFs: a ':' is a name's byte.
+// takes in a one-letter name at the root) is a directory with no size or time, unread. The port's
+// drives ("0:/") went with FatFs: a ':' is a name's byte.
 static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *atr,
                               byte noFollow, void *heap) {
     int sz = (int)WSTRLEN(fileName);
