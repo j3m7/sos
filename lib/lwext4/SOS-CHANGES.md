@@ -468,7 +468,9 @@ entries. When no other leaf can hold a key between the cursor and the next leaf'
 (`sole`), the steps inside it don't walk the index either. The window is forgotten when its block
 changes: `ext4_trans_set_block_dirty()` calls `ext4_dir_idx_block_changed()`, as does the
 journal's rollback, which copies an older content back; `ext4_mount()` forgets it whatever it
-holds. It is also tied to the directory's inode and generation, and isn't used while writes are
+holds. It is also tied to the directory's inode, its generation (a directory removed and made
+again on the same inode) and its size (one without an index grows by a block without changing its
+others), and only the leaf the cursor's hash leads to can be `sole`. It isn't used while writes are
 refused, since a failed call can leave a cached block changed without marking it. **A new place
 that changes a directory block must go through `ext4_trans_set_block_dirty()`.**
 

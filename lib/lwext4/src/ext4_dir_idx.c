@@ -1506,8 +1506,12 @@ struct dir_after {
  * `base` and `end` (the next leaf's first hash, or 2^32), so the index needn't
  * be walked either. One for all listings: two at once take turns filling it.
  *
- * What it says of a block holds until the block changes:
- * ext4_dir_idx_block_changed() forgets it then, and at a mount. A failed call
+ * What it says of a block holds until the block changes, and `sole` until the
+ * directory grows as well (a directory without an index takes a new block
+ * without changing its others): ext4_dir_idx_block_changed() forgets the
+ * window at the first, its size tells the second, and a mount forgets it too.
+ * Freeing a block doesn't: the directory's generation tells one removed and
+ * made again on the same inode. A failed call
  * may change a cached block without a word, so it isn't used once the card
  * takes no more writes. */
 #define DIR_WIN_MAX 64
@@ -1522,6 +1526,7 @@ static struct {
 	uint64_t lba;
 	uint64_t end;
 	uint32_t dir, gen;		/* the directory */
+	uint64_t size;			/* and its size then */
 	uint32_t b_major, b_minor, b_ino; /* base */
 	bool b_first;			/* base is before every key */
 	bool all, sole, indexed;
@@ -1633,7 +1638,8 @@ static bool dir_win_covers(const struct ext4_inode_ref *ref,
 {
 	if (!dir_win.bdev || dir_win.bdev != ref->fs->bdev ||
 	    dir_win.bdev->write_error || dir_win.dir != ref->index ||
-	    dir_win.gen != ext4_inode_get_generation(ref->inode))
+	    dir_win.gen != ext4_inode_get_generation(ref->inode) ||
+	    dir_win.size != ext4_inode_get_size(&ref->fs->sb, ref->inode))
 		return false;
 	if (!dir_win.b_first &&
 	    (a->first || dir_key_less(a->major, a->minor, a->ino, dir_win.b_major,
@@ -1735,6 +1741,7 @@ static int dir_after_block(struct ext4_inode_ref *ref,
 			dir_win.lba = fblk;
 			dir_win.dir = ref->index;
 			dir_win.gen = ext4_inode_get_generation(ref->inode);
+			dir_win.size = ext4_inode_get_size(&fs->sb, ref->inode);
 			dir_win.b_first = a->first;
 			dir_win.b_major = a->major;
 			dir_win.b_minor = a->minor;
@@ -1808,12 +1815,15 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 		/* No memory is said as such, not as a card error. */
 		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
 	}
+	bool later = false;
 	for (;;) {
 		uint32_t leaf = ext4_dir_dx_entry_get_block(dx_block->position);
-		/* Nothing after the cursor in the leaves before this one: what
-		 * the window gets of it is the directory's next, up to where
-		 * the next leaf starts. */
-		bool sole = !a->found;
+		/* The leaf the cursor's hash leads to holds every key from the
+		 * cursor to where the next leaf starts, and a new one goes
+		 * there too. A later leaf says nothing of the ones passed over
+		 * to reach it, even empty: a file made there changes only them. */
+		bool sole = !later;
+		later = true;
 		r = dir_after_block(ref, &hi, leaf, a);
 		if (r != EOK)
 			break;
