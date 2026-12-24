@@ -154,7 +154,7 @@ it is why the default comes down (§5.2).
   for their largest free block, not only their free bytes.
 - **`-m`'s upper end** stays 8 MB in the parser, but an arena that size can never be had (the
   pool is a little under 8 MB and shared), and an SRAM arena is at most the heap's largest free
-  block above the reserve, less about 10 KB for the script's block: some 80 to 95 KB under the
+  block above the reserve, less about 18 KB for the script's block: some 70 to 90 KB under the
   load of §5.2's figures. A size that doesn't fit is refused at the start with the largest that
   would. `man lua`'s
   `lua -p -m 8M` example goes.
@@ -229,7 +229,9 @@ not in §5.4's section, and formatting is `_vsnprintf_r()`, reached through `CMa
 own code in an emulator over a few hundred thousand conversions chosen to be hard, and 4,528 on
 the board after some 6,000; that is testing, not a proof. On the board every digit was the one
 main prints. Left to step 3: `__assert_func()`, with the panic path it goes to, and clearing the
-pointer to the state (`fp`, which belongs in §5.4's section) when core 1 is reset under a script.
+pointer to the state (`fp`) when core 1 is reset under a script. `fp` and `last_peak` belong in
+§5.4's section, and `lua_fp_peak()`, which follows `fp` on core 0 for a test build's `mem`, then
+checks it like the rest.
 
 ### 5.4 The statics core 1 writes, and what core 0 trusts
 
