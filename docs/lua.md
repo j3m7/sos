@@ -533,7 +533,7 @@ The response also says how long the request took, for scripts that check a serve
 | `tls.longest_step_us` | the longest single wolfSSL call, in microseconds: how long the main loop was held up at most |
 | `tls.heap_peak` | the most heap wolfSSL used at once, in bytes |
 | `tls.dates_unchecked` | always `false` now: while the clock isn't set, `sos.http` over https is refused ("the clock isn't set...") |
-| `tls.cert` | the server's own certificate, once the handshake accepted it: `{subject=, issuer=, not_before=, not_after=}`: its common name, the issuer's name as wolfSSL writes it (`/C=US/O=Let's Encrypt/CN=R11`, cut at 127 characters), and when it's valid from and until, in seconds since 1970 (UTC). Missing if it couldn't be read |
+| `tls.cert` | the server's own certificate, once the handshake accepted it: `{subject=, issuer=, not_before=, not_after=}`: its common name, the issuer's name as wolfSSL writes it (`/C=US/O=Let's Encrypt/CN=R11`, cut at 127 characters; a control character in either name is `?`), and when it's valid from and until, in seconds since 1970 (UTC). Missing if it couldn't be read |
 
 A request that fails returns `nil` and a message, without timings.
 
