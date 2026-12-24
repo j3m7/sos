@@ -958,7 +958,7 @@ static bool serve_net(void) {
     }
     size_t len;
     const char *err;
-    if (!lua_net_serve(lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
+    if (!lua_net_serve((int)lua_ans.type, lua_ans.path, lua_ans.offset, lua_job.data, LUA_REQ_DATA,
                        &len, &err))
         return false;
     if (err)

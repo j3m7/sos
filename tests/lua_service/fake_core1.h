@@ -33,7 +33,7 @@ void fake_core1_print(size_t n);
 void fake_core1_out_head(uint32_t head);
 // The prompt's line, or its Tab, is done; hostile leftovers.
 void fake_core1_line_done(void);
-// Any bytes anywhere in what core 1 may write: its statics, the payload, the ring.
+// Any bytes anywhere in what the two cores share: core 1's statics, the payload, the ring.
 void fake_core1_scribble(void);
 // From now on, one such write at every `every`th barrier core 0 passes (0: none).
 void fake_core1_scribble_at_barriers(unsigned every);

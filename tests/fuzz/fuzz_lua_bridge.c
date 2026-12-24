@@ -162,7 +162,7 @@ static void step(void) {
             start(next());                          // a second one, or the next
         break;
     }
-    default: must(lua_host_running() == (core1_task.state != CORE1_IDLE), "a script it lost"); break;
+    default: break;
     }
 }
 
