@@ -93,6 +93,9 @@ typedef struct fs_backend {
     // be made needs (FS_O_* flags of an open, or one of FS_WANT_*): the test of §4 runs first, so
     // that a caller who may not do it is told FS_ACCES, never FS_BUSY.
     fs_err_t (*key_of)(const fs_cred_t *who, const char *path, unsigned want, fs_key_t *key);
+    // Whether every change is FS_ROFS until the next mount, so that one bound to fail takes no file
+    // from its readers. NULL: never.
+    bool (*read_only)(void);
     // The volume (fs_vol.h, fs_volume()). NULL in a backend without them: then fs_mount() fails
     // with FS_NOCARD's words, fs_format() and fs_volume() say FS_NOCARD with them, and the rest
     // do nothing. kind: what format() makes; format_work: the bytes of work memory it needs;

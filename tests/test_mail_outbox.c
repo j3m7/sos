@@ -205,13 +205,25 @@ TEST(the_draft_is_held_during_the_build) {
     CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);     // the first parse done, the second next
     CHECK_EQ(stub_holders, 2);                          // the draft read, the .eml staged
     fs_file_t f;
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, DRAFT, FS_O_WRITE), FS_BUSY);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, DRAFT), FS_BUSY);
+    CHECK_EQ(fs_open(&f, &FS_USER, DRAFT, FS_O_WRITE), FS_BUSY);     // the same user's editor
+    CHECK_EQ(fs_remove(&FS_USER, DRAFT), FS_BUSY);
     outbox_result_t r = OUTBOX_RUNNING;
     while (r == OUTBOX_RUNNING)
         r = outbox_build_step(b);
     CHECK_EQ(r, OUTBOX_DONE);
     CHECK(!strcmp(env.rcpt[1], "bo@example.org"));
+    outbox_build_end(b);
+    no_holds_left();
+    // Root's change goes ahead (ext4.md §4.3): the build fails, never a message of two halves.
+    free(b);
+    b = malloc(outbox_build_size());
+    CHECK(outbox_build_start(b, &FS_USER, DRAFT, OUT, &o, &env));
+    CHECK_EQ(outbox_build_step(b), OUTBOX_RUNNING);
+    CHECK_EQ(fs_open(&f, &FS_ROOT, DRAFT, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    while ((r = outbox_build_step(b)) == OUTBOX_RUNNING)
+        ;
+    CHECK_EQ(r, OUTBOX_FAILED);
     outbox_build_end(b);
     no_holds_left();
     CHECK_EQ(fs_open(&f, &FS_SYSTEM, DRAFT, FS_O_WRITE), FS_OK);       // free again

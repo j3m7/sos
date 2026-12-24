@@ -195,8 +195,9 @@ Unix's, cut down to what the board has.
   was taken for this note: with no links, one path names one file, nobody can point a name at
   another user's file, and a private directory is private for everything below it.
 - **A file that is open isn't given away.** `chown` of a file someone has open is refused
-  as busy, as a remove or a rename of it is today: otherwise a user who holds a file open
-  to write goes on writing it after root has made it root's.
+  as busy, as a remove or a rename of it is: otherwise a user who holds a file open
+  to write goes on writing it after root has made it root's. Ordinary users who only read it
+  lose it instead ([ext4.md](ext4.md) §4.3).
 - **The mode's owner changes it; root changes owners.** `chmod` is for a file's owner and
   root. `chown` is root's alone: a user can't give a file away, so an owner always means "this
   user made it, or root said so".
