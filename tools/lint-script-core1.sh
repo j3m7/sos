@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Core 1's half of the script mailbox is written in one place, src/script/script_core1.c, whatever the
-# language (docs/design/micropython.md §3.1): no other file of src/ that runs on core 1 names script_req,
+# language (docs/design/micropython.md §3.1): no file of a language (src/lua, src/python) names script_req,
 # script_ans, script_left or script_out_head, nor a request's type (LR_*). script_host.c is core 0's side.
 # Comments count too: they would describe what isn't there.
 #
