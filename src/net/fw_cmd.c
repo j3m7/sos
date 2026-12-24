@@ -46,6 +46,11 @@ void fw_poll(void) {
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "fw: nobody kept the change on trial: it went back");
 }
 
+void fw_forget(void) {
+    fw_live_forget();
+    use();
+}
+
 // --- what it shows -------------------------------------------------------------------------------
 
 static void on_trial(shell_t *sh) {
@@ -149,9 +154,13 @@ static void test(shell_t *sh, int argc, char **argv) {
 // --- changes -------------------------------------------------------------------------------------
 
 // Who is asking. False after saying why not: a change needs somebody who can be locked out, or
-// can't be.
+// can't be, and who is there: a script or `watch` would do it again each time it went back.
 static bool who(shell_t *sh, fw_who_t *w) {
     *w = (fw_who_t){.console = shell_is_console(sh)};
+    if (shell_output_piped(sh)) {
+        failed(sh, "type a change at the prompt: not in a script, a pipe or 'watch'");
+        return false;
+    }
     if (w->console)
         return true;
     uint32_t at;

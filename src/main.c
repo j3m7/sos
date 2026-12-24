@@ -64,8 +64,8 @@
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd.h"
 #endif
-#if SOS_HAVE_WIREGUARD
 #include "net/fw_cmd.h"
+#if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
 #endif
 #if SOS_HAVE_MAIL

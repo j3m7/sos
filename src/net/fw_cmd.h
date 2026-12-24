@@ -12,5 +12,7 @@ extern const shell_cmd_t fw_commands[];
 void fw_help(shell_t *sh);
 // Once a pass of the main loop: a change that is on trial goes back when its time is up.
 void fw_poll(void);
+// Back to the defaults at once: `config reset` made the board nobody's.
+void fw_forget(void);
 
 #endif

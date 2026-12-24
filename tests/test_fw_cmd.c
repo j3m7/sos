@@ -92,14 +92,22 @@ static shell_t root = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t later = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
 static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
+static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
+static shell_t stray = {.io = &ssh_io, .uid = 0, .user = "root"};      // to an address no longer ours
 static uint64_t later_since;
 bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
-    if (sh == &script)
+    if (sh == &script || sh == &console)
         return false;
     *from = 0x0a000009;
-    *to = 0x0a000001;
+    *to = sh == &stray ? 0x0a0000ff : sh == &tunnel ? 0x0a630001 : 0x0a000001;
     *since_us = sh == &later ? later_since : 50 * S;
     return true;
+}
+
+static bool piped;
+bool shell_output_piped(const shell_t *sh) {
+    (void)sh;
+    return piped;
 }
 
 static const char *type(shell_t *sh, const char *line) {
@@ -159,7 +167,44 @@ TEST(rights) {
         FAILS(&alice, roots[i], "needs root");
         if (strcmp(roots[i], "fw del 1"))
             FAILS(&script, roots[i], "only from an SSH session or on the console");
+        if (strcmp(roots[i], "fw del 1"))
+            FAILS(&stray, roots[i], "only from an SSH session or on the console");
     }
+}
+
+// A script's line and watch's: the shell is the caller's own, session and all.
+TEST(not_from_a_script) {
+    reset();
+    SAYS(&root, "fw drop ssh", "In use for 60 s");
+    later_since = now + 1;
+    piped = true;
+    FAILS(&later, "fw keep", "type a change at the prompt");
+    FAILS(&console, "fw keep", "type a change at the prompt");
+    now += 60 * S;
+    fw_poll();
+    FAILS(&root, "fw drop ssh", "type a change at the prompt");
+    FAILS(&console, "fw policy wifi closed", "type a change at the prompt");
+    FAILS(&console, "fw close", "type a change at the prompt");
+    SAYS(&root, "fw", "no rules");
+    SAYS(&root, "fw test ssh from 1.2.3.4", "let in");
+    piped = false;
+}
+
+// Under a closed policy what lets the caller in is a rule: taking it away is a lockout too.
+TEST(deleting_can_lock_out) {
+    reset();
+    SAYS(&root, "fw allow ssh from 10.0.0.0/24", "rule 1 added");
+    SAYS(&root, "fw policy wifi closed", "wifi is closed");
+    SAYS(&root, "fw reject ssh at 1", "In use for 60 s");
+    now += 60 * S;
+    SAYS(&root, "fw del 1", "In use for 60 s");
+    fw_forget();                                        // `config reset`, the trial or not
+    CHECK(used.open[FW_WIFI] && !used.rules);
+    now += 60 * S;
+    went_back = 0;
+    fw_poll();
+    CHECK_EQ(went_back, 0);
+    CHECK(used.open[FW_WIFI] && !used.rules);
 }
 
 TEST(rules_and_places) {
@@ -207,6 +252,9 @@ TEST(would_it_get_in) {
     SAYS(&alice, "fw test udp 99 from 10.1.2.3", "refused, with an answer, by rule 2");
     SAYS(&alice, "fw test tcp 22 from 10.1.2.3 on wg", "by rule 1");
     SAYS(&alice, "fw test proto 47 from 10.1.2.3", "let in");
+    type(&root, "fw drop icmp 13 at 1");
+    SAYS(&alice, "fw test icmp 13 from 10.1.2.3", "by rule 1");
+    SAYS(&alice, "fw test ping from 10.1.2.3", "let in");
     FAILS(&alice, "fw test ssh", "from which address");
     FAILS(&alice, "fw test ssh from 10.0.0.0/8", "from which address");
     FAILS(&alice, "fw test udp from 10.1.2.3", "one at a time");
@@ -243,6 +291,13 @@ TEST(on_trial) {
     SAYS(&console, "fw close", "1 connection closed");
     CHECK_EQ(closing, 1);
     reset();
+    SAYS(&root, "fw drop ssh on wg", "rule 1 added");           // this session came over Wi-Fi
+    reset();
+    SAYS(&tunnel, "fw drop ssh on wg", "In use for 60 s");
+    now += 60 * S + 1;
+    fw_poll();
+    CHECK_EQ(used.rules, 0);
+    went_back = 0;
     SAYS(&root, "fw policy wifi closed", "In use for 60 s");
     now += 60 * S;
     SAYS(&alice, "fw", "wifi       open");              // over, before the main loop saw it
@@ -253,4 +308,4 @@ TEST(on_trial) {
     SAYS(&console, "fw policy wifi closed", "wifi is closed");      // the console isn't filtered
 }
 
-TEST_MAIN(RUN(status); RUN(rights); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);)
+TEST_MAIN(RUN(status); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);)

@@ -518,6 +518,18 @@ TEST(close_ends_what_is_refused_now) {
     CHECK_EQ(fw_in_close(), 1);
     CHECK_EQ(ended, 7);                                 // not the board's own
     tcp_abort(c[3]);
+    // Two at once, and one whose address the board no longer has.
+    policy(true, NULL);
+    visitor(&wifi, US, THEM, 4000);
+    visitor(&wifi, US, THEM + 1, 4000);
+    visitor(&wg, WG_US, WG_THEM, 4000);
+    ip4_addr_t had = *netif_ip4_addr(&wg), mask = *netif_ip4_netmask(&wg), none = {0};
+    wg.ip_addr = (ip_addr_t)IPADDR4_INIT(0);
+    CHECK_EQ(fw_in_interface(0), FW_INTERFACES);
+    CHECK_EQ(fw_in_close(), 1);
+    netif_set_addr(&wg, &had, &mask, &none);
+    policy(false, NULL);
+    CHECK_EQ(fw_in_close(), 2);
 }
 
 static int udp_got;

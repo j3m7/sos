@@ -64,7 +64,8 @@ NOT LOCKING YOURSELF OUT
 
 CONNECTIONS THERE ARE
     A new rule is for new connections. 'fw close' ends those to the board's
-    services that the rules wouldn't let in any more.
+    services that the rules wouldn't let in any more. What a session was still
+    running goes on without it, as when the connection is lost: see 'attach'.
 
 NOTES
     To each interface the board sends at most 20 answers to pings a second,
@@ -75,6 +76,9 @@ NOTES
     the board is there: finding its hardware address (ARP) isn't filtered.
 
     What the board itself sends isn't filtered.
+
+    Changes are typed at the prompt. In a script, a pipe, 'watch' or 'cron'
+    they are refused; 'fw' and 'fw test' work there.
 
     'fw reset' goes back to no rules and both interfaces open.
 

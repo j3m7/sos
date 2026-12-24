@@ -1439,6 +1439,7 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
                           "back at the next boot.\n");
         shell_job_failed(sh);
     }
+    fw_forget();
     wifi_apply_power();
     timesync_apply_cal();               // the RTC goes back to uncalibrated now, not at the next boot
     sensors_temp_offset_changed(old_temp_offset);   // and the chip temperature

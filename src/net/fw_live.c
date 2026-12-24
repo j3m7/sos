@@ -52,6 +52,12 @@ const char *fw_live_keep(const fw_who_t *who, uint64_t now_us) {
     return NULL;
 }
 
+void fw_live_forget(void) {
+    live = fw_live_defaults();
+    started = true;
+    trial = false;
+}
+
 uint64_t fw_live_left(uint64_t now_us) {
     uint64_t gone = now_us - trial_us;
     return trial && gone < FW_TRIAL_US ? FW_TRIAL_US - gone : 0;

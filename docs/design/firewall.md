@@ -168,8 +168,8 @@ out. The search in lwIP's lists is a function it is given.
     fw del 2                            (root)
     fw keep | close | reset             (root)
 
-Changes are taken from the console and from SSH sessions, not from scripts or `cron`: nobody would be
-there to be locked out, or to type `fw keep`. `fw close` ends the connections to the board's services
+Changes are taken from the console and from SSH sessions, not from scripts, `watch` or `cron`: nobody would
+be there to be locked out, or to type `fw keep`. `fw close` ends the connections to the board's services
 that the rules in use wouldn't let in any more, and refuses if one's own is among them.
 
 Saved in the network record (settings-store.md §4): 16 rules of 12 bytes, and 2 bytes of policy for
