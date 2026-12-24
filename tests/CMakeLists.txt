@@ -453,6 +453,16 @@ add_executable(test_core1_tick test_core1_tick.c)
 target_include_directories(test_core1_tick PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_tick COMMAND test_core1_tick)
 
+# src/core/core1_regions.c: core 1's MPU table (docs/design/lua-arena.md §5.5).
+add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_regions COMMAND test_core1_regions)
+
+# src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
+add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
+target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fault_rule COMMAND test_fault_rule)
+
 add_executable(test_polltime test_polltime.c ${SOS_ROOT}/src/core/polltime.c)
 target_include_directories(test_polltime PRIVATE ${SOS_ROOT}/src)
 add_test(NAME polltime COMMAND test_polltime)
@@ -2804,6 +2814,11 @@ add_executable(test_bench test_bench.c ${SOS_ROOT}/src/files/bench.c ${SOS_ROOT}
     ${SOS_ROOT}/src/files/cardid.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_bench PRIVATE sos_ext4_host)
 add_test(NAME bench COMMAND test_bench)
+# What a mount and a listing check of what they read: logs and index nodes written by hand, good
+# and damaged (test_ext4_checks.c).
+add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
+add_test(NAME ext4_checks COMMAND test_ext4_checks)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

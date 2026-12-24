@@ -61,6 +61,10 @@ void lua_fp_end(void) {
     fp = NULL;
 }
 
+void lua_fp_forget(void) {
+    fp = NULL;
+}
+
 size_t lua_fp_peak(void) {
     const lua_fp_t *f = fp;             // core 1's word: looked at before it is followed
     return f && core1_owns(f, sizeof(*f)) ? f->pool.peak : last_peak;

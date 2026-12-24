@@ -100,6 +100,9 @@ typedef struct {
 
 extern lua_left_t lua_left;
 
+// lua_kind's `cut` (core/core1.h), on core 0: in lua_host.c.
+void lua_host_cut(const char *why);
+
 // The prompt's line, or its Tab, is with core 1.
 static inline bool lua_repl_busy(void) {
     return lua_job.repl_seq != lua_left.repl_done;
