@@ -112,8 +112,8 @@ Submission over implicit TLS on 465 (RFC 8314 prefers it to STARTTLS): `EHLO`,
 About as small as protocols get. Pipelining and 8BITMIME aren't needed. Send UTF-8 bodies as
 quoted-printable so any server takes them.
 
-**STARTTLS** (587) would need `tls.c` to start a connection plain and then begin the
-handshake on the same TCP connection: a new `tls_upgrade()` on top of `tls_open_plain()`.
+**STARTTLS** (587) would need `tls.c` to begin the handshake on a TCP connection that has
+already carried a few lines in the clear (how: §10.2).
 This section first said that only Microsoft needs it. iCloud does too: it takes mail only on 587
 (§10, the study of 2026-12-24).
 
@@ -423,11 +423,17 @@ carries something across. So they are two separate things here:
    `tls_open_plain()` upgraded later): the memory check, the clock check, the refusal of IP
    addresses and the loading of the roots all happen before the connect, as today. `tls_read()` and
    `tls_write()` work only in `TLS_READY`, so no caller can use the connection in the clear by
-   mistake.
+   mistake. Three new calls work in `TLS_CLEAR` and nowhere else: one reads, one writes, and
+   `tls_start_tls()` refuses if anything is left in the receive buffer (looked at under the lwIP
+   lock), else begins the handshake. The state counts as opening (`still_opening()`), so the
+   handshake's memory stays reserved and the 20 s limit fires on time, and it gets its own text
+   for that limit (the table in `tls_poll()` is indexed by state).
 2. **A small module, `src/mail/starttls.c`,** runs in that state and holds the whole conversation in
    the clear: wait for `220`, send `EHLO [127.0.0.1]`, look for `STARTTLS`, send `STARTTLS`, wait
    for `220`. Pure C over two callbacks, using the existing reply parser (`smtp_reply.c`). It never
-   gets the account, so it has no password, user name or address to leak.
+   gets the account, so it has no password, user name or address to leak. The two places that
+   wait for the SMTP connection (`smtp_phase()` in `mail_cmd.c`, and `mail_send.c`) step it while
+   the state is `TLS_CLEAR`, through one shared function.
 3. **`smtp.c` starts only once TLS is ready,** as today, and with it the unsealing of the password.
    One change: after an upgrade the server doesn't greet again, so it starts by sending `EHLO`.
    It starts from zero, so nothing the server said in the clear is known to it.
@@ -436,7 +442,8 @@ carries something across. So they are two separate things here:
 
 | Part | Change |
 |---|---|
-| `tls.c`, `tls.h` | the option, the state, reading and writing in it (`plain_read()` and `plain_write()` do that already), its error texts |
+| `tls.c`, `tls.h` | the option, the state, the three calls (`plain_read()` and `plain_write()` do the work already), the error texts |
+| `mail_cmd.c`, `mail_send.c` | step the clear part before the login |
 | `src/mail/starttls.c` | new, about 150 lines |
 | `smtp.c` | start at `EHLO` when the greeting has been had |
 | Account file | a new line `smtp_tls=starttls`, bound to the sealed password like the port. The file's version goes to 4 only for these accounts; a version 3 file stays valid and means TLS from the start, so nobody adds an account again |
@@ -444,7 +451,8 @@ carries something across. So they are two separate things here:
 | `mail accounts`, `mail add`'s and `mail send`'s login | show and use the setting. `mail send` also compares it when it checks that the account hasn't changed since the question |
 | IMAP code | none |
 | Provisioning | none: mail accounts aren't in the provisioning file |
-| `man mail` | the new question, and iCloud's settings |
+| `tls roots add` | none, but it speaks TLS from the start, so it can't fetch the root of a server on 587. The message after an untrusted root must not suggest it with that port: it names the IMAP server instead. That is enough for iCloud (both servers end at the same root, and IMAP is checked first). For a server whose SMTP root is different: `tls roots approve` with a file on the card that holds its root and the roots approved before |
+| Documents | `man mail` (the new question, iCloud's settings), `man tls`, `README.md` (lists STARTTLS as not offered), `src/mail/README.md`, the port question's error text |
 
 Estimates, not measured: about 400 lines with the settings, 2-3 KB of flash, no static RAM. Heap:
 under 1 KB for the clear part (the reply parser's 512-byte line is most of it), freed before the
@@ -462,8 +470,10 @@ Each one is a test (§10.5).
 1. **No fallback.** No `STARTTLS` in the answer, or any reply but `220` to it: the connection is
    closed and the error says so. There is no "try TLS if available" setting and no switch that
    allows a login without TLS.
-2. **Nothing of the user's in the clear.** `EHLO` sends the fixed literal. Today's second try with
-   the From address's domain, for servers that refuse the literal, happens only after TLS.
+2. **Nothing of the user's in the clear.** `EHLO` sends the fixed literal. On 465 a server that
+   refuses the literal gets a second `EHLO` with the From address's domain; in the clear there is
+   no second try, so such a server isn't supported on 587 and the error says why. (The nine
+   services timed in §10.3 took the literal; the others weren't asked with it.)
 3. **What the server sent early is refused.** After the `220` to `STARTTLS` a correct server sends
    nothing until our first TLS message. Any byte left over, in the module's buffer or in the
    connection's receive buffer, ends the connection. Bytes that come a moment later go into the TLS
