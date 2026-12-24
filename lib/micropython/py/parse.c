@@ -1360,6 +1360,10 @@ mp_parse_tree_t mp_parse(mp_lexer_t *lex, mp_parse_input_kind_t input_kind) {
     if (
         lex->tok_kind != MP_TOKEN_END // check we are at the end of the token stream
         || parser.result_stack_top == 0 // check that we got a node (can fail on empty input)
+        // Changed by SOS (SOS-CHANGES.md): without its last newline (the source ends in a
+        // backslash) the expression has no eval_input around it, and would compile as a statement.
+        || (input_kind == MP_PARSE_EVAL_INPUT
+            && !MP_PARSE_NODE_IS_STRUCT_KIND(parser.result_stack[0], RULE_eval_input))
         ) {
     syntax_error:;
         mp_obj_t exc;

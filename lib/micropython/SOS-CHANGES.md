@@ -26,8 +26,9 @@ Each is marked in the code with `Changed by SOS` and this file's name.
 Upstream's interpreter is written for a script that owns the board. In SOS it runs beside the rest,
 so an error in a script must end as an exception. All but the last change below serve that. They were
 found by trial and by reading, on 2026-12-24, and `tests/test_py_run.c` tests them. **They aren't
-proven complete:** more such places are likely. None is offered upstream yet. Drop each when upstream
-has its own.
+proven complete:** more such places are likely. Drop each when upstream has its own; where one is
+known upstream, its issue or pull request is named below (looked up on 2026-12-24). SOS has offered
+none of the others there yet.
 
 ### Stack checks where C code calls itself
 
@@ -54,6 +55,7 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 | `py/objstringio.c` | A write far past the end changes nothing when there is no memory for it; `seek()` and `flush()` on a closed stream are an error |
 | `py/modstruct.c` | Counts and totals have a limit; offsets are compared as sizes, not as pointers |
 | `py/objrange.c` | The length is computed unsigned |
+| `py/sequence.c`, `py/objstr.c` | A slice's step, `center()`'s width and `rsplit()`'s limit are cut to what the sequence needs |
 
 ### Lengths and containers are looked at again after a script's code ran
 
@@ -70,9 +72,42 @@ These had no check, and core 1's stack is 32 KB. Each now raises `RuntimeError`.
 
 | File | Change |
 |---|---|
+| `py/parse.c` | `eval()` of source that ends in a backslash is a `SyntaxError`, not an assert |
+| `py/objtype.c` | `super()` checks its object when it's used; a base's `__init__` from C checks its object |
+| `py/objtype.c`, `py/runtime.c` | A built-in method reached through a script's class checks its object |
+| `py/runtime.c` | `from x import *` takes only a dictionary, and reads `__all__` again after each name |
+| `py/modbuiltins.c`, `py/obj.h`, `py/objcell.c` | `__build_class__()` stores the class only in a cell |
+| `extmod/modre.c` | The match given to `re.sub()`'s function is on the heap, since the function can keep it |
 | `py/objtype.c` | A script's class doesn't inherit its base's C protocol (so `json.load()` refuses a subclass of `StringIO`); a base that isn't made yet isn't handed out |
 | `py/runtime.c` | An operator an integer doesn't have is a `TypeError`, not an assert |
 | `py/modmicropython.c` | `heap_unlock()` undoes only a `heap_lock()` |
+
+### Known upstream
+
+| Change | Upstream |
+|---|---|
+| `__len__()` when an array is filled | #18617, PR #20152 |
+| An array's size | #18620, PR #19222 |
+| Repeating a sequence | #19314, #17925 |
+| `struct`'s total | PR #19189 |
+| Arguments being unpacked | PR #20150 |
+| Sorting a list | #18170, #17941 |
+| Comparing nested containers | PR #20144 |
+| Nested groups in a regular expression | #17720 |
+| A list changed by `count()`, `index()` or a comparison | #19753 |
+| `__int__()` in the middle of an index, or of `struct.pack_into()` | #19754, #19755 |
+| A dictionary changed while two are compared | #18619 |
+| The length of a range | #18144 |
+| A subclass of `StringIO` used as a stream | #10402 |
+| A base that isn't made yet; a built-in method through a script's class | PR #20145 (its code) |
+| `re.sub()`'s match | #19756, PR #20179 (its code) |
+| A slice's step | PR #20141 (its code) |
+| `center()` | PR #20142 (its code) |
+| `rsplit()` | PR #20146 (its code) |
+| `__build_class__()` | PR #20151 (its code) |
+| `super()` whose object was assigned to | #17728 |
+| `from x import *` | #19621 |
+| `eval()` and a last backslash | #17817 |
 
 ### `py/makeversionhdr.py`: the version comes from `UPSTREAM`
 

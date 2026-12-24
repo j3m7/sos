@@ -304,6 +304,28 @@ TEST(classes_of_builtin_types) {
     FAILS("import micropython\nmicropython.heap_unlock()", "RuntimeError: ");
 }
 
+// Reported to MicroPython by others, and fixed here before a release of theirs has it.
+TEST(known_upstream) {
+    PRINTS("import re\nk = []\ndef f(m): k.append(m); return 'x'\nre.sub('a(b)', f, 'abab')\n"
+           "def g(n): return n and g(n - 1)\ng(5)\nprint(k[0].group(1), re.sub('a(b)', r'\\1', 'abab'))", "None bb\n");
+    FAILS("eval('a\\\\\\n')", "SyntaxError: ");
+    FAILS("eval('1\\\\\\n')", "SyntaxError: ");
+    PRINTS("print(eval('1'), eval('2 + 3 # x'), eval('4,\\n\\n'), eval('(5,\\n6)'))", "1 5 (4,) (5, 6)\n");
+    PRINTS("print(__build_class__(lambda: 1, 'C'))", "<class 'C'>\n");
+    PRINTS("print('abc'.center(-5), 'a,b,c'.rsplit(',', 1 << 61), 'a,b,c'.rsplit(',', 1), ''.rsplit(','))",
+           "abc ['a', 'b', 'c'] ['a,b', 'c'] ['']\n");
+    FAILS("import sys\nclass M: pass\nm = M()\nm.__dict__ = 5\nsys.modules['mm'] = m\nfrom mm import *", "TypeError: ");
+    PRINTS("import sys\nclass M: pass\nm = M()\nm.__all__ = ['a', 'b']\nm.a = 1\nm.b = 2\nsys.modules['mm'] = m\n"
+           "from mm import *\nprint(a, b)", "1 2\n");
+    FAILS("import io\nclass F(io.StringIO):\n def __init__(self, n):\n  self = n\n  super().__init__('a')\nF(3)", "TypeError: ");
+    FAILS("import io\nclass F(io.StringIO):\n def __init__(self): self.i = super().__init__\nF.__init__(3)", "TypeError: ");
+    FAILS("class T(str): pass\nT.upper([])", "TypeError: ");
+    PRINTS("class T(str): pass\nprint(T.upper(T('ab')), T('a b').split())", "AB ['a', 'b']\n");
+    PRINTS("class P:\n @classmethod\n def n(c): return c.__name__\n def m(s): return 1\n"
+           "class Q(P):\n @classmethod\n def n(c): return super().n() + '!'\n def m(s): return super().m() + 1\n"
+           "print(Q.n(), Q().m())", "Q! 2\n");
+}
+
 // §6's list, from inside a script.
 TEST(raw_memory_is_out_of_reach) {
     static const char *const modules[] = {"uctypes", "machine", "marshal", "_thread", "asyncio",
@@ -336,4 +358,5 @@ TEST_MAIN(RUN(scripts_run); RUN(endings); RUN(a_stop_gets_through); RUN(nothing_
           RUN(memory_runs_out); RUN(the_stack_runs_out); RUN(the_parse_tree_is_kept);
           RUN(nesting_is_an_error); RUN(sizes_that_do_not_fit); RUN(lengths_are_only_hints);
           RUN(containers_change_in_use); RUN(no_code_inside_a_conversion); RUN(classes_of_builtin_types);
+          RUN(known_upstream);
           RUN(raw_memory_is_out_of_reach);)

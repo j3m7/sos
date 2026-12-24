@@ -823,6 +823,10 @@ static mp_obj_t str_rsplit(size_t n_args, const mp_obj_t *args) {
         // Negative limit means no limit, so delegate to split().
         return mp_obj_str_split(n_args, args);
     }
+    if ((mp_uint_t)splits > len) { // Changed by SOS (SOS-CHANGES.md): upstream's PR #20146
+        // Can't split more times than the length of the string.
+        splits = len;
+    }
 
     mp_int_t org_splits = splits;
     // Preallocate list to the max expected # of elements, as we
@@ -838,6 +842,12 @@ static mp_obj_t str_rsplit(size_t n_args, const mp_obj_t *args) {
 
         if (sep_len == 0) {
             mp_raise_ValueError(MP_ERROR_TEXT("empty separator"));
+        }
+
+        if (splits == 0) {
+            // Nothing to split, which is always the case for an empty string.
+            res->items[0] = mp_obj_new_str_of_type(self_type, s, len);
+            return MP_OBJ_FROM_PTR(res);
         }
 
         const byte *beg = s;
@@ -1068,7 +1078,11 @@ MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(str_rstrip_obj, 1, 2, str_rstrip);
 #if MICROPY_PY_BUILTINS_STR_CENTER
 static mp_obj_t str_center(mp_obj_t str_in, mp_obj_t width_in) {
     GET_STR_DATA_LEN(str_in, str, str_len);
-    mp_uint_t width = mp_obj_get_int(width_in);
+    mp_int_t width_signed = mp_obj_get_int(width_in);
+    if (width_signed <= 0) { // Changed by SOS (SOS-CHANGES.md): upstream's PR #20142
+        return str_in;
+    }
+    mp_uint_t width = (mp_uint_t)width_signed;
 
     #if MICROPY_PY_BUILTINS_STR_UNICODE
     // Get character count (not byte count) for proper Unicode handling
