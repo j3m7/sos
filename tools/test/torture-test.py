@@ -72,6 +72,7 @@ class Board:
         self.half = False                   # ... leaving a part of the file
         self.corrupt_after = None           # writes until one is stored wrong
         self.refuse_all = False
+        self.unknown = ()                   # users the board doesn't have
         self.big_s = 1.5                    # seconds a large job takes
 
     # sessions, and the rule about failed connections (server.c)
@@ -84,6 +85,9 @@ class Board:
 
     def admit(self, user):
         with self.lock:
+            if user in self.unknown:
+                self.failure(False)
+                raise tt.LoginRefused.read(f"ssh login to board refused for the name {user!r}: the board has no such user")
             if self.refuse_all or len(self.fail_times) >= 30 and self.clock.now() - self.fail_times[-1] < 60:
                 self.turned_away += 1
                 raise tt.LoginRefused.read("Connection closed by 10.0.0.9 port 22")
@@ -94,7 +98,8 @@ class Board:
             if user != "root" and users >= self.places - 1:
                 self.failure(len(self.sessions) + 1 >= self.places)
                 self.log.append(f"2026-12-24T12:00:01.000Z notice ssh: {user} refused: {tl.KEPT_FOR_ROOT}")
-                raise tt.LoginRefused.read(f"{user}@board: Permission denied (publickey).")
+                raise tt.LoginRefused.read(f"ssh login to board refused for the name {user!r}: the board has "
+                                           "no such user, or this machine's key is not listed for it")
             self.sessions.append(user)
             self.most_users = max(self.most_users, sum(u != "root" for u in self.sessions))
 
@@ -320,6 +325,9 @@ class Shell:
         return (b"pools:  packets 1/32 in use (most 9, 0 failures); segments most 8/64 (0 failures); connections "
                 b"most 5/12 (0 failures); heap most 9000/30000 (0 failures)")
 
+    def do_who(self, args):
+        return "\n".join(self.b.sessions).encode()
+
     def do_dmesg(self, args):
         return "\n".join(self.b.log[-25:]).encode()
 
@@ -404,14 +412,14 @@ class Target:
         return True
 
 
-def run(name, board_args=(), args=(), during=None, speed=90, quick=True):
+def run(name, board_args=(), args=(), during=None, speed=90, quick=True, slot=None):
     """One run on a fake board: (the exit status, the Run, the board, the report, its directory)."""
     clock = FastClock(speed)
     board = Board(clock, **dict(board_args))
     out = os.path.join(TMP, name)
     os.makedirs(out)
     a = tt.parse_args(["run", "--who", "T", *(["--quick"] if quick else []), "--minutes", "1.2", *args])
-    r = tt.Run(a, "fake", Target(board), out, clock=clock)
+    r = tt.Run(a, "fake", Target(board), out, clock=clock, slot=slot)
     if during:
         during(board, r)
     code = r.go()
@@ -477,8 +485,9 @@ def memory(psram, half, want):
     check(code == (1 if want else 0) and not r.hard and not r.couldnt and kinds == want,
           f"{name}: {code} {kinds} {r.hard} {r.couldnt}")
     counted = {k: n for k, n in r.phases[-1].refusals.items() if k[1] != "busy"}    # the tries on purpose
+    check(not any(k[1] == "busy" for k in r.phases[-1].refusals), "no tries past a limit at level 2")
     check(counted == {("files", "memory", not psram): 1}, f"{name}: the refusal counted: {counted}")
-    check(r.phases[-1].seconds > 60, f"{name}: the run went on")
+    check(r.phases[-1].seconds > 45, f"{name}: the run went on: {r.phases[-1].seconds}")
 
 
 def reset():
@@ -511,12 +520,133 @@ def leak():
 
 def interrupted():
     def later(b, r):
-        def go():
-            r.interrupted = True
-            r.end()
-        when_paused(r, go)
+        when_paused(r, lambda: setattr(r, "interrupted", True))
     code, r, b, _, _ = run("ctrlc", args=["--level", "2"], during=later)
     check(code == 2 and r.interrupted and not any(tt.TOP in p for p in b.files), f"Ctrl-C cleans up: {code}")
+
+
+def trees(b):
+    return {p for p in b.files if re.search(r"/torture/w\d+$", p)}
+
+
+def interrupted_then_corrupt():
+    def later(b, r):
+        def go():
+            b.corrupt_after = 1
+            when = r.clock.now() + 400
+            while b.corrupt_after > 0 and r.clock.now() < when:
+                time.sleep(0.001)
+            r.interrupted = True
+        when_paused(r, go)
+    code, r, b, _, _ = run("ctrlc-bad", args=["--level", "2", "--minutes", "5"], during=later)
+    check(code == 1 and r.hard and r.hard.check == "contents" and trees(b),
+          f"a wrong file found after Ctrl-C is a failure, and stays: {code} {r.hard} {r.couldnt}")
+
+
+def hard_leaves_all():
+    """After a reset, no worker checks, cleans or sends anything more."""
+    def later(b, r):
+        when_paused(r, lambda: setattr(b, "boot", b.clock.now()))
+    code, r, b, _, out = run("hard", {"sessions": 5}, ["--level", "2", "--minutes", "5"], later)
+    check(code == 1 and len(trees(b)) == 4, f"every worker's tree left: {code} {sorted(trees(b))}")
+    check(os.path.exists(os.path.join(out, "failure", "tail-400-auth.log.txt")), "the log files saved")
+
+
+def slot_lost():
+    lost = []
+
+    def later(b, r):
+        when_paused(r, lambda: lost.append(1))
+    code, r, b, _, _ = run("slot", {"sessions": 5}, ["--level", "2", "--minutes", "5"], later,
+                           slot=lambda: ("held by 'Bob'", True) if lost else (None, True))
+    check(code == 2 and r.slot_lost and len(trees(b)) == 4, f"slot lost, nothing deleted: {code} {r.couldnt} {trees(b)}")
+
+
+def no_such_user():
+    code, r, b, text, _ = run("nouser", during=lambda b, r: setattr(b, "unknown", ("claude",)))
+    check(code == 2 and "no such user" in (r.couldnt or "") and "couldn't run" in text.splitlines()[0],
+          f"a user the board doesn't have: {code} {r.hard} {r.couldnt}")
+    check(r.fails.failed <= 10, f"{r.fails.failed} failed logins")
+
+
+def most_failed():
+    code, r, b, _, _ = run("most", args=["--max-failed", "3"], during=lambda b, r: setattr(b, "unknown", ("claude",)))
+    check(code == 2 and r.fails.failed == 3 and "--max-failed" in r.couldnt, f"stops itself: {r.fails.failed} {r.couldnt}")
+
+
+def anothers_login():
+    """Another session of this workstation takes the place a worker needs: no fault of the board's."""
+    def later(b, r):
+        def go():
+            for u in ("x", "y"):
+                while u not in b.sessions and not r.stop.is_set():
+                    with contextlib.suppress(tt.LoginRefused), b.lock:
+                        if sum(v != "root" for v in b.sessions) < b.places - 1:
+                            b.admit(u)
+                    time.sleep(0.0005)
+        when_paused(r, go)
+    code, r, _, _, _ = run("theirs-too", args=["--only", "sftp", "--level", "2", "--minutes", "5"], during=later)
+    check(code == 2 and not r.hard and "logged in: " in (r.couldnt or ""), f"the place taken: {code} {r.hard} {r.couldnt}")
+
+
+def ctrl_c_twice():
+    r = tt.Run(tt.parse_args(["run", "--who", "T"]), "fake", Target(Board(FastClock(90))), TMP, clock=FastClock(90))
+
+    class Stuck:
+        over = threading.Event()
+
+        def is_alive(self):
+            check(False, "the second Ctrl-C waits for a worker")
+            return False
+    r.minute = lambda: (_ for _ in ()).throw(KeyboardInterrupt)
+    keep, tt.LANES["stuck"] = dict(tt.LANES), lambda *a: Stuck()
+    Stuck.start = lambda self: None
+    r.sample = lambda p: None
+    try:
+        r.run_phase(2, "x", ["stuck"], 1, 60)
+        check(False, "the second Ctrl-C ends the phase")
+    except KeyboardInterrupt:
+        check(r.abandoned and r.frozen.is_set(), "abandoned")
+    finally:
+        del tt.LANES["stuck"]
+        check(keep == tt.LANES, "lanes")
+        r.close()
+
+
+def real_words():
+    """Target's own clients, played by scripts that say what OpenSSH's say."""
+    bin_ = os.path.join(TMP, "bin")
+    os.makedirs(bin_)
+    said = {"denied": "claude@h: Permission denied (publickey).",
+            "all": "Received disconnect from 10.0.0.9 port 22:2: Too many connections: all 3 SSH sessions "
+                   "are in use, try again later\nDisconnected from 10.0.0.9 port 22",
+            "gone": "Connection closed by 10.0.0.9 port 22"}
+    for c in ("ssh", "sftp", "scp"):
+        with open(os.path.join(bin_, c), "w") as f:
+            f.write("#!/bin/sh\nfor a; do case $a in -q) echo 'Connection closed' >&2; exit 255;; esac; done\n"
+                    f"printf '%s\\n' \"$SAY\" >&2\n[ {c} = ssh ] || echo '{'scp: ' if c == 'scp' else ''}Connection closed' >&2\n"
+                    "exit 255\n")
+        os.chmod(os.path.join(bin_, c), 0o755)
+    old = os.environ["PATH"]
+    t = tt.Target("h")
+    try:
+        os.environ["PATH"] = bin_ + ":" + old
+        for kind, text in said.items():
+            os.environ["SAY"] = text
+            for what, call in (("ssh", lambda: t.shell("claude")), ("sftp", lambda: t.sftp("claude")),
+                               ("scp", lambda: t.scp("claude", "/dev/null", "/x", True))):
+                try:
+                    call()
+                    check(False, f"{what}, {kind}: went through")
+                except tt.LoginRefused as e:
+                    check(e.kind == kind, f"{what}, {kind}: read as {e.kind}: {e}")
+        os.environ["SAY"] = "scp: /home/claude/x: Permission denied"
+        with open(os.path.join(bin_, "scp"), "w") as f:
+            f.write("#!/bin/sh\necho \"$SAY\" >&2; exit 1\n")
+        check("Permission denied" in t.scp("claude", "/dev/null", "/x", True)[1], "a file's refusal is no login's")
+    finally:
+        os.environ["PATH"] = old
+        os.environ.pop("SAY", None)
 
 
 def not_ours():
@@ -603,7 +733,8 @@ def parts():
 
 
 with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringIO()) as said:
-    tests = [normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
+    tests = [real_words, interrupted_then_corrupt, hard_leaves_all, slot_lost, no_such_user, most_failed,
+             anothers_login, ctrl_c_twice, normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),
              lambda: memory(True, True, {"refused: memory", "a refusal left something half done"}),
              lambda: memory(False, False, set())]

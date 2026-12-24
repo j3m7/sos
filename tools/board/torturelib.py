@@ -44,7 +44,7 @@ class FailCount:
         self.cond = threading.Condition()
         self.times = collections.deque()        # when each failure counted, WEIGHT entries each
         self.under_way = 0
-        self.total = self.most = 0
+        self.failed = self.most = 0             # connections; the most by the count above
 
     def _recent(self):
         edge = self.clock.now() - self.WINDOW
@@ -69,7 +69,7 @@ class FailCount:
             self.under_way -= 1
             if failed:
                 self.times.extend([self.clock.now()] * self.WEIGHT)
-                self.total += self.WEIGHT
+                self.failed += 1
                 self.most = max(self.most, self._recent())
 
 
@@ -288,13 +288,13 @@ class Phase:
         v = [s[key] for s in self.samples + self.pauses if s.get(key) is not None]
         return max(v) if v else None
 
-    def feature_peaks(self):
-        """{feature: (most in the heap, most in PSRAM)} over the readings."""
+    def features(self):
+        """{feature: (most in the heap, most in PSRAM, both together at its peak since boot)}. The
+        first two are of the readings; the board keeps the last itself."""
         r = {}
         for s in self.samples + self.pauses:
-            for n, (a, b, _) in s.get("features", {}).items():
-                x, y = r.get(n, (0, 0))
-                r[n] = (max(x, a), max(y, b))
+            for n, now in s.get("features", {}).items():
+                r[n] = tuple(max(x, y) for x, y in zip(r.get(n, (0, 0, 0)), now))
         return r
 
 
@@ -320,8 +320,8 @@ def room_words(phase):
         return "no reading of the heap"
     parts = [f"one more {n} ({need} KB) " + ("fits" if free >= need * 1024 else "doesn't fit")
              for n, need in NEEDS]
-    return (f"the heap never had less than {kb(free)} free, and its largest free block was never "
-            f"under {kb(block)}. By the total alone, " + ", ".join(parts) + ".")
+    return (f"no reading of the heap showed less than {kb(free)} free, or a largest free block under "
+            f"{kb(block)}; a dip between two readings isn't seen. By the total alone, " + ", ".join(parts) + ".")
 
 
 def report(run):
@@ -337,9 +337,12 @@ def report(run):
             "has no core 1 work and no cron yet.", ""]
     out += ["## Limits found", "", "| Limit | Found |", "|---|---|"]
     out += [f"| {k} | {v} |" for k, v in f["limits"]]
-    out += ["", f"SSH connections that ended without a login: {f['fail_total']} counted, at most "
-            f"{f['fail_most']} in 60 s (the harness stays under {FailCount.LIMIT}; the board "
-            "refuses an address at 30).", ""]
+    out += ["", f"SSH connections that ended without a login: {f['fail_total']} (the run "
+            f"ends itself at {f['max_failed']}). Each counted twice, as the board may, at most {f['fail_most']} "
+            f"in 60 s; the harness stays under {FailCount.LIMIT}, the board refuses an address at 30.",
+            "", "Not told apart: over SFTP the board answers most refusals, memory among them, with a "
+            "plain \"Failure\", listed as an unexpected answer. Memory not given back after a refusal "
+            "shows only at the pauses.", ""]
     if f["failures"]:
         out += ["## Failures", ""] + [f"- **{k}** ({w}): {t}" for k, w, t in f["failures"]] + [""]
     base = {}
@@ -357,7 +360,7 @@ def report(run):
                 rel = f"{one / was * 100:.0f} %" if was and p.level != 1 else "-"
                 out.append(f"| {lane} | {label} | {one:.1f} {unit} | {every:.1f} {unit} | {rel} |")
             out.append("")
-        out += [f"Room: {room_words(p)}", "", "| Reading | Worst |", "|---|---|",
+        out += [f"Room: {room_words(p)}", "", "| Every 30 s and at the pauses | Worst |", "|---|---|",
                 f"| heap free | {kb(p.least('heap_free'))} |",
                 f"| largest free block | {kb(p.least('heap_largest'))} |"]
         if p.least("psram_free") is not None:
@@ -367,11 +370,10 @@ def report(run):
         out += [f"| longest pass | {'-' if longest is None else f'{longest} ms'} |",
                 f"| core 0's stack since boot | {p.most('stack_peak') or '-'} bytes |",
                 f"| lwIP's heap, most since boot | {kb(p.most('lwip_peak'))} |", ""]
-        peaks = sorted(p.feature_peaks().items(), key=lambda x: -sum(x[1]))
-        peaks = [(n, v) for n, v in peaks if sum(v)]
-        if peaks:
-            out += ["Most held by each feature (heap, PSRAM): " + ", ".join(
-                f"{n} {kb(a)}" + (f" + {kb(b)}" if b else "") for n, (a, b) in peaks) + ".", ""]
+        held = sorted(((n, v) for n, v in p.features().items() if v[2]), key=lambda x: -x[1][2])
+        if held:
+            out += ["| Feature | Most in the heap at a reading | Most in PSRAM at a reading | Peak since boot, both |",
+                    "|---|---|---|---|"] + [f"| {n} | {kb(a)} | {kb(b)} | {kb(c)} |" for n, (a, b, c) in held] + [""]
         pools = next((s["pools"] for s in reversed(p.samples) if s.get("pools")), None)
         if pools:
             out += ["lwIP's pools, most used since boot: " + ", ".join(

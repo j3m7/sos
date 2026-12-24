@@ -79,7 +79,8 @@ class LoginRefused(Exception):
     def read(cls, text):
         if ALL_IN_USE_RE.search(text):
             return cls("all", ALL_IN_USE_RE.search(text).group(0))
-        return cls("denied" if "Permission denied" in text else "gone", text.strip()[-300:])
+        denied = "Permission denied" in text or "refused for the name" in text      # boardio.Ssh's words
+        return cls("denied" if denied else "gone", text.strip()[-300:])
 
 
 class Refused(Exception):
@@ -99,15 +100,22 @@ class Unexpected(Exception):
 
 # --- the board ----------------------------------------------------------------------------------
 
+# In place of -q, which hides why a connection was refused.
+SAYS_WHY = ["-o", "LogLevel=ERROR"]
+# What scp says when its connection failed, not a file.
+SCP_NO_LOGIN_RE = re.compile(r"Permission denied \(|^(?:scp: )?(?:kex_|ssh: |lost connection|Received disconnect"
+                             r"|Connection (?:closed|reset|timed out|refused))", re.M)
+
+
 class SftpSession:
     """One `sftp -b -` that stays open, with markers: `!echo` runs here once the commands before it
     are done."""
 
     # What sftp prints of its own; any other line is an error.
-    QUIET_RE = re.compile(r"^(?:sftp> .*|Uploading .*|Fetching .*|Retrieving .*|)$")
+    QUIET_RE = re.compile(r"^(?:sftp> .*|Uploading .*|Fetching .*|Retrieving .*|Connected to .*|)$")
 
     def __init__(self, host, user, extra):
-        self.p = subprocess.Popen(["sftp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+        self.p = subprocess.Popen(["sftp", *SAYS_WHY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                                    *extra, "-b", "-", f"{user}@{host}"], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                                   start_new_session=True)
@@ -115,7 +123,8 @@ class SftpSession:
         try:
             self._mark(30)
         except (boardio.Error, OSError):
-            text = self.buf.decode("utf-8", "replace")
+            self.p.kill()                           # it may have ended with its reason still unread
+            text = (self.buf + self.p.stdout.read()).decode("utf-8", "replace")
             self.kill()
             raise LoginRefused.read(text) from None
 
@@ -198,14 +207,13 @@ class Target:
         args = [source, there + dest] if up else [there + source, dest]
         t0 = time.monotonic()
         try:
-            p = subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            p = subprocess.run(["scp", *SAYS_WHY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                                 *self.extra(user), *args], capture_output=True, text=True,
                                timeout=600, start_new_session=True)
         except subprocess.TimeoutExpired:
             raise boardio.Error("scp: not done in 600 s") from None
         said = p.stderr.strip()
-        if p.returncode and (ALL_IN_USE_RE.search(said) or "Permission denied (" in said or
-                             re.search(r"^(?:kex_|Connection (?:closed|reset)|ssh: connect)", said, re.M)):
+        if p.returncode and (ALL_IN_USE_RE.search(said) or SCP_NO_LOGIN_RE.search(said)):
             raise LoginRefused.read(said)
         return time.monotonic() - t0, said if p.returncode or said else ""
 
@@ -297,8 +305,9 @@ class Worker(threading.Thread):
             self.open()
             self.fresh()
             n = 0
-            while not self.over.is_set():
-                r.gate.pass_through(self)
+            while not self.over.is_set() and not r.stopping():
+                if not r.gate.pass_through(self):
+                    break
                 t0 = r.clock.now()
                 n += 1
                 try:
@@ -309,7 +318,8 @@ class Worker(threading.Thread):
                 except Refused as e:
                     self.turned_away(e)
                 except Unexpected as e:
-                    r.limit("unexpected answer", self.name, str(e))
+                    left = self.left_behind()
+                    r.limit("unexpected answer", self.name, f"{e}" + (f"; it left: {left}" if left else ""))
                     self.recover()
                 self.count(step_s=r.clock.now() - t0, steps=1)
             self.verify()
@@ -323,7 +333,7 @@ class Worker(threading.Thread):
         except (Refused, Unexpected) as e:
             r.end(hard=Hard("recovery", f"{self.name}: {e}"))
         except (boardio.Error, OSError, subprocess.SubprocessError) as e:
-            if not r.stop.is_set():
+            if not r.frozen.is_set():
                 r.end(hard=Hard("session", f"{self.name} ({self.user}): {type(e).__name__}: {e}"))
         except Exception as e:          # a fault of the harness says nothing about the board
             r.end(couldnt=f"{self.name}: {type(e).__name__}: {e}")
@@ -368,6 +378,7 @@ class FileLane(Worker):
         self.session = self.r.connect(self.user, self.r.target.shell)
 
     def line(self, line, ok=None, timeout=180.0):
+        self.r.going()
         out = self.session.run(line, timeout=timeout)
         self.log(f"$ {line} -> {out.strip()[:160]!r}")
         why = refusal(out)
@@ -382,8 +393,8 @@ class FileLane(Worker):
         return classify_shell(out) == "clean"
 
     def fresh(self):
-        self.session.run(f"rm -r {self.path()}", timeout=600)
-        self.session.run(f"rm -r {self.scratch}", timeout=600)
+        self.line(f"rm -r {self.path()}", timeout=600)        # not there the first time
+        self.line(f"rm -r {self.scratch}", timeout=600)
         self.line(f"mkdir {self.path()}", self.clean)
         self.line(f"mkdir {self.scratch}", self.clean)
 
@@ -525,7 +536,6 @@ class FileLane(Worker):
             while not re.search(r"^no background jobs", self.line("jobs"), re.M):
                 if self.r.clock.now() > end:
                     raise Hard("session", f"{self.name}: background jobs still there after 600 s")
-                self.r.stopped()
                 self.r.clock.sleep(0.5)
         finally:
             self.r.jobs.give(got)
@@ -550,8 +560,10 @@ class FileLane(Worker):
         except Refused as e:
             if e.why != "busy":
                 raise
+            token.busy_since = None         # nobody's line has the slot for sure now
             self.log("busy with the token held: once more")
             self.r.clock.sleep(3)
+            token.sent()
             return self.line(line, ok, 1200)
         finally:
             token.busy_since = None
@@ -559,7 +571,7 @@ class FileLane(Worker):
     def archive(self):
         token = self.r.big
         if not token.take():
-            if token.held_for() > 1.0:
+            if self.phase.level >= 3 and token.held_for() > 1.0:     # §7: no tries past a limit below
                 self.without_token()
             else:
                 self.basic()
@@ -640,10 +652,14 @@ class SftpLane(Worker):
 
     def do(self, commands, timeout=900.0, ok=True):
         """Runs sftp commands; returns (seconds, all its lines). ok: any error is unexpected."""
+        self.r.going()
         secs, lines, errors = self.session.run(commands, timeout)
         self.log(f"sftp {' | '.join(commands)} -> {errors[:3]}")
         if ok and errors:
-            raise Unexpected(" | ".join(commands), "\n".join(errors))
+            line, said = " | ".join(commands), "\n".join(errors)
+            if refusal(said):               # the board's SFTP server says most of them as "Failure"
+                raise Refused(refusal(said), line, said)
+            raise Unexpected(line, said)
         return secs, lines
 
     def fresh(self):
@@ -779,13 +795,17 @@ class SftpLane(Worker):
         self.session = None
         self.log(f"client killed while sending {name}")
         self.open()
-        here = os.path.dirname(name)
-        base = os.path.basename(name)
-        left = [(s, n) for isdir, s, n in self.entries(self.path(here)) if not isdir and n.startswith(base)]
-        self.match([f"{n}: {s} bytes, more than the {len(data)} sent" for s, n in left if s > len(data)],
-                   "a killed upload")
-        for _, n in left:
-            self.do([f"rm {self.path((here + '/' if here else '') + n)}"])
+        here, base = os.path.split(name)
+        for n in range(10):             # the board may take a moment to see the client gone
+            self.r.clock.sleep(1.0 + n)
+            left = [(size, f) for isdir, size, f in self.entries(self.path(here))
+                    if not isdir and f.startswith(base)]
+            self.match([f"{f}: {size} bytes, more than the {len(data)} sent"
+                        for size, f in left if size > len(data)], "a killed upload")
+            if not left:
+                break
+            for _, f in left:
+                self.do([f"rm {self.path((here + '/' if here else '') + f)}"], ok=False)
         self.match(self.listing(), "after a killed upload")
         self.count(killed=1)
 
@@ -812,20 +832,20 @@ class Gate:
             self.parked.discard(w)
 
     def pass_through(self, w):
-        self.r.stopped()
-        while True:
+        """False: the run is ending."""
+        while not self.r.stopping():
             with self.lock:
                 if not self.shut:
                     self.parked.discard(w)
-                    return
+                    return True
                 self.parked.add(w)
-            self.r.stopped()
             self.r.clock.sleep(0.2)
+        return False
 
     def close(self):
         """Shuts the gate and waits until every worker is at it; False if the run stopped first."""
         self.shut = True
-        while not self.r.stop.is_set():
+        while not self.r.stopping():
             with self.lock:
                 if self.parked >= self.active:
                     return True
@@ -839,7 +859,7 @@ class Monitor:
     def __init__(self, run):
         self.r, self.lock = run, threading.RLock()
         self.sh = None
-        self.logs = LogReader()
+        self.logs, self.unread = LogReader(), []
         self.base = self.health = None
         self.up = 0
 
@@ -854,12 +874,23 @@ class Monitor:
         self.r.log("monitor", f"# {line}" + ("" if line != "mem" else " -> " + " ".join(out.split())[:900]))
         return out
 
-    def new_log_lines(self, first=False):
-        lines = []
-        for name in LOGS:
-            out = self.ask(f"tail 40 /sys/log/{name}")
-            if not re.match(r"tail: ", out):
-                lines += [f"{name}: {x}" for x in self.logs.new(name, out, first)]
+    def look(self, first=False):
+        """Reads the logs' ends; what is new waits in `unread` for the next reading."""
+        with self.lock:
+            lines = []
+            for name in LOGS:
+                out = self.ask(f"tail 40 /sys/log/{name}")
+                if not re.match(r"tail: ", out):
+                    lines += [f"{name}: {x}" for x in self.logs.new(name, out, first)]
+            self.unread += lines
+        for x in lines:
+            if PENALTY_RE.search(x):
+                raise CouldntRun(f"the board refuses an address for its failed logins: {x}")
+
+    def new_log_lines(self):
+        self.look()
+        with self.lock:
+            lines, self.unread = self.unread, []
         return lines
 
     def baseline(self):
@@ -872,7 +903,7 @@ class Monitor:
                              f"card errors {errors} (is a card mounted?)")
         self.up, self.base, self.health = up, {"mem": mem, "sd": errors, "ro": "read-only" in sd}, rows
         self.fallbacks = mem.get("psram_fallbacks", 0)
-        self.new_log_lines(first=True)
+        self.look(first=True)
         return mem
 
     def read(self, everything=True):
@@ -917,35 +948,41 @@ class Monitor:
                 self.health[name] = "WARN"
                 r.note(f"health: {name} went to WARN")
         lines = self.new_log_lines()
-        self.penalty(lines)                         # logged as a notice: looked for in every line
         for x in lines:
             if LOG_PROBLEM_RE.match(x.split(": ", 1)[1]):
                 r.warnings.append(x)
                 r.log("monitor", f"new in the log: {x}")
         return s
 
-    def penalty(self, lines=None):
-        """Ends the run when the board says it refuses an address for its failed logins: the
+    def penalty(self):
+        """Ends the run if the board says it refuses an address for its failed logins: the
         harness's own failure (§9.1)."""
-        for x in self.new_log_lines() if lines is None else lines:
-            if PENALTY_RE.search(x):
-                raise CouldntRun(f"the board refuses an address for its failed logins: {x}")
+        self.look()
 
-    def save(self, where):
-        """What the board says after a hard failure, before anything restarts it."""
+    def save(self, where, restarted):
+        """What the board says after a hard failure, before anything restarts it again. A board
+        that restarted by itself is waited for: `uptime` then has its crash report."""
         os.makedirs(where, exist_ok=True)
-        for line in ("uptime", "mem", "health", "sd info", "wifi stats", "load", "dmesg"):
+        lines = ["uptime", "mem", "health", "sd info", "wifi stats", "load", "who", "dmesg"]
+        lines += [f"tail 400 /sys/log/{name}" for name in LOGS]
+        fresh = False
+        for line in lines:
             try:
                 text = self.ask(line, 30)
             except (boardio.Error, OSError) as e:
-                try:                                # root's session may be what broke
+                try:
+                    if fresh:
+                        raise CouldntRun("a new session broke as well")
+                    fresh = True                    # root's session may be what broke
                     self.sh.close()
-                    self.sh = self.r.connect("root", self.r.target.shell, tries=2, saving=True)
+                    if restarted or self.r.hard.check == "session":
+                        self.r.wait_up()
+                    self.sh = self.r.connect("root", self.r.target.shell, tries=3, saving=True)
                     text = self.ask(line, 30)
-                except (boardio.Error, OSError, Hard, Stopped, CouldntRun) as again:
-                    self.r.note(f"after the failure, `{line}` couldn't be read: {e}; {again}")
+                except (boardio.Error, OSError, LoginRefused, Hard, Stopped, CouldntRun) as again:
+                    self.r.note(f"after the failure, `{line}` and what follows couldn't be read: {e}; {again}")
                     return
-            with open(os.path.join(where, line.replace(" ", "-") + ".txt"), "w") as f:
+            with open(os.path.join(where, line.replace("/sys/log/", "").replace(" ", "-") + ".txt"), "w") as f:
                 f.write(text + "\n")
 
 
@@ -961,7 +998,9 @@ class Run:
         self.log = Timeline(os.path.join(out, "timeline.log"))
         self.samples = CsvLog(os.path.join(out, "samples.csv"), SAMPLE_COLUMNS)
         self.pauses = CsvLog(os.path.join(out, "pauses.csv"), PAUSE_COLUMNS)
-        self.stop = threading.Event()
+        self.stop = threading.Event()       # the run ends
+        self.frozen = threading.Event()     # ... at once: no worker sends another line
+        self.slot_lost = self.abandoned = False
         self.lock = threading.Lock()
         self.hard = self.couldnt = None
         self.interrupted = False
@@ -987,20 +1026,34 @@ class Run:
 
     # what ends the run, and what it records
     def end(self, hard=None, couldnt=None):
-        """The first reason to stop is the run's."""
+        """Ends the run at once. The first reason is the run's, but wrong contents are the board's
+        failure whatever else went wrong, unless the slot was lost: then it is another's board."""
         with self.lock:
-            if not self.stop.is_set():
-                self.hard, self.couldnt = hard, couldnt
-                self.stop.set()
-        why = hard or couldnt
-        self.log("run", f"stop: {why}")
+            if self.hard is None and hard and (self.couldnt is None or
+                                               hard.check == "contents" and not self.slot_lost):
+                self.hard = hard
+            elif self.hard is None and self.couldnt is None:
+                self.couldnt = couldnt
+            self.frozen.set()
+            self.stop.set()
+        self.log("run", f"stop: {hard or couldnt}")
+
+    def stopping(self):
+        """The run is ending. A first Ctrl-C only sets `interrupted`: a signal handler takes no
+        locks."""
+        return self.interrupted or self.stop.is_set()
+
+    def going(self):
+        """Before every line a worker sends: none after a hard failure or a lost slot."""
+        if self.frozen.is_set():
+            raise Stopped()
 
     def trace(self, who):
         import traceback
         self.log(who, traceback.format_exc())
 
     def stopped(self):
-        if self.stop.is_set():
+        if self.stopping():
             raise Stopped()
 
     def limit(self, what, who, text, once=False):
@@ -1021,31 +1074,64 @@ class Run:
     def connect(self, user, opener, tries=5, saving=False):
         """opener(user), within the count of failed connections. The board may take a moment to
         free the place of a session that just ended, so a refusal is tried again."""
-        stopping = (lambda: False) if saving else self.stop.is_set
         last = None
         for n in range(tries):
             if n:
                 self.clock.sleep(2.0 * n)
-            if not self.fails.begin(stopping):
-                raise Stopped()
-            failed = True
             try:
-                got = opener(user)
-                failed = False
-                return got
+                return self.once(user, opener, saving)
             except LoginRefused as e:
-                failed, last = e.kind != "all", e
-                self.log("run", f"{user}: connection refused ({e.kind}): {e}")
-            finally:
-                self.fails.end(failed)
-        if last.kind == "gone" and self.monitor.sh and not saving:
-            self.monitor.penalty()
-        raise Hard("session", f"{user}: no session after {tries} tries: {last.kind}: {last}")
+                last = e
+                if e.kind == "gone" and self.monitor.base and not saving:
+                    self.monitor.penalty()
+                    self.limit("a connection ended before its login, with no reason given", "run", f"{user}: {e}")
+        text = f"{user}: no session after {tries} tries ({last.kind}): {last}"
+        if self.monitor.base is None or last.kind != "gone":
+            # Refused in the board's own words: another session of this workstation may hold the place.
+            who = "" if self.monitor.base is None or saving else "; logged in: " + self.monitor.ask("who")
+            raise CouldntRun(text + who)
+        raise Hard("session", text)
+
+    def once(self, user, opener, saving=False):
+        """One try at a connection, counted if it ends without a login; ends the run at the most
+        such connections a run may have (--max-failed)."""
+        if not saving:
+            self.going()
+        if not self.fails.begin((lambda: False) if saving else self.frozen.is_set):
+            raise Stopped()
+        failed = True
+        try:
+            got = opener(user)
+            failed = False
+            return got
+        except LoginRefused as e:
+            failed = e.kind != "all"            # the board doesn't count that one
+            self.log("run", f"{user}: connection refused ({e.kind}): {e}")
+            raise
+        finally:
+            self.fails.end(failed)
+            if failed and self.fails.failed >= self.a.max_failed and not saving:
+                raise CouldntRun(f"{self.fails.failed} connections ended without a login: the most "
+                                 "this run may have (--max-failed)")
+
+    def check_slot(self):
+        """The slot is still ours, asked at most once a minute."""
+        now = self.clock.now()
+        if now - self.last_slot < 60:
+            return
+        self.last_slot = now
+        why, answered = self.slot()
+        self.slot_silent = 0 if why is None else self.slot_silent + 1
+        if why and (answered or self.slot_silent >= 4):
+            self.slot_lost = True
+            raise CouldntRun(f"slot: {why}")
 
     # the start
     def prepare(self):
         """Fresh directories, and the files the lanes read, for each user."""
         for u in self.users:
+            self.stopped()
+            self.check_slot()
             home = home_path(u, "", TOP)
             sh = self.connect(u, self.target.shell)
             try:
@@ -1078,6 +1164,7 @@ class Run:
                 raise CouldntRun(f"{u}: the seed files: {errors[:3]}")
 
     def reboot(self):
+        self.check_slot()
         sh = self.connect("root", self.target.shell)
         try:
             out = sh.run("reboot", timeout=15)
@@ -1087,6 +1174,10 @@ class Run:
         finally:
             sh.close()
         self.clock.sleep(8)
+        self.wait_up()
+
+    def wait_up(self):
+        """Until the board's SSH port answers; seeing that costs a failed connection."""
         self.fails.begin()
         failed = True
         try:
@@ -1104,8 +1195,9 @@ class Run:
             while share is None and len(held) < MOST_SESSIONS:
                 u = self.users[len(held) % len(self.users)]
                 self.stopped()
+                self.check_slot()
                 try:
-                    held.append(self.once(u))
+                    held.append(self.once(u, self.target.shell))
                 except LoginRefused as e:
                     if e.kind == "gone":
                         raise CouldntRun(f"looking for the session limit: {e}") from None
@@ -1121,7 +1213,7 @@ class Run:
                 self.limit("the user past the share was refused in other words", "limits",
                            f"the log hasn't {KEPT_FOR_ROOT!r}")
             try:
-                self.once(self.users[0]).close()
+                self.once(self.users[0], self.target.shell).close()
                 self.limit("a session past them all went through", "limits", f"{share} users' and root's held")
                 every = "more than " + str(share + 1)
             except LoginRefused as e:
@@ -1138,21 +1230,6 @@ class Run:
                 s.close()
         self.limits.append(("Detached shells, web server, TLS, cron", "not looked for yet (steps 2 and 3)"))
         self.clock.sleep(2)
-
-    def once(self, user):
-        """One try at a shell, whose refusal is the answer."""
-        if not self.fails.begin(self.stop.is_set):
-            raise Stopped()
-        failed = True
-        try:
-            s = self.target.shell(user)
-            failed = False
-            return s
-        except LoginRefused as e:
-            failed = e.kind != "all"
-            raise
-        finally:
-            self.fails.end(failed)
 
     def find_jobs(self, shells):
         """`tail -f` in the background ([(shell, whose file)], root's shell too). The first shell
@@ -1240,7 +1317,7 @@ class Run:
         sampler.start()
         crew = []
         try:
-            while self.clock.now() < end and not self.stop.is_set():
+            while self.clock.now() < end and not self.stopping():
                 # Every lane has a worker when there are enough; who does what changes each shift.
                 cast = [lanes[i % len(lanes)] for i in range(workers)]
                 rng.shuffle(cast)
@@ -1251,7 +1328,7 @@ class Run:
                     self.gate.enter(w)
                     w.start()
                 over = min(end, self.clock.now() + shift_s)
-                while self.clock.now() < over and not self.stop.is_set():
+                while self.clock.now() < over and not self.stopping():
                     t = self.clock.now()
                     self.clock.sleep(1.0)
                     self.minute()
@@ -1270,16 +1347,21 @@ class Run:
                 else:
                     shift_ends = False
                 t = self.clock.now()
-                self.dismiss(crew)
+                self.dismiss(crew)          # with a last check of each worker's files
                 phase.seconds += self.clock.now() - t
                 shift += 1
                 if shift_ends:
                     break
+        except KeyboardInterrupt:           # the second Ctrl-C: nothing is waited for
+            self.abandoned = True
+            self.frozen.set()
+            raise
         finally:
-            self.dismiss(crew)
             ended.set()
-            while sampler.is_alive():
-                sampler.join(0.1)
+            if not self.abandoned:
+                self.dismiss(crew)
+                while sampler.is_alive():
+                    sampler.join(0.1)
 
     def dismiss(self, crew):
         """Each worker ends its step, checks its files and leaves."""
@@ -1288,15 +1370,17 @@ class Run:
         for w in crew:
             while w.is_alive():
                 w.join(0.1)
-        if crew and not self.stop.is_set():
+                if not self.frozen.is_set():
+                    self.minute()
+        if crew and not self.stopping():
             self.clock.sleep(1)                     # the board frees their places
 
     def sample_loop(self, phase, ended):
-        while not ended.is_set() and not self.stop.is_set():
+        while not ended.is_set() and not self.stopping():
             if not self.gate.shut:
                 self.guard(lambda: self.sample(phase))
             end = self.clock.now() + 30
-            while self.clock.now() < end and not ended.is_set() and not self.stop.is_set():
+            while self.clock.now() < end and not ended.is_set() and not self.stopping():
                 self.clock.sleep(0.5)
 
     def guard(self, what):
@@ -1310,6 +1394,9 @@ class Run:
         except CouldntRun as e:
             self.end(couldnt=str(e))
         except (boardio.Error, OSError) as e:
+            if self.monitor.base is None:           # before the load began
+                self.end(couldnt=f"{type(e).__name__}: {e}")
+                return
             self.end(hard=Hard("session", f"root's: {type(e).__name__}: {e}"))
         except Exception as e:
             self.end(couldnt=f"monitor: {type(e).__name__}: {e}")
@@ -1325,7 +1412,10 @@ class Run:
         """Every lane stopped where it is, its session open, and memory against the first such
         pause (§8.2)."""
         def steps():
-            if not self.gate.close():
+            t = self.clock.now()
+            closed = self.gate.close()
+            phase.seconds += self.clock.now() - t       # the workers were ending their steps
+            if not closed:
                 return
             self.clock.sleep(5 if self.a.quick else 15)
             s = self.monitor.read(everything=False)
@@ -1336,23 +1426,24 @@ class Run:
                              "level": phase.level, "phase": phase.name, **s})
             self.log("run", f"pause {s['label']} ({mix}): {s['heap_used']} in use, largest block "
                             f"{s['heap_largest']}, {s['held_more']:+d} held")
-        if not self.stop.is_set():
+        if not self.stopping():
             self.guard(steps)
         self.gate.shut = False
 
     last_minute = slot_silent = 0
+    last_slot = -1e9
 
     def minute(self):
         """Once a minute: the slot is still ours, and a line on the screen."""
+        try:
+            self.check_slot()
+        except CouldntRun as e:
+            self.end(couldnt=str(e))
+            return
         now = self.clock.now()
         if now - self.last_minute < 60:
             return
         self.last_minute = now
-        why, answered = self.slot()
-        self.slot_silent = 0 if why is None else self.slot_silent + 1
-        if why and (answered or self.slot_silent >= 4):
-            self.end(couldnt=f"slot: {why}")
-            return
         p = self.phase
         s = p.samples[-1] if p.samples else {}
         rates = ", ".join(f"{lane} {label} {every:.0f} {unit}" for lane, label, unit, _, every in p.rates())
@@ -1384,9 +1475,7 @@ class Run:
         try:
             self.guard(steps)
             if self.hard:
-                self.monitor.save(os.path.join(self.out, "failure"))
-            elif self.couldnt and self.couldnt.startswith("slot: "):
-                self.note("the slot isn't ours: nothing was cleaned up on the board")
+                self.monitor.save(os.path.join(self.out, "failure"), self.hard.check == "reset")
             else:
                 self.cleanup()
         except KeyboardInterrupt:
@@ -1407,7 +1496,7 @@ class Run:
         if self.failures:
             return "FAIL", 1
         if self.interrupted:
-            return "stopped early, nothing failed", 2
+            return "stopped early, nothing failed until then", 2
         return "PASS", 0
 
     def facts(self, verdict):
@@ -1417,13 +1506,22 @@ class Run:
         return {"board": self.board, "verdict": verdict, "reason": reason, "image": self.image,
                 "kind": self.kind, "seed": self.seed, "mode": "quick" if self.a.quick else "default",
                 "users": self.users, "began": self.began, "minutes": (self.clock.now() - self.t0) / 60,
-                "load": load, "limits": self.limits, "fail_total": self.fails.total,
+                "load": load, "limits": self.limits, "fail_total": self.fails.failed, "max_failed": self.a.max_failed,
                 "fail_most": self.fails.most, "failures": self.failures, "phases": self.phases,
                 "warnings": self.warnings, "log_missed": self.monitor.logs.missed, "notes": self.notes}
 
     def cleanup(self):
         """The run's directories gone. Its workers have left: root's session does it."""
+        self.last_slot = -1e9
+        try:
+            self.check_slot()
+        except CouldntRun:
+            pass
+        if self.slot_lost or self.slot_silent:
+            self.note("the slot isn't surely ours: nothing was cleaned up on the board")
+            return
         if not self.monitor.sh:
+            self.note("root's session was never open: what was made on the board is still there")
             return
         try:
             for u in self.users:
@@ -1456,6 +1554,8 @@ def parse_args(argv=None):
                    help="users on the board, two or more (default jmartinez,claude)")
     r.add_argument("--seed", default="torture", help="another seed than the fixed one")
     r.add_argument("--out", help="the run's directory (default ~/sos-soak/torture-<board>-<time>)")
+    r.add_argument("--max-failed", type=int, default=10, metavar="N", help="end the run at this many "
+                   "connections that ended without a login (default 10)")
     r.add_argument("--no-reboot", dest="reboot", action="store_false", help="don't restart the board first")
     a = ap.parse_args(argv)
     a.level = a.level or [1, 2]
@@ -1483,11 +1583,10 @@ def main(argv=None):
               slot=lambda: boardio.slot_holder_answer(a.who, board["name"], timeout=20))
 
     def on_sigint(*_):
-        if run.stop.is_set():
+        if run.interrupted or run.stop.is_set():
             raise KeyboardInterrupt
         run.interrupted = True
-        run.end()
-        print("torture: ending after each worker's step (Ctrl-C again: at once)", file=sys.stderr, flush=True)
+        os.write(2, b"torture: ending after each worker's step (Ctrl-C again: at once)\n")
     signal.signal(signal.SIGINT, on_sigint)
     port, console = boardio.console_port(board), None
     if port and os.path.exists(port):
