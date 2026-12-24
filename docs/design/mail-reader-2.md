@@ -56,7 +56,9 @@ name.
   name read back from the card's. That name is for display only: the server's delimiter and
   encoding are not in it. So such a folder opens and reads, but `$` in it and a move to it are
   refused ("not in the server's folder list: sync INBOX first"), INBOX apart, whose name is always
-  known. Folders that hold only folders are left out.
+  known. Where there is a saved list and the folder isn't in it, the server no longer has it: `d`,
+  `s`, `N` and `F` are refused too, since no sync could send them and the card may have the only
+  copy. Folders that hold only folders are left out.
 - **Counts** come from the state files (at most 32 KB each), one folder a step, so the list shows
   at once and fills in. Nothing is counted for a folder that isn't on the card.
 - **Enter** closes the browser and points the open list at the folder: `mailbox_retarget()` reads
@@ -64,11 +66,11 @@ name.
   The cursor goes to the first unread; tags and the limit go. A folder never synced opens empty
   and says "not synced yet: $ syncs <folder>", as today.
 - **`$`** in the browser goes to the folder and syncs it. **Left** and **`q`** go back.
-- **A folder is one thing from then on:** its server name, its Maildir and its state file, worked
-  out once from the saved list's name and delimiter, and handed to the sync, the reply, the change
-  and the move. Today those look the folder up again by its name (`mail_folder_resolve()`), which
-  knows only `/` and `.` as delimiters: a folder of a server that uses `:` would open and then
-  refuse a reply. The typed commands keep that lookup.
+- **From then on the folder goes by its server name**, and the one lookup every command uses
+  (`mail_folder_resolve()`) asks the saved list first: the server's exact name, then the name as
+  shown, each mapped with that folder's own delimiter. It knows only `/` and `.` today, so a
+  folder of a server that uses `:` would open and then refuse a reply. The typed commands find
+  such folders too.
 - Changing folders starts the reader's own notes afresh: the title, the names, the last message
   told of as new (`told_uid`, `told_uv`), the UID being read and the last question.
 - One account at a time, as phase 1: another account is Left to the account list.
@@ -109,23 +111,24 @@ order one change has today:
 It is a job over many passes, where one change is a single call, so between steps the card can go,
 be swapped, or the session can end:
 
-- It holds the card (`files_hold()`), so `sd unmount` waits or refuses, and checks that it is the
-  same card before every step. If it isn't, it stops and writes nothing: a save would put one
-  card's state on another.
+- It holds the card (`files_hold()`), so `sd unmount` refuses, and checks that it is the same card
+  before every step. If it isn't, it stops and writes nothing: a save would put one card's state
+  on another.
 - However it ends (its last file, Ctrl-C, `q`, the session), it does step 3 if the card is the
   same one, frees the state and gives the mail lock back.
 
 A cut after 1 is the case the sync already repairs: the next complete one removes the file of a
 deleted or moved record and takes over a renamed one. A sync that is stopped doesn't get that far,
 and until one does a record can name a file by its old flags. So a change or a read that doesn't
-find the file under its record's name looks for it under the name its flags give now, and takes
-that. The one-message calls become this with one UID. Step 2 is 50 to 70 ms a file on dev-3
-(ext4.md §9, E5), so 50 messages take about 3 s and 500 about 30 s *est.*: a job of the reader's,
-with progress, holding the mail lock throughout. Ctrl-C stops the file work and says that the
-change is made and the next sync cleans up; for flags it does step 3 first. A message that went
-meanwhile is skipped and counted ("11 deleted, 1 was gone"), and so is one the key doesn't apply
-to: `;d`, `;N` and `;F` pass over deleted rows and those not on the card, `;u` over all but
-deleted ones ("3 undeleted, 9 were not deleted").
+find the file under its record's name looks for it under the name its flags gave before this
+change (worked out before anything is marked), and takes that. The one-message calls become this
+with one UID. Step 2 is 50 to 70 ms a file on dev-3 (ext4.md §9, E5), so 50 messages take about 3
+s and 500 about 30 s *est.*: a job of the reader's, with progress, holding the mail lock
+throughout. Ctrl-C stops the file work and says that the change is made and the next sync cleans
+up; for flags it does step 3 first. A message that went meanwhile is skipped and counted ("11
+deleted, 1 was gone"), and so is one the key doesn't apply to: `;d`, `;N` and `;F` pass over
+deleted rows and those not on the card, `;u` over all but deleted ones ("3 undeleted, 9 were not
+deleted").
 
 ## 5. A move that can't be sent
 
