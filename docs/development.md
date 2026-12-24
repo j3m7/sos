@@ -1162,8 +1162,8 @@ fallback; on a healthy board neither appears.
 
 To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
 needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection is
-on in test builds, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
+and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection
+is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
 
 `sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
 ([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:

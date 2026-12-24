@@ -19,7 +19,8 @@ DESCRIPTION
     Root's alone: a user can't give a file away, so a file's owner is
     always whoever made it, or whom root gave it to. A file that is open
     (a running command, an SFTP transfer, the log) is refused ("in use by
-    another command"), as a remove of it is. A name that is no user or
+    another command"), as a remove of it is, unless ordinary users only read
+    it: their command then stops. A name that is no user or
     group is refused before anything is changed. Every change is recorded
     in the log, a line per path.
 

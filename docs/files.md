@@ -75,7 +75,10 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   synced within a second, with no further output needed. A `> file` line isn't slowed by a slow
   SSH client, since nothing goes to the terminal.
 - **Open files are protected:** a file that a running command has open can't be deleted or
-  renamed, and the card can't be formatted or unmounted meanwhile.
+  renamed, and the card can't be formatted or unmounted meanwhile. One exception: root, SOS itself and
+  the file's owner can change, replace or delete a file that other users are only reading. Their
+  command then stops with `the file was changed or removed meanwhile: open it again`, an SFTP
+  download fails, and `more` says that a read failed.
 - A file name with spaces is quoted or escaped, as in a Unix shell: `cat 'my file'`,
   `cp my\ file backup` (QUOTING in `man intro`). Tab doesn't offer such names yet. Files are
   dated with the system clock (UTC), which comes from the RTC or NTS.

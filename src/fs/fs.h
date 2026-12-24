@@ -45,7 +45,7 @@ typedef enum {
     FS_NOMEM,                           // the backend could not allocate
     FS_NOCARD,                          // no card, or none mounted
     FS_STALE,                           // the card changed under the handle, or it is closed
-    FS_REVOKED,                         // a reader of a log file that was rotated, or that yields
+    FS_REVOKED,                         // a reader whose file was taken (ext4.md §4.3)
     FS_CORRUPT,                         // the file system is damaged
     FS_ROFS,                            // over ext4: read-only after an error, until the next
                                         //   mount (decisions 32 and 34)
@@ -302,8 +302,9 @@ fs_err_t fs_set_times(const fs_cred_t *who, const char *path, int64_t mtime);
 // file's) and for root and the system, else FS_ACCES. A mode past 07777 is FS_INVAL; the set-uid
 // and set-gid bits are dropped, and the sticky bit on anything but a directory.
 fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode);
-// A new owner and group for `path`: root's and the system's alone, else FS_ACCES. A file open
-// anywhere is FS_BUSY, as for a remove: its writer would write on into a file not theirs.
+// A new owner and group for `path`: root's and the system's alone, else FS_ACCES. A file that is
+// open is FS_BUSY, as for a remove: its writer would write on into a file not theirs. Ordinary
+// users' readers lose it instead (ext4.md §4.3).
 fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid);
 // The mode a file written under a temporary name (a `.part`, a staged `.new`) takes before it is
 // renamed over `dest` (permissions.md §5): made private (FS_O_PRIVATE) while it is written, it
