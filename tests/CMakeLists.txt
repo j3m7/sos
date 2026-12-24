@@ -1126,6 +1126,13 @@ target_link_options(test_cron_file PRIVATE -Wl,--wrap=fs_open -Wl,--wrap=fs_mkdi
     -Wl,--wrap=fs_rename -Wl,--wrap=fs_remove)
 add_test(NAME cron_file COMMAND test_cron_file)
 
+# src/files/motd.c: the message shown at a login.
+add_executable(test_motd test_motd.c ${SOS_ROOT}/src/files/motd.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+target_include_directories(test_motd PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_motd PRIVATE -Wl,--wrap=fs_open)
+add_test(NAME motd COMMAND test_motd)
+
 # src/time/tzshow.c: times shown to a person in the saved zone (#672), DST changes included.
 add_executable(test_tzshow test_tzshow.c ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
                ${SOS_ROOT}/src/time/timeconv.c)
@@ -3231,6 +3238,7 @@ sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_logreaders_cmds)
 sos_ext4_twin(test_cron_file)
+sos_ext4_twin(test_motd)
 sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
@@ -3374,7 +3382,11 @@ if (TARGET wolfcrypt_host)
         a_job_on_the_volume_of_a_failed_card_is_refused_in_time
         a_raw_job_on_a_failed_card_begins_in_time
         another_card_put_in_after_a_failed_one_mounts
-        a_recovery_that_meets_a_bad_block)
+        a_recovery_that_meets_a_bad_block
+        a_short_wait_does_not_cut_an_open_write
+        a_short_wait_after_a_write_that_never_ends
+        a_short_wait_on_a_card_that_sends_no_data
+        a_short_wait_on_a_card_busy_for_good)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
 endif()

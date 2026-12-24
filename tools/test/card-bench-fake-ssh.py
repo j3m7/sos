@@ -193,7 +193,7 @@ def fmt(inp, st, plain):
 def main():
     inp = Input()
     st = load()
-    out("\nSOS - Small/Secure OS\n\nConnected.\n\nlogged in as root (key test)\n")
+    out("Connected.\n\nlogged in as root (key test)\n")
     prompt()
     while True:
         kind, text = inp.get()
