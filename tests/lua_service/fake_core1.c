@@ -20,6 +20,10 @@
 const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut};
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
+// Core 1's half of the mailbox (script_core1.c's on the board).
+CORE1_STATIC_SCRIPT script_left_t script_left;
+CORE1_STATIC_SCRIPT script_req_t script_req;
+CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
 
 static core1_mem_t memory;
 static const core1_kind_t *kind;
@@ -195,10 +199,11 @@ void fake_core1_scribble(void) {
         return;
     uint8_t *at;
     size_t size;
-    switch (byte() % 4) {
+    switch (byte() % 5) {
     case 0:  at = (uint8_t *)&script_req, size = sizeof(script_req); break;
     case 1:  at = script_job.data, size = SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE; break;
     case 2:  at = (uint8_t *)&script_left, size = sizeof(script_left); break;
+    case 3:  at = (uint8_t *)__core1_script_start; size = (size_t)(__core1_script_end - __core1_script_start); break;
     default: at = (uint8_t *)__core1_lua_start; size = (size_t)(__core1_lua_end - __core1_lua_start); break;
     }
     size_t from = word() % size, n = byte();
