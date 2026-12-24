@@ -444,7 +444,7 @@ void wdog_reboot(void) {
     abort();
 }
 static sos_config_t cfg;
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 
 void stub_reset(void) {
     memset(&stub_sh, 0, sizeof(stub_sh));
