@@ -5,6 +5,7 @@
 
 #include "fake_core1.h"
 
+#include <assert.h>
 #include <string.h>
 
 #include "core/core1.h"
@@ -24,6 +25,8 @@ CORE1_STATIC core1_pulse_t core1_pulse;
 CORE1_STATIC_SCRIPT script_left_t script_left;
 CORE1_STATIC_SCRIPT script_req_t script_req;
 CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+// Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
+CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
 
 static core1_mem_t memory;
 static const core1_kind_t *kind;
@@ -45,6 +48,11 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     (void)arg;
     if (core1_task.state != CORE1_IDLE)
         return "core 1 is running lua";
+    // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()).
+    for (const char *p = __core1_script_start; p < __core1_script_end; p++)
+        assert(!*p);
+    for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)
+        assert(!*p);
     kind = k;
     core1_task.stop = false;
     core1_task.state = CORE1_RUNNING;
