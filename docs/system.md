@@ -205,7 +205,9 @@ without `temp cal` still reads the configuration (and ignores it).
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and
 uses nothing if not. A new store goes below the lowest, so older firmware, which doesn't know
-it, never reads or writes it.
+it, never reads or writes it. The stores are read with `flashlayout_ptr()`, through the uncached
+window that isn't translated (`0x1c000000`), so that an image can find them from an update slot
+([design/ota.md](design/ota.md) §7); never through `XIP_BASE`.
 
 The build checks it too (#412): after every link, `cmake/image-fits.cmake` compares the final
 `sos.bin` (sealed, as `flash` writes it) with the lowest store, the highest
