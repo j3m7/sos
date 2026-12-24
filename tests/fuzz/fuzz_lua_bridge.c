@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Core 0's side of a running Lua script (src/lua/lua_host.c) against a core 1 that writes anything, at
+// any moment: requests of every type with hostile fields, payloads and numbers, output indexes that
+// can't be, and bytes changed under core 0 at each barrier it passes. Everything the service itself is
+// made of is real, over the file layer's card in memory; tests/lua_service has the rest.
+//
+// The input picks a way to start a script, then steps: what core 1 writes, what the shell and the main
+// loop do, in any order. Whatever happened, once core 1 is done the service must collect the script
+// and hold nothing of it any more.
+
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/core1.h"
+#include "core/heaptag.h"
+#include "fs/fs.h"
+#include "fs/fs_mem.h"
+#include "lua/lua_host.h"
+
+#include "fuzz.h"
+#include "lua_service/fake_core1.h"
+#include "lua_service/service_stubs.h"
+
+extern int stub_holders;                    // stub_sdcard_gen.c: files held
+
+static const uint8_t *in;
+static size_t in_left;
+
+static uint8_t next(void) { return fuzz_byte(&in, &in_left); }
+
+static bool source(uint8_t *out, size_t n) {
+    bool any = in_left;
+    for (size_t i = 0; i < n && in_left; i++)
+        out[i] = next();
+    return any;
+}
+
+static void must(bool ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "fuzz_lua_bridge: %s\n", what);
+        abort();
+    }
+}
+
+static bool scheduled;              // the script is root's schedule's: it may reboot the board
+static jmp_buf rebooted;
+
+static void reboot(void) {
+    must(scheduled, "a reboot for a script that may not");
+    longjmp(rebooted, 1);
+}
+
+static void put_file(const char *path, size_t n) {
+    static const char text[] = "print('hello')\nreturn 1\n";
+    fs_file_t f;
+    size_t put;
+    must(fs_open(&f, &FS_SYSTEM, path, FS_O_WRITE | FS_O_CREATE) == FS_OK, "no file");
+    for (; n; n -= n < sizeof(text) ? n : sizeof(text))
+        fs_write(&f, text, n < sizeof(text) ? n : sizeof(text), &put);
+    fs_close(&f);
+    must(fs_set_mode(&FS_SYSTEM, path, 0777) == FS_OK, "no mode");
+}
+
+static void card(void) {
+    fs_mem_reset();
+    fs_mem_set_capacity(1u << 20);
+    fs_init(&fs_mem_backend);
+    fs_mkdir(&FS_SYSTEM, "/d");
+    fs_set_mode(&FS_SYSTEM, "/d", 0777);
+    fs_set_mode(&FS_SYSTEM, "/", 0777);
+    put_file("/f.lua", 9000);
+    put_file("/d/a", 10);
+    put_file("/d/b", 10);
+}
+
+static void command(const char *line) {
+    char words[64], *argv[8];
+    int argc = 0;
+    snprintf(words, sizeof(words), "%s", line);
+    for (char *w = strtok(words, " "); w; w = strtok(NULL, " "))
+        argv[argc++] = w;
+    lua_command(&stub_sh, argc, argv);
+}
+
+static void start(uint8_t how) {
+    bool idle = !lua_host_running();
+    static const char *const lines[] = {"lua -e x", "lua /f.lua a b", "lua", "lua -b /f.lua", "lua -s -m 64K /f.lua"};
+    stub_piped_in = how & 0x40;
+    stub_piped_out = how & 0x80;
+    if (idle)
+        scheduled = how % 6 == 5 && !(how & 8);
+    if (how % 6 < 5) {
+        command(lines[how % 6]);
+    } else {
+        uint32_t handle;
+        lua_host_start_bg("/f.lua", "cron 3", &(lua_opts_t){0}, how & 8 ? 1000 : SHELL_UID_NOBODY,
+                          how & 8 ? "ann" : "", &handle);
+    }
+}
+
+static void answer(uint8_t how) {
+    char line[SHELL_LINE_MAX + 1] = "print(1)";
+    if (how & 4) {
+        memset(line, 'x', SHELL_LINE_MAX);
+        line[SHELL_LINE_MAX] = '\0';
+    }
+    stub_shell_answer(how % 4 == 0 ? NULL : how % 4 == 1 ? SHELL_EOF : line);
+}
+
+static void step(void) {
+    uint8_t what = next();
+    switch (what % 24) {
+    case 0: case 1: lua_host_poll(true); break;
+    case 2:  lua_host_poll(false); break;
+    case 3: case 4: stub_shell_step(); break;
+    case 5: case 6: case 7: case 8: fake_core1_request(next() % 34); break;
+    case 9:  fake_core1_http(); break;
+    case 10: fake_core1_print(next() * 16u); break;
+    case 11: {
+        uint32_t w = 0;
+        source((uint8_t *)&w, sizeof(w));
+        if (what & 0x80)
+            fake_core1_out_head(w);
+        else
+            fake_core1_request_number(w);
+        break;
+    }
+    case 12: fake_core1_scribble(); break;
+    case 13: fake_core1_scribble_at_barriers(next() % 8); break;
+    case 14: fake_core1_line_done(); break;
+    case 15: fake_core1_end(); break;
+    case 16: fake_core1_cut("stopped: core 1 was reset"); break;
+    case 17: stub_shell_cancel(); break;
+    case 18: answer(next()); break;
+    case 19: stub_shell_tab(); break;
+    case 20: {
+        uint8_t b = next();
+        if (b & 0x80)
+            stub_screen_size(1 + b % 60, 1 + next());
+        else
+            stub_screen_key(b);
+        break;
+    }
+    case 21: stub_http_step = next(); break;
+    case 22: {
+        uint8_t b = next();
+        if (b < 64)
+            stub_room = b * 8;
+        else if (b < 128)
+            stub_pass_us(b * 50000u);
+        else if (b < 160)
+            stub_card = b % 3;                      // 0: taken out
+        else if (b < 192)
+            command(b & 1 ? "lua ps" : "lua stop");
+        else if (b < 200)
+            stub_shell_gone();
+        else
+            start(next());                          // a second one, or the next
+        break;
+    }
+    default: must(lua_host_running() == (core1_task.state != CORE1_IDLE), "a script it lost"); break;
+    }
+}
+
+// Core 1 is done with it, and the shell and the main loop go on as they do.
+static void finish(void) {
+    fake_core1_scribble_at_barriers(0);
+    fake_core1_end();
+    stub_piped_in = false;
+    stub_room = 512;
+    stub_card = stub_card ? stub_card : 1;
+    for (int i = 0; i < 200 && (lua_host_running() || stub_held()); i++) {
+        if (stub_shell_question())
+            stub_shell_answer(SHELL_EOF);
+        stub_shell_step();
+        lua_host_poll(true);
+        stub_pass_us(50000);
+    }
+    must(!lua_host_running(), "a script that ended isn't collected");
+    must(stub_held() == 0, "something of an ended script is still held");
+    must(stub_holders == 0, "a file is still held");
+    must(heap_tag_used(HEAP_LUA) == 0 && heap_tag_used(HEAP_HTTP) == 0 && heap_tag_used(HEAP_EDIT) == 0,
+         "memory of an ended script is still held");
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    in = data;
+    in_left = size;
+    stub_reset();
+    card();
+    fake_core1_reset(source);
+    stub_reboot = reboot;
+    if (setjmp(rebooted)) {
+        fake_core1_forget_request();
+    } else {
+        start(next());
+        for (int i = 0; i < 400 && in_left; i++)
+            step();
+    }
+    finish();
+    return 0;
+}

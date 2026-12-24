@@ -11,6 +11,7 @@
 
 import base64
 import os
+import re
 import struct
 import subprocess
 import tempfile
@@ -974,7 +975,94 @@ def lua_la():
           call("mv", 6, [7, 3, 1, *one, *five, *five, 0]))
 
 
+def lua_bridge():
+    # fuzz_lua_bridge's input: how the script starts, then steps: [what] and what step() and the
+    # fake core 1 (tests/lua_service) read for each. A length up to 4 is itself, 6 a whole payload.
+    with open(os.path.join(HERE, "../../src/lua/lua_bridge.h")) as f:
+        src = re.sub(r"//.*", "", f.read())
+    types = re.findall(r"\bLR_(\w+)", src[src.index("typedef enum"):src.index("} lua_req_type_t")])
+    paths = {"/f.lua": 0, "/d": 1, "/d/a": 2, "/new": 3}
+
+    def req(type_, path="/f.lua", off=0, size=0, arg=0, data=b"\6", run=0):
+        return bytes([5, types.index(type_), paths[path], off, size, arg, 0, run]) + data
+
+    def raw(b):                                     # a payload of these bytes
+        return bytes([200 + len(b)]) + b
+
+    def screen(op, **k):
+        return req("SCREEN", off=op, **k)
+
+    def out(n):                                     # 16 * n bytes of output
+        return bytes([10, n])
+
+    def jump(n):                                    # the request's number
+        return bytes([11]) + struct.pack("<I", n)
+
+    def head(n):                                    # the output's index
+        return bytes([131]) + struct.pack("<I", n)
+
+    def key(k):
+        return bytes([20, k])
+
+    def http_step(n):
+        return bytes([21, n])
+
+    poll, shell, line_done, end, cut, ctrl_c, tab = (bytes([n]) for n in (0, 3, 14, 15, 16, 17, 19))
+    both, http_ask, size = poll + shell, bytes([9, 0, 4]), bytes([20, 0x80 | 24, 79])
+    nobody, eof, line, long_line = (bytes([18, n]) for n in (0, 1, 2, 6))
+    no_room, late, other_card, lua_stop, gone = (bytes([22, n]) for n in (0, 120, 130, 160, 195))
+    text, code, prompt, background, schedule, user, piped = (
+        bytes([n]) for n in (0, 1, 2, 3, 5, 0x0d, 0x41))
+    word, opened = raw(b"hello"), code + shell + screen(1) + shell * 2 + size + shell * 2
+    draw = raw(b"\3\1\0\2\0" b"\0\0\6\0\0\1\1hey" b"\1\0\3\0two")
+    for name, data in {
+        "screen": opened + screen(2, size=6, data=draw) + shell * 2 + key(97) + screen(3, arg=9) +
+                  shell * 2 + out(3) + shell + size + screen(3, arg=1) + shell * 2 + screen(4) +
+                  shell * 3 + end + shell,
+        "screen-ctrl-c": opened + screen(3, arg=9) + shell + ctrl_c + shell * 2,
+        "screen-ends-open": opened + end + shell * 2,
+        "http": code + http_step(2) + http_ask + both * 2 + (req("HTTP_READ") + both) * 3 +
+                http_step(31) + req("HTTP_READ") + both + end + both,
+        "http-ends-open": code + http_step(2) + http_ask + both + req("HTTP_READ") + both + end + both,
+        "http-cut-unanswered": code + http_step(0) + http_ask + both + cut + both,
+        "http-shell-gone": code + http_step(2) + http_ask + both + gone + both,
+        "files": code + b"".join(r + both for r in (
+            req("READ", size=6, run=1), req("READ", off=6, size=6), req("WRITE", "/new", 0, 4, data=word),
+            req("WRITE", "/new", 1, 4, data=word), req("STAT", "/new"), req("LIST", "/d"),
+            req("DIR_CLOSE", "/d"), req("RENAME", "/new", 1, data=b"\2"), req("SAME", "/d/a", data=b"\2"),
+            req("REMOVE", "/d/a"), req("MKDIR", "/new"), req("REMOVE", "/new"))) + end + both,
+        "files-end-held": code + req("READ", size=6) + both + end + both,
+        "files-cut-held": background + req("LIST", "/d") + poll + cut + poll,
+        "files-shell-gone": code + req("WRITE", "/new", 0, 4, data=word) + both + gone +
+                            req("WRITE", "/new", 1, 4, data=word) + both + end,
+        "card-changed": code + req("READ", size=6) + both + other_card + req("READ", off=6, size=6) +
+                        both + req("WRITE", "/new", 1, 4, data=word) + both + end + both,
+        "hash": code + b"".join(req("HASH", off=n, size=4, arg=1, data=word) + both
+                                for n in range(5)) + end + both,
+        "number-again": code + req("RANDOM", off=4) + both + (jump(1) + both) * 2 +
+                        jump(0x80000000) + both + end + both,
+        "output-index": code + out(40) + shell + head(0xffffffff) + both + head(0) + both + end + both,
+        "prompt": prompt + line + both + line_done + shell + long_line + shell + line_done + shell +
+                  tab + b"\1\0\0\0\2" + line + shell + line_done + shell + nobody + shell + eof + both,
+        "prompt-stopped": prompt + line + shell + lua_stop + poll + line_done + end + poll,
+        "input": code + shell + req("INPUT") + both + line + both + req("INPUT") + both + nobody +
+                 both + end + both,
+        "input-stopped": code + shell + req("INPUT") + both + lua_stop + poll + end + poll,
+        "stdin": piped + shell + (req("STDIN", off=4) + both * 2) * 4 + end + both,
+        "schedule": schedule + req("LOG", data=word) + poll + out(9) + poll + req("INFO") + poll +
+                    b"".join(req(t) + poll * 2 for t in ("RESOLVE", "SCAN", "PING")) +
+                    req("REBOOT") + poll,
+        "user-schedule": user + req("REBOOT") + poll + req("INFO", off=2) + poll + out(9) + end + poll,
+        "wall-time": text + req("WALL", data=word) + both + req("TIME") + both +
+                     (req("TIMESYNC") + both) * 2 + end + both,
+        "stop-output-stalled": code + shell + out(120) + no_room + lua_stop + end + late + poll * 2 +
+                               shell,
+        "changed-underneath": code + bytes([13, 1]) + (req("LIST", "/d") + both) * 3 + end + both,
+    }.items():
+        write("lua_bridge", name, data)
+
+
 for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,
           tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
-          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la):
+          mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge):
     f()
