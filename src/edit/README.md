@@ -166,7 +166,9 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
   asked and a search goes on.
 - **The setters** (`list_set_status()`, `list_message()`, `list_set_empty()`,
   `list_set_log_waiting()`) start a frame only when what is shown changes, so a program can set
-  its words at every step without the screen's rows being read again.
+  its words at every step without the screen's rows being read again. `list_set_status()`, and a
+  search's progress, draw the status row alone (`screen_row_changed()`): a program whose rows
+  changed as well calls `list_redraw()`.
 
 ## `fshost.c`: the full-screen host (#963)
 
