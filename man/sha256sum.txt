@@ -22,9 +22,9 @@ DESCRIPTION
     After a '|', with no file or with '-', it hashes what the command
     before it writes, and prints '-' for the name:
 
-        sos> cat firmware.bin | sha256sum
+        alice@sos> cat firmware.bin | sha256sum
         6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b  -
-        sos> fetch https://example.org/x.bin - | sha256sum
+        alice@sos> fetch https://example.org/x.bin - | sha256sum
 
     If that command fails or is stopped before its end (a cut download, a
     read error), no hash is printed, only 'sha256sum: -: input failed': a
@@ -36,8 +36,8 @@ DESCRIPTION
     command before writes, and its names are relative to the working
     directory:
 
-        sos> cd /apps
-        sos> fetch https://example.org/SHA256SUMS - | sha256sum -c
+        alice@sos> cd /apps
+        alice@sos> fetch https://example.org/SHA256SUMS - | sha256sum -c
 
     If that command fails partway, the files listed so far are checked
     and 'input failed: the list is incomplete' follows the counts, so a

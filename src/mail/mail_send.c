@@ -48,6 +48,7 @@
 #include "mail/draft.h"
 #include "mail/header.h"
 #include "mail/mail_cmd.h"
+#include "mail/mail_net.h"
 #include "mail/mail_read.h"
 #include "mail/maildir.h"
 #include "mail/mailkey.h"
@@ -663,8 +664,10 @@ static bool build_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     outbox_result_t r = outbox_build_step(j->b);
-    if (r == OUTBOX_RUNNING)
+    if (r == OUTBOX_RUNNING) {
+        shell_job_ready(sh);            // the next piece of the draft: card work
         return true;
+    }
     if (r == OUTBOX_FAILED) {
         fail(sh, "mail send", NULL, outbox_build_error(j->b));
         job_free(j);
@@ -754,14 +757,6 @@ void mail_send_cmd(shell_t *sh, const char *account, const char *draft) {
 }
 
 // --- the send ------------------------------------------------------------------------------------
-
-static int io_read(void *ctx, uint8_t *buf, size_t cap) {
-    return tls_read(ctx, buf, cap);
-}
-
-static int io_write(void *ctx, const uint8_t *buf, size_t n) {
-    return tls_write(ctx, buf, n);
-}
 
 // The domain EHLO falls back to: the From address's, else "localhost" (as mail_cmd.c's).
 static const char *from_domain(const char *from) {
@@ -974,7 +969,7 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
             return true;
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *err = mailkey_open(&j->p->a, pw, sizeof(pw));
-        mail_io_t io = {io_read, io_write, j->tls};
+        mail_io_t io = mail_net_io(j->tls);
         bool ok = !err && mail_session_start(j->imap, &io, j->p->a.user, pw, strlen(pw), now_ms());
         keyprov_wipe(pw, sizeof(pw));
         j->imap_started = true;
@@ -1048,8 +1043,7 @@ static bool append_step(shell_t *sh, send_job_t *j, bool cancel) {
     return true;
 }
 
-static bool send_step(shell_t *sh, void *arg, bool cancel) {
-    send_job_t *j = arg;
+static bool send_step_inner(shell_t *sh, send_job_t *j, bool cancel) {
     if (j->imap)
         return append_step(sh, j, cancel);
     if (cancel) {
@@ -1074,7 +1068,7 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         // TLS_USER connection (tls_admit_clock()).
         char pw[MAIL_PASSWORD_MAX + 1];
         const char *err = mailkey_open(&j->p->a, pw, sizeof(pw));
-        mail_io_t io = {io_read, io_write, j->tls};
+        mail_io_t io = mail_net_io(j->tls);
         bool ok = !err && smtp_conn_login(&j->p->a, j->m, &io, pw, strlen(pw),
                                           from_domain(j->p->a.from), now_ms());
         keyprov_wipe(pw, sizeof(pw));
@@ -1134,6 +1128,21 @@ static bool send_step(shell_t *sh, void *arg, bool cancel) {
         job_end(sh, j);
         return false;
     }
+    return true;
+}
+
+static bool send_step(shell_t *sh, void *arg, bool cancel) {
+    send_job_t *j = arg;
+    bool copying = j->imap != NULL;
+    mail_net_step();
+    if (!send_step_inner(sh, j, cancel))
+        return false;                       // j is gone
+    if (!copying && j->imap)
+        shell_job_ready(sh);                // the copy's connection was just opened: its first look
+    else if (copying ? !j->imap_started : !j->started)
+        mail_net_wait(sh);
+    else
+        mail_net_next(sh, !copying || j->imap->st != MAIL_S_READY);
     return true;
 }
 
@@ -1498,6 +1507,7 @@ static bool reply_step(shell_t *sh, void *arg, bool cancel) {
         err = fs_read(&j->view, j->in, sizeof(j->in), &got);
         if (err == FS_OK && got) {
             mail_quote_feed(&j->q, j->in, got);
+            shell_job_ready(sh);
             return true;                    // the next piece next step
         }
     }

@@ -698,6 +698,18 @@ fs_err_t fs_file_id(const fs_file_t *f, fs_id_t *id) {
     return err;
 }
 
+fs_err_t fs_fstat(const fs_file_t *f, fs_stat_t *st) {
+    memset(st, 0, sizeof *st);
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK && fs_table_revoked(&f->ticket))
+        err = FS_REVOKED;
+    if (err == FS_OK)
+        err = backend->fstat(&f->store, st);
+    fs_leave();
+    return err;
+}
+
 // Cutting a log file frees what its readers read: they are revoked first (§4.3).
 fs_err_t fs_truncate(fs_file_t *f) {
     fs_enter();

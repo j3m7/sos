@@ -201,7 +201,6 @@ static bool start_copy(save_t *s) {
 }
 
 static bool save_step(shell_t *sh, void *arg, bool cancel) {
-    (void)sh;
     save_t *s = arg;
     if (cancel) {
         end_job(s, false);              // the stage aborted: nothing left
@@ -213,8 +212,10 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
             return fail(s, "the message can't be read");
         if (got) {
             mime_parse_feed((mime_parse_t *)s->walker, s->buf, got);
+            shell_job_ready(sh);            // the next piece: card work
             return true;
         }
+        shell_job_ready(sh);
         return start_copy(s);
     }
     uint64_t left = s->end - s->pos;
@@ -231,8 +232,10 @@ static bool save_step(shell_t *sh, void *arg, bool cancel) {
         s->pos += got;
         if (s->werr != FS_OK)
             return fail_fs(s, "can't write on the card", s->werr);
-        if (s->pos < s->end)
+        if (s->pos < s->end) {
+            shell_job_ready(sh);
             return true;
+        }
     }
     if (s->part.cte == MIME_CTE_QP)
         mime_qp_end(&s->qp, to_stage, s);

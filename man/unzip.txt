@@ -13,9 +13,9 @@ DESCRIPTION
     The archive is a file on the card: a .zip is read from its directory,
     which is at its end, so it can't come from a pipe. Save it first:
 
-      sos> fetch https://example.org/pkg.zip
-      sos> unzip -l pkg.zip
-      sos> unzip pkg.zip -d /apps
+      alice@sos> fetch https://example.org/pkg.zip
+      alice@sos> unzip -l pkg.zip
+      alice@sos> unzip pkg.zip -d /apps
 
     Files stored as they are and deflated ones are read, which is what
     almost every .zip holds. SOS makes no .zip archives; see 'man tar'.

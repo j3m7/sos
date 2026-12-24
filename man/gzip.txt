@@ -38,8 +38,8 @@ PIPES
     keeps the input. After a '|', with no file or with '-', gzip
     compresses what the command before writes:
 
-      sos> dmesg | gzip > /dmesg.gz
-      sos> gzip -c big.log > /backup/big.log.gz
+      alice@sos> dmesg | gzip > /dmesg.gz
+      alice@sos> gzip -c big.log > /backup/big.log.gz
 
     Compressed data is never written to the terminal, as GNU gzip refuses
     to: 'gzip: compressed data not written to the terminal; use > <file>
