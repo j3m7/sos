@@ -17,11 +17,11 @@ DESCRIPTION
     a user's 'mail sync'. Each entry is somebody's: its user's, who adds it
     ('cron add' works for your own entries), or root's, which run as root.
 
-        sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
+        root@sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
         cron: entry 1 added: next run 2026-12-07 03:15 CET
-        sos# cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp/a.txt
+        root@sos# cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp
         cron: entry 2 added: next run 2026-12-03 18:00 CET
-        sos# cron add every 15m -- lua /var/conf/sensors.lua
+        root@sos# cron add every 15m -- lua /var/conf/sensors.lua
         cron: entry 3 added: next run 2026-12-03 12:15 CET
 
     'cron' lists the entries with their next and last runs, 'cron status'

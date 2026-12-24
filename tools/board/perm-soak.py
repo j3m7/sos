@@ -701,7 +701,7 @@ class Soak:
         with self.board.shell("root") as sh:
             up = parse_uptime(sh.run("uptime"))
             if not self.is_root(sh):
-                raise SoakFailure("baseline", "the root login's prompt isn't sos#")
+                raise SoakFailure("baseline", "the root login's prompt isn't a root shell's")
             rows = parse_health(sh.run("health", 60))
             sd = parse_sd_errors(sh.run("sd info", 60))
             if up is None or not rows or sd is None:
@@ -925,7 +925,7 @@ class Soak:
         with self.board.shell("root") as sh:
             up = parse_uptime(sh.run("uptime"))
             if not self.is_root(sh):
-                raise SoakFailure("health", "the root login's prompt isn't sos#")
+                raise SoakFailure("health", "the root login's prompt isn't a root shell's")
             if up is None:
                 raise SoakFailure("health", "uptime: no 'up ...' line")
             if up + 5 < st["last_uptime"]:
@@ -968,7 +968,7 @@ class Soak:
 
     @staticmethod
     def is_root(sh):
-        return getattr(sh.ssh, "last_prompt", None) == "sos# "
+        return boardio.is_root_prompt(getattr(sh.ssh, "last_prompt", None))
 
     def fill_round(self, rnd, user, stats):
         """The card filled up to the reserve by an ordinary user; root still writes (root makes

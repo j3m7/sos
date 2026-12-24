@@ -10,10 +10,10 @@ DESCRIPTION
     connection, a file half written) but is no longer run, and the prompt
     comes back:
 
-        sos> tar xf /big.tar /x
+        alice@sos> tar xf /big.tar /x
         ^Z
         [1] stopped: tar xf /big.tar /x
-        sos> bg
+        alice@sos> bg
         [1] tar xf /big.tar /x &
 
     'bg' runs it on in the background, as if it had been started with '&':

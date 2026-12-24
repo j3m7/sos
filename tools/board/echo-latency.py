@@ -92,7 +92,7 @@ def board_lines(host, lines, timeout=40):
 
 def chip_counters(text):
     """`wifi stats chip`'s `index: value` pairs as {index: value}."""
-    m = re.search(r"chip counters \(version (\d+).*?\n(.*?)(?:\n\s*\n|\nsos[>#] |\Z)", text, re.S)
+    m = re.search(r"chip counters \(version (\d+).*?\n(.*?)(?:\n\s*\n|\n" + boardio.PROMPT_RE + r"|\Z)", text, re.S)
     if not m:
         return None, {}
     pairs = {int(i): int(v) for i, v in re.findall(r"(\d+):\s+(\d+)", m.group(2))}
@@ -150,17 +150,17 @@ def echo_run(host, count, ssh_opts):
             args += ["-o", o]
         os.execvp("ssh", args + [host])
 
-    def read_until(pats, t=20):
+    def read_prompt(t=20):
         buf = b""
         end = time.monotonic() + t
         while time.monotonic() < end:
             if select.select([fd], [], [], 0.2)[0]:
                 buf += os.read(fd, 4096)
-                if any(p in buf for p in pats):
+                if boardio.ends_with_prompt(boardio.clean(buf.decode("utf-8", "replace"))):
                     return buf
         die(f"no prompt from {host}: {buf[-200:]!r}")
 
-    read_until((b"sos> ", b"sos# "))             # an ordinary login's prompt, or root's
+    read_prompt()
     time.sleep(1.5)                                 # the greeting's tail, a redraw
     while select.select([fd], [], [], 0.3)[0]:
         os.read(fd, 4096)

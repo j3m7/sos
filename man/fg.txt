@@ -11,7 +11,7 @@ DESCRIPTION
     runs on the screen as if typed there, taking Ctrl-C and Ctrl-Z. Without
     <n>, the job started or stopped last.
 
-        sos> fg %1
+        alice@sos> fg %1
         tar xf /big.tar /x
         [... what tar printed meanwhile ...]
 

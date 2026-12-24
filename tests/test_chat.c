@@ -22,6 +22,7 @@
 #include "ssh/sshd.h"
 #include "test.h"
 #include "core/settings.h"
+#include "stub_hostname.h"
 
 // The settings can be saved (shell_dispatch() asks).
 const char *settings_may_save(void) { return NULL; }

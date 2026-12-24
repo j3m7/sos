@@ -10,7 +10,7 @@ DESCRIPTION
     killed, cleans up and ends (a question it was waiting on is cancelled
     first). Then its notice and the output it held are shown:
 
-        sos> kill %2
+        alice@sos> kill %2
         [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
         fetch: stopped after 734003 bytes; nothing saved
 

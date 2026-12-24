@@ -1147,10 +1147,10 @@ def in_thread(fn):
 
 
 def ssh_user(s):
-    """Who an SSH session is, from the board: "root" if its prompt is sos#, else the name in
+    """Who an SSH session is, from the board: "root" if its prompt is a root shell's, else the name in
     its home directory (pwd: /home/<name>); None if that can't be told."""
     out = s.run("pwd")
-    if getattr(s, "last_prompt", None) == "sos# ":
+    if boardio.is_root_prompt(s.last_prompt):
         return "root"
     m = re.search(r"^/home/([^/\s]+)\s*$", out, re.M)
     return m.group(1) if m else None

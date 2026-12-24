@@ -280,7 +280,7 @@ check(ps.failure_of(f, True) is f, "a failed check is a failure even while stopp
 
 # --- the Soak object: checkpoints, fill, setup, quiesce ----------------------------------------------
 class FakeSh:
-    def __init__(self, user, log): self.user, self.log = user, log; self.ssh = type("S", (), {"last_prompt": "sos> "})()
+    def __init__(self, user, log): self.user, self.log = user, log; self.ssh = type("S", (), {"last_prompt": "u1@sos> "})()
     def __enter__(self): return self
     def __exit__(self, *a): pass
     def run(self, line, timeout=30):
@@ -475,7 +475,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # no prompt seen: not root
 check(ps.Soak.is_root(type("S", (), {"ssh": object()})()) is False, "no last_prompt: not root")
-check(ps.Soak.is_root(type("S", (), {"ssh": type("P", (), {"last_prompt": "sos# "})()})()) is True, "sos# is root")
+check(ps.Soak.is_root(type("S", (), {"ssh": type("P", (), {"last_prompt": "root@sos# "})()})()) is True, "root@sos# is root")
 
 # the fill: the cp that meets the reserve removes its partial copy, so small writes may go
 # through for a while (the gap) before the card refuses one; one that never refuses fails

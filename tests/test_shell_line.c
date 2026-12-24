@@ -11,6 +11,7 @@
 
 #include "core/heap.h"
 #include "core/settings.h"
+#include "stub_hostname.h"
 #include "core/heaptag.h"
 #ifdef SOS_SHELL_PSRAM
 #include "core/psheap.h"
@@ -101,6 +102,8 @@ static const shell_io_t io_noterm = {       // an SSH session without a pty (ssh
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = true,
     .columns = no_terminal,
 };
+#define SHELL_PROMPT "sos> "     // a shell without a user, as most here
+
 static const shell_io_t io_console = {      // can't be logged out of
     .name = "console", .read = fake_read, .write = fake_write, .logout = NULL, .crlf = false,
 };
@@ -5877,7 +5880,7 @@ TEST(tab_on_an_empty_line_lists_the_commands) {
     start(&io_admin);
     type("\t\t");
     CHECK_OUT("\a\nhelp      hostname  timectl   setup     web       key       ls        lua\n"
-              "log       cat       cd        echo\nsos# ");
+              "log       cat       cd        echo\nroot@sos# ");
 }
 
 TEST(tab_list_wraps_rows_on_a_crlf_channel) {
@@ -9244,60 +9247,84 @@ static void script_as(const shell_io_t *io, uint16_t uid, const char *user, cons
 }
 
 TEST(a_shell_knows_its_user_and_where_it_is) {
+    char p[SHELL_PROMPT_MAX];
     start(&io_admin);
     CHECK_EQ(sh.uid, SHELL_UID_ROOT);               // the console is root
     CHECK(!strcmp(sh.user, "root"));
     CHECK(shell_is_root(&sh) && shell_is_console(&sh));
     CHECK_EQ(shell_rights(&sh), SHELL_ROOT | SHELL_CONSOLE);
-    CHECK(!strcmp(shell_prompt(&sh), "sos# "));
+    CHECK(!strcmp(shell_prompt(&sh, p), "root@sos# "));
     shell_end(&sh);
     start(&io_noterm);                              // any other channel: nobody, until told
     CHECK_EQ(sh.uid, SHELL_UID_NOBODY);
     CHECK(sh.user[0] == '\0');
     CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
-    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
+    CHECK(!strcmp(shell_prompt(&sh, p), "sos> "));
     shell_end(&sh);
     start_as(&io_noterm, 0, "root");                // root over SSH: root, not the console
     CHECK(shell_is_root(&sh) && !shell_is_console(&sh));
     CHECK_EQ(shell_rights(&sh), SHELL_ROOT);
-    CHECK(!strcmp(shell_prompt(&sh), "sos# "));
+    CHECK(!strcmp(shell_prompt(&sh, p), "root@sos# "));
     shell_end(&sh);
     start_as(&io_noterm, 1000, "alice");            // an ordinary user over SSH
     CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
-    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
+    CHECK(!strcmp(shell_prompt(&sh, p), "alice@sos> "));
     shell_end(&sh);
     start_as(&io_admin, 1000, "alice");             // an ordinary user on the console's channel
     CHECK(!shell_is_root(&sh) && shell_is_console(&sh));
     CHECK_EQ(shell_rights(&sh), SHELL_CONSOLE);
-    CHECK(!strcmp(shell_prompt(&sh), "sos> "));
+    CHECK(!strcmp(shell_prompt(&sh, p), "alice@sos> "));
     shell_end(&sh);
     start_as(&io_noterm, 1000, "a-name-that-is-far-too-long-for-the-field");
     CHECK_EQ(strlen(sh.user), SHELL_USER_MAX);      // cut, terminated
     shell_end(&sh);
 }
 
-// The prompt on the wire: `sos# ` for root on either channel, `sos> ` for everyone else, and the
-// same width, so the line editor's columns do not move.
-TEST(the_prompt_shows_root) {
+// The prompt on the wire: the user and the hostname, then `# ` for root on either channel and
+// `> ` for everyone else. The line editor counts its columns, whatever its length.
+TEST(the_prompt_names_the_user_and_the_host) {
     static const struct {
         const shell_io_t *io;
         uint16_t uid;
-        const char *user, *prompt;
+        const char *user, *host, *prompt;
     } cases[] = {
-        {&io_admin, 0, "root", "sos# "},       {&io_noterm, 0, "root", "sos# "},
-        {&io_noterm, 1000, "alice", "sos> "},  {&io_admin, 1000, "alice", "sos> "},
-        {&io_noterm, SHELL_UID_NOBODY, "", "sos> "},
+        {&io_admin, 0, "root", "sos", "root@sos# "},
+        {&io_noterm, 0, "root", "sos", "root@sos# "},
+        {&io_noterm, 1000, "alice", "sos", "alice@sos> "},
+        {&io_admin, 1000, "alice", "Lab-2", "alice@Lab-2> "},
+        {&io_noterm, SHELL_UID_NOBODY, "", "sos", "sos> "},
+        {&io_noterm, 1000, "a234567890123456", "h2345678901234567890123456789012",
+         "a234567890123456@h2345678901234567890123456789012> "},   // the longest of both
     };
-    CHECK_EQ(strlen(SHELL_PROMPT), strlen(SHELL_PROMPT_ROOT));
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        strcpy(stub_settings.hostname, cases[i].host);
         start_as(cases[i].io, cases[i].uid, cases[i].user);
         clear_out();
         type("\r");                                // an empty line: the prompt again
-        CHECK_HAS(cases[i].prompt);
-        CHECK_LACKS(cases[i].prompt[3] == '#' ? "sos> " : "sos# ");
-        CHECK_EQ(sh.shown.prompt_cols, 5u);
+        char want[SHELL_PROMPT_MAX + 1];
+        snprintf(want, sizeof(want), "\n%s", cases[i].prompt);
+        CHECK_HAS(want);
+        CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen(cases[i].prompt));
         shell_end(&sh);
     }
+    strcpy(stub_settings.hostname, CONFIG_DEFAULT_HOSTNAME);
+}
+
+// `hostname set`, here or in another session: the next prompt has the new name, and a line typed
+// at the old one is still edited at the old one's width.
+TEST(a_new_hostname_is_in_the_next_prompt) {
+    start_as(&io_plain, 1000, "alice");
+    type("\rab");
+    strcpy(stub_settings.hostname, "kitchen");
+    clear_out();
+    type("c");
+    CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen("alice@sos> "));
+    CHECK_OUT("c");
+    type("\x15\r");
+    CHECK_HAS("\nalice@kitchen> ");
+    CHECK_EQ(sh.shown.prompt_cols, (unsigned)strlen("alice@kitchen> "));
+    shell_end(&sh);
+    strcpy(stub_settings.hostname, CONFIG_DEFAULT_HOSTNAME);
 }
 
 // The same script as each kind of shell. The channel's rights (the console's) and the user's
@@ -10445,7 +10472,7 @@ TEST(no_card_is_an_unknown_command_as_before) {
     bn_as("alice", 1000, "/home/alice");
     bn_card = false;
     type("bn-lua\r");
-    CHECK_OUT("bn-lua\nbn-lua: unknown command (try 'help')\nsos> ");
+    CHECK_OUT("bn-lua\nbn-lua: unknown command (try 'help')\nalice@sos> ");
     CHECK_EQ(bn_ran_n, 0);
     CHECK_EQ(bn_touched, 0);
     CHECK_EQ(n_executed, 0);
@@ -10815,12 +10842,12 @@ TEST(tab_lists_the_scripts_users_bin_first_each_sorted_and_hides_the_second_of_a
     type("\t");
     // alice's bin (hid, mine; dir is a directory there), then /var/bin's (dir, lua, sh); mine is
     // hidden by her own, flat isn't marked, env and opts name another interpreter.
-    CHECK_OUT("\nbn-hid   bn-mine  bn-dir   bn-lua   bn-sh\nsos> bn-");
+    CHECK_OUT("\nbn-hid   bn-mine  bn-dir   bn-lua   bn-sh\nalice@sos> bn-");
     // Root's shell searches /var/bin alone.
     bn_as("root", SHELL_UID_ROOT, "/");
     bn_tab = true;
     type("bn-\t\t");
-    CHECK_OUT("bn-\a\nbn-dir   bn-lua   bn-mine  bn-sh\nsos# bn-");
+    CHECK_OUT("bn-\a\nbn-dir   bn-lua   bn-mine  bn-sh\nroot@sos# bn-");
 }
 
 TEST(tab_scripts_follow_the_gate_of_lua) {
@@ -11311,7 +11338,8 @@ TEST_MAIN(
     RUN(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch);
     RUN(a_script_has_the_rights_of_its_shell);
     RUN(a_shell_knows_its_user_and_where_it_is);
-    RUN(the_prompt_shows_root);
+    RUN(the_prompt_names_the_user_and_the_host);
+    RUN(a_new_hostname_is_in_the_next_prompt);
     RUN(a_script_runs_what_the_users_rights_allow);
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);

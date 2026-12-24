@@ -170,7 +170,7 @@ class FakeProc:
 class FakeSsh(boardio._Channel):
     """A boardio channel whose other end is a Shell on a thread."""
 
-    def __init__(self, shell, prompt="sos> "):
+    def __init__(self, shell, prompt="alice@sos> "):
         ours, theirs = socket.socketpair()
         self.sock = ours
         super().__init__(ours.fileno())
@@ -296,9 +296,9 @@ def main():
         os.unlink(sh2.p("/bench/probe.sh"))
         b2.close()
 
-        # Both prompts end a command: "sos> " (an ordinary login) and "sos# " (root's, and the
-        # console's), users.md decision 12.
-        for prompt in ("sos> ", "sos# "):
+        # Every prompt ends a command: an ordinary login's, root's (and the console's), users.md
+        # decision 12, with the longest names, and those of older images.
+        for prompt in ("alice@sos> ", "root@sos# ", "a" * 16 + "@" + "B" * 32 + "> ", "sos> ", "sos# "):
             ch = FakeSsh(shell, prompt)
             ch.login()
             out = ch.run("version")

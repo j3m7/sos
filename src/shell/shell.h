@@ -22,8 +22,6 @@
 
 #define SHELL_LINE_MAX 256     // fits a pasted authorized_keys line (ECDSA P-256 is ~200)
 #define SHELL_PATH_MAX 128     // working directory of the file commands
-#define SHELL_PROMPT "sos> "   // the command prompt (a question replaces it)
-#define SHELL_PROMPT_ROOT "sos# "   // a root shell's (docs/design/users.md, decision 12)
 #define SHELL_SEARCH_MAX 64        // bytes of a Ctrl-R query (docs/design/line-editing-2.md §4)
 #define SHELL_HISTORY_BYTES 1024    // recent commands per session, for Up/Down (in RAM only)
 
@@ -438,10 +436,11 @@ static inline bool shell_is_root(const shell_t *sh) {
 static inline unsigned shell_rights(const shell_t *sh) {
     return (shell_is_root(sh) ? SHELL_ROOT : 0u) | (shell_is_console(sh) ? SHELL_CONSOLE : 0u);
 }
-// The prompt: `sos# ` in a root shell, `sos> ` in any other (decision 12). Both are 5 columns.
-static inline const char *shell_prompt(const shell_t *sh) {
-    return shell_is_root(sh) ? SHELL_PROMPT_ROOT : SHELL_PROMPT;
-}
+// The command prompt (a question replaces it): `root@sos# ` in a root shell, `alice@sos> ` in any
+// other: the shell's user, and the hostname as it is now (docs/design/users.md, decision 12). A
+// shell without a user has the hostname alone. Returns buf.
+#define SHELL_PROMPT_MAX (SHELL_USER_MAX + 1 + 32 + 2 + 1)  // user@hostname, "> ", the end
+const char *shell_prompt(const shell_t *sh, char buf[SHELL_PROMPT_MAX]);
 
 #define SHELL_PIPE_MAX (32 * 1024)  // the capture for `| more` takes this much at most
 #define SHELL_FILE_SPACE 4096       // shell_write_space() when the line ends in `> path`
@@ -712,7 +711,7 @@ const shell_cmd_t *const *shell_all_tables(void);
 // the console password, or open it if none is set (shell/login.h). Implemented by shell.c.
 void shell_console_start(shell_t *console);
 
-// Ask a question: `prompt` replaces "sos> " and the next line typed is passed to `answer`
+// Ask a question: `prompt` replaces the command prompt and the next line typed is passed to `answer`
 // instead of being run as a command. With `secret`, the answer isn't echoed. Never blocks: call
 // it from a command (or from an answer callback, to chain questions) and return. `prompt` is
 // kept, not copied (it's redrawn around log lines), so it must stay valid until answered: use a

@@ -199,9 +199,9 @@ def timed(ch, line, timeout=120.0):
         if not data:
             raise boardio.Error(f"{line!r}: connection closed")
         raw += data
-        tail = boardio.clean(raw[-64:].decode("utf-8", "replace"))
+        tail = boardio.clean(raw[-160:].decode("utf-8", "replace"))
         done = time.monotonic() if boardio.ends_with_prompt(tail) else None
-    text = boardio.clean(raw.decode("utf-8", "replace"))[: -boardio.PROMPT_LEN]
+    text = boardio.split_prompt(boardio.clean(raw.decode("utf-8", "replace")))[0]
     lines = text.split("\n")
     for i, l in enumerate(lines[:3]):               # the echoed line, as boardio.run() drops it
         if l.rstrip().endswith(line.rstrip()):

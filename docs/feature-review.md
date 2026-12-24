@@ -43,8 +43,8 @@ export B=<board address>
 ```
 
 Below, **[console]** means type it in the picocom terminal, **[ssh]** in an SSH session as
-an ordinary user (`ssh $B`: your own login, not root; its prompt is `sos> `), **[root]** in an
-SSH session as root (`ssh root@$B`, a key listed for root; its prompt is `sos# `, like the
+an ordinary user (`ssh $B`: your own login, not root; its prompt is `alice@sos> `), **[root]** in an
+SSH session as root (`ssh root@$B`, a key listed for root; its prompt is `root@sos# `, like the
 console's), **[host]** in a shell on this machine. All test files go in `/review` on the card;
 section 16 removes it.
 
@@ -58,7 +58,7 @@ section 16 removes it.
    shows nothing and is thrown away.
 3. Type the right password.
    You should see: the greeting naming the firmware commit (`SOS <commit>`), any log lines held
-   while locked, then the `sos>` prompt.
+   while locked, then the `alice@sos>` prompt.
 4. Quit picocom (Ctrl-A Ctrl-X), start it again, press Enter.
    You should see: the password question again (closing the terminal locks the console).
    Log in.
@@ -937,7 +937,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
    then `exit` and Up.
    You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
-   `y + 1` and prints `8`; after `exit`, Up at `sos>` offers `lua`, never a Lua line.
+   `y + 1` and prints `8`; after `exit`, Up at `alice@sos>` offers `lua`, never a Lua line.
 3. Make a module and a script:
    ```
    mkdir /var
@@ -1028,7 +1028,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 23. `echo 'local n = sos.input("name? ") print("hello", n, sos.input("more? "))' > /review/ask.lua`,
    then `lua /review/ask.lua`, answer `pico`, then Ctrl-D at the second question.
    You should see: `name? ` as the prompt, then `more? `, then `hello`, `pico` and `nil`,
-   tab-separated, and Up at `sos>` afterwards offers the `lua` line, not `pico` (#1138).
+   tab-separated, and Up at `alice@sos>` afterwards offers the `lua` line, not `pico` (#1138).
    Then `lua /review/ask.lua` and Ctrl-C at the first question: the shell prompt comes back and
    `core1` says nothing is running on core 1. Then `lua /review/ask.lua` on the **[console]** and,
    type `ls` without Enter; while it waits, **[ssh]** `core1` and `core1 stop`.
