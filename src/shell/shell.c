@@ -3056,7 +3056,7 @@ static const shell_word_t sd_words[] = {
     END};
 #endif
 #if SOS_HAVE_LUA
-// -p and -m <size> in either order (lua_opts.h, #1137): -m offers sizes, never paths (a size not
+// -p and -m <size> in either order (script_opts.h, #1137): -m offers sizes, never paths (a size not
 // listed completes nothing after it), and each option offers the other.
 #if SOS_HAVE_FILES
 #define LUA_FILE_FLAGS SHELL_PATH

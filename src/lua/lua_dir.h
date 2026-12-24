@@ -8,17 +8,17 @@
 //
 //     for e in sos.dir("/var/mail/inbox/cur") do ... end
 //
-// Pages come from core 0 (lua_held_list()) through page(): each continues after a place in the
+// Pages come from core 0 (script_held_list()) through page(): each continues after a place in the
 // directory, not a count, so the loop may delete the entries it is given (or any others) and still
 // gets every other entry once. The iterator's state is also the generic for's to-be-closed value
 // (since Lua 5.4), so a loop that ends early (break, an error, Ctrl-C) lets core 0 drop its hold on the
 // directory at once (close()); one run to the end needs nothing (core 0 lets go at the end). An
-// iterator driven by hand, outside a for, gets no close: core 0 lets go after LUA_HELD_IDLE_US.
+// iterator driven by hand, outside a for, gets no close: core 0 lets go after SCRIPT_HELD_IDLE_US.
 // A failed page (no such directory, a card change, the directory replaced, Ctrl-C) raises
 // "<path>: <why>": a loop never ends as if the listing were complete.
 //
 // Pure Lua C API: lua_core1.c gives it page() and close() over its requests; the host test gives
-// it lua_held_list() over the card in memory and over ext4 (tests/test_lua_dir.c).
+// it script_held_list() over the card in memory and over ext4 (tests/test_lua_dir.c).
 
 #ifndef SOS_LUA_DIR_H
 #define SOS_LUA_DIR_H

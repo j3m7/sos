@@ -514,7 +514,7 @@ or the other. With the state in PSRAM:
   `M`; `MEMLIMIT_LUA_MIN` to `MEMLIMIT_LUA_MAX`, 16 KB to 8 MB) replaces the pool's default for
   that run, with or without `-p`, for any user; nothing is saved. It only caps the script: the
   start check and growth's checks (the SRAM reserve, the pool's free bytes) are the same at any
-  limit. One parser (`lua/lua_opts.c`, pure, in every build) serves the `lua` command and cron,
+  limit. One parser (`script/script_opts.c`, pure, in every build) serves the `lua` command and cron,
   whose Lua task is now `lua [-p] [-m <size>] <file>`. `lua ps` shows the limit. The
   `psram-march` health check leaves the default free in the pool, or a running `-p` script's own
   whole limit when it is larger (not limit − used, which would need core 1's count); when that

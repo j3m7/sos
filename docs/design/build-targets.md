@@ -272,7 +272,7 @@ Reviewer on its own.
      they differ. The one expected difference is the features line (§4), which loses the
      network's names; the PR shows it. Host tests and lint clean.
    - **Order.** After #1056 merges. They overlap in `cmake/board.cmake`, `sensors_board.c`,
-     `CMakePresets.json`, `features.sh`, `shell.c`, `lua_health.c` and the docs.
+     `CMakePresets.json`, `features.sh`, `shell.c`, `script_health.c` and the docs.
 4. **The small options folded in**: `CHAT`, `PAGER`, `EDITOR`, `MAN`, `ARCHIVE`, `FSCK`, by the same
    method and check; `features.cmake` simplified to plain options (§4). `features.sh` keeps its
    configure-refusal check through this phase (an option needing another still exists until it

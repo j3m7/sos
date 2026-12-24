@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.wifi.scan, sos.net.resolve and sos.ping on core 0: see lua_net.h.
+// sos.wifi.scan, sos.net.resolve and sos.ping on core 0: see script_net.h.
 
-#include "lua/lua_net.h"
+#include "script/script_net.h"
 #include "core/board.h"
 #include "core/loopwake.h"
 #include "net/resolve.h"
@@ -45,7 +45,7 @@ static void dns_cb(const char *name, const ip_addr_t *addr, void *arg) {
     loop_wake(WAKE_NET);
 }
 
-void lua_net_drop(void) {
+void script_net_drop(void) {
     if (run) {
         ping_end(run);
         run = NULL;
@@ -170,14 +170,14 @@ static bool poll(lua_info_t *w, const char **err) {
     }
 }
 
-bool lua_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
+bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
     *err = NULL;
     *len = 0;
     if (pending != type) {
-        lua_net_drop();
+        script_net_drop();
         if (!start(type, host, count, err)) {
-            lua_net_drop();
+            script_net_drop();
             return true;
         }
     }
@@ -190,6 +190,6 @@ bool lua_net_serve(int type, const char *host, uint32_t count, uint8_t *out, siz
         if (!*len && w.failed)
             *err = "the answer didn't fit";
     }
-    lua_net_drop();
+    script_net_drop();
     return true;
 }

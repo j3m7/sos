@@ -12,8 +12,8 @@
 #include "hardware/sync.h"
 #include "lua/lua_bridge.h"
 #include "lua/lua_core1.h"
-#include "lua/lua_http_ask.h"
 #include "pico/stdlib.h"
+#include "script/script_http_ask.h"
 
 // --- the runner --------------------------------------------------------------------------------
 
@@ -143,7 +143,7 @@ void fake_core1_http(void) {
     size_t size = b & 2 ? memory.arena_len : b & 4 ? memory.block_len : sizeof(stack);
     o.body = b & 8 ? in + size - (len < size ? len : 0) : b & 16 ? in + length() : in;
     o.body_len = len;
-    size_t n = lua_http_pack(lua_job.data, LUA_REQ_DATA, &o);
+    size_t n = script_http_pack(lua_job.data, LUA_REQ_DATA, &o);
     for (unsigned i = b >> 5; i && n; i--)
         lua_job.data[word() % n] = byte();
     lua_req.type = LR_HTTP_REQUEST;

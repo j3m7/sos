@@ -381,10 +381,10 @@ The list should stay short; each stand-in has an obvious "nothing" answer:
 
 | Call | Callers outside the feature | Stand-in when off |
 |---|---|---|
-| `wifi_up()` | main loop, `shell.c`, `lua_health.c` | `false` |
+| `wifi_up()` | main loop, `shell.c`, `script_health.c` | `false` |
 | `chat_register()`, `chat_deliver()`, `chat_name()`, `chat_peers()`, `chat_wall_from()` | main loop, `shell.c`, `ssh/`, Lua | no-op, `""`, 0 |
 | `shell_page()`, `shell_page_growing()` (pager) | `shell_core.c` | print the text to the terminal, as without `\| more` |
-| `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `lua_health.c` | no-op, `false` |
+| `sshd_poll()`, `sshd_running()`, `sshd_info()` | main loop, `script_health.c` | no-op, `false` |
 | `lua_host_poll()`, the running job (`lua_job`) | main loop, `shell.c` (`mem`), `health_board.c`, `bgcheck_board.c` | no-op, none |
 | `timesync_*` | `logfile_board.c`, `history_board.c`, `bgcheck_board.c`, `tls/`, Lua | stays: time is not optional |
 
@@ -395,7 +395,7 @@ Anything larger than a stand-in belongs inside the feature. Two specific inversi
   init.
 - **`core/health.c` writes a Lua table** (`health_lua_table()`), and `core/health.h` includes
   `lua/lua_info.h` for its writer type, so every file that includes `health.h` pulls in a Lua
-  header. The function moves to `lua/lua_health.c`, which already exists, reading the results
+  header. The function moves to `script/script_health.c`, which already exists, reading the results
   through a plain iterator in `health.h`; `lua_info_t` leaves `health.h` with it, and `core`
   no longer includes from `lua`.
 
@@ -403,10 +403,10 @@ Anything larger than a stand-in belongs inside the feature. Two specific inversi
 
 `lua_core1.c` registers every binding table in one function: `sos`, and under it `sos.http`,
 `sos.wifi`, `sos.sd`, `sos.ssh`, `sos.tls`, `sos.net`, plus `base64` and `json`.
-`lua_health.c` builds `sos.health()` and the status tables, reading Wi-Fi, SSH, TLS roots, the
+`script_health.c` builds `sos.health()` and the status tables, reading Wi-Fi, SSH, TLS roots, the
 card and chat peers. The tables for features move to their own files (`lua_bind_http.c`...),
 compiled only when both parents exist (decision 3), and the registration lists them with `#if`,
-as §4.1 does for commands; `lua_health.c` leaves out the fields of features that are off. The
+as §4.1 does for commands; `script_health.c` leaves out the fields of features that are off. The
 file functions (`sos.read`, `sos.write`, `sos.list`...) are entries in `sos_lib` itself, so
 they move to a second array added to the `sos` table. A script that calls a missing table gets
 Lua's usual "attempt to index a nil value"; `sos.features()` (a table of the `SOS_HAVE_` values)
@@ -495,7 +495,7 @@ board path:
 | `core/sensors_board.c` | USB power from the chip's GPIO (`CYW43_WL_GPIO_VBUS_PIN`); VSYS read only while holding the chip's lock, because VSYS shares its pin with the chip's SPI clock | USB power from `PICO_VBUS_PIN` (24); VSYS on `PICO_VSYS_PIN` (29) with no lock. The file already tests these macros with `#if defined(...)` (with an `#else` returning `SENSORS_NONE`), so this is filling in the other branch |
 | `shell/shell.c` | `cyw43_arch_lwip_begin()` in `mem` (lwIP's pools), `net` (link state, RSSI, address), `wifi stats` (`wifi_stats()`), and Tab completion for `ping` (`tab_ping_hosts()`) | `net`, `wifi stats` and `ping` are NET commands and move with NET (§4.1); `mem` leaves out its lwIP lines |
 | `core/countcheck_board.c`, `config/cyw43_sos.h` | `lwip_stats` and the driver's counters for the `wifi` and `net-pools` checks | NET checks: they move with NET (§4.3) |
-| `lua/lua_health.c`, `lua/lua_net.c`, `time/timesync.c`, `time/nts.c`, `tls/tls.c`, `ssh/` | lwIP locking | NET-only code: not built |
+| `script/script_health.c`, `script/script_net.c`, `time/timesync.c`, `time/nts.c`, `tls/tls.c`, `ssh/` | lwIP locking | NET-only code: not built |
 
 Boards are not features: there is no `SOS_FEATURE_PICO2`. `board.h` declares the few things
 that differ (`board_led_set()`, and the sensor reads already in `sensors_board.c`), with one
@@ -662,7 +662,7 @@ other ranges; leave those out too.
 2. **Seams**, still no options, in two PRs so each review stays small:
    - **2a** (§4.2, §4.4): `tls_init()`'s counting allocators moved to `core/cryptoheap.c`
      (`cryptoheap_init()` in every build; `tls_init()` only watches it for its connections'
-     peaks); the `sos.health()` record moved to `lua/lua_health_table.c` (pure, still tested by
+     peaks); the `sos.health()` record moved to `script/script_health_table.c` (pure, still tested by
      `test_health`), so `core/health.h` no longer includes a Lua header; `config reset`'s
      owner-gone calls replaced by hooks that `files/cardkey.c` and `ssh/hostkey.c` add at boot
      (`settings_on_owner_gone()`). The hooks now run in the order added (SSH, then the card);
@@ -695,7 +695,7 @@ other ranges; leave those out too.
   `sos_features_apply()` checks the needs, defines `SOS_HAVE_<NAME>` 0 or 1 and
   `SOS_FEATURE_LIST` on the target, and prints `SOS features: ...` at configure. NET defaults to
   `PICO_CYW43_SUPPORTED`; a feature defaults to off while a need is off (decision 2).
-- `CMakeLists.txt`: one source list per feature (`SOS_SOURCES_NET`, ...), glue (`lua_net.c`:
+- `CMakeLists.txt`: one source list per feature (`SOS_SOURCES_NET`, ...), glue (`script_net.c`:
   LUA and NET), and libraries per feature: the Wi-Fi driver and lwIP's SNTP with NET, wolfSSH
   and the SSH server with SSH, `pico_multicore` with LUA. The SSH server's ring buffer is TLS's
   too, so it became a library of its own (`sos-ringbuffer`). wolfCrypt is linked directly (the
@@ -707,7 +707,7 @@ other ranges; leave those out too.
   (`install` without HTTP says so and points at copying the files), the health table
   (`crypto-ssh` with SSH or TLS, `hostkey`, `wifi`, `net-pools`, `core1`) and its dump
   dispatchers, `lua/lua_core1.c` (`sos.http`, `sos.wifi`, `sos.net`, `sos.ping`, `sos.ssh`,
-  `sos.tls`), `lua/lua_host.c` (their serving on core 0), `lua/lua_health.c`.
+  `sos.tls`), `lua/lua_host.c` (their serving on core 0), `script/script_health.c`.
 - Boards (§4.8): `core/board.c` (`board_led_set()`: the Wi-Fi chip's GPIO, `PICO_DEFAULT_LED_PIN`,
   or nothing), and `core/sensors_board.c`'s plain Pico 2 branch (GPIO 24 for USB power, GPIO 29
   for VSYS, no lock). A Pico 2 W without NET doesn't drive the Wi-Fi chip, so it has no LED and

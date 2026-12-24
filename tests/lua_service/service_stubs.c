@@ -26,11 +26,11 @@
 #include "files/stage.h"
 #include "hardware/sync.h"
 #include "lua/lua_fp.h"
-#include "lua/lua_health.h"
 #include "lua/lua_host.h"
-#include "lua/lua_net.h"
 #include "net/http.h"
 #include "pico/stdlib.h"
+#include "script/script_health.h"
+#include "script/script_net.h"
 #include "time/timesync.h"
 
 static uint64_t clock_us = 700000000;
@@ -352,7 +352,7 @@ unsigned http_redirects(const http_req_t *r) { (void)r; return 0; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://example.org/"; }
 
 static bool net_busy;
-bool lua_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
+bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
     (void)type, (void)count;
     read_text(host);
@@ -364,7 +364,7 @@ bool lua_net_serve(int type, const char *host, uint32_t count, uint8_t *out, siz
     *err = stub_http_step & 1 ? "no such host" : NULL;
     return true;
 }
-void lua_net_drop(void) { net_busy = false; }
+void script_net_drop(void) { net_busy = false; }
 
 int stub_held(void) {
     return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy;
@@ -429,7 +429,7 @@ bool random_bytes(void *ctx, uint8_t *out, size_t len) {
     memset(out, 0x5a, len);
     return true;
 }
-size_t lua_health_fill(lua_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
+size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
     (void)arg;
     memset(buf, (int)which, cap);
     return cap;

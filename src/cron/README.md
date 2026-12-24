@@ -39,7 +39,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   `io->unattended`, so it never takes another shell's idle question, and records name it
   "scheduled entry N"). Nothing in cron or mail treats the runner as "nobody" any more;
   `reboot` and `poweroff` are plain root's (`cron_restart_allowed()`), and Lua's `sos.reboot`
-  and `sos.dmesg` ask `lua_started_by_schedule_or_boot()`, which counts the runner only when it
+  and `sos.dmesg` ask `script_started_by_schedule_or_boot()`, which counts the runner only when it
   is root's.
 - **Whose an entry is.** Each entry has a uid (`entry_t.uid`; `user=<uid>` in the table after
   `limit=`, absent for root's, so a table from before reads as root's). A user's `cron` words
@@ -81,7 +81,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. It warns when the script, or its directory, is one others can change
   (`cron_port_untrusted()`, `files_untrusted_why()`); a root Lua task says so in the log at each
   run. A Lua task is
-  exactly `lua [-p | -s] [-m <size>] <file>` (the options parsed by `lua_opts_take()`, as the `lua`
+  exactly `lua [-p | -s] [-m <size>] <file>` (the options parsed by `script_opts_take()`, as the `lua`
   command parses them, #1137), with the file tested the same way. The probe is made at `cron add`,
   not when the table loads: a file unmarked later fails at its run and says so in the log.
 - **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,

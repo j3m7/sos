@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for sos.health()'s paging (src/lua/lua_health_table.c, #1120): a full registry with
+// Unit tests for sos.health()'s paging (src/script/script_health_table.c, #1120): a full registry with
 // the longest texts is more than one LUA_REQ_DATA page, so core 0 writes it in pages that core 1
 // joins. Here with the real writer (lua_info.c) and real Lua tables, as core 1 reads them.
 
@@ -14,7 +14,7 @@
 #include "core/health.h"
 #include "core/log.h"
 #include "lua/lua_bridge.h"
-#include "lua/lua_health_table.h"
+#include "script/script_health_table.h"
 #include "lua/lua_info.h"
 #include "test.h"
 
@@ -51,7 +51,7 @@ static void setup(void) {
 static bool push_page(lua_State *L, unsigned from) {
     lua_info_t w;
     lua_info_begin(&w, page, sizeof(page));
-    lua_health_table(&w, from);
+    script_health_table(&w, from);
     size_t len = lua_info_end(&w);
     return len && lua_info_push(L, page, len);
 }

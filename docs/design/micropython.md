@@ -47,7 +47,8 @@ ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothin
 | `lua_json.c`, `lua_la.c`, `lua_date.c`, `lua_screen.c`, `lua_dir.c`, `lua_stdin.c`, `lua_info.c` and others | about 3,500 | in their bindings |
 | `lstrlib_sos.c` | 1,922 | Lua's own library, stays |
 
-(Lines on the branch `lua-arena`, 2026-12-23.)
+(Lines on the branch `lua-arena`, 2026-12-23, under the names of then. The second row, with
+`lua_http_ask.c`, has since moved to `src/script`, as `script_*`: step 1.)
 
 **The design:** a directory `src/script` that belongs to no language.
 
@@ -70,8 +71,9 @@ ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothin
   arithmetic is separated from its bindings when Python needs it (§7); `sos.la` waits.
 
 **It changes no behaviour.** Same commands, messages and timings; the Lua tests pass with no change
-but names. It is reviewed as a move: one commit of renames, then the seams. It touches most of
-`src/lua`, so it needs a time when nobody else is changing that directory.
+but names. It is reviewed as a move, in three steps, each a pull request: (1) the ten files that name
+no language, renamed; (2) core 0's side (`lua_host.c` and the shared part of `lua_bridge.h`); (3) core
+1's side. It touches most of `src/lua`, so it needs a time when nobody else is changing that directory.
 
 **native.md §5's mailbox** (system calls: open files with handles) is a different shape from this one
 (a path on every request). They stay two unless native's is built first, in which case Python's
