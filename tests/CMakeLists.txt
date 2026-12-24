@@ -1927,7 +1927,8 @@ add_test(NAME mail_change COMMAND test_mail_change)
 # src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
 # RAM card (and ext4 as its twin), with change.c making the changes it reloads.
 add_executable(test_mailbox test_mailbox.c
-    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/limit.c
+    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/core/heaptag.c
     ${MAIL_SUMMARY_SOURCES}
@@ -1945,7 +1946,8 @@ add_test(NAME mailbox COMMAND test_mailbox)
 # SMTP servers and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal side
 # (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c
+    ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c

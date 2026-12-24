@@ -246,6 +246,18 @@ bool browse_listed(const browse_t *b, size_t i) {
     return b->row[i].inbox || b->row[i].item >= 0;
 }
 
+bool browse_have_list(const browse_t *b) {
+    return b->list != NULL;
+}
+
+bool browse_server_name(const browse_t *b, size_t i, char *out, size_t cap) {
+    const row_t *r = &b->row[i];
+    if (r->item >= 0 && b->list)
+        return (size_t)snprintf(out, cap, "%.*s", b->list->item[r->item].len,
+                                b->list->text + b->list->item[r->item].off) < cap;
+    return r->inbox && (size_t)snprintf(out, cap, "INBOX") < cap;
+}
+
 size_t browse_find(const browse_t *b, const char *mapped) {
     int at = find_mapped(b, mapped);
     return at < 0 ? 0 : (size_t)at;
