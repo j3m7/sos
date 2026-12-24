@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The layout of a native program: see load.h. Every number of the file's may be a lie, so all sums are
+// in 64 bits, where none of them can wrap: each term is 32 bits, and there are few.
+
+#include "native/load.h"
+
+#include <string.h>
+
+// The compiler's YaffHeader, 144 bytes without gaps, little-endian as we are.
+typedef struct __attribute__((packed)) {
+    uint8_t magic[4];
+    uint8_t type;
+    uint16_t arch;
+    uint8_t version;
+    uint32_t code, init, data, bss, entry;
+    uint16_t libraries;
+    uint8_t align, separate;
+    uint16_t major, minor;
+    uint32_t symbol_relocs, local_relocs, data_relocs, copy_relocs;
+    uint32_t exports, imports;          // one more than there are
+    uint32_t got, got_plt, plt;
+    uint32_t arch_at, libraries_at, relocs_at, imports_at, exports_at, text_at;
+    uint32_t import_lookup_at, export_lookup_at, import_hash_at, export_hash_at;
+    uint32_t stack, heap;               // 0xFFFFFFFF: no wish
+    uint32_t constants;                 // of data's first bytes, those that are never written
+    uint32_t data_align, data_phase;    // of what follows them
+    uint32_t memory, debug_at, debug;
+} yaff_t;
+_Static_assert(sizeof(yaff_t) == LOAD_HEAD, "the header of version 6");
+
+typedef struct __attribute__((packed)) {
+    uint16_t size;
+    uint8_t arch, fpu, float_abi, flags;
+    uint8_t zero[2];
+    uint32_t needs;
+} yaff_arch_t;
+_Static_assert(sizeof(yaff_arch_t) == LOAD_ARCH, "the architecture section");
+
+#define PROGRAM     1
+#define ARMV8M      4
+#define EXACT_THUMB 1                   // code addresses come with their Thumb bit
+#define NEEDS_FLOAT 1u                  // the only hardware that is open to a program
+
+#define DAMAGED "the program file is damaged"
+
+static uint64_t up(uint64_t v, uint32_t step) {
+    return (v + step - 1) & ~(uint64_t)(step - 1);
+}
+
+uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char **why) {
+    yaff_t h;
+    memcpy(&h, head, sizeof h);
+    *why = NULL;
+    if (file < LOAD_HEAD || memcmp(h.magic, "YAFF", 4))
+        *why = "not a program file";
+    else if (h.version != 6)
+        *why = "the program file is of another version";
+    else if (h.type != PROGRAM || h.arch != ARMV8M || h.separate != 1)
+        *why = "not a program for this board";
+    else if (h.libraries || h.imports != 1 || h.copy_relocs)
+        *why = "the program needs a library that isn't in it";
+    else if (h.exports != 1 || h.symbol_relocs)
+        *why = "the program file has names in it: compile with -fvisibility=hidden";
+    else if (h.init || h.got_plt || h.align != 4 || h.arch_at < LOAD_HEAD ||
+             (uint64_t)h.arch_at + LOAD_ARCH > file)
+        *why = DAMAGED;
+    return *why ? 0 : h.arch_at;
+}
+
+const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t arch[LOAD_ARCH],
+                        uint64_t file, core1_span_t arena, uint32_t routine, uint32_t args) {
+    memset(l, 0, sizeof *l);
+    const char *why;
+    if (!load_arch_at(head, file, &why))
+        return why;
+    yaff_t h;
+    yaff_arch_t a;
+    memcpy(&h, head, sizeof h);
+    memcpy(&a, arch, sizeof a);
+    if (a.size < LOAD_ARCH || a.arch != ARMV8M || !(a.flags & EXACT_THUMB))
+        return DAMAGED;
+    if (a.needs & ~NEEDS_FLOAT)
+        return "the program needs hardware it can't have";
+
+    // The file: header, tables, then code, PLT, constants and data, table of addresses; debug data after
+    // that is never read.
+    uint64_t text = (uint64_t)h.code + h.plt;
+    uint64_t data_from = h.text_at + text, table_from = data_from + h.data;
+    uint64_t relocs = ((uint64_t)h.local_relocs + h.data_relocs) * 8;
+    uint64_t end = h.debug_at ? h.debug_at : file;
+    if (end > file || h.relocs_at < LOAD_HEAD || h.relocs_at + relocs > h.text_at ||
+        table_from + h.got > end || h.got % 8 || h.constants > h.data ||
+        !(h.entry & 1) || h.entry >= h.code)
+        return DAMAGED;
+    if (!h.data_align || (h.data_align & (h.data_align - 1)) || h.data_align > 4096 ||
+        h.data_phase >= h.data_align || h.data_phase % 4 || h.constants % 4)
+        return DAMAGED;
+    uint64_t stack = h.stack == UINT32_MAX ? LOAD_STACK : h.stack;
+    if (stack < LOAD_STACK_MIN)
+        stack = LOAD_STACK_MIN;
+
+    // The arena: code and constants, the routine; then data, .bss, table, heap, stack, arguments. The
+    // last run of data to table keeps the distances it was linked with.
+    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP || arena.end < arena.start)
+        return "the program's memory isn't aligned";
+    uint64_t constants_at = up(arena.start + text, CORE1_REGION_STEP);
+    uint64_t routine_at = up(constants_at + h.constants, 8);
+    uint64_t data_region = up(routine_at + routine, CORE1_REGION_STEP);
+    uint64_t data_at = up(data_region, h.data_align) + h.data_phase;
+    if (data_at - h.data_align >= data_region)
+        data_at -= h.data_align;
+    uint64_t table_at = data_at + (h.data - h.constants) + h.bss;
+    uint64_t heap = up(table_at + h.got, 8);
+    uint64_t top = ((uint64_t)arena.end - (args < arena.end ? args : arena.end)) & ~7ull;
+    stack = up(stack, 8);
+    if (table_at % 4 || h.data % 4)
+        return DAMAGED;                 // words that aren't on words
+    if (top < stack || heap + relocs > top - stack)
+        return "the program needs more memory";
+
+    l->piece[LOAD_TEXT] = (load_piece_t){ h.text_at, (uint32_t)text, arena.start };
+    l->piece[LOAD_CONSTANTS] = (load_piece_t){ (uint32_t)data_from, h.constants, (uint32_t)constants_at };
+    l->piece[LOAD_DATA] =
+        (load_piece_t){ (uint32_t)(data_from + h.constants), h.data - h.constants, (uint32_t)data_at };
+    l->piece[LOAD_TABLE] = (load_piece_t){ (uint32_t)table_from, h.got, (uint32_t)table_at };
+    l->piece[LOAD_RELOCS] = (load_piece_t){ h.relocs_at, (uint32_t)relocs, (uint32_t)heap };
+    l->mem.code = (core1_span_t){ arena.start, (uint32_t)data_region };
+    l->mem.data = (core1_span_t){ (uint32_t)data_region, arena.end };
+    l->routine_at = (uint32_t)routine_at;
+    l->entry = arena.start + h.entry;
+    l->table_at = (uint32_t)table_at;
+    l->heap = (uint32_t)heap;
+    l->stack_low = (uint32_t)(top - stack);
+    l->stack_top = (uint32_t)top;
+    l->fix_locals = h.local_relocs;
+    l->fix_datas = h.data_relocs;
+    l->text = (uint32_t)text;
+    l->constants = h.constants;
+    l->data_len = h.data;
+    l->region = h.data + h.bss;         // it fits in the arena, so it fits in 32 bits
+    l->constants_at = (uint32_t)constants_at;
+    l->data_at = (uint32_t)data_at;
+    return NULL;
+}

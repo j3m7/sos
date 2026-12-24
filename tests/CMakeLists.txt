@@ -509,6 +509,18 @@ add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.
 target_include_directories(test_box_check PRIVATE ${SOS_ROOT}/src)
 add_test(NAME box_check COMMAND test_box_check)
 
+# src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
+# §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_load COMMAND test_native_load)
+find_program(ARM_GCC_EXE arm-none-eabi-gcc)
+if (ARM_GCC_EXE)
+    add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}
+             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/native_fix_alone -P ${CMAKE_CURRENT_SOURCE_DIR}/native_fix_alone.cmake)
+endif()
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -2871,6 +2883,9 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
+# A native program's file, and its tables alone.
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)

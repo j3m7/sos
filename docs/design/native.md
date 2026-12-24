@@ -426,46 +426,51 @@ hostile file meets privileged code, so it is small and has a fuzzer from its fir
   (without its Thumb bit) outside it;
 - an import: a library, or more than the one empty symbol every file has. A copy relocation, an
   `init_length` other than 0;
+- **names of its own** (exports, and relocations by them): a file has them only for global names it takes
+  the address of, and `-fvisibility=hidden` leaves none. So the loader never reads the symbol tables. The
+  build script and the compiler on the board set the option; the refusal names it;
 - required hardware that isn't there or that the box keeps closed: a double-precision floating point unit,
-  the double coprocessor. Doubles are done in software at first,
-  so the build uses the matching option of the compiler;
+  the double coprocessor. Doubles are done in software at first, so the build uses the matching option
+  of the compiler;
 - a section or a table outside the file, or past `debug_offset` when there is debug data (it is never
   loaded); constants longer than the data; a GOT that isn't whole entries of 8 bytes; a sum that
   overflows;
 - a `data_alignment` that isn't a power of two up to 4096, or its offset not below it. The data region
   starts on the MPU's 32 bytes, and the data at the first address in it with the asked offset;
-- less than 4 KB of stack or no room for the tables; a file that shrank while it was read.
+- no room for all of it, the stack and the tables included; a file that shrank while it was read.
 
 The rest of the constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
 GOT's image from the file is copied to after `.bss`, and r9 follows from that.
 
-`stack_size` is honoured (its "default" value means 32 KB). `heap_size` isn't: the heap is what is left,
+`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` isn't: the heap is what is left,
 and the arena's size comes from the command line (§6). The hot-text hint is ignored.
 
 **The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
 thing that runs, unprivileged, under the program's own MPU table. In the format's order:
 1. the GOT entries no relocation names: the compiler leaves a label's address (`&&label`) there. From
-   entry 4 on, a value other than 0 and below the length of code and PLT gets the code's base (to be
-   confirmed in step A); entries 0 to 2 are the linker's own;
-2. the symbol relocations, against the program's own exports: a program has them although nothing imports
-   from it, since the linker makes them for its global names. One for an import is refused, so a program
-   with a weak name that nothing defines doesn't start;
-3. the local relocations, the constants' anchor (GOT entry 3) among them;
-4. the data relocations. One of section "unknown" is an import, and refused.
+   entry 3 on, a value other than 0 and below the length of code and PLT gets the code's base; entries 0
+   to 2 are the linker's own;
+2. the local relocations, the constants' anchor (GOT entry 3) among them;
+3. the data relocations.
 
 An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
 or of the place to patch, counts from the start of the constants: below `const_rodata_length` it is in the
-code region, where a patch is refused. Symbol and local relocations name their place by the GOT entry's
-number, 8 bytes each. Then the routine
-clears the tables, sets r9 and jumps to the entry. A hostile table makes it fault or damage its own
-program, as a wrong pointer in the program would. It checks its bounds all the same, to say "damaged" and
-not "fault".
+code region, where a patch is refused. A code address has its Thumb bit already. A local relocation names
+its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables, sets r9 and jumps
+to the entry. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
+would. It checks its bounds all the same, to say "damaged" and not "fault".
 - **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the firmware's code
   can't be reached from the box. The build checks that its object refers to nothing else.
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
 **Reading goes through core 0** in pieces of 4 KB from one open file, opened with the starter's credential
 and `FS_O_READ | FS_O_EXEC` (permissions.md §4). The whole arena is cleared before the first piece.
+
+**Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
+`-O2`. Each fix-up gives the address the linker had written, moved with its section. The compiler has to
+be built with `-DTARGETOS_YasOS=1`, its own system, whose defaults the format needs, and called with
+`-ccompat`, since it reads a C of its own otherwise. None of them has run yet: that is the first
+board run's.
 
 ### 12.2 A call, step by step
 
@@ -568,7 +573,7 @@ header, copied there with its version.
 
 | | What | Tested |
 |---|---|---|
-| A | The other repository: a script that builds the pinned compiler on the PC, the smallest startup code, three small programs. Their files are taken apart, and §12.1 corrected by what is found | on the PC |
+| A (done) | The other repository: a script that builds the pinned compiler on the PC, the smallest startup code, three small programs. Their files are taken apart, and §12.1 corrected by what is found | on the PC |
 | PR 1 | The layout function and the fix-up routine. Nothing calls them. A's files as fixtures, with their source and licence, since CI has no such compiler | host tests, each field damaged; a fuzzer for each of the two; the build's check of the routine |
 | PR 2 | Core 0's side of the calls: the table of files, the checks, the errors; `fstat` in the layer | host tests over the RAM disk; a fuzzer that sends sequences of hostile requests |
 | PR 3 | The runner: loading, the mailbox, `exit` and `write`; `native <file>` and its gate, `core1` and `core1 stop`, `user del`, the refusal in cron; the build option | host tests of the parts; phase 2's 39 programs moved to the shared switch |
@@ -583,7 +588,8 @@ in this note.
 
 ### 12.7 Not verified
 
-- §12.1 is from the source of the pinned compiler (commit c79fd48), read and not yet compared with a file
-  it made. Step A does that before any code of the loader.
+- That a file laid out and fixed up by §12.1 runs: seen on the host only as addresses.
+- Constants that ask for more than 32 bytes of alignment while they are kept with the code: the header
+  doesn't say it, and the loader places them at 32.
 - That 10 open files are enough for the compiler was counted on the PC (§5).
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.
