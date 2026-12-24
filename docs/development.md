@@ -1842,7 +1842,9 @@ New interesting inputs collect in `build-fuzz/corpus/<target>/`; a crash is writ
 the input to `tests/fuzz/corpus/<target>/` as `crash-<what>`: every target runs over its corpus
 in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/replay.c`), with that
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
-writes a few valid inputs per target; run it again after changing a format. Only those
+writes a few valid inputs per target; run it again after changing a format. `updimg`'s are made by
+the build instead (`tests/fuzz/updimg_seeds.c`), as a release's source archive may hold nothing that
+looks like a firmware image (`tools/release/no-image-check.py`). Only those
 seeds and `crash-*` or `case-*` regression inputs go in the repo: a grown or minimized corpus
 stays in `build-fuzz/corpus/` (the nightly job caches its own).
 
