@@ -451,3 +451,14 @@ change later.
     on every board (25 KB more SRAM on the Pico 2 W), or 64 summaries read again as the rows are
     drawn, the way the pager reads its text (no memory, two to four index reads a frame on a
     tall screen).
+20. **Keys and another shell's sync** (2026-12-23, #1404). `h` and `?` say the keys in the list
+    too, on the bottom line as in the message view. `$` in the message view closes the message and
+    syncs, as `d` and `s` close it and act. A sync that ends in another shell, or cron's, is read
+    into an open list with no key: `mail_sync_count()` counts every sync's end in RAM, and the
+    list's step, which the host runs at least once a second, compares it. Nothing on the card is
+    polled. What came is said ("2 new messages"), as the cursor's row keeps its place and new
+    mail is above the screen in a long list, once a key has cleared any other words there. The
+    reload waits for an open question, a search or row number being typed, a running search, and
+    for an open message to close. *Not covered:* a flag, delete or move made in another shell
+    shows at the reader's next read of the state, as before; and a sync of several folders is
+    read once, at its end.

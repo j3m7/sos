@@ -205,8 +205,8 @@ reader reloads and asks `mailbox_msg_path()` again), then `mime_view_render()` u
 `shell_capture_call()`, which takes over the lock and releases it before it is done; the list
 follows the capture a pass at a time (`shell_capture_feed()`) and shows the pager on top
 (`edit_view_file_show()`). The pager's client closes the view with the key as the result and takes
-nothing else, so `d`, `N`, `F`, `J` and `K` run the list's own code. `u` stays the pager's. The
-card is told apart three ways before any read or change: the same one, none (`sdcard_mounted()`;
+nothing else, so `d`, `N`, `F`, `$`, `J` and `K` run the list's own code. `u` stays the pager's.
+The card is told apart three ways before any read or change: the same one, none (`sdcard_mounted()`;
 the rows shown stay, changes are refused) or another (`files_card_last()`; the reader closes with
 `FILES_CARD_CHANGED`). The words for a marked or not-fetched row are the design's. `mail` alone
 opens the only account's INBOX or, with several, a list of accounts.
@@ -220,10 +220,16 @@ message by UID, the summaries dropped (the sync made records for messages that h
 job's last line (the report, or why not: the sync's own "busy", no network, "not enough free
 memory for a sync") on the message line. A folder that was never synced is opened at the path its
 own name maps to; the first sync decides the real one (the server's delimiter), and the mailbox is
-pointed at it with `mailbox_retarget()`. `s` asks for a folder in the bottom row (`list_ask()`,
-the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
-UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
-message or refuses. The pager's client closes with `s` as it does with `d`.
+pointed at it with `mailbox_retarget()`. A sync of another shell's, or cron's, is seen by
+`mail_sync_count()` (`mail_cmd.c`: every sync's end counts, whatever its account or outcome): the
+list's step compares it with the count at its last such read and reads the state again as after
+its own `$`, once no job, question, typed prompt or running search is in the way. With a message
+open the list has no step, so it is read when the message closes. `tell_new()` then says how many
+messages are new, once the bottom line is free, counted from the last one told of. `s` asks for a
+folder in the bottom row (`list_ask()`, the last answer to start from), then `mail_move_run()`
+with the message's UID and the folder's UIDVALIDITY as they were when `s` was pressed, so a list
+that changed meanwhile moves the right message or refuses. The pager's client closes with `s` as
+it does with `d`.
 
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
 stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over

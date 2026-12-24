@@ -1163,11 +1163,13 @@ static void late_log(const login_job_t *j, sync_work_t *w, const char *folder, s
 // ends (one mail job runs at a time). Its `y` is NULL until the folders are chosen, and once the
 // folder's state has been given back.
 static const sync_work_t *running_sync;
+static uint32_t syncs_ended;                // mail_sync_count()
 
 static void sync_end(login_job_t *j, bool cancelled) {
     sync_work_t *w = j->work_state;
     if (!w)
         return;
+    syncs_ended++;
     if (running_sync == w)
         running_sync = NULL;
     if (w->y) {
@@ -1614,6 +1616,10 @@ static void size_text(uint64_t n, char *out, size_t cap) {
         snprintf(out, cap, "%u KB", (unsigned)(n >> 10));
     else
         snprintf(out, cap, "%u.%u MB", (unsigned)(n >> 20), (unsigned)((n & 0xfffff) * 10 >> 20));
+}
+
+uint32_t mail_sync_count(void) {
+    return syncs_ended;
 }
 
 bool mail_sync_progress(char *out, size_t cap) {
