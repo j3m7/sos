@@ -374,6 +374,8 @@ set(SOS_SOURCES
     src/shell/clear_cmd.c
     src/shell/core1_cmd.c
     src/shell/pin_board.c
+    src/shell/console_cmd.c
+    src/shell/console_board.c
     src/core/pins.c
     src/shell/keys.c
     src/shell/lineedit.c
@@ -407,6 +409,8 @@ set(SOS_SOURCES
     src/net/wifi_cmd.c
     src/net/wifistat.c
     src/net/netrand.c
+    src/net/fw.c
+    src/net/fw_in.c
     src/net/rxpool.c
     src/net/net_check.c
     src/net/wifi_pick.c
@@ -823,6 +827,9 @@ target_compile_definitions(sos PRIVATE
     # nothing of the radio's reaches a locked console's port (#543; its messages are about
     # connect failures, which wifi.c logs itself).
     PICO_CYW43_ARCH_DEBUG_ENABLED=0
+    # The console's output buffer (shell/console_board.c, #1259): the SDK's 64 bytes make every
+    # write wait for the host.
+    CFG_TUD_CDC_TX_BUFSIZE=1024
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
@@ -875,7 +882,8 @@ target_link_libraries(sos pico_multicore)
 pico_set_program_name(sos "SOS")
 pico_set_program_description(sos "Small/Secure OS")
 
-# Console on USB CDC; UART0 (GP0/GP1) kept as a fallback for use with a debug probe.
+# Console on USB CDC, and on UART0 (GP0/GP1) once `console uart on` is saved: linked here, started by
+# shell/console_board.c.
 # USB stdio also provides the reset interface that lets `picotool load -f` reboot into BOOTSEL.
 pico_enable_stdio_usb(sos 1)
 pico_enable_stdio_uart(sos 1)

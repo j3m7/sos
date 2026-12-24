@@ -658,7 +658,8 @@ background (every running job's, each pass) and for cron's task (`shell_job_due(
   session's `WAKE_SSH_ROOM(slot)`, which sshd also wakes when the budget cut the room (it is back
   next pass); a detached shell's `WAKE_LOOP`; a background job's ring `WAKE_LOOP`. A channel
   without one waits 1 ms: cron's log, short while its second's lines are used up, and the locked
-  console's held output (the console itself has no `write_space` and never runs short).
+  console's held output. The console's own is `WAKE_CONSOLE_ROOM`, since #1259: its USB buffer has
+  room again (`src/shell/console_board.c`).
 - **The network:** `fetch` and `http` wait for `WAKE_NET` when nothing came, at most 0.5 s
   (`fetch`'s progress line) or 1 s; when their step's budget ran out they say they are ready.
   `ping` waits for its DNS answer and its reply. `dmesg -w` waits for a log message.

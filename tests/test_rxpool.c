@@ -341,6 +341,7 @@ TEST(ping_through_the_gateway) {
 
 // Not through the gateway, though that is known by now.
 TEST(ping_from_a_link_local_host_is_not_kept) {
+    now_ms += 1000;                     // the limit on answers (net/fw_in.h)
     int replies = echo_replies, asked = arp_requests;
     ip4_addr_t from;
     for (unsigned i = 0; i < 4; i++) {
