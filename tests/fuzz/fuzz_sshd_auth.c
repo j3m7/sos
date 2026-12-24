@@ -85,6 +85,7 @@ ssh_server_t *ssh_server_new(unsigned max_sessions, size_t rxbuf_size, size_t tx
         sessions[i].server = &the_server;
         sessions[i].index = i;
     }
+    the_server.banner = "pico-sshd";          // the real one's default
     return &the_server;
 }
 int ssh_server_add_priv_key(ssh_server_t *st, int type, const uint8_t *key, uint32_t key_len) {
@@ -253,6 +254,8 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
     (void)name;
     snprintf(out, cap, "/");
 }
+// motd_show() (files/motd.h; test_motd.c tests it).
+void motd_show(shell_t *sh) { shell_printf(sh, "(motd)\n"); }
 void sftp_fs_set_change_hook(sftp_fs_change_fn fn) { (void)fn; }
 void lua_host_forget(shell_t *sh) { (void)sh; }
 void mime_view_forget(const shell_t *sh) { (void)sh; }

@@ -32,6 +32,7 @@
 #include "shell/record.h"
 #if SOS_HAVE_FILES
 #include "files/files.h"
+#include "files/motd.h"
 #include "files/sdcard.h"
 #include "ssh/sftp_fs.h"
 #endif
@@ -72,8 +73,6 @@ static uint32_t session_poll_output[SOS_SSH_MAX_SESSIONS];
 // half of it was used: the room is back at the next pass (session_ready()).
 static bool session_budget_cut[SOS_SSH_MAX_SESSIONS];
 static char hostkey_fingerprint[64];
-
-static const char banner[] = "\r\nSOS - Small/Secure OS\r\n\r\n";
 
 // --- helpers ---------------------------------------------------------------
 
@@ -321,7 +320,9 @@ bool sshd_start(const uint8_t *hostkey, uint32_t hostkey_len) {
     server->sftp_step_cb = sftp_step_cb;
 #endif
     server->log_cb = log_cb;
-    server->banner = banner;
+    // None: a client prints it before it says what it wants, so scp and sftp would show it too. A
+    // shell greets its user itself (session_start()).
+    server->banner = NULL;
     // Every key a client offers counts as a try, including ones it only asks about, so keep
     // OpenSSH's default: with 3, an ssh-agent holding several keys fails before the right one.
     server->max_auth_tries = 6;
@@ -708,6 +709,10 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     shell_greet(&s->sh);
     shell_printf(&s->sh, "logged in as %s (%s%s)\n", s->sh.user,
                  strncmp(label, "key ", 4) ? "key " : "", label);
+#if SOS_HAVE_FILES
+    if (ss->pty)                        // for people: not in the output of a piped `ssh -T`
+        motd_show(&s->sh);
+#endif
     shell_show_input(&s->sh);
     session_register(s, i);
     if (detach_count()) {
