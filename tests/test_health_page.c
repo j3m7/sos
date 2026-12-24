@@ -49,10 +49,10 @@ static void setup(void) {
 
 // Write the page from `from` and push it as a Lua table; false if it didn't fit or isn't well formed.
 static bool push_page(lua_State *L, unsigned from) {
-    lua_info_t w;
-    lua_info_begin(&w, page, sizeof(page));
+    script_info_t w;
+    script_info_begin(&w, page, sizeof(page));
     script_health_table(&w, from);
-    size_t len = lua_info_end(&w);
+    size_t len = script_info_end(&w);
     return len && lua_info_push(L, page, len);
 }
 

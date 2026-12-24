@@ -31,24 +31,24 @@ static bool holds(const char *check) {
 }
 
 static size_t sample(size_t cap) {
-    lua_info_t w;
-    lua_info_begin(&w, buf, cap);
-    lua_info_int(&w, "n", -42);
-    lua_info_int(&w, "big", INT64_C(1) << 40);
-    lua_info_num(&w, "temp", 23.5);
-    lua_info_bool(&w, "yes", true);
-    lua_info_bool(&w, "no", false);
-    lua_info_str(&w, "s", "hello");
-    lua_info_str(&w, "empty", "");
-    lua_info_str(&w, "absent", NULL);
-    lua_info_open(&w, "heap");
-    lua_info_int(&w, "used", 100);
-    lua_info_open(&w, "ssh/tls");
-    lua_info_int(&w, "peak", 7);
-    lua_info_close(&w);
-    lua_info_close(&w);
-    lua_info_str(&w, "after", "x");
-    return lua_info_end(&w);
+    script_info_t w;
+    script_info_begin(&w, buf, cap);
+    script_info_int(&w, "n", -42);
+    script_info_int(&w, "big", INT64_C(1) << 40);
+    script_info_num(&w, "temp", 23.5);
+    script_info_bool(&w, "yes", true);
+    script_info_bool(&w, "no", false);
+    script_info_str(&w, "s", "hello");
+    script_info_str(&w, "empty", "");
+    script_info_str(&w, "absent", NULL);
+    script_info_open(&w, "heap");
+    script_info_int(&w, "used", 100);
+    script_info_open(&w, "ssh/tls");
+    script_info_int(&w, "peak", 7);
+    script_info_close(&w);
+    script_info_close(&w);
+    script_info_str(&w, "after", "x");
+    return script_info_end(&w);
 }
 
 static void round_trip(void) {
@@ -68,22 +68,22 @@ static void round_trip(void) {
 }
 
 static void unnamed_records_make_a_list(void) {
-    lua_info_t w;
-    lua_info_begin(&w, buf, sizeof(buf));
-    lua_info_open(&w, "entries");
+    script_info_t w;
+    script_info_begin(&w, buf, sizeof(buf));
+    script_info_open(&w, "entries");
     for (int i = 1; i <= 3; i++) {
-        lua_info_open(&w, "");
-        lua_info_int(&w, "n", i);
-        lua_info_str(&w, "text", i == 2 ? "two" : "x");
-        lua_info_close(&w);
+        script_info_open(&w, "");
+        script_info_int(&w, "n", i);
+        script_info_str(&w, "text", i == 2 ? "two" : "x");
+        script_info_close(&w);
     }
-    lua_info_close(&w);
-    lua_info_open(&w, "empty");
-    lua_info_close(&w);
-    lua_info_int(&w, "", 10);                   // scalars append too, at the top level here
-    lua_info_str(&w, "", "s");
-    lua_info_int(&w, "cursor", 77);
-    size_t n = lua_info_end(&w);
+    script_info_close(&w);
+    script_info_open(&w, "empty");
+    script_info_close(&w);
+    script_info_int(&w, "", 10);                   // scalars append too, at the top level here
+    script_info_str(&w, "", "s");
+    script_info_int(&w, "cursor", 77);
+    size_t n = script_info_end(&w);
     CHECK(n > 0);
     int top = lua_gettop(L);
     CHECK(lua_info_push(L, buf, n));
@@ -95,9 +95,9 @@ static void unnamed_records_make_a_list(void) {
 }
 
 static void empty_is_an_empty_table(void) {
-    lua_info_t w;
-    lua_info_begin(&w, buf, sizeof(buf));
-    CHECK_EQ(lua_info_end(&w), 0);              // nothing written: 0 bytes...
+    script_info_t w;
+    script_info_begin(&w, buf, sizeof(buf));
+    CHECK_EQ(script_info_end(&w), 0);              // nothing written: 0 bytes...
     int top = lua_gettop(L);
     CHECK(lua_info_push(L, buf, 0));            // ...which reads as an empty table
     CHECK(holds("next(t) == nil"));
@@ -110,28 +110,28 @@ static void writer_refuses_what_doesnt_fit(void) {
         CHECK_EQ(sample(cap), 0);               // cut anywhere: nothing usable
     CHECK_EQ(sample(full), full);
 
-    lua_info_t w;
-    lua_info_begin(&w, buf, sizeof(buf));
-    lua_info_open(&w, "a");
-    CHECK_EQ(lua_info_end(&w), 0);              // a table left open
+    script_info_t w;
+    script_info_begin(&w, buf, sizeof(buf));
+    script_info_open(&w, "a");
+    CHECK_EQ(script_info_end(&w), 0);              // a table left open
 
-    lua_info_begin(&w, buf, sizeof(buf));
-    lua_info_close(&w);
-    CHECK_EQ(lua_info_end(&w), 0);              // closed without opening
+    script_info_begin(&w, buf, sizeof(buf));
+    script_info_close(&w);
+    CHECK_EQ(script_info_end(&w), 0);              // closed without opening
 
-    lua_info_begin(&w, buf, sizeof(buf));
-    for (int i = 0; i <= LUA_INFO_DEPTH; i++)
-        lua_info_open(&w, "d");
-    for (int i = 0; i <= LUA_INFO_DEPTH; i++)
-        lua_info_close(&w);
-    CHECK_EQ(lua_info_end(&w), 0);              // too deep
+    script_info_begin(&w, buf, sizeof(buf));
+    for (int i = 0; i <= SCRIPT_INFO_DEPTH; i++)
+        script_info_open(&w, "d");
+    for (int i = 0; i <= SCRIPT_INFO_DEPTH; i++)
+        script_info_close(&w);
+    CHECK_EQ(script_info_end(&w), 0);              // too deep
 
     char name[300];
     memset(name, 'x', sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
-    lua_info_begin(&w, buf, sizeof(buf));
-    lua_info_int(&w, name, 1);
-    CHECK_EQ(lua_info_end(&w), 0);              // a name over 255 bytes
+    script_info_begin(&w, buf, sizeof(buf));
+    script_info_int(&w, name, 1);
+    CHECK_EQ(script_info_end(&w), 0);              // a name over 255 bytes
 }
 
 static void reader_refuses_malformed_records(void) {
@@ -157,14 +157,14 @@ static void reader_refuses_malformed_records(void) {
     CHECK(!lua_info_push(L, name_too_long, sizeof(name_too_long)));
     static const uint8_t string_too_long[] = {'s', 1, 'a', 9, 0, 'x'};
     CHECK(!lua_info_push(L, string_too_long, sizeof(string_too_long)));
-    uint8_t deep[2 * 3 * (LUA_INFO_DEPTH + 1)];
+    uint8_t deep[2 * 3 * (SCRIPT_INFO_DEPTH + 1)];
     size_t n = 0;
-    for (int i = 0; i <= LUA_INFO_DEPTH; i++) {
+    for (int i = 0; i <= SCRIPT_INFO_DEPTH; i++) {
         deep[n++] = '{';
         deep[n++] = 1;
         deep[n++] = 'd';
     }
-    for (int i = 0; i <= LUA_INFO_DEPTH; i++)
+    for (int i = 0; i <= SCRIPT_INFO_DEPTH; i++)
         deep[n++] = '}';
     CHECK(!lua_info_push(L, deep, n));
     CHECK_EQ(lua_gettop(L), top);

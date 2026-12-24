@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.screen on core 0 (lua_screen.h): what the script's screen shows and the keys waiting for
+// sos.screen on core 0 (script_screen.h): what the script's screen shows and the keys waiting for
 // it, without the shell. A draw from core 1 is applied to the rows kept here; the frame driver
 // (edit/screen.h) asks for each row rendered, its attributes as SGR switches, laid out like any
 // text on the screen (a control or an escape shows as '?', so a script can't move the cursor or
 // change the terminal). Keys are queued as the script reads them: a character past ASCII whole,
-// a new size as LUA_SCREEN_RESIZE. Pure C, host tested with the Lua side
+// a new size as SCRIPT_SCREEN_RESIZE. Pure C, host tested with the Lua side
 // (tests/test_lua_screen.c); the view around it is script_host.c's.
 
 #ifndef SOS_SCRIPT_SCREEN_VIEW_H
@@ -35,7 +35,7 @@ typedef struct {
     int need;                       // ... and the continuation bytes still to come
 } lsv_t;
 
-// Apply a draw (lua_screen.h's format) for a screen rows x cols. A row past the screen is
+// Apply a draw (script_screen.h's format) for a screen rows x cols. A row past the screen is
 // ignored, and a row keeps only what a row of cols columns can show (LSV_ROW_MAX()), so what
 // the script sends can't take more of core 0's memory than the screen shows. False if it is
 // malformed or a row's memory wasn't there (above the heap's reserve): the rows before it are

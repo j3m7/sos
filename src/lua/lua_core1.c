@@ -1966,7 +1966,7 @@ static int screen_request(unsigned op, const char **why) {
 
 static int screen_open(int *rows, int *cols, const char **why) {
     script_req.len = 0;
-    if (screen_request(LUA_SCREEN_OPEN, why) < 0)
+    if (screen_request(SCRIPT_SCREEN_OPEN, why) < 0)
         return -1;
     *rows = (int)get16(script_job.data);
     *cols = (int)get16(script_job.data + 2);
@@ -1976,19 +1976,19 @@ static int screen_open(int *rows, int *cols, const char **why) {
 static int screen_draw(const uint8_t *data, size_t len, const char **why) {
     memcpy(script_job.data, data, len);
     script_req.len = (uint32_t)len;
-    return screen_request(LUA_SCREEN_DRAW, why);
+    return screen_request(SCRIPT_SCREEN_DRAW, why);
 }
 
 static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const char **why) {
     script_req.len = 0;
     script_req.arg = ms;
-    int n = screen_request(LUA_SCREEN_KEY, why);
+    int n = screen_request(SCRIPT_SCREEN_KEY, why);
     if (n < 0)
         return -1;
     *rows = (int)get16(script_job.data);
     *cols = (int)get16(script_job.data + 2);
-    if (n > LUA_SCREEN_KEYS_MAX)
-        n = LUA_SCREEN_KEYS_MAX;
+    if (n > SCRIPT_SCREEN_KEYS_MAX)
+        n = SCRIPT_SCREEN_KEYS_MAX;
     memcpy(keys, script_job.data + 4, (size_t)n * sizeof(uint32_t));
     return n;
 }
@@ -1996,12 +1996,12 @@ static int screen_key(uint32_t ms, uint32_t *keys, int *rows, int *cols, const c
 static void screen_close(void) {
     const char *why;
     script_req.len = 0;
-    screen_request(LUA_SCREEN_CLOSE, &why);
+    screen_request(SCRIPT_SCREEN_CLOSE, &why);
 }
 
 static const lua_screen_ops_t screen_ops = {screen_open, screen_draw, screen_key, screen_close};
-_Static_assert(LUA_SCREEN_DATA <= SCRIPT_REQ_DATA, "a draw must fit in a request");
-_Static_assert(4 + LUA_SCREEN_KEYS_MAX * 4 <= SCRIPT_REQ_DATA, "a key answer must fit in a request");
+_Static_assert(SCRIPT_SCREEN_DATA <= SCRIPT_REQ_DATA, "a draw must fit in a request");
+_Static_assert(4 + SCRIPT_SCREEN_KEYS_MAX * 4 <= SCRIPT_REQ_DATA, "a key answer must fit in a request");
 
 static int open_sos(lua_State *L) {
     lua_dir_init(L, list_page, list_close);

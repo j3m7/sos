@@ -11,6 +11,7 @@
 // without Lua too): tests/test_script_opts.c.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // The options as the usage line shows them.
@@ -35,5 +36,9 @@ const char *script_opts_take(int argc, char *const *argv, int *at, script_opts_t
 // A size as the messages and `core1` show it: "128 KB", "2 MB", or bytes when neither is whole.
 // Returns `out`.
 const char *script_opts_size_text(uint32_t bytes, char *out, unsigned cap);
+
+// Pack `n` words into `buf`, each with its NUL ("a\0b c\0\0" for {"a", "b c", ""}), and return
+// the bytes that takes: 0 for no words. With `buf` NULL it only counts.
+size_t script_args_pack(char *buf, int n, char *const *words);
 
 #endif

@@ -20,7 +20,7 @@
 
 // Move the pending request of type `type` (LR_SCAN, LR_RESOLVE, LR_PING; script_bridge.h) on, with
 // its arguments in host/count. Returns false while it isn't finished; true once it is, with the
-// answer (lua_info.h records) in out and its length in *len, or *err set.
+// answer (script_info.h records) in out and its length in *len, or *err set.
 bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err);
 

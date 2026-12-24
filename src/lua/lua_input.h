@@ -13,11 +13,9 @@
 #include <stddef.h>
 
 #include "lua.h"
+#include "script/script_bridge.h"
 
-// The longest prompt, in bytes: one short line in front of what is typed.
-#define LUA_INPUT_PROMPT_MAX 80
-
-// Pose `prompt` (NUL-terminated, at most LUA_INPUT_PROMPT_MAX bytes, no control characters) and
+// Pose `prompt` (NUL-terminated, at most SCRIPT_INPUT_PROMPT_MAX bytes, no control characters) and
 // wait for the answer:
 //    1: a line, *line and *len (without its newline; may be empty);
 //    0: the end of input (Ctrl-D on an empty line);
@@ -27,7 +25,7 @@ typedef int (*lua_input_ask_fn)(const char *prompt, const char **line, size_t *l
 
 // Push the function sos.input([prompt]) -> the line typed, as a string; nil at the end of input;
 // nil and why when there was no answer. The prompt is a string or a number, "" by default: one
-// over LUA_INPUT_PROMPT_MAX bytes is an argument error, and its control characters (a newline,
+// over SCRIPT_INPUT_PROMPT_MAX bytes is an argument error, and its control characters (a newline,
 // an escape) are shown as '.', since the shell redraws the prompt in place around what is typed.
 void lua_input_push(lua_State *L, lua_input_ask_fn ask);
 

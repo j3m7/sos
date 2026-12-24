@@ -13,7 +13,7 @@
 #include "lwip/dns.h"
 #include "lwip/ip_addr.h"
 
-#include "lua/lua_info.h"
+#include "script/script_info.h"
 #include "net/ping.h"
 #include "net/wifi.h"
 #include "script/script_bridge.h"
@@ -100,11 +100,11 @@ static bool start(int type, const char *host, uint32_t count, const char **err) 
 }
 
 static void add_network(const char *ssid, int rssi, void *arg) {
-    lua_info_t *w = arg;
-    lua_info_open(w, "");
-    lua_info_str(w, "ssid", ssid);
-    lua_info_int(w, "rssi", rssi);
-    lua_info_close(w);
+    script_info_t *w = arg;
+    script_info_open(w, "");
+    script_info_str(w, "ssid", ssid);
+    script_info_int(w, "rssi", rssi);
+    script_info_close(w);
 }
 
 static void count_network(const char *ssid, int rssi, void *arg) {
@@ -114,7 +114,7 @@ static void count_network(const char *ssid, int rssi, void *arg) {
 }
 
 // Is the request finished? Then its answer is in w, or *err is set.
-static bool poll(lua_info_t *w, const char **err) {
+static bool poll(script_info_t *w, const char **err) {
     uint64_t elapsed = time_us_64() - started_us;
     switch (pending) {
     case LR_SCAN:
@@ -139,7 +139,7 @@ static bool poll(lua_info_t *w, const char **err) {
         }
         char ip[IPADDR_STRLEN_MAX];
         ipaddr_ntoa_r(&addr, ip, sizeof(ip));
-        lua_info_str(w, "address", ip);
+        script_info_str(w, "address", ip);
         return true;
     }
     case LR_PING: {
@@ -152,15 +152,15 @@ static bool poll(lua_info_t *w, const char **err) {
         const ping_stats_t *s = ping_run_stats(run);
         char ip[IPADDR_STRLEN_MAX];
         ping_run_address(run, ip, sizeof(ip));
-        lua_info_str(w, "address", ip);
-        lua_info_int(w, "sent", s->sent);
-        lua_info_int(w, "received", s->received);
-        lua_info_int(w, "errors", s->icmp_errors);
-        lua_info_int(w, "not_sent", s->not_sent);
+        script_info_str(w, "address", ip);
+        script_info_int(w, "sent", s->sent);
+        script_info_int(w, "received", s->received);
+        script_info_int(w, "errors", s->icmp_errors);
+        script_info_int(w, "not_sent", s->not_sent);
         if (s->received) {
-            lua_info_num(w, "min_ms", s->min_us / 1000.0);
-            lua_info_num(w, "avg_ms", (double)s->sum_us / s->received / 1000.0);
-            lua_info_num(w, "max_ms", s->max_us / 1000.0);
+            script_info_num(w, "min_ms", s->min_us / 1000.0);
+            script_info_num(w, "avg_ms", (double)s->sum_us / s->received / 1000.0);
+            script_info_num(w, "max_ms", s->max_us / 1000.0);
         }
         return true;
     }
@@ -181,12 +181,12 @@ bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, 
             return true;
         }
     }
-    lua_info_t w;
-    lua_info_begin(&w, out, cap);
+    script_info_t w;
+    script_info_begin(&w, out, cap);
     if (!poll(&w, err))
         return false;
     if (!*err) {
-        *len = lua_info_end(&w);
+        *len = script_info_end(&w);
         if (!*len && w.failed)
             *err = "the answer didn't fit";
     }

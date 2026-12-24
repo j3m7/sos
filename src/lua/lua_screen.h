@@ -39,53 +39,14 @@
 #include <stdint.h>
 
 #include "lua.h"
-
-// --- what crosses to core 0 (LR_SCREEN, script_bridge.h) -------------------------------------------
-
-// LR_SCREEN's offset: what is asked.
-#define LUA_SCREEN_OPEN  1      // -> data: u16 rows, u16 cols (little-endian)
-#define LUA_SCREEN_DRAW  2      // data/len: a draw (below)
-#define LUA_SCREEN_KEY   3      // arg: ms to wait (LUA_SCREEN_FOREVER: no limit) -> result: keys,
-                                // data: u16 rows, u16 cols, then a u32 per key
-#define LUA_SCREEN_CLOSE 4
-#define LUA_SCREEN_FOREVER UINT32_MAX
-
-// The most bytes one request carries (SCRIPT_REQ_DATA).
-#define LUA_SCREEN_DATA 4096
-// The most keys one LUA_SCREEN_KEY answer carries.
-#define LUA_SCREEN_KEYS_MAX 64
-
-// A draw: a header, then rows, each u16 row (from 0), u16 length, its bytes. A row's bytes are
-// text, where 0x00 lo hi switches the attributes of what follows (LUA_SCREEN_A_*, a u16). A
-// row may come more than once: the last one counts.
-#define LUA_SCREEN_DRAW_END    0x01   // header flags: the frame is complete, show it
-#define LUA_SCREEN_DRAW_CURSOR 0x02   // ... and the cursor is shown, at the header's place
-#define LUA_SCREEN_HEAD 5             // u8 flags, u16 cursor row, u16 cursor column (from 0)
-#define LUA_SCREEN_ROW_HEAD 4
-#define LUA_SCREEN_ATTR 0x00          // the attribute switch's first byte
-
-// Attributes: four flags, then the foreground and background colours (0: the terminal's own,
-// 1 to 8: SGR colours 0 to 7).
-#define LUA_SCREEN_A_BOLD      0x0001
-#define LUA_SCREEN_A_DIM       0x0002
-#define LUA_SCREEN_A_UNDERLINE 0x0004
-#define LUA_SCREEN_A_REVERSE   0x0008
-#define LUA_SCREEN_A_FG_SHIFT  4
-#define LUA_SCREEN_A_BG_SHIFT  8
-
-// Keys as core 0 queues them: a byte (0x00-0x7f) or a keys.h KEY_* code as itself; a character
-// past ASCII as LUA_SCREEN_CHAR + its code point; the terminal's new size as LUA_SCREEN_RESIZE.
-#define LUA_SCREEN_CHAR   0x01000000u
-#define LUA_SCREEN_RESIZE 0x02000000u
-
-// --- the Lua side --------------------------------------------------------------------------------
+#include "script/script_screen.h"
 
 // Core 0, as core 1 asks it (lua_core1.c; a fake in the tests). Each returns 0 or more, or -1
 // with *why set.
 typedef struct {
     int (*open)(int *rows, int *cols, const char **why);
     int (*draw)(const uint8_t *data, size_t len, const char **why);
-    // Up to LUA_SCREEN_KEYS_MAX keys into keys, waiting up to ms for the first; the size now.
+    // Up to SCRIPT_SCREEN_KEYS_MAX keys into keys, waiting up to ms for the first; the size now.
     int (*key)(uint32_t ms, uint32_t *keys, int *rows, int *cols, const char **why);
     void (*close)(void);
 } lua_screen_ops_t;

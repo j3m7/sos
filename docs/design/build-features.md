@@ -396,7 +396,7 @@ Anything larger than a stand-in belongs inside the feature. Two specific inversi
 - **`core/health.c` writes a Lua table** (`health_lua_table()`), and `core/health.h` includes
   `lua/lua_info.h` for its writer type, so every file that includes `health.h` pulls in a Lua
   header. The function moves to `script/script_health.c`, which already exists, reading the results
-  through a plain iterator in `health.h`; `lua_info_t` leaves `health.h` with it, and `core`
+  through a plain iterator in `health.h`; `script_info_t` leaves `health.h` with it, and `core`
   no longer includes from `lua`.
 
 ### 4.5 Lua

@@ -297,7 +297,7 @@ entries (`script_held_is_child()`).
 
 `sos.screen.open()` gives the script the terminal, drawn by rows (docs/lua.md, "A full screen").
 
-- **Core 1:** `LR_SCREEN`, its `offset` one of `LUA_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
+- **Core 1:** `LR_SCREEN`, its `offset` one of `SCRIPT_SCREEN_OPEN`, `_DRAW`, `_KEY`, `_CLOSE`
   (`lua_screen.h`, which also has the draw's format). `lua_screen.c` (pure Lua C API) is the
   screen object: `s:row()` packs a row's spans into the object's 4 KB buffer (the attributes as
   a NUL and two bytes in the text, a NUL in the text sent as DEL), a full buffer goes out as a
@@ -327,13 +327,13 @@ entries (`script_held_is_child()`).
   background of its shell. `serve()` leaves every other screen request to the view while it is
   open, untouched (a draw's length is the view's to read).
 
-## Board health: `lua_info.c`, `script_health.c`
+## Board health: `script_info.c`, `script_health.c`
 
 `sos.sensors`, `sos.mem`, `sos.version`, `sos.reset_reason`, `sos.glitch` and `sos.wifi.status`
 are one request, `LR_INFO`, with the table's number (`script_health_table_t`) in `offset`. Core 0
-(`script_health_fill()`) writes the table into the request's data as `lua_info.h` records: named
+(`script_health_fill()`) writes the table into the request's data as `script_info.h` records: named
 integers, floats, booleans and strings, and nested tables up to 4 deep. Core 1
-(`lua_info_push()`) turns them into one Lua table. So a new table needs code on core 0 only, and
+(`lua_info_push()`, `lua_info.c`) turns them into one Lua table. So a new table needs code on core 0 only, and
 the format is tested on the host (`tests/test_lua_info.c`). Each table is read without waiting
 (the sensors' latest readings, not new ones), so `LR_INFO` is answered in the same pass, from a
 shell job too. `sos.mem` adds `script`, the script's own allocation, which core 1 keeps.

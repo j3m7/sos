@@ -34,6 +34,7 @@
 #define SCRIPT_REQ_DATA   4096         // payload per request (file data, directory entries)
 #define SCRIPT_OUT_SIZE   2048         // output ring buffer
 #define SCRIPT_LINE_MAX   256          // one line at the interactive prompt (SHELL_LINE_MAX)
+#define SCRIPT_INPUT_PROMPT_MAX 80   // a question's prompt: a short line before what is typed
 #define SCRIPT_REBOOT_MIN_S 600        // sos.reboot() is refused before the board has been up this long
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 #define SCRIPT_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
@@ -53,7 +54,7 @@ typedef struct {
     size_t code_len;
     char path[SCRIPT_REQ_PATH_MAX];        // script file (absolute)
     const char *args;               // the words after it (`lua <file> <arg>...`, #1135), packed
-    size_t args_len;                // by lua_script_pack() (core 0 owns them); NULL, 0: none
+    size_t args_len;                // by script_args_pack() (core 0 owns them); NULL, 0: none
     char cwd[SCRIPT_REQ_PATH_MAX];         // working directory for relative paths in the script
     // A user's home ("/home/<name>"), whose lib directory is on the script's package.path
     // (lua_script_path()): the user the script runs as, when the home is theirs. Empty: root's
@@ -143,11 +144,11 @@ typedef enum {
     LR_TIMESYNC,                    // start an NTS sync (at most one per SCRIPT_TIMESYNC_MIN_S)
     LR_RANDOM,                      // offset: bytes wanted (up to SCRIPT_REQ_DATA) -> data/len
     // Like LR_HTTP_*, these take a while and are answered from the main loop once done:
-    LR_SCAN,                        // -> data: lua_info.h records, a list of {ssid, rssi}
+    LR_SCAN,                        // -> data: script_info.h records, a list of {ssid, rssi}
     LR_RESOLVE,                     // path: the name -> data: records {address}
     LR_PING,                        // path: the host, offset: count -> data: records (stats)
     LR_INFO,                        // offset: a script_health_table_t, arg: its argument (sos.dmesg's
-                                    // cursor) -> data/len: lua_info.h records
+                                    // cursor) -> data/len: script_info.h records
     // HTTPS (net/http.h), one request at a time, answered from the main loop once there's
     // something to say, so these can take a while. Ctrl-C answers them at once with an error.
     LR_HTTP_REQUEST,                // data/len: the request (script_http_pack()) -> once the headers are in:
@@ -166,10 +167,10 @@ typedef enum {
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
     LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h) -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
-    // The script's full screen (sos.screen, lua_screen.h): opened from the script's job step,
+    // The script's full screen (sos.screen, script_screen.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.
     // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
-    LR_SCREEN,                      // offset: LUA_SCREEN_*, arg: a key's wait in ms, data/len:
+    LR_SCREEN,                      // offset: SCRIPT_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
 } script_req_type_t;
 
