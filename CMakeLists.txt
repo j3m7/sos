@@ -1069,6 +1069,16 @@ if (SOS_TEST_COMMANDS)
         src/core/polltime.c src/edit/listdemo.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md
+    # §9, phase 2). Only the Plus 2 W has the memory protection it needs.
+    if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+        set(BOX_SOURCES src/native/box.c src/native/box_check.c src/native/box_progs.c
+            src/native/box_switch.c)
+        target_sources(sos PRIVATE ${BOX_SOURCES})
+        set_source_files_properties(${BOX_SOURCES} PROPERTIES COMPILE_OPTIONS
+            "${SOS_FIRMWARE_WARNINGS}")
+        target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
+    endif()
     if (SOS_HAVE_FILES)         # `sd fault`
         target_sources(sos PRIVATE src/files/sdfault.c)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
@@ -1354,6 +1364,13 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -DLIST=${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w/default_text_excludes.incl
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
         COMMENT "Checking that the hot code is in its groups"
+        VERBATIM)
+endif()
+if (NOT SOS_TEST_COMMANDS)
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/no-box.cmake
+        COMMENT "Checking that `core1 box` isn't in the image"
         VERBATIM)
 endif()
 
