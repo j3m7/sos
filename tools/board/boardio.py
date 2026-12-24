@@ -357,7 +357,8 @@ class Console(_Channel):
         self.drain(quiet=0.5, limit=3.0)
         self.write("\r")
         seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
-        if ends_with_prompt(seen):
+        self.last_prompt = split_prompt(seen)[1]
+        if self.last_prompt:
             return
         self.write(self.password + "\r")
         self.wait_for(PROMPT_RE + r"$", 15)
@@ -365,7 +366,8 @@ class Console(_Channel):
         time.sleep(1.0)
         self.write("\r")
         seen = self.wait_for(r"Password: ?$|" + PROMPT_RE + "$", 10)
-        if not ends_with_prompt(seen):
+        self.last_prompt = split_prompt(seen)[1]
+        if not self.last_prompt:
             raise Error("the console locked again right after login")
 
     def close(self):
@@ -421,6 +423,7 @@ class Ssh(_Channel):
                 f"{picked}Give --user <name> for a user the key is "
                 "listed for (the board's console: `user` lists the users, `key list` the keys), "
                 "or add one: `user add <name>`, `key add <name> <key>`.")
+        self.last_prompt = split_prompt(text)[1]
         self.drain(quiet=0.5, limit=3.0)
         name = self._login_name()
         self.top = "" if name == "root" else f"/home/{name}"

@@ -9310,6 +9310,33 @@ TEST(the_prompt_names_the_user_and_the_host) {
     strcpy(stub_settings.hostname, CONFIG_DEFAULT_HOSTNAME);
 }
 
+// A prompt wider than the terminal, idle after a command: erased whole around a log line or a
+// message, and drawn once again (also when it ends exactly at the margin).
+TEST(a_prompt_over_several_rows_is_erased_whole) {
+    static const unsigned widths[] = {10, 13, 14, 20, 26, 27, 80};
+    const char *want = "alice@a-longer-hostname> ";         // 25 columns; then 26: at a margin
+    for (unsigned h = 0; h < 2; h++) {
+        strcpy(stub_settings.hostname, h ? "a-longer-hostname2" : "a-longer-hostname");
+        want = h ? "alice@a-longer-hostname2> " : want;
+        for (unsigned i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+            start_as(&io_crlf, 1000, "alice");
+            fake_cols = (int)widths[i];
+            clear_out();
+            type("\r");
+            shell_hide_input(&sh);
+            shell_show_input(&sh);
+            vt_init(&vt_shell, widths[i]);
+            vt_feed(&vt_shell, fake.out, fake.out_len);
+            vt_init(&vt_ref, widths[i]);
+            vt_feed(&vt_ref, "\r\n", 2);
+            vt_feed(&vt_ref, want, strlen(want));
+            CHECK(!vt_shell.broken && vt_same_screen(&vt_shell, &vt_ref));
+            shell_end(&sh);
+        }
+    }
+    strcpy(stub_settings.hostname, CONFIG_DEFAULT_HOSTNAME);
+}
+
 // `hostname set`, here or in another session: the next prompt has the new name, and a line typed
 // at the old one is still edited at the old one's width.
 TEST(a_new_hostname_is_in_the_next_prompt) {
@@ -11340,6 +11367,7 @@ TEST_MAIN(
     RUN(a_shell_knows_its_user_and_where_it_is);
     RUN(the_prompt_names_the_user_and_the_host);
     RUN(a_new_hostname_is_in_the_next_prompt);
+    RUN(a_prompt_over_several_rows_is_erased_whole);
     RUN(a_script_runs_what_the_users_rights_allow);
     RUN(tab_follows_the_users_rights_and_the_channels);
     RUN(the_dispatch_refuses_a_word_the_shell_has_no_right_to);

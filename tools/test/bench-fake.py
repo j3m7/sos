@@ -201,7 +201,7 @@ class FakeSsh(boardio._Channel):
                 sock.sendall((line + "\n" + out).replace("\n", "\r\n").encode() + prompt)
 
     def login(self):
-        self.wait_for(boardio.PROMPT_RE + r"$", 5)
+        self.last_prompt = boardio.split_prompt(self.wait_for(boardio.PROMPT_RE + r"$", 5))[1]
 
     def close(self):
         self.sock.close()

@@ -201,7 +201,7 @@ def timed(ch, line, timeout=120.0):
         raw += data
         tail = boardio.clean(raw[-160:].decode("utf-8", "replace"))
         done = time.monotonic() if boardio.ends_with_prompt(tail) else None
-    text = boardio.split_prompt(boardio.clean(raw.decode("utf-8", "replace")))[0]
+    text = boardio.split_prompt(boardio.clean(raw.decode("utf-8", "replace")), ch.last_prompt)[0]
     lines = text.split("\n")
     for i, l in enumerate(lines[:3]):               # the echoed line, as boardio.run() drops it
         if l.rstrip().endswith(line.rstrip()):

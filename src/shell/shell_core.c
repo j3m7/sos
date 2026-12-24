@@ -584,6 +584,10 @@ static void prompt(shell_t *sh) {
     sh->hist.search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
     sh->shown.width = edit_width(sh);
+    // A prompt wider than the terminal leaves the cursor below its first row, where erasing it
+    // starts (a prompt that ends at the margin: still on that row).
+    if (!no_terminal(sh) && sh->shown.width && sh->shown.prompt_cols)
+        sh->shown.row = (sh->shown.prompt_cols - 1) / sh->shown.width;
 }
 
 // The question the calls after shell_ask() refine: a background job's, kept in its entry for
