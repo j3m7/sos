@@ -1099,3 +1099,12 @@ bool sshd_session(unsigned i, sshd_session_info_t *info) {
     info->seconds = (uint32_t)((time_us_64() - ss->accept_start_us) / 1000000);
     return true;
 }
+
+bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
+    const ssh_shell_t *s = shell_of(sh);
+    if (!s || s->slot < 0 || !server)
+        return false;
+    const ssh_session_t *ss = ssh_server_session(server, (unsigned)s->slot);
+    *since_us = ss->accept_start_us;
+    return ssh_session_ends(ss, from, to);
+}

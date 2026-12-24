@@ -106,36 +106,15 @@ for everything that isn't an answer to the board's own traffic, so that nothing 
 | the tunnel, with a default route or addresses outside its subnet | closed | `route add` wants it set by hand, open or closed: `fw policy wg closed` |
 | a kind of interface that comes later | closed | |
 
-- **Before the settings are read**, every interface is closed. They are read after `featstore_init()`
-  and before Wi-Fi starts.
-- **Settings that can't be read mean closed** on every interface, for whatever reason: damage, no
-  memory, a newer format. A board that can't read its rules must not open what they closed. The
-  console isn't an interface and stays. The console, the log and `fw` say so. A lack of memory is
-  tried again. A newer format lasts until newer firmware is back or until `config reset`, as nothing
-  may be saved over it. The rest lasts until root types `fw reset` at the console.
-- **Damage has to be told from "nothing saved".** Today `featrec_load()` takes a damaged slot for an
-  empty one, as a save cut by a power failure looks the same, and goes on with the other slot, which
-  is older, or with none. So:
-  - a change to rules, policies or routes is saved twice, into both slots. One damaged slot then
-    changes nothing, whichever it is. (After a save that was cut only one slot has the newest rules,
-    until the next save.);
-  - with neither slot whole, it is damage, and closed, if **slot 1** has something in it, and else the
-    defaults. A first save writes slot 0 only, and so does the save that replaces a damaged record,
-    so a power cut in either leaves slot 1 telling which it was. `featrec_erase()` has to erase slot
-    1 first.
-- **Another feature's save must not end that.** Rules, routes and the tunnel's settings share the
-  feature record, and `featstore_change()` replaces one that will never open, so `httpd on` would
-  leave a record without rules, and the board open at the next boot. A record made that way gets a
-  field, `FEATREC_NET_LOST`, that means the same as unreadable. `fw reset` and `route reset` each
-  clear their half of it.
-- **A new owner has the defaults.** Provisioning and a first `setup` make a new owner, whose secret
-  doesn't open the old record, and a routine step mustn't close the board to the network. So whatever
-  makes a new owner erases the feature record first: in `save_with_owner()` (`src/core/settings.c`),
-  before the secret is made. After a power cut between the two it runs again. This also covers a
-  `config reset` that was cut halfway, and whatever else the flash held there before SOS.
-  `featstore_init()` has to move before `settings_init()` for it, or `featstore_erase()` does
-  nothing. Only who has the console or can write the flash can make a new owner.
+- **Before the settings are read**, every interface is closed. The network record is read before
+  Wi-Fi starts.
+- **Settings that can't be read mean closed** on every interface: a board that can't read its rules
+  must not open what they closed. The console isn't an interface and stays. The console, the log and
+  `fw` say so. How damage is told from "never saved", what a newer format does, and what ends each
+  is in [settings-store.md](settings-store.md) §5; a new owner starts with the defaults.
 - `config reset` goes back to the defaults, for the rules in use too.
+
+Until the filter saves anything (§9), it starts with the defaults at every boot.
 
 ## 5. Not locking oneself out
 
@@ -189,8 +168,12 @@ out. The search in lwIP's lists is a function it is given.
     fw del 2                            (root)
     fw keep | close | reset             (root)
 
-Saved in the feature record: `FEATREC_FW_RULES`, 16 of 12 bytes, and `FEATREC_FW_POLICY`, 2 bytes for
-each of up to 4 interfaces; 208 bytes with the fields' headers. `FEATREC_NET_LOST` (§4) is 5 more.
+Changes are taken from the console and from SSH sessions, not from scripts, `watch` or `cron`: nobody would
+be there to be locked out, or to type `fw keep`. `fw close` ends the connections to the board's services
+that the rules in use wouldn't let in any more, and refuses if one's own is among them.
+
+Saved in the network record (settings-store.md §4): 16 rules of 12 bytes, and 2 bytes of policy for
+each of up to 4 interfaces; 208 bytes with the fields' headers.
 
 ## 8. Decisions
 
@@ -198,7 +181,7 @@ The user, 2026-12-24:
 
 1. Wi-Fi stays open by default. Closing it would cut off every board at its next update.
 2. A change that would refuse one's own session is on trial for 60 s.
-3. An unreadable record closes everything but the console. The cost: damage to both its sectors means
+3. An unreadable record closes everything but the console. The cost: damage to both its copies means
    a walk to the board. (Provisioning isn't such a case, §4.)
 4. Incoming only. What Lua scripts may reach is a question for their permissions, not for packets.
 5. Rules and answers by protocol, ICMP among them (§3.1, §3.2).
@@ -209,7 +192,8 @@ The user, 2026-12-24:
 |---|---|---|
 | 1 | rules and verdicts (`src/net/fw.c`) | host tests for every line of §3.2 and each verdict; a fuzzer over raw packets, IP options and bad lengths among them |
 | 2 | the hook, the policies; behaviour as today, but for IP options and the limits | the real lwIP on the host: both services, ping, DHCP, answers to every kind of request the board sends, `ping`'s errors, the limits |
-| 3 | `fw`, saved rules, changes on trial, the lost and the damaged record, provisioning | host tests, with a power cut after every write; a board: locked out and back, provisioned |
+| 3a | `fw`, rules until the next restart, changes on trial | host tests; a board: locked out and back |
+| 3b | saved rules, after the change-over (settings-store.md §7, step 4) | host tests: never saved, damaged, newer; a board: damaged, provisioned |
 | 4 | a scan from outside, on a closed interface | a board against `nmap`: no answer at all |
 
 Each part gets an independent review, for security, before it is pushed.
