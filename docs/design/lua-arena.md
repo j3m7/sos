@@ -377,8 +377,9 @@ resetting stays the right answer.
   the message has no address.
 - **The log and `health`.** The fault is logged at error level with its whole record. The
   `core1` health check then warns until the next boot (§10, answer 4), and `sos.health` carries
-  it. A contained fault is never the script's own mistake: it is a bug in the C code under it,
-  and the log's history scrolls.
+  it, as the log's history scrolls. For Lua a contained fault is never the script's own mistake:
+  it is a bug in the C code under it. That doesn't hold for every kind: native code can fault by
+  itself, so each kind's own text says what a fault means for it.
   - **The text** is short, because a check's text holds 63 characters (`HEALTH_TEXT_MAX`):
     `geom.lua faulted at 0x1006a3c4; 2 since boot`, with a long name cut to fit. The address
     written and the rest are in the log line.
