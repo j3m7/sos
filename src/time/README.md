@@ -162,9 +162,10 @@ Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the
   set, unverified clock `nts_done()` then calls `nts_sync_start(host, true)` once: a new key
   exchange with `tls_opts_t.relax_dates`, honoured only for `TLS_SYSTEM` (`tls_dates_waived()`).
 - **Floor:** a history record (`HISTORY_KIND_NTS`) of the newest time a strict sync verified,
-  written when it moves a day or more, and carried back on erase. A result with
-  `NTS_SYNC_DATES_UNCHECKED` (the relaxed retry, or the first sync with no time) more than a day
-  before it is refused. Only a strict sync moves it.
+  written when it moves a day or more, and carried back on erase. An NTS
+  result more than a day before it is refused, as is one outside the dates of the server's
+  certificates (`tls_stats_t.chain_from`). Only a strict sync moves it; `timectl floor reset` writes
+  a record of the build time, which stands for none.
 - **Boot check:** at the first `timesync_network_up()`, an RTC time before the floor or more
   than the window after it sets `rtc_check`: `WHY_RTC_CHECK` syncs, retried until one works.
 - **`timectl set`:** `timesync_set_by_hand()` writes the clock and the RTC and an RTC history

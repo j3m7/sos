@@ -1503,7 +1503,9 @@ static __attribute__((noinline)) void sync_report(shell_t *sh, sync_work_t *w,
     if (st->refetched)                      // #531
         shell_printf(sh, " (%u downloaded again: their files had gone)",
                      (unsigned)st->refetched);
-    shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed, (unsigned)st->exists);
+    if (!st->late || st->listed)            // stopped by its time limit before the listing: not known
+        shell_printf(sh, "; %u kept of %u on the server", (unsigned)st->listed,
+                     (unsigned)st->exists);
     if (st->reset)
         shell_printf(sh, " (the server reset the folder: its copy here started again)");
     if (st->pushed_flags)

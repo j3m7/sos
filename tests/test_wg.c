@@ -116,6 +116,11 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *h, struct net
     return up_err;
 }
 void wg_if_down(void) { up = claimed = false; }
+static int forgets;
+void wg_if_forget(void) {
+    wg_if_down();
+    forgets++;
+}
 const char *wg_if_claim(const ip4_addr_t *addr, uint8_t prefix, struct netif *wifi) {
     CHECK(wifi == &cyw43_state.netif[0]);
     CHECK_EQ(lwip_ntohl(addr->addr), 0x0a630002);
@@ -217,8 +222,12 @@ TEST(boot) {
     CHECK(!wg_save(&conf));
     wg_boot();
     CHECK(wg_is_on());
+    wg_off();
+    CHECK(!wg_is_on() && !forgets);
+    wg_boot();
     owner_gone();
     CHECK(!wg_is_on());
+    CHECK_EQ(forgets, 1);                       // also the last handshake's time
     radio = false;
     wg_boot();
     CHECK(!wg_is_on() && logs);

@@ -40,6 +40,8 @@ bool nts_sync_start(const char *host, bool relax_dates);
 #define NTS_SYNC_DATES_UNCHECKED 2u // OK: the keys came from an exchange with dates unchecked (the
                                     // clock wasn't set, or relax_dates): not a strict sync
 
+// A time outside the dates of the key exchange's certificates fails the sync.
+//
 // The outcome of the sync. NTS_SYNC_OK and NTS_SYNC_FAILED are returned once, then IDLE.
 // On OK, *offset_us is server minus local clock and *delay_us the round trip of the sample
 // used; on FAILED, *error says why. *flags (NTS_SYNC_*) is set on both.

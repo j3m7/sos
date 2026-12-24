@@ -228,6 +228,8 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
     c->gen = ++tls_opens;
     last_relax_dates = o->relax_dates;
     c->stats.handshake_us = 50000;
+    c->stats.chain_from = 1;
+    c->stats.chain_until = INT64_MAX;
     c->stats.dates_unchecked = fake_dates_unchecked || (o->relax_dates && fake_refuse_dates);
     if (fake_refuse_dates && !o->relax_dates) {
         c->fails = true;
