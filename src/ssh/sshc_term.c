@@ -19,6 +19,7 @@ enum {
 };
 
 #define PARAM_MAX 9999          // a larger number has no use, and may keep a terminal busy
+#define FAR       999           // a row and column no window has: its last ones are meant
 
 void sshc_term_init(sshc_term_t *t) {
     *t = (sshc_term_t){.state = TEXT, .line_start = true};
@@ -83,6 +84,8 @@ static size_t modes(sshc_term_t *t, char final, char *out) {
 // The whole CSI sequence in t->seq: what of it passes.
 static size_t csi(sshc_term_t *t, char *out) {
     char final = t->seq[t->len - 1];
+    bool corner = t->corner, far_row = false;
+    t->corner = false;
     if (t->len > 3 && t->seq[2] == '?')
         return final == 'h' || final == 'l' ? modes(t, final, out) : 0;
     unsigned v = 0, count = 1;
@@ -93,11 +96,14 @@ static size_t csi(sshc_term_t *t, char *out) {
                 return 0;
         } else if (*p == ';' || (*p == ':' && final == 'm')) {
             three |= v == 3;
+            far_row = count == 1 && v >= FAR;
             v = 0;
             count++;
         } else
             return 0;                           // a private marker, or an intermediate
     }
+    if (final == 'n' && count == 1 && v == 6)
+        t->size_asked |= corner;
     if (!strchr("ABCDEFGHIZ`adefJKX@LMPSTbmrsu", final)) {
         // Insert mode is the only one of its kind.
         if ((final != 'h' && final != 'l') || t->len != 4 || t->seq[2] != '4')
@@ -108,6 +114,7 @@ static size_t csi(sshc_term_t *t, char *out) {
         return 0;
     if (final == 'T' && count > 1)              // mouse tracking, in xterm
         return 0;
+    t->corner = (final == 'H' || final == 'f') && count == 2 && far_row && v >= FAR;
     if (final == 'r')
         t->margins = true;
     memcpy(out, t->seq, t->len);
@@ -134,6 +141,7 @@ static size_t control(sshc_term_t *t, char c, char *out) {
     }
     if (!memchr("\a\b\t\n\v\f\r\x0e\x0f", c, 9))
         return 0;
+    t->corner = false;
     if (c != '\a')
         t->line_start = c == '\n' || (c == '\r' && t->line_start);
     *out = c;
@@ -156,6 +164,7 @@ size_t sshc_term_filter(sshc_term_t *t, const uint8_t *in, size_t len, char *out
         }
         switch (t->state) {
         case TEXT: {
+            t->corner = false;
             size_t to = i + 1;
             while (to < len && in[to] >= 0x20 && in[to] != 0x7f)
                 to++;
@@ -171,7 +180,10 @@ size_t sshc_term_filter(sshc_term_t *t, const uint8_t *in, size_t len, char *out
             if (c == '[') {
                 hold(t, c);
                 t->state = CSI;
-            } else if (c == '(' || c == ')') {
+                break;
+            }
+            t->corner = false;
+            if (c == '(' || c == ')') {
                 hold(t, c);
                 t->state = CHARSET;
             } else if (strchr("]PX^_", c))

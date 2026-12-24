@@ -116,6 +116,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     termsim_feed(&sim, end, m);
     check(termsim_clean(&sim));
     m = 0;
+    bool asked = t.size_asked;
     sshc_term_init(&t);
     for (size_t i = 0; i < size; i += split) {
         size_t len = size - i < split ? size - i : split;
@@ -127,7 +128,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         m += k;
         free(piece);
     }
-    check(m == n && !memcmp(whole, cut, n));
+    check(m == n && !memcmp(whole, cut, n) && t.size_asked == asked);
     free(whole);
     free(cut);
 

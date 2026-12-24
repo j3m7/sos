@@ -282,6 +282,13 @@ paste doesn't run the cut line either. If the end of a bracketed paste was dropp
 pause. What is left unread when the
 session ends by itself is dropped too: it was meant for the other machine's shell, not for SOS's.
 
+A program there may ask the terminal for the window's size, as SOS's own full-screen programs do: the
+cursor goes to the far corner (row and column 999 or more) and `CSI 6 n` asks where it is. The question is
+left out like the others, and the client answers it with the size it has told the server. It answers no other
+question about the cursor, and not when the size isn't known or is a single row (that answer is also a
+key's). The answer is never put inside a paste or behind keys the server doesn't take, and is given up
+after two seconds.
+
 The size comes from the SSH client that shows the session, and changes with its window. The serial
 console's terminal is asked, by where its cursor stops in the far corner,
 and again after the console's lock if it hadn't answered; the answer is recognised however late it comes, and

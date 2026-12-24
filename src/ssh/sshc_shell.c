@@ -26,6 +26,7 @@
 #define TYPED          32               // read at once
 #define NO_ROOM_US     60000000ull      // the terminal takes nothing: see if the session has ended
 #define NOT_TAKEN_US   2000000ull       // the server takes nothing typed: more of it is dropped
+#define ANSWER_US      2000000ull       // the program there has stopped waiting for its answer (fsterm.c: 3 s)
 #define PAUSE_US       1000000ull       // nothing typed for so long: what was dropped is over
 
 #define NOTE_DROPPED "\r\n[ssh: the other machine doesn't take what you type: from here on it is " \
@@ -50,6 +51,7 @@ typedef struct {
     char last[PASTE_LEN];               // the latest bytes typed
     const char *note;                   // to be shown when there is room
     unsigned cols, rows;                // as the terminal said; 0: it didn't
+    uint64_t size_us;                   // when a program there asked for the size; 0: answered
     uint64_t room_us;                   // since when the terminal has no room; 0: it has
     uint64_t typed_us;                  // when something was last typed
     uint64_t taken_us;                  // when the server last took all that was typed, or some
@@ -148,6 +150,39 @@ static void ask_size(tty_t *x) {
         x->asked++;
 }
 
+// The size of the terminal that shows the session. False: not known, and 80x24 it is.
+static bool size_now(const tty_t *x, unsigned *cols, unsigned *rows) {
+    if (sshc_run_size(x->sh, cols, rows))
+        return true;
+    if (!x->cols)
+        return false;
+    *cols = x->cols;
+    *rows = x->rows;
+    return true;
+}
+
+// A program there asked for the window's size by way of the terminal, which never sees the question
+// (sshc_term.c). The answer says what the server has been told already. It goes between two keys, never
+// into a paste or behind keys the server doesn't take, and not when it would come too late.
+static void answer_size(tty_t *x, sshc_t *c) {
+    unsigned cols, rows;
+    if (!x->size_us)
+        return;
+    if (time_us_64() - x->size_us >= ANSWER_US) {
+        x->size_us = 0;
+        return;
+    }
+    if (x->keys || x->dropping || x->paste)
+        return;
+    x->size_us = 0;
+    if (!size_now(x, &cols, &rows) || rows < 2)     // one row would read as a key: Ctrl-F3
+        return;
+    x->keys = (size_t)snprintf(x->typed, sizeof(x->typed), "\x1b[%u;%uR", rows, cols);
+    size_t n = sshc_write(c, x->typed, x->keys);
+    x->keys -= n;
+    memmove(x->typed, x->typed + n, x->keys);
+}
+
 // The channel is empty. Nothing typed for a moment, and the server takes it again: the rest of what
 // was cut is over.
 static void pause_over(tty_t *x) {
@@ -226,14 +261,10 @@ static void new_size(tty_t *x, sshc_t *c) {
     if (x->attached)
         put(x, modes, sshc_term_again(&x->term, modes));
     unsigned cols, rows;
-    bool known = sshc_run_size(sh, &cols, &rows);
-    if (!known && x->cols) {
-        cols = x->cols;
-        rows = x->rows;
-    }
+    bool known = size_now(x, &cols, &rows);
     if (known || x->attached)
         sshc_resize(c, cols, rows, x->attached);
-    if (!known && !x->cols && sh->io->console)
+    if (!known && sh->io->console)
         ask_size(x);                            // the lock came before the answer
     x->resized = x->attached = false;
 }
@@ -296,6 +327,7 @@ static bool tty_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
     keys(x, c);
     if (x->leave)
         return over(x, c, SSHC_CLOSED);
+    answer_size(x, c);
     for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (x->at == x->have) {
             bool err;
@@ -303,6 +335,11 @@ static bool tty_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
             x->room_us = 0;
             x->at = 0;
             x->have = sshc_term_filter(&x->term, (const uint8_t *)x->in, n, x->out);
+            if (x->term.size_asked) {
+                x->term.size_asked = false;
+                x->size_us = time_us_64();
+                answer_size(x, c);
+            }
             if (!n) {
                 state = sshc_poll(c);
                 if (state != SSHC_READY)

@@ -23,6 +23,8 @@ typedef struct {
     uint8_t state;
     bool alt, margins, insert, keypad;          // what a program there has set
     uint8_t modes;                              // the private ones not as sshc_term_reset() leaves them
+    bool corner;                                // the last thing sent the cursor to the far corner
+    bool size_asked;                            // and asked where it is; for the caller to clear
     bool line_start;                            // the last thing shown was a newline
     uint8_t len;                                // of seq
     char seq[SSHC_TERM_SEQ];                    // the sequence so far, held back until it is whole
@@ -31,7 +33,9 @@ typedef struct {
 
 void sshc_term_init(sshc_term_t *t);
 // `len` bytes from the server into `out`, which must hold len + SSHC_TERM_EXTRA. Returns how many
-// are for the terminal; a sequence comes out whole or not at all.
+// are for the terminal; a sequence comes out whole or not at all. No question reaches the terminal,
+// but one is told in t->size_asked: a program there that wants the window's size sends the cursor to
+// the far corner and asks where it is (`ESC [ 999 ; 999 H  ESC [ 6 n`), which the client can answer.
 size_t sshc_term_filter(sshc_term_t *t, const uint8_t *in, size_t len, char *out);
 // Puts the terminal back, at the end of a session or for a pause in it; sshc_term_again() sets the
 // modes again after one, on this terminal or another. (What is on the screen, its colours and

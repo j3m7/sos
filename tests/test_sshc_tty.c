@@ -640,6 +640,100 @@ TEST(keys_that_look_like_an_answer) {
     shell_forget(&console);
 }
 
+#define ASK "\x1b[999;999H\x1b[6n"             // as fsterm.c asks
+
+// A full-screen program there asks the terminal for its size: the client answers, with the size it
+// told the server, and the terminal never sees the question.
+TEST(a_program_there_is_told_the_size) {
+    ssh_shell_t *s = over_ssh();
+    conn.output = ASK;
+    steps(&s->sh, 1, 10);
+    CHECK(!strcmp(conn.sent, "\x1b[30;100R"));
+    CHECK(!strstr(a.out, "6n"));
+    a.cols = 120;                                       // the window changes: it is asked again
+    a.rows = 45;
+    shell_raw_key(&s->sh, KEY_RESIZED);
+    steps(&s->sh, 1, 10);
+    CHECK(conn.cols == 120 && conn.rows == 45);
+    conn.sent_len = 0;
+    conn.output = ASK;
+    steps(&s->sh, 1, 10);
+    CHECK(!strcmp(conn.sent, "\x1b[45;120R"));
+    conn.sent_len = 0;                                  // where the cursor is, isn't known here
+    conn.sent[0] = '\0';
+    conn.output = "\x1b[5;5H\x1b[6n";
+    steps(&s->sh, 3, 100);
+    CHECK_EQ(conn.sent_len, 0);
+    a.cols = a.rows = 0;                                // nor the size, if this client didn't say it
+    conn.output = ASK;
+    steps(&s->sh, 3, 100);
+    CHECK_EQ(conn.sent_len, 0);
+    a.cols = 80;                                        // one row would read as a key
+    a.rows = 1;
+    conn.output = ASK;
+    steps(&s->sh, 3, 100);
+    CHECK_EQ(conn.sent_len, 0);
+    shell_end(&s->sh);
+    free_shell(s, "");
+}
+
+// Attached from another terminal, the program there is told that one's size.
+TEST(after_attach_the_new_terminals_size_is_told) {
+    ssh_shell_t *s = over_ssh();
+    const char *why;
+    CHECK(detach_shell(s, now_us, &why));
+    detach_poll(now_us, any);
+    CHECK(!conn.sent_len);
+    detach_attach(s, &ssh_io, &b, 0, now_us);
+    conn.output = ASK;
+    steps(&s->sh, 1, 10);
+    CHECK(conn.cols == 70 && conn.rows == 20);
+    CHECK(!strcmp(conn.sent, "\x1b[20;70R"));
+    shell_end(&s->sh);
+    free_shell(s, "");
+}
+
+// The answer isn't typed into a paste, nor behind keys that wait, nor long after the question.
+TEST(the_size_is_told_between_keys_or_not_at_all) {
+    ssh_shell_t *s = over_ssh();
+    type(&a, "\x1b[200~some");
+    steps(&s->sh, 1, 10);
+    conn.output = ASK;
+    steps(&s->sh, 1, 10);
+    CHECK(!strcmp(conn.sent, "\x1b[200~some"));
+    type(&a, "thing\x1b[201~");
+    steps(&s->sh, 1, 10);
+    CHECK(!strcmp(conn.sent, "\x1b[200~something\x1b[201~\x1b[30;100R"));
+    conn.sent_len = 0;
+    conn.deaf = true;
+    type(&a, "ab");
+    conn.output = ASK;
+    steps(&s->sh, 10, 100);
+    conn.deaf = false;
+    steps(&s->sh, 1, 10);
+    CHECK(!strcmp(conn.sent, "ab\x1b[30;100R"));
+    conn.sent_len = 0;
+    conn.deaf = true;
+    type(&a, "cd");
+    conn.output = ASK;
+    steps(&s->sh, 25, 100);
+    conn.deaf = false;
+    steps(&s->sh, 3, 100);
+    CHECK(!strcmp(conn.sent, "cd"));
+    shell_end(&s->sh);
+    free_shell(s, "");
+}
+
+// On the console the size is what the terminal said, when it has.
+TEST(at_the_console_the_terminals_answer_is_told) {
+    at_console();
+    conn.output = ASK;
+    steps(&console, 1, 10);
+    CHECK(!strcmp(conn.sent, "\x1b[50;132R"));
+    shell_end(&console);
+    shell_forget(&console);
+}
+
 TEST_MAIN(
     RUN(a_detached_session_whose_server_is_gone_ends);
     RUN(a_terminal_that_stands_still_holds_it_for_a_minute);
@@ -653,5 +747,9 @@ TEST_MAIN(
     RUN(the_end_of_a_cut_paste_is_sent_after_all);
     RUN(a_size_that_comes_late_is_never_typed);
     RUN(keys_that_look_like_an_answer);
+    RUN(a_program_there_is_told_the_size);
+    RUN(after_attach_the_new_terminals_size_is_told);
+    RUN(the_size_is_told_between_keys_or_not_at_all);
+    RUN(at_the_console_the_terminals_answer_is_told);
     CHECK_EQ(heap_tag_used(HEAP_NET), 0);
 )

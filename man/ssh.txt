@@ -19,7 +19,8 @@ CONNECTING TO ANOTHER MACHINE
 
     What the other machine sends is shown as text, colours and what
     full-screen programs draw with. Window titles, the clipboard, the mouse and
-    questions to your terminal are left out.
+    questions to your terminal are left out; a program that asks for the
+    window's size is told it by this command.
 
     With a command, it is run there instead. Its output is this
     command's, so it can go into a pipe or a file. Its error output goes to

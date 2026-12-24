@@ -135,6 +135,34 @@ TEST(the_terminal_is_put_back) {
     CHECK(!strcmp(end + n - 2, "\r\n"));                // the prompt gets a line of its own
 }
 
+// The window's size is asked for in the far corner; other questions about the cursor aren't told.
+TEST(a_question_for_the_size_is_told) {
+    static const struct {
+        const char *in;
+        bool asked;
+    } t[] = {
+        {"\x1b[999;999H\x1b[6n", true}, {"\x1b" "7\x1b[r\x1b[9999;9999f\x1b[6n\x1b" "8", true},
+        {"\x1b[999;999H\x1b[6nmore\x1b[H", true}, {"\x1b[6n", false}, {"\x1b[24;80H\x1b[6n", false},
+        {"\x1b[999H\x1b[6n", false}, {"\x1b[999;1H\x1b[6n", false}, {"\x1b[1;999H\x1b[6n", false},
+        {"\x1b[1;999;999H\x1b[6n", false}, {"\x1b[999;999Hx\x1b[6n", false},
+        {"\x1b[999;999H\r\x1b[6n", false}, {"\x1b[999;999H\x1b[A\x1b[6n", false},
+        {"\x1b[999;999H\x1b" "8\x1b[6n", false}, {"\x1b[999;999H\x1b[5n", false},
+        {"\x1b[999;999H\x1b[?6n", false}, {"\x1b[999;999H", false},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        for (size_t len = strlen(t[i].in), piece = 1; piece <= len; piece++) {
+            sshc_term_t f;
+            sshc_term_init(&f);
+            for (size_t at = 0; at < len; at += piece) {
+                size_t n = sshc_term_filter(&f, (const uint8_t *)t[i].in + at,
+                                            len - at < piece ? len - at : piece, out);
+                out[n] = '\0';
+                CHECK(!strstr(out, "6n"));
+            }
+            CHECK_EQ(f.size_asked, t[i].asked);
+        }
+}
+
 static const char *typed(const char *in, char action[8]) {
     static sshc_esc_t e;
     memset(&e, 0, sizeof(e));
@@ -197,6 +225,7 @@ TEST_MAIN(
     RUN(of_several_modes_the_known_ones_pass);
     RUN(a_cut_or_interrupted_sequence);
     RUN(the_terminal_is_put_back);
+    RUN(a_question_for_the_size_is_told);
     RUN(the_escape_counts_at_the_start_of_a_line);
     RUN(the_size_is_taken_out_of_the_typing);
 )

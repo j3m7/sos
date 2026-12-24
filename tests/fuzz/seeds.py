@@ -1225,7 +1225,8 @@ def sshc_term():
                        ("vi", b"\x1b[?1049h\x1b[?1h\x1b=\x1b[1;24r\x1b[?12;25h\x1b[H\x1b[2J~\r\n\x1b(0lqk\x1b(B"),
                        ("dropped", b"\x1b]0;title\x07a\x1bP1$r\x1b\\b\x1b[6n\x1b[>c\x1b[?1000;1006h"),
                        ("text", "gr\u00fc\u00df \u6f22 \U0001f600 \u202e\u009b".encode() + b"\x9b1m"),
-                       ("typed", b"~?\r~~\x1b[24;80R\r~.")):
+                       ("typed", b"~?\r~~\x1b[24;80R\r~."),
+                       ("size", b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6n")):
         write("sshc_term", name, bytes([2]) + text)
 
 
