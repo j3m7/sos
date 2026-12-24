@@ -442,8 +442,8 @@ script stuck in C ended 10 s after Ctrl-C.
   reads or damages the script's own data. The arena is not cleared at the start, so such a read
   can return bytes an earlier user of the memory left there, as today. The host tests under ASan
   and MSan are the tool for these.
-- **Peripherals, and PSRAM's uncached address.** A stray write to a peripheral register, or to
-  the pool through its second address (0x15000000), is not caught. Both are far from where a
+- **Peripherals.** A stray write to a peripheral register is not caught (one to the pool through
+  its uncached address, 0x15000000, is: `core1_mpu.c` covers it). They are far from where a
   script's pointers live.
 - **§5.4's section and the script's SRAM block** are writable by design.
 - **The Pico 2 W**, by decision.
