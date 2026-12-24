@@ -333,6 +333,10 @@ err_t ssh_session_disconnect(ssh_session_t *ss);
 
 err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port);
 
+/* Both ends of a logged-in session's connection, as numbers (10.0.0.1 is 0x0a000001). False: it
+   has none now. Thread context. */
+bool ssh_session_ends(const ssh_session_t *ss, uint32_t *client, uint32_t *ours);
+
 
 #ifdef __cplusplus
 }
