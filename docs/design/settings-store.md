@@ -170,14 +170,16 @@ The boot then writes the bad or older copy again from the good one. So:
 |---|---|---|---|
 | **identity** | a new board | no settings, and no sealed data opens. Like a new board it has no password: whoever is at the console can set it up as a new owner | the same, but `setup` refuses: only newer firmware or `config reset` ends it |
 | **system** | not set up | not set up; `setup` replaces it, cards still open | not set up |
-| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` at the console | **closed**, until newer firmware or `config reset` |
+| **network** | the defaults | **closed**: no filter opening, no routes, no tunnel, until `fw reset` or `route reset` at the console | **closed**, until newer firmware or `config reset` |
 
 - **Newer** is a higher format number in the header, whether the record opens or not, and whatever
   opens but which this firmware can't take exactly: an unknown field, a longer list, a value out of
-  bounds, something in a place that has no use yet. What no firmware writes is damage: a wrong
-  length, a field twice, an unsealed secret, one part of the password without the others, an
-  impossible address or port. So nothing is dropped silently, and nothing is written over it. A new field can be marked
-  harmless to ignore; older firmware then uses the record and keeps the field.
+  bounds, something in a place that has no use yet. So nothing is dropped silently, and nothing is
+  written over it. A new field can be marked harmless to ignore; older firmware then uses the record
+  and keeps the field.
+- **What no firmware writes is damage:** a wrong length, a field twice, an unsealed secret, one part
+  of the password without the others; in the network record also an impossible address or port, and a
+  route or an interface's policy twice.
 - **So that an upgrade never reads an old record as newer:** the table and its bounds are the same
   in every build, bounds only ever widen, and retired field numbers stay in the table. What depends
   on the board, such as a pin that is taken, is checked where it is used.
@@ -204,7 +206,7 @@ is put in by whoever loads. The rows are in `src/core/setrecords.c` and `src/net
 see which record a setting is in.
 
 1. May this record be saved now? Not on trial, not if a health check forbids it, not over a damaged
-   or newer record (`setup` and `fw reset` may replace a damaged one, only `config reset` a newer
+   or newer record (`setup`, `fw reset` and `route reset` may replace a damaged one, only `config reset` a newer
    one).
 2. `fn` changes a copy, taken from the heap for the moment (up to 2.8 KB), and the bounds are
    checked.
