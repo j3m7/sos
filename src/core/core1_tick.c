@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Core 1's tick and sleep: see core1_tick.h.
+
+#include "core/core1_tick.h"
+
+#include "hardware/irq.h"
+#include "hardware/sync.h"
+#include "hardware/timer.h"
+
+#include "core/core1_statics.h"
+
+// Written by core 0 at boot, and by the runner before the task it is for.
+static uint alarm_no;
+static void (*tick_fn)(void);
+
+CORE1_STATIC static core1_tick_t tick;
+
+static uint irq_no(void) {
+    return timer_hardware_alarm_get_irq_num(timer_hw, alarm_no);
+}
+
+// Interrupts are off, or this is the handler. A time that passed before it was written would fire
+// only when the timer's low word comes round to it, 71 minutes on: core 0's flash pause can come
+// between any two lines here. So the time is looked at again once it is written.
+static void arm(uint32_t at) {
+    timer_hw->alarm[alarm_no] = at;                     // writing arms it
+    if ((int32_t)(at - timer_hw->timerawl) <= 0)
+        irq_set_pending(irq_no());
+}
+
+static void handler(void) {
+    timer_hw->intr = 1u << alarm_no;
+    uint32_t at;
+    bool due = core1_tick_due(&tick, timer_hw->timerawl, &at);
+    arm(at);
+    if (due)
+        tick_fn();
+}
+
+void core1_tick_init(void) {
+    alarm_no = (uint)hardware_alarm_claim_unused(true);
+    // Both cores use one vector table; which core takes the interrupt is each core's own setting.
+    irq_set_exclusive_handler(irq_no(), handler);
+    hw_set_bits(&timer_hw->inte, 1u << alarm_no);
+}
+
+void core1_tick_start(void (*fn)(void)) {
+    tick_fn = fn;
+    tick.sleeping = false;
+    tick.tick_at = timer_hw->timerawl;                  // due now
+    timer_hw->intr = 1u << alarm_no;
+    irq_set_enabled(irq_no(), true);                    // on this core, core 1
+    irq_set_pending(irq_no());                          // the handler arms the alarm
+}
+
+void core1_tick_off(void) {
+    timer_hw->armed = 1u << alarm_no;                   // write 1 to disarm
+    timer_hw->intr = 1u << alarm_no;
+}
+
+void core1_tick_stop(void) {
+    irq_set_enabled(irq_no(), false);
+    core1_tick_off();
+}
+
+void core1_sleep(uint64_t until_us) {
+    uint64_t now = time_us_64();
+    if (now >= until_us)
+        return;
+    if (until_us - now < CORE1_TICK_US) {               // else a tick comes first
+        uint32_t irqs = save_and_disable_interrupts();
+        tick.sleep_at = (uint32_t)until_us;
+        tick.sleeping = true;
+        if ((int32_t)(tick.sleep_at - tick.tick_at) < 0)
+            arm(tick.sleep_at);
+        restore_interrupts(irqs);
+    }
+    // The alarm's interrupt sets this core's event register, so one that came just before this
+    // doesn't leave it waiting.
+    __wfe();
+    tick.sleeping = false;
+}

@@ -21,6 +21,7 @@
 #include "lua.h"
 
 #include "chat/chat.h"
+#include "core/core1_statics.h"
 #include "core/random.h"
 #include "core/fault.h"
 #include "core/heap.h"
@@ -59,9 +60,9 @@
 #include "time/timesync.h"
 
 
-lua_job_t lua_job;
-lua_req_t lua_req;
-lua_out_t lua_out;
+CORE1_STATIC_LUA lua_job_t lua_job;
+CORE1_STATIC_LUA lua_req_t lua_req;
+CORE1_STATIC_LUA lua_out_t lua_out;
 
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
 static char *owner_code;                // `lua -e` source, freed when the script ends
@@ -1936,6 +1937,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
             files_warn_untrusted(sh, "lua", path);
     }
 #endif
+    core1_statics_clear(__core1_lua_start, __core1_lua_end);    // nothing of the last script's
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.
     if (!core1_stack_take())
@@ -1946,7 +1948,6 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         give_memory();
         return no_room ? no_room : psram ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
     }
-    memset(&lua_job, 0, sizeof(lua_job));
     if (code) {
         owner_code = heap_strdup(HEAP_LUA, code);
         if (!owner_code) {
@@ -1986,8 +1987,6 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
     lua_job.mem_limit = limit;
     lua_job.psram = psram;
     lua_job.mem = mem;
-    lua_out.head = lua_out.tail = 0;
-    lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
     background = bg;
     starter_uid = sh ? sh->uid : bg_uid;

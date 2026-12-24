@@ -442,6 +442,11 @@ add_executable(test_loopwake test_loopwake.c ${SOS_ROOT}/src/core/loopwake.c)
 target_include_directories(test_loopwake PRIVATE ${SOS_ROOT}/src)
 add_test(NAME loopwake COMMAND test_loopwake)
 
+# src/core/core1_tick.h: when core 1's alarm fires next (docs/design/lua-arena.md §5.4).
+add_executable(test_core1_tick test_core1_tick.c)
+target_include_directories(test_core1_tick PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_tick COMMAND test_core1_tick)
+
 add_executable(test_polltime test_polltime.c ${SOS_ROOT}/src/core/polltime.c)
 target_include_directories(test_polltime PRIVATE ${SOS_ROOT}/src)
 add_test(NAME polltime COMMAND test_polltime)

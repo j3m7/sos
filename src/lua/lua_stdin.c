@@ -10,6 +10,8 @@
 
 #include "lauxlib.h"
 
+#include "core/core1_statics.h"
+
 static const char lines_src[] =
     "local read = ...\n"
     "return function()\n"
@@ -68,7 +70,7 @@ void lua_lines_push(lua_State *L, lua_CFunction chunk) {
 
 // sos.read (#698): whole(path) without an offset (the closure's upvalue); else up to n bytes
 // from it, in chunks that each carry the previous one's mark, so the range is one file's.
-static lua_read_chunk_fn read_chunk;
+CORE1_STATIC_LUA static lua_read_chunk_fn read_chunk;
 
 static bool int_arg(lua_State *L, int arg, lua_Integer lo, lua_Integer hi, lua_Integer *v) {
     int ok = 0;

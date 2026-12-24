@@ -28,6 +28,8 @@
 #include "lualib.h"
 #include "llimits.h"
 
+#include "core/core1_statics.h"
+
 
 /*
 ** maximum number of captures that a pattern can do during
@@ -396,7 +398,7 @@ static const char *match (MatchState *ms, const char *s, const char *p);
 void sos_lua_match_tick (lua_State *L);
 #endif
 __attribute__((weak)) void sos_lua_match_tick (lua_State *L) { (void)L; }
-static unsigned sos_match_ticks = SOS_MATCH_TICK;
+CORE1_STATIC_LUA static unsigned sos_match_ticks;	/* since the last call */
 
 
 #define L_ESC		'%'
@@ -590,8 +592,8 @@ static const char *match_capture (MatchState *ms, const char *s, int l) {
 static const char *match (MatchState *ms, const char *s, const char *p) {
   if (l_unlikely(ms->matchdepth-- == 0))
     luaL_error(ms->L, "pattern too complex");
-  if (l_unlikely(--sos_match_ticks == 0)) {  /* SOS (#483) */
-    sos_match_ticks = SOS_MATCH_TICK;
+  if (l_unlikely(++sos_match_ticks >= SOS_MATCH_TICK)) {  /* SOS (#483) */
+    sos_match_ticks = 0;
     sos_lua_match_tick(ms->L);
   }
   init: /* using goto to optimize tail recursion */

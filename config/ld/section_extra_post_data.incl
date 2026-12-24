@@ -1,0 +1,25 @@
+/* SOS override of pico_standard_link/script_include/section_extra_post_data.incl (empty in the
+ * SDK), which comes between .bss and the heap.
+ *
+ * The statics core 1 writes (src/core/core1_statics.h, docs/design/lua-arena.md §5.4), aligned to
+ * 32 bytes at both ends, the MPU's step. Moving __bss_end__ past them makes the SDK's startup code
+ * clear them with .bss. Each kind of core 1 task has a part of its own. (Whole objects can go in a part too, but
+ * .bss comes first and would take their statics: it needs an EXCLUDE_FILE for them.)
+ */
+SECTIONS
+{
+    .core1_statics (NOLOAD) : ALIGN(32) {
+        __core1_statics_start = .;
+        *(.core1_statics.runner*)
+        . = ALIGN(8);
+        __core1_lua_start = .;
+        *(.core1_statics.lua*)
+        . = ALIGN(8);
+        __core1_lua_end = .;
+        . = ALIGN(32);
+        __core1_statics_end = .;
+    } > RAM
+    __bss_end__ = __core1_statics_end;
+    ASSERT((__core1_statics_start & 31) == 0 && (__core1_statics_end & 31) == 0,
+           "core 1's statics must start and end on a 32-byte boundary (the MPU's step)")
+}

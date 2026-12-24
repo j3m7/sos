@@ -42,6 +42,9 @@ typedef struct {
     // What a beat is, for the `core1` health check's "<n> hooks/s": "hooks" (Lua's count
     // hook, about 20/s), "blocks" (a card job), "chunks"; NULL: "beats".
     const char *beat;
+    // Called from an interrupt on core 1 every CORE1_TICK_US while the task runs (core1_tick.h),
+    // which its core1_sleep() needs; NULL: no tick.
+    void (*tick)(void);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
@@ -50,18 +53,25 @@ enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
 // it, and `load` doesn't count a waiting core 1 as busy.
 enum { CORE1_WAIT_NONE, CORE1_WAIT_CORE0, CORE1_WAIT_OUTPUT, CORE1_WAIT_LINE, CORE1_WAIT_SLEEP };
 
-// Shared between the cores. Single words: no tearing.
+// Shared between the cores. Single words: no tearing. Core 1 changes the state only in the runner,
+// outside the task's entry, so this isn't among the statics a task writes (core/core1_statics.h):
+// a task's bug can't be made to say it is over.
 typedef struct {
     volatile int state;                 // core 0: IDLE -> START, DONE -> IDLE; core 1: the rest
     volatile bool stop;                 // core 0 asks the task to stop; every kind polls it
+} core1_task_t;
+
+extern core1_task_t core1_task;
+
+typedef struct {
     // The heartbeat, for the `core1` health check (docs/design/health.md §9.5): the task adds one
     // to `beats` as it makes progress (Lua's count hook, a card job's block), and sets
     // `waiting` while it waits for something. A task inside one long call does neither.
     volatile uint32_t beats;
     volatile uint8_t waiting;
-} core1_task_t;
+} core1_pulse_t;
 
-extern core1_task_t core1_task;
+extern core1_pulse_t core1_pulse;
 
 // The memory of the task about to start (core/core1_mem.h), for its client to lay out before
 // core1_start(): NULL when it can't be had, or core 1 isn't free. The runner owns it: core1_end()

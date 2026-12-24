@@ -9,7 +9,9 @@
 
 #include "lauxlib.h"
 
-static lua_input_ask_fn input_ask;
+#include "core/core1_statics.h"
+
+CORE1_STATIC_LUA static lua_input_ask_fn input_ask;
 
 static int l_input(lua_State *L) {
     size_t n;

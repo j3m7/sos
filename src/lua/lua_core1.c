@@ -11,9 +11,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "hardware/irq.h"
 #include "hardware/sync.h"
-#include "hardware/timer.h"
 #include "pico/stdlib.h"
 
 // First: the Lua headers keep the definitions it makes for them (as for the Lua sources).
@@ -24,6 +22,8 @@
 #include "lualib.h"
 
 #include "core/core1.h"
+#include "core/core1_statics.h"
+#include "core/core1_tick.h"
 #include "core/fault.h"
 #include "core/health.h"
 #include "core/heaptag.h"
@@ -54,9 +54,7 @@
 #include "lua/lua_sleep.h"
 #include "net/http.h"
 
-#define TICK_US 50000               // between the stop checks (the tick, below)
-
-static lua_mem_t mem;               // the running script's memory (lua_mem.h)
+CORE1_STATIC_LUA static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 
 // --- talking to core 0 -----------------------------------------------------------------------
 
@@ -65,7 +63,7 @@ static lua_mem_t mem;               // the running script's memory (lua_mem.h)
 static void request(void) {
     lua_req.done = false;
     __dmb();
-    core1_task.waiting = CORE1_WAIT_CORE0;
+    core1_pulse.waiting = CORE1_WAIT_CORE0;
     lua_req.pending = true;
     __dmb();                            // pending before the wake: core 0 sees it after its take
     core1_wake();              // ends core 0's sleep, not only its __wfe() (§3.2)
@@ -73,7 +71,7 @@ static void request(void) {
         __wfe();
     __dmb();
     lua_req.pending = false;
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
 }
 
 void sos_lua_write(const char *s, size_t len) {
@@ -82,14 +80,14 @@ void sos_lua_write(const char *s, size_t len) {
         uint32_t used = lua_out.head - lua_out.tail;
         if (used == LUA_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (core1_stop_asked()) {
-                core1_task.waiting = CORE1_WAIT_NONE;
+                core1_pulse.waiting = CORE1_WAIT_NONE;
                 return;
             }
-            core1_task.waiting = CORE1_WAIT_OUTPUT;
+            core1_pulse.waiting = CORE1_WAIT_OUTPUT;
             __wfe();
             continue;
         }
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         size_t n = LUA_OUT_SIZE - used;
         if (n > (size_t)(end - s))
             n = (size_t)(end - s);
@@ -117,7 +115,7 @@ void sos_lua_write(const char *s, size_t len) {
 // mutex-protected with pico_multicore), and each script gets a hard limit and leaves the heap's
 // reserve free (#710).
 
-static lua_State *main_L;               // the running script's state (its main thread)
+CORE1_STATIC_LUA static lua_State *main_L;               // the running script's state (its main thread)
 
 // --- the stop check: a tick on core 1 ----------------------------------------------------------
 //
@@ -125,7 +123,7 @@ static lua_State *main_L;               // the running script's state (its main 
 // then. Any count hook makes the VM take its hook path before every instruction, whatever the
 // count, which halved script speed (#1431). So no hook is installed while a script simply runs.
 // Instead a hardware timer alarm, whose interrupt runs on core 1, the core running the VM, installs
-// a count hook of 1 on the running thread every TICK_US. lua_sethook() may be called that way
+// a count hook of 1 on the running thread every CORE1_TICK_US. lua_sethook() may be called that way
 // ("during a signal", ldebug.c); the VM notices it at its next call, return or jump.
 //
 // The hook then runs once: one heartbeat, and either interrupt() (a stop was asked) or it removes
@@ -137,47 +135,19 @@ static lua_State *main_L;               // the running script's state (its main 
 // lua_close() frees the state. Both run on core 1, so a plain store is all the interrupt needs.
 //
 // While core 0 writes flash it pauses core 1 with its interrupts off (flash_safe_execute), and
-// the tick waits for that like everything else on core 1. The alarm is armed only while a job's
-// state is open (run_job), and the interrupt is enabled on core 1 only then: a parked core 1
-// (lua_host.c) has none.
+// the tick waits for that like everything else on core 1. The tick is the runner's
+// (core/core1_tick.h), on while the job runs; it finds no thread before the state is open.
 
 static void hook(lua_State *L, lua_Debug *ar);
 
-static lua_State *volatile running_L;  // the thread the VM runs: main_L or a coroutine; NULL: none
-static int tick_alarm = -1;             // the claimed alarm of the default timer
+// The thread the VM runs: main_L or a coroutine; NULL: none.
+CORE1_STATIC_LUA static lua_State *volatile running_L;
 
-static void tick_irq(void) {
-    timer_hw->intr = 1u << tick_alarm;
-    timer_hw->alarm[tick_alarm] = timer_hw->timerawl + TICK_US;     // writing arms it again
+// The runner's tick (lua_kind.tick), from an interrupt on core 1.
+static void lua_tick(void) {
     lua_State *L = running_L;
     if (L)
         lua_sethook(L, hook, LUA_MASKCOUNT, 1);
-}
-
-static void tick_start(void) {
-    if (tick_alarm < 0) {
-        tick_alarm = hardware_alarm_claim_unused(true);
-        // The vector table is shared by both cores, so the handler stays across jobs and core 1's
-        // resets; enabling it is per core (below).
-        irq_set_exclusive_handler(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm),
-                                  tick_irq);
-    }
-    uint irq = timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm);
-    timer_hw->intr = 1u << tick_alarm;
-    hw_set_bits(&timer_hw->inte, 1u << tick_alarm);
-    irq_set_enabled(irq, true);                                   // on this core, core 1
-    // The first tick now, from the interrupt, which arms the alarm. Arming it here could be cut
-    // between reading the time and writing the target by core 0's flash pause; a target that
-    // passed meanwhile would fire only when the 32-bit counter wraps, 71 minutes on.
-    irq_set_pending(irq);
-}
-
-static void tick_stop(void) {
-    running_L = NULL;
-    irq_set_enabled(timer_hardware_alarm_get_irq_num(timer_hw, (uint)tick_alarm), false);
-    timer_hw->armed = 1u << tick_alarm;                           // write 1 to disarm
-    hw_clear_bits(&timer_hw->inte, 1u << tick_alarm);
-    timer_hw->intr = 1u << tick_alarm;
 }
 
 // coroutine.resume and coroutine.wrap's lua_resume (lua_port.h, lcorolib.c only): the coroutine
@@ -232,14 +202,14 @@ static int interrupt(lua_State *L) {
 // The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
 // where the hook never fires; this lets Ctrl-C and `lua stop` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
-    core1_task.beats++;
+    core1_pulse.beats++;
     if (core1_stop_asked())
         interrupt(L);
 }
 
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
-    core1_task.beats++;                       // the `core1` health check's heartbeat
+    core1_pulse.beats++;                       // the `core1` health check's heartbeat
     if (core1_stop_asked())
         interrupt(L);
     else
@@ -413,16 +383,16 @@ static int l_uptime(lua_State *L) {
 
 static int l_sleep(lua_State *L) {
     uint64_t until = lua_sleep_until(time_us_64(), (int64_t)luaL_checkinteger(L, 1));
-    core1_task.waiting = CORE1_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
-    while (time_us_64() < until) {              // in 5 ms pieces, however long (#897)
+    core1_pulse.waiting = CORE1_WAIT_SLEEP;          // not busy: the load accounting (core/load.h)
+    while (time_us_64() < until) {              // a tick's length at a time, however long (#897)
         if (core1_stop_asked()) {
-            core1_task.waiting = CORE1_WAIT_NONE;
+            core1_pulse.waiting = CORE1_WAIT_NONE;
             return interrupt(L);
         }
-        core1_task.beats++;
-        sleep_ms(5);
+        core1_pulse.beats++;
+        core1_sleep(until);
     }
-    core1_task.waiting = CORE1_WAIT_NONE;
+    core1_pulse.waiting = CORE1_WAIT_NONE;
     return 0;
 }
 
@@ -775,7 +745,7 @@ static void check_cancel(lua_State *L) {
 
 #define HTTP_CLOSER "sos.http.closer"       // registry: metatable of the to-be-closed guard
 
-static bool http_open;                      // core 0 holds a request whose body isn't all read
+CORE1_STATIC_LUA static bool http_open;                      // core 0 holds a request whose body isn't all read
 
 // __close of the guard that http_request() keeps in a to-be-closed slot: however the call ends
 // (an error, "not enough memory" while the body grows, Ctrl-C, max_body), a request left
@@ -1134,7 +1104,7 @@ static const luaL_Reg http_lib[] = {
 #define TIMERS_KEY "sos.timers"
 #define TIMER_MIN_US 10000                      // shortest interval: 0.01 s
 
-static lua_Integer next_timer_id;
+CORE1_STATIC_LUA static lua_Integer next_timer_id;
 
 static int add_timer(lua_State *L, bool repeat) {
     lua_Number sec = luaL_checknumber(L, 1);
@@ -1195,10 +1165,10 @@ static int run_timers(lua_State *L) {
             lua_pop(L, 1);
             return LUA_OK;                              // none left: the script ends normally
         }
-        core1_task.waiting = CORE1_WAIT_SLEEP;          // a timer's wait isn't busy (core/load.h)
+        core1_pulse.waiting = CORE1_WAIT_SLEEP;          // a timer's wait isn't busy (core/load.h)
         for (;;) {                                      // wait for it
             if (core1_stop_asked()) {
-                core1_task.waiting = CORE1_WAIT_NONE;
+                core1_pulse.waiting = CORE1_WAIT_NONE;
                 lua_pop(L, 1);
                 lua_pushliteral(L, "interrupted");
                 return LUA_ERRRUN;
@@ -1206,10 +1176,10 @@ static int run_timers(lua_State *L) {
             lua_Integer left = due - (lua_Integer)time_us_64();
             if (left <= 0)
                 break;
-            core1_task.beats++;
-            sleep_us(left < 5000 ? (uint64_t)left : 5000);
+            core1_pulse.beats++;
+            core1_sleep((uint64_t)due);
         }
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         lua_rawgeti(L, -1, id);
         lua_getfield(L, -1, "every");
         lua_Integer every = lua_tointeger(L, -1);
@@ -2070,11 +2040,11 @@ static int l_repl_complete(lua_State *L) {
 static void run_repl(lua_State *L) {
     lua_pushnil(L);                                 // 2: unfinished statement (none)
     for (;;) {
-        core1_task.waiting = CORE1_WAIT_LINE;
+        core1_pulse.waiting = CORE1_WAIT_LINE;
         while (!lua_job.repl_cmd && !lua_job.repl_quit)
             __wfe();
         __dmb();
-        core1_task.waiting = CORE1_WAIT_NONE;
+        core1_pulse.waiting = CORE1_WAIT_NONE;
         if (lua_job.repl_quit)
             break;
         if (lua_job.repl_complete) {                // Tab: names, not a line (no code runs)
@@ -2148,10 +2118,7 @@ static void run_job(void) {
     // The string hash seed is Lua's own (lauxlib.c), which reads lua_seed.h's clock here.
     lua_State *L = lua_newstate(lua_mem_alloc, &mem, luaL_makeseed(NULL));
     main_L = L;
-    if (L) {
-        running_L = L;
-        tick_start();
-    }
+    running_L = L;
     if (!L) {
         snprintf(lua_job.error, sizeof(lua_job.error), "not enough memory to start");
     } else if (!state_opened(L)) {
@@ -2160,7 +2127,7 @@ static void run_job(void) {
         snprintf(lua_job.error, sizeof(lua_job.error), "%s", msg ? msg : "not enough memory");
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
-        tick_stop();
+        running_L = NULL;
         main_L = NULL;
     } else {
         next_timer_id = 0;
@@ -2187,7 +2154,7 @@ static void run_job(void) {
         }
         running_L = L;          // lua_close() runs code on the main thread (and frees coroutines)
         lua_close(L);
-        tick_stop();
+        running_L = NULL;
         main_L = NULL;
     }
     lua_job.mem_peak = mem.peak;
@@ -2222,4 +2189,5 @@ const core1_kind_t lua_kind = {
     .resettable = false,                // it allocates and takes locks (core1.h)
     .detail = lua_detail,
     .beat = "hooks",
+    .tick = lua_tick,
 };

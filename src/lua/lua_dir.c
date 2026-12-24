@@ -10,12 +10,13 @@
 
 #include "lauxlib.h"
 
+#include "core/core1_statics.h"
 #include "lua/lua_bridge.h"
 
 #define DIR_ITER "sos.dir.iter"             // registry: the iterator state's metatable
 
-static lua_dir_page_fn page_fn;
-static lua_dir_close_fn close_fn;
+CORE1_STATIC_LUA static lua_dir_page_fn page_fn;
+CORE1_STATIC_LUA static lua_dir_close_fn close_fn;
 
 typedef struct {
     char path[LUA_PATH_MAX];
