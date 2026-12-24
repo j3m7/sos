@@ -14,6 +14,7 @@
 #include "pico/time.h"
 
 #include "core/core1.h"
+#include "core/fault.h"
 #include "native/box_check.h"
 #include "native/box_progs.h"
 #include "native/box_switch.h"
@@ -42,7 +43,8 @@ typedef struct {
 static box_t *box;                      // core 0's; NULL: none runs
 static const box_prog_t *prog;
 static uint32_t target[64] __attribute__((aligned(32)));    // what the programs attack
-static char cut_why[128];
+static char cut_why[96];
+static fault_info_t cut_fault;
 static uint64_t started;
 static bool paused_ok, interrupted;
 
@@ -110,6 +112,7 @@ static bool box_plan(core1_regions_t *t, const core1_mem_t *mem) {
 
 static void box_cut(const char *why) {
     snprintf(cut_why, sizeof(cut_why), "%s", why);
+    cut_fault = fault_test_take();
 }
 
 static void box_show(shell_t *sh) {
@@ -147,6 +150,7 @@ static const char *start(const box_prog_t *p) {
     for (unsigned i = 0; i < count_of(target); i++)
         target[i] = TARGET_WORD + i;
     cut_why[0] = '\0';
+    fault_test_take();                  // an older one
     interrupted = paused_ok = false;
     prog = p;
     started = time_us_64();
@@ -166,18 +170,24 @@ static bool target_whole(void) {
 }
 
 static void report(shell_t *sh, bool stopped) {
-    char how[160];
+    char how[192];
     bool ok;
     if (cut_why[0]) {
-        ok = prog->end == BOX_FAULTS;
-        snprintf(how, sizeof(how), "%s", cut_why);
+        uint32_t got = prog->nonsecure ? cut_fault.cfsr_ns : cut_fault.cfsr;
+        ok = prog->end == BOX_FAULTS && cut_fault.program && (!prog->why || (got & prog->why));
+        snprintf(how, sizeof(how), "%s [%06lx %06lx %02lx]%s", cut_why, (unsigned long)cut_fault.cfsr,
+                 (unsigned long)cut_fault.cfsr_ns, (unsigned long)cut_fault.sfsr,
+                 ok ? "" : " NOT THE EXPECTED REASON");
     } else if (stopped) {
         ok = prog->end == BOX_IS_STOPPED && paused_ok;
         snprintf(how, sizeof(how), "stopped by core 0, %s", paused_ok ? "and it could be interrupted"
                                                                        : "COULD NOT BE INTERRUPTED");
     } else if (box->bad) {
-        ok = prog->end == BOX_FAULTS;
+        ok = false;                     // the hardware should have refused that frame
         snprintf(how, sizeof(how), "%s", box->bad);
+    } else if (!box->ended) {
+        ok = false;
+        snprintf(how, sizeof(how), "stopped by someone else");
     } else {
         ok = prog->end == BOX_EXITS && !box->status;
         snprintf(how, sizeof(how), "exit %d%s, clearing %lu us, running %lu us", box->status,

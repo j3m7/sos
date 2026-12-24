@@ -91,6 +91,10 @@ static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32
         contained.trap_at = trap.at;
         contained.trap_arg = trap.arg;
     }
+#ifdef SOS_BOX_TEST
+    contained.cfsr_ns = *(io_ro_32 *)0xe002ed28u;
+    contained.sfsr = *(io_ro_32 *)0xe000ede4u;
+#endif
     __dmb();
     contained_set = true;
     __dsb();
@@ -158,6 +162,14 @@ bool fault_contained(fault_info_t *f) {
 void fault_contained_clear(void) {
     contained_set = false;
 }
+
+#ifdef SOS_BOX_TEST
+fault_info_t fault_test_take(void) {
+    fault_info_t f = contained;
+    contained = (fault_info_t){0};
+    return f;
+}
+#endif
 
 static bool image_string(const char *s) {
     extern char __flash_binary_start, __flash_binary_end;
