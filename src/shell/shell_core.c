@@ -7,6 +7,7 @@
 // shell.c (shell_execute).
 
 #include "shell/shell.h"
+#include "core/settings.h"
 #include "core/version.h"
 #include "shell/charwidth.h"
 #include "shell/complete.h"
@@ -3391,6 +3392,7 @@ static bool sub_asked(const shell_t *sh) {
 // flag of the command, or of the subcommand words typed after it (the same walk of the words the
 // script and cron check makes, sub_check_cmd()). Refused with the helpers' words, naming the
 // words up to the one that is flagged; the command's own check still runs when it is allowed.
+// One flagged SHELL_SAVES is refused too while the settings can't be saved.
 // False if there is no such command (run_line() says so).
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv) {
     const char *cmd = argv[0];
@@ -3400,7 +3402,7 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                 continue;
             unsigned granted = shell_rights(sh);
             unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
-            int upto = 0;
+            int upto = 0, saves = c->flags & SHELL_SAVES ? 0 : -1;  // the word flagged SHELL_SAVES
             if (!(need & ~granted)) {
                 need = 0;
                 const shell_word_t *list = c->words;
@@ -3416,15 +3418,23 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                         upto = j;
                         break;
                     }
+                    if (found->flags & SHELL_SAVES)
+                        saves = j;
                     list = found->words;
                 }
             }
-            if (need & ~granted) {
+            const char *no = need & ~granted || saves < 0 ? NULL : settings_may_save();
+            if (no)
+                upto = saves;
+            if (need & ~granted || no) {
                 char what[96];
                 size_t n = 0;
                 for (int k = 0; k <= upto && n < sizeof(what); k++)
                     n += (size_t)snprintf(what + n, sizeof(what) - n, k ? " %.24s" : "%.24s", argv[k]);
-                if (need & SHELL_CONSOLE & ~granted)
+                if (no) {
+                    shell_eprintf(sh, "%s: %s\n", what, no);
+                    shell_job_failed(sh);
+                } else if (need & SHELL_CONSOLE & ~granted)
                     shell_refuse_console(sh, what);
                 else
                     shell_refuse_root(sh, what);

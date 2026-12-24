@@ -98,6 +98,12 @@ typedef struct {
 #define SHELL_CONSOLE  0x800   // offered by Tab only on the serial console (the command checks
                                // too): what sets a board up or brings it back (users.md §8.2)
 
+#define SHELL_SAVES    0x1000  // it can't work if the settings can't be saved: it asks for something
+                               // first, or does more than save (a home on the card, a gid). When
+                               // it is run, the shell refuses it with settings_may_save()'s reason.
+                               // Not for a word that also shows, or that only saves: it is refused
+                               // by settings_change() (tests/test_gates.c lists those)
+
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
 // with an entry whose name is NULL.
@@ -877,7 +883,7 @@ int shell_write_space(shell_t *sh);
 
 // For commands outside shell.c: true for a root shell (shell_require_root()) or on the serial
 // console (shell_require_console(); only what sets a board up or brings it back, §8.2), else
-// false after saying why. And settings_save(), saying so if it fails.
+// false after saying why.
 bool shell_require_root(shell_t *sh);
 bool shell_require_console(shell_t *sh);
 // The refusals themselves, for a command that checks with shell_is_root() or shell_is_console()
@@ -898,7 +904,12 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 // The tail alone ("root on the console", "alice (SHA256:... laptop) from 192.168.1.5", "a script").
 void shell_by(const shell_t *sh, char *out, size_t len);
-void shell_save_settings(shell_t *sh);
+// What settings_change() or settings_set() returned: false if NULL. Else true, after saying why
+// nothing was changed and failing the job.
+bool shell_change_failed(shell_t *sh, const char *why);
+// What settings_take_away() returned: true if the change holds, after saying so if it comes back
+// with a restart (the job fails then too); false if it was refused, after saying why.
+bool shell_taken_away(shell_t *sh, const char *why, bool held);
 // New firmware is on trial (core/flashop.h): true after saying that `what` waits for its end, and
 // failing the job. For a command that changes more than the settings, which can't be saved then:
 // after a restart they would be back, and the rest not.

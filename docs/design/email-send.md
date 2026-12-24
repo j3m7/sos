@@ -123,7 +123,7 @@ header line or SMTP command, and it is fuzzed together with the draft parser.
 ### 5.1 The SMTP engine
 
 `src/mail/smtp.c` is a non-blocking state machine over `mail_io_t`, like `session.c`. It
-connects to the account's SMTP server with implicit TLS (port 465; D1 keeps STARTTLS out):
+connects to the account's SMTP server with implicit TLS (port 465; STARTTLS is a proposal, email.md §10):
 
 ```
 220 greeting -> EHLO -> AUTH -> MAIL FROM:<from> -> RCPT TO:<a> (each) -> DATA -> 354

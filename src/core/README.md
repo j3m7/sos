@@ -257,8 +257,11 @@ Two layers:
     (`config_sealed_unopened()`). Later saves take its slot in their turn.
   - **Storage interface:** flash is reached through `config_store_t`, which the tests replace
     with a fake flash that can fail or lose power mid-write.
-- **`settings.c`, the live configuration on the device.** `settings()` returns it; edit it,
-  then call `settings_save()`.
+- **`settings.c`, the live configuration on the device.** `settings()` returns it, to
+  read. `settings_change()` is the one way to change it: a function edits a copy, which is checked
+  and written to flash, and only then in use. If anything fails, nothing has changed.
+  `settings_set(field, value)` is the short form for one field. `settings_take_away()` is for
+  turning off and removing, which hold until the restart even if they can't be saved.
   - **Where it lives:** the two slots are the flash sectors just below the SSH host key:
     `… firmware … | root secret | slot A | slot B | key sector |` (end of flash).
   - **Nothing saved** (a new board, after `config reset`, records this firmware can't read,
@@ -702,12 +705,12 @@ host's wolfCrypt by `tests/test_selftest.c`).
   that holds the gate, or NULL. The callers that make keys or seal ask it first, refuse, and log
   the refusal with the check's name: the root secret (`rootflash.c`'s random source, so
   `rootsecret.c` stays pure), the burn image's secret (`rootburn_board.c`'s random source), the
-  owner secret and the sealing of the configuration (`settings.c`; `settings_save_refused()`
-  lets each caller of `settings_save()` say `the configuration wasn't saved: health check
-  <name> failed`), the console password's salt, the host key (`hostkey.c`, asked again once the
-  gate opens), and an encrypted card format (`sdcard.c`, before anything is written). On a
-  fresh board whose root secret was refused, the console's rescue state names the check
-  (`rootflash_refused_by()`) and allows `health`. Reading what is stored is never gated.
+  owner secret and the sealing of the configuration (`settings.c`; the reason
+  `settings_change()` returns names the check), the console password's salt, the host key
+  (`hostkey.c`, asked again once the gate opens), and an encrypted card format (`sdcard.c`,
+  before anything is written). On a fresh board whose root secret was refused, the console's
+  rescue state names the check (`rootflash_refused_by()`) and allows `health`. Reading what is
+  stored is never gated.
 - **Seed checks** (phase 1): `resets` (boot), `glitch`, `stack`, `heap` (with hysteresis:
   WARN under 64 KB, PASS again only above 96 KB), `chip-temp`, `supply` (the lowest VSYS since
   its last run, `sensors_vsys_min_take()`), each every 60 s. They read state only and hold no

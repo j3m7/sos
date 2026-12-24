@@ -1080,7 +1080,7 @@ TEST(ls_shows_a_file_being_written) {
 // --- owners and modes (docs/design/permissions.md §3, §10) -------------------------------------
 
 // The users table, for ls -l's names and chown's (modes.c): root, alice (1000), bob (1001).
-sos_config_t *settings(void) {
+const sos_config_t *settings(void) {
     return NULL;
 }
 
