@@ -3765,6 +3765,7 @@ TEST(a_move_stopped_at_any_step_has_moved_nothing) {
         synced();
         emptied();
         W.reads_per_step = 1;
+        size_t before = strlen(W.imap.log);
         CHECK(stub_mail_cancel(stop, 5, argv));
         W.reads_per_step = 0;
         bool moved = stub_said("mail: message 1 moved here");
@@ -3775,7 +3776,7 @@ TEST(a_move_stopped_at_any_step_has_moved_nothing) {
         if (moved)
             break;
         stopped++;
-        in_logout += strstr(W.imap.log, "LOGOUT") != NULL;
+        in_logout += strstr(W.imap.log + before, "LOGOUT") != NULL;
     }
     printf("  mail move stopped at %u steps, %u in the logout\n", stopped, in_logout);
     CHECK(in_logout > 0 && stopped > in_logout && stopped < 900);
