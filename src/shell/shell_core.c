@@ -584,7 +584,8 @@ static shell_question_t *asked(shell_t *sh) {
 void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn answer, void *arg) {
     // A background job asks: kept in its entry for `fg`, never the foreground's (jobs.md §3.4).
     shell_question_t *q = sh->jobs.cur && !sh->jobs.msg_aside ? &sh->jobs.cur->ask : &sh->ask;
-    *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret};
+    *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret,
+                              .started_us = sh->answering_us ? sh->answering_us : shell_now_us()};
     sh->last_input_us = shell_now_us();     // a question just posed has not been idle yet
 }
 
@@ -679,8 +680,10 @@ static bool answer_question(shell_t *sh, char *answer) {
     if (!fn)
         return false;
     void *arg = sh->ask.arg;
+    sh->answering_us = sh->ask.started_us;
     sh->ask = (shell_question_t){0};    // cleared first: the callback may ask the next question
     fn(sh, answer, arg);
+    sh->answering_us = 0;
     return true;
 }
 
@@ -2618,7 +2621,9 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
     for (int i = 0; i < 4 && e->ask.fn; i++) {
         shell_question_t q = e->ask;
         memset(&e->ask, 0, sizeof(e->ask));
+        sh->answering_us = q.started_us;
         q.fn(sh, NULL, q.arg);
+        sh->answering_us = 0;
     }
     memset(&e->ask, 0, sizeof(e->ask));
 }
@@ -2677,6 +2682,15 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
         if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
             return true;
     return false;
+}
+
+uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
+    if (sh->ask.fn == fn)
+        return sh->ask.started_us;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        if (sh->jobs.tab[i].state == SHELL_BG_STOPPED && sh->jobs.tab[i].ask.fn == fn)
+            return sh->jobs.tab[i].ask.started_us;
+    return shell_now_us();
 }
 
 void shell_question_drop(shell_t *sh, shell_answer_fn fn) {

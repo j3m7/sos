@@ -51,6 +51,11 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
 }
 #endif
 
+uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
+    (void)fn;
+    return sh->ask.started_us;
+}
+
 #ifndef NTH_OWN_PENDING
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     return sh->ask.fn == fn;

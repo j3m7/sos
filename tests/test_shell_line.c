@@ -8018,10 +8018,98 @@ TEST(one_question_at_a_time_over_the_real_shell_list) {
     CHECK(shell_question_holder(SHELL_QUESTIONS(asking)) == &other);
     clear_out();
     CHECK(shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
-    CHECK_HAS("demo: busy: alice/2 has a question open: try again when it is answered\n");
+    CHECK_HAS("demo: busy: alice/2 has a question open: try again when it is answered (or taken "
+              "over: in 5:00 it has been open for 5 minutes)\n");
     shell_end(&other);                          // ended: the question went with it
     CHECK(!shell_question_taken(&sh, "demo", SHELL_QUESTIONS(asking)));
     shell_forget(&other);
+    shell_end(&sh);
+}
+
+// An ordinary user's question goes by its age, wherever it waits and whatever is typed meanwhile
+// (permissions.md §9): 5 minutes after its flow began, anyone who asks takes its place, once; and
+// a user never takes root's.
+static void form_step(shell_t *s, char *answer, void *arg);
+static const shell_answer_fn form[] = {form_step};
+static int form_dropped;
+
+static void form_step(shell_t *s, char *answer, void *arg) {
+    if (answer)
+        shell_ask(s, "Next: ", false, form_step, arg);      // the flow goes on
+    else
+        form_dropped++;
+}
+
+static bool form_start(shell_t *s) {
+    if (shell_question_taken(s, "demo", SHELL_QUESTIONS(form)))
+        return false;
+    shell_ask(s, "First: ", false, form_step, NULL);
+    return true;
+}
+
+TEST(a_users_question_goes_by_its_age) {
+    enum { MINUTE = 60000000 };
+    static shell_t alice, bob;
+    static fake_t afake, bfake;
+    start(&io_admin);                           // the console: root
+    memset(&afake, 0, sizeof(afake));
+    memset(&bfake, 0, sizeof(bfake));
+    shell_init(&alice, &io_noterm, &afake);
+    shell_set_user(&alice, 1000, "alice");
+    alice.slot = 2;
+    shell_init(&bob, &io_noterm, &bfake);
+    shell_set_user(&bob, 1001, "bob");
+    bob.slot = 3;
+    fake_now_us = 1000ull * MINUTE;
+    form_dropped = 0;
+    // Alice answers a question every minute, and the next one comes: the flow is what ages.
+    CHECK(form_start(&alice));
+    for (int i = 0; i < 4; i++) {
+        fake_now_us += MINUTE;
+        type_in(&alice, &afake, "x\r");
+        CHECK(alice.ask.fn == form_step);
+    }
+    CHECK(!form_start(&bob));
+    CHECK(!form_start(&sh));                    // root waits as well
+    CHECK_HAS("(or taken over: in 1:00 it has been open for 5 minutes)");
+    fake_now_us += MINUTE;
+    CHECK(form_start(&bob));                    // another user takes it
+    CHECK(alice.ask.fn == NULL && bob.ask.fn == form_step);
+    CHECK_EQ(form_dropped, 1);
+    type_in(&alice, &afake, "");
+    CHECK(strstr(afake.out, "bob/3 took over 'demo': it was open for 5 minutes; its question is "
+                            "dropped") != NULL);
+    // Bob's is new: its time starts now, for alice as for root.
+    CHECK(!form_start(&alice));
+    fake_now_us += 5ull * MINUTE;
+    CHECK(form_start(&sh));                     // root takes it
+    CHECK(bob.ask.fn == NULL && sh.ask.fn == form_step);
+    // Root's own is no user's to take, however old.
+    fake_now_us += 60ull * MINUTE;
+    CHECK(!form_start(&bob));
+    CHECK(!form_start(&alice));
+    CHECK(sh.ask.fn == form_step);
+    type("\x03");
+    CHECK_EQ(form_dropped, 3);
+    // Parked by Ctrl-Z, then her prompt used for other things: it ages all the same, and `fg` in
+    // between doesn't make it new.
+    CHECK(form_start(&alice));
+    type_in(&alice, &afake, "\x1a");
+    if (alice.ask.fn == NULL && shell_question_pending(&alice, form_step)) {
+        fake_now_us += 3ull * MINUTE;
+        type_in(&alice, &afake, "fg\r");
+        CHECK(alice.ask.fn == form_step);
+    } else {
+        fake_now_us += 3ull * MINUTE;
+    }
+    CHECK(!form_start(&bob));
+    fake_now_us += 2ull * MINUTE;
+    CHECK(form_start(&bob));
+    CHECK(!shell_question_pending(&alice, form_step));
+    shell_end(&alice);
+    shell_forget(&alice);
+    shell_end(&bob);
+    shell_forget(&bob);
     shell_end(&sh);
 }
 
@@ -11064,6 +11152,7 @@ TEST_MAIN(
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
     RUN(one_question_at_a_time_over_the_real_shell_list);
+    RUN(a_users_question_goes_by_its_age);
     RUN(a_full_table_of_shells_leaves_the_last_one_out_of_the_list);
     RUN(ctrl_z_at_the_cap_leaves_the_job_running);
     RUN(fg_of_a_job_that_asked_as_it_ended_closes_its_line);

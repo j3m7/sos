@@ -117,7 +117,31 @@ TEST(an_unattended_root_never_takes_a_question_over) {
     CHECK_EQ(logged[0], 0);
 }
 
+// A scheduled entry never takes a user's either, its own user's or root's.
+TEST(an_unattended_shell_never_takes_a_users_question_over) {
+    start();
+    ssh_sh.uid = 1000;
+    snprintf(ssh_sh.user, sizeof(ssh_sh.user), "alice");
+    CHECK(!shell_question_taken(&ssh_sh, "mail add", SHELL_QUESTIONS(steps)));
+    ssh_sh.ask.fn = step_a;
+    ssh_sh.ask.started_us = nth_now_us;
+    nth_now_us += 30ull * 60 * 1000000;
+    con.io = &cron_io;
+    CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    con.uid = 1000;
+    CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    CHECK(ssh_sh.ask.fn == step_a);
+    CHECK_EQ(logged[0], 0);
+    // Someone at a prompt does, and the record says how long it was open.
+    con.io = &console_io;
+    con.uid = SHELL_UID_ROOT;
+    CHECK(!shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    CHECK(strstr(logged, "mail add: the question of alice/2, open for 5 minutes, taken over, by "
+                         "root on the console\n") != NULL);
+}
+
 int main(void) {
+    RUN(an_unattended_shell_never_takes_a_users_question_over);
     RUN(an_unattended_root_never_takes_a_question_over);
     RUN(a_takeover_is_recorded_by_the_taker_and_names_the_questions_command);
     RUN(the_same_command_is_named_once);

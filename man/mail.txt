@@ -453,7 +453,9 @@ ROOT ONLY
     question open: try again when it is answered' (<who> is 'console', or
     a login's 'name/slot') and asks nothing; the same for a second 'mail
     remove' while one's question is open. An open 'mail add' question does
-    not stop a 'mail remove', or the other way round.
+    not stop a 'mail remove', or the other way round. An ordinary user's is
+    taken over by whoever asks next once its 'mail add' or 'mail remove' has
+    been open for 5 minutes (see intro).
 
 ERRORS
     'login refused: ...' is the server's answer: a wrong or revoked app
