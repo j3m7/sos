@@ -143,7 +143,7 @@ Saves while a guarded record is present:
   newer record survives whatever happens.
 - **Both slots guarded:** the save is refused with `config: not saved: both slots hold a
   configuration from newer firmware; flash newer firmware or run 'config reset'`. That includes
-  `setup`, through `SETTINGS_REFUSED_FMT`-style reporting, so nothing is dropped silently.
+  `setup`, with the reason `settings_change()` returns, so nothing is dropped silently.
 - `next_seq` is taken above the guarded record's sequence number too, so after an upgrade back
   the newest save wins: the changes made on the older firmware.
 - **The plain-before-sealed rule** in `scan()` applies only among records this firmware can read.

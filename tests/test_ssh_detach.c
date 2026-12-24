@@ -22,6 +22,10 @@
 #include "ssh/detach.h"
 #include "test.h"
 #include "core/loopwake.h"
+#include "core/settings.h"
+
+// The settings can be saved (shell_dispatch() asks).
+const char *settings_may_save(void) { return NULL; }
 
 // The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
 // pass's start clears it, as loop_pass_begin() does on the board.
