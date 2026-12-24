@@ -114,7 +114,9 @@ static void check(const route_table_t *t, uint32_t to) {
     route_found_t f = route_find(t, to);
     first_t is = first(t, to);
     promise(t, to);
-    if (t->net[FW_WG].up && to && t->net[FW_WG].address == to) {
+    if (to >> 24 == 127) {
+        need(f.state == ROUTE_NONE);
+    } else if (t->net[FW_WG].up && to && t->net[FW_WG].address == to) {
         need(route_ours(t, to) == FW_WG);
         need(f.state == ROUTE_OK && f.interface == FW_WG && !f.gateway);
     } else if (to == UINT32_MAX || (to >= 0xe0000000 && to < 0xf0000000)) {
@@ -135,8 +137,9 @@ static void check(const route_table_t *t, uint32_t to) {
     } else {
         need(f.state == ROUTE_NONE || (f.state == ROUTE_OK && f.from == ROUTE_LEASE));
         if (f.state == ROUTE_OK)
-            need(!t->unread && f.gateway && f.gateway == t->net[f.interface].gateway &&
-                 t->net[f.interface].up);
+            need(!t->unread && t->net[f.interface].up &&
+                 (to >> 16 == 0xa9fe ? !f.gateway
+                                     : f.gateway && f.gateway == t->net[f.interface].gateway));
     }
 
     // Coming in: its way back is here, or nowhere in particular, or it is a neighbour here.

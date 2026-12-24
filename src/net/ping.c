@@ -433,8 +433,9 @@ static void tab_ping_hosts(shell_t *sh, shell_value_fn fn, void *arg) {
         return;
     char gw[IP4ADDR_STRLEN_MAX] = "";
     cyw43_arch_lwip_begin();
-    if (netif_default && !ip4_addr_isany_val(*netif_ip4_gw(netif_default)))
-        ip4addr_ntoa_r(netif_ip4_gw(netif_default), gw, sizeof(gw));
+    const ip4_addr_t *a = netif_ip4_gw(&cyw43_state.netif[CYW43_ITF_STA]);
+    if (!ip4_addr_isany(a))
+        ip4addr_ntoa_r(a, gw, sizeof(gw));
     cyw43_arch_lwip_end();
     if (gw[0])
         fn(gw, "gateway", arg);
