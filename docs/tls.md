@@ -265,9 +265,9 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   with "redirect refused: Location left out (response headers too long)".
 - A response has 30 s to start and then 30 s of silence at most between pieces of its body;
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
-  sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions
-  have the same kind of floor once logged in (IMAP: 1 KB in 2 minutes per answer; SMTP: a
-  reply gets no more time in all than silence would).
+  sits on a plain-http path) can't hold a request with a byte every few seconds. Mail sessions have the same kind of floor once logged in (IMAP:
+  1 KB in 2 minutes per answer, and 20 minutes in all for a command; SMTP: a reply gets no more
+  time in all than silence would).
 
 See [man/http.txt](../man/http.txt) and [`src/net/`](../src/net/README.md).
 

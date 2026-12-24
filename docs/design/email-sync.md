@@ -508,6 +508,13 @@ flagged `\Deleted`, with a message saying so; a plain `EXPUNGE` is never sent. T
   finished ones saved, the connection ended), no further batch is sent, no further folder
   starts, and the folders say "the sync's time limit was reached; the next sync goes on"; one
   log line (daemon, notice) says it too. The next sync downloads only what has no record yet.
+  The other phases end by the limit as well: past it no further change is pushed (it stays
+  pending), and a command out while a folder is opened, pushed to or listed gets 60 s, from the
+  limit or from when it was sent if later (`MAIL_SYNC_WAIT_GRACE_MS`), then is cut the same way.
+  The steps of a change already begun (copy, then delete) are all sent. Below the sync, the session gives any
+  command 20 minutes in all (`MAIL_SESSION_CMD_MS`) and the logout 30 s, however the server
+  paces its answer; `mail check`, `folders`, `send`'s copy and the sync's
+  own list of folders have only those.
   15 minutes: a healthy first sync of a full folder (500 messages at ~0.35 s each, plus its
   bytes at Gmail's ~100 KB/s, §5a) fits with room, and P7's 50 MB at that rate is ~8.5 minutes.
 

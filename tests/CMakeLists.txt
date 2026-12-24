@@ -1931,6 +1931,13 @@ add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
+# The time limits against a server that never completes a command: the same sources.
+set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
+list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)
+add_executable(test_mail_limits test_mail_limits.c ${MAIL_LIMITS_SOURCES} ${FS_MEM_SRC})
+target_include_directories(test_mail_limits PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_limits PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mail_limits COMMAND test_mail_limits)
 # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
 # what the next sync sends, against the fake server; through the file layer over its card in
 # memory (over ext4 as its twin).
