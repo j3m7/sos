@@ -1245,6 +1245,30 @@ TEST(reply_reuses_an_empty_placeholder) {
     stub_done();
 }
 
+static bool draft_quotes(const char *path, const char *line) {
+    static char raw[4096];
+    size_t got = 0;
+    if (fs_mem_get(path, raw, sizeof(raw) - 1, &got) != FS_OK)
+        return false;
+    raw[got] = '\0';
+    return strstr(raw, line) != NULL;
+}
+
+// Root's reply on a user's account quotes the message as the user's own does.
+TEST(roots_reply_on_a_users_account_quotes_the_message) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(draft_quotes(DRAFTS "/draft-1", "> Body of 13, long enough to see."));
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "reply", ALICES, "1"));
+    CHECK(draft_quotes(DRAFTS "/draft-2", "> Body of 13, long enough to see."));
+    CHECK(!stub_said("nothing quoted"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
 TEST(reply_on_a_swapped_card_leaves_its_draft) {
     world(false);
     three_messages();
@@ -4349,6 +4373,7 @@ TEST_MAIN(
     FREED(RUN(folders_lists_the_server));
     FREED(RUN(drafts_shows_the_first_recipient_and_how_many));
     FREED(RUN(reply_reuses_an_empty_placeholder));
+    FREED(RUN(roots_reply_on_a_users_account_quotes_the_message));
     FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
     FREED(RUN(folders_case_groups_and_a_cut_name));
     FREED(RUN(add_on_the_console));

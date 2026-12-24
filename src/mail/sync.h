@@ -68,8 +68,12 @@
 // Past it the batch out is cut (the message under way dropped, the finished ones saved), no
 // batch is sent, and no other folder starts; the next sync goes on from there. Measured on the
 // steady session's clock (now_ms), not the wall clock: setting the time neither ends nor
-// extends it.
+// extends it. Past it no more changes are pushed either, and a command out in another phase
+// (opening the folder, a step of a push, the listing) gets MAIL_SYNC_WAIT_GRACE_MS, from the limit
+// or from when it was sent if later, so that a healthy one isn't cut half-way: then it is cut as
+// a batch is.
 #define MAIL_SYNC_TIME_LIMIT_MS (15u * 60 * 1000)
+#define MAIL_SYNC_WAIT_GRACE_MS (60u * 1000)
 // Why it stopped, for the folder's line and the log alike.
 #define MAIL_SYNC_DEADLINE_WHY "the sync's time limit was reached; the next sync goes on"
 // The summary index's backfill (#961, #962): how long the index pass may spend per folder and
@@ -102,7 +106,7 @@ typedef struct {
                                     // (mail_sync_bytes_left()); 0: all of it
     uint64_t (*clock_us)(void);     // for the timings in the stats; NULL: none kept
     // The sync's time limit (MAIL_SYNC_TIME_LIMIT_MS): when `deadline` is set, no download goes
-    // on at or past deadline_ms, on the clock mail_sync_step() is given (now_ms).
+    // on at or past deadline_ms (another command: MAIL_SYNC_WAIT_GRACE_MS more), on the clock mail_sync_step() is given (now_ms).
     bool deadline;
     uint32_t deadline_ms;
     // The card the sync began on: card_gen() (files_card_last()) must still say gen before each
