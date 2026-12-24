@@ -497,6 +497,10 @@ for SRAM's sake), the editor's and pager's file sizes, the mail index caps.
 
 ## 6. Lua
 
+*Since lua-arena.md's step 1 (2026-12-23) this section is history on two points:* on the Plus 2 W a
+script's memory is one arena, in PSRAM by default and in SRAM with `lua -s`
+([lua-arena.md](lua-arena.md) §4 and §5), and `may_grow()`'s PSRAM side is gone.
+
 Lua's allocator (`lua_mem.c`) is one `lua_Alloc` for the whole state, so the state is in one pool
 or the other. With the state in PSRAM:
 

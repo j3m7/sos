@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/core1_mem.h"
 #include "core/loopwake.h"
 
 #define CORE1_STACK (32 * 1024)         // core 1's one stack, from the heap (HEAP_CORE1)
@@ -62,6 +63,16 @@ typedef struct {
 
 extern core1_task_t core1_task;
 
+// The memory of the task about to start (core/core1_mem.h), for its client to lay out before
+// core1_start(): NULL when it can't be had, or core 1 isn't free. The runner owns it: core1_end()
+// frees it, or core1_memory_give() if the task didn't start after all. The client drops its
+// pointers into it before either.
+// core1_stack_take() comes first, before the client looks at what the heap has left
+// (core1_mem_fits()): it takes core 1's stack if core 1 is parked, false when it can't be had.
+// core1_memory_give() gives that back too when core 1 wasn't launched on it.
+bool core1_stack_take(void);
+const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
+void core1_memory_give(void);
 // Start a task of `kind` with `arg`: NULL, or why not ("core 1 is running lua"). If core 1 is
 // parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
 // waits up to 100 ms for it to accept flash lockouts.
@@ -98,7 +109,7 @@ bool core1_reset(void);
 
 // The main loop: parks core 1 once it has been idle CORE1_PARK_S, and says when that's due.
 void core1_poll(void);
-// Is core 1 up (its stack allocated)? For memory admission (lua_mem_start_admit()).
+// Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
 // Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept
 // while core 1 is parked. The last task's kind, or NULL before the first.

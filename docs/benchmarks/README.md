@@ -219,8 +219,8 @@ main: SOS v0.1.0-499-gb8dce8342529 (b8dce8342529), Pico 2 W + Adalogger, 2026-12
 Note: different boards (Pico 2 W + Adalogger; Pico Plus 2 W): the figures compare the boards and their cards too.
 
 The Plus 2 W has PSRAM, and on it main keeps the directory tables, tar's remembered paths and
-the decompressor's window there (compression and, unless a script is started with `lua -p`, Lua
-stay in SRAM). The run doesn't single that out: the boards also have different cards (8 GB and
+the decompressor's window there (compression and Lua
+stayed in SRAM; since then Lua scripts run in PSRAM there unless started with `lua -s`). The run doesn't single that out: the boards also have different cards (8 GB and
 64 GB), so the table compares board and card together.
 
 - **Writing many files is faster on the Plus 2 W**: `dir.create`, `dir.tar` and `dir.rm` by

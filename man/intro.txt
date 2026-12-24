@@ -172,12 +172,12 @@ RUNNING A SCRIPT BY ITS NAME
     may follow the '#!' and the path, and the line may end in CR LF) is a
     Lua script: 'plot data.csv 10' runs 'lua /var/bin/plot data.csv 10', so
     '&', 'time', 'watch' and '>' work as they do for 'lua'. The line may
-    give -p and -m <size> too, as 'lua' takes them: '#!/sys/bin/lua -p -m 4M'
-    runs 'lua -p -m 4M <file>'. A file with no '#!' line is a shell script,
+    give -p or -s and -m <size> too, as 'lua' takes them: '#!/sys/bin/lua -m 4M'
+    runs 'lua -m 4M <file>'. A file with no '#!' line is a shell script,
     run as 'sh <file>', and takes no words after its name. Any other '#!'
     line ('#!/usr/bin/env lua', another option, a line over 64 bytes) is
     refused: "plot: unknown interpreter
-    '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)". A Lua
+    '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)". A Lua
     file without the line is a shell script, whatever its name ends in. The
     file must be readable and marked to run for whoever runs it ('chmod +x
     <file>': a new file isn't), as 'lua <file>' and 'sh <file>' need.

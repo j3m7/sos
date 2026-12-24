@@ -10173,11 +10173,11 @@ TEST(a_lua_scripts_first_line_gives_luas_options) {
 TEST(another_interpreter_is_refused_with_its_line) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-env a\r");
-    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
     CHECK_LACKS("unknown command");
     clear_out();
     type("bn-badopt\r");
-    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
     CHECK_EQ(bn_ran_n, 0);
     CHECK(!piped_now());
 }

@@ -1029,7 +1029,7 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
 // it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
-// the options of the script's first line (-p, -m <size>), or `sh <path>`, and goes
+// the options of the script's first line (-p or -s, -m <size>), or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
 // start (#918). Room for a full line of SHELL_WORDS_MAX words, the words the long form
@@ -1046,12 +1046,14 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         return true;
     char runner[4];
     snprintf(runner, sizeof(runner), "%s", kind == BYNAME_LUA ? "lua" : "sh");
-    char dash_p[] = "-p", dash_m[] = "-m", limit[12];
+    char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
     char *v[SHELL_WORDS_MAX + 5];
     int n = 0;
     v[n++] = runner;
-    if (kind == BYNAME_LUA && opts.psram)
-        v[n++] = dash_p;
+    if (kind == BYNAME_LUA && (opts.psram || opts.sram)) {
+        dash_pool[1] = opts.psram ? 'p' : 's';
+        v[n++] = dash_pool;
+    }
     if (kind == BYNAME_LUA && opts.limit) {
         snprintf(limit, sizeof(limit), "%lu", (unsigned long)opts.limit);
         v[n++] = dash_m;

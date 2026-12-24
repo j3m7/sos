@@ -24,11 +24,11 @@ void lua_host_poll(bool main_loop);
 // How long the running script has been running, in seconds; 0 if none runs. For the `core1`
 // health check.
 uint32_t lua_host_job_seconds(void);
-// The running script's limit when its state is in the PSRAM pool (`lua -p`, perhaps with -m), else
-// 0: what the psram-march check leaves free so that it keeps growing (#1131, #1137).
-uint32_t lua_host_psram_limit(void);
+// A script runs with its arena in the PSRAM pool: the psram-march check then keeps nothing free for
+// one, since the arena is already out of the pool (docs/design/lua-arena.md §5.1).
+bool lua_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
-// with `tag` ("cron 3") instead of the path, with the task's `-p` and `-m` (`opts`, lua_opts.h).
+// with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, lua_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
 // runs with that user's credential, starts in their home, is theirs for `lua stop` and `lua ps`,
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
