@@ -146,6 +146,9 @@ struct login_job {
     work_fn work;
     void *work_state;                   // the work's own, freed with the job (HEAP_MAIL)
     void (*work_end)(login_job_t *j, bool cancelled);   // before the job is freed (may be NULL)
+    // What is left to do once the connection is closed and its memory free, however the logout went
+    // (set by `work`; NULL: nothing). Not after Ctrl-C.
+    void (*after)(shell_t *sh, login_job_t *j);
     char pw[MAIL_PASSWORD_MAX + 1];     // until the session has encoded it
     size_t pw_len;
     tls_conn_t *tls;
@@ -236,6 +239,17 @@ static void job_free(login_job_t *j) {
     keyprov_wipe(j, sizeof(*j));
     heap_release(HEAP_MAIL, j);
     busy = false;
+}
+
+// The end of a job that wasn't stopped: the connection closed, then what waited for that.
+static void job_done(shell_t *sh, login_job_t *j) {
+    if (j->after) {
+        tls_close(j->tls);
+        j->tls = NULL;
+        mail_session_wipe(&j->s);
+        j->after(sh, j);
+    }
+    job_free(j);
 }
 
 static void tls_failed(shell_t *sh, login_job_t *j) {
@@ -539,7 +553,7 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
     }
     if (tls_poll(j->tls) == TLS_FAILED) {
         tls_failed(sh, j);
-        job_free(j);
+        job_done(sh, j);
         return false;
     }
     mail_state_t st = mail_session_step(&j->s, now_ms());
@@ -564,7 +578,7 @@ static bool login_step_inner(shell_t *sh, void *arg, bool cancel) {
         logged_in(sh, j);
     else
         fail(sh, "mail", j->a.name, mail_session_error(&j->s));
-    job_free(j);
+    job_done(sh, j);
     return false;
 }
 
@@ -1852,28 +1866,28 @@ void mail_sync_run(shell_t *sh, const char *name, const char *folder) {
 // --- mail move: the target checked against LIST, then the local change ----------------------------
 
 typedef struct {
-    folders_t fs;
     uint32_t uid, uidvalidity;          // the message, and its folder as it was when chosen
     char number[12];                    // as the command was typed ("" from the reader)
     char folder[IMAP_TOKEN_MAX + 1], target[IMAP_TOKEN_MAX + 1];
     char shown[IMAP_TOKEN_MAX * 3 + 1], name[IMAP_TOKEN_MAX + 1];  // scratch, off the stack
     bool has_folder;
     unsigned phase;
+    folders_t fs;                       // last: given back before the change (move_after())
 } move_work_t;
 
-// The target's index in the account's targets file (mail/change.h), appended if new. -1 after
-// saying why.
-static int target_index(shell_t *sh, const mail_ref_t *ref, const char *name) {
-    char path[MAIL_SYNC_PATH_MAX];
-    if (!mail_path(MAIL_P_STATE, ref, "folders", path, sizeof(path))) {
-        shell_eprintf(sh, "mail move: the path is too long\n");
-        return -1;
-    }
-    int index = -1;
-    const char *why = mail_targets_add(ref->who, path, name, &index, NULL, NULL);
-    if (why)
-        shell_eprintf(sh, "mail move: %s\n", why);
-    return why ? -1 : index;
+// The change here, once the target is known and the connection closed: the folder's state may take
+// more than the connection leaves (#1509).
+static void move_after(shell_t *sh, login_job_t *j) {
+    move_work_t *m = j->work_state;
+    move_work_t *head = heap_realloc(HEAP_MAIL, m, offsetof(move_work_t, fs));
+    if (head)                               // (never refused to a smaller block; else kept whole)
+        j->work_state = m = head;
+    if (mail_move_local(sh, j->spec, m->has_folder ? m->folder : NULL, m->uid, m->uidvalidity,
+                        m->name))
+        shell_printf(sh, "mail: message%s%s moved here; to the server's folder at the next sync\n",
+                     m->number[0] ? " " : "", m->number);
+    else
+        shell_job_failed(sh);
 }
 
 static bool move_work(shell_t *sh, login_job_t *j) {
@@ -1928,13 +1942,7 @@ static bool move_work(shell_t *sh, login_job_t *j) {
         fail(sh, "mail move", m->target, "that's the folder the message is in");
         return true;
     }
-    int index = target_index(sh, &j->ref, name);
-    if (index >= 0 && mail_move_local(sh, j->spec, m->has_folder ? m->folder : NULL, m->uid,
-                                      m->uidvalidity, (unsigned)index))
-        shell_printf(sh, "mail: message%s%s moved here; to the server's folder at the next sync\n",
-                     m->number[0] ? " " : "", m->number);
-    else
-        shell_job_failed(sh);
+    j->after = move_after;
     return true;
 }
 
@@ -1965,8 +1973,11 @@ static void move_start(shell_t *sh, const char *name, const char *folder, uint32
     // The command's number is the message's UID now, before the login and LIST: a list that
     // changes while they wait (another shell's sync renumbers it) doesn't move the command to
     // another message, and a folder reset before the change refuses it (the UIDVALIDITY goes with
-    // the UID). Said as it always was ("no message 9"), only sooner.
-    if (number && !mail_msg_uid(sh, "mail move", name, number, folder, &uid, &uidvalidity)) {
+    // the UID). Said as it always was ("no message 9"), only sooner. Either way the folder's state
+    // is loaded here with m held: what fits now fits again once the connection and m's table are
+    // gone, when the change is made.
+    if (!(number ? mail_msg_uid(sh, "mail move", name, number, folder, &uid, &uidvalidity)
+                 : mail_move_check(sh, name, folder, uid, uidvalidity))) {
         job_free(j);
         return;
     }
