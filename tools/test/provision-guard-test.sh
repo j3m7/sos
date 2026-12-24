@@ -165,7 +165,10 @@ if [[ \$(wc -l < "$tmp/calls") -le \${FAKE_LATE:-0} ]]; then
     [[ \${FAKE_SHOWS:-} ]] && echo 000f > "$tmp/usb-late/1-4/idProduct"
     exit "\$FAKE_STATUS"
 fi
-[[ \$1 == load ]] || exit 0
+if [[ \$1 == reboot ]]; then
+    [[ "\$*" == "reboot --ser $plus" ]] || exit 9
+    exit "\${FAKE_REBOOT_STATUS:-0}"
+fi
 echo "Loading into Flash:   [====]  100%"
 [[ \${FAKE_LOAD_STATUS:-0} -eq 0 ]] || exit "\$FAKE_LOAD_STATUS"
 [[ \$(cat "$tmp/usb-late/1-4/idProduct") == 000f ]] ||
@@ -193,6 +196,8 @@ real() {        # real <expected status> <picotool's commands> <text> <descripti
 }
 real 0 "load" "provisioned board $plus" "a load"
 state=000f real 0 "load reboot" "provisioned board $plus" "a board in BOOTSEL already"
+state=000f real 1 "load reboot" "was written to board $plus, but it couldn't be restarted" "a failed restart" \
+    FAKE_REBOOT_STATUS=3
 real 0 "load load reboot" "provisioned board $plus" "a late board" FAKE_LATE=1 FAKE_STATUS=249 FAKE_SHOWS=1
 real 0 "load load reboot" "loading once more" "status 0 without a load" FAKE_LATE=1 FAKE_STATUS=0 FAKE_SHOWS=1
 real 1 "load" "Nothing was written" "status 0 without a load, and never there" FAKE_LATE=1 FAKE_STATUS=0

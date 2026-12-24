@@ -161,7 +161,11 @@ command -v picotool >/dev/null || { echo "picotool not found" >&2; exit 1; }
 load -v --ignore-partitions "$work/config.bin" -t bin -o "$addr" -f
 # picotool restarts the board only if it was the one that put it in BOOTSEL, in the same run: not
 # after a second load, nor a board that was in BOOTSEL already.
-[[ $load_said == *"asked to reboot back into application mode"* ]] || picotool reboot "${ser[@]}"
+[[ $load_said == *"asked to reboot back into application mode"* ]] || picotool reboot "${ser[@]}" || {
+    echo "provision: the configuration was written to $board, but it couldn't be restarted:" \
+        "unplug it and plug it in again" >&2
+    exit 1
+}
 echo "provisioned $board from $conf; it restarts with this configuration"
 echo "note: roots approved before are not any more, unless the file's roots_file names that file"
 echo "note: this made the board a new owner: SD cards it encrypted before are now locked"
