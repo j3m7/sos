@@ -4,7 +4,8 @@
  * the last one here.
  *
  * One function a line: its file's object, then its section, with the compiler's suffixes (.part.0,
- * .isra.0). cmake/hot-code.cmake reads the list and checks every link against it. Only functions
+ * .isra.0). cmake/hot-code.cmake reads the list and checks every link against it. "shared": other
+ * files have a function of that name too, so the check accepts copies elsewhere. Only functions
  * that run from flash: one that is in RAM must not be named here. */
 
 /* Lua, with the C library's and the SDK's functions it leans on */
@@ -65,7 +66,22 @@ sos_hot_lua_start = .;
     *tlsf.c.o(.text.tlsf_malloc_near .text.tlsf_malloc_near.*)
     *tlsf.c.o(.text.tlsf_free .text.tlsf_free.*)
     *tlsf.c.o(.text.tlsf_resize_in_place .text.tlsf_resize_in_place.*)
-    *double_aeabi_dcp.S.o(.text .text.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dadd .text.__wrap___aeabi_dadd.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dsub .text.__wrap___aeabi_dsub.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dmul .text.__wrap___aeabi_dmul.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_ddiv .text.__wrap___aeabi_ddiv.*)
+    *double_aeabi_dcp.S.o(.text.__wrap_sqrt .text.__wrap_sqrt.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_d2f .text.__wrap___aeabi_d2f.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_i2d .text.__wrap___aeabi_i2d.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_ui2d .text.__wrap___aeabi_ui2d.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_d2iz .text.__wrap___aeabi_d2iz.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_d2uiz .text.__wrap___aeabi_d2uiz.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmpun .text.__wrap___aeabi_dcmpun.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmpeq .text.__wrap___aeabi_dcmpeq.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmplt .text.__wrap___aeabi_dcmplt.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmple .text.__wrap___aeabi_dcmple.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmpge .text.__wrap___aeabi_dcmpge.*)
+    *double_aeabi_dcp.S.o(.text.__wrap___aeabi_dcmpgt .text.__wrap___aeabi_dcmpgt.*)
     *libc_a-memcpy*.o(.text .text.*)
     *libc_a-memcmp*.o(.text .text.*)
     *libc_a-memmove*.o(.text .text.*)
@@ -108,7 +124,7 @@ sos_hot_files_start = .;
     *ext4_extent.c.o(.text.ext4_extent_get_blocks .text.ext4_extent_get_blocks.*)
     *ext4.c.o(.text.ext4_fread .text.ext4_fread.*)
     *ext4.c.o(.text.ext4_trans_group_blocks .text.ext4_trans_group_blocks.*)
-    *ls.c.o(.text.keep .text.keep.*)
+    *ls.c.o(.text.keep .text.keep.*) /* shared */
     *fs_ext4.c.o(.text.e_readdir .text.e_readdir.*)
     *ext4.c.o(.text.ext4_dir_entry_after .text.ext4_dir_entry_after.*)
     *ext4_dir_idx.c.o(.text.ext4_dir_entry_after_key .text.ext4_dir_entry_after_key.*)
@@ -119,9 +135,9 @@ sos_hot_files_start = .;
     *fs_ext4.c.o(.text.call_start .text.call_start.*)
     *fs_ext4.c.o(.text.fill_stat .text.fill_stat.*)
     *fs_ext4.c.o(.text.inode_info .text.inode_info.*)
-    *glob.c.o(.text.next_char .text.next_char.*)
+    *glob.c.o(.text.next_char .text.next_char.*) /* shared */
     *glob.c.o(.text.glob_compare .text.glob_compare.*)
-    *fs.c.o(.text.next_entry .text.next_entry.*)
+    *fs.c.o(.text.next_entry .text.next_entry.*) /* shared */
     *ls.c.o(.text.ls_read .text.ls_read.*)
     *printf.c.o(.text._vsnprintf .text._vsnprintf.*)
     *printf.c.o(.text._ntoa_long_long .text._ntoa_long_long.*)

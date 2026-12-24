@@ -5,10 +5,11 @@
 #         [-DREMOVE=<files to delete on failure>] -P hot-code.cmake
 #
 # A line of the list that no longer matches its function (the file renamed, the function moved to
-# another) drops it from its group without a word from the linker. So each listed function must
-# have a copy inside its group: one that is only elsewhere in flash, or in RAM, is an error. One
-# that isn't in the image at all is only named: a build without Lua has none of Lua's, and the
-# compiler may have put a function into its callers.
+# another) drops it from its group without a word from the linker. So a listed function with a copy
+# anywhere outside its group, in flash or in RAM, is an error. One that isn't in the image is only
+# named: a build without Lua has none of Lua's, and the compiler may have put a function into its
+# callers. So is one marked "shared" that has no copy in the group: other files have a function of
+# that name, which this can't tell from it.
 
 foreach(v NM ELF LIST)
     if (NOT DEFINED ${v})
@@ -52,34 +53,39 @@ foreach(line IN LISTS lines)
     elseif (line MATCHES "^sos_hot_[a-z]+_end = ")
         set(group "")
     else()
-        set(name "")
-        if (line MATCHES "\\(\\.text\\.([A-Za-z0-9_]+) ")
-            set(name ${CMAKE_MATCH_1})
-        elseif (line MATCHES "libc_a-([a-z0-9]+)\\*")
-            set(name ${CMAKE_MATCH_1})
+        if (NOT line MATCHES "^    \\*")
+            continue()                      # a comment or an empty line
         endif()
-        if (name STREQUAL "")
-            continue()
+        if (line MATCHES "\\(\\.text\\.([A-Za-z0-9_]+) \\.text\\.([A-Za-z0-9_]+)\\.\\*\\)"
+                AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_2)
+            set(name ${CMAKE_MATCH_1})
+        elseif (line MATCHES "\\*libc_a-([a-z0-9]+)\\*\\.o\\(")
+            set(name ${CMAKE_MATCH_1})
+        else()
+            fail("a line that isn't understood: ${line}")
         endif()
         if (group STREQUAL "")
             fail("${name} is listed outside the groups")
         endif()
         math(EXPR count "${count} + 1")
-        string(REGEX MATCHALL "\n[0-9a-f]+ [TtWw] ${name}(\\.[a-z]+\\.[0-9]+)*\n" copies "${symbols}")
-        if (NOT copies)
-            list(APPEND absent ${name})
-            continue()
-        endif()
-        set(inside FALSE)
+        # Every copy counts, the compiler's parts (.part.0, .isra.0) included: a stub in the group
+        # with the function itself elsewhere is no use. (.cold parts stay with the cold code.)
+        string(REGEX MATCHALL "[0-9a-f]+ [TtWw] ${name}(\\.[a-z_]+\\.[0-9]+)*\n" copies "${symbols}")
+        set(in 0)
+        set(out 0)
         foreach(copy IN LISTS copies)
-            string(REGEX MATCH "[0-9a-f]+" at "${copy}")
+            string(REGEX MATCH "^[0-9a-f]+" at "${copy}")
             math(EXPR at "0x${at}")
             if (at GREATER_EQUAL start AND at LESS end)
-                set(inside TRUE)
+                math(EXPR in "${in} + 1")
+            else()
+                math(EXPR out "${out} + 1")
             endif()
         endforeach()
-        if (NOT inside)
+        if (out GREATER 0 AND NOT line MATCHES "/\\* shared \\*/")
             list(APPEND outside "${name} (${group})")
+        elseif (in EQUAL 0)
+            list(APPEND absent ${name})
         endif()
     endif()
 endforeach()

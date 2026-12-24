@@ -55,24 +55,26 @@ SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run 
 ## 3. Keeping the list
 
 `cmake/hot-code.cmake` runs after every link for the Plus 2 W. **It fails the build when a listed
-function is in the image but not in its group**, and names it; the outputs are deleted. A function
-that isn't in the image at all is only named: a build without Lua or without a card has fewer, and
-the compiler may have put one into its callers. `tests/hot_code_test.cmake` tests the check.
+function has a copy outside its group**, and names it; the outputs are deleted. A function that isn't
+in the image at all is only named: a build without Lua or without a card has fewer, and the compiler
+may have put one into its callers. `tests/hot_code_test.cmake` tests the check.
 
 When it fails:
 
 - the file was renamed, or the function moved to another file: correct the line;
 - the function runs from RAM now: take the line out. **Never name a function that has to run from
-  RAM**: the list would pull it into flash, and it would crash while flash is written.
+  RAM**: the list would pull it into flash, and it would crash while flash is written;
+- another file has a new function of the same name: rename that one, or mark the line `/* shared */`.
+  The check can't tell the two apart, so it then accepts copies elsewhere: for the few that need it.
 
 When a line is named as missing in a full build (Lua and a card), the function was renamed or
 inlined: correct the line or take it out.
 
 What moves the groups: a change to a listed function, a new compiler, a new Lua. The speeds may
-then change once, and are the same from build to build again. Look at them then, and before a
+then change once. Look at them then, and before a
 release:
 
-    tools/board/bench.py run --who NAME --board dev-3 --only lua,fs --no-reboot --out /tmp/new
+    tools/board/bench.py run --who NAME --board dev-3 --only lua,hash,dir --no-reboot --out /tmp/new
     tools/board/bench.py compare OLD.json /tmp/new.json
 
 To make the list anew: a timer interrupt that notes the interrupted address in a buffer, about
@@ -90,7 +92,7 @@ libraries against each other. Only the link is repeated.
 ## 5. Not done
 
 - **The Pico 2 W.** The same groups made the table script 12 % faster there, but the string script
-  about 10 % and `ls -l` about 4 % slower.
+  about 10 % slower. (`ls -l` was about 4 % slower too, against builds from before #1610.)
 - **Code in RAM.** The 30 hottest functions of file work, 5.1 KB: on the Plus 2 W nothing beyond the
   difference between layouts, on the Pico 2 W 5 to 8 % for file work, measured in one layout.
 - **A figure at build time.** An estimate of the misses from the profile ranked the layouts

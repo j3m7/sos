@@ -12,7 +12,8 @@ sos_hot_lua_start = .;
     *libc_a-memcpy*.o(.text .text.*)
 sos_hot_lua_end = .;
 sos_hot_files_start = .;
-    *fs.c.o(.text.next_entry .text.next_entry.*)
+    *fs.c.o(.text.next_entry .text.next_entry.*) /* shared */
+    *tlsf.c.o(.text.tlsf_free .text.tlsf_free.*)
 sos_hot_files_end = .;
 ")
 set(groups "10000200 T sos_hot_lua_start
@@ -49,26 +50,38 @@ endfunction()
 
 set(lua "10000200 T luaV_execute\n")
 set(copy "10000280 T memcpy\n")
-set(next "10000300 t next_entry\n")
-expect("all inside" pass "3 functions listed, lua 256 bytes, files 256 bytes"
+set(next "10000300 t next_entry\n10000320 T tlsf_free\n")
+expect("all inside" pass "4 functions listed, lua 256 bytes, files 256 bytes"
        "${groups}${lua}${copy}${next}")
-expect("another file's function of that name elsewhere" pass "3 functions listed"
+expect("another file's function of that name elsewhere" pass "4 functions listed"
        "${groups}${lua}${copy}${next}10002000 t next_entry\n")
-expect("the compiler's suffix" pass "3 functions listed"
-       "${groups}${lua}${copy}10000310 t next_entry.isra.0\n")
+expect("the same, listed before the group's own" pass "aren't in this image" "${groups}10000100 t next_entry\n${lua}${copy}")
+expect("three on lines that follow each other" fail "outside its group: tlsf_free (files)"
+       "${groups}${lua}${copy}10000300 T tlsf_free\n10000310 t tlsf_free.part.0\n10002000 t tlsf_free.part.1\n")
+expect("a stub in the group, the function elsewhere" fail "outside its group: tlsf_free (files)"
+       "${groups}${lua}${copy}10000300 T tlsf_free\n10002000 t tlsf_free.part.0\n")
+expect("a cold part elsewhere" pass "4 functions listed"
+       "${groups}${lua}${copy}${next}10002000 t tlsf_free.cold\n")
+expect("the compiler's suffix" pass "4 functions listed"
+       "${groups}${lua}${copy}10000310 t next_entry.isra.0\n10000320 T tlsf_free\n")
 expect("not in the image" pass "2 of them aren't in this image: luaV_execute memcpy"
        "${groups}${next}")
 expect("elsewhere in flash" fail "outside its group: luaV_execute (lua)"
        "${groups}10002000 T luaV_execute\n${copy}${next}")
 expect("the first byte after the group" fail "outside its group: memcpy (lua)"
        "${groups}${lua}10000300 T memcpy\n${next}")
-expect("in the other group, with a suffix" fail "outside its group: next_entry (files)"
-       "${groups}${lua}${copy}10000210 t next_entry.constprop.0\n")
+expect("in the other group, with a suffix" fail "outside its group: tlsf_free (files)"
+       "${groups}${lua}${copy}10000210 t tlsf_free.constprop.0\n")
 expect("in RAM" fail "outside its group: memcpy (lua)" "${groups}${lua}20000300 T memcpy\n${next}")
 expect("two at once" fail "luaV_execute (lua), memcpy (lua)"
        "${groups}10002000 T luaV_execute\n20000300 T memcpy\n${next}")
 expect("linked without the list" fail "no sos_hot_lua_start" "10001000 T main\n${lua}${copy}${next}")
 expect("no symbols" fail "can't be read" "")
+file(APPEND "${WORK}/list" "sos_hot_more_start = .;
+    *strange.o(.text*)
+")
+expect("a line of another form" fail "a line that isn't understood"
+       "${groups}10000500 T sos_hot_more_start\n10000600 T sos_hot_more_end\n${lua}${copy}${next}")
 file(REMOVE_RECURSE "${WORK}")
 if (failed)
     message(FATAL_ERROR "hot-code.cmake")
