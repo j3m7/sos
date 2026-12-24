@@ -213,7 +213,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(root)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(root)*<br>`timectl auto [<hours> \| off]` *(root to change)*<br>`timectl cal [<ppm> \| off]` *(root to change)*<br>`timectl server [<name> \| default]` *(root to change)*<br>`timectl zone [<name> \| utc]` *(root to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(root)* | any (marked forms: root) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
+| `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(root)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(root)*<br>`timectl floor`<br>`timectl floor reset` *(root)*<br>`timectl auto [<hours> \| off]` *(root to change)*<br>`timectl cal [<ppm> \| off]` *(root to change)*<br>`timectl server [<name> \| default]` *(root to change)*<br>`timectl zone [<name> \| utc]` *(root to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(root)* | any (marked forms: root) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
 | `nts`<br>`nts ke`<br>`nts ke <host>` *(root)*<br>`nts query` | any (marked forms: root) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
 | `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(root)*<br>`tls roots approve` *(root)*<br>`tls roots forget` *(root)* | any (marked forms: root) | the root certificates TLS trusts ([page](../man/tls.txt)) |
 
