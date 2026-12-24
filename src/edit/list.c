@@ -143,6 +143,10 @@ bool list_typing(const list_t *l) {
     return l->finding || l->jumping;
 }
 
+bool list_has_message(const list_t *l) {
+    return l->prompt.msg[0] != '\0';
+}
+
 const list_answer_t *list_answer(const list_t *l) {
     return &l->answer;
 }

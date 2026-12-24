@@ -1951,12 +1951,64 @@ TEST(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_change
     another_shell_syncs();
     idle();
     CHECK_EQ(row_with("Subject 3"), -1);
-    CHECK(says("the message you were on is gone; 2 new messages"));
+    CHECK(says("the message you were on is gone"));
+    keys("j");
+    idle();
+    CHECK(says("2 new messages"));
     keys("j");
     CHECK(!shows(t_rows - 1, "new message"));
     another_shell_syncs_for("0 new");
     idle();
     CHECK(!shows(t_rows - 1, "new message"));
+    keys("q");
+    nothing_left();
+}
+
+TEST(new_mail_from_another_shell_is_told_though_a_key_read_the_folder_first) {
+    static const char *const key[] = {"d", "J", "$"};
+    for (size_t i = 0; i < 3; i++) {
+        fresh();
+        folder(3);
+        server(5);
+        run_mail("mail");
+        keys("\r");                                     // 3, in the pager
+        another_shell_syncs();
+        keys(key[i]);
+        job_ends();
+        idle();
+        if (i == 1)
+            keys("q");                                  // J opened another message
+        if (i == 2) {
+            CHECK(says("INBOX: 0 new"));                // the reader's own report first
+            keys("j");
+        }
+        idle();
+        CHECK(says("2 new messages"));
+        CHECK(shows(0, "Subject 5"));
+        keys("j");
+        idle();
+        CHECK(!shows(t_rows - 1, "new message"));       // once
+        keys("q");
+        nothing_left();
+    }
+}
+
+TEST(new_mail_from_another_shell_does_not_cover_words_not_read_yet) {
+    fresh();
+    folder(3);
+    server(5);
+    run_mail("mail");
+    CHECK(mail_lock_take());
+    keys("d");
+    CHECK(says("busy"));
+    mail_lock_release();
+    another_shell_syncs();
+    idle();
+    CHECK(says("busy"));
+    CHECK(shows(0, "Subject 5"));                       // the rows are there
+    keys("j");
+    idle();
+    CHECK(says("2 new messages"));
     keys("q");
     nothing_left();
 }
@@ -2019,6 +2071,9 @@ TEST(a_sync_in_another_shell_waits_for_a_typed_row_number_and_a_running_search) 
     idle();
     idle();
     CHECK(shows(cursor_row(), "Subject 120"));          // it ran to its end, not stopped
+    CHECK(says("search wrapped around"));
+    keys("k");                                          // these words read
+    idle();
     CHECK(says("2 new messages"));                      // above the screen, so said
     keys("\x1b[H");
     CHECK(shows(0, "Subject 122"));
@@ -3576,6 +3631,8 @@ TEST_MAIN(
     RUN(dollar_in_the_message_view_closes_it_and_syncs_the_folder);
     RUN(a_sync_in_another_shell_shows_in_the_list_with_no_key);
     RUN(a_sync_in_another_shell_says_a_message_gone_and_nothing_when_nothing_changed);
+    RUN(new_mail_from_another_shell_is_told_though_a_key_read_the_folder_first);
+    RUN(new_mail_from_another_shell_does_not_cover_words_not_read_yet);
     RUN(a_sync_in_another_shell_waits_for_the_open_message_or_question);
     RUN(a_sync_in_another_shell_waits_for_a_typed_row_number_and_a_running_search);
     RUN(a_sync_in_another_shell_with_the_card_out_is_read_when_it_is_back);

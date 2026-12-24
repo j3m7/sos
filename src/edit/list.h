@@ -166,6 +166,8 @@ bool list_asking(const list_t *l);
 // The user is typing at the list's own prompt, a search's text or a row's number: a program that
 // can choose when its rows change waits, since a number counted on the screen would mean another.
 bool list_typing(const list_t *l);
+// A message is on the bottom row, or waits under a question: no key has cleared it yet.
+bool list_has_message(const list_t *l);
 // After LIST_ANSWER.
 const list_answer_t *list_answer(const list_t *l);
 

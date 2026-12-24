@@ -223,9 +223,9 @@ own name maps to; the first sync decides the real one (the server's delimiter), 
 pointed at it with `mailbox_retarget()`. A sync of another shell's, or cron's, is seen by
 `mail_sync_count()` (`mail_cmd.c`: every sync's end counts, whatever its account or outcome): the
 list's step compares it with the count at its last such read and reads the state again as after
-its own `$`, once no job, question, typed prompt or running search is in the
-way. With a message open the list has no
-step, so it is read when the message closes. `s` asks for a folder in the bottom row (`list_ask()`,
+its own `$`, once no job, question, typed prompt or running search is in the way. With a message
+open the list has no step, so it is read when the message closes. `tell_new()` then says how many
+messages are new, once the bottom line is free, counted from the last one told of. `s` asks for a folder in the bottom row (`list_ask()`,
 the last answer to start from), then `mail_move_run()` with the message's UID and the folder's
 UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the right
 message or refuses. The pager's client closes with `s` as it does with `d`.
