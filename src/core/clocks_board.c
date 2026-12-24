@@ -20,6 +20,7 @@
 #include "pico/stdlib.h"
 
 #include "core/board.h"
+#include "core/flashop.h"
 #include "core/health.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -156,6 +157,13 @@ void clocks_boot(void) {
     used_psram = c->psram_clock;
     used_wifi = c->wifi_clock;
     clocks_boot_t b = clocks_boot_decide(CAN_SET_SYS ? c->sys_clock : 0, marker, crashed());
+    // Firmware on trial (docs/design/ota.md §6) runs at 150 MHz: what became of a higher clock
+    // couldn't be saved, and the older image would take this one's crash for the clock's.
+    if (flashop_holding() && b.mhz != CLOCKS_DEFAULT_SYS_MHZ) {
+        log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "clocks: sys: 150 MHz while the firmware is on trial, "
+                "%u from the next start after it", b.mhz);
+        b = (clocks_boot_t){.mhz = CLOCKS_DEFAULT_SYS_MHZ, .store = c->sys_clock};
+    }
     // Why, if the run that failed was the last one: later boots say only that it did.
     const char *cause = why && why < count_of(gave_up_words) ? gave_up_words[why]
                         : marker && crashed() ? resetwhy_name(resetwhy()) : NULL;
