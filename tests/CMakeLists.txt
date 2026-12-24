@@ -1619,6 +1619,30 @@ else()
                     "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
 endif()
 
+# src/python/py_run.c with the real MicroPython (lib/micropython). Not under MSan: its collector
+# reads the whole C stack, what was never written included.
+if (NOT SOS_TEST_MSAN)
+include(${SOS_ROOT}/cmake/micropython.cmake)
+sos_add_micropython(micropython_host)
+# Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
+# refuses two things upstream does on purpose: calls through a cast function pointer, and backward
+# jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
+# doesn't tell ASan about its reads.
+if (SOS_TEST_SANITIZE)
+    if (CMAKE_C_COMPILER_ID MATCHES "Clang")
+        target_compile_options(micropython_host PRIVATE
+            -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
+    else()
+        target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
+    endif()
+endif()
+add_executable(test_py_run test_py_run.c)
+target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
+find_package(Threads REQUIRED)
+target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_run COMMAND test_py_run)
+endif()
+
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
 # firmware (lib/lua, or local.cmake).
 if (NOT DEFINED LUA_ROOT)
