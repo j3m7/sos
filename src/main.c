@@ -41,6 +41,9 @@
 #include "core/settings.h"
 #include "core/stackguard.h"
 #include "core/stackmon.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/wdog.h"
 #include "core/load.h"
 #include "core/loopwake.h"
@@ -315,6 +318,9 @@ int main(void) {
     wdog_start();
     resetwhy_boot();                    // why the chip reset: after the fault record and the watchdog
     log_last_reset();
+#ifdef SOS_UPDATE_INSTALL
+    updrun_boot();                      // on trial? Before anything is written to flash
+#endif
     if (!stackguard_from_trng())        // seeded before main() (core/stackguard.h)
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "stack guard: the TRNG gave no bits at boot; "
                 "seeded from the ring oscillator and the timer instead");
@@ -485,6 +491,10 @@ int main(void) {
         health_poll();                  // one step of a background check, when one is due
         POLL_MARK("rngkeys");
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
+#ifdef SOS_UPDATE_INSTALL
+        POLL_MARK("update");
+        updrun_poll();                  // an installed image's trial: kept, or given up
+#endif
         POLL_MARK("glitchdet");
         clocks_poll();                  // a new system clock's trial
         glitchdet_poll();

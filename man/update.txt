@@ -1,29 +1,57 @@
 NAME
-    update - the board's two firmware slots
+    update - the board's two firmware slots, and new firmware from a file
 
 SYNOPSIS
     update                                      (root)
+    update install <file>
+    update keep
+    update back
 
 DESCRIPTION
-    A Pico Plus 2 W has room for two firmware images, in slots A and B. This
-    shows which one runs, its version, and what the other slot holds:
+    A Pico Plus 2 W has room for two firmware images, in slots A and B. Alone,
+    this shows which one runs, its version, and what the other slot holds:
 
         sos# update
         slot A: SOS v0.3.0, running
         slot B: empty
 
-    'tools/flash.sh' puts the image in slot A over USB, and blanks slot B.
-    The settings, keys and history are outside the slots: both images use
-    the same ones.
+    update install <file>
+        Checks an image (a build's sos.bin, on the card), writes it into the
+        other slot, and restarts into it, on trial. It must be for this board
+        and carrier, and signed with the running firmware's key if that is
+        signed. A wrong file is refused before anything is written, and the
+        running firmware stays as it is until the restart. Takes about a
+        minute; Ctrl-C stops it.
 
-    A board with slots takes no .uf2 file copied to its USB drive: use
-    'tools/flash.sh' with the .bin.
+    update keep
+        Keeps the firmware on trial now, without waiting.
+
+    update back
+        On trial: restarts into the firmware from before. Later: checks the
+        older firmware in the other slot and starts it, on trial like a new
+        one. It may not read settings saved since the update.
+
+    THE TRIAL. New firmware keeps itself after a minute if its health checks
+    passed, it read its settings and, when they are set up, Wi-Fi has joined
+    and SSH is listening. After 5 minutes without that, or at any restart
+    before, the firmware from before runs again. It logs why, and 'update'
+    shows it. So an update while the access point is off is undone.
+
+    Until it is kept, settings can't be saved, and 'config reset', 'setup' and
+    'poweroff --halt' are refused.
+
+    'tools/flash.sh' puts an image in slot A over USB, and blanks slot B. The
+    settings, keys and history are outside the slots: both images use the same
+    ones. A board with slots takes no .uf2 file copied to its USB drive.
 
     A board that still has its firmware at the start of flash, from before
     there were slots, says so: flash it once over USB. It keeps its settings.
+    Without an SD card in the build there is only 'update'. The Pico 2 W has no
+    slots, and no 'update'.
 
-    Installing an image into the other slot from the board itself isn't
-    there yet. The Pico 2 W has no slots, and no 'update'.
+EXAMPLES
+    scp sos.bin root@<device-ip>:
+    sos# update install sos.bin
 
 SEE ALSO
-    version, bootkey, config
+    version, bootkey, config, reboot

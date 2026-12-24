@@ -44,7 +44,7 @@ bool keysector_write(unsigned page, const uint8_t *data) {
         memcpy(pages + page * FLASH_PAGE_SIZE, data, FLASH_PAGE_SIZE);
     else
         memset(pages + page * FLASH_PAGE_SIZE, 0xff, FLASH_PAGE_SIZE);
-    bool ok = flashop_run(do_write, NULL) &&
+    bool ok = flashop_run(FLASHOP_HOSTKEY, do_write, NULL) &&
               !memcmp(keysector_page(0), pages, sizeof(pages));
     memset(pages, 0, sizeof(pages));        // keys don't stay in RAM
     return ok;
@@ -66,11 +66,11 @@ static void do_zero(void *param) {
 }
 
 bool keysector_scrub_retired(void) {
-    if (keysector_retired_state() != KEYSECTOR_PAGE_DATA)
+    if (keysector_retired_state() != KEYSECTOR_PAGE_DATA || flashop_holding())   // later, then
         return true;
     if ((uintptr_t)&__flash_binary_end > XIP_BASE + KEYSECTOR_OFFSET)
         return false;                   // the image reaches the key sector: no store here
-    bool ok = flashop_run(do_zero, NULL) && keysector_retired_state() == KEYSECTOR_PAGE_ZEROED;
+    bool ok = flashop_run(FLASHOP_HOSTKEY, do_zero, NULL) && keysector_retired_state() == KEYSECTOR_PAGE_ZEROED;
     if (ok)
         log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                 "keys: wiped an old firmware's SD device key left in the key sector (#409)");
@@ -112,7 +112,7 @@ bool keysector_copy_write(const uint8_t *data) {
         memcpy(copy_page, data, sizeof(copy_page));
     else
         memset(copy_page, 0xff, sizeof(copy_page));
-    bool ok = flashop_run(do_copy_write, NULL) &&
+    bool ok = flashop_run(FLASHOP_HOSTKEY, do_copy_write, NULL) &&
               !memcmp(keysector_copy_page(), copy_page, sizeof(copy_page));
     memset(copy_page, 0, sizeof(copy_page));      // keys don't stay in RAM
     return ok;

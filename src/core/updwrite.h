@@ -42,6 +42,9 @@ typedef struct {
     // Whether img->sig is img->pubkey's signature over img->hash, which is the file's hash. Asked
     // only for a signed image.
     bool (*signature)(void *ctx, const updimg_t *img);
+    // Only for updwrite_start_back(): keep a copy of the whole sector at `at`, which is about to be
+    // erased and written again with this in it.
+    bool (*keep)(void *ctx, uint32_t at, const uint8_t *buf, uint32_t len);
 } updwrite_ops_t;
 
 typedef enum {
@@ -66,6 +69,7 @@ typedef struct {
     uint32_t size, limit;
     updimg_t img;
     updimg_result_t why;
+    bool in_place;                      // updwrite_start_back()
     bool erased;                        // the slot's first sector was
     int state;
     uint32_t at;                        // how far the state has come, in the file
@@ -76,6 +80,12 @@ typedef struct {
 // A job for a file of `size` bytes and a slot of `limit`.
 void updwrite_start(updwrite_t *j, const updwrite_ops_t *ops, void *ctx, uint32_t size,
                     uint32_t limit);
+
+// `update back` (§6): the "file" is the slot itself, but for its first sector, whose copy was kept
+// elsewhere, and for the trial flag, which ops->file() gives as clear. Checked in the same way;
+// then only the sector with the flag is written again, and the first one.
+void updwrite_start_back(updwrite_t *j, const updwrite_ops_t *ops, void *ctx, uint32_t size,
+                         uint32_t limit);
 
 // The next step: at most a sector read, or erased and programmed, or one signature checked.
 // After anything but UPDWRITE_MORE the job is over. A job can be dropped at any step: the slot then

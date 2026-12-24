@@ -20,6 +20,7 @@
 #include "pico/stdlib.h"
 
 #include "core/board.h"
+#include "core/flashop.h"
 #include "core/health.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -176,7 +177,10 @@ void clocks_boot(void) {
         }
     }
     if (b.mhz != CLOCKS_DEFAULT_SYS_MHZ) {
-        REG_MARKER = MAGIC_MARKER | b.mhz;
+        // Not while the firmware is on trial (docs/design/ota.md): a reset then starts the older
+        // image, which would take the clock for what failed.
+        if (!flashop_holding())
+            REG_MARKER = MAGIC_MARKER | b.mhz;
         switch_sys(b.mhz);
         on_trial = b.trial;
         log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "clocks: sys at %u MHz%s", running_mhz,

@@ -13,13 +13,15 @@
 #include "test.h"
 
 #include "core/bootkey.h"
+#include "core/updback.h"
 #include "updimg_make.h"
 
 #define SLOT   sizeof(img)
 #define SECTOR 4096u
 #define PAGE   256u
 
-static uint8_t slot[SLOT], old[SLOT], want[SLOT];
+static uint8_t slot[SLOT + SECTOR], old[SLOT], want[SLOT];      // after the slot: the copy of the
+                                                                // sector with the flag
 static jmp_buf power;
 static long cut;                        // pages erased or programmed until the power goes; -1 never
 static long ops_done;
@@ -107,7 +109,30 @@ static void scan(void *c, const uint8_t *b, uint32_t n) {
 }
 static bool kind(void *c) { (void)c; CHECK_EQ(scanned, job.img.hashed); return kind_ok; }
 static const updwrite_ops_t ops = {file_read, flash_write, flash_read, hash_start, hash_add,
-                                   hash_end, key, scan, kind, signature};
+                                   hash_end, key, scan, kind, signature, NULL};
+
+// `update back`: the file is the slot, and what was kept of it.
+static updback_t bk;
+static uint8_t first[SECTOR];
+static bool back_read(void *c, uint32_t at, uint8_t *p, uint32_t n) {
+    (void)c;
+    updback_read(&bk, at, p, n);
+    return true;
+}
+static bool back_keep(void *c, uint32_t at, const uint8_t *p, uint32_t n) {
+    (void)c;
+    CHECK(at % SECTOR == 0 && def + 7 - at < n);
+    if (bk.copy)                        // it is what is read: never overwritten
+        return true;
+    for (uint32_t i = 0; i < SECTOR; i += PAGE)
+        page_op(SLOT + i, NULL);
+    for (uint32_t i = 0; i < n; i += PAGE)
+        page_op(SLOT + i, p + i);
+    return true;
+}
+static void back_scan(void *c, const uint8_t *b, uint32_t n) { (void)c; (void)b; scanned += n; }
+static const updwrite_ops_t back_ops = {back_read, flash_write, flash_read, hash_start, hash_add,
+                                        hash_end, key, back_scan, kind, signature, back_keep};
 
 // The image, its hash filled in, over a slot that holds another image.
 static void setup(uint32_t at, int sign) {
@@ -119,7 +144,8 @@ static void setup(uint32_t at, int sign) {
     memset(want, 0xff, sizeof(want));
     memcpy(want, img, len);
     want[def + 7] |= UPDIMG_FLAG;
-    memcpy(slot, old, sizeof(slot));
+    memcpy(slot, old, SLOT);
+    memset(slot + SLOT, 0xff, SECTOR);
     cut = -1;
     ops_done = 0;
     torn = false;
@@ -212,6 +238,100 @@ TEST(power_cut_anywhere) {
                 CHECK(starts());
             }
         }
+}
+
+// As the board does it: with the slot's own sector first, then with the copy.
+static updwrite_result_t run_back(void) {
+    updwrite_result_t r = UPDWRITE_NOT_IMAGE;
+    for (int copy = 0; copy < 2; copy++) {
+        scanned = 0;
+        uint32_t size = updback_open(&bk, slot, first, slot + SLOT, SLOT, copy);
+        if (!size)
+            continue;
+        updwrite_start_back(&job, &back_ops, NULL, size, SLOT);
+        while ((r = updwrite_step(&job)) == UPDWRITE_MORE)
+            CHECK(!job.erased || !starts());
+        if (r == UPDWRITE_DONE || job.erased)
+            break;
+    }
+    return r;
+}
+
+// A slot with the image as it was once confirmed: no flag, and its first sector maybe erased.
+static void setup_back(uint32_t at, bool erased) {
+    setup(at, 1);
+    memset(slot, 0xff, SLOT);
+    memcpy(slot, img, len);
+    memcpy(first, img, SECTOR);
+    if (erased)
+        memset(slot, 0xff, SECTOR);
+}
+
+TEST(back_with_the_power_cut_anywhere) {
+    for (unsigned d = 0; d < DEFS; d += 2)
+        for (int erased = 0; erased < 2; erased++) {
+            setup_back(defs[d], erased);
+            CHECK_EQ(run_back(), UPDWRITE_DONE);
+            CHECK_MEM(slot, want, SLOT);
+            CHECK(starts());
+            long all = ops_done;
+            for (int half = 0; half < 2; half++)
+                for (long at = 0; at < all; at++) {
+                    setup_back(defs[d], erased);
+                    cut = at;
+                    torn = half;
+                    if (!setjmp(power)) {
+                        run_back();
+                        CHECK(false);
+                    }
+                    // What starts now is whole, and on trial or as it was before.
+                    if (starts())
+                        CHECK(!memcmp(slot, img, len) || !memcmp(slot, want, len));
+                    for (long again = 0; again < all; again += 37) {    // and cut once more
+                        static uint8_t then[sizeof(slot)];
+                        memcpy(then, slot, sizeof(slot));
+                        ops_done = 0;
+                        cut = again;
+                        if (!setjmp(power)) {
+                            CHECK_EQ(run_back(), UPDWRITE_DONE);        // fewer writes than that
+                            CHECK_MEM(slot, want, SLOT);
+                        }
+                        cut = -1;
+                        CHECK_EQ(run_back(), UPDWRITE_DONE);
+                        CHECK_MEM(slot, want, SLOT);
+                        memcpy(slot, then, sizeof(slot));
+                    }
+                }
+        }
+}
+
+TEST(back_refused) {
+    setup_back(12000, true);
+    memset(first, 0xff, SECTOR);                // nothing was kept
+    CHECK_EQ(updback_open(&bk, slot, first, slot + SLOT, SLOT, false), 0);
+    CHECK_EQ(ops_done, 0);
+    for (uint32_t at = 0; at < len; at += at < def ? 61 : 1) {      // damaged anywhere
+        setup_back(12000, true);
+        if (at < SECTOR)
+            first[at] ^= 1;
+        else
+            slot[at] ^= 1;
+        CHECK(run_back() != UPDWRITE_DONE);
+        CHECK(!job.erased);
+        CHECK_EQ(ops_done, 0);
+    }
+    setup_back(12000, true);
+    memcpy(first, old, SECTOR);                 // another image's
+    CHECK(run_back() != UPDWRITE_DONE);
+    CHECK_EQ(ops_done, 0);
+    setup_back(12000, true);
+    kind_ok = false;
+    CHECK_EQ(run_back(), UPDWRITE_KIND);
+    CHECK_EQ(ops_done, 0);
+    setup_back(12000, true);
+    sig_ok = false;
+    CHECK_EQ(run_back(), UPDWRITE_SIGNATURE);
+    CHECK_EQ(ops_done, 0);
 }
 
 TEST(refused_before_anything_is_erased) {
@@ -331,6 +451,7 @@ static void old_image(void) {                   // what the slot held: another w
 }
 
 TEST_MAIN(old_image(); RUN(written_whole); RUN(power_cut_anywhere);
+          RUN(back_with_the_power_cut_anywhere); RUN(back_refused);
           RUN(refused_before_anything_is_erased); RUN(failures_leave_nothing_to_start);
           RUN(flash_that_does_not_take); RUN(a_flag_that_is_not_there);
           RUN(a_file_that_changes);)

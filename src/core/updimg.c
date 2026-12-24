@@ -48,17 +48,47 @@ static const uint8_t *skip(reader_t *r, uint32_t n) {       // NULL: not so many
     return p;
 }
 
+// The first block's place: at the first start marker, so that the ROM can't find another before it.
+static bool first_block(const uint8_t *head, uint32_t *at) {
+    uint32_t first = 0;
+    while (first < UPDIMG_HEAD && word(head + first) != MARKER_START)
+        first += 4;
+    *at = first;
+    return first + 20 <= UPDIMG_HEAD && (word(head + first + 4) & ~TRIAL) == IMAGE_DEF &&
+           word(head + first + 8) == (LAST | 1u << 8) && word(head + first + 16) == MARKER_END;
+}
+
+uint32_t updimg_last_block(const uint8_t *head, uint32_t limit) {
+    uint32_t first;
+    if (!first_block(head, &first))
+        return 0;
+    uint32_t def = first + word(head + first + 12);
+    return def % 4 || def < UPDIMG_HEAD || def > limit - UPDIMG_TAIL ? 0 : def;
+}
+
+uint32_t updimg_block_len(const uint8_t *block, uint32_t have) {
+    if (have < 16 || word(block) != MARKER_START)
+        return 0;
+    for (uint32_t at = 4; at + 12 <= have;) {
+        uint32_t item = word(block + at);
+        // An item's size: one byte, or two if its type has the top bit set.
+        uint32_t words = item & 0x80u ? item >> 8 & 0xffffu : item >> 8 & 0xffu;
+        if ((item & 0xffu) == LAST)
+            return word(block + at + 8) == MARKER_END ? at + 12 : 0;
+        if (!words || words > (have - at) / 4)
+            return 0;
+        at += 4 * words;
+    }
+    return 0;
+}
+
 updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t size,
                              uint32_t limit, updimg_t *out) {
     if (size < UPDIMG_MIN || size > limit || size % 4)
         return UPDIMG_SIZE;
 
-    // The first block: at the first start marker, so that the ROM can't find another before it.
-    uint32_t first = 0;
-    while (first < UPDIMG_HEAD && word(head + first) != MARKER_START)
-        first += 4;
-    if (first + 20 > UPDIMG_HEAD || (word(head + first + 4) & ~TRIAL) != IMAGE_DEF ||
-        word(head + first + 8) != (LAST | 1u << 8) || word(head + first + 16) != MARKER_END)
+    uint32_t first;
+    if (!first_block(head, &first))
         return UPDIMG_NOT_IMAGE;
     if (word(head + first + 4) & TRIAL)
         return UPDIMG_SHAPE;            // the flag counts in the last definition only
@@ -115,7 +145,7 @@ updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t 
     memset(out, 0, sizeof(*out));
     out->size = size;
     out->hashed = hashed;
-    out->flag_at = def + 7;
+    out->flag_at = def + UPDIMG_FLAG_IN;
     memcpy(out->hash, value, sizeof(out->hash));
     out->is_signed = is_signed;
     if (keys) {

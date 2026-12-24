@@ -1,9 +1,8 @@
 # Updating the firmware over the network: design note
 
-Status (2026-12-24): **steps 1 to 3 of §11 are written: SOS runs from a slot, `update` shows both,
-and `update install` writes an image into the idle one. That is off by default
-(`SOS_UPDATE_INSTALL`), and nothing starts such an image yet: what §4 says of the trial, the saved
-sector and the update record is step 4.** The trial, confirming and going back were tried on dev-3
+Status (2026-12-24): **steps 1 to 4 of §11 are written: `update install` writes an image into the
+idle slot and starts it on trial, and `update keep` and `update back` work as §6 says. Steps 3 and 4
+haven't run on a board yet.** The trial, confirming and going back were tried on dev-3
 with a small test image, SOS in the slots with its own (§10). The note rests on the code (main
 f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source
 (pico-bootrom-rp2350 c6cdb17; file names below are its). One independent review is folded in. A
@@ -140,9 +139,12 @@ and each store says who it is:
 | wrong passwords, reset history | written. Older firmware leaves a newer history format alone, but takes a newer format of the count for none: a release that changes that loses the count if it is undone |
 | the update record and the saved sector | written |
 
-After confirmation what was held back is done: the upgrade save, a host key's new format, and the
-system clock's "passed" (`clocks_poll()` saves it at 180 s; lost, the next boot would take the
-clock for failed). What an image writes to the card isn't covered: a release that changes a format
+After confirmation what was held back is done: the upgrade save, and a host key's new format or
+missing copy. A new system clock doesn't start its own trial during the image's, as that needs a
+save: the image runs at 150 MHz, and the clock's trial begins at the next start. Nor is a running
+clock over 150 MHz marked for blame, or the old image would take the new one's crash for the clock's.
+`config reset`, `setup`, `rootsecret forget` and `poweroff --halt` are refused as a whole.
+What an image writes to the card isn't covered: a release that changes a format
 there says so.
 
 **The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:
@@ -168,8 +170,8 @@ the slots differently (`varm_flash_boot.c:238-327`):
 | slot A | nothing is erased | A, which wins a tie; B if A's hash or signature is bad |
 
 **`update back`, after confirmation.** Before confirming, SOS copies the other slot's first sector
-to `0x810000`, with its slot and the hash of its image. `update back` checks the slot's body and
-that copy against the hash, and the image as an install does (that it can confirm itself, §7, and
+to `0x810000`. `update back` takes that copy and the slot's body for a file, checks its hash, which
+is in the image itself, and the image as an install does (that it can confirm itself, §7, and
 its signature, §8), and refuses if anything is wrong. An image flashed over USB may know nothing
 of trials. Then it does what an install does, with the slot itself as the source: it erases the
 first sector, rewrites the sector that holds the trial flag with the flag set, writes the first
@@ -178,7 +180,8 @@ sector from the copy, and restarts with `FLASH_UPDATE`.
 The flag is in the last block, and that block may cross into another sector: in v0.2.0's Plus image
 the flag is in the last sector but one. So the sector is found from the block, never taken as the
 image's last. It holds code or data as well, so `update back` first copies it to `0x811000`: after
-a power cut while it is rewritten, the next `update back` restores it from there.
+a power cut while it is rewritten, the next `update back` finds the slot's hash wrong and takes the
+sector from there. Both copies are erased before an install writes the slot.
 
 Restoring the first sector alone would not do: the flag is in the last block, and without it the
 ROM would start the older image for good, with nothing to go back to. The running image stays
@@ -237,8 +240,10 @@ code says none of it.
   `flash_range_program()`: the compare is a loop of its own, and the repair calls the SDK's
   function, `__real_flash_range_program()`. The code, the stack and both 4 KB buffers (the copy, and
   the ROM's own) are in SRAM, as the PSRAM is away from step 2 to step 4. If the ROM's write went
-  wrong in slot B, slot A may be erased already, and until step 5 is done no image starts. After it,
-  SOS checks the image's hash.
+  wrong in slot B, slot A may be erased already, and until step 5 is done no image starts. The rest
+  of the image isn't written, and the ROM checked its hash at this start. If slot A still has a
+  first sector after B was confirmed, SOS erases it, or A would start next. If the sector is still
+  wrong after three tries, SOS says so and doesn't restart.
 - **`update`**, root only:
 
   | Command | Does |
@@ -366,5 +371,4 @@ Each is a pull request that leaves `main` working.
 | 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
 | 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
 
-Steps 3 and 4 are merged together or behind a build option (`SOS_UPDATE_INSTALL`): between them an
-update would have no way back. Step 2 can go in before them: it installs nothing.
+Steps 3 and 4 are merged together: between them an update would have no way back. Step 2 can go in before them: it installs nothing.

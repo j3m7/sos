@@ -15,7 +15,30 @@
 // through here and is timed. `uptime` shows the figures.
 //
 // Main loop only. Returns true if `fn` ran.
-bool flashop_run(void (*fn)(void *), void *param);
+//
+// `store` says whose data it is: while an installed image is on trial (docs/design/ota.md §6) the
+// stores that the older image must find as it left them are held, and a write to one is refused.
+typedef enum {
+    FLASHOP_CONFIG,
+    FLASHOP_FEATURES,
+    FLASHOP_HOSTKEY,
+    FLASHOP_ROOT,           // the root secret
+    FLASHOP_FAILCOUNT,      // wrong console passwords
+    FLASHOP_HISTORY,
+    FLASHOP_UPDATE,         // the update slots, and what is kept beside them
+} flashop_store_t;
+bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param);
+
+static inline bool flashop_store_held(flashop_store_t store) {
+    return store == FLASHOP_CONFIG || store == FLASHOP_FEATURES || store == FLASHOP_HOSTKEY ||
+           store == FLASHOP_ROOT;
+}
+
+// On trial: set before the first store is read at boot, cleared once the image is confirmed.
+void flashop_hold(bool on);
+bool flashop_holding(void);
+// What a command says that was refused for it.
+#define FLASHOP_HELD_TEXT "new firmware is on trial: run 'update keep' first"
 
 typedef struct {
     uint32_t count;         // writes since boot

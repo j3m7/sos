@@ -72,9 +72,8 @@ combos=(
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
     # The card is ext4 in every combination with one (docs/design/ext4.md §17, step 1). The
-    # Plus 2 W's with the test commands: PSRAM's bounce and `mem limit`'s ext4 ones. And
-    # `update install` (docs/design/ota.md), off elsewhere until it is finished.
-    "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_UPDATE_INSTALL=ON"
+    # Plus 2 W's with the test commands: PSRAM's bounce and `mem limit`'s ext4 ones.
+    "plus2w-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, never flashed from here
 )
 

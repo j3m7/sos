@@ -14,6 +14,7 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/sha256.h>
 
+#include "core/flashop.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/keysector.h"
@@ -47,6 +48,7 @@ static bool have_base;
 static uint8_t key_der[HOSTREC_PAGE];       // the private key in use
 static uint32_t key_len;
 static bool have_key;
+static bool held_back;                      // a write waits for the end of this image's trial
 static bool gave_up;                        // it failed for a reason that won't change before a reboot
 static bool refused;                        // ...or because a health check refused a new key
 static bool said_no_owner;
@@ -83,6 +85,12 @@ void hostkey_init(void) {
 // and rewritten for this (keysector_write). A power cut at any point leaves one whole copy, of
 // the old key or the new.
 static bool store_sealed(const sealer_t *sealer, uint32_t len) {
+    if (flashop_holding()) {
+        held_back = true;
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                "hostkey: not stored while this firmware is on trial");
+        return false;
+    }
     bool ok = hostrec_seal(page, sealer, key_der, len) && keysector_copy_write(page) &&
               hostrec_kind(keysector_copy_page()) == HOSTREC_SEALED &&
               keysector_write(KEYSECTOR_HOSTKEY, page) &&
@@ -98,6 +106,10 @@ static void repair_other(const uint8_t *used) {
     const uint8_t *a = keysector_page(KEYSECTOR_HOSTKEY), *b = keysector_copy_page();
     if (!memcmp(a, b, HOSTREC_PAGE))
         return;
+    if (flashop_holding()) {
+        held_back = true;
+        return;
+    }
     memcpy(page, used, sizeof(page));
     bool ok = used == a ? keysector_copy_write(page) : keysector_write(KEYSECTOR_HOSTKEY, page);
     wipe(page, sizeof(page));
@@ -222,7 +234,7 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
                 log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                         "hostkey: the stored host key is now sealed for this "
                         "owner (same key, same fingerprint)");
-            else
+            else if (!held_back)
                 log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
                         "hostkey: sealing the stored host key for this owner "
                         "failed; it stays as it was");
@@ -244,9 +256,10 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
             else {
                 // Still a plaintext key in flash: `health` must say so (#524, audit F113).
                 left_plain = true;
-                log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
-                        "hostkey: sealing the stored host key failed; it stays "
-                        "unsealed");
+                if (!held_back)
+                    log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                            "hostkey: sealing the stored host key failed; it stays "
+                            "unsealed");
             }
         }
         break;
@@ -298,6 +311,15 @@ bool hostkey_get(const uint8_t **der, uint32_t *len) {
     }
     *len = have_key ? key_len : 0;
     return ok;
+}
+
+void hostkey_after_trial(void) {
+    if (!held_back)
+        return;
+    held_back = have_key = gave_up = refused = false;
+    const uint8_t *der;
+    uint32_t len;
+    hostkey_get(&der, &len);            // the same key again, and now it is stored
 }
 
 void hostkey_owner_gone(void) {

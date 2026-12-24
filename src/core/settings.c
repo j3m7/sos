@@ -12,6 +12,7 @@
 
 #include "core/featstore.h"
 #include "core/flashlayout.h"
+#include "core/flashop.h"
 #include "core/flashslot.h"
 #include "core/health.h"
 #include "core/keyprov.h"
@@ -30,6 +31,7 @@ _Static_assert(CONFIG_SLOT_SIZE == FLASH_SECTOR_SIZE, "a config slot is one flas
 
 static sos_config_t live;
 static bool persistent;
+static bool loaded, readable;           // from flash at boot (settings_readable())
 static bool reset_this_run;             // settings_reset() ran: the ids start over (settings_was_reset())
 
 // --- flash backend for config_store_t ------------------------------------------------------------
@@ -41,7 +43,7 @@ static const uint8_t *flash_slot_read(void *ctx, unsigned slot) {
 
 static bool flash_slot_write(void *ctx, unsigned slot, const void *data, size_t len) {
     (void)ctx;
-    return persistent && flashslot_write(SLOT_OFFSET(slot), data, len);
+    return persistent && flashslot_write(FLASHOP_CONFIG, SLOT_OFFSET(slot), data, len);
 }
 
 // The key the configuration is sealed under (KEYPROV_CONFIG_SEAL), derived once in
@@ -234,7 +236,54 @@ static bool save_with_owner(void) {
     return true;
 }
 
+// The record that was loaded, written again if it isn't as this firmware writes it.
+static void store_again(void) {
+    bool plain = config_stored(&store) == CONFIG_STORED_PLAIN;
+    bool sealed = seal.have_key && config_stored(&store) == CONFIG_STORED_SEALED;
+    // A sealed configuration from before the owner secret is given one now, so "no owner secret"
+    // only ever means that nothing is saved. One in an older format or schema is saved again as this
+    // firmware writes it (design D3); the old record stays in the other slot until the next save.
+    bool upgrade = sealed && config_needs_upgrade(&store);
+    if (flashop_holding()) {            // settings_after_trial() does it
+        if (plain || upgrade)
+            log_msg(SOS_LOG_AUTH | SOS_LOG_INFO,
+                    "config: saved in this firmware's format once its trial has passed");
+        return;
+    }
+    if (plain) {
+        // From older firmware or a provisioning image: store it sealed, and erase the plain copy
+        // (config_save does both). A plain record has no owner secret, so this configuration gets a
+        // new one.
+        save_refused = NULL;
+        if (save_with_owner())
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                    "config: the saved configuration was unsealed (older "
+                    "firmware, or provisioning); it's now stored sealed");
+        else
+            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                    "config: sealing the saved configuration failed%s%s%s; it stays "
+                    "unsealed in flash", save_refused ? " (health check " : "",
+                    save_refused ? save_refused : "", save_refused ? " failed)" : "");
+    }
+    if (!config_scrub_plain(&store))
+        log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
+                "config: an unsealed configuration record is still in flash "
+                "(erasing it failed)");
+    if (sealed && (!settings_has_owner_secret() || upgrade) && settings_save() && upgrade)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                "config: saved again as format 3, schema %u", CONFIG_SCHEMA);
+}
+
 // --- public API ----------------------------------------------------------------------------------
+
+void settings_after_trial(void) {
+    if (loaded)
+        store_again();
+}
+
+bool settings_readable(void) {
+    return readable;
+}
 
 void settings_init(void) {
     extern char __flash_binary_end;
@@ -309,42 +358,16 @@ void settings_init(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING,
                     "config: some stored settings were out of range, or a user or key was bad, "
                     "and load as their defaults or are dropped (the rest as stored)");
-        if (config_stored(&store) == CONFIG_STORED_PLAIN) {
-            // From older firmware or a provisioning image: store it sealed, and erase the
-            // plain copy (config_save does both). A plain record has no owner secret, so this
-            // configuration gets a new one.
-            save_refused = NULL;
+        loaded = readable = true;
+        if (config_stored(&store) == CONFIG_STORED_PLAIN)
             take_provisioned_password();
-            if (save_with_owner())
-                log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                        "config: the saved configuration was unsealed (older "
-                        "firmware, or provisioning); it's now stored sealed");
-            else
-                log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
-                        "config: sealing the saved configuration failed%s%s%s; it stays "
-                        "unsealed in flash", save_refused ? " (health check " : "",
-                        save_refused ? save_refused : "", save_refused ? " failed)" : "");
-        }
-        if (!config_scrub_plain(&store))
-            log_msg(SOS_LOG_AUTH | SOS_LOG_ERR,
-                    "config: an unsealed configuration record is still in flash "
-                    "(erasing it failed)");
+        store_again();
         // A record from newer firmware in the other slot (flashed back after an upgrade): it
         // stays as it is (docs/design/config-format.md §3.3, §3.4).
         if (config_newer_present(&store, &newer))
             log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
                     "config: a record saved by newer firmware (%s, schema %u) is kept beside "
                     "the one in use", newer.writer[0] ? newer.writer : "?", newer.schema);
-        // A sealed configuration from before the owner secret: give it one now, so "no owner
-        // secret" only ever means that nothing is saved. And one in an older format or schema
-        // is saved again as this firmware writes it (design D3); the old record stays in the
-        // other slot until the next save.
-        if (seal.have_key && config_stored(&store) == CONFIG_STORED_SEALED) {
-            bool upgrade = config_needs_upgrade(&store);
-            if ((!settings_has_owner_secret() || upgrade) && settings_save() && upgrade)
-                log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
-                        "config: saved again as format 3, schema %u", CONFIG_SCHEMA);
-        }
         return;
     }
     if (config_newer_present(&store, &newer)) {
@@ -359,6 +382,8 @@ void settings_init(void) {
                 "config: a sealed configuration is present and doesn't open "
                 "(sealed under another root secret, or changed); it's left as it "
                 "is and the board starts unconfigured");
+    else
+        readable = true;
     // Nothing saved (a new board, after `config reset`, or records this firmware can't read):
     // no network and no trusted keys until someone sets it up. The firmware carries no
     // configuration of its own.
@@ -387,6 +412,10 @@ sos_config_t *settings(void) {
 
 bool settings_save(void) {
     save_refused = NULL;
+    if (flashop_holding()) {
+        log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "config: not saved: " FLASHOP_HELD_TEXT);
+        return false;
+    }
     if (!save_with_owner()) {
         if (save_refused)
             log_msg(SOS_LOG_AUTH | SOS_LOG_ERR, "config: not saved: health check %s failed",

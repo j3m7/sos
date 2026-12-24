@@ -141,7 +141,10 @@
 static void save(shell_t *sh) {
     if (settings_save())
         return;
-    if (settings_save_refused())
+    if (flashop_holding())
+        shell_eprintf(sh, "not saved: " FLASHOP_HELD_TEXT "\n"
+                          "until it is saved the change holds only until a reboot\n");
+    else if (settings_save_refused())
         shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
                       settings_save_refused());
     else
@@ -1397,6 +1400,15 @@ static void set_field(shell_t *sh, const char *what, char *value, char *field, s
         shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 }
 
+// These rewrite what an older image must find as it left it, should this one's trial fail.
+static bool refused_on_trial(shell_t *sh, const char *what) {
+    if (!flashop_holding())
+        return false;
+    shell_eprintf(sh, "%s: " FLASHOP_HELD_TEXT "\n", what);
+    shell_job_failed(sh);
+    return true;
+}
+
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
@@ -1802,6 +1814,8 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
         shell_job_failed(sh);
         return;
     }
+    if (refused_on_trial(sh, "rootsecret forget"))
+        return;
     if (state != ROOTSECRET_INVALID || !rootflash_usable()) {
         shell_printf(sh, state == ROOTSECRET_OK ? "the root secret is usable; it isn't cleared\n"
                                                 : "there's no record to clear\n");
@@ -1814,7 +1828,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
 
 static void cmd_config(shell_t *sh, char *args) {
     if (args && !strcmp(args, "reset")) {
-        if (shell_require_console(sh)) {
+        if (shell_require_console(sh) && !refused_on_trial(sh, "config reset")) {
 #if SOS_HAVE_FILES
             shell_printf(sh, "This also destroys the owner secret that unlocks this board's "
                              "encrypted SD cards.\n");
@@ -2191,7 +2205,7 @@ static void cmd_passwd(shell_t *sh) {
 static void setup_network(shell_t *sh);
 
 static void cmd_setup(shell_t *sh) {
-    if (!shell_require_console(sh))
+    if (!shell_require_console(sh) || refused_on_trial(sh, "setup"))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.
@@ -2663,6 +2677,8 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
+    if (halt && refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
+        return;
     if (poweroff_running) {
         shell_eprintf(sh, "poweroff: another session's is waiting for open files\n");
         shell_job_failed(sh);

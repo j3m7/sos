@@ -19,6 +19,12 @@ void updwrite_start(updwrite_t *j, const updwrite_ops_t *ops, void *ctx, uint32_
     j->state = CHECK;
 }
 
+void updwrite_start_back(updwrite_t *j, const updwrite_ops_t *ops, void *ctx, uint32_t size,
+                         uint32_t limit) {
+    updwrite_start(j, ops, ctx, size, limit);
+    j->in_place = true;
+}
+
 static uint32_t piece(const updwrite_t *j, uint32_t end) {
     return end - j->at < UPDWRITE_SECTOR ? end - j->at : UPDWRITE_SECTOR;
 }
@@ -76,22 +82,38 @@ static updwrite_result_t vouch(updwrite_t *j) {
     return go(j, ERASE, 0);
 }
 
+// A sector of the file in j->buf, the trial flag set in it if it is there.
+static bool with_flag(updwrite_t *j, uint32_t n) {
+    if (!j->ops->file(j->ctx, j->at, j->buf, n))
+        return false;
+    if (j->img.flag_at - j->at < n)     // unsigned: false too when the flag comes earlier
+        j->buf[j->img.flag_at - j->at] |= UPDIMG_FLAG;
+    return true;
+}
+
 static updwrite_result_t erase(updwrite_t *j) {
+    uint32_t next = UPDWRITE_SECTOR;
+    if (j->in_place) {                  // before anything is erased: this one can't be read again
+        j->at = next = j->img.flag_at / UPDWRITE_SECTOR * UPDWRITE_SECTOR;
+        uint32_t n = piece(j, j->size);
+        if (!with_flag(j, n))
+            return UPDWRITE_FILE;
+        if (!j->ops->keep(j->ctx, j->at, j->buf, n))
+            return UPDWRITE_FLASH;
+    }
     j->erased = j->ops->write(j->ctx, 0, NULL, 0);
-    return j->erased ? go(j, WRITE, UPDWRITE_SECTOR) : UPDWRITE_FLASH;
+    return j->erased ? go(j, WRITE, next) : UPDWRITE_FLASH;
 }
 
 // A sector from the file to flash, the trial flag set on the way.
 static updwrite_result_t write_one(updwrite_t *j) {
     uint32_t n = piece(j, j->size);
-    if (!j->ops->file(j->ctx, j->at, j->buf, n))
+    if (!with_flag(j, n))
         return UPDWRITE_FILE;
-    if (j->img.flag_at - j->at < n)     // unsigned: false too when the flag comes earlier
-        j->buf[j->img.flag_at - j->at] |= UPDIMG_FLAG;
     if (!j->ops->write(j->ctx, j->at, j->buf, n))
         return UPDWRITE_FLASH;
     j->at += n;
-    if (j->at < j->size)
+    if (j->at < j->size && !j->in_place)
         return UPDWRITE_MORE;
     return j->ops->hash_start(j->ctx) ? go(j, BACK, 0) : UPDWRITE_CHANGED;
 }

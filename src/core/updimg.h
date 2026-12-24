@@ -51,4 +51,13 @@ typedef struct {
 updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t size,
                              uint32_t limit, updimg_t *out);
 
+// For an image that lies in a slot, whose size isn't known. Where its last block starts, which the
+// first one says; 0 if the first 4 KB hold no such image. The trial flag is in the byte at
+// UPDIMG_FLAG_IN from there.
+uint32_t updimg_last_block(const uint8_t *head, uint32_t limit);
+#define UPDIMG_FLAG_IN 7u
+// The length of the block that starts at `block`, of which `have` bytes can be read; 0 if it doesn't
+// end within them. The image ends with it.
+uint32_t updimg_block_len(const uint8_t *block, uint32_t have);
+
 #endif

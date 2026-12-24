@@ -844,6 +844,7 @@ target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updimg COMMAND test_updimg)
 # src/core/updwrite.c: an image written to the idle slot, with the power cut at every point.
 add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
+    ${SOS_ROOT}/src/core/updback.c
                ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
 target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updwrite COMMAND test_updwrite)
@@ -859,6 +860,14 @@ add_executable(test_updtrial test_updtrial.c ${SOS_ROOT}/src/core/updtrial.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_updtrial PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updtrial COMMAND test_updtrial)
+# src/core/updrun.c: a trial on the board, with the flash in memory and a boot ROM that goes wrong
+# (tests/stubs/updrun).
+add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
+    ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+add_test(NAME updrun COMMAND test_updrun)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 

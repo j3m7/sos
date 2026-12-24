@@ -950,18 +950,12 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
-# `update install` (docs/design/ota.md), on a Plus 2 W: off until the installed image is started on
-# trial and goes back by itself when it doesn't confirm.
-option(SOS_UPDATE_INSTALL "Add update install, not finished yet (Plus 2 W)" OFF)
-if (SOS_UPDATE_INSTALL)
-    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
-        message(FATAL_ERROR "SOS_UPDATE_INSTALL needs a Plus 2 W board (this is ${SOS_BOARD_FAMILY})")
-    endif()
-    if (NOT SOS_HAVE_FILES)
-        message(FATAL_ERROR "SOS_UPDATE_INSTALL needs a carrier with an SD card")
-    endif()
+# `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a Plus
+# 2 W with an SD card, where an image to install comes from.
+if (SOS_BOARD_FAMILY STREQUAL "plus2" AND SOS_HAVE_FILES)
     target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
-        src/core/updwrite.c src/core/k256.c)
+        src/core/updwrite.c src/core/k256.c src/core/updback.c src/core/updrun.c
+        src/core/updtrial.c)
     target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
 endif()
 

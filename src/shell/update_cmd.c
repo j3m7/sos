@@ -8,6 +8,9 @@
 #include "core/bootkey.h"
 #include "core/slot.h"
 #include "core/version.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 
 // Whether an image is for this board and carrier: its update record is this one's, but for the
 // level at the end.
@@ -37,15 +40,49 @@ static void show_other(shell_t *sh, slot_id_t slot) {
 }
 
 #ifdef SOS_UPDATE_INSTALL
-#define USAGE "usage: update [install <file>]\n"
+#define USAGE "usage: update [install <file> | keep | back]\n"
 #else
 #define USAGE "usage: update\n"
+#endif
+
+#ifdef SOS_UPDATE_INSTALL
+static void show_trial(shell_t *sh) {
+    const char *waits_for;
+    unsigned left = updrun_time_left_s(&waits_for);
+    shell_printf(sh, "on trial, %u:%02u left: %s%s\n", left / 60, left % 60,
+                 waits_for ? "waiting for " : "well so far, and kept after its first minute",
+                 waits_for ? waits_for : "");
+    shell_printf(sh, "settings can't be saved until it is kept ('update keep' does it now)\n");
+}
+
+static void show_undone(shell_t *sh, slot_id_t at) {
+    updtrial_record_t r;
+    if (updrun_record(&r) && r.outcome != UPDTRIAL_KEPT && r.slot != (at == SLOT_B))
+        shell_printf(sh, "the last update, to SOS %s, was undone: %s\n", r.version, r.reason);
+}
+
+static void keep(shell_t *sh) {
+    const char *err = updrun_keep("asked for with 'update keep'");
+    if (err) {
+        shell_eprintf(sh, "update: not kept: %s\n", err);
+        shell_job_failed(sh);
+    } else
+        shell_printf(sh, "kept: SOS %s starts from now on\n", sos_describe);
+}
 #endif
 
 void update_command(shell_t *sh, int argc, char **argv) {
 #ifdef SOS_UPDATE_INSTALL
     if (argc == 3 && !strcmp(argv[1], "install") && argv[2][0]) {
         update_install(sh, argv[2]);
+        return;
+    }
+    if (argc == 2 && !strcmp(argv[1], "keep")) {
+        keep(sh);
+        return;
+    }
+    if (argc == 2 && !strcmp(argv[1], "back")) {
+        update_back(sh);
         return;
     }
 #endif
@@ -64,4 +101,10 @@ void update_command(shell_t *sh, int argc, char **argv) {
     }
     shell_printf(sh, "slot %c: SOS %s, running\n", at == SLOT_A ? 'A' : 'B', sos_describe);
     show_other(sh, at == SLOT_A ? SLOT_B : SLOT_A);
+#ifdef SOS_UPDATE_INSTALL
+    if (updrun_on_trial())
+        show_trial(sh);
+    else
+        show_undone(sh, at);
+#endif
 }

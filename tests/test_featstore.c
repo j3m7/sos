@@ -42,7 +42,9 @@ void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
         fake_flash[offset + i] &= data[i];              // programming only clears bits
     programs++;
 }
-bool flashop_run(void (*fn)(void *), void *param) {
+bool flashop_holding(void) { return false; }
+bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param) {
+    (void)store;
     fn(param);
     return true;
 }
@@ -195,16 +197,16 @@ TEST(source_in_flash) {
     uint8_t *const windows[] = {fake_flash, fake_slot, fake_slot_nocache};
     for (unsigned i = 0; i < 3; i++) {
         erases = programs = 0;
-        CHECK(!flashslot_write(to, windows[i], FLASH_PAGE_SIZE));
-        CHECK(!flashslot_write(to, windows[i] + sizeof(fake_flash) - FLASH_PAGE_SIZE,
+        CHECK(!flashslot_write(FLASHOP_FEATURES, to, windows[i], FLASH_PAGE_SIZE));
+        CHECK(!flashslot_write(FLASHOP_FEATURES, to, windows[i] + sizeof(fake_flash) - FLASH_PAGE_SIZE,
                                FLASH_PAGE_SIZE));
         CHECK(flashlayout_in_flash((uintptr_t)windows[i] + sizeof(fake_flash) - 1));
         CHECK(!erases && !programs);
-        CHECK(flashslot_write(to, windows[i], 16));     // less than a page: copied to RAM first
+        CHECK(flashslot_write(FLASHOP_FEATURES, to, windows[i], 16));     // less than a page: copied to RAM first
         CHECK(erases == 1 && programs == 1);
     }
     CHECK(!flashlayout_in_flash((uintptr_t)ram));
-    CHECK(flashslot_write(to, ram, sizeof(ram)));
+    CHECK(flashslot_write(FLASHOP_FEATURES, to, ram, sizeof(ram)));
 }
 
 TEST(erased) {
@@ -259,7 +261,7 @@ TEST(sector_writes) {
     for (unsigned k = 0; k < sizeof(lens) / sizeof(lens[0]); k++) {
         memset(fake_flash, 0, sizeof(fake_flash));
         erases = programs = 0;
-        CHECK(flashslot_write(FLASH_SECTOR_SIZE, lens[k] ? data : NULL, lens[k]));
+        CHECK(flashslot_write(FLASHOP_FEATURES, FLASH_SECTOR_SIZE, lens[k] ? data : NULL, lens[k]));
         CHECK_EQ(erases, 1);
         CHECK_MEM(fake_flash + FLASH_SECTOR_SIZE, data, lens[k]);
         for (size_t i = lens[k]; i < FLASH_SECTOR_SIZE; i++)
@@ -268,8 +270,8 @@ TEST(sector_writes) {
         CHECK_EQ(fake_flash[FLASH_SECTOR_SIZE - 1] | fake_flash[2 * FLASH_SECTOR_SIZE], 0);
     }
     erases = 0;
-    CHECK(!flashslot_write(0, data, sizeof(data)));
-    CHECK(!flashslot_write(0, fake_flash + FLASH_SECTOR_SIZE, 256));    // a page read from flash
+    CHECK(!flashslot_write(FLASHOP_FEATURES, 0, data, sizeof(data)));
+    CHECK(!flashslot_write(FLASHOP_FEATURES, 0, fake_flash + FLASH_SECTOR_SIZE, 256));    // a page read from flash
     CHECK_EQ(erases, 0);
 }
 
