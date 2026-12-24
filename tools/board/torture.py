@@ -123,7 +123,7 @@ class SftpSession:
         try:
             self._mark(30)
         except (boardio.Error, OSError):
-            self.p.kill()                           # it may have ended with its reason still unread
+            self.end_all()                          # it may have ended with its reason still unread
             text = (self.buf + self.p.stdout.read()).decode("utf-8", "replace")
             self.kill()
             raise LoginRefused.read(text) from None
@@ -159,8 +159,15 @@ class SftpSession:
         """Sends a command without waiting for it."""
         self.p.stdin.write(f"-{command}\n".encode())
 
+    def end_all(self):
+        """Kills sftp and the ssh under it, which would go on alone, holding the output's pipe."""
+        try:
+            os.killpg(self.p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     def kill(self):
-        self.p.kill()
+        self.end_all()
         self.p.wait()
         self.p.stdin.close()
         self.p.stdout.close()
@@ -171,7 +178,7 @@ class SftpSession:
             self.p.wait(timeout=10)
             self.p.stdout.close()
         except (OSError, subprocess.TimeoutExpired):
-            self.p.kill()
+            self.end_all()
             self.p.wait()
 
 
@@ -207,15 +214,19 @@ class Target:
         args = [source, there + dest] if up else [there + source, dest]
         t0 = time.monotonic()
         try:
-            p = subprocess.run(["scp", *SAYS_WHY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            p = subprocess.run(["scp", "-o", "LogLevel=VERBOSE", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                                 *self.extra(user), *args], capture_output=True, text=True,
                                timeout=600, start_new_session=True)
         except subprocess.TimeoutExpired:
             raise boardio.Error("scp: not done in 600 s") from None
         said = p.stderr.strip()
+        # VERBOSE has ssh say when it has logged in: a connection lost after that is the session's.
+        if p.returncode and "Authenticated to " in said and SCP_NO_LOGIN_RE.search(said):
+            raise boardio.Error(f"scp: the connection was lost after the login: {said[-300:]!r}")
         if p.returncode and (ALL_IN_USE_RE.search(said) or SCP_NO_LOGIN_RE.search(said)):
             raise LoginRefused.read(said)
-        return time.monotonic() - t0, said if p.returncode or said else ""
+        return time.monotonic() - t0, "\n".join(
+            x for x in said.splitlines() if x.startswith("scp: ")) or (said if p.returncode else "")
 
     def wait_up(self):
         """Waits for the board's SSH port after a reboot. True: a connection was made to see it
@@ -318,8 +329,10 @@ class Worker(threading.Thread):
                 except Refused as e:
                     self.turned_away(e)
                 except Unexpected as e:
+                    r.limit("unexpected answer", self.name, str(e))
                     left = self.left_behind()
-                    r.limit("unexpected answer", self.name, f"{e}" + (f"; it left: {left}" if left else ""))
+                    if left:
+                        r.limit("an unexpected answer left something half done", self.name, left)
                     self.recover()
                 self.count(step_s=r.clock.now() - t0, steps=1)
             self.verify()
@@ -1084,7 +1097,7 @@ class Run:
                 last = e
                 if e.kind == "gone" and self.monitor.base and not saving:
                     self.monitor.penalty()
-                    self.limit("a connection ended before its login, with no reason given", "run", f"{user}: {e}")
+                    self.note(f"a connection ended before its login, with no reason given: {user}: {e}")
         text = f"{user}: no session after {tries} tries ({last.kind}): {last}"
         if self.monitor.base is None or last.kind != "gone":
             # Refused in the board's own words: another session of this workstation may hold the place.
@@ -1209,6 +1222,10 @@ class Run:
                                  f"no session limit found in {MOST_SESSIONS} logins")
             self.sessions = share
             self.monitor.open()
+            there = [x for x in self.monitor.ask("who").splitlines()
+                     if x.strip() and "console" not in x and "(detached" not in x]
+            if len(there) > share + 1:
+                raise CouldntRun("another login is on the board, so its limits can't be found: " + "; ".join(there))
             if KEPT_FOR_ROOT not in self.monitor.ask("dmesg"):
                 self.limit("the user past the share was refused in other words", "limits",
                            f"the log hasn't {KEPT_FOR_ROOT!r}")
@@ -1583,7 +1600,7 @@ def main(argv=None):
               slot=lambda: boardio.slot_holder_answer(a.who, board["name"], timeout=20))
 
     def on_sigint(*_):
-        if run.interrupted or run.stop.is_set():
+        if run.interrupted:
             raise KeyboardInterrupt
         run.interrupted = True
         os.write(2, b"torture: ending after each worker's step (Ctrl-C again: at once)\n")

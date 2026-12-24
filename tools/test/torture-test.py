@@ -589,6 +589,31 @@ def anothers_login():
     check(code == 2 and not r.hard and "logged in: " in (r.couldnt or ""), f"the place taken: {code} {r.hard} {r.couldnt}")
 
 
+def login_during_the_search():
+    code, r, _, _, _ = run("early", {"sessions": 5}, during=lambda b, r: b.sessions.append("alice"))
+    check(code == 2 and "another login" in (r.couldnt or "") and not r.failures, f"another's login: {code} {r.couldnt} {r.failures}")
+
+
+def hung_login():
+    """An sftp whose ssh hangs before the login: given up with everything it started."""
+    d = os.path.join(TMP, "hang")
+    os.makedirs(d)
+    with open(os.path.join(d, "sftp"), "w") as f:
+        f.write("#!/bin/sh\nsleep 60 &\nwait\n")
+    os.chmod(os.path.join(d, "sftp"), 0o755)
+    real, popen = tt.SftpSession._mark, tt.subprocess.Popen
+    tt.SftpSession._mark = lambda s, t: real(s, 0.5)
+    tt.subprocess.Popen = lambda a, **k: popen([os.path.join(d, "sftp")], **k)
+    t0 = time.monotonic()
+    try:
+        tt.SftpSession("h", "claude", [])
+        check(False, "a hung login went through")
+    except tt.LoginRefused:
+        check(time.monotonic() - t0 < 20, f"a hung login took {time.monotonic() - t0:.0f} s to give up")
+    finally:
+        tt.SftpSession._mark, tt.subprocess.Popen = real, popen
+
+
 def ctrl_c_twice():
     r = tt.Run(tt.parse_args(["run", "--who", "T"]), "fake", Target(Board(FastClock(90))), TMP, clock=FastClock(90))
 
@@ -643,6 +668,15 @@ def real_words():
         os.environ["SAY"] = "scp: /home/claude/x: Permission denied"
         with open(os.path.join(bin_, "scp"), "w") as f:
             f.write("#!/bin/sh\necho \"$SAY\" >&2; exit 1\n")
+        for text, want in (("Authenticated to h using x.\nscp: Connection closed", boardio.Error),
+                           ("scp: Connection closed", tt.LoginRefused)):
+            os.environ["SAY"] = text
+            try:
+                t.scp("claude", "/dev/null", "/x", True)
+                check(False, "scp's lost connection went through")
+            except (boardio.Error, tt.LoginRefused) as e:
+                check(isinstance(e, want), f"{text!r}: {type(e).__name__}")
+        os.environ["SAY"] = "scp: /home/claude/x: Permission denied"
         check("Permission denied" in t.scp("claude", "/dev/null", "/x", True)[1], "a file's refusal is no login's")
     finally:
         os.environ["PATH"] = old
@@ -733,8 +767,8 @@ def parts():
 
 
 with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringIO()) as said:
-    tests = [real_words, interrupted_then_corrupt, hard_leaves_all, slot_lost, no_such_user, most_failed,
-             anothers_login, ctrl_c_twice, normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
+    tests = [interrupted_then_corrupt, hard_leaves_all, slot_lost, no_such_user, most_failed,
+             anothers_login, login_during_the_search, normal, five_sessions, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),
              lambda: memory(True, True, {"refused: memory", "a refusal left something half done"}),
              lambda: memory(False, False, set())]
@@ -745,6 +779,8 @@ with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringI
         except Exception as e:
             import traceback
             check(False, f"{getattr(t, '__name__', t)}: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+    for t in (real_words, hung_login, ctrl_c_twice):    # they change what the others share
+        guarded(t)
     crew = [threading.Thread(target=guarded, args=(t,)) for t in tests]
     for t in crew:
         t.start()
