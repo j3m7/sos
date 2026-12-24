@@ -105,7 +105,8 @@ static void promise(const route_table_t *t, uint32_t to) {
         inside |= w->address >> 24 == spaces[i].first && second >= spaces[i].from &&
                   second <= spaces[i].to && w->prefix >= spaces[i].prefix;
     route_found_t f = route_find(t, to);
-    if (target != FW_WIFI && !(inside && w->prefix > best))
+    bool there = w->up && w->address && (!w->prefix || (w->address ^ to) >> (32 - w->prefix) == 0);
+    if (target != FW_WIFI && !(inside && there && w->prefix > best))
         need(!(f.state == ROUTE_OK && f.interface == FW_WIFI));
 }
 
