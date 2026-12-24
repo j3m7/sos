@@ -20,6 +20,7 @@
 #define SOS_SETTINGS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "core/config.h"
 
@@ -32,22 +33,42 @@ void settings_after_trial(void);
 // settings_init() could read what is stored, or found nothing stored.
 bool settings_readable(void);
 
-// The live configuration. Edit it, then settings_save().
-sos_config_t *settings(void);
+// The live configuration, to read. It changes only through the calls below.
+const sos_config_t *settings(void);
 
-// Write the live configuration to flash. False on failure (the previous version stays). If the
-// configuration has no owner secret yet, one is made for the save (see config.h): at the first
-// save of a new board, when a plain record is sealed, and after `config reset`. It is kept only
-// if the save goes through; a refused save leaves the configuration without one (#372).
-bool settings_save(void);
+// Can the settings be saved now? NULL, or why not, ready to print. It changes nothing. Not while
+// new firmware is on trial (core/updrun.h), nor while a health check forbids it, nor over what
+// newer firmware saved. The shell asks this before a command flagged SHELL_SAVES (shell/shell.h).
+const char *settings_may_save(void);
 
-// When the last settings_save() failed because a health check refused it (making the owner
-// secret, or sealing: core/health.h), that check's name; else NULL. Every caller that tells a
-// person about a failed save says `the configuration wasn't saved: health check <name> failed`
-// then (SETTINGS_REFUSED_FMT), so a refused change is never dropped silently.
-const char *settings_save_refused(void);
-#define SETTINGS_REFUSED_FMT "the configuration wasn't saved: health check %s failed " \
-    "('health' says why; 'health run' (root) checks again)\n"
+// Changes the configuration it is given: NULL, or why not, having then changed nothing in it.
+// It has no other effect: what it did may be thrown away.
+typedef const char *(*settings_change_fn)(sos_config_t *cfg, void *arg);
+
+// The one way to change a setting: settings_may_save(), then fn on a copy, then the bounds, then
+// flash, and only then the change is in use. NULL, or why nothing has changed, neither in flash nor
+// in use. The reason is ready to print, and good until the next call. Returns once flash is
+// written: a caller may restart the board right after.
+// A configuration without an owner secret gets one with the save (config.h): at the first save of
+// a new board and after `config reset`.
+const char *settings_change(settings_change_fn fn, void *arg);
+
+// One field, by its name in sos_config_t: settings_set(rtc_offset, (int8_t)steps). An array is given
+// whole, as a buffer of its size.
+#define settings_set(field, value) \
+    settings_set_bytes(offsetof(sos_config_t, field), \
+                       &(__typeof__(((sos_config_t *)0)->field)){value}, \
+                       sizeof(((sos_config_t *)0)->field))
+#define settings_set_array(field, from) \
+    settings_set_bytes(offsetof(sos_config_t, field), (from), \
+                       sizeof(((sos_config_t *)0)->field) + \
+                       0 * sizeof(char[sizeof(from) == sizeof(((sos_config_t *)0)->field) ? 1 : -1]))
+const char *settings_set_bytes(size_t offset, const void *from, size_t len);
+
+// The same for turning something off and for taking a key away: that holds at once, even if it
+// can't be saved. NULL: done and saved. Else *held says which: true, it is done but comes back
+// with a restart, for the reason returned; false, fn refused, and nothing has changed.
+const char *settings_take_away(settings_change_fn fn, void *arg, bool *held);
 
 // --- the console password (shell/login.h asks for it; core/pwverify.h is how it's checked) ---
 //
@@ -57,9 +78,9 @@ const char *settings_save_refused(void);
 
 // Is a console password set?
 bool settings_console_has_password(void);
-// Set it in the live configuration (the caller saves). NULL, or why not. Takes a few hundred
-// milliseconds (the slow derivation).
-const char *settings_console_set_password(const char *password);
+// Set it in cfg, for a settings_change_fn. NULL, or why not. Takes a few hundred milliseconds
+// (the slow derivation).
+const char *settings_console_set_password(sos_config_t *cfg, const char *password);
 // Check a password in slices: begin (false if it can't start), then step until it returns
 // something other than 0: 1 = right, -1 = wrong. abort drops a check under way.
 bool settings_console_check_begin(const char *password);
@@ -67,8 +88,10 @@ int settings_console_check_step(void);
 void settings_console_check_abort(void);
 
 // Does the configuration have an owner secret (to encrypt and open SD cards with)? True only for
-// one a saved record holds: settings_save() never keeps one it couldn't store (#372).
+// one a saved record holds: one that couldn't be stored is never kept (#372).
 bool settings_has_owner_secret(void);
+// Make sure there is one: NULL, or why none could be made and saved.
+const char *settings_make_owner(void);
 
 // Erase the saved configuration: back to the defaults (hostname "sos", user "admin"), with no
 // network and no trusted keys. The owner secret goes with it: SD cards this board encrypted can

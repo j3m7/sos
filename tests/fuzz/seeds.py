@@ -117,6 +117,29 @@ def certbundle():
 
 # --- config: per slot [selector][seq 4] then the payload (see fuzz_config.c) --------------------
 
+def setrec():
+    def copy(kind, length, contents, *more):
+        return bytes([kind, length]) + contents + bytes(more)
+
+    a = struct.pack("<HH", 7, 5) + b"first"
+    b = struct.pack("<HH", 7, 6) + b"second" + struct.pack("<HH", 0x8009, 0)
+    save = bytes([0, 1, 6, 9])                      # one field, 9 bytes
+    write("setrec", "never-saved", bytes([0, 1, 1]) + save + bytes([3, 4]))
+    write("setrec", "two-copies", bytes([0]) + copy(0, len(b), b, 2) + copy(0, len(a), a, 1) +
+          bytes([3]) + save + bytes([7, 4]))
+    write("setrec", "a-cut-save", bytes([0]) + copy(0, len(a), a, 1) + copy(0, len(a), a, 1) +
+          bytes([0x10, 65, 3, 1, 6, 9, 3]) + save)
+    write("setrec", "provisioned", bytes([1]) + copy(4, len(a), a, 1) + bytes([1]) + save)
+    write("setrec", "newer", bytes([0]) + copy(8, len(a), a, 2, 1) + copy(0, len(a), a, 1) +
+          bytes([2, 1, 6, 9, 3, 4]))
+    write("setrec", "damaged", bytes([0]) + copy(64, len(a), a, 1, 40, 1) +
+          copy(64, len(a), a, 1, 40, 1) + save + bytes([2, 1, 6, 9]))
+    write("setrec", "newer-beside-unsealed", bytes([1]) + copy(4, len(a), a, 1) +
+          copy(8, len(a), a, 2, 1) + bytes([0x14, 64, 0]))
+    write("setrec", "a-dead-sector", bytes([0]) + copy(0, len(a), a, 1) + copy(0, len(a), a, 1) +
+          bytes([0x20, 1, 6, 9, 0x60, 1, 6, 9, 3]))
+
+
 def config():
     full = 8                                       # record_lengths index: the current length
     payload = bytearray(4096)                       # all fields empty: a valid record
@@ -1102,7 +1125,7 @@ sys.exit(3)
         write("python", "program-%d" % n, bytes([35, 0]) + bytes(r.randrange(256) for _ in range(160)))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, config, ping, terminal, words, tzrule, sums, gz,
+for f in (http, nts_ke, nts_ntp, certbundle, config, setrec, ping, terminal, words, tzrule, sums, gz,
           tar, unzip, hostrec, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp, mail_sync,
           mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, python):
     f()

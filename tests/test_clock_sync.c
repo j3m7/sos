@@ -109,7 +109,7 @@ uint8_t rtc_load_board(void) { return 0; }
 const char *rtc_status_str(rtc_status_t st) { (void)st; return "no rtc"; }
 
 static sos_config_t cfg;                    // ntp_sync_hours 0 (the default), no server set
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 bool board_radio_ok(void) { return true; }
 void tzzone_print_local(shell_t *sh, int64_t t) { (void)sh; (void)t; }
 size_t stackmon_peak(void) { return 0; }

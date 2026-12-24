@@ -689,7 +689,13 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
     wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
-    certstore_pin(sh, hash);
+    const char *no = certstore_pin(hash);
+    if (no) {
+        shell_eprintf(sh, CMD ": %s has it now, but isn't approved: %s\n"
+                      "'tls roots approve' tries again\n", CERTSTORE_FILE, no);
+        shell_job_failed(sh);
+        goto out;
+    }
     shell_log_change(sh, "config: %s: added %s for %s", CERTSTORE_FILE,
                      cn_or(p->cn), p->host);
     shell_eprintf(sh, "added: TLS uses it from the next connection\n");
@@ -763,9 +769,6 @@ static bool certadd_start(shell_t *sh, char *args) {
         usage(sh);
         return false;
     }
-    // The file on the card would change, and the approval of it not be saved.
-    if (shell_refused_on_trial(sh, "tls roots add"))
-        return false;
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
         shell_eprintf(sh, CMD ": the clock isn't set: run 'timectl sync' first\n");

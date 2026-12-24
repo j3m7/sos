@@ -73,7 +73,7 @@ bool keyprov_derive(unsigned purpose, uint8_t out[KEYPROV_KEY_LEN]) {
 }
 
 static sos_config_t cfg;
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 bool settings_has_owner_secret(void) {
     for (unsigned i = 0; i < sizeof(cfg.owner_secret); i++)
         if (cfg.owner_secret[i])

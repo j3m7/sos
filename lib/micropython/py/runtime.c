@@ -784,7 +784,11 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
                 mp_obj_t len = mp_obj_len_maybe(args[i]);
                 if (len != MP_OBJ_NULL) {
                     // -1 accounts for 1 of n_args occupied by this arg
-                    list_len += mp_obj_get_int(len) - 1;
+                    // Changed by SOS (SOS-CHANGES.md): __len__() can say anything; what doesn't fit isn't a hint.
+                    mp_int_t n = mp_obj_get_int(len);
+                    if (n > 1 && n <= MP_INT_MAX - list_len) {
+                        list_len += n - 1;
+                    }
                 }
             }
         }
@@ -931,7 +935,7 @@ void mp_call_prepare_args_n_kw_var(bool have_self, size_t n_args_n_kw, const mp_
             }
         } else {
             // normal kwarg
-            assert(args2_len + 2 <= args2_alloc);
+            args2 = call_args_room(args2, &args2_alloc, args2_len + 2); // Changed by SOS (SOS-CHANGES.md)
             args2[args2_len++] = kw_key;
             args2[args2_len++] = kw_value;
         }

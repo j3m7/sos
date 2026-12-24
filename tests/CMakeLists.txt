@@ -1486,6 +1486,13 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_featrec PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_featrec PRIVATE wolfcrypt_host)
     add_test(NAME featrec COMMAND test_featrec)
+    # src/core/setrec.c: a settings record in two copies (docs/design/settings-store.md §5).
+    add_executable(test_setrec test_setrec.c ${SOS_ROOT}/src/core/setrec.c
+        ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_setrec PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_setrec PRIVATE wolfcrypt_host)
+    add_test(NAME setrec COMMAND test_setrec)
     # src/core/featstore.c over it, and flashslot.c, with the flash in memory (tests/stubs/featstore).
     add_executable(test_featstore test_featstore.c ${SOS_ROOT}/src/core/featstore.c
         ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/featrec.c ${SOS_ROOT}/src/core/seal.c
@@ -1497,6 +1504,19 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_compile_definitions(test_featstore PRIVATE KEYPROV_TEST)
     target_link_libraries(test_featstore PRIVATE wolfcrypt_host)
     add_test(NAME featstore COMMAND test_featstore)
+
+    # src/core/settings.c: the one way to save, over the real records, sealing and flash writing.
+    add_executable(test_settings test_settings.c ${SOS_ROOT}/src/core/settings.c
+        ${SOS_ROOT}/src/core/flashslot.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
+        ${SOS_ROOT}/src/core/pwverify.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c
+        ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+    target_include_directories(test_settings BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs/featstore ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${SOS_ROOT}/src)
+    target_compile_definitions(test_settings PRIVATE KEYPROV_TEST)
+    target_link_libraries(test_settings PRIVATE wolfcrypt_host)
+    target_link_options(test_settings PRIVATE -Wl,--wrap=malloc)
+    add_test(NAME settings COMMAND test_settings)
 
     # src/mail/mailseal.c: mail account passwords sealed under the account key.
     add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
@@ -2620,6 +2640,8 @@ sos_fuzz(nts_ntp ${SOS_ROOT}/src/time/nts_ntp.c)
 sos_fuzz(certbundle ${SOS_ROOT}/src/tls/certbundle.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(config)                                    # includes config.c itself
+sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
     sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)
