@@ -348,34 +348,53 @@ static uint8_t sd_cmd_spi(sd_card_t *sd_card_p, cmdSupported cmd, uint32_t arg) 
 }
 #pragma GCC diagnostic pop
 
-// Changed by SOS (lib/sdcard/SOS-CHANGES.md): #1118, one time limit for a write that goes wrong.
-// From its first failed block on, every wait of sd_write_blocks() ends at the limit, the retries'
-// too: SD_WRITE_LIMIT_MS after the call began, inside core 0's watchdog (8 s); or 1 s after the
-// failure, for a long write that was already late when it failed.
-#define SD_WRITE_LIMIT_MS 6000u
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): #1118, one time limit for what goes wrong in a write.
+// From a failed block until a block has got through again, every wait of sd_write_blocks() ends at
+// the limit, the retries' too. All such times of one call share one allowance, which nothing
+// refills: at the first failure, what is left of SD_WRITE_LIMIT_MS since the call began, and
+// SD_WRITE_LATE_MS at least. (Core 0's watchdog is at 8 s.)
+#define SD_WRITE_LIMIT_MS 5000u
+#define SD_WRITE_LATE_MS 1000u
 // A stop that a busy card is still owed (stop_wr_tran()): the mark, no sector's number, and the
 // wait of the calls that come after.
 #define SD_STOP_OWED UINT32_MAX
 #define SD_OWED_STOP_MS 250u
-static struct { bool failing; uint32_t began, limit; } write_time;
+static struct { bool failed, failing; uint32_t began, since, left; } write_time;
 
-static uint32_t write_ms(void) { return millis() - write_time.began; }
 static void write_time_start(void) {
-    write_time.failing = false;
+    write_time.failed = write_time.failing = false;
     write_time.began = millis();
 }
-static void write_failing(void) {
-    if (write_time.failing) return;
-    uint32_t late = write_ms() + 1000;
-    write_time.limit = late > SD_WRITE_LIMIT_MS ? late : SD_WRITE_LIMIT_MS;
-    write_time.failing = true;
-}
-static bool write_late(void) { return write_time.failing && write_ms() >= write_time.limit; }
 static void write_time_end(void) { write_time.failing = false; }
-// `timeout`, or what is left of the limit.
+// What is left of the allowance, while failing.
+static uint32_t write_left(void) {
+    const uint32_t spent = millis() - write_time.since;
+    return spent < write_time.left ? write_time.left - spent : 0;
+}
+// A block failed; `waited` ms went by before that showed, which a later failure pays for.
+static void write_failing(uint32_t waited) {
+    if (write_time.failing) return;
+    write_time.since = millis();
+    if (write_time.failed) {
+        write_time.left -= waited < write_time.left ? waited : write_time.left;
+    } else {
+        const uint32_t ran = write_time.since - write_time.began;
+        write_time.left = ran < SD_WRITE_LIMIT_MS - SD_WRITE_LATE_MS ? SD_WRITE_LIMIT_MS - ran
+                                                                    : SD_WRITE_LATE_MS;
+    }
+    write_time.failed = write_time.failing = true;
+}
+// A block got through: the waits are the usual ones again.
+static void write_recovered(void) {
+    if (!write_time.failing) return;
+    write_time.left = write_left();
+    write_time.failing = false;
+}
+static bool write_late(void) { return write_time.failing && !write_left(); }
+// `timeout`, or what is left of the allowance.
 static uint32_t wait_limit(uint32_t timeout) {
     if (!write_time.failing) return timeout;
-    uint32_t left = write_late() ? 0 : write_time.limit - write_ms();
+    const uint32_t left = write_left();
     return timeout < left ? timeout : left;
 }
 
@@ -948,6 +967,9 @@ static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
     do {
         status = in_sd_read_blocks(sd_card_p, buffer, data_address, num_rd_blks);
         if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
+            // Changed by SOS (lib/sdcard/SOS-CHANGES.md): still busy, and owed the stop of a
+            // write: nothing was read, and CMD12 would only wait
+            if (sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt) break;
             if (SD_BLOCK_DEVICE_ERROR_NONE !=
                     sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0))
                 break;
@@ -1022,7 +1044,7 @@ static void fill_block(sd_card_t *sd_card_p) {
 // The error line is what counts it (src/core/countcheck_names.h): it has no other trace.
 static void finish_abandoned_block(sd_card_t *sd_card_p) {
     EMSG_PRINTF("a block's transfer did not complete: ending the block for the card to refuse\n");
-    write_failing();
+    write_failing(0);
     sd_card_p->spi_if_p->state.block_abandoned = true;
     sd_card_p->spi_if_p->state.block_refused = true;
     fill_block(sd_card_p);
@@ -1082,7 +1104,7 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
         DBG_PRINTF("Start Block Token not accepted. Response: 0x%x\n", response);
         // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the block was never sent
         sd_card_p->spi_if_p->state.block_refused = true;
-        write_failing();
+        write_failing(0);
         return SD_BLOCK_DEVICE_ERROR_WRITE;
     }
 
@@ -1146,14 +1168,15 @@ static block_dev_err_t send_block(sd_card_t *sd_card_p, const uint8_t *buffer, u
         rc = SD_BLOCK_DEVICE_ERROR_WRITE;
         // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
         sd_card_p->spi_if_p->state.block_refused = true;
-        write_failing();
+        write_failing(0);
     }
     // Wait while card is busy programming
     if (false == sd_wait_ready(sd_card_p, sd_timeouts.sd_command)) {
         DBG_PRINTF("%s:%d: Card not ready yet\n", __func__, __LINE__);
-        write_failing();  // Changed by SOS
+        write_failing(sd_timeouts.sd_command);  // Changed by SOS
         rc = SD_BLOCK_DEVICE_ERROR_WRITE;
     }
+    if (SD_BLOCK_DEVICE_ERROR_NONE == rc) write_recovered();  // Changed by SOS
     return rc;
 }
 /**

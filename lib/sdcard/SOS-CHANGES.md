@@ -127,18 +127,26 @@ board reset was no better off, since the card keeps its power. Now:
   block of a CMD25: the Stop Tran token as before and, if CMD13 then gets no answer, CMD12, which
   the specification asks for after an error. A card that stays busy, or answers neither, ends the
   write with "no response" instead of more retries.
-- **A write that goes wrong has one time limit.** From its first failed block on, every wait of
-  `sd_write_blocks()` ends at the limit, those of the retries, ACMD22 and CMD13 too, and no retry
-  begins after it: 6 s after the call began, or 1 s after the failure if that is later. (Each wait
-  alone is up to 2 s, and together they came to 7.9 s; core 0's watchdog is at 8 s.) The longest is
-  about 6 s when the call's first block fails, and 6.9 s for a single block sent after an open write
-  that took 3.9 s to stop. Not limited: the time before the failure. A card that takes every
-  block, but is slow with many of them (under 2 s each), can make one call as long as it could
-  before.
+- **What goes wrong in a write has one time limit.** From a failed block until a block has got
+  through again, every wait of `sd_write_blocks()` ends at the limit, those of the retries, ACMD22
+  and CMD13 too, and no retry begins after it. (Each wait alone is up to 2 s, and together they came
+  to 7.9 s; core 0's watchdog is at 8 s.) The allowance is 5 s less the time the call had run when
+  it first failed, and 1 s at least. All the recoveries of a call share it, and the 2 s in which a
+  later block was found stuck count too; nothing refills it. So:
+  - the recoveries of a call whose first block fails end within 5 s of its start;
+  - a block that then sticks after a recovery is found 2 s later: 7 s, the longest for a card that is
+    otherwise quick;
+  - a single block sent after an open write that took 3.9 s to stop: 6.9 s.
+
+  Not limited: the time of blocks that the card takes, under 2 s each, before a failure or after a
+  recovery. It comes on top, so a card that is slow with many blocks can make one call as long as
+  it could before, past 8 s too. So can a slow stop of an open write with two stuck blocks after
+  it (8.9 s).
 - **A stop that a busy card can't take is still owed.** A stop token sent to a busy card is lost,
   and the card would stay inside the write. `stop_wr_tran()` now waits for the card first; if it
   stays busy, the write stays marked as open, at an address no write continues, and the next call
-  of any kind sends the stop. Those calls wait 250 ms, not 2 s.
+  of any kind sends the stop. Those calls wait 250 ms, not 2 s, and a read gives up then, without
+  its CMD12 and its retries.
 - **An open write is stopped once, before any try.** `sd_write_blocks()` does it, where the tries
   did: the card says once (CMD13) that it failed to program a block of the earlier write, and a
   retry then found nothing wrong. The call now returns that error and writes nothing. After a

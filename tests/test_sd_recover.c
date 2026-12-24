@@ -49,9 +49,11 @@ static struct {
     uint8_t out[600];
     unsigned nout, at;
     uint32_t busy;                      // bytes of busy still to give
+    uint32_t polled;                    // bytes of busy given in a row
     uint32_t refuse_busy;               // busy after every refused block
     uint32_t accept_busy;               // busy after block accept_busy_at of the run
     int accept_busy_at;
+    uint32_t each_busy;                 // busy after every other accepted block (0: 6 bytes)
     uint8_t stop_status;                // R2's second byte once an open CMD25 is stopped
     uint8_t status;                     // what CMD13 says next: cleared when read
     uint32_t stop_busy;                 // busy after a stop token (0: 5 bytes)
@@ -59,6 +61,7 @@ static struct {
     bool written[HELD];
     unsigned refused, accepted, cmd12s, cmd0s;
     int refuse_at;                      // refuse this block of the run (-1: none)
+    unsigned refuse_every;              // and every one of this many (0: none)
     unsigned blocks;                    // blocks the card has seen the end of
     // After a block's DMA is cut: the bytes of 0xFF up to the next byte that isn't one.
     bool counting_ones;
@@ -183,7 +186,7 @@ static void block_done(void) {
     c.nframe = 0;
     uint16_t crc = (uint16_t)(c.block[512] << 8 | c.block[513]);
     bool good = !c.crc_on || crc == crc16(c.block, 512);
-    if ((int)c.blocks++ == c.refuse_at)
+    if ((int)c.blocks++ == c.refuse_at || (c.refuse_every && c.blocks % c.refuse_every == 0))
         good = false;
     if (!good) {
         c.refused++;
@@ -198,7 +201,8 @@ static void block_done(void) {
     c.addr++;
     c.kept++;
     say1(0xE5);
-    c.busy = (int)c.blocks - 1 == c.accept_busy_at ? c.accept_busy : 6;
+    c.busy = (int)c.blocks - 1 == c.accept_busy_at ? c.accept_busy
+             : c.each_busy ? c.each_busy : 6;
 }
 
 // One byte each way.
@@ -216,13 +220,17 @@ static uint8_t card_byte(uint8_t in) {
         out = c.out[c.at++];
     } else if (c.busy) {
         c.busy--;
-        if (c.busy > 10000) {           // a long one goes by 1,000 bytes' time at once
+        // A long wait goes by 1,000 bytes' time at once; a fill or a command sent to a busy card is
+        // shorter than this, and takes its own time.
+        if (++c.polled > 2000 && c.busy > 10000) {
             c.busy -= 1000;
             now_us += 1000u * byte_us;
         }
         busy = true;
         out = 0x00;
     }
+    if (!busy)
+        c.polled = 0;
     if (c.state == IN_BLOCK) {
         c.block[c.nblock++] = in;
         if (c.nblock == sizeof(c.block))
@@ -569,8 +577,8 @@ TEST(a_card_that_does_not_come_back_is_given_up_in_time) {
     CHECK(now_us - t0 < 100000);
 }
 
-// The longest a write that goes wrong may take: core 0's watchdog is at 8 s.
-#define LIMIT_US 6100000u
+// The longest a write may take whose first block goes wrong: core 0's watchdog is at 8 s.
+#define LIMIT_US 5100000u
 
 // An open CMD25 whose blocks the card then failed to program: it says so once, to the CMD13 after
 // the stop token. The write that closes it reports that, single or not, and isn't tried again
@@ -662,6 +670,45 @@ TEST(a_failing_write_has_one_time_limit) {
         }
 }
 
+// The limit is for the recovery: once a block has got through, a card that is slow and well has the
+// time it had before.
+TEST(a_slow_card_that_refused_one_block_gets_its_time) {
+    for (unsigned at = 0; at < 8; at++) {
+        fresh(ENDS_BOTH);
+        c.each_busy = 800000;
+        c.refuse_at = (int)at;
+        uint64_t t0 = now_us;
+        CHECK_EQ(put(104, 8, 1), SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(now_us - t0 < 6600000);
+        CHECK_EQ(c.accepted, 8);
+        CHECK(holds(104, 8, 1));
+        CHECK(answers());
+    }
+}
+
+// But the recoveries of one call share one allowance, however often a block gets through between
+// them. A block that is taken and then sticks after a recovery is seen 2 s later: 7 s.
+TEST(the_recoveries_of_a_call_share_one_limit) {
+    for (unsigned ms = 0; ms <= 5000; ms += 100) {
+        fresh(ENDS_BOTH);
+        c.refuse_every = 2;
+        c.refuse_busy = ms * 1000;
+        uint64_t t0 = now_us;
+        (void)put(104, 32, 1);
+        CHECK(now_us - t0 < 5100000);
+        for (unsigned at = 1; at <= 4; at++) {
+            fresh(ENDS_BOTH);
+            c.refuse_at = 0;
+            c.refuse_busy = ms * 1000;
+            c.accept_busy_at = (int)at;
+            c.accept_busy = 0xFFFFFFFFu;
+            t0 = now_us;
+            CHECK(put(104, 8, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
+            CHECK(now_us - t0 < 7100000);
+        }
+    }
+}
+
 // The longest for one block: a stop of the open write that takes nearly all its two waits, and then
 // a block that doesn't end. The failure is seen late, and gets 1 s more.
 TEST(the_longest_single_block_write) {
@@ -680,12 +727,18 @@ TEST(the_longest_single_block_write) {
 TEST(a_card_busy_for_long_is_stopped_by_the_next_call) {
     fresh(ENDS_BOTH);
     c.refuse_at = 3;
-    c.refuse_busy = 7000000;
+    c.refuse_busy = 20000000;
     CHECK(put(104, 8, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
     uint64_t t0 = now_us;
     CHECK(sd.sync(&sd) != SD_BLOCK_DEVICE_ERROR_NONE);  // still busy
     CHECK(sd.sd_test_com(&sd));         // busy is there: SOS keeps the mount
     CHECK(now_us - t0 < 1000000);       // SOS asks both in one pass of its loop
+    uint8_t buf[2 * 512];
+    for (uint32_t n = 1; n <= 2; n++) {
+        t0 = now_us;
+        CHECK(sd.read_blocks(&sd, buf, HELD_AT, n) != SD_BLOCK_DEVICE_ERROR_NONE);
+        CHECK(now_us - t0 < 300000);
+    }
     c.busy = 0;
     CHECK_EQ(put(104, 8, 7), SD_BLOCK_DEVICE_ERROR_NONE);
     CHECK(holds(104, 8, 7));
@@ -693,7 +746,7 @@ TEST(a_card_busy_for_long_is_stopped_by_the_next_call) {
     // Started again instead: nothing is owed to a card that was reset.
     fresh(ENDS_BOTH);
     c.refuse_at = 3;
-    c.refuse_busy = 7000000;
+    c.refuse_busy = 20000000;
     CHECK(put(104, 8, 1) != SD_BLOCK_DEVICE_ERROR_NONE);
     c.busy = 0;
     sd.state.m_Status |= STA_NOINIT;
@@ -736,6 +789,8 @@ TEST_MAIN(
     RUN(a_slow_accepted_single_block_is_written_once);
     RUN(a_slow_accepted_block_in_a_multi_block_write);
     RUN(a_failing_write_has_one_time_limit);
+    RUN(a_slow_card_that_refused_one_block_gets_its_time);
+    RUN(the_recoveries_of_a_call_share_one_limit);
     RUN(the_longest_single_block_write);
     RUN(a_card_busy_for_long_is_stopped_by_the_next_call);
     RUN(a_board_reset_inside_a_single_block_write);
