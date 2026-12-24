@@ -1153,6 +1153,12 @@ add_test(NAME tls_admit COMMAND test_tls_admit)
 add_executable(test_http_msg test_http_msg.c ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_http_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME http_msg COMMAND test_http_msg)
+# http_read()'s progress floor, over a fake connection.
+add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+add_test(NAME http_floor COMMAND test_http_floor)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)

@@ -487,7 +487,7 @@ option, a body over `max_body`). Options, all optional except `url` for `request
 |---|---|
 | `headers` | extra request headers, `{["X-Name"] = "value"}`. `Content-Type` here is the same as `content_type`; `Host`, `Content-Length`, `Connection` and the like are set by the client and refused |
 | `body`, `content_type` | request body (up to 16 KB) and its type (no `Content-Type` header if not given) |
-| `timeout` | milliseconds until the headers arrive, then between pieces of the body (default 30000) |
+| `timeout` | milliseconds until the headers arrive, then between pieces of the body (default 30000). Whatever it is, a body that brings under 4 KB in a minute ends the request (`the server is too slow: under 4 KB in 60 s`), so a live feed that sends a line now and then can't be followed |
 | `max_body` | the most response body to accept, in bytes (default 32 KB; the script's memory limit covers it) |
 | `redirects` | follow up to this many redirects (0 to 5; default 0, none): a 301, 302, 303, 307 or 308 with a `Location`, each hop a new connection with its own certificate check and `timeout`. Only for `GET` and `HEAD` without `body`, `content_type` or `headers` (a header such as `Authorization` mustn't go to whatever host a server names): otherwise the call returns `nil` and `redirects are followed only for GET and HEAD without extra headers`. Every hop stays https: a redirect to `http://` fails the request, as does one past the limit (`too many redirects (more than <n>)`). The response is the last hop's, and its `url` says where that was |
 
