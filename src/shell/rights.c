@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What a command says when it is refused: to a shell without the rights (shell.h,
-// docs/design/users.md §6.1, §12), or for a setting that can't be saved. Pure C over shell_is_root() and shell_is_console(), so the host tests run the same
-// functions the commands call.
+// docs/design/users.md §6.1, §12), or for a setting that can't be saved. Pure C over
+// shell_is_root() and shell_is_console(), so the host tests run the same functions the commands
+// call.
 //
 // A refusal says what would work: for what needs root, a login as root or the console; for what
 // only the console may do (§8.2), the console, whoever the user is.

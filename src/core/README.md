@@ -705,11 +705,12 @@ host's wolfCrypt by `tests/test_selftest.c`).
   that holds the gate, or NULL. The callers that make keys or seal ask it first, refuse, and log
   the refusal with the check's name: the root secret (`rootflash.c`'s random source, so
   `rootsecret.c` stays pure), the burn image's secret (`rootburn_board.c`'s random source), the
-  owner secret and the sealing of the configuration (`settings.c`; the
-  reason `settings_change()` returns names the check), the console password's salt, the host key (`hostkey.c`, asked again once the
-  gate opens), and an encrypted card format (`sdcard.c`, before anything is written). On a
-  fresh board whose root secret was refused, the console's rescue state names the check
-  (`rootflash_refused_by()`) and allows `health`. Reading what is stored is never gated.
+  owner secret and the sealing of the configuration (`settings.c`; the reason
+  `settings_change()` returns names the check), the console password's salt, the host key
+  (`hostkey.c`, asked again once the gate opens), and an encrypted card format (`sdcard.c`,
+  before anything is written). On a fresh board whose root secret was refused, the console's
+  rescue state names the check (`rootflash_refused_by()`) and allows `health`. Reading what is
+  stored is never gated.
 - **Seed checks** (phase 1): `resets` (boot), `glitch`, `stack`, `heap` (with hysteresis:
   WARN under 64 KB, PASS again only above 96 KB), `chip-temp`, `supply` (the lowest VSYS since
   its last run, `sensors_vsys_min_take()`), each every 60 s. They read state only and hold no

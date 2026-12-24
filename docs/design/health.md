@@ -345,14 +345,14 @@ Where the build settled details this note left open, or differs from it:
   root secret's store recorded a refusal (`rootflash_refused_by()`). Phase 1 first kept the last
   refusal of any caller (`health_gate_refuse()`, `health_refusal()`); once the rescue message
   blamed only the root secret's refusal, phase 2 removed both, and callers ask `health_gate()`.
-- **`settings_save_refused()`** (since 2026-12-24 the reason that `settings_change()` returns) names the check that stopped the last save. What the four
-  callers did before: `shell.c`'s `save()` and `tls/certstore.c` (`tls roots approve` and
-  `forget`) checked the result but always said `saving to flash failed`; `files/cardkey.c`
-  passed the failure on, and `sd format` said `no key to encrypt the card with (see dmesg)`;
-  `settings_init()` ignored the result of its save (the owner secret for an older record),
-  which only `settings_save()`'s own log line reported. Now the first three print
-  `the configuration wasn't saved: health check <name> failed`, and the log line of the
-  fourth names the check.
+- **`settings_save_refused()`** (since 2026-12-24 the reason that `settings_change()` returns)
+  names the check that stopped the last save. What the four callers did before: `shell.c`'s
+  `save()` and `tls/certstore.c` (`tls roots approve` and `forget`) checked the result but
+  always said `saving to flash failed`; `files/cardkey.c` passed the failure on, and `sd format`
+  said `no key to encrypt the card with (see dmesg)`; `settings_init()` ignored the result of
+  its save (the owner secret for an older record), which only `settings_save()`'s own log line
+  reported. Now the first three print `the configuration wasn't saved: health check <name>
+  failed`, and the log line of the fourth names the check.
 - **Host key:** a refused key isn't final until reboot, as other failures are: `hostkey_get()`
   asks again once the gate is open, so `sshd` starts after a `health run` that passes.
 - **Boot checks** that return HEALTH_MORE are cancelled and recorded as FAIL (a bug in the
