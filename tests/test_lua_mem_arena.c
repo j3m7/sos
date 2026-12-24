@@ -151,6 +151,33 @@ TEST(a_fragmented_arena_refuses_and_keeps_the_old_block) {
     both(holes);
 }
 
+// A freed block serves the next request of its size, whatever the size: a script makes and drops
+// small objects all the time, and an arena that can't use their holes again fills up with them.
+static void reuse(bool psram) {
+    for (size_t n = 1; n <= 200; n++) {
+        begin(32 * 1024, psram);
+        static void *b[4096];
+        int all = 0;
+        while (all < 4096 && (b[all] = lua_mem_alloc(&m, NULL, 0, n)) != NULL) {
+            CHECK_EQ((uintptr_t)b[all] % (2 * sizeof(size_t)), 0);
+            all++;
+        }
+        CHECK(all > 100 && all < 4096);
+        // What a block costs beside its bytes: its header and the rounding to the alignment.
+        CHECK((size_t)all * (n + 4 * sizeof(size_t)) > 31 * 1024);
+        for (int i = 0; i < all; i += 2)
+            lua_mem_alloc(&m, b[i], n, 0);
+        int again = 0;
+        for (int i = 0; i < all; i += 2)
+            again += lua_mem_alloc(&m, NULL, 0, n) != NULL;
+        CHECK_EQ(again, (all + 1) / 2);
+        end();
+    }
+}
+TEST(a_freed_block_is_used_again) {
+    both(reuse);
+}
+
 static lua_State *state(void) {
     lua_State *L = lua_newstate(lua_mem_alloc, &m, 0);
     CHECK(L != NULL);
@@ -286,6 +313,7 @@ TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
+    RUN(a_freed_block_is_used_again);
     RUN(a_lua_state_runs_in_the_arena);
     RUN(a_psram_start_asks_each_pool_for_its_part);
     RUN(a_psram_start_that_doesnt_fit_says_what_would);

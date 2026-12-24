@@ -22,6 +22,20 @@
 static size_t ctl_size(void) {
     return (tlsf_size() + 7) & ~(size_t)7;
 }
+
+// Aligned to 8 on the board, as newlib's malloc gives and Lua expects; TLSF alone gives 4.
+static size_t align(void) {
+    return 2 * tlsf_align_size();
+}
+
+// The size to ask of TLSF for n bytes, n > 0. A block's header (4 bytes on the board) is between it
+// and the one before, so with every size a multiple of align() less a header, every block is
+// aligned without tlsf_memalign(). That one looks for a free block larger by the alignment and a
+// block header: a hole a freed block left would never serve its own size again.
+static size_t fit(size_t n) {
+    size_t head = tlsf_alloc_overhead();
+    return ((n + head + align() - 1) & ~(align() - 1)) - head;
+}
 #else
 static size_t ctl_size(void) {
     return 0;
@@ -53,7 +67,9 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem) {
 #if LUA_ARENA
     m->arena = mem->arena_len;
     m->tlsf = tlsf_create(mem->block);
-    if (m->tlsf && !tlsf_add_pool(m->tlsf, mem->arena, mem->arena_len))
+    // The first block starts one header into the pool: the pool starts where that is aligned.
+    size_t skip = align() - tlsf_alloc_overhead();
+    if (m->tlsf && !tlsf_add_pool(m->tlsf, mem->arena + skip, mem->arena_len - skip))
         m->tlsf = NULL;
 #else
     (void)mem;
@@ -61,11 +77,6 @@ void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem) {
 }
 
 #if LUA_ARENA
-// Aligned to 8 on the board, as newlib's malloc gives and Lua expects; TLSF alone gives 4.
-static size_t align(void) {
-    return 2 * tlsf_align_size();
-}
-
 static void release(lua_mem_t *m, void *ptr) {
     if (ptr)
         tlsf_free(m->tlsf, ptr);
@@ -76,11 +87,11 @@ static void *resize(lua_mem_t *m, void *ptr, size_t osize, size_t nsize) {
     if (!m->tlsf || nsize > m->arena)
         return NULL;
     if (ptr) {
-        void *same = tlsf_resize_in_place(m->tlsf, ptr, nsize);
+        void *same = tlsf_resize_in_place(m->tlsf, ptr, fit(nsize));
         if (same)
             return same;
     }
-    void *p = tlsf_memalign(m->tlsf, align(), nsize);
+    void *p = tlsf_malloc(m->tlsf, fit(nsize));
     if (p && ptr) {
         memcpy(p, ptr, osize < nsize ? osize : nsize);
         tlsf_free(m->tlsf, ptr);
