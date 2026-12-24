@@ -1843,14 +1843,34 @@ TEST(a_question_taken_over_is_cancelled_as_ctrl_c_does) {
     CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
     CHECK_EQ(n_cancelled, 1);
     CHECK_EQ(n_answers, 0);
-    CHECK(sh.ask.fn == NULL);
+    CHECK(sh.ask.fn != on_answer);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
-    CHECK(strstr(fake.out, "abc") == NULL);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nEnter goes on: ") != NULL);
     CHECK(!shell_question_cancel(&sh, on_answer, "again"));     // nothing left to take
+    // The rest of what was being typed is neither shown, nor run, nor remembered.
     int ran = n_executed;
-    type("\r");
-    CHECK_EQ(n_executed, ran);                  // the next line is a command again, not an answer
+    type("def\r");
+    CHECK_EQ(n_executed, ran);
+    CHECK_EQ(n_answers, 0);
+    CHECK(strstr(fake.out, "abc") == NULL && strstr(fake.out, "def") == NULL);
+    type("\x1b[A\r");
+    CHECK_EQ(n_executed, ran);
+    type("say hi\r");
+    CHECK_EQ(n_executed, ran + 1);              // the next line is a command again
+    // An answer half typed goes the same way; with nothing typed the prompt is back at once.
+    start_ask(&io_plain);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    type("rm notes");
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    ran = n_executed;
+    type(".txt\r");
+    CHECK_EQ(n_executed, ran);
+    CHECK(sh.ask.fn == NULL);
+    start_ask(&io_plain);
+    shell_ask(&sh, "Name: ", false, on_answer, NULL);
+    CHECK(shell_question_cancel(&sh, on_answer, "root/2 took over 'x'"));
+    CHECK(sh.ask.fn == NULL);
+    CHECK(strstr(fake.out, "root/2 took over 'x'\ncancelled\nsos> ") != NULL);
 }
 
 TEST(a_timed_line_whose_question_is_taken_prints_no_timing_line) {
@@ -7428,9 +7448,11 @@ TEST(a_question_taken_over_leaves_a_search_and_hides_the_typed_line) {
     CHECK(shell_question_cancel(&sh, on_repl, "root/2 took over 'lua'"));
     CHECK(!sh.hist.search.on && sh.hist.pos == -1);
     CHECK_EQ(sh.le.len, 0u);
-    CHECK(sh.ask.fn == NULL || sh.ask.fn == on_repl);   // on_repl hears NULL and does not ask again
-    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nsos> ") != NULL ||
-          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nsos> ") != NULL);   // erased, then the note
+    CHECK(sh.ask.fn != on_repl);                        // on_repl hears NULL and does not ask again
+    CHECK(strstr(fake.out, "\r\x1b[K\r\nroot/2 took over 'lua'\r\nEnter goes on: ") != NULL ||
+          strstr(fake.out, "\r\x1b[Kroot/2 took over 'lua'\r\nEnter goes on: ") != NULL);
+                                                        // erased, then the note
+    type("\r");
     CHECK(strstr(fake.out, "^C") == NULL);
     CHECK(strstr(fake.out, "sos> ") != NULL);           // the shell's own prompt, below the note
     CHECK(strstr(fake.out, "reverse-i-search)'x': \r\n") == NULL);
@@ -7913,6 +7935,20 @@ TEST(a_stopped_jobs_question_is_taken_over_too) {
     CHECK_HAS("console took over 'ask'\n");
     CHECK_HAS("[1] failed: ask\n");
     CHECK_EQ(bg_used(&sh), 0);
+    // While a line runs into a file or a filter: the note is for the terminal.
+    type("ask &\r");
+    idle(2);
+    job_steps = 5;
+    clear_out();
+    type("job > /out.txt\r");
+    CHECK(shell_question_cancel(&sh, fake_answer, "console took over 'ask'"));
+    idle(8);
+    CHECK_HAS("console took over 'ask'\n");
+    CHECK(strstr(tee_card, "took over") == NULL && strstr(tee_card, "cancelled") == NULL);
+    CHECK(strstr(tee_card, "step") != NULL);
+    idle(3);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
 }
 
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
@@ -8091,21 +8127,28 @@ TEST(a_users_question_goes_by_its_age) {
     CHECK(sh.ask.fn == form_step);
     type("\x03");
     CHECK_EQ(form_dropped, 3);
-    // Parked by Ctrl-Z, then her prompt used for other things: it ages all the same, and `fg` in
-    // between doesn't make it new.
-    CHECK(form_start(&alice));
-    type_in(&alice, &afake, "\x1a");
-    if (alice.ask.fn == NULL && shell_question_pending(&alice, form_step)) {
+    // In a stopped background job, her prompt used for other things: it ages all the same, and
+    // `fg` in between doesn't make it new.
+    static const shell_answer_fn asking[] = {fake_answer};
+    for (int fg = 0; fg < 2; fg++) {
+        type_in(&alice, &afake, "ask &\r");
+        for (int i = 0; i < 3; i++)
+            type_in(&alice, &afake, "");
+        CHECK(alice.ask.fn == NULL && shell_question_pending(&alice, fake_answer));
         fake_now_us += 3ull * MINUTE;
-        type_in(&alice, &afake, "fg\r");
-        CHECK(alice.ask.fn == form_step);
-    } else {
-        fake_now_us += 3ull * MINUTE;
+        type_in(&alice, &afake, fg ? "fg\r" : "say on\r");
+        for (int i = 0; i < 4; i++)
+            type_in(&alice, &afake, "");
+        CHECK_EQ(alice.ask.fn == fake_answer, fg);
+        fake_now_us += 1ull * MINUTE;
+        CHECK(shell_question_taken(&bob, "demo", SHELL_QUESTIONS(asking)));
+        fake_now_us += 1ull * MINUTE;
+        CHECK(!shell_question_taken(&bob, "demo", SHELL_QUESTIONS(asking)));
+        CHECK(!shell_question_pending(&alice, fake_answer));
+        CHECK(!strcmp(bob.question_cmd, "demo"));
+        for (int i = 0; i < 4; i++)
+            type_in(&alice, &afake, "");
     }
-    CHECK(!form_start(&bob));
-    fake_now_us += 2ull * MINUTE;
-    CHECK(form_start(&bob));
-    CHECK(!shell_question_pending(&alice, form_step));
     shell_end(&alice);
     shell_forget(&alice);
     shell_end(&bob);

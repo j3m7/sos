@@ -6,6 +6,7 @@
 // `wifi add` share one question, so the one that takes it over may not be the one that holds it.
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -80,6 +81,7 @@ TEST(a_takeover_is_recorded_by_the_taker_and_names_the_questions_command) {
                          "`wifi set`), by root (SHA256:abc laptop) from 192.168.1.5\n") != NULL);
     CHECK(strstr(nth_told, "root/2 took over 'wifi add'") != NULL);
     CHECK(strstr(out, "wifi set: took over the question of console") != NULL);
+    CHECK(!strcmp(ssh_sh.question_cmd, "wifi set"));        // it asks now, under its own name
 }
 
 // The same command on both: nothing to add; and the console taking an SSH shell's question.
@@ -132,9 +134,19 @@ TEST(an_unattended_shell_never_takes_a_users_question_over) {
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     CHECK(ssh_sh.ask.fn == step_a);
     CHECK_EQ(logged[0], 0);
-    // Someone at a prompt does, and the record says how long it was open.
+    // Nor a command of a pipeline's or a script's line, which can't ask.
+    static max_align_t line[64];
     con.io = &console_io;
     con.uid = SHELL_UID_ROOT;
+    con.job.chain = (void *)line;
+    CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    con.job.chain = NULL;
+    con.job.route = (void *)line;
+    CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
+    con.job.route = NULL;
+    CHECK(ssh_sh.ask.fn == step_a);
+    CHECK_EQ(logged[0], 0);
+    // Someone at a prompt does, and the record says how long it was open.
     CHECK(!shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     CHECK(strstr(logged, "mail add: the question of alice/2, open for 5 minutes, taken over, by "
                          "root on the console\n") != NULL);

@@ -589,6 +589,20 @@ TEST(sftp_keeps_handles_for_root) {
     for (int i = 0; i < 4; i++)
         CHECK_EQ(sftp_fs_closedir(&d[i], i < 2 ? &s1 : &s2), 0);
     CHECK_EQ(sftp_fs_dirs_open(), 0);
+    // Root's count with the others': with two of its listings open, users have two of their four.
+    sftp_fs_serving(SHELL_UID_ROOT, true);
+    CHECK_EQ(sftp_fs_opendir(&d[0], "/var/conf", &s3), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[1], "/var/conf", &s3), 0);
+    sftp_fs_serving(ALICE, true);
+    CHECK_EQ(sftp_fs_opendir(&d[2], "/var/inbox", &s1), 0);
+    CHECK_EQ(sftp_fs_opendir(&d[3], "/var/inbox", &s1), 0);
+    sftp_fs_serving(BOB, true);
+    CHECK_EQ(sftp_fs_opendir(&d[4], "/var/inbox", &s2), -1);
+    CHECK((fds[0] = sftp_fs_open("/sys/x", SFTP_FS_READ)) >= 0);
+    CHECK_EQ(sftp_fs_close(fds[0]), 0);
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(sftp_fs_closedir(&d[i], i < 2 ? &s3 : &s1), 0);
+    CHECK_EQ(sftp_fs_dirs_open(), 0);
     sftp_fs_serving_end();
 }
 

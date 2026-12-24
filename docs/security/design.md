@@ -377,7 +377,9 @@ model:
   remotely (the console is the way back), and a pin root set over SSH stays driven until it is
   set again or the board restarts.
 - Two root shells that ask the same question (`key add`, `mail add`, `sd format`, ...) cannot
-  both have it open; one idle for 5 minutes is taken over by the other and told so.
+  both have it open; one idle for 5 minutes is taken over by the other and told so. An ordinary
+  user's question (`mail add`, `mail remove`) is taken over by anyone who asks for the same command
+  once it has been open for 5 minutes, whatever is typed.
 
 ## Other protections in the firmware
 
