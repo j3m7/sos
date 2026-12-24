@@ -165,9 +165,9 @@ static bool targets_file(void) {
     return fs_stat(&FS_SYSTEM, STATE "/folders", &st) == FS_OK;
 }
 
-static unsigned listed(void) {
+static unsigned listed_in(const char *path) {
     const char *err;
-    size_t len = list(ALICE, "t1", uv, 0, &err);
+    size_t len = list(ALICE, path, uv, 0, &err);
     for (unsigned n = 0; n < 10; n++) {
         char expr[32];
         snprintf(expr, sizeof(expr), "#t.messages == %u", n);
@@ -175,6 +175,10 @@ static unsigned listed(void) {
             return n;
     }
     return UINT32_MAX;
+}
+
+static unsigned listed(void) {
+    return listed_in("t1");
 }
 
 TEST(a_folder_is_listed) {
@@ -358,29 +362,35 @@ TEST(a_folder_the_server_lost) {
         return;
     CHECK(move("t1/Lists/sos", there, 1, "INBOX", 100, &len, &err));
     CHECK(err && strstr(err, "doesn't have this folder any more"));
-    CHECK(list(ALICE, "t1/Lists/sos", uv, there[0] - 1, &err) > 0);
+    CHECK_EQ(listed_in("t1/Lists/sos"), 1u);
     done();
 }
 
 // The card failing at every open of a move in turn: said, and all moved or nothing.
-TEST(a_move_with_a_failing_card) {
+static void failing_card(const char *from, const char *to) {
     const uint32_t uids[] = {11, 12, 13};
     unsigned unread = 0, moves = 0;
     for (unsigned nth = 1; nth < 40 && moves < 2; nth++) {
         world(4);
+        CHECK(MAIL("mail", "sync", "t1", "Lists/sos"));     // the same four messages
         size_t len = 0;
         const char *err = NULL;
         fs_mem_fail(FS_MEM_OPEN, nth, FS_IO);
-        CHECK(move("t1", uids, 3, "Lists/sos", 100, &len, &err));
+        CHECK(move(from, uids, 3, to, 100, &len, &err));
         fs_mem_fail(FS_MEM_OPEN, 0, FS_OK);
         CHECK((err != NULL) == (len == 0));
-        CHECK_EQ(listed(), err ? 4u : 1u);
+        CHECK_EQ(listed_in(from), err ? 4u : 1u);
         unread += err && strstr(err, "folder list can't be read now");
         moves += !err;
         done();
     }
-    CHECK(unread >= 2);                     // looking the target up, then asking for its name
-    CHECK_EQ(moves, 2u);
+    CHECK(unread >= 2);                     // looking the subfolder up, then asking whether the
+    CHECK_EQ(moves, 2u);                    // server has it
+}
+
+TEST(a_move_with_a_failing_card) {
+    failing_card("t1", "Lists/sos");
+    failing_card("t1/Lists/sos", "INBOX");
 }
 
 // Stopped after every number of passes: all of the messages moved, or none, and the next sync says
