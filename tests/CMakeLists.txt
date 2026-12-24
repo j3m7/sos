@@ -112,6 +112,9 @@ add_test(NAME lint_tests_check COMMAND ${SOS_ROOT}/tools/test/lint-tests-test.sh
 # cmake/image-fits.cmake: the build's check that the image ends below the flash stores (#412).
 add_test(NAME image_fits COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/image_fits -P ${CMAKE_CURRENT_SOURCE_DIR}/image_fits_test.cmake)
+# cmake/no-scanf.cmake: the build's check that scanf isn't in the image (#123).
+add_test(NAME no_scanf COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_scanf -P ${CMAKE_CURRENT_SOURCE_DIR}/no_scanf_test.cmake)
 
 # A usage line or a command's error printed with shell_printf() reaches a pipe or a `>` file;
 # shell_eprintf() keeps it out (#369). tools/lint-messages.py, also part of `just lint`.
