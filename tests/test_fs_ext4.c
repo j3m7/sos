@@ -4436,6 +4436,75 @@ TEST(a_write_to_a_scattered_large_card_leaves_it_writable) {
     large_card_done(small);
 }
 
+// The first new block of a write that begins in a block the file has already (an unaligned append,
+// an overwrite that goes on past the end): it needs what any first block does, though the write has
+// changed something by then. On a card over 16 GB with its free blocks scattered, a file whose tree
+// has just got its second level (1,361 pieces), `held` blocks in the open group, and the board's
+// 64 KB or `more` than what is held: written or refused, the card stays writable.
+static void first_new_after_old(unsigned held, size_t more, bool aligned, unsigned *refused,
+                                unsigned *read_only) {
+    fs_file_t t;
+    size_t n = 0;
+    fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_OFF, 256, FS_EXT4_GROUP_MS, 8});
+    scatter_apart = 0;
+    scatter_rand = 78;
+    write_scattered("/t", 1361);
+    CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&t, 1361u * 4096), FS_OK);
+    CHECK_EQ(fs_write(&t, big, 100, &n), FS_OK);
+    if (aligned)
+        CHECK_EQ(fs_seek(&t, 1361u * 4096), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    sync_groups_only();
+    ext4_cache_trim("/", true);
+    ext4_mem_set_budget(1u << 20);
+    hold_blocks(held, more / 512 & 1);
+    ext4_mem_stats_t ms;
+    ext4_mem_stats(&ms);
+    ext4_mem_set_budget(more ? ms.now + more : 64u * 1024u);
+    scatter_apart = 1;
+    scatter = true;
+    uint64_t at = fs_tell(&t);
+    fs_err_t err = fs_write(&t, big, aligned ? 8192 : 4096, &n);
+    scatter = false;
+    scatter_apart = 0;
+    CHECK_EQ(fs_tell(&t), at + n);
+    fs_err_t synced = fs_sync_all();
+    ext4_mem_set_budget(0);
+    fs_close(&t);
+    if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+        printf("  read-only: %u blocks held, %zu more, %s\n", held, more,
+               aligned ? "an overwrite" : "an append");
+        ++*read_only;
+        fs_unmount();
+        mount_or_die();
+    } else {
+        CHECK(err == FS_OK || (more && err == FS_NOMEM));
+        CHECK_EQ(synced, FS_OK);
+        *refused += err != FS_OK;
+    }
+    CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+    run_background();
+}
+
+TEST(a_writes_first_new_block_after_an_old_one) {
+    ramdisk_t small = card_of(60ull << 30);
+    many_files();
+    unsigned refused = 0, read_only = 0;
+    for (unsigned aligned = 0; aligned < 2; aligned++) {
+        for (unsigned held = 0; held < 9; held++)
+            first_new_after_old(held, 0, aligned, &refused, &read_only);
+        for (size_t more = 24u * 1024u; more <= 38u * 1024u; more += 1024)
+            for (unsigned held = 1; held < 8; held += 3)
+                first_new_after_old(held, more, aligned, &refused, &read_only);
+    }
+    printf("  %u refused, %u left the card read-only\n", refused, read_only);
+    CHECK_EQ(read_only, 0u);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
 // A write whose block the budget has no room for ends with FS_NOMEM and what was written before it,
 // the card writable and the file whole (#1537); with the room back the rest goes through.
 TEST(a_write_without_the_room_for_a_block_is_refused) {
@@ -5692,6 +5761,7 @@ TEST_MAIN(
     RUN(a_scattered_write_fits_under_the_boards_budget);
     RUN(a_blocks_room_is_what_it_takes);
     RUN(a_write_to_a_scattered_large_card_leaves_it_writable);
+    RUN(a_writes_first_new_block_after_an_old_one);
     RUN(a_write_without_the_room_for_a_block_is_refused);
     RUN(a_write_from_inside_a_block_keeps_that_part);
     RUN(long_writes_fill_a_scattered_card);

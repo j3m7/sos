@@ -1907,8 +1907,9 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       while the new blocks join the file's last piece, since those add no entry to the tree.
       *Changed 2026-12-24 (#1536, #1544):* a write asks for 24 KB at its start, no longer 44, and
       its first block now asks as the further ones do: for 32 (30 measured, the inode's block and
-      the first of the descriptors with it). Without that room nothing is changed yet: the open
-      group is committed and the write starts again. The 44 KB left a group 20 of the Pico 2 W's
+      the first of the descriptors with it), also when the write began inside a block the file had
+      already. Without that room the open group is committed and the write starts again, or goes
+      on from what it has written. The 44 KB left a group 20 of the Pico 2 W's
       64, and one of four changed blocks holds 21: with four the group was committed before every
       write, with three it wasn't, so the same `cp` ran at 90 or at 310 KB/s on dev-1. What a
       write can take hasn't grown, and the soak mix at 64 KB stays writable (40 seeds).

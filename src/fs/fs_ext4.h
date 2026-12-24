@@ -107,8 +107,9 @@ uint32_t fs_ext4_removal_refused(void);
 #define FS_EXT4_RESERVE_COMMIT (12u * 1024u)
 // A write asks for FS_EXT4_RESERVE_WRITE, and again before each block it allocates (#1537, #1544).
 // Its first block takes up to 30 KB with the commit, the inode's block and the first of the
-// descriptors among them: FS_EXT4_RESERVE_FIRST. Without that room nothing is changed yet, so the
-// open group is committed and the write starts again. Asking for the most at the start instead
+// descriptors among them: FS_EXT4_RESERVE_FIRST, also after a part written into a block the file
+// had already. Without that room the open group is committed and the write starts again, or goes on
+// from what it has written. Asking for the most at the start instead
 // (44 KB) left no room for a group of four blocks on the Pico 2 W: each 4 KB was committed alone.
 // The further ones: on a card whose free blocks are scattered every one
 // changes another group's bitmap and, on a card over 16 GB, another block of descriptors. A block
