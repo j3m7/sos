@@ -516,6 +516,7 @@ static const saver_t savers[] = {
     {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
     {"net/wifi_cmd.c", "on_wifi_password", FLAGGED},
     {"net/wifi_cmd.c", "wifi_command", ONLY_SAVES},
+    {"shell/console_cmd.c", "set_uart", ONLY_SAVES},
     {"shell/shell.c", "cmd_temp_cal", ONLY_SAVES},
     {"shell/shell.c", "cmd_log_rotate", ONLY_SAVES},
     {"shell/shell.c", "cmd_glitch", "it saves first; glitch off holds until the restart"},
