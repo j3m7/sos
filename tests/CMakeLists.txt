@@ -3173,6 +3173,10 @@ sos_ext4_twin(test_httpd_conn)
 add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/fw_live.c: its rules in use, and changes on trial.
+add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/fw.c)
+target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fw_live COMMAND test_fw_live)
 
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
