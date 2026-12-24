@@ -3752,8 +3752,8 @@ TEST(after_a_reset_the_cursors_uid_is_another_message_and_the_list_says_the_old_
 }
 
 // What a move leaves, wherever it was stopped: the row is an M if and only if the record is
-// marked, and the message line says which (it says "moved" when the change was made, even when the
-// capture was ended in the logout after it).
+// marked, and the message line says which (a stop in the logout has moved nothing: the change comes
+// after it).
 static void move_settled(bool moved, bool running) {
     CHECK(!lock_held());
     CHECK(shell_raw_mode(&sh));

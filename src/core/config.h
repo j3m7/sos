@@ -57,6 +57,7 @@
 #define CONFIG_TEMP_OFFSET_MAX 150          // tenths of a degree: the chip temperature's
                                             // calibration is at most 15.0 degrees either way
 #define CONFIG_SYS_CLOCK_LAST 2             // sys_clock: the last place in core/clocks.c's list
+// Of what is stored: only ever loosened (core/settab.h). A stricter limit goes where it is used.
 #define CONFIG_PSRAM_CLOCK_MIN 32           // psram_clock: MHz. Lower needs a divider over 7 at 218
 #define CONFIG_PSRAM_CLOCK_MAX 109          // MHz, whose sample delay doesn't fit its field
 #define CONFIG_WIFI_CLOCK_MIN 5             // wifi_clock: MHz
@@ -83,6 +84,7 @@
 #define CONFIG_CONSOLE_PW_MAX 64
 #define CONFIG_CONSOLE_SALT_LEN 16
 #define CONFIG_CONSOLE_VERIFIER_LEN 32
+// Of what is stored: only ever loosened (core/settab.h). A stricter limit goes where it is used.
 #define CONFIG_CONSOLE_ITERATIONS_MIN 1000      // as core/pwverify.h accepts
 #define CONFIG_CONSOLE_ITERATIONS_MAX 1000000
 // sos_config_t.glitch_detector as stored: 0 = not chosen, which means the default (armed at the
@@ -236,6 +238,10 @@ typedef struct {
     uint8_t sys_clock;
     uint8_t psram_clock;
     uint8_t wifi_clock;
+    // Not in use yet: `httpd on` and the console on the UART are in the feature record until the
+    // settings store of docs/design/settings-store.md takes over (core/setrecords.c).
+    uint8_t httpd_on;
+    uint8_t console_uart;
     // Everything above is the configuration. What follows isn't a setting: it is what a
     // record from newer firmware held that this firmware doesn't know (fields with tags it has
     // no entry for), carried through load and save unchanged so that newer firmware finds them

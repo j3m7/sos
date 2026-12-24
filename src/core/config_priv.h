@@ -103,6 +103,11 @@ void config_wipe(void *p, size_t len);
 // Is a configuration within bounds (what config_save() requires)?
 bool config_contents_valid(const sos_config_t *c);
 
+// Its lists alone, for core/setrecords.c: networks, keys, users and groups, and how they refer to
+// each other. Not quite config_contents_valid()'s rules: the first network must be valid too, and
+// of a name only the form counts, not whether it is a word that is refused where names are typed.
+bool config_lists_valid(const sos_config_t *c);
+
 // What a plain record never carries (the owner secret, the verifier), for a configuration
 // loaded from one: zeroed.
 void config_strip_plain(sos_config_t *c);
