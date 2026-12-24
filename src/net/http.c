@@ -40,6 +40,7 @@ struct http_req {
     uint64_t start_us, deadline_us, headers_us, end_us;
     progress_t body_progress;           // the body's floor (#532): idle alone lets a drip go on
     uint64_t last_read_us;              // the caller's last http_read(), to tell its pauses
+    bool starved;                       // ...which had nothing to give: the caller waits for us
     char error[HTTP_ERROR_MAX];
 };
 
@@ -312,14 +313,16 @@ int http_read(http_req_t *r, void *buf, size_t len) {
         return 0;
     // The body's progress floor: a server sending a byte every few seconds never trips the idle
     // timeout. Time the caller spent elsewhere (a pager, the card) isn't the server's: a gap
-    // between reads starts the window again.
+    // between reads starts the window again. After a read that had nothing the caller waits for
+    // the server, a second at a time (SHELL_WAIT_MAX_US): only a gap well over that is a pause.
     uint64_t now = time_us_64();
     uint32_t now_ms = (uint32_t)(now / 1000);
-    if (now - r->last_read_us > 1000000)
+    if (now - r->last_read_us > (r->starved ? 5 * 1000000 : 1000000))
         progress_restart(&r->body_progress, now_ms);
     r->last_read_us = now;
+    r->starved = false;
     if (!progress_ok(&r->body_progress, now_ms, HTTP_FLOOR_WINDOW_MS, HTTP_FLOOR_BYTES)) {
-        fail(r, "the server sent under %u KB in %u s", HTTP_FLOOR_BYTES / 1024,
+        fail(r, "the server is too slow: under %u KB in %u s", HTTP_FLOOR_BYTES / 1024,
              HTTP_FLOOR_WINDOW_MS / 1000);
         return -1;
     }
@@ -348,6 +351,7 @@ int http_read(http_req_t *r, void *buf, size_t len) {
         if (r->state == HTTP_DONE)
             return -1;
     }
+    r->starved = true;
     check_timeout(r);
     return r->state == HTTP_FAILED ? -1 : 0;
 }

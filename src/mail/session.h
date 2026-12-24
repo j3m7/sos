@@ -37,6 +37,11 @@
 // occasional untagged lines stay above it; a drip of a byte every few seconds doesn't.
 #define MAIL_SESSION_FLOOR_MS    120000
 #define MAIL_SESSION_FLOOR_BYTES 1024
+// ...and a time in all, however the answer is paced: a command (from when it was sent, or from the
+// last piece of its literal) and the logout. Longer than a whole sync may take
+// (MAIL_SYNC_TIME_LIMIT_MS and its grace), which ends in its own way first.
+#define MAIL_SESSION_CMD_MS     (20u * 60 * 1000)
+#define MAIL_SESSION_LOGOUT_MS  30000
 #define MAIL_SESSION_TEXT_MAX   159
 #define MAIL_SESSION_READ_MAX   2048    // bytes read per step at most
 #define MAIL_SESSION_OUT_MAX    1600    // the longest command: a UID MOVE/COPY with its UID set
@@ -93,6 +98,7 @@ typedef struct {
     mail_state_t st;
     uint32_t last_ms;                   // when the server last said something (or we started)
     uint32_t start_ms;
+    uint32_t cmd_ms;                    // when the command or the logout under way was sent
     progress_t floor;                   // the answer's progress floor after the login (#532)
     unsigned tagn;                      // the last tag used: "a<tagn>"
     char tag[IMAP_TAG_MAX + 1];         // the command waiting for its completion ("" if none)

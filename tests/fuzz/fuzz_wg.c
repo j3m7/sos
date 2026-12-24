@@ -59,10 +59,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (!exact)
         return 0;
     memcpy(exact, m, n);
+    uint32_t index[WG_INDEXES];
+    unsigned indexes = wg_indexes(&w, index);
+    bool expected = n >= WG_HEAD_LEN && wg_expected(exact, n, index, indexes);
     for (int again = 0; again < 2; again++) {
         wg_rx_t r = wg_receive(&w, exact, n, now, &inner, &inner_len);
         if (r == WG_RX_DATA && (inner != exact + WG_DATA_HEADER || inner_len + 32 != n || again))
             abort();                        // the second time is a replay, or no longer sealed
+        if (r != WG_RX_DROP && !expected)
+            abort();                        // the first look refuses nothing that is good
         if (r == WG_RX_RESPONSE)
             while (wg_step(&w, now) == WG_STEP_MORE) {
             }
