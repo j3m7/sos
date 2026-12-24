@@ -168,22 +168,23 @@ DESCRIPTION
     'mail remove <name>' asks, then deletes the account. Mail the account
     downloaded stays on the card.
 
-    THE READER 'mail' with no name opens the reader: a full-screen list of
-    the INBOX on the card, newest first, with the same columns as 'mail
-    list' (the date goes first on a narrow terminal, then the sender is
-    cut). With one account it opens that account's INBOX; with several it
-    shows the accounts first (Enter or Right opens one, q leaves). 'mail
-    open <name> [<folder>]' opens that account's folder (INBOX if none is
-    named); one that was never synced opens empty, and $ fills it. Nothing
-    is fetched on opening: the list is what the card has, so it works
-    offline. The reader holds nothing while it waits for a key: another
-    shell may run any mail command meanwhile (the reader's own keys say
-    'busy' while one runs), and what another shell's sync, or a scheduled
-    one, brought shows in the list within a second or so of its end, and the
-    bottom line says how many messages are new (after the next key, if it
-    shows something else). The reader refuses in the background, in a line
-    with |, ; or &&, and without the card. On a board without PSRAM (the
-    Pico 2 W) it uses at most 65 rows of the terminal: a taller one is blank
+THE READER
+    'mail' with no name opens the reader: a full-screen list of the INBOX
+    on the card, newest first, with the same columns as 'mail list' (the
+    date goes first on a narrow terminal, then the sender is cut). With
+    one account it opens that account's INBOX; with several it shows the
+    accounts first (Enter or Right opens one, q leaves). 'mail open <name>
+    [<folder>]' opens that account's folder (INBOX if none is named); one
+    that was never synced opens empty, and $ fills it. Nothing is fetched
+    on opening: the list is what the card has, so it works offline. The
+    reader holds nothing while it waits for a key: another shell may run
+    any mail command meanwhile (the reader's own keys say 'busy' while one
+    runs), and what another shell's sync, or a scheduled one, brought shows
+    in the list within a second or so of its end, and the bottom line
+    says how many messages are new (after the next key, if it shows
+    something else). The reader refuses in the background, in a line with
+    |, ; or &&, and without the card. On a board without PSRAM (the Pico
+    2 W) it uses at most 65 rows of the terminal: a taller one is blank
     below them.
 
     The cursor starts on the first unread message and stays on its message
