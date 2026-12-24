@@ -1538,15 +1538,17 @@ static bool unmount_told(void) {
     if (!card.state.mounted)
         return true;
     uint32_t before = write_failures;
+    bool was_ok = !sdcard_read_only();      // read-only after an error: the rest isn't written
     fs_unmount();
-    bool ok = card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE && write_failures == before;
+    bool ok = card_sync(&card) == SD_BLOCK_DEVICE_ERROR_NONE && write_failures == before && was_ok;
     if (!ok)
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: the card failed writes before it was unmounted: "
                "the last changes may be missing");
     return ok;
 }
 #define UNMOUNT_LOST "sd: the card failed writes before it was unmounted: the last changes may be " \
-                     "missing ('sd check' as root checks it once mounted)\n"
+                     "missing ('sd unmount', then 'sd check' as root checks the file " \
+                     "system)\n"
 
 // Forget the mounted card: what `sd unmount` does, without its flag (so the quiet retry may
 // mount the card again). The key of an encrypted card is forgotten, and the next mount
