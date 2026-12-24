@@ -782,10 +782,6 @@ Decided by the user, 2026-11-27:
 2. The plain Pico 2 is a target (decision 9, §4.8).
 3. Work starts once the open work has landed; the note is updated first (§10).
 
-Open:
-
-1. **Starting phase 1**: approved by the user, 2026-11-28, once #273, #274, #277 and #278
-   have merged (§10). Nothing in the stack merges before the user has looked at it.
-2. **A plain Pico 2 board** for testing §4.8. Until there is one, the `pico2` presets are
-   build-checked only (§8).
-3. **Merging this refresh:** reviewed; waits for the user, with the rest of the stack.
+Nothing is open. The three items once listed here are settled: the user approved phase 1 on
+2026-11-28 and it merged (#282), this note's refresh merged (#279), and a plain Pico 2 board
+isn't needed for testing §4.8, since that board is no longer a target ([build-targets.md](build-targets.md) §1).

@@ -351,7 +351,7 @@ Uids are only unique while one configuration lives (users.md §4.1). After `conf
 on a card moved from another board, uid 1000 is somebody else.
 
 This is about plain cards. An encrypted card's key comes from the owner secret
-(`src/core/cardkey.h`), so it doesn't open at all under another configuration, short of its
+(`src/files/cardkey.h`), so it doesn't open at all under another configuration, short of its
 recovery key.
 
 - **The configuration has an id**: 8 bytes derived from the owner secret, which `setup` and

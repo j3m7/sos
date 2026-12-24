@@ -52,7 +52,7 @@ the cached-AUTO trap in phase 3.
 |---|---|
 | Boards without the Wi-Fi chip | none in the target list (decision 1) |
 | Releases without the driver (THIRD_PARTY.md, 2026-12-02) | the driver is MIT since v2.0.0; the firmware blob's terms are still open (§6) |
-| RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's is unusable until board-plus2w.md phase 4 |
+| RAM: 56 KB of lwIP buffers, SSH's heap per session | cost accepted: the Pico 2 W has no PSRAM, and the Plus's was unusable until board-plus2w.md phase 4 ([psram.md](psram.md), done 2026-12-19) |
 | Attack surface: no radio code at all | `wifi off` leaves the code in but unreachable; weaker, accepted |
 | SOS as a base for other projects (phase 7, the app hook) | never started; dropped |
 
