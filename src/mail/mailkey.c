@@ -36,7 +36,7 @@ const char *mailkey_unavailable(void) {
 
 static bool account_key(uint8_t out[MAIL_KEY_LEN]) {
     return !mailkey_unavailable() &&
-           mailseal_account_key(base, settings()->owner_secret, CONFIG_OWNER_SECRET_LEN, out);
+           mailseal_account_key(base, settings_owner_secret(), CONFIG_OWNER_SECRET_LEN, out);
 }
 
 const char *mailkey_seal(mail_account_t *a, const char *pw, size_t n) {

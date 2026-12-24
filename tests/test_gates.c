@@ -488,7 +488,7 @@ static unsigned fn_scan(const char *rel, fn_gate_t *out, unsigned max) {
     return n;
 }
 
-// Every function that saves a setting (core/settings.h, core/featstore.h), and what refuses its
+// Every function that saves a setting (core/settings.h), and what refuses its
 // command while nothing can be saved, as with new firmware on trial (docs/design/ota.md §6). A
 // command that asks for something first, or that does more than save, needs the flag SHELL_SAVES:
 // the shell then refuses it before it starts. For the others the save itself is enough, and why is
@@ -515,6 +515,8 @@ static const saver_t savers[] = {
     {"files/sdcard.c", "cmd_detect", ONLY_SAVES},
     {"files/sdcard.c", "cmd_group", ONLY_SAVES},
     {"httpd/httpd.c", "httpd_set_at_boot", "httpd on saves first; httpd off stops the server either way"},
+    {"net/fw_cmd.c", "reset", "it replaces a damaged record first, and changes the rules only if that went well"},
+    {"net/wg.c", "wg_save_private", "wg setup is flagged"},
     {"net/wg.c", "wg_save", "wg setup is flagged; wg on saves first; wg off stops the tunnel either way"},
     {"net/wifi_cmd.c", "cmd_dns", ONLY_SAVES},
     {"net/wifi_cmd.c", "cmd_ip", ONLY_SAVES},
@@ -527,6 +529,7 @@ static const saver_t savers[] = {
     {"shell/shell.c", "setup_finish", "cmd_setup() asks itself: a board's first use has no command"},
     {"shell/shell.c", "on_new_password_again", FLAGGED},
     {"shell/shell.c", "run_hostname", ONLY_SAVES},
+    {"ssh/hostkey.c", "hostkey_get", "no command: without it there is no SSH server"},
     {"ssh/group_cmd.c", "group_add", FLAGGED},
     {"ssh/group_cmd.c", "group_del", ONLY_SAVES},
     {"ssh/group_cmd.c", "group_change", "group join saves first; group leave holds until the restart"},
@@ -564,11 +567,13 @@ static int visit_savers(const char *path, const struct stat *st, int type, struc
     size_t len = strlen(path);
     const char *rel = path + strlen(SRC_DIR) + 1;
     if (type != FTW_F || len < 2 || strcmp(path + len - 2, ".c") ||
-        !strcmp(rel, "core/settings.c") || !strcmp(rel, "core/featstore.c"))
+        !strcmp(rel, "core/settings.c"))
         return 0;
     static const char *const calls[] = {
         "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
-        "settings_take_away(", "settings_make_owner(", "certstore_pin(", "featstore_change(",
+        "settings_take_away(", "settings_make_owner(", "certstore_pin(",
+        "settings_identity_change(", "settings_network_change(", "settings_network_replace(",
+        "settings_console_set_password(",
     };
     char *code = code_of(path);
     CHECK(code != NULL);

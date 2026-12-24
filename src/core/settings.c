@@ -198,6 +198,12 @@ const char *settings_network_may_save(void) {
     return may_save(&network_rec, false);
 }
 
+const char *settings_unread(unsigned id) {
+    const setstore_t *s = record(id);
+    // Without an owner the others are nobody's.
+    return !s || (s != &identity_rec && !has_owner(&me)) ? NULL : record_may_save(s, false);
+}
+
 const char *settings_setup_begin(void) {
     replacing = true;
     const char *why = settings_may_save();

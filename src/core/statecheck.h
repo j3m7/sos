@@ -132,14 +132,12 @@ typedef struct {
 
 void statecheck_judge_failcount(const statecheck_failcount_t *f, health_result_t *out);
 
-// --- hostkey: the stored host key against the one sshd serves ---------------------------------
+// --- hostkey: is there one, and does sshd serve it --------------------------------------------
 
 typedef struct {
     bool have_owner;                    // settings_has_owner_secret()
     bool have_key;                      // a host key is in use
     bool gave_up;                       // none, for a reason that lasts until a reboot
-    bool unsealed;                      // in use as a plain record (no root secret, open board)
-    bool page_matches;                  // the stored page's digest is the one taken when loaded
     const char *fingerprint;            // sshd's, "SHA256:..." (NULL: sshd not started)
 } statecheck_hostkey_t;
 

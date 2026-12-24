@@ -33,7 +33,6 @@
 
 #include "core/consoleonly.h"
 #include "core/failflash.h"
-#include "core/keysector.h"
 #include "core/heaptag.h"
 #include "core/logfile.h"
 #include "core/otpread.h"
@@ -300,9 +299,6 @@ void statecheck_board_dump(health_print_fn print, void *arg) {
     dump_root(print, arg);
     dump_otp(print, arg);
     dump_failcount(print, arg);
-    static const char *const retired[] = {"erased", "zeroed", "HOLDS DATA"};
-    dump(print, arg, "keys: retired page 1 (old SD device key, #409): %s",
-         retired[keysector_retired_state()]);
     hostkey_check_dump(print, arg);
 #if SOS_HAVE_FILES
     card_check_dump(print, arg);

@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Persistent device configuration: Wi-Fi network and power saving, hostname, users, trusted SSH
-// public keys (each listed for one or more users), time sync, approved TLS roots.
-//
-// Stored as one record in two alternating flash slots (A/B), sealed on the device (see "storage"
-// below; the format is docs/design/config-format.md). Each save goes to the slot not
-// holding the current record, with a higher sequence number; loading picks the valid record with
-// the highest sequence number, so a power cut during a save leaves the previous version in place.
-// Storage is reached through config_store_t so the logic runs (and is tested) without flash.
+// The board's configuration: Wi-Fi networks and power saving, hostname, users, trusted SSH public
+// keys (each listed for one or more users), time sync, approved TLS roots, and the checks of what is
+// typed for them. It is stored as the settings record "system" (core/setrecords.c).
 //
 // Pure C: no Pico SDK or wolfSSL dependency.
 
@@ -18,8 +13,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-#include "core/sealer.h"
 
 #define CONFIG_SSID_MAX      32     // 802.11 SSID limit
 #define CONFIG_PASSWORD_MAX  63     // WPA2 passphrase limit
@@ -94,9 +87,6 @@
 #define CONFIG_GLITCH_DETECTOR_OFF     9
 #define CONFIG_GLITCH_DETECTOR_MAX     9
 #define CONFIG_GLITCH_DEFAULT_MODE     4        // armed at sensitivity 3
-// Room for fields from newer firmware this firmware carries without knowing them (carry[]).
-#define CONFIG_CARRY_MAX 1024
-// Saved Wi-Fi networks: the first and up to four others.
 #define CONFIG_WIFI_EXTRA 4
 #define CONFIG_WIFI_NETS  (1 + CONFIG_WIFI_EXTRA)
 
@@ -131,8 +121,8 @@ typedef struct {
     char password[CONFIG_PASSWORD_MAX + 1];
 } config_wifi_net_t;
 
-// The configuration as the firmware uses it. Since schema 11 nothing stores this struct as it
-// is (records hold its fields, config_tlv.c), so fields may be added, moved or changed here.
+// The configuration as the firmware uses it. Nothing stores this struct as it is, so fields may be
+// added, moved or changed here, each with a row in core/setrecords.c.
 typedef struct {
     // The saved Wi-Fi networks, in the order they are preferred: wifi[0] is the first (empty
     // SSID = no network configured). Used entries come first. Edit them with the
@@ -165,23 +155,8 @@ typedef struct {
     // Two capital letters (ISO 3166, e.g. "US"): the radio rules to follow. Empty = the chip's
     // worldwide set, which is allowed everywhere but may perform worse.
     char wifi_country[4];
-    // The owner secret: random bytes that tie the SD cards this board encrypts to this
-    // configuration (files/cardkey.h). All zero = none yet. It exists only in a sealed record:
-    // a plain record never carries one (it's zeroed on load and on a plain save), so a
-    // configuration that arrives plain gets a new owner. Erasing the configuration destroys it.
-    // Never shown, logged or exported.
-    uint8_t owner_secret[CONFIG_OWNER_SECRET_LEN];
-    // The console password, as its verifier (core/pwverify.h): the password is asked for
-    // before the console takes any command. console_iterations 0 = no password set. Like the
-    // owner secret these three exist only in a sealed record (zeroed when a plain record
-    // loads, never written plain): the verifier is keyed with a key from the board's root
-    // secret, so nothing outside the board can make one.
-    uint32_t console_iterations;
-    uint8_t console_salt[CONFIG_CONSOLE_SALT_LEN];
-    uint8_t console_verifier[CONFIG_CONSOLE_VERIFIER_LEN];
-    // The other way round: only in a plain record. The provisioning tool puts the console
-    // password to set here; the board turns it into the verifier when it seals the record,
-    // and it is never written sealed (zeroed before sealing). Empty = none given.
+    // Only in an unsealed record: the console password to set, from the provisioning tool. The board
+    // turns it into the identity's verifier (core/setrecords.h) and wipes it. Empty = none given.
     char console_password[CONFIG_CONSOLE_PW_MAX + 1];
     // The glitch detector, set up by software at boot (core/glitchdet.h): 0 = the default
     // (armed at the highest sensitivity), 1..4 = armed at sensitivity 0..3 (a trigger resets
@@ -238,19 +213,10 @@ typedef struct {
     uint8_t sys_clock;
     uint8_t psram_clock;
     uint8_t wifi_clock;
-    // Not in use yet: `httpd on` and the console on the UART are in the feature record until the
-    // settings store of docs/design/settings-store.md takes over (core/setrecords.c).
+    // Start the web server at boot (`httpd on`), and the console on the UART's pins too
+    // (`console uart on`): 1 = on.
     uint8_t httpd_on;
     uint8_t console_uart;
-    // Everything above is the configuration. What follows isn't a setting: it is what a
-    // record from newer firmware held that this firmware doesn't know (fields with tags it has
-    // no entry for), carried through load and save unchanged so that newer firmware finds them
-    // again (docs/design/config-format.md §4, option C; design D5). Empty for records this
-    // firmware or older firmware wrote. Never shown; config_defaults() clears it.
-    uint16_t carry_schema;              // that record's schema and min_schema (0: none)
-    uint16_t carry_min_schema;
-    uint16_t carry_len;                 // bytes used in carry[]
-    uint8_t carry[CONFIG_CARRY_MAX];    // the unknown fields, as stored (tag, length, value)
 } sos_config_t;
 
 // The stored setting as glitchdet_start() and glitchdet_apply() take it: 0 = off, 1..4 = armed
@@ -261,205 +227,10 @@ static inline unsigned config_glitch_mode(unsigned stored) {
     return stored >= 1 && stored <= 8 ? stored : CONFIG_GLITCH_DEFAULT_MODE;
 }
 
-// --- storage ------------------------------------------------------------------------------------
-
-#define CONFIG_SLOT_SIZE 4096               // one flash sector per slot
-
-// The schema this firmware reads and writes: what the fields of a record mean
-// (docs/design/config-format.md §3, §4.1). Records are written as format 3 with this schema;
-// older schemas load through the migration chain in config.c. A newer one loads if its
-// min_schema is at most this (its unknown fields carried, see carry[]), else it is kept and not
-// loaded (CONFIG_SLOT_NEWER). Schema 11: tag-length-value; 12: the same fields without the
-// retired SSH user name (tag 4), which no reader needs (#351 stage 3). A schema 11 reader can
-// still use a schema 12 record: min_schema stays 11. 13: users, and keys that are listed for
-// users (docs/design/users.md §4.3): the meaning of a trusted key changed, so min_schema is 13
-// and older firmware keeps the record and starts unconfigured; a schema 12 record loads with
-// its keys dropped (§4.4). Records from before the field payload (formats 1/2, and format 3
-// schema 10) are not read since stage 5 of #351: bad headers.
-#ifndef SOS_TEST_CONFIG_SCHEMA_BUMP
-#define CONFIG_SCHEMA 13
-// The oldest schema a reader must understand to use what this firmware writes: 13, the first
-// with users (a reader that doesn't know them must not use the keys).
-#define CONFIG_SCHEMA_MIN_WRITE 13
-#else
-// TEST BUILDS ONLY (-DSOS_TEST_CONFIG_SCHEMA_BUMP=ON, refused without SOS_TEST_COMMANDS and in
-// release builds): reads and writes schema 14 with min_schema 14, the same fields as 13, so
-// that every normal image sees its records as a newer firmware's (CONFIG_SLOT_NEWER). It exists
-// to put a board in the downgrade-guard state without flashing an image below the board floor
-// (#372).
-#define CONFIG_SCHEMA 14
-#define CONFIG_SCHEMA_MIN_WRITE 14
-#endif
-#define CONFIG_WRITER_LEN 8                 // the writer field: the firmware's commit, cut short
-
-typedef struct {
-    // Contents of slot 0 or 1 (CONFIG_SLOT_SIZE bytes; erased flash reads as 0xff).
-    const uint8_t *(*read)(void *ctx, unsigned slot);
-    // Replace slot 0 or 1 with len bytes of data (len <= CONFIG_SLOT_SIZE). True on success.
-    bool (*write)(void *ctx, unsigned slot, const void *data, size_t len);
-    void *ctx;
-    // How records are sealed (the device: AES-256-GCM under a key derived from the root secret,
-    // core/seal.h). NULL: records are saved plain and sealed ones can't be read (the host
-    // provisioning tool, which has no key).
-    const sealer_t *sealer;
-    // Don't load plain records. For a secured board, where anyone can write the flash over USB
-    // and a plain record would be a way to inject a configuration. An open board loads them
-    // (records from older firmware, provisioning images) and seals them: see config_save().
-    bool refuse_plain;
-    // Who writes: up to CONFIG_WRITER_LEN characters stored in each record's header (the
-    // firmware's commit, "mkconfig"); NULL = none.
-    const char *writer;
-    // UTC seconds now, for the header's saved_at, or 0 if the clock isn't set. NULL = always 0.
-    uint32_t (*now)(void);
-} config_store_t;
-
-// What the newest usable record is.
-enum { CONFIG_STORED_NONE, CONFIG_STORED_PLAIN, CONFIG_STORED_SEALED };
-int config_stored(const config_store_t *store);
-
-// What one slot holds, for the `config` health check and `health state-dump`. It reports the
-// slot's kind, header fields and sequence number ONLY, never the record's contents: a sealed
-// record is opened (with the store's sealer, to know whether it opens) into the buffer loading
-// uses, and wiped there.
-typedef enum {
-    CONFIG_SLOT_EMPTY,          // header all 0xff (erased) or all zero (blanked by config_erase)
-    CONFIG_SLOT_JUNK,           // no magic, and not empty
-    CONFIG_SLOT_BAD_HEADER,     // the magic, with an unknown version or length
-    CONFIG_SLOT_BAD_CRC,
-    CONFIG_SLOT_REFUSED,        // a plain record, CRC right, in a store that refuses them
-    CONFIG_SLOT_UNOPENED,       // sealed, CRC right, doesn't open (or the store has no sealer)
-    CONFIG_SLOT_INVALID,        // opens, but its contents are out of bounds
-    CONFIG_SLOT_PLAIN,          // a plain record this store loads
-    CONFIG_SLOT_SEALED,         // a sealed record this store loads
-    // Intact (CRC right; a sealed one opens) but written by newer firmware, with a schema this
-    // firmware can't read. Not loaded, and never written over except by config_erase()
-    // (`config reset`): docs/design/config-format.md §3.3.
-    CONFIG_SLOT_NEWER,
-} config_slot_kind_t;
-
-typedef struct {
-    config_slot_kind_t kind;
-    // From the header, meaningful from BAD_HEADER on:
-    uint16_t format;            // 3; 1 or 2 for a legacy header (not read: BAD_HEADER)
-    bool sealed;                // the header says sealed
-    // The header's length: format 3, the bytes stored after the header (sealed: with the nonce
-    // and tag); legacy, the configuration's bytes.
-    uint16_t length;
-    uint16_t schema;            // format 3 only (else 0)
-    uint16_t min_schema;        // format 3 only (else 0)
-    char writer[CONFIG_WRITER_LEN + 1];     // format 3 only (else empty); NUL-terminated
-    uint32_t saved_at;          // format 3 only: UTC seconds, 0 = clock not set
-    uint32_t seq;               // meaningful from BAD_CRC on
-} config_slot_info_t;
-
-void config_slot_info(const config_store_t *store, unsigned slot, config_slot_info_t *out);
-
-// The slot config_load() takes, from the two slots' info: a plain record before a sealed one
-// whatever the sequence numbers (see config_load), else the higher sequence number. -1: none.
-int config_in_use(const config_slot_info_t info[2]);
-
-// "empty", "bad CRC", "sealed", ...
-const char *config_slot_kind_name(config_slot_kind_t kind);
-
-// True if a slot holds a record from newer firmware (CONFIG_SLOT_NEWER); *out (if not NULL)
-// gets that slot's info (the first such slot).
-bool config_newer_present(const config_store_t *store, config_slot_info_t *out);
-
-// True if the record config_load() takes was written with an older schema (below CONFIG_SCHEMA)
-// and saving it again would go to the other slot:
-// settings_init() then saves it again at once, so it is stored as this firmware writes and the
-// old record stays beside it (design D3, §3.4). False when the other slot holds a record from
-// newer firmware: that save would replace the old record in place, its only copy older images
-// can read, so it isn't made at boot.
-// (A record that is only plain, or has no owner secret, is still saved at boot by
-// settings_init(): those saves are needed, in place or not.)
-bool config_needs_upgrade(const config_store_t *store);
-
-// Is sd_card_detect's stored value usable: 0 (not wired), or a GPIO plus one that exists and
-// that isn't one of SOS's fixed pins (core/pins.h: pins_reserved())? Out of it: invalid at save,
-// repaired to 0 at load.
-bool config_sd_card_detect_ok(unsigned stored);
-// The write-grouping fields: each unset (0) or within its range (CONFIG_EXT4_GROUP_*).
-bool config_ext4_group_ok(const sos_config_t *c);
 bool config_clocks_ok(const sos_config_t *c);     // sys_clock, psram_clock, wifi_clock, sd_clock
 
 // Defaults: hostname "sos", no Wi-Fi, no keys.
 void config_defaults(sos_config_t *cfg);
-
-// Load the current record: the valid one with the highest sequence number, except that a
-// plain record a store accepts comes before a sealed one whatever the numbers (it was written
-// after the sealing: by older firmware after a downgrade, or by provisioning). Returns false (and leaves *cfg as defaults) if neither slot
-// holds one. *seq, if not NULL, receives the record's sequence number.
-bool config_load(const config_store_t *store, sos_config_t *cfg, uint32_t *seq);
-
-// config_load(), and *repaired (if not NULL) gets which fields of the loaded record were
-// replaced by their defaults, as CONFIG_REPAIRED_* bits (0 if none, and when false is returned).
-// A field is replaced when setup and mkconfig would refuse its value (config_check_*): an empty
-// or invalid hostname becomes "sos". The rest of the record loads as stored. Fields where empty is a valid value (Wi-Fi SSID and passphrase, NTP server,
-// country) are not touched here.
-#define CONFIG_REPAIRED_HOSTNAME 0x1u
-// A schema 11 record: some other field held a value out of its bounds (or of the wrong size)
-// and loads as its default; the rest loads as stored (design D6).
-#define CONFIG_REPAIRED_FIELDS   0x4u
-bool config_load_repaired(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
-                          unsigned *repaired);
-
-// What loading left out of a record, for the boot log. A user or a key entry that is bad is
-// dropped by itself (and CONFIG_REPAIRED_FIELDS is set); the keys of a record from before users
-// are dropped whole, each counted in old_keys, since nothing says whom they were for
-// (docs/design/users.md §4.4).
-typedef struct {
-    unsigned repaired;          // CONFIG_REPAIRED_* bits, as config_load_repaired()
-    unsigned old_keys;          // trusted keys of a schema 12 (or older) record, dropped
-    unsigned bad_users;         // user entries dropped: a bad or taken name or uid
-    unsigned bad_keys;          // key entries dropped: malformed, twice, or left with no user
-    unsigned bad_key_users;     // uids dropped from keys because no such user exists
-    unsigned bad_groups;        // group entries dropped: a bad or taken name, or a gid that isn't free
-    unsigned bad_group_members; // uids dropped from groups because no such user exists
-} config_dropped_t;
-
-// config_load_repaired(), and *dropped (if not NULL) says what was left out of the record.
-bool config_load_dropped(const config_store_t *store, sos_config_t *cfg, uint32_t *seq,
-                         config_dropped_t *dropped);
-
-// Save cfg to the slot not holding the newest valid record, as format 3, schema CONFIG_SCHEMA.
-// Returns false, writing nothing, if cfg's contents are out of bounds (config_check_* and the
-// field limits), and false if the write failed or the written record doesn't read back as
-// valid; the previous record is then still in place. With a sealer the record is sealed, and once it's
-// stored a plain record in the other slot is erased, so a configuration that arrived plain
-// doesn't stay readable.
-// A slot holding a record from newer firmware (CONFIG_SLOT_NEWER) is never written: the save
-// goes to the other slot even if that replaces the record in use there, and with both slots
-// holding one it is refused (false; config_newer_present() says why).
-bool config_save(const config_store_t *store, const sos_config_t *cfg);
-
-// config_save(), first giving cfg an owner secret if it has none, `random` is given (fills len
-// bytes, true on success) and the store seals (only a sealed record holds one). If the save fails, a secret made here is wiped from cfg again:
-// cfg never holds an owner secret that isn't stored, so "the configuration has an owner secret"
-// means "a saved record holds it" (#372). *made (if not NULL) is true only when a new secret
-// was made AND stored. If the random source fails, the configuration is saved without one (as
-// before: a setting change isn't refused for it); *made stays false.
-bool config_save_new_owner(const config_store_t *store, sos_config_t *cfg,
-                           bool (*random)(void *ctx, uint8_t *out, size_t len), void *ctx,
-                           bool *made);
-
-// Erase a slot that has a plain record's header but isn't a record this store loads (damaged,
-// or any plain record in a store that refuses them), while the other slot holds the
-// configuration sealed: it may still hold a password. A plain record the store does load is the
-// current configuration and is left for config_save() to seal. Nothing to do without a
-// sealer. False if a slot with a plain record's header is still there afterwards.
-bool config_scrub_plain(const config_store_t *store);
-
-// True if a slot holds a sealed record, intact as stored (its CRC is right), that this store
-// can't open: sealed under another root secret, or changed since. Such a record counts as no
-// record and is not erased automatically; this is for saying so.
-bool config_sealed_unopened(const config_store_t *store);
-
-// Erase both records (factory reset), records from newer firmware included: the next load
-// returns defaults. In one decisive write (#411): the empty configuration is saved above every
-// record first, so a power cut at any later point leaves it or nothing, never the configuration
-// being reset; then both slots are blanked.
-bool config_erase(const config_store_t *store);
 
 // --- validation and editing -------------------------------------------------------------------
 

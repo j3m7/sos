@@ -82,6 +82,8 @@ const char *settings_identity_change(settings_identity_fn fn, void *arg);
 const char *settings_network_change(settings_network_fn fn, void *arg);
 const char *settings_network_replace(settings_network_fn fn, void *arg);
 const char *settings_network_may_save(void);
+// NULL if this record (core/setrecords.h) was read, or was never saved; else why it isn't in use.
+const char *settings_unread(unsigned id);
 
 // Around `setup`, which may replace damaged settings: settings_may_save(), for that.
 const char *settings_setup_begin(void);

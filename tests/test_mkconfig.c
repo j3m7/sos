@@ -185,7 +185,6 @@ TEST(console_password_line) {
     CHECK(!strcmp(cfg.console_password, "open sesame 123"));
     CHECK(load_back(&cfg, &back));
     CHECK(!strcmp(back.console_password, "open sesame 123"));
-    CHECK_EQ(back.console_iterations, 0);               // no verifier: the tool can't make one
     const char *err = parse("wifi_ssid = net\nconsole_password = short\n", &cfg);
     CHECK(err != NULL && strstr(err, "line 2") != NULL);
     // Without the line there's no password in the record.

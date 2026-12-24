@@ -375,15 +375,7 @@ void statecheck_judge_hostkey(const statecheck_hostkey_t *h, health_result_t *ou
             result(out, HEALTH_SKIP, "no host key asked for yet");
         return;
     }
-    const char *fp = h->fingerprint ? h->fingerprint : "sshd not started";
-    // The FAIL is for a page that changed without hostkey.c writing it.
-    if (!h->page_matches)
-        result(out, HEALTH_FAIL, "stored record changed since loaded; sshd serves the key in RAM");
-    else if (h->unsealed)
-        // No root secret, or sealing a plain key failed (#524): the log says which.
-        result(out, HEALTH_WARN, "stored unsealed; %s", fp);
-    else
-        result(out, HEALTH_PASS, "sealed, as loaded; %s", fp);
+    result(out, HEALTH_PASS, "%s", h->fingerprint ? h->fingerprint : "sshd not started");
 }
 
 // --- card ------------------------------------------------------------------------------------

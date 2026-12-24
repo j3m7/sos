@@ -1902,7 +1902,11 @@ static int console_check_step(void) {
 // must not be open because of that: it stays locked, with only the commands that deal with it.
 static const char *console_no_keys(void) {
     if (rootsource_ok())
-        return NULL;
+        // There is a password, or there may be: nobody gets in as if there were none.
+        return settings_persistent() && settings_record(SETREC_IDENTITY, NULL) == SETREC_UNTRIED
+                   ? "the saved settings couldn't be opened, the console password among them.\n"
+                     "`health` shows the checks' results, `reboot` tries again."
+                   : NULL;
     // A fresh open board whose root secret a failed health check refused (core/health.h): the
     // root-secret advice would send whoever is here the wrong way. Once the check passes, a
     // reboot makes the secret as usual. Only that refusal: a host key refused on a board whose
@@ -2018,7 +2022,9 @@ static const char *setup_change(sos_config_t *cfg, void *arg) {
 static void setup_finish(shell_t *sh) {
     const sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
+    settings_setup_begin();
     const char *why = settings_change(setup_change, NULL);  // saves also if nothing was typed
+    settings_setup_end();
     memset(&setup_state, 0, sizeof(setup_state));
     if (shell_change_failed(sh, why))
         return;
@@ -2038,7 +2044,10 @@ static void on_setup_key(shell_t *sh, char *answer, void *arg) {
         setup_cancelled(sh);
         return;
     }
-    if (*answer && !key_add_line(sh, answer, "root")) {
+    settings_setup_begin();
+    bool added = !*answer || key_add_line(sh, answer, "root");
+    settings_setup_end();
+    if (!added) {
         shell_ask(sh, "Public key to trust (empty to skip): ", false, on_setup_key, NULL);
         return;                                 // try again
     }
@@ -2113,9 +2122,7 @@ static void ask_new_password(shell_t *sh, void (*then)(shell_t *sh)) {
     shell_ask(sh, "New console password (8 to 64 characters): ", true, on_new_password, NULL);
 }
 
-static const char *password_change(sos_config_t *cfg, void *arg) {
-    return settings_console_set_password(cfg, arg);
-}
+static void setup_network(shell_t *sh);
 
 static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     (void)arg;
@@ -2133,7 +2140,10 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
         ask_new_password(sh, then);
         return;
     }
-    const char *err = settings_change(password_change, new_password);
+    if (then == setup_network)
+        settings_setup_begin();
+    const char *err = settings_console_set_password(new_password);
+    settings_setup_end();
     wipe_text(new_password, sizeof(new_password));
     if (err) {
         shell_eprintf(sh, "not set: %s\n", err);
@@ -2194,11 +2204,14 @@ static void cmd_passwd(shell_t *sh) {
         ask_new_password(sh, NULL);
 }
 
-static void setup_network(shell_t *sh);
-
 static void cmd_setup(shell_t *sh) {
     // Asked here, not by a flag: a board's first use comes here without the shell.
-    if (!shell_require_console(sh) || shell_change_failed(sh, settings_may_save()))
+    if (!shell_require_console(sh))
+        return;
+    // What setup saves may replace damaged settings: so asked here, and around each of its saves.
+    const char *no = settings_setup_begin();
+    settings_setup_end();
+    if (shell_change_failed(sh, no))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.

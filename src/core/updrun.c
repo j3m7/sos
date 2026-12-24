@@ -20,7 +20,6 @@
 #include "core/flashslot.h"
 #include "core/health.h"
 #include "core/heaptag.h"
-#include "core/keysector.h"
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/resetwhy.h"
@@ -270,7 +269,6 @@ const char *updrun_keep(const char *how) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "update: SOS %s is kept (%s)", sos_version, how);
     settings_after_trial();
     hostkey_after_trial();
-    keysector_scrub_retired();
     return NULL;
 }
 

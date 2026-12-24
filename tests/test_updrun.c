@@ -136,7 +136,6 @@ setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
 }
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
-bool keysector_scrub_retired(void) { CHECK(!holding); after++; return true; }
 bool wifi_up(void) { return joined; }
 bool sshd_running(void) { return listening; }
 unsigned health_count(void) { return 2; }
@@ -242,7 +241,7 @@ TEST(kept_after_a_minute) {
         CHECK(on_trial && !buys && !after);
         CHECK(!loop_until(61));
         CHECK(!on_trial && !holding && buys == 1 && wdog_on);
-        CHECK_EQ(after, 3);
+        CHECK_EQ(after, 2);
         CHECK_EQ(rec().outcome, UPDTRIAL_KEPT);
         CHECK(whole(to));                                   // the flag clear, all else as it was
         CHECK_MEM(fake_flash + UPDRUN_FIRST_OFFSET, image[from == SLOT_B], 4096);

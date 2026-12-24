@@ -140,7 +140,7 @@ ${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 \
     -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_LUA=0 -DSOS_HAVE_MAIL=0 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
-    "$root/src/core/config_tlv.c" "$root/src/core/setrec.c" "$root/src/core/settab.c" \
+    "$root/src/core/setrec.c" "$root/src/core/settab.c" \
     "$root/src/core/setrecords.c" "$root/src/core/pins.c" \
     "$root/src/time/timeconv.c" "$root/src/core/sensors.c" "$root/src/time/tzbundle.c" \
     "$root/src/time/tzrule.c" "$root/tools/host/hostsha256.c" "$root/src/tls/certbundle.c" \
