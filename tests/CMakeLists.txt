@@ -3119,6 +3119,53 @@ sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
 sos_split_test(stage_ext4 test_stage_ext4 replace_cuts=replace_survives_a_cut_anywhere)
 
+# A mount whole, from src/files/sdcard.c to the bytes on the SPI, by the time it takes with a card
+# that has failed or is slow (tests/sd_mount/test_sd_mount.c). The driver as in the Release build:
+# NDEBUG, and its debug lines compiled in for sdstat.c's counters. Its `<< 24` of a byte with the top
+# bit set, the OCR's in every started card, is upstream's: that one check of UBSan is off.
+if (TARGET wolfcrypt_host)
+    set(SD_MOUNT_DRIVER ${SDCARD_SPI_C} ${SDCARD_DIR}/sd_driver/SPI/sd_spi.c
+        ${SDCARD_DIR}/sd_driver/sd_card.c ${SDCARD_DIR}/sd_driver/sd_timeouts.c
+        ${SDCARD_DIR}/src/crc.c)
+    set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
+        "-w;-funsigned-char")
+    add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
+        ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
+        ${SOS_ROOT}/src/core/countcheck.c ${SOS_ROOT}/src/fs/ext4_card.c ${SD_MOUNT_DRIVER})
+    target_include_directories(test_sd_mount PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+        ${SOS_ROOT}/src)
+    target_include_directories(test_sd_mount SYSTEM PRIVATE ${SDCARD_DIR}/include
+        ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
+    target_link_libraries(test_sd_mount PRIVATE sos_ext4_host wolfcrypt_host)
+    target_compile_definitions(test_sd_mount PRIVATE NDEBUG USE_DBG_PRINTF=1 SOS_WATCHDOG_MS=8000)
+    target_compile_options(test_sd_mount PRIVATE -funsigned-char -fno-sanitize=shift)
+    foreach(case a_good_card_mounts_in_milliseconds
+        an_encrypted_card_mounts_in_milliseconds
+        no_data_at_boot
+        no_data_at_the_retry_is_quiet_and_a_later_one_mounts
+        an_encrypted_card_is_known_again_once_it_answers
+        no_data_when_put_in
+        sector_0_of_a_plain_card
+        sector_0_of_an_encrypted_card
+        no_data_and_no_stop
+        busy_for_good_after_a_read
+        do_held_low_from_the_start
+        no_answer_at_all
+        everything_1900_ms_late
+        everything_300_ms_late_mounts
+        a_long_recovery_is_not_cut
+        a_long_recovery_with_stalls_is_not_cut
+        the_card_dies_in_the_owners_step
+        a_job_on_the_volume_of_a_failed_card_is_refused_in_time
+        a_raw_job_on_a_failed_card_begins_in_time
+        another_card_put_in_after_a_failed_one_mounts
+        a_recovery_that_meets_a_bad_block)
+        add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
+    endforeach()
+endif()
+
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_two_failures_" "^fs_ext4_cuts_staged_"
