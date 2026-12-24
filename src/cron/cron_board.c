@@ -23,9 +23,9 @@
 #include "time/timesync.h"
 #include "time/tzrule.h"
 #include "time/tzshow.h"
+#include "native/native.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_lang.h"
-#include "native/native.h"
 #include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL

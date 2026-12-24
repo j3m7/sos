@@ -38,8 +38,8 @@
 #endif
 #include "ssh/detach.h"
 #include "ssh/ssh_login.h"
-#if SOS_HAVE_LUA
 #include "native/native.h"
+#if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
 #if SOS_HAVE_MAIL

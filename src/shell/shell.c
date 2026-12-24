@@ -101,12 +101,12 @@
 #include "files/unzip.h"
 #include "man/man.h"
 #endif
+#include "native/native.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_fp.h"
 #include "lua/lua_lang.h"
 #include "lua/lua_mem.h"
 #include "script/script_bridge.h"
-#include "native/native.h"
 #include "script/script_host.h"
 #endif
 #include "net/fetch.h"

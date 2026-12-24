@@ -24,8 +24,8 @@
 #include "files/files.h"
 #include "files/sdcard.h"
 #endif
-#if SOS_HAVE_LUA
 #include "native/native.h"
+#if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
 

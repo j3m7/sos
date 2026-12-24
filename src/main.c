@@ -70,9 +70,9 @@
 #if SOS_HAVE_MAIL
 #include "mail/mailkey.h"
 #endif
+#include "native/native.h"
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
-#include "native/native.h"
 #include "script/script_host.h"
 #endif
 #include "net/netrand.h"
