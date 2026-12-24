@@ -293,7 +293,8 @@ TEST(what_is_newer_and_what_is_damage) {
     CHECK_EQ(one(sys, 1, "\xe8\3bob", 5, true), SETTAB_NEWER);
     CHECK_EQ(one(sys, 4, "\1k\0\xe8\3", 5, true), SETTAB_NEWER);
     CHECK_EQ(one(sys, 4, "\1k\0\0\0", 5, true), SETTAB_OK);                 // root's
-    CHECK_EQ(one(sys, 4, "\1k\0", 3, true), SETTAB_DAMAGED);
+    CHECK_EQ(one(sys, 4, "\1k\0", 3, true), SETTAB_NEWER);                   // no user's
+    CHECK_EQ(one(sys, 4, "\1k\0\0", 4, true), SETTAB_DAMAGED);
     CHECK_EQ(one(sys, 4, "\xffk\0\0\0", 5, true), SETTAB_DAMAGED);
     CHECK_EQ(one(sys, 6, "\4home", 5, true), SETTAB_OK);
     CHECK_EQ(one(sys, 6, "\5home", 5, true), SETTAB_DAMAGED);
@@ -307,7 +308,7 @@ TEST(what_is_newer_and_what_is_damage) {
     static const struct { uint8_t at, to; settab_result_t r; } changes[] = {
         {0, 3, SETTAB_NEWER}, {1, FW_WHATS, SETTAB_NEWER}, {9, FW_INTERFACES, SETTAB_NEWER},
         {2, 0, SETTAB_DAMAGED}, {8, 33, SETTAB_DAMAGED}, {7, 1, SETTAB_DAMAGED},
-        {11, 1, SETTAB_DAMAGED}};
+        {10, 1, SETTAB_NEWER}, {11, 1, SETTAB_NEWER}, {1, FW_SSH, SETTAB_NEWER}};
     for (size_t i = 0; i < sizeof(changes) / sizeof(changes[0]); i++) {
         memcpy(v, rule, 12);
         v[changes[i].at] = changes[i].to;
@@ -318,13 +319,90 @@ TEST(what_is_newer_and_what_is_damage) {
     CHECK_EQ(one(net, 2, "\2\1", 2, true), SETTAB_NEWER);
     CHECK_EQ(one(net, 2, "\0\1\1\0\0\0\0\0\0\0", 10, true), SETTAB_NEWER);  // five of four
     CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\0\0\0\0", 10, true), SETTAB_OK);     // all into the tunnel
-    CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\1\0\0\0", 10, true), SETTAB_DAMAGED);
+    CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\1\0\0\0", 10, true), SETTAB_NEWER);
+    CHECK_EQ(one(net, 3, "\0\0\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 20, true),
+             SETTAB_DAMAGED);                                               // the same twice
     CHECK_EQ(one(net, 3, "\0\0\0\0\0\2\0\0\0\0", 10, true), SETTAB_NEWER);
     CHECK_EQ(one(net, 3, "\x0a\0\0\1\x08\1\0\0\0\0", 10, true), SETTAB_DAMAGED);
     CHECK_EQ(one(net, 13, "\x0a\0\0\0\x08", 5, true), SETTAB_OK);
     CHECK_EQ(one(net, 13, "\x0a\0\0\0\x21", 5, true), SETTAB_DAMAGED);
     CHECK_EQ(one(net, 14, "\xe0\0\0\1", 4, true), SETTAB_DAMAGED);
     CHECK_EQ(one(net, 14, "\1\1\1\1", 4, true), SETTAB_OK);
+}
+
+// Encode what is full, and give it one more element (ARRAY) or entry (LIST) than this firmware takes.
+TEST(one_too_many) {
+    for (size_t t = 1; t < TABLES; t++)
+        for (size_t i = 0; i < tables[t]->count; i++) {
+            const settab_field_t *f = &tables[t]->fields[i];
+            static uint8_t many[256 * 12];
+            if (f->kind == SETTAB_ARRAY) {
+                memset(many, 0, sizeof(many));
+                CHECK_EQ(one(tables[t], f->tag, many, (size_t)(f->max + 1) * f->size, true),
+                         SETTAB_NEWER);
+            } else if (f->kind == SETTAB_LIST) {
+                memset(&a, 0, sizeof(a));
+                fill_system(&a.system);
+                CHECK(encode(tables[t], true));
+                size_t n = f->put(&a, 0, many);
+                CHECK(setrec_add(list, &len, sizeof(list), f->tag, many, n));
+                uint16_t tag;
+                CHECK_EQ(settab_decode(tables[t], list, len, true, &b, &tag), SETTAB_NEWER);
+                CHECK_EQ(tag, f->tag);
+                memset(many, 'x', sizeof(many));                // and one that is too long
+                CHECK_EQ(one(tables[t], f->tag, many, f->longest + 1u, true), SETTAB_NEWER);
+            }
+        }
+    uint16_t tag;
+    len = 0;
+    setrec_add(list, &len, sizeof(list), 5, "key", 3);
+    setrec_add(list, &len, sizeof(list), 5, "key", 3);
+    CHECK_EQ(settab_decode(&settings_identity_table, list, len, true, &b, &tag), SETTAB_DAMAGED);
+}
+
+// Nothing secret is taken from an unsealed record, or written to one.
+TEST(secrets_are_sealed) {
+    static const uint8_t v[SETTAB_ENTRY_MAX] = {1};
+    for (size_t t = 0; t < TABLES; t++)
+        for (size_t i = 0; i < tables[t]->count; i++) {
+            const settab_field_t *f = &tables[t]->fields[i];
+            size_t n = f->kind == SETTAB_LIST ? f->longest : f->size;
+            if (f->flags & SETTAB_SECRET)
+                CHECK_EQ(one(tables[t], f->tag, v, n, false), SETTAB_DAMAGED);
+        }
+}
+
+TEST(the_password_verifier) {
+    static const uint32_t at[] = {CONFIG_CONSOLE_ITERATIONS_MIN - 1, CONFIG_CONSOLE_ITERATIONS_MIN,
+                                  CONFIG_CONSOLE_ITERATIONS_MAX, CONFIG_CONSOLE_ITERATIONS_MAX + 1};
+    for (unsigned i = 0; i < 4; i++) {
+        memset(&a, 0, sizeof(a));
+        a.identity.console_iterations = at[i];
+        a.identity.console_salt[3] = a.identity.console_verifier[5] = 1;
+        CHECK_EQ(comes_back(&settings_identity_table, true), i == 1 || i == 2);
+    }
+    for (unsigned i = 0; i < 256; i++) {            // the system clock's two halves
+        uint8_t v = (uint8_t)i;
+        unsigned place = i & 15, proven = i >> 4;
+        CHECK_EQ(one(&settings_system_table, 31, &v, 1, true),
+                 !i || (place >= 1 && place <= CONFIG_SYS_CLOCK_LAST && proven <= 2) ? SETTAB_OK
+                                                                                    : SETTAB_NEWER);
+    }
+}
+
+// A name that is refused today where names are typed loads: the list of such words may grow.
+TEST(a_word_reserved_later) {
+    static const char *const names[] = {"nobody", "ssh2", "cron"};
+    for (unsigned i = 0; i < 3; i++) {
+        memset(&a, 0, sizeof(a));
+        user(&a.system, 0, names[i]);
+        CHECK(config_check_username(names[i]) != NULL);
+        CHECK(comes_back(&settings_system_table, true));
+    }
+    user(&a.system, 0, "root");
+    CHECK(!comes_back(&settings_system_table, true));
+    user(&a.system, 0, "Ann");
+    CHECK(!comes_back(&settings_system_table, true));
 }
 
 TEST(lists_of_fields) {
@@ -387,5 +465,7 @@ TEST(the_format_is_fixed) {
 
 TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(numbers_at_their_bounds); RUN(everything_at_its_longest);
-          RUN(what_is_newer_and_what_is_damage); RUN(lists_of_fields);
+          RUN(what_is_newer_and_what_is_damage); RUN(one_too_many);
+          RUN(secrets_are_sealed); RUN(the_password_verifier); RUN(a_word_reserved_later);
+          RUN(lists_of_fields);
           RUN(optional_fields_are_kept); RUN(the_format_is_fixed);)

@@ -13,7 +13,8 @@
 // The rules of the format, for every table:
 //   - A tag is never used again for something else, and never changes its type or length. A field
 //     no longer used stays in the table as SETTAB_RETIRED: it is read past and not written.
-//   - Bounds only ever get wider, and are the same in every build. What depends on the board or on
+//   - Bounds only ever get wider, and are the same in every build: the check functions of the rows
+//     and of together() too. A record that was good must never become "newer" by an update. What depends on the board or on
 //     other settings is checked where the value is used.
 //   - A field older firmware may ignore has SETREC_TAG_OPTIONAL in its tag. Anything else it
 //     doesn't know makes the whole record "newer" there.
@@ -83,7 +84,8 @@ typedef struct {
 } settab_t;
 
 // The list of a record into its struct, all of it. Not SETTAB_OK: *rec is zeroed, and *tag (may be
-// NULL) says which field, 0 if it is about several. Nothing is left out or put right silently.
+// NULL) says which field, 0 if it is about several. Nothing is left out or put right silently. With
+// something newer in it, how the other fields fit together isn't judged.
 settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len, bool sealed,
                               void *rec, uint16_t *tag);
 
@@ -91,7 +93,7 @@ settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len
 settab_result_t settab_check(const settab_t *t, const void *rec, uint16_t *tag);
 
 // The struct as a list. was: the list stored before (NULL: none): what it has that may be ignored
-// and isn't known here is kept. False if it doesn't fit in cap; *len is then 0.
+// and isn't known here is kept. False if it doesn't fit in cap: *len is then 0, and list zeroed.
 bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_t *was,
                    size_t was_len, uint8_t *list, size_t cap, size_t *len);
 

@@ -120,6 +120,8 @@ static settab_result_t take(const settab_field_t *f, const setrec_field_t *in, u
                             uint8_t *rec) {
     uint8_t *at = rec + f->offset;
     if (f->kind == SETTAB_LIST) {
+        if (n && f->max == 1)
+            return SETTAB_DAMAGED;
         if (n >= (unsigned)f->max || in->len > f->longest)
             return SETTAB_NEWER;
         return f->get(rec, n, in->value, in->len);
@@ -166,7 +168,7 @@ settab_result_t settab_decode(const settab_t *t, const uint8_t *list, size_t len
     memset(rec, 0, t->size);
     if (!setrec_list_ok(list, len))
         worst = SETTAB_DAMAGED;
-    // To the end even after something newer: damage further on is still damage.
+    // To the end even after something newer: a malformed field further on is still damage.
     while (worst != SETTAB_DAMAGED && setrec_next(list, len, &pos, &in)) {
         const settab_field_t *f = find(t, in.tag);
         if (!f)
@@ -243,8 +245,12 @@ bool settab_encode(const settab_t *t, const void *rec, bool sealed, const uint8_
     while (ok && was && setrec_next(was, was_len, &pos, &f))
         if ((f.tag & SETREC_TAG_OPTIONAL) && !find(t, f.tag))
             ok = setrec_add(list, len, cap, f.tag, f.value, f.len);
-    if (!ok)
+    if (!ok) {                                      // it may hold a key
+        volatile uint8_t *p = list;
+        for (size_t i = 0; i < cap; i++)
+            p[i] = 0;
         *len = 0;
+    }
     return ok;
 }
 

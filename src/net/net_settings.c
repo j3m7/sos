@@ -23,12 +23,18 @@ static bool subnet(const uint8_t *at, unsigned prefix) {
     return prefix <= 32 && (prefix == 32 || !(address(at) & (UINT32_MAX >> prefix)));
 }
 
+// A rule with something in a place that has none today, its two spare bytes or the number of a kind
+// that takes none, is newer firmware's.
 static settab_result_t rules_ok(const uint8_t *v, size_t len) {
     fw_set_t s = {0};
-    for (size_t i = 0; i < len; i += FW_RULE_LEN)
-        if (v[i] > FW_ALLOW || v[i + 1] >= FW_WHATS ||
-            (v[i + 9] >= FW_INTERFACES && v[i + 9] != FW_ANY_INTERFACE))
+    for (size_t i = 0; i < len; i += FW_RULE_LEN) {
+        const uint8_t *r = v + i;
+        bool number = r[1] == FW_ICMP_TYPE || r[1] == FW_PROTOCOL || r[1] == FW_TCP_PORT ||
+                      r[1] == FW_UDP_PORT;
+        if (r[0] > FW_ALLOW || r[1] >= FW_WHATS || r[10] || r[11] ||
+            (!number && (r[2] || r[3])) || (r[9] >= FW_INTERFACES && r[9] != FW_ANY_INTERFACE))
             return SETTAB_NEWER;
+    }
     return fw_rules_load(&s, v, len) ? SETTAB_OK : SETTAB_DAMAGED;
 }
 
@@ -46,9 +52,10 @@ static settab_result_t policies_ok(const uint8_t *v, size_t len) {
 static settab_result_t routes_ok(const uint8_t *v, size_t len) {
     for (size_t i = 0; i < len; i += 10) {
         const uint8_t *r = v + i;
-        if (r[5] != NET_ROUTE_WIFI && r[5] != NET_ROUTE_WG && r[5] != NET_ROUTE_UNREACHABLE)
+        if ((r[5] != NET_ROUTE_WIFI && r[5] != NET_ROUTE_WG && r[5] != NET_ROUTE_UNREACHABLE) ||
+            (r[5] != NET_ROUTE_WIFI && address(r + 6)))         // a gateway there: newer
             return SETTAB_NEWER;
-        if (!subnet(r, r[4]) || (r[5] != NET_ROUTE_WIFI && address(r + 6)))
+        if (!subnet(r, r[4]))
             return SETTAB_DAMAGED;
         for (size_t j = 0; j < i; j += 10)
             if (!memcmp(v + j, r, 5))

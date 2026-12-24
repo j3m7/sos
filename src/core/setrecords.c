@@ -165,11 +165,11 @@ static settab_result_t key_get(void *rec, unsigned n, const uint8_t *v, size_t l
     config_key_t *k = &c->keys[n];
     size_t blob = len ? v[0] : 0;
     size_t comment = len > 1 + blob ? v[1 + blob] : 0;
-    if (!blob || len < 2 + blob + comment + 2 || (len - 2 - blob - comment) % 2 ||
+    if (!blob || len < 2 + blob + comment || (len - 2 - blob - comment) % 2 ||
         memchr(v + 2 + blob, 0, comment))
         return SETTAB_DAMAGED;
     size_t uids = (len - 2 - blob - comment) / 2;
-    if (blob > CONFIG_KEY_BLOB_MAX || comment > CONFIG_KEY_COMMENT_MAX ||
+    if (blob > CONFIG_KEY_BLOB_MAX || comment > CONFIG_KEY_COMMENT_MAX || !uids ||
         uids > CONFIG_KEY_USERS_MAX)
         return SETTAB_NEWER;
     k->len = (uint16_t)blob;
@@ -229,6 +229,7 @@ static const settab_field_t system_fields[] = {
      .longest = 1 + CONFIG_SSID_MAX + CONFIG_PASSWORD_MAX, .get = wifi_get, .put = wifi_put},
     {.tag = 7, .kind = SETTAB_TEXT, SYS(wifi_country), .text = config_check_country},
     {.tag = 8, ONOFF, SYS(wifi_powersave)},
+    // Empty: CONFIG_DEFAULT_HOSTNAME, which whoever loads the record puts there.
     {.tag = 9, .kind = SETTAB_TEXT, SYS(hostname), .text = config_check_hostname},
     {.tag = 10, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, SYS(dns_servers)},
     {.tag = 11, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, SYS(ip_addr)},
