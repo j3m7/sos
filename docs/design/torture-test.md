@@ -3,7 +3,7 @@
 Status (2026-12-24): **a design; nothing of it is built.** It came out of a conversation with
 the user about how little the boards are stressed today. §2 has what the user decided there:
 every decision in it was put to the user and answered. One independent review against the code
-is folded in (2026-12-24, four rounds): it changed §4 and §5 most, where the first draft had the
+is folded in (2026-12-24, five rounds, the last a pass): it changed §4 and §5 most, where the first draft had the
 sessions, the shared slots and several limits wrong. §13 lists what is still not checked.
 
 ## 1. The goal, and what is not in it
@@ -137,8 +137,9 @@ Some limits are only found from the right state:
 - **the sessions.** With root's held and a worker in every other, one more connection is
   refused before any login, as "all N SSH sessions are in use", which isn't counted below. With
   a session free, a user past the users' share is refused as a failed login (the client's
-  "Permission denied"), with "the last session is kept for root" in the log, where the monitor
-  reads it. That one is counted below.
+  "Permission denied"), with "the last session is kept for root" in the log. That one is
+  counted below. It happens only while root holds no session, so this try is made at the
+  start, before the monitor logs in, and the monitor reads the log's line once it has.
 
 **Two figures the harness does carry,** because finding them by trying costs a lockout or half
 an hour: the rule about failed connections below, and the 30 minutes an idle detached shell is
