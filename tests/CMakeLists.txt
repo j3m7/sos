@@ -410,6 +410,11 @@ add_test(NAME pin_cmd_plus2 COMMAND test_pin_cmd_plus2)
 add_executable(test_question test_question.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c)
 target_include_directories(test_question PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME question COMMAND test_question)
+
+# src/core/siphash.h: known answers
+add_executable(test_siphash test_siphash.c)
+target_include_directories(test_siphash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME siphash COMMAND test_siphash)
 add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)

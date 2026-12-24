@@ -2516,6 +2516,29 @@ static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *con
     return n + end;
 }
 
+// Two names that a hash without a key may take for one: each is its own, so the file that was
+// there before the run stays without -f.
+TEST(xf_tells_a_made_path_from_another) {
+    setup();
+    static uint8_t a[16 * 1024];
+    card_add("/notes.txt", false, "mine\n", 5);
+    size_t n = 0;
+    static const char *const names[] = {"b4s4lyuaxl22c4", "notes.txt"};
+    for (int i = 0; i < 2; i++) {
+        n += tarw_header(a + n, names[i], false, 1, 1700000000);
+        memset(a + n, 0, 512);
+        a[n] = 'x';
+        n += 512;
+    }
+    size_t end = (size_t)tarw_end(n);
+    memset(a + n, 0, end);
+    card_add("/m.tar", false, a, n + end);
+    run("tar xf /m.tar -C /");
+    CHECK_HAS("notes.txt: exists (-f replaces it)\n");
+    CHECK(card_text("/notes.txt", "mine\n"));
+    CHECK(card_text("/b4s4lyuaxl22c4", "x"));
+}
+
 // Past one block (512 hashes) and the next, a repeated name is still known, whichever block
 // remembers the first one; a name differing only in case is another file.
 TEST(xf_remembers_paths_across_blocks) {
@@ -2979,6 +3002,7 @@ TEST_MAIN(
     RUN(xf_dates_directories_when_stopped);
     RUN(xf_dates_a_directory_whose_entry_comes_after_its_files);
     RUN(xf_dates_a_directory_listed_twice_by_its_later_entry);
+    RUN(xf_tells_a_made_path_from_another);
     RUN(xf_remembers_paths_across_blocks);
     RUN(xf_remembers_at_most_the_boards_default);
     RUN(xf_remembers_what_the_heap_allows);
