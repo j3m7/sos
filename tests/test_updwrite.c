@@ -213,8 +213,18 @@ TEST(written_whole) {
         }
 }
 
+// Whether the power went during `f`. In a function of its own, so that the loops around it keep
+// their variables over the longjmp().
+static __attribute__((noinline)) bool power_went(updwrite_result_t (*f)(void), updwrite_result_t *r) {
+    if (setjmp(power))
+        return true;
+    *r = f();
+    return false;
+}
+
 // The power goes at every page, cleanly or in the middle of it.
 TEST(power_cut_anywhere) {
+    updwrite_result_t r;
     for (unsigned d = 0; d < DEFS; d++)
         for (int half = 0; half < 2; half++) {
             setup(defs[d], 1);
@@ -225,10 +235,7 @@ TEST(power_cut_anywhere) {
                 setup(defs[d], 1);
                 cut = at;
                 torn = half;
-                if (!setjmp(power)) {
-                    run();
-                    CHECK(false);
-                }
+                CHECK(power_went(run, &r));
                 if (at >= 1 || half)
                     CHECK(!starts());
                 cut = -1;                       // and the next try makes it good
@@ -268,6 +275,7 @@ static void setup_back(uint32_t at, bool erased) {
 }
 
 TEST(back_with_the_power_cut_anywhere) {
+    updwrite_result_t r;
     for (unsigned d = 0; d < DEFS; d += 2)
         for (int erased = 0; erased < 2; erased++) {
             setup_back(defs[d], erased);
@@ -280,10 +288,7 @@ TEST(back_with_the_power_cut_anywhere) {
                     setup_back(defs[d], erased);
                     cut = at;
                     torn = half;
-                    if (!setjmp(power)) {
-                        run_back();
-                        CHECK(false);
-                    }
+                    CHECK(power_went(run_back, &r));
                     // What starts now is whole, and on trial or as it was before.
                     if (starts())
                         CHECK(!memcmp(slot, img, len) || !memcmp(slot, want, len));
@@ -292,8 +297,8 @@ TEST(back_with_the_power_cut_anywhere) {
                         memcpy(then, slot, sizeof(slot));
                         ops_done = 0;
                         cut = again;
-                        if (!setjmp(power)) {
-                            CHECK_EQ(run_back(), UPDWRITE_DONE);        // fewer writes than that
+                        if (!power_went(run_back, &r)) {
+                            CHECK_EQ(r, UPDWRITE_DONE);                 // fewer writes than that
                             CHECK_MEM(slot, want, SLOT);
                         }
                         cut = -1;

@@ -75,6 +75,8 @@ static uint8_t *flag_of(slot_id_t s) {
     uint32_t block = updimg_last_block(fake_flash + base(s), SLOT_SIZE);
     return block ? fake_flash + base(s) + block + UPDIMG_FLAG_IN : NULL;
 }
+static uint8_t flag(slot_id_t s) { const uint8_t *p = flag_of(s); return p ? *p : 0xff; }
+static void set_flag(slot_id_t s, uint8_t to) { uint8_t *p = flag_of(s); CHECK(p); if (p) *p = to; }
 static int rom_buy(uint8_t *buffer, uint32_t size) {
     CHECK(!xip && size == FLASH_SECTOR_SIZE && buffer);
     buys++;
@@ -83,7 +85,7 @@ static int rom_buy(uint8_t *buffer, uint32_t size) {
     if (rom == ROM_REFUSES || !pending)
         return -4;
     uint32_t sector = (uint32_t)(flag_of(running) - fake_flash) / FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE;
-    *flag_of(running) &= 0x7f;
+    set_flag(running, flag(running) & 0x7f);
     if (rom == ROM_SECTOR_ERASED)
         memset(fake_flash + sector, 0xff, FLASH_SECTOR_SIZE);
     if (rom == ROM_RIGHT && running == SLOT_B)
@@ -101,7 +103,7 @@ bool rom_get_boot_info(boot_info_t *info) { info->tbyb_and_update_info = pending
 // A normal start: slot A's image wins, and none on trial starts.
 static slot_id_t rom_picks(void) {
     for (slot_id_t s = SLOT_A; s <= SLOT_B; s++)
-        if (flag_of(s) && !(*flag_of(s) & UPDIMG_FLAG))
+        if (!(flag(s) & UPDIMG_FLAG))
             return s;
     return SLOT_NONE;
 }
@@ -155,7 +157,7 @@ void log_msg(int pri, const char *fmt, ...) {
 static void boot(slot_id_t slot) {
     running = slot ? slot : rom_picks();
     CHECK(running != SLOT_NONE);
-    pending = flag_of(running) && (*flag_of(running) & UPDIMG_FLAG);
+    pending = flag_of(running) && (flag(running) & UPDIMG_FLAG);
     on_trial = damaged = holding = false;
     flag_at = 0;
     loop_from_us = try_again_us = 0;
@@ -174,7 +176,7 @@ static void fill(slot_id_t s, uint32_t at, bool trial) {
     memset(image[s == SLOT_B], 0xff, sizeof(image[0]));
     memcpy(image[s == SLOT_B], img, len);
     if (trial)
-        *flag_of(s) |= UPDIMG_FLAG;
+        set_flag(s, flag(s) | UPDIMG_FLAG);
 }
 
 // `from` runs, and has installed an image into the other slot.
