@@ -3085,7 +3085,8 @@ sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
-    add_executable(test_wg_if test_wg_if.c ${SOS_ROOT}/src/net/wg_if.c
+    # The test includes wg_if.c, to see that keys are gone.
+    add_executable(test_wg_if test_wg_if.c
         ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/core/heaptag.c)
     # wolfcrypt_host's user_settings.h before the firmware's, which lwip_host's config/ brings.
     target_include_directories(test_wg_if BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg
