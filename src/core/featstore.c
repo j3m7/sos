@@ -100,7 +100,7 @@ static const char *save(const uint8_t *list, size_t len) {
     // Sealing is new encrypted data, as for the configuration (core/settings.c).
     if (health_gate(HEALTH_GATE_CRYPTO))
         return "a health check failed (see `health`)";
-    size_t work_len = FEATREC_HEADER + len + SEALER_OVERHEAD;
+    size_t work_len = FEATREC_WORK(len);
     uint8_t *work = heap_alloc_reserved(HEAP_NET, work_len);
     if (!work)
         return "not enough free memory";
