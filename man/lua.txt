@@ -6,8 +6,6 @@ SYNOPSIS
     lua [-p | -s] [-m <size>] -e <code>
     lua [-p | -s] [-m <size>]
     lua [-p | -s] [-m <size>] -b <file> [<arg>...]
-    lua ps
-    lua stop    (the script's starter, root)
     <command> | lua <file>
     <command> | lua -e <code>
 
@@ -39,20 +37,16 @@ DESCRIPTION
     global table arg, with arg[1], arg[2], ... the words and arg[0] the
     script's own path (absolute). Always strings; a quoted word arrives
     whole and a pattern as typed (lua count.lua *.csv gives '*.csv').
-    'lua ps' shows them, up to 60 characters. Without any, arg has only
+    'core1' shows them, up to 60 characters. Without any, arg has only
     arg[0]; 'lua -e' and the prompt have no arg.
 
     'lua -b <file>' runs a script in the background with no shell: its output
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
-    rest counted as dropped), and its end is logged. 'lua ps' shows the
-    running script, 'lua stop' stops it wherever it runs. Every user sees that
-    a script runs and who started it; its path and arguments are shown only
-    to whoever started it, and to root, and so is 'lua stop': another user's
-    script is refused. A stopped script's last output has a second to reach
-    its shell; if that shell's client isn't reading, it is lost. If the card has
-    /var/lua/autorun.lua it starts in the background a few seconds after boot,
-    except after a crash or watchdog reset (then start it by hand). Use
-    'lua ./ps' to run a file called ps, or one whose name starts with '-'.
+    rest counted as dropped), and its end is logged. 'core1' shows the running
+    script, 'core1 stop' stops it wherever it runs ('man core1'). If the card
+    has /var/lua/autorun.lua it starts in the background a few seconds after
+    boot, except after a crash or watchdog reset (then start it by hand). Use
+    'lua ./-x' to run a file whose name starts with '-', here -x.
 
     A script runs by its name ('man intro'): a file in /home/<you>/bin or
     /var/bin, marked to run ('chmod +x'), whose first line is
@@ -89,7 +83,7 @@ DESCRIPTION
     /sys/bin/lua' ('man group'), and only root and the members of dev may
     start Lua from then on. Anyone else is refused: 'lua: not allowed (ls -l
     /sys/bin/lua)'. A change of membership counts at the next start, and a
-    script that is running keeps running ('lua stop' ends it). A script root
+    script that is running keeps running ('core1 stop' ends it). A script root
     starts runs as "nobody", but it is root who starts it and root passes
     (while at least one execute bit is set: 'chmod 0600' on the gate keeps
     root out too, the boot script and root's tasks with it). A user's
@@ -193,7 +187,7 @@ DESCRIPTION
 
     -m <size> sets the limit for this run: a number of bytes, or of KB or MB
     with K or M after it (lua -m 512K big.lua), from 16K to 8M. Any user may
-    give it; it is not saved. 'lua ps' shows the limit, and
+    give it; it is not saved. 'core1' shows the limit, and
     sos.mem().script.limit gives it to the script. The autorun script runs
     with the default; a cron task takes the options on its line (man cron).
 
@@ -209,7 +203,7 @@ DESCRIPTION
     If the C code under a script crashes there, which is a bug in SOS, only the
     script ends ('lua: big.lua stopped: bad memory access at 0x...'); 'dmesg'
     has the details, and 'health' warns until the next boot. A script that
-    ignores Ctrl-C or 'lua stop' for 10 s is cut off. On a Pico 2 W a crash
+    ignores Ctrl-C or 'core1 stop' for 10 s is cut off. On a Pico 2 W a crash
     resets the board, and such a script runs until its call returns.
 
     PSRAM is slower: a script runs slower in it, and while it runs the rest
@@ -222,4 +216,4 @@ DESCRIPTION
     Full details: docs/lua.md in the repository.
 
 SEE ALSO
-    intro, sh, group, chmod, dmesg, logger, http, mem, health
+    intro, core1, sh, group, chmod, dmesg, logger, http, mem, health

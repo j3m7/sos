@@ -97,7 +97,7 @@ void cron_port_shell_gone(shell_t *sh);
 // (another script runs, not enough memory, -p without PSRAM, a build without Lua). Its state by
 // handle; a stop asked for ends it at a later poll.
 enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
-// The script runs as uid (name, for `lua ps`): its credential by docs/design/permissions.md §8's
+// The script runs as uid (name, for `core1`): its credential by docs/design/permissions.md §8's
 // mapping (root's is "nobody"'s), and starting from `cwd`.
 const char *cron_port_lua_start(const char *path, const char *tag, const lua_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle);

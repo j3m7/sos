@@ -19,7 +19,7 @@
 // gets neither (§8, §8.1). A script a user or root starts by hand is not one.
 bool lua_started_by_schedule_or_boot(const shell_t *sh);
 
-// May `sh` stop the running script, or see its path and arguments in `lua ps`: whoever started
+// May `sh` stop the running script, or see its path and arguments in `core1`: whoever started
 // it (`starter` is the uid recorded at its start), and root. That one is running, and whose, is
 // shown to everyone.
 bool lua_may_control(const shell_t *sh, uint16_t starter);

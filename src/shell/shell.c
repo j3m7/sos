@@ -8,6 +8,7 @@
 #include "shell/console_hold.h"
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
+#include "shell/core1_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
 
@@ -418,9 +419,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
-#if SOS_HAVE_LUA
-    shell_printf(sh, "lua ps | lua stop the running script / stop it\n");
-#endif
+    shell_printf(sh, "core1 [stop]      what runs on core 1 (a script, a card job) / stop it\n");
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
@@ -3048,7 +3047,7 @@ static const shell_word_t lua_pm_words[] = {W("-e"), END};
 #define LUA_SIZES(next)                                                                         \
     (const shell_word_t[]) {                                                                    \
         {"128K", next, LUA_FILE_FLAGS}, {"512K", next, LUA_FILE_FLAGS},                         \
-            {"2M", next, LUA_FILE_FLAGS}, {"8M", next, LUA_FILE_FLAGS}, END                     \
+            {"2M", next, LUA_FILE_FLAGS}, {"4M", next, LUA_FILE_FLAGS}, END                     \
     }
 static const shell_word_t lua_p_words[] = {
     W("-e"),
@@ -3068,10 +3067,9 @@ static const shell_word_t lua_words[] = {W("-e"),
 #endif
                                          {"-p", lua_p_words, LUA_FILE_FLAGS},
                                          {"-m", LUA_SIZES(lua_m_words), 0},
-                                         W("ps"),
-                                         W("stop"),
                                          END};
 #endif
+static const shell_word_t core1_words[] = {W("stop"), END};
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
@@ -3131,6 +3129,7 @@ static const shell_cmd_t commands[] = {
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"clocks", clocks_command, NULL, clocks_words, 0},
+    {"core1", NULL, core1_command, core1_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
