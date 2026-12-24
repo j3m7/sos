@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#include "net/fw_in.h"
+
+#include <string.h>
+
+#include "lwip/dhcp.h"
+#include "lwip/icmp.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/ip4.h"
+#include "lwip/netif.h"
+#include "lwip/pbuf.h"
+#include "lwip/priv/tcp_priv.h"
+#include "lwip/prot/dhcp.h"
+#include "lwip/prot/iana.h"
+#include "lwip/stats.h"
+#include "lwip/sys.h"
+#include "lwip/udp.h"
+
+#define IP_LEN              20u
+#define QUOTE               (IP_LEN + 8u)   // what an ICMP error quotes
+#define CODE_PROHIBITED     13u             // "communication administratively prohibited"
+
+static fw_set_t set = {.open = {[FW_WIFI] = true, [FW_WG] = true}};
+static fw_limit_t limits[FW_INTERFACES];
+static fw_in_stats_t stats[FW_INTERFACES];
+static bool (*pings)(uint16_t id, uint32_t to);
+
+void fw_in_use(const fw_set_t *s) {
+    set = *s;
+}
+
+void fw_in_pings(bool (*ours)(uint16_t id, uint32_t to)) {
+    pings = ours;
+}
+
+fw_in_stats_t fw_in_stats(unsigned interface) {
+    return interface < FW_INTERFACES ? stats[interface] : (fw_in_stats_t){0};
+}
+
+// FW_INTERFACES: none the filter knows.
+static unsigned number_of(const struct netif *n) {
+    if (n->flags & NETIF_FLAG_ETHARP)
+        return FW_WIFI;
+    return n->name[0] == 'w' && n->name[1] == 'g' ? FW_WG : FW_INTERFACES;
+}
+
+// --- the addresses ------------------------------------------------------------------------------
+
+// May a packet on inp come from there?
+static bool source_ok(const ip4_addr_t *from, const struct netif *inp) {
+    if (ip4_addr_isbroadcast(from, inp) || ip4_addr_ismulticast(from) ||    // 0.0.0.0 too
+        ip4_addr_isloopback(from) || ip4_addr_eq(from, netif_ip4_addr(inp)))
+        return false;
+    // Nor from another interface's network: the answer would go there.
+    const struct netif *n;
+    NETIF_FOREACH(n) {
+        if (n != inp && !ip4_addr_isany(netif_ip4_addr(n)) &&
+            ip4_addr_net_eq(from, netif_ip4_addr(n), netif_ip4_netmask(n)))
+            return false;
+    }
+    return true;
+}
+
+// Has it a DHCP client that is running? One that was stopped for a fixed address stays there.
+static bool asks_dhcp(const struct netif *n) {
+    const struct dhcp *d = netif_dhcp_data(n);
+    return d && d->state != DHCP_STATE_OFF;
+}
+
+// --- what answers the board (docs/design/firewall.md §2) ----------------------------------------
+
+static bool on_netif(uint8_t bound_to, const struct netif *inp) {
+    return bound_to == NETIF_NO_INDEX || bound_to == netif_get_index(inp);
+}
+
+static bool is(const ip_addr_t *a, uint32_t ip) {
+    return ip_2_ip4(a)->addr == lwip_htonl(ip);
+}
+
+static bool any_or(const ip_addr_t *a, uint32_t ip) {
+    return ip_addr_isany(a) || is(a, ip);
+}
+
+static bool has_connection(const struct tcp_pcb *list, const fw_packet_t *p,
+                           const struct netif *inp) {
+    for (const struct tcp_pcb *c = list; c; c = c->next)
+        if (c->remote_port == p->from_port && c->local_port == p->to_port &&
+            is(&c->remote_ip, p->from) && is(&c->local_ip, p->to) && on_netif(c->netif_idx, inp))
+            return true;
+    return false;
+}
+
+static fw_socket_t tcp_socket(const fw_packet_t *p, const struct netif *inp) {
+    if ((p->tcp_flags & (FW_TCP_SYN | FW_TCP_ACK)) != FW_TCP_SYN &&
+        (has_connection(tcp_active_pcbs, p, inp) || has_connection(tcp_tw_pcbs, p, inp)))
+        return FW_ANSWERS;
+    for (const struct tcp_pcb_listen *l = tcp_listen_pcbs.listen_pcbs; l; l = l->next)
+        if (l->local_port == p->to_port && any_or(&l->local_ip, p->to) &&
+            on_netif(l->netif_idx, inp))
+            return FW_LISTENS;
+    return FW_NO_SOCKET;
+}
+
+static fw_socket_t udp_socket(const fw_packet_t *p, const struct netif *inp, bool for_us) {
+    for (const struct udp_pcb *u = udp_pcbs; u; u = u->next)
+        if (u->local_port == p->to_port && (!for_us || any_or(&u->local_ip, p->to)) &&
+            on_netif(u->netif_idx, inp) &&
+            (!(u->flags & UDP_FLAGS_CONNECTED) ||
+             (u->remote_port == p->from_port && any_or(&u->remote_ip, p->from))))
+            return FW_ANSWERS;
+    return FW_NO_SOCKET;
+}
+
+static fw_socket_t find_socket(const fw_packet_t *p, const struct netif *inp, bool for_us) {
+    switch (p->protocol) {
+    case FW_TCP:
+        return tcp_socket(p, inp);
+    case FW_UDP:
+        return udp_socket(p, inp, for_us);
+    case FW_ICMP:
+        if (!for_us || !pings)
+            return FW_NO_SOCKET;
+        if (p->icmp_type == FW_ECHO_REPLY)
+            return pings(p->icmp_id, 0) ? FW_ANSWERS : FW_NO_SOCKET;
+        return p->quotes_echo && p->quoted_from == p->to && pings(p->quoted_id, p->quoted_to)
+                   ? FW_ANSWERS : FW_NO_SOCKET;
+    default:
+        return FW_NO_SOCKET;
+    }
+}
+
+// --- refusals -----------------------------------------------------------------------------------
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+// The reset lwIP answers with where there is no connection (tcp_input()). fw_read() has seen that
+// all of TCP's header is there.
+static void send_reset(const fw_packet_t *p, const uint8_t *head, struct netif *inp) {
+    const uint8_t *t = head + IP_LEN;
+    uint32_t len = p->len - IP_LEN - (t[12] >> 4) * 4u + !!(p->tcp_flags & FW_TCP_SYN) +
+                   !!(p->tcp_flags & FW_TCP_FIN);
+    ip_addr_t us, them;
+    ip_addr_set_ip4_u32(&us, lwip_htonl(p->to));
+    ip_addr_set_ip4_u32(&them, lwip_htonl(p->from));
+    tcp_rst_netif(inp, get32(t + 8), get32(t + 4) + len, &us, &them, p->to_port, p->from_port);
+}
+
+// "Unreachable", out of the interface the packet came in on. lwIP's own (icmp_dest_unreach()) takes
+// the route to the sender instead.
+static void send_unreachable(const fw_packet_t *p, const uint8_t *head, uint8_t code,
+                             struct netif *inp) {
+    uint16_t quote = p->len < QUOTE ? p->len : QUOTE;
+    struct pbuf *q = pbuf_alloc(PBUF_IP, (uint16_t)(8 + quote), PBUF_RAM);
+    if (!q)
+        return;
+    uint8_t *b = q->payload;                // PBUF_RAM: one piece
+    memset(b, 0, 8);
+    b[0] = FW_UNREACHABLE;
+    b[1] = code;
+    memcpy(b + 8, head, quote);
+    uint16_t sum = inet_chksum(b, q->len);
+    memcpy(b + 2, &sum, 2);
+    ip4_addr_t to = {lwip_htonl(p->from)};
+    MIB2_STATS_INC(mib2.icmpoutmsgs);
+    ip4_output_if(q, netif_ip4_addr(inp), &to, ICMP_TTL, 0, IP_PROTO_ICMP, inp);
+    pbuf_free(q);
+}
+
+// --- all of it ----------------------------------------------------------------------------------
+
+static bool drop(struct pbuf *p) {
+    MIB2_STATS_INC(mib2.ipindiscards);
+    pbuf_free(p);
+    return false;
+}
+
+bool fw_in(struct pbuf *p, struct netif *inp) {
+    unsigned i = number_of(inp);
+    if (i >= FW_INTERFACES)
+        return drop(p);
+    uint8_t head[FW_HEAD];
+    fw_packet_t pkt;
+    size_t have = pbuf_copy_partial(p, head, sizeof(head), 0);
+    if (!fw_read(&pkt, (uint8_t)i, head, have, p->tot_len)) {
+        stats[i].dropped++;
+        return drop(p);
+    }
+    // The DHCP server speaks before we have the network's address, or while we still have another
+    // network's.
+    if (pkt.protocol == FW_UDP && pkt.to_port == LWIP_IANA_PORT_DHCP_CLIENT &&
+        pkt.from_port == LWIP_IANA_PORT_DHCP_SERVER && asks_dhcp(inp))
+        return true;
+    // lwIP takes a packet for any interface's address from any of them. Here each has only its own:
+    // nobody on Wi-Fi is to reach the tunnel's, and the other way round.
+    ip4_addr_t from = {lwip_htonl(pkt.from)}, to = {lwip_htonl(pkt.to)};
+    bool for_us = !ip4_addr_isany_val(to) && ip4_addr_eq(&to, netif_ip4_addr(inp));
+    if (!source_ok(&from, inp) ||
+        (!for_us && !ip4_addr_isbroadcast(&to, inp) && !ip4_addr_ismulticast(&to))) {
+        stats[i].dropped++;
+        return drop(p);
+    }
+    int rule;
+    fw_action_t a = fw_decide(&set, &limits[i], &pkt, find_socket(&pkt, inp, for_us), for_us,
+                              sys_now(), &rule);
+    switch (a) {
+    case FW_TAKE:
+        return true;
+    case FW_SILENT:
+        stats[i].dropped++;
+        return drop(p);
+    case FW_LIMITED:
+        stats[i].limited++;
+        return drop(p);
+    case FW_RESET:
+        send_reset(&pkt, head, inp);
+        break;
+    case FW_NO_PORT:
+        send_unreachable(&pkt, head, ICMP_DUR_PORT, inp);
+        break;
+    case FW_NO_PROTOCOL:
+        send_unreachable(&pkt, head, ICMP_DUR_PROTO, inp);
+        break;
+    case FW_PROHIBITED:
+        send_unreachable(&pkt, head, CODE_PROHIBITED, inp);
+        break;
+    }
+    stats[i].refused++;
+    return drop(p);
+}
