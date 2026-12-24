@@ -159,7 +159,7 @@ D-2d-1), moves to targets the caller found in this sync's LIST (names through
 Move targets are kept by index in `<state>/<account>/folders`, parsed strictly
 (`mail_targets_parse()`).
 
-`mail_change_undelete()` (the mail reader's `u`) sets a DELETE record's state back to 0, so the
+`mail_change_undelete()` (the mail reader's `u`) sets a DELETE or MOVE record's state back to 0, so the
 next sync downloads the message again (email-sync.md §6a). A `mail_change_t` with `uidvalidity`
 set refuses a flag, delete, move or undelete if the folder was reset since.
 
@@ -240,18 +240,42 @@ pointed at it with `mailbox_retarget()`. A sync of another shell's, or cron's, i
 list's step compares it with the count at its last such read and reads the state again as after
 its own `$`, once no job, question, typed prompt or running search is in the way. With a message
 open the list has no step, so it is read when the message closes. `tell_new()` then says how many
-messages are new, once the bottom line is free, counted from the last one told of. `s` asks for a
-folder in the bottom row (`list_ask()`, the last answer to start from), then `mail_move_run()`
-with the message's UID and the folder's UIDVALIDITY as they were when `s` was pressed, so a list
-that changed meanwhile moves the right message or refuses. The pager's client closes with `s` as
-it does with `d`.
+messages are new, once the bottom line is free, counted from the last one told of. `s` opens
+the folder browser to pick from (`r->pick`); it closes first, giving its memory back, then `move_one()` puts the server's name in the targets
+file and marks the record, both under one hold of the mail lock, with the message's UID and the
+folder's UIDVALIDITY as they were when `s` was pressed, so a list that changed meanwhile moves the
+right message or refuses. There is no login: the sync finds out if the folder has gone, and the
+record waits. Without a saved folder list `s` asks for the name in the bottom row (`list_ask()`) and
+runs `mail_move_run()`, which logs in to check it. The pager's client closes with `s` as it does
+with `d`. A moved message stays a row (dim, `M`) until a sync has sent the move; the sync's index
+pass keeps the summary of a deleted or moved record for that long.
 
 `c` opens the folder browser (`browse.c`) as a list view on top. Enter there calls `switch_to()`,
 which points the open mailbox at the folder (`mailbox_retarget()`, nothing allocated) and starts
 the reader's own notes afresh; the browser then closes, with `$` as its result when the folder is
 to be synced. A folder the list doesn't name goes by its name as shown, only if that finds it and
-no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too.
+no other; `$` in it is refused, and in one the server no longer has, `d`, `s`, `N` and `F` too: asked again under the
+mail lock right before each change (`no_change_now()`), as another shell's sync may have saved a new
+list since.
 `h` opens a page of the keys, over the list or a message.
+
+`t` and `T` tag messages: the mailbox keeps the UIDs (`mailbox_tag()`), over a reload, until the
+folder is reset or another is opened. `;` and `d`, `u`, `N`, `F` or `s` is `mail_many_*()` (`change.c`):
+the state read once, every record marked and saved once, then a file renamed or removed a pass of
+the list, then for flags the names saved. The reader holds the mail lock and the card for its length,
+and `many_end()` gives both back however it ends; with the card out or another one in, nothing more
+is written. The one-message changes are the same code with one UID. `mail_rec_file()` finds a file
+whose change was cut before its record had the new name.
+
+`l` limits the list to the messages that match (`limit.c` has the words, pure). The mailbox keeps the
+UIDs that did and makes rows of those only (`mailbox_limit_*()`), so a row stays whatever becomes of
+its flags, over a reload, and `mailbox_find()` finds only what is shown. What is about the folder and
+not the list asks for it all: the tags (`mailbox_here()`), the count of new messages
+(`mailbox_newer()`). Text is looked for in the index, 64 messages a pass of the list
+(`JOB_LIMIT`, `limit_step()`): no lock, no hold on the card, and not while a frame is part out or a
+search runs, as it takes the summary cache. A sync's end looks again and keeps the cursor's message
+a row, so that no other one comes under it; whatever stops a look shows
+every message.
 
 `r`, `g` and `m` write. `r` and `g` (the list's, or the pager's, which closes first so the stack
 stays within four views) are `mail_reply_make()` by UID under the capture: its render hands over

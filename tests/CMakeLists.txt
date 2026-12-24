@@ -854,6 +854,13 @@ add_executable(test_history test_history.c ${SOS_ROOT}/src/core/history.c
 target_include_directories(test_history PRIVATE ${SOS_ROOT}/src)
 add_test(NAME history COMMAND test_history)
 
+# src/core/slot.c: which update slot an image runs from, and how far it can be read there.
+add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
+target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
+add_test(NAME slot COMMAND test_slot)
+add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
+
 # src/core/bootkey.c: the key an image is signed with, and its comparison with the boot keys
 # in OTP (the `bootkey` command).
 add_executable(test_bootkey test_bootkey.c ${SOS_ROOT}/src/core/bootkey.c)
@@ -1930,7 +1937,8 @@ add_test(NAME mail_change COMMAND test_mail_change)
 # src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
 # RAM card (and ext4 as its twin), with change.c making the changes it reloads.
 add_executable(test_mailbox test_mailbox.c
-    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
+    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/limit.c
+    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/core/heaptag.c
     ${MAIL_SUMMARY_SOURCES}
@@ -1948,7 +1956,8 @@ add_test(NAME mailbox COMMAND test_mailbox)
 # SMTP servers and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal side
 # (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
 set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/change.c
+    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c
+    ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
@@ -2803,7 +2812,7 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
-target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block)
+target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
 # The two-failure sweep (about 160 s) in three parts, beside the rest (about 70 s).
 sos_split_test(fs_ext4 test_fs_ext4 two_failures_0=two_allocation_failures_0
     two_failures_1=two_allocation_failures_1 two_failures_2=two_allocation_failures_2)

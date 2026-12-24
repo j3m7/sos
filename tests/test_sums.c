@@ -830,6 +830,43 @@ TEST(a_read_error_releases_the_block) {
     CHECK_EQ(fake_sha256.abandoned, 1);
 }
 
+// A list that names nothing to hash, or nothing that is there: however long, a step ends on time.
+TEST(check_of_a_long_list_takes_many_steps) {
+    enum { LINES = 10000 };
+    static char list[LINES * 80];
+    static const struct { const char *line, *args; } kinds[] = {
+        {"# a comment\n", ""},
+        {"\n", ""},
+        {"not a checksum line\n", ""},
+        {"da39a3ee5e6b4b0d3255bfef95601890afd80709  gone.txt\n", "--ignore-missing "},
+    };
+    cancel_at = 0;
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        size_t len = strlen(kinds[k].line);
+        for (unsigned i = 0; i < LINES; i++)
+            memcpy(list + i * len, kinds[k].line, len);
+        fs_mem_reset();
+        fs_init(&fs_mem_backend);
+        CHECK_EQ(fs_mem_put("/list", list, LINES * len), FS_OK);
+        char line[64];
+        snprintf(line, sizeof(line), "sha1sum -c %s/list", kinds[k].args);
+        run(line);
+        CHECK(strstr(err, "no ") != NULL);      // none found, or none verified
+        CHECK(steps > LINES / 40);
+        cancel_at = 3;                          // and Ctrl-C is heard on the way
+        run(line);
+        CHECK(strstr(err, "stopped") != NULL);
+        cancel_at = 0;
+    }
+    memset(list, 'x', sizeof(list));            // one line without an end
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    CHECK_EQ(fs_mem_put("/list", list, sizeof(list)), FS_OK);
+    run("sha1sum -c /list");
+    CHECK(strstr(err, "line 1: too long") != NULL);
+    CHECK(steps > 5);
+}
+
 TEST_MAIN(
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
@@ -863,6 +900,7 @@ TEST_MAIN(
     RUN(check_long_lines_are_said);
     RUN(check_list_from_a_file_name_with_control_characters_is_shown_safely);
     RUN(check_ctrl_c_says_stopped);
+    RUN(check_of_a_long_list_takes_many_steps);
     RUN(check_read_error_of_a_listed_file);
     RUN(the_block_is_used_by_sha256sum_when_free);
     RUN(the_block_is_not_used_for_sha1_or_sha512);

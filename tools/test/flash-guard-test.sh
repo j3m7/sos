@@ -53,7 +53,19 @@ head -c 64 /dev/zero > "$tmp/zeros.bin"
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/picotool" <<FAKE
 #!/usr/bin/env bash
+if [[ \$1 == partition ]]; then
+    [[ \${FAKE_TABLE_FAIL:-} ]] && { echo "ERROR: fake table failure" >&2; exit 1; }
+    [[ \$2 == create && -r \$4 ]] && printf TABLE > "\$5"
+    exit
+fi
+if [[ \$1 == erase || \$1 == reboot ]]; then
+    echo "\$*" >> "$tmp/slot-calls"
+    [[ \${FAKE_STEP_FAIL:-} == "\$1" ]] && { echo "ERROR: fake \$1 failure" >&2; exit 1; }
+    exit 0
+fi
 if [[ \$1 == load ]]; then
+    echo "\$*" >> "$tmp/slot-calls"
+    cp "\$(printf '%s\n' "\$@" | grep -m1 '\.bin\$')" "$tmp/loaded.bin"
     echo "\$*" > "$tmp/load-args"
     "$lock" holder --board bench > "$tmp/load-holder" 2>/dev/null || echo free > "$tmp/load-holder"
     [[ \${FAKE_LOAD_FAIL:-} ]] && { echo "ERROR: fake load failure" >&2; exit 1; }
@@ -484,6 +496,14 @@ tty 0 "slot taken under pat" "a person, the board attached" "${att[@]}" \
 [[ $(cat "$tmp/load-args" 2>/dev/null) == *"--ser $bench"* ]] ||
     { echo "FAIL: attached: the load didn't name the board"; failed=$((failed + 1)); }
 [[ $(held_by) == free ]] || { echo "FAIL: attached: the slot wasn't given back"; failed=$((failed + 1)); }
+# An image for an update slot: the board's slot is given back too, after a failure as well.
+{ cat "$tmp/dev1.bin"; printf 'SOS-UPDATE=pico2_w/adalogger/0\0'; } > "$tmp/dev1-slot.bin"
+tty 0 "slot taken under pat" "a person, an image for an update slot" "${b1[@]}" \
+    -- -w "$tmp/work" "$tmp/dev1-slot.bin"
+[[ $(held_by) == free ]] || { echo "FAIL: update slot: the board wasn't given back"; failed=$((failed + 1)); }
+tty 1 "fake erase failure" "the same, and a step fails" "${b1[@]}" FAKE_STEP_FAIL=erase \
+    -- -w "$tmp/work" "$tmp/dev1-slot.bin"
+[[ $(held_by) == free ]] || { echo "FAIL: a failed step kept the board"; failed=$((failed + 1)); }
 # The slot already the person's (taken by hand): used, and not given back.
 "$lock" take --board bench --who pat --expect 30 --note t >/dev/null
 tty 0 "slot held by pat" "a person who holds it already" "${b1[@]}" -- -w "$tmp/work" "$tmp/dev1.bin"
@@ -614,6 +634,50 @@ check 0 "image built for pimoroni_pico_plus2_w_rp2350" "for real: the right type
 [[ $(cat "$tmp/load-args" 2>/dev/null) == *"--ser $plus"* ]] ||
     { echo "FAIL: the right type didn't load: $(cat "$tmp/load-args" 2>/dev/null)"; failed=$((failed + 1)); }
 rm -f "$tmp/load-args"
+
+# An image that can run from an update slot (it has a SOS-UPDATE record) goes in slot A, after the
+# partition table, and then slot B is blanked; one without goes at the start of flash.
+{ cat "$tmp/key1.bin"; printf 'SOS-UPDATE=pimoroni_pico_plus2_w_rp2350/adalogger/0\0'; } > "$tmp/slot.bin"
+{ cat "$tmp/key1.bin"; printf 'SOS-UPDATE=\0'; } > "$tmp/mark.bin"      # the mark alone, as in code
+slotrun() {     # slotrun <image> [VAR=...]: for real, on the Plus
+    local image=$1; shift
+    rm -f "$tmp/slot-calls" "$tmp/loaded.bin"
+    env -u SOS_FLASH_UNGUARDED XDG_CONFIG_HOME="$tmp/noconfig" SOS_FLASH_SERIAL=$plus \
+        SOS_FLASH_PICOTOOL="$fakepico" PATH="$tmp/bin:$PATH" "$C" \
+        FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 "$@" "$flash" -w "$tmp/work" "$image" 2>&1 < /dev/null
+}
+out=$(slotrun "$tmp/slot.bin"); check 0 "flash guard: signature verified" "a slot image loads" "$out" "$?"
+mapfile -t calls < <(cat "$tmp/slot-calls" 2>/dev/null)
+[[ ${#calls[@]} -eq 3 && ${calls[0]} == "load -v --ignore-partitions "*" -t bin -o 0x10000000 -F --ser $plus" &&
+   ${calls[1]} == "erase -r 0x10410000 0x10411000 -F --ser $plus" &&
+   ${calls[2]} == "reboot --ser $plus" ]] ||
+    { echo "FAIL: a slot image's steps:"; printf '  %s\n' "${calls[@]}"; failed=$((failed + 1)); }
+{ printf TABLE; head -c 65531 /dev/zero | tr '\0' '\377'; cat "$tmp/slot.bin"; } > "$tmp/want.bin"
+cmp "$tmp/want.bin" "$tmp/loaded.bin" ||
+    { echo "FAIL: the table, the blank and the image aren't where they belong"; failed=$((failed + 1)); }
+out=$(slotrun "$tmp/slot.bin" FAKE_TABLE_FAIL=1)
+check 1 "fake table failure" "no partition table" "$out" "$?"
+[[ ! -e $tmp/slot-calls ]] || { echo "FAIL: without a table the board was touched"; failed=$((failed + 1)); }
+# A step that fails ends the run, with the steps after it not done.
+n=1
+for step in load erase reboot; do
+    fail=("FAKE_STEP_FAIL=$step")
+    [[ $step == load ]] && fail=(FAKE_LOAD_FAIL=1)
+    out=$(slotrun "$tmp/slot.bin" "${fail[@]}"); check 1 "fake $step failure" "a failed $step" "$out" "$?"
+    [[ $(wc -l < "$tmp/slot-calls") -eq $n ]] ||
+        { echo "FAIL: after a failed $step: $(cat "$tmp/slot-calls")"; failed=$((failed + 1)); }
+    n=$((n + 1))
+done
+for image in key1 mark; do
+    out=$(slotrun "$tmp/$image.bin"); check 0 "flash guard" "no slot record ($image)" "$out" "$?"
+    if [[ $(cat "$tmp/slot-calls") != "load -v -x "*" -o 0x10000000 -f --ser $plus" ]] ||
+            ! cmp "$tmp/$image.bin" "$tmp/loaded.bin"; then
+        echo "FAIL: $image wasn't loaded as before: $(cat "$tmp/slot-calls")"
+        failed=$((failed + 1))
+    fi
+done
+run 0 "it goes in update slot A" "-n says where it goes" "$C" SOS_FLASH_SERIAL=$plus \
+    FAKE_BOARD=pimoroni_pico_plus2_w_rp2350 -- "$tmp/slot.bin"
 
 # An ELF or a UF2 file is not a .bin: refused before anything is checked or loaded.
 conf "[$board]" "key = $hash1"

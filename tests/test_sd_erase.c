@@ -91,7 +91,9 @@ static void sd_release(sd_card_t *c) {
     (void)c;
 }
 
-static block_dev_err_t stop_wr_tran(sd_card_t *c) {
+static block_dev_err_t stop_open_write(sd_card_t *c) {
+    if (!c->spi_if_p->state.ongoing_mlt_blk_wrt)
+        return SD_BLOCK_DEVICE_ERROR_NONE;
     m.stops++;
     c->spi_if_p->state.ongoing_mlt_blk_wrt = false;
     return SD_BLOCK_DEVICE_ERROR_NONE;

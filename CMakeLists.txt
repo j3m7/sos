@@ -360,10 +360,13 @@ set(SOS_SOURCES
     src/core/selftest.c
     src/core/logger.c
     src/core/bootkey.c
+    src/core/slot.c
+    src/core/slot_board.c
     src/core/otpread.c
     src/core/consoleonly.c
     src/core/consoleonly_board.c
     src/shell/shell.c
+    src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/pin_board.c
@@ -579,6 +582,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mail_send.c
     src/mail/maildir.c
     src/mail/message.c
+    src/mail/limit.c
     src/mail/mailbox.c
     src/mail/mailkey.c
     src/mail/mailpath.c
@@ -1268,7 +1272,8 @@ endif()
 
 # The image must end below the lowest store at the end of flash (src/core/flashlayout.h, #412):
 # checked on the final .bin, after the seal above, and the build fails if it doesn't, deleting
-# the outputs so that nothing too large is left to flash. -DSOS_IMAGE_LIMIT=<bytes> sets
+# the outputs so that nothing too large is left to flash. On a board with update slots
+# (docs/design/ota.md §3) a slot is the limit. -DSOS_IMAGE_LIMIT=<bytes> sets
 # another limit (to try the check).
 set(SOS_IMAGE_LIMIT "" CACHE STRING "Bytes the image may use (empty: up to the flash stores)")
 set(sos_image_limit_arg "")
@@ -1281,6 +1286,7 @@ add_custom_command(TARGET sos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_CURRENT_BINARY_DIR}/sos.bin
             -DFLASH_BYTES=${SOS_FLASH_BYTES}
             -DLAYOUT=${CMAKE_CURRENT_SOURCE_DIR}/src/core/flashlayout.h
+            -DSLOTS=${CMAKE_CURRENT_SOURCE_DIR}/src/core/slot.h
             "-DREMOVE=${sos_outputs}" ${sos_image_limit_arg}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/image-fits.cmake
     COMMENT "Checking the image stays clear of the flash stores (#412)"

@@ -310,9 +310,9 @@ static fs_err_t w_opendir(fs_dir_store_t *d, const fs_cred_t *who, const char *p
     return err;
 }
 
-static fs_err_t w_readdir(fs_dir_store_t *d, fs_stat_t *st) {
+static fs_err_t w_readdir(fs_dir_store_t *d, fs_stat_t *st, bool names) {
     fs_err_t err;
-    return hit(FS_MEM_READDIR, &err) ? err : fs_ext4_backend.readdir(d, st);
+    return hit(FS_MEM_READDIR, &err) ? err : fs_ext4_backend.readdir(d, st, names);
 }
 
 static uint64_t w_dir_size(const fs_dir_store_t *d) {

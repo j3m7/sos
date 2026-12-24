@@ -51,7 +51,9 @@ typedef enum {
     Z_FIND,                         // looking for the end record, from the end back
     Z_CHECK,                        // the first pass over the directory
     Z_ENTRY,                        // the second: the next entry to list or extract
+    Z_PLACE,                        // in its directories (extract.h's `placing`)
     Z_FILE,                         // in an entry's data
+    Z_END,                          // the directories' dates, then the summary
 } zstate_t;
 
 typedef struct {
@@ -81,6 +83,7 @@ typedef struct {
     uint8_t in_buf[BUF];
     uint8_t out_buf[BUF];
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
+    const char *why;                // Z_END: what stopped it, or NULL
 } zipjob_t;
 
 // --- the end ------------------------------------------------------------------------------------
@@ -95,8 +98,9 @@ static bool job_end(zipjob_t *j) {
     return false;
 }
 
-// The end, cleanly or not (`why`): the .part deleted, the summary.
-static bool finish(shell_t *sh, zipjob_t *j, const char *why) {
+// The end, cleanly or not (`why`): the .part deleted, the directories dated, the summary. True
+// while directories are left, one a call (`now`: all of them at once).
+static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
     if (j->state == Z_FIND || j->state == Z_CHECK) {    // nothing listed or created yet
         if (why)
             shell_eprintf(sh, "unzip: %s\n", why);
@@ -108,7 +112,14 @@ static bool finish(shell_t *sh, zipjob_t *j, const char *why) {
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
     } else {
-        extract_end(sh, &j->x);
+        if (j->state != Z_END)              // what ended it first stays the reason
+            j->why = why;
+        if (!j->why && extract_dates_lost(&j->x))
+            j->why = FILES_CARD_CHANGED;
+        j->state = Z_END;
+        why = j->why;
+        if (!extract_end(sh, &j->x, now))
+            return true;
         extract_summary(sh, &j->x, j->deflated ? j->arc_read : 0, why);
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
@@ -116,6 +127,10 @@ static bool finish(shell_t *sh, zipjob_t *j, const char *why) {
     if (why || j->bad)
         shell_job_failed(sh);
     return job_end(j);
+}
+
+static bool finish(shell_t *sh, zipjob_t *j, const char *why) {
+    return end_step(sh, j, why, false);
 }
 
 // --- reading the archive ------------------------------------------------------------------------
@@ -313,19 +328,13 @@ static void drop(shell_t *sh, zipjob_t *j, const char *why) {
     j->state = Z_ENTRY;
 }
 
-// The entry j->e: its file opened and its data found (Z_FILE), its directory made, or skipped.
-// NULL, or why the run must stop.
-static const char *start_entry(shell_t *sh, zipjob_t *j) {
+// The entry j->e as extract.h left it: still being placed, its file open and its data to be found
+// (then Z_FILE), its directory made, or skipped. NULL, or why the run must stop.
+static const char *placed(shell_t *sh, zipjob_t *j) {
     const zip_entry_t *e = &j->e;
-    const char *why = entry_refused(e);
-    if (why) {
-        extract_skip(sh, &j->x, e->name, why);
-        j->packed += e->packed;
+    j->state = j->x.placing ? Z_PLACE : Z_ENTRY;
+    if (j->x.placing)
         return NULL;
-    }
-    j->x.entry = (extract_entry_t){ .name = e->name, .dir = e->kind == TAR_DIR, .dated = e->dated,
-                                    .mtime = entry_time(e), .mode = e->mode };
-    extract_entry(sh, &j->x);
     if (!j->x.out_open) {
         j->packed += e->packed;
         return NULL;
@@ -337,7 +346,7 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
     j->in_pos = j->in_len = 0;
     uint8_t local[ZIP_LOCAL_LEN];
     uint64_t at = j->base + e->offset;
-    why = read_at(j, at, local, sizeof(local));
+    const char *why = read_at(j, at, local, sizeof(local));
     if (why)
         return why;
     uint32_t skip = zip_local(local);
@@ -353,6 +362,21 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
         gz_reset(&j->gzs);
     fs_err_t err = fs_seek(&j->in, at + skip);  // the data is read from here in one go
     return err == FS_OK ? NULL : fs_strerror(err);
+}
+
+// The entry j->e, given to extract.h. NULL, or why the run must stop.
+static const char *start_entry(shell_t *sh, zipjob_t *j) {
+    const zip_entry_t *e = &j->e;
+    const char *why = entry_refused(e);
+    if (why) {
+        extract_skip(sh, &j->x, e->name, why);
+        j->packed += e->packed;
+        return NULL;
+    }
+    j->x.entry = (extract_entry_t){ .name = e->name, .dir = e->kind == TAR_DIR, .dated = e->dated,
+                                    .mtime = entry_time(e), .mode = e->mode };
+    extract_entry(sh, &j->x);
+    return placed(sh, j);
 }
 
 // All of the file's data is out: in place if its size and CRC-32 are the directory's.
@@ -436,9 +460,15 @@ static bool advance(shell_t *sh, zipjob_t *j) {
         else if (!why)
             why = start_entry(sh, j);
         break;
+    case Z_PLACE:
+        extract_entry_more(sh, &j->x);
+        why = placed(sh, j);
+        break;
     case Z_FILE:
         why = file_data(sh, j);
         break;
+    case Z_END:
+        return finish(sh, j, NULL);
     }
     return why ? finish(sh, j, why) : true;
 }
@@ -446,9 +476,9 @@ static bool advance(shell_t *sh, zipjob_t *j) {
 static bool unzip_step(shell_t *sh, void *arg, bool cancel) {
     zipjob_t *j = arg;
     if (cancel)
-        return finish(sh, j, shell_stop_reason(sh));
+        return end_step(sh, j, shell_stop_reason(sh), true);
     if (files_card_changed(j->x.hold))      // its paths are another card's (#446)
-        return finish(sh, j, FILES_CARD_CHANGED);
+        return end_step(sh, j, FILES_CARD_CHANGED, true);
     uint64_t t0 = time_us_64();
     do {                                    // at least one piece of work a step
         if (j->line_len && !flush_line(sh, j))

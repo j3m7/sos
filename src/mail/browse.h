@@ -45,6 +45,10 @@ void browse_folder(const browse_t *b, size_t i, char *name, size_t cap, char *ma
 // ... its name as shown, and whether the list has it (INBOX is always known).
 void browse_shown(const browse_t *b, size_t i, char *out, size_t cap);
 bool browse_listed(const browse_t *b, size_t i);
+// Whether there is a saved list at all, and row i's name as that list has it, the one a move is sent
+// to (INBOX without a list too): false for a folder it hasn't, or a name longer than `cap`.
+bool browse_have_list(const browse_t *b);
+bool browse_server_name(const browse_t *b, size_t i, char *out, size_t cap);
 // The row whose card name is `mapped`; 0 if there is none.
 size_t browse_find(const browse_t *b, const char *mapped);
 

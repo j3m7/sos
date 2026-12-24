@@ -25,6 +25,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/memtest.h"
+#include "core/slot.h"
 
 #ifdef SOS_TEST_COMMANDS
 static int ram_fault_armed;             // 1: once, 2: twice (health fault ram)
@@ -249,22 +250,9 @@ health_step_t fullcheck_ram_step(void **state, bool cancel, health_result_t *out
 static bootkey_hash_kind_t boot_kind = BOOTKEY_HASH_NO_BLOCKS;
 static bootkey_hash_t boot_hash;        // the image's hash items as booted
 
-// The image as `bootkey` finds it, seen through the XIP alias at `alias` (the cached one at
-// boot, the uncached no-allocate one for the check): from the start of flash to the block added
-// after linking, which lies just past what the linker calls the end.
-static void image_view(uintptr_t alias, const uint8_t **image, size_t *len) {
-    extern char __flash_binary_start, __flash_binary_end;
-    uintptr_t start = (uintptr_t)&__flash_binary_start, end = (uintptr_t)&__flash_binary_end;
-    size_t n = (size_t)(end - start) + 4096;
-    size_t flash_left = XIP_BASE + PICO_FLASH_SIZE_BYTES - start;
-    *image = (const uint8_t *)(alias + (start - XIP_BASE));
-    *len = n < flash_left ? n : flash_left;
-}
-
 void fullcheck_boot(void) {
-    const uint8_t *image;
     size_t len;
-    image_view(XIP_BASE, &image, &len);
+    const uint8_t *image = slot_running_image(XIP_BASE, &len);
     boot_kind = bootkey_image_hash(image, len, XIP_BASE, &boot_hash);
 }
 
@@ -327,7 +315,7 @@ health_step_t fullcheck_image_step(void **state, bool cancel, health_result_t *o
         // The flash itself, not the cache's copy; and 1.25 MB streamed through the 16 KB cache
         // would evict what the main loop runs.
         size_t len;
-        image_view(XIP_NOCACHE_NOALLOC_BASE, &st->image, &len);
+        st->image = slot_running_image(XIP_NOCACHE_NOALLOC_BASE, &len);
         st->now = bootkey_image_hash(st->image, len, XIP_BASE, &st->def);
         if (st->now != BOOTKEY_HASH_OK || boot_kind != BOOTKEY_HASH_OK) {
             image_judge(st, NULL, out);

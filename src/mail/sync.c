@@ -1709,10 +1709,12 @@ static void ix_mark(mail_sync_t *y, uint32_t i) {
     y->rec_seen[i / 8] = (uint8_t)(y->rec_seen[i / 8] | (1u << (i % 8)));
 }
 
-// The index of the STORED record of uid, or UINT32_MAX.
-static uint32_t ix_stored(mail_sync_t *y, uint32_t uid) {
+// The index of the record of uid that the index keeps, or UINT32_MAX: a STORED message's, and one
+// whose delete or move still waits, as the mail reader shows its row until it is sent (its file is
+// gone, so the backfill couldn't make the summary again).
+static uint32_t ix_kept(mail_sync_t *y, uint32_t uid) {
     const mail_rec_t *r = mail_fstate_find(&y->st, uid);
-    return r && (r->state & MAIL_REC_STORED) ? (uint32_t)(r - y->st.r) : UINT32_MAX;
+    return r && (r->state & (MAIL_REC_STORED | MAIL_REC_DELETE | MAIL_REC_MOVE)) ? (uint32_t)(r - y->st.r) : UINT32_MAX;
 }
 
 static void ix_files_shut(mail_sync_t *y) {
@@ -1753,7 +1755,7 @@ static void ix_begin(mail_sync_t *y) {
     }
 }
 
-// .idx, IX_STEP records a step: each of a STORED message marked. Its UIDs must increase (the
+// .idx, IX_STEP records a step: each of a message it keeps marked. Its UIDs must increase (the
 // merge walks it in order): if they don't, it is no index after all.
 static void ix_step_idx(mail_sync_t *y) {
     uint8_t rec[MAIL_INDEX_RECORD];
@@ -1772,7 +1774,7 @@ static void ix_step_idx(mail_sync_t *y) {
             break;
         }
         y->ix_last = r.uid;
-        uint32_t i = ix_stored(y, r.uid);
+        uint32_t i = ix_kept(y, r.uid);
         if (i != UINT32_MAX) {
             ix_mark(y, i);
             y->ix_idx_kept++;
@@ -1795,7 +1797,7 @@ static void ix_step_idx(mail_sync_t *y) {
         ix_close(&y->ix.fa, &y->ix_fa_open, y->ix_fa_hold);
 }
 
-// .idx.new, IX_STEP records a step: each of a STORED message mapped (UID -> position) and
+// .idx.new, IX_STEP records a step: each of a message it keeps mapped (UID -> position) and
 // marked, as far as the map has room.
 static void ix_step_new(mail_sync_t *y) {
     uint8_t rec[MAIL_INDEX_RECORD];
@@ -1808,7 +1810,7 @@ static void ix_step_new(mail_sync_t *y) {
             break;
         }
         uint32_t i;
-        if (mail_index_rec_parse(rec, &r) != NULL || (i = ix_stored(y, r.uid)) == UINT32_MAX ||
+        if (mail_index_rec_parse(rec, &r) != NULL || (i = ix_kept(y, r.uid)) == UINT32_MAX ||
             y->ix_map_n >= y->ix_map_cap)
             continue;
         map[y->ix_map_n].uid = r.uid;
@@ -1836,7 +1838,7 @@ static void ix_fill_flush(mail_sync_t *y) {
         const uint8_t *p = y->file + (size_t)k * MAIL_INDEX_RECORD;
         uint32_t uid = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
                        (uint32_t)p[3] << 24;
-        uint32_t i = ix_stored(y, uid);
+        uint32_t i = ix_kept(y, uid);
         if (i == UINT32_MAX || y->ix_map_n >= y->ix_map_cap)
             continue;                       // in .idx.new, not in this merge
         y->stats.index_backfilled++;
@@ -1899,7 +1901,7 @@ static void ix_step_fill(mail_sync_t *y, uint32_t now_ms) {
 
 // The merge: a new .idx with a record for each marked record, in UID order, taken from .idx.new
 // (the later) or else .idx. Nothing to change (no .idx.new record, and .idx has exactly the
-// STORED messages' records): .idx is kept as it is.
+// kept messages' records): .idx is kept as it is.
 static void ix_merge_begin(mail_sync_t *y) {
     y->ix_map_n = mail_index_map_sort(ix_map(y), y->ix_map_n);
     uint32_t marked = 0;
