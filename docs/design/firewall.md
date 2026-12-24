@@ -1,7 +1,8 @@
 # A filter for incoming traffic: design note
 
 Status (2026-12-24): the design is agreed with the user (§8) and was reviewed against the code.
-Nothing is built. It is a general part of the network code, for every interface. Its companion is
+The filter and the `fw` command are built, with rules that last until the next restart; saving them is
+next (§9). It is a general part of the network code, for every interface. Its companion is
 [routing.md](routing.md).
 
 ## 1. What it is for
@@ -201,7 +202,19 @@ Each part gets an independent review, for security, before it is pushed.
 Cost, estimated: 6 to 8 KB of flash, under 0.5 KB of RAM. A packet costs a checksum of 20 bytes and a
 walk over at most 18 connections, and the rules only if it answers nothing.
 
-Not known yet: whether the Wi-Fi chip's own firmware answers anything (ARP or others). Phase 4 shows.
+**Phase 4, run on 2026-12-24** on a Pico Plus 2 W with main 1d70ddc1: `nmap` through the tunnel, and
+from Wi-Fi plain connections and datagrams, which passed a NAT router on the way.
+
+| | From Wi-Fi | Through the tunnel |
+|---|---|---|
+| open, no rules | of 2069 TCP ports only 22 open | of 1025 TCP ports only 22 open; no UDP port of 7 tried |
+| closed | no answer to 2069 TCP ports, 34 UDP ports, pings | no answer to SYN, ACK, FIN, UDP, any of 256 IP protocols, or echo, timestamp and netmask requests |
+| closed, with rules | not tried | the allowed port open, the refused TCP and UDP ports refused, the rest silent |
+
+- With Wi-Fi closed, the board's own ping and HTTPS were answered. SSH stayed usable from the other side
+  throughout: the slowest answer to a command took 1.4 s.
+- Open, many ports look filtered to a scanner too: that is the limit on refusals (§3.2).
+- The Wi-Fi chip answers no pings, TCP or UDP by itself. ARP wasn't seen, because of the router.
 
 ## 10. Order
 

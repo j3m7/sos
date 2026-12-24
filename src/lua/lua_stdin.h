@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 #include "lua.h"
-#include "lua/lua_bridge.h"
+#include "script/script_bridge.h"
 
 // Push the sos.stdin table: {read = read, lines = <an iterator factory over read>}.
 //   read([n]): up to n bytes (1 to 4096), as soon as there are any; nil at the end; nil and a

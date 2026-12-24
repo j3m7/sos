@@ -404,9 +404,10 @@ change later.
     the state again after every job (`list_changed()`, the cursor by UID), which also shows what
     another shell changed meanwhile, and a summary is keyed by UID and never changes, so the cache
     stays. Only a sync drops it (it made records for messages that had none).
-12. **A job's end is judged by the card, not only by what the capture said.** A move ended by
-    Ctrl-C, or whose logout failed, after the local change was made says "moved to ..." when the
-    row is gone from the same folder (same UIDVALIDITY, same card). After a reset of the folder
+12. **A job's end is judged by the card, not only by what the capture said.** A move
+    whose logout failed is made all the same, and says "moved to ..." when the row is gone from
+    the same folder (same UIDVALIDITY, same card). *(2026-12-24, #1509:)* the change is made after
+    the logout, so a move ended by Ctrl-C before that has moved nothing. After a reset of the folder
     the cursor's UID is another message: it is gone ("the message you were on is gone"), whatever
     number it has. A job that ended with the card out leaves the list as it is and reads it when
     the card is back.

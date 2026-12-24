@@ -3538,7 +3538,7 @@ TEST(no_joining_call_is_refused_under_the_boards_budget) {
 
 // A card of `bytes` in place of the usual one, mounted, grouping off; the usual one's for
 // large_card_done().
-static ramdisk_t card_of(uint32_t bytes) {
+static ramdisk_t card_of(uint64_t bytes) {
     setup();
     fill_big();
     fs_unmount();
@@ -3609,19 +3609,29 @@ TEST(a_spread_file_is_removed_under_the_boards_budget) {
 // Where new blocks go while `scatter` is set: each into a block group picked at random, as on a
 // card that has been in use for long. The linker sends lwext4's calls here (tests/CMakeLists.txt).
 static bool scatter;
+static unsigned alloc_fails_at;     // the nth allocation from here finds no block (0: none)
+static bool alloc_failed;
 static uint32_t scatter_rand;
+static uint32_t scatter_apart;      // not 0: each in another block of descriptors than the last
 int __real_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
                                    ext4_fsblk_t *block);
 int __wrap_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
                                    ext4_fsblk_t *block);
 int __wrap_ext4_balloc_alloc_block(struct ext4_inode_ref *ref, ext4_fsblk_t goal,
                                    ext4_fsblk_t *block) {
+    if (alloc_fails_at && !--alloc_fails_at) {
+        alloc_failed = true;
+        return ENOSPC;
+    }
     if (scatter) {
         uint32_t per = ext4_get32(&ref->fs->sb, blocks_per_group);
         uint32_t groups = (uint32_t)(ext4_sb_get_blocks_cnt(&ref->fs->sb) / per);
         scatter_rand = scatter_rand * 1103515245u + 12345u;
         goal = (ext4_fsblk_t)((scatter_rand >> 16) % groups) * per + 3000 +
                (scatter_rand >> 8) % (per / 2);
+        if (scatter_apart)                  // 129 groups on: 128 share a block of descriptors
+            goal = (ext4_fsblk_t)(++scatter_apart * 129 % groups) * per + 3000 +
+                   (scatter_rand >> 8) % (per / 2);
     }
     return __real_ext4_balloc_alloc_block(ref, goal, block);
 }
@@ -3857,6 +3867,226 @@ TEST(sparse_files_are_removed_whole) {
         }
 }
 
+static void sync_groups_only(void);
+
+// The kinds of /s in the test below: blocks 1 to 5 of its eight are a hole or an unwritten extent
+// (allocated and not written, as other systems make for a file's coming data). The inode has room
+// for four extents: _TREE_FULL has four, so that one more needs a block for the tree, and UNWRITTEN
+// three, so that a write in the middle of its extent, which adds two, needs one as well.
+enum { HOLE, HOLE_TREE_FULL, UNWRITTEN, UNWRITTEN_TREE_FULL, HOLE_KINDS };
+
+static void make_s(int kind) {
+    // The blocks of each piece, apart on the card (a hole makes two of the first).
+    static const unsigned lens[HOLE_KINDS][4] = {{8}, {8, 1, 1}, {1, 5, 2}, {1, 5, 2, 1}};
+    fs_file_t s, x;
+    size_t n;
+    CHECK_EQ(fs_open(&s, &FS_USER, "/s", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_open(&x, &FS_USER, "/x", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    for (unsigned i = 0; i < 4 && lens[kind][i]; i++) {
+        CHECK_EQ(fs_write(&s, mb3, lens[kind][i] * 4096, &n), FS_OK);
+        CHECK_EQ(fs_write(&x, mb3, 4096, &n), FS_OK);
+    }
+    CHECK_EQ(fs_close(&s), FS_OK);
+    CHECK_EQ(fs_close(&x), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/s", &st), FS_OK);
+    struct ext4_inode_ref ref;
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    // The tree's root in the inode: a header of 12 bytes, then extents of 12: the first block, the
+    // length (over 32768: unwritten), the place on the card.
+    if (kind == UNWRITTEN || kind == UNWRITTEN_TREE_FULL) {
+        uint8_t *len_at = (uint8_t *)ref.inode->blocks + 12 + 12 + 4;
+        uint16_t len;
+        memcpy(&len, len_at, 2);
+        CHECK_EQ(len, 5u);
+        len += 32768;
+        memcpy(len_at, &len, 2);
+        ref.dirty = true;
+    }
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+    if (kind == HOLE || kind == HOLE_TREE_FULL)
+        punch("/s", 1, 5);
+    static const uint16_t pieces[HOLE_KINDS] = {2, 4, 3, 4};
+    uint16_t entries;
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    memcpy(&entries, (uint8_t *)ref.inode->blocks + 2, 2);
+    CHECK_EQ(entries, pieces[kind]);
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+}
+
+// Writes into blocks 1 to 5 of such a file, with `spare` blocks free on the card (enough, or
+// fewer): what fits is written and counted, the rest of the blocks reads as zeros, the card stays
+// writable and e2fsck finds nothing.
+TEST(a_write_into_a_hole) {
+    static const struct { uint32_t at, len; } w[] = {
+        {4096 + 100, 50},               // inside a block
+        {3 * 4096 + 100, 5},            // inside one in the middle
+        {4096, 4096 + 100},             // a whole one and the start of the next
+        {4096 + 100, 3 * 4096},         // the end of one, two whole, the start of the fourth
+        {4096 + 100, 4 * 4096 - 100},   // to a block's end
+        {2 * 4096, 3 * 4096},           // whole blocks
+        {3000, 5 * 4096},               // from the block before
+        {4 * 4096 + 1, 3 * 4096},       // to the blocks after
+    };
+    static const int spares[] = {0, 1, 2, 3, 4, 9};
+    enum { SIZE = 8 * 4096 };
+    static uint8_t want[SIZE], got[SIZE], data[SIZE];
+    unsigned cut = 0, whole = 0;
+    memset(data, 0xC3, sizeof(data));
+    memset(mb3, 0x5A, sizeof(mb3));
+    for (int kind = 0; kind < HOLE_KINDS; kind++)
+        for (unsigned k = 0; k < sizeof(w) / sizeof(w[0]); k++)
+            for (unsigned j = 0; j < sizeof(spares) / sizeof(spares[0]); j++) {
+                fs_file_t f;
+                size_t put = 0, n = 0;
+                int before = test_failures;
+                setup();
+                make_s(kind);
+                memset(want, 0x5A, SIZE);
+                memset(want + 4096, 0, 5 * 4096);
+                fill_card();                    // the hole's old blocks too
+                CHECK_EQ(fs_open(&f, &FS_USER, "/fill", FS_O_READ | FS_O_WRITE), FS_OK);
+                CHECK_EQ(fs_seek(&f, fs_size(&f) - (uint64_t)spares[j] * 4096), FS_OK);
+                CHECK_EQ(fs_truncate(&f), FS_OK);
+                CHECK_EQ(fs_close(&f), FS_OK);
+                run_background();
+                CHECK_EQ(fs_sync_all(), FS_OK);
+                if ((k + j) % 2)
+                    sync_groups_only();
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_READ | FS_O_WRITE), FS_OK);
+                CHECK_EQ(fs_seek(&f, w[k].at), FS_OK);
+                fs_err_t err = fs_write(&f, data, w[k].len, &put);
+                if (spares[j] == 9)             // five blocks and the tree's
+                    CHECK_EQ(err, FS_OK);
+                CHECK(err == FS_OK ? put == w[k].len : err == FS_NOSPC && put < w[k].len);
+                err == FS_OK ? whole++ : cut++;
+                CHECK_EQ(fs_tell(&f), w[k].at + put);
+                memcpy(want + w[k].at, data, put);
+                CHECK_EQ(fs_sync_all(), FS_OK);
+                CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+                CHECK_EQ(fs_close(&f), FS_OK);
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+                mount_or_die();
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_READ), FS_OK);
+                CHECK_EQ(fs_read(&f, got, SIZE, &n), FS_OK);
+                CHECK_EQ(n, (size_t)SIZE);
+                CHECK(!memcmp(got, want, SIZE));
+                CHECK_EQ(fs_close(&f), FS_OK);
+                if (test_failures != before)
+                    printf("  kind %d, %u bytes at %u, %d blocks free: %s, %zu written\n", kind,
+                           (unsigned)w[k].len, (unsigned)w[k].at, spares[j], fs_strerror(err), put);
+            }
+    printf("  %u writes whole, %u cut short by the full card\n", whole, cut);
+    CHECK(whole > 0 && cut > 0);
+}
+
+// An allocation that finds no block though the card's count says there is one (a damaged count), at
+// each allocation of a write: the card may go read-only, and after a mount e2fsck finds nothing,
+// and the file has what was written or zeros, nothing else.
+TEST(a_write_into_a_hole_whose_allocation_fails) {
+    static const struct { uint32_t at, len; } w[] = {
+        {3 * 4096 + 100, 5}, {3 * 4096, 4096}, {4096 + 100, 3 * 4096}, {4096, 5 * 4096}, {3000, 5000},
+    };
+    enum { SIZE = 8 * 4096 };
+    static uint8_t got[SIZE], data[SIZE];
+    unsigned failed = 0;
+    memset(data, 0xC3, sizeof(data));
+    memset(mb3, 0x5A, sizeof(mb3));
+    for (int kind = 0; kind < HOLE_KINDS; kind++)
+        for (unsigned k = 0; k < sizeof(w) / sizeof(w[0]); k++)
+            for (unsigned nth = 1; nth <= 4; nth++) {
+                fs_file_t f;
+                size_t put = 0, n = 0;
+                int before = test_failures;
+                setup();
+                make_s(kind);
+                if (k % 2)
+                    sync_groups_only();
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_READ | FS_O_WRITE), FS_OK);
+                CHECK_EQ(fs_seek(&f, w[k].at), FS_OK);
+                alloc_fails_at = nth;
+                alloc_failed = false;
+                fs_err_t err = fs_write(&f, data, w[k].len, &put);
+                alloc_fails_at = 0;
+                CHECK(err == (alloc_failed ? FS_NOSPC : FS_OK));
+                failed += alloc_failed;
+                CHECK_EQ(fs_tell(&f), w[k].at + put);
+                fs_err_t synced = fs_sync_all();
+                bool kept = fs_ext4_read_only() == FS_EXT4_WRITABLE;
+                CHECK_EQ(synced == FS_OK, kept);
+                fs_close(&f);
+                fs_unmount();
+                mount_or_die();                 // the journal's replay
+                CHECK_EQ(fs_open(&f, &FS_USER, "/s", FS_O_READ), FS_OK);
+                CHECK_EQ(fs_read(&f, got, SIZE, &n), FS_OK);
+                CHECK_EQ(n, (size_t)SIZE);
+                CHECK_EQ(fs_close(&f), FS_OK);
+                for (uint32_t b = 0; b < SIZE; b++) {
+                    uint8_t old = b >= 4096 && b < 6 * 4096 ? 0 : 0x5A;
+                    bool asked = b >= w[k].at && b < w[k].at + w[k].len;
+                    bool counted = kept && asked && b < w[k].at + put;
+                    // A write that failed may have written over some of what it was asked to.
+                    bool right = (got[b] == old && !counted) || (got[b] == 0xC3 && asked);
+                    if (!right) {
+                        CHECK(!"the file has a byte that was never written to it");
+                        break;
+                    }
+                }
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+                if (test_failures != before)
+                    printf("  kind %d, %u bytes at %u, allocation %u: %s, %zu written, %s\n", kind,
+                           (unsigned)w[k].len, (unsigned)w[k].at, nth, fs_strerror(err), put,
+                           kept ? "writable" : "read-only");
+            }
+    printf("  %u writes with an allocation that failed\n", failed);
+    CHECK(failed > 20);
+}
+
+// A hole of a file without extents (from a card another system converted) isn't filled: refused
+// with nothing changed; appending to the file goes on.
+TEST(a_hole_without_extents_is_refused) {
+    setup();
+    CHECK_EQ(write_file("/m", mb3, 8192), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    punch("/m", 0, 1);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/m", &st), FS_OK);
+    struct ext4_inode_ref ref;
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_EXTENTS);
+    memset(ref.inode->blocks, 0, sizeof(ref.inode->blocks));
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    CHECK_EQ(ext4_cache_flush("/"), EOK);
+    static uint8_t block0[4096];
+    memcpy(block0, rd.image, sizeof(block0));
+    static const struct { uint32_t at, len; } w[] = {{4096 + 100, 5}, {0, 4096}, {0, 5}, {0, 8192}};
+    fs_file_t f;
+    size_t put;
+    CHECK_EQ(fs_open(&f, &FS_USER, "/m", FS_O_READ | FS_O_WRITE), FS_OK);
+    for (unsigned k = 0; k < sizeof(w) / sizeof(w[0]); k++) {
+        put = 1;
+        CHECK_EQ(fs_seek(&f, w[k].at), FS_OK);
+        CHECK_EQ(fs_write(&f, mb3, w[k].len, &put), FS_ACCES);
+        CHECK_EQ(put, 0u);
+        CHECK_EQ(fs_tell(&f), w[k].at);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK(!memcmp(block0, rd.image, 1024));         // before the superblock, and its start
+        CHECK(!memcmp(block0 + 1024 + 0x38, rd.image + 1024 + 0x38, 2));
+        CHECK(!memcmp(block0 + 2048, rd.image + 2048, 2048));
+    }
+    CHECK_EQ(fs_seek(&f, 8192), FS_OK);
+    CHECK_EQ(fs_write(&f, mb3, 5000, &put), FS_OK);
+    CHECK_EQ(put, 5000u);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
 // A write of two blocks to a full card whose free blocks are one in each block group, into a file
 // of so many extents that their tree is two deep, joining a group of five changed blocks: 39
 // KB, and other extent counts take up to 44. At 36 KB the card went read-only.
@@ -3909,6 +4139,270 @@ TEST(a_scattered_write_fits_under_the_boards_budget) {
     ext4_mem_set_budget(0);
     CHECK_EQ(fs_close(&t), FS_OK);
     CHECK_EQ(fs_close(&u), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// 160 empty files whose inodes are in ten blocks: a mode changed on every 16th holds a block each.
+static void many_files(void) {
+    char path[32];
+    for (int i = 0; i < 160; i++) {
+        snprintf(path, sizeof(path), "/s%03d", i);
+        write_file(path, "", 0);
+    }
+}
+
+// `held` blocks changed in the open group, by the modes of many_files()'s files.
+static void hold_blocks(unsigned held, bool odd) {
+    char path[32];
+    for (unsigned i = 0; i < held; i++) {
+        snprintf(path, sizeof(path), "/s%03u", i * 16);
+        CHECK_EQ(fs_set_mode(&FS_USER, path, odd ? 0600 : 0640), FS_OK);
+    }
+}
+
+static void sync_groups_only(void) {
+    fs_ext4_group_set(&(fs_ext4_group_t){FS_EXT4_GROUP_SYNC, 256, FS_EXT4_GROUP_MS, 8});
+}
+
+// In place of the layer's hook: says yes, and keeps what was held when it was asked.
+static size_t room_held[2];
+static uint32_t room_tree[2];
+static unsigned room_calls;
+static bool room_probe(bool first, uint32_t tree) {
+    (void)first;
+    ext4_cache_trim("/", false);
+    ext4_mem_stats_t ms;
+    ext4_mem_stats(&ms);
+    unsigned k = room_calls++;
+    if (k < 2) {
+        room_held[k] = ms.now;
+        room_tree[k] = tree;
+    }
+    if (k)
+        ext4_mem_reset_peak();
+    return true;
+}
+
+// FS_EXT4_RESERVE_BLOCK and _TREE (#1537): the most a block of a write takes from the question
+// before it to the end of its commit, by the blocks the extent tree grows by, on a card over 16 GB
+// with every new block in another block of descriptors than the last. The tree grows at the 5th
+// extent (out of the inode), every 340 and at the 1,361st (a second level).
+TEST(a_blocks_room_is_what_it_takes) {
+    ramdisk_t small = card_of(60ull << 30);
+    many_files();
+    bool (*real)(bool, uint32_t) = ext4_write_room_hook;
+    static const struct { unsigned from, to; } at[] = {{1, 8}, {338, 344}, {1356, 1364}};
+    size_t most[2][3] = {{0}};              // [the call's second block][blocks of the tree]
+    for (unsigned second = 0; second < 2; second++)
+        for (unsigned held = 0; held < 4; held++)
+            for (unsigned k = 0; k < sizeof(at) / sizeof(at[0]); k++) {
+                sync_groups_only();
+                scatter_apart = 0;
+                write_scattered("/t", at[k].from + (held & 1));
+                fs_file_t t;
+                size_t n;
+                CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND),
+                         FS_OK);
+                for (unsigned b = at[k].from + (held & 1); b < at[k].to; b += 1 + second) {
+                    CHECK_EQ(fs_sync_all(), FS_OK);
+                    ext4_cache_trim("/", true);
+                    ext4_mem_set_budget(1u << 20);
+                    hold_blocks(held, b / 2 & 1);
+                    scatter_apart = 1;
+                    scatter = true;
+                    room_calls = 0;
+                    ext4_write_room_hook = room_probe;
+                    ext4_mem_reset_peak();
+                    CHECK_EQ(fs_write(&t, big, 4096 * (1 + second), &n), FS_OK);
+                    scatter = false;
+                    ext4_write_room_hook = real;
+                    CHECK_EQ(fs_sync_all(), FS_OK);
+                    ext4_mem_stats_t ms;
+                    ext4_mem_stats(&ms);
+                    ext4_mem_set_budget(0);
+                    CHECK_EQ(room_calls, 1 + second);
+                    CHECK(room_tree[second] < 3);
+                    size_t took = ms.peak - room_held[second];
+                    if (room_tree[second] < 3 && took > most[second][room_tree[second]])
+                        most[second][room_tree[second]] = took;
+                }
+                fs_close(&t);
+                CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+                run_background();
+            }
+    scatter_apart = 0;
+    for (unsigned second = 0; second < 2; second++)
+        for (unsigned tree = 0; tree < 3; tree++) {
+            size_t room = !second && !tree ? FS_EXT4_RESERVE_WRITE
+                                           : FS_EXT4_RESERVE_BLOCK + tree * FS_EXT4_RESERVE_TREE;
+            printf("  a write's %s block, %u more in the tree: %zu bytes of %zu\n",
+                   second ? "second" : "first", tree, most[second][tree], room);
+            CHECK(most[second][tree] > 0);
+            CHECK(most[second][tree] <= room);
+        }
+    large_card_done(small);
+}
+
+// Writes to a card over 16 GB whose free blocks are scattered, in the Pico 2 W's 64 KB, with a
+// group already open (#1537): each goes through, short or long, and the card stays writable. Every
+// block changes another bitmap and often another block of descriptors, and at 1,360 extents the
+// file's tree gets a second level.
+TEST(a_write_to_a_scattered_large_card_leaves_it_writable) {
+    ramdisk_t small = card_of(60ull << 30);
+    many_files();
+    static const struct { unsigned blocks, len, rounds; } w[] = {
+        {1360, 4096, 40}, {1359, 8192, 16}, {1350, 65536, 8}, {30, 65536, 8}, {30, 32768, 8},
+    };
+    for (unsigned k = 0; k < sizeof(w) / sizeof(w[0]); k++) {
+        unsigned read_only = 0, refused = 0;
+        size_t peak = 0;
+        for (unsigned r = 0; r < w[k].rounds; r++) {
+            fs_file_t t;
+            size_t n = 0;
+            scatter_rand = 78 + r * 1010;
+            write_scattered("/t", w[k].blocks);
+            CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND), FS_OK);
+            CHECK_EQ(fs_sync_all(), FS_OK);
+            sync_groups_only();
+            ext4_mem_set_budget(64u * 1024u);
+            hold_blocks(1 + r % 4, r / 4 & 1);
+            ext4_mem_reset_peak();
+            scatter = true;
+            fs_err_t e = fs_write(&t, big, w[k].len, &n);
+            scatter = false;
+            fs_err_t synced = fs_sync_all();
+            ext4_mem_stats_t ms;
+            ext4_mem_stats(&ms);
+            if (ms.peak > peak)
+                peak = ms.peak;
+            ext4_mem_set_budget(0);
+            fs_close(&t);
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE) {
+                read_only++;
+                fs_unmount();
+                mount_or_die();
+            } else if (e != FS_OK || synced != FS_OK || n != w[k].len) {
+                refused++;
+            }
+            CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+            run_background();
+        }
+        printf("  %u bytes after %u scattered blocks: %u of %u left it read-only, %u refused, peak "
+               "%zu\n", w[k].len, w[k].blocks, read_only, w[k].rounds, refused, peak);
+        CHECK_EQ(read_only, 0u);
+        CHECK_EQ(refused, 0u);
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// A write whose block the budget has no room for ends with FS_NOMEM and what was written before it,
+// the card writable and the file whole (#1537); with the room back the rest goes through.
+TEST(a_write_without_the_room_for_a_block_is_refused) {
+    ramdisk_t small = card_of(60ull << 30);
+    for (unsigned before = 0; before < 4; before += 3) {    // blocks until the tree is full
+        fs_file_t t;
+        size_t n = 1, put;
+        scatter_rand = 5;
+        write_scattered("/t", 1360 - before);
+        CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        sync_groups_only();
+        ext4_mem_set_budget(52u * 1024u);   // FS_EXT4_RESERVE_WRITE fits; two blocks of tree don't
+        scatter = true;
+        CHECK_EQ(fs_write(&t, big, 8 * 4096, &n), FS_NOMEM);
+        put = n;                            // the room is asked for from one extent before
+        CHECK(before ? put == 2 * 4096 || put == 3 * 4096 : put == 0);
+        CHECK_EQ(fs_size(&t), (1360u - before) * 4096 + put);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(64u * 1024u);
+        CHECK_EQ(fs_write(&t, big + put, 8 * 4096 - put, &n), FS_OK);
+        CHECK_EQ(put + n, 8u * 4096);
+        scatter = false;
+        CHECK_EQ(fs_close(&t), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_mem_set_budget(0);
+        CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// The same for a write that starts inside the file's last block: that part is written, and counts,
+// though the first whole block after it is refused.
+TEST(a_write_from_inside_a_block_keeps_that_part) {
+    ramdisk_t small = card_of(60ull << 30);
+    for (int grouped = 0; grouped < 2; grouped++) {
+        fs_file_t t;
+        size_t n = 0, put;
+        scatter_rand = 5;
+        write_scattered("/t", 1360);
+        CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND), FS_OK);
+        CHECK_EQ(fs_write(&t, big, 100, &n), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        if (grouped)
+            sync_groups_only();
+        ext4_mem_set_budget(52u * 1024u);
+        scatter = true;
+        CHECK_EQ(fs_write(&t, big + 100, 32768, &put), FS_NOMEM);
+        CHECK_EQ(put, 4096u - 100);
+        CHECK_EQ(fs_size(&t), 1361u * 4096);
+        CHECK_EQ(fs_tell(&t), 1361u * 4096);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(64u * 1024u);
+        CHECK_EQ(fs_write(&t, big + 100 + put, 32768 - put, &n), FS_OK);
+        scatter = false;
+        CHECK_EQ(fs_close(&t), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_mem_set_budget(0);
+        static char back[32768 + 100];
+        CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_seek(&t, 1360u * 4096), FS_OK);
+        CHECK_EQ(fs_read(&t, back, sizeof(back), &n), FS_OK);
+        CHECK_EQ(n, sizeof(back));
+        CHECK(!memcmp(back, big, sizeof(back)));
+        CHECK_EQ(fs_close(&t), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+        run_background();
+    }
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// Long scattered writes until the card is full, in 64 KB: the last says so, and the card stays
+// writable.
+TEST(long_writes_fill_a_scattered_card) {
+    ramdisk_t small = card_of(512u << 20);
+    sync_groups_only();
+    fs_file_t t;
+    CHECK_EQ(fs_open(&t, &FS_USER, "/t", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    scatter = true;
+    fs_err_t e = FS_OK;
+    size_t n = 0;
+    uint64_t total = 0;
+    while (e == FS_OK && total < 4ull << 30) {
+        e = fs_write(&t, big, 65536, &n);
+        total += n;
+    }
+    scatter = false;
+    CHECK_EQ(e, FS_NOSPC);
+    CHECK_EQ(fs_size(&t), total);
+    CHECK_EQ(fs_close(&t), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(fs_remove(&FS_USER, "/t"), FS_OK);
+    ext4_mem_set_budget(0);
+    for (bool more = true; more;)           // some 130,000 pieces: past run_background()'s limit
+        CHECK_EQ(fs_background(&more), FS_OK);
+    write_file("/after", "x", 1);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
     large_card_done(small);
@@ -5053,7 +5547,15 @@ TEST_MAIN(
     RUN(a_large_scattered_directory_is_removed_under_the_boards_budget);
     RUN(a_directory_whose_flags_forbid_it_is_not_removed);
     RUN(sparse_files_are_removed_whole);
+    RUN(a_write_into_a_hole);
+    RUN(a_write_into_a_hole_whose_allocation_fails);
+    RUN(a_hole_without_extents_is_refused);
     RUN(a_scattered_write_fits_under_the_boards_budget);
+    RUN(a_blocks_room_is_what_it_takes);
+    RUN(a_write_to_a_scattered_large_card_leaves_it_writable);
+    RUN(a_write_without_the_room_for_a_block_is_refused);
+    RUN(a_write_from_inside_a_block_keeps_that_part);
+    RUN(long_writes_fill_a_scattered_card);
     RUN(grouped_rmdir_frees_wait_for_their_commit);
     RUN(grouped_sync_finishes_the_drivers_write);
     RUN(grouped_commit_failing_at_a_nonjoining_calls_start);

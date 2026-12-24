@@ -1494,10 +1494,11 @@ again:
 
 			ret = ext4_find_extent(
 			    inode_ref, to_le32(newext->first_block), ppath, 0);
+			/* Changed by SOS: also on an error, which frees it. */
+			path = *ppath;
 			if (ret != EOK)
 				goto out;
 
-			path = *ppath;
 			/*
 			 * After growing the tree, there should be free space in
 			 * the only child node of the root.
@@ -1929,6 +1930,7 @@ static int ext4_ext_split_extent_at(struct ext4_inode_ref *inode_ref,
 	int err = EOK;
 
 	ex = (*ppath)[depth].extent;
+	const uint16_t was = ex->block_count;
 	ee_block = to_le32(ex->first_block);
 	ee_len = ext4_ext_get_actual_len(ex);
 	newblock = split - ee_block + ext4_ext_pblock(ex);
@@ -1968,10 +1970,21 @@ static int ext4_ext_split_extent_at(struct ext4_inode_ref *inode_ref,
 
 out:
 	return err;
-restore_extent_len:
-	ex->block_count = to_le16(ee_len);
-	err = ext4_ext_dirty(inode_ref, *ppath + depth);
-	return err;
+restore_extent_len:;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the extent as it was, its
+	 * unwritten mark with its length, looked up again (the insert gave the
+	 * path's blocks back, and may have made the tree deeper); and the
+	 * insert's error, not the success of this. */
+	int r = ext4_find_extent(inode_ref, ee_block, ppath, 0);
+	if (r != EOK)
+		return r;
+	depth = ext_depth(inode_ref->inode);
+	ex = (*ppath)[depth].extent;
+	if (!ex || to_le32(ex->first_block) != ee_block)
+		return EIO;
+	ex->block_count = was;
+	r = ext4_ext_dirty(inode_ref, *ppath + depth);
+	return r != EOK ? r : err;
 }
 
 static int ext4_ext_convert_to_initialized(struct ext4_inode_ref *inode_ref,
@@ -2135,6 +2148,30 @@ int ext4_extent_at_or_before(struct ext4_inode_ref *inode_ref,
 			only = path[i - 1].index ==
 			       EXT_FIRST_INDEX(path[i - 1].header);
 		}
+	}
+	ext4_ext_drop_refs(inode_ref, path, 0);
+	ext4_free(path);
+	return EOK;
+}
+
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_extent.h. */
+int ext4_extent_new_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
+			   uint32_t *n)
+{
+	struct ext4_extent_path *path = NULL;
+	*n = 0;
+	if (!ext4_sb_feature_incom(&inode_ref->fs->sb, EXT4_FINCOM_EXTENTS) ||
+	    !ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS))
+		return EOK;
+	int err = ext4_find_extent(inode_ref, iblock, &path, 0);
+	if (err != EOK)
+		return err;
+	for (int32_t i = ext_depth(inode_ref->inode); i >= 0; i--) {
+		struct ext4_extent_header *eh = path[i].header;
+		if (to_le16(eh->entries_count) + 2 <=
+		    to_le16(eh->max_entries_count))
+			break;
+		(*n)++;
 	}
 	ext4_ext_drop_refs(inode_ref, path, 0);
 	ext4_free(path);

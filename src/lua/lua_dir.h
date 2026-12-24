@@ -4,7 +4,7 @@
 // sos.dir(path) and sos.list(path) (#990): a directory's entries, as {name=, size=, dir=} tables.
 // sos.list gathers them all into one table, so a directory of more than some hundreds of entries
 // doesn't fit in a script's 128 KB. sos.dir is an iterator that holds one page of entries (at
-// most LUA_REQ_DATA bytes) whatever the directory's size:
+// most SCRIPT_REQ_DATA bytes) whatever the directory's size:
 //
 //     for e in sos.dir("/var/mail/inbox/cur") do ... end
 //
@@ -28,7 +28,7 @@
 #include "lua.h"
 
 // One page of `path` after the place *resume (0: the start), checked against the identity *id
-// (0: none), as LR_LIST answers it (lua_bridge.h): *count entries packed in *data (*len bytes;
+// (0: none), as LR_LIST answers it (script_bridge.h): *count entries packed in *data (*len bytes;
 // they stay there until the next request), and *resume, *id updated. NULL, or why it failed.
 // It may raise (Ctrl-C).
 typedef const char *(*lua_dir_page_fn)(lua_State *L, const char *path, uint64_t *resume,
@@ -42,7 +42,7 @@ typedef void (*lua_dir_close_fn)(lua_State *L, const char *path);
 void lua_dir_init(lua_State *L, lua_dir_page_fn page, lua_dir_close_fn close);
 
 // sos.dir: push the generic for's four values for `path` (already resolved, at most
-// LUA_PATH_MAX - 1 bytes): the iterator, its state, nil, and the state again (to be closed).
+// SCRIPT_REQ_PATH_MAX - 1 bytes): the iterator, its state, nil, and the state again (to be closed).
 // The first page is read now, so a missing directory raises here. Returns 4.
 int lua_dir_open(lua_State *L, const char *path);
 

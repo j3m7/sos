@@ -191,7 +191,10 @@ TEST(send_delivers_to_every_recipient) {
     write_file(DRAFTS "/hello", draft);
     const char *yes[] = {"yes"};
     stub_answers(1, yes);
+    W.sh.ahead.len = 1;                     // typed during the build: dropped before the question
+    W.sh.ahead.lost = true;
     CHECK(MAIL("mail", "send", ACCOUNT, "hello"));
+    CHECK(!W.sh.ahead.len && !W.sh.ahead.lost);
     CHECK(stub_most_holders >= 1);          // the draft, the .eml (#849)
     CHECK_EQ(stub_holders, 0);
     CHECK_EQ(W.asked, 1u);
@@ -2728,19 +2731,19 @@ static const struct admitted {
     int argc;
     const char *argv[6];
     const char *what;                       // the refusal's words
-    bool late;                              // its change of the card comes after the login, over
-                                            // the reserve with the connection up: not counted
+    const char *then;                       // or a later refusal's, still before it connects
 } admitted[] = {
-    {unsynced, 3, {"mail", "check", ACCOUNT}, "for the login", false},
-    {adding, 3, {"mail", "add", "new1"}, "for the login", false},
-    {unsynced, 3, {"mail", "folders", ACCOUNT}, "for the folder list", false},
-    {synced_reading, 5, {"mail", "move", ACCOUNT, "1", "Sent"}, "for a move", true},
-    {synced_reading, 4, {"mail", "read", ACCOUNT, "1"}, "to read this message", false},
-    {synced_reading, 4, {"mail", "reply", ACCOUNT, "1"}, "to reply", false},
-    {drafted, 4, {"mail", "send", ACCOUNT, "hello"}, "to send", false},
-    {unsynced, 3, {"mail", "compose", ACCOUNT}, "to read the account", false},
-    {drafted, 3, {"mail", "drafts", ACCOUNT}, "to list the drafts", false},
-    {synced_console, 4, {"mail", "sent", ALICES, "append"}, "to read the account", false},
+    {unsynced, 3, {"mail", "check", ACCOUNT}, "for the login", NULL},
+    {adding, 3, {"mail", "add", "new1"}, "for the login", NULL},
+    {unsynced, 3, {"mail", "folders", ACCOUNT}, "for the folder list", NULL},
+    {synced_reading, 5, {"mail", "move", ACCOUNT, "1", "Sent"}, "for a move",
+     "mail move: not enough free memory for the folder's state ("},
+    {synced_reading, 4, {"mail", "read", ACCOUNT, "1"}, "to read this message", NULL},
+    {synced_reading, 4, {"mail", "reply", ACCOUNT, "1"}, "to reply", NULL},
+    {drafted, 4, {"mail", "send", ACCOUNT, "hello"}, "to send", NULL},
+    {unsynced, 3, {"mail", "compose", ACCOUNT}, "to read the account", NULL},
+    {drafted, 3, {"mail", "drafts", ACCOUNT}, "to list the drafts", NULL},
+    {synced_console, 4, {"mail", "sent", ALICES, "append"}, "to read the account", NULL},
 };
 #define ADMITTED (sizeof(admitted) / sizeof(admitted[0]))
 
@@ -2842,8 +2845,6 @@ TEST(every_admitted_command_runs_through) {
     SRAM_EDGE_BEGIN;
     for (unsigned i = 0; i < ADMITTED; i++) {
         const struct admitted *c = &admitted[i];
-        if (c->late)
-            continue;
         char refused[96];                   // the admission's words, not the pager's
         snprintf(refused, sizeof(refused), "not enough free memory %s (", c->what);
         size_t lo = 32 * 1024, hi = 512 * 1024;
@@ -2852,8 +2853,9 @@ TEST(every_admitted_command_runs_through) {
             c->setup();
             emptied();
             W.budget = mid;
+            unsigned opens = W.imap_opens;
             CHECK(stub_mail(100000, c->argc, c->argv));
-            if (stub_said(refused))
+            if (stub_said(refused) || (c->then && stub_said(c->then) && W.imap_opens == opens))
                 lo = mid;
             else
                 hi = mid;
@@ -2871,6 +2873,57 @@ TEST(every_admitted_command_runs_through) {
         }
     }
     SRAM_EDGE_END;
+    stub_done();
+}
+
+static uint32_t fill_state(bool trash);
+
+// A move in a full folder, whose state takes more than the connection leaves (#1509): at every
+// amount of memory it is refused before it connects, with figures and nothing written, or it runs
+// through.
+TEST(move_in_a_full_folder_is_refused_first_or_runs) {
+    SRAM_EDGE_BEGIN;
+    unsigned refused = 0, moved = 0;
+    for (size_t kb = 72; kb <= 240; kb += 2) {
+        synced();
+        fill_state(false);
+        emptied();
+        unsigned opens = W.imap_opens, failed = W.failed;
+        W.budget = kb * 1024;
+        CHECK(MAIL("mail", "move", ACCOUNT, "1", "Sent"));
+        W.budget = 0;
+        bool ran = stub_said("mail: message 1 moved here"), ok;
+        if (ran)
+            ok = W.failed == failed && !stub_said("memory") && exists_file(STATEDIR "/folders");
+        else
+            ok = W.failed == failed + 1 && W.imap_opens == opens && stub_said(" KB needed") &&
+                 !exists_file(STATEDIR "/folders");
+        CHECK(ok);
+        if (!ok) {
+            printf("at %zu KB\n", kb);
+            show_output();
+        }
+        ran ? moved++ : refused++;
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        lock_is_free();
+    }
+    CHECK(refused > 0 && moved > 0);
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// A move whose message went while the server was asked adds no folder to the targets file.
+TEST(a_refused_move_adds_no_target) {
+    synced();
+    const char *const argv[] = {"mail", "move", ACCOUNT, "1", "Sent"};
+    stub_begin(false, 5, argv);
+    mail_change_t c = {.who = &FS_SYSTEM, .maildir = MAILDIR,
+                       .state_file = STATEDIR "/INBOX.state"};
+    CHECK(mail_change_delete(&c, 13) == NULL);
+    CHECK(stub_continue(100000));
+    CHECK(stub_said("mail move: no such message here"));
+    CHECK(!exists_file(STATEDIR "/folders"));
+    lock_is_free();
     stub_done();
 }
 
@@ -3060,7 +3113,7 @@ TEST(a_change_holds_one_copy_of_the_state) {
     CHECK(stub_said("mail: message 3 flagged; sent at the next sync"));
     CHECK(MAIL("mail", "delete", ACCOUNT, "2"));
     CHECK(stub_said("mail: message 2 deleted here"));
-    CHECK(mail_move_local(&W.sh, ACCOUNT, NULL, 1000, uidvalidity, 0));
+    CHECK(mail_move_local(&W.sh, ACCOUNT, NULL, 1000, uidvalidity, "Sent"));
     CHECK_EQ(W.failed, 0u);
     if (W.failed)
         show_output();
@@ -3684,6 +3737,52 @@ TEST(entry_move_by_uid) {
     CHECK_EQ(stub_capture(100000, in_move, &e, 4096), SHELL_CAPTURE_DONE);
     CHECK(W.cap_failed);
     CHECK(strstr(W.cap_text, "no such message here") != NULL);
+    stub_done();
+}
+
+// The reader's move in a full folder without the memory for its state: figures, and no connection.
+TEST(entry_move_without_memory_is_refused_before_it_connects) {
+    SRAM_EDGE_BEGIN;
+    synced();
+    uint32_t uidvalidity = fill_state(false);
+    entry_t e = {.account = ACCOUNT, .folder = "INBOX", .target = "Sent", .uid = 1000,
+                 .uidvalidity = uidvalidity};
+    unsigned opens = W.imap_opens;
+    W.budget = 150 * 1024;                      // the admission passes; the state doesn't fit
+    CHECK_EQ(stub_capture(100000, in_move, &e, 4096), SHELL_CAPTURE_DONE);
+    CHECK(W.cap_failed);
+    CHECK(strstr(W.cap_text, "not enough free memory for the folder's state (") != NULL);
+    CHECK_EQ(W.imap_opens, opens);
+    CHECK(!exists_file(STATEDIR "/folders"));
+    W.budget = 0;
+    lock_is_free();
+    SRAM_EDGE_END;
+    stub_done();
+}
+
+// A move stopped at any step, the logout's included: nothing moved and no target added, or ended.
+TEST(a_move_stopped_at_any_step_has_moved_nothing) {
+    const char *const argv[] = {"mail", "move", ACCOUNT, "1", "Sent"};
+    unsigned stopped = 0, in_logout = 0;
+    for (unsigned stop = 1; stop < 1000; stop++) {
+        synced();
+        emptied();
+        W.reads_per_step = 1;
+        size_t before = strlen(W.imap.log);
+        CHECK(stub_mail_cancel(stop, 5, argv));
+        W.reads_per_step = 0;
+        bool moved = stub_said("mail: message 1 moved here");
+        CHECK_EQ(exists_file(STATEDIR "/folders"), moved);
+        CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
+        lock_is_free();
+        CHECK_EQ(stub_said("mail: stopped"), !moved);
+        if (moved)
+            break;
+        stopped++;
+        in_logout += strstr(W.imap.log + before, "LOGOUT") != NULL;
+    }
+    printf("  mail move stopped at %u steps, %u in the logout\n", stopped, in_logout);
+    CHECK(in_logout > 0 && stopped > in_logout && stopped < 900);
     stub_done();
 }
 
@@ -4487,6 +4586,8 @@ TEST_MAIN(
     FREED(RUN(sync_takes_its_block_after_list));
     FREED(RUN(every_command_says_what_it_needs));
     FREED(RUN(every_admitted_command_runs_through));
+    FREED(RUN(move_in_a_full_folder_is_refused_first_or_runs));
+    FREED(RUN(a_refused_move_adds_no_target));
     FREED(RUN(drafts_count_their_block));
     FREED(RUN(add_says_the_memory_went_during_its_questions));
     FREED(RUN(sync_block_leaves_room_for_a_connection_opening));
@@ -4511,6 +4612,8 @@ TEST_MAIN(
     FREED(RUN(entry_sync_progress_and_ctrl_c));
     FREED(RUN(entry_sync_failures_are_the_captures));
     FREED(RUN(entry_move_by_uid));
+    FREED(RUN(entry_move_without_memory_is_refused_before_it_connects));
+    FREED(RUN(a_move_stopped_at_any_step_has_moved_nothing));
     FREED(RUN(move_resolves_its_number_before_the_network));
     FREED(RUN(entry_read_by_uid_renders_under_the_capture));
     FREED(RUN(entry_read_admission_is_said_in_words));

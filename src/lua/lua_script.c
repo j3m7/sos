@@ -11,17 +11,6 @@
 #include "lauxlib.h"
 #include "lualib.h"
 
-size_t lua_script_pack(char *buf, int n, char *const *words) {
-    size_t len = 0;
-    for (int i = 0; i < n; i++) {
-        size_t w = strlen(words[i]) + 1;
-        if (buf)
-            memcpy(buf + len, words[i], w);
-        len += w;
-    }
-    return len;
-}
-
 int lua_script_args(lua_State *L, const char *path, const char *args, size_t len) {
     int n = 0;
     for (size_t at = 0; at < len; at += strlen(args + at) + 1)

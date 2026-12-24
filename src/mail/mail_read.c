@@ -873,14 +873,51 @@ void mail_delete_cmd(shell_t *sh, const char *account, const char *number, const
     delete_now(sh, account, number, folder);
 }
 
-bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
-                     uint32_t uidvalidity, unsigned target) {
+// The folder's state with message `uid` in it, or NULL after saying why.
+static list_job_t *move_load(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                             uint32_t uidvalidity) {
     list_job_t *j = load(sh, "mail move", account, folder);
+    if (j && !said(sh, "mail move", mail_change_refused(&j->st, uid, uidvalidity))) {
+        heap_release(HEAP_MAIL, j);
+        j = NULL;
+    }
+    return j;
+}
+
+bool mail_move_check(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity) {
+    list_job_t *j = move_load(sh, account, folder, uid, uidvalidity);
+    heap_release(HEAP_MAIL, j);
+    return j != NULL;
+}
+
+// `name`'s index in the account's targets file (mail/change.h), appended if new. False after saying
+// why.
+static __attribute__((noinline)) bool target_index(shell_t *sh, const char *account,
+                                                   const char *name, unsigned *index) {
+    mail_ref_t ref;
+    char path[MAIL_SYNC_PATH_MAX];
+    int at = -1;
+    if (!mail_ref_for(sh, "mail move", account, &ref))
+        return false;
+    if (!said(sh, "mail move", mail_path(MAIL_P_STATE, &ref, "folders", path, sizeof(path))
+                                   ? mail_targets_add(ref.who, path, name, &at, NULL, NULL)
+                                   : "the path is too long"))
+        return false;
+    *index = (unsigned)at;
+    return true;
+}
+
+bool mail_move_local(shell_t *sh, const char *account, const char *folder, uint32_t uid,
+                     uint32_t uidvalidity, const char *target) {
+    list_job_t *j = move_load(sh, account, folder, uid, uidvalidity);
     bool ok = false;
     if (j) {
-        mail_change_t c = change_of(&j);
+        mail_change_t c = change_of(&j);    // the state given back: the change reads it again
         c.uidvalidity = uidvalidity;        // the folder as it was when the message was chosen
-        ok = said(sh, "mail move", mail_change_move(&c, uid, target));
+        unsigned index;
+        ok = target_index(sh, account, target, &index) &&
+             said(sh, "mail move", mail_change_move(&c, uid, index));
     }
     heap_release(HEAP_MAIL, j);
     return ok;

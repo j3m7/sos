@@ -21,8 +21,8 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/psheap.h"
-#include "lua/lua_bridge.h"
 #include "lua/lua_mem.h"
+#include "script/script_bridge.h"
 #include "test.h"
 #include "tlsf.h"
 
@@ -81,10 +81,10 @@ static void pieces(bool psram) {
     CHECK_EQ(heap_pool_of(mem.block), HEAP_POOL_SRAM);
     CHECK_EQ(heap_pool_of(mem.arena), psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM);
     CHECK_EQ(mem.arena == mem.block + mem.block_len, !psram);       // one piece in SRAM
-    CHECK((uint8_t *)lua_mem_out_buf(&mem) + LUA_OUT_SIZE <= mem.block + mem.block_len);
+    CHECK((uint8_t *)lua_mem_out_buf(&mem) + SCRIPT_OUT_SIZE <= mem.block + mem.block_len);
     // The payload and the ring aren't the allocator's: filling them leaves it working.
-    memset(lua_mem_req_data(&mem), 0xff, LUA_REQ_DATA);
-    memset(lua_mem_out_buf(&mem), 0xff, LUA_OUT_SIZE);
+    memset(lua_mem_req_data(&mem), 0xff, SCRIPT_REQ_DATA);
+    memset(lua_mem_out_buf(&mem), 0xff, SCRIPT_OUT_SIZE);
     void *a = lua_mem_alloc(&m, NULL, 0, 100);
     CHECK(a && in_arena(a, 100));
     end();                                  // `a` still held, as after a script that was cut off
@@ -294,7 +294,7 @@ TEST(a_psram_start_asks_each_pool_for_its_part) {
     sram_largest = block;
     CHECK(admit(2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
     sram_largest = block - 1;
-    CHECK(!strcmp(admit(2 * 1024 * 1024, true), LUA_START_REFUSED));
+    CHECK(!strcmp(admit(2 * 1024 * 1024, true), SCRIPT_START_REFUSED));
 }
 
 // The pool has the bytes, not the piece: refused, with the size that would start; and it does.
@@ -313,7 +313,7 @@ TEST(a_psram_start_that_doesnt_fit_says_what_would) {
     void *fill[64] = {0};
     for (int i = 0; i < 64 && psheap_largest_free(); i++)
         fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
-    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    CHECK(!strcmp(admit(64 * 1024, true), SCRIPT_START_REFUSED_PSRAM));
     for (int i = 0; i < 64; i++)
         heap_release(HEAP_HEALTH, fill[i]);
     heap_release(HEAP_HEALTH, wall);
@@ -366,7 +366,7 @@ TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     CHECK(kb > 24 && kb < 50);
     CHECK(admit((uint32_t)kb * 1024, false) == NULL);
     sram_free = HEAP_RESERVE + 20 * 1024;
-    CHECK(!strcmp(admit(64 * 1024, false), LUA_START_REFUSED));
+    CHECK(!strcmp(admit(64 * 1024, false), SCRIPT_START_REFUSED));
 }
 
 TEST(a_connection_opening_keeps_its_room) {
@@ -394,7 +394,7 @@ TEST(a_take_that_fails_holds_nothing) {
     // No pool at all (a Plus 2 W whose PSRAM doesn't answer): an SRAM arena is still had.
     psheap_reset_for_test();
     sram_free = 400 * 1024;
-    CHECK(!strcmp(admit(64 * 1024, true), LUA_START_REFUSED_PSRAM));
+    CHECK(!strcmp(admit(64 * 1024, true), SCRIPT_START_REFUSED_PSRAM));
     CHECK(admit(64 * 1024, false) == NULL);
 }
 
