@@ -45,6 +45,9 @@
 #include "core/heap.h"
 #include "fs_own.h"
 #include "test.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "fs_mem_ext4.h"
+#endif
 #include "time/tzshow.h"
 
 #define ACCOUNT "t1"
@@ -1245,6 +1248,30 @@ TEST(reply_reuses_an_empty_placeholder) {
     stub_done();
 }
 
+static bool draft_quotes(const char *path, const char *line) {
+    static char raw[4096];
+    size_t got = 0;
+    if (fs_mem_get(path, raw, sizeof(raw) - 1, &got) != FS_OK)
+        return false;
+    raw[got] = '\0';
+    return strstr(raw, line) != NULL;
+}
+
+// Root's reply on a user's account quotes the message as the user's own does.
+TEST(roots_reply_on_a_users_account_quotes_the_message) {
+    world(false);
+    three_messages();
+    CHECK(MAIL("mail", "sync", ACCOUNT, "INBOX"));
+    CHECK(MAIL("mail", "reply", ACCOUNT, "1"));
+    CHECK(draft_quotes(DRAFTS "/draft-1", "> Body of 13, long enough to see."));
+    W.ssh_root = true;
+    CHECK(MAIL("mail", "reply", ALICES, "1"));
+    CHECK(draft_quotes(DRAFTS "/draft-2", "> Body of 13, long enough to see."));
+    CHECK(!stub_said("nothing quoted"));
+    CHECK_EQ(W.failed, 0u);
+    stub_done();
+}
+
 TEST(reply_on_a_swapped_card_leaves_its_draft) {
     world(false);
     three_messages();
@@ -1547,6 +1574,72 @@ TEST(add_keeps_the_same_mailboxs_state) {
     CHECK(MAIL("mail", "add", "new1"));
     CHECK(exists_file(NEW1_STATE "/INBOX.state") && exists_file(NEW1_STATE "/owner"));
     stub_done();
+}
+
+// The same mailbox added again: its stamp isn't written. Another's: the new stamp is staged, so a
+// cut after any write leaves a whole one, the old or the new.
+TEST(add_keeps_the_mailboxs_stamp_whole) {
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_file(NEW1_STATE "/owner", "imap.example.com\nme@example.com\n");
+    write_state(NEW1_STATE "/INBOX.state", 2);
+    fs_stat_t st;                               // an old time: any write would change it
+    CHECK_EQ(fs_set_times(&FS_SYSTEM, NEW1_STATE "/owner", 1000000000), FS_OK);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(!stub_said("was another mailbox"));
+    CHECK(exists_file(NEW1_STATE "/INBOX.state"));
+    CHECK_EQ(fs_stat(&FS_SYSTEM, NEW1_STATE "/owner", &st), FS_OK);
+    CHECK_EQ(st.mtime, 1000000000);
+    stub_done();
+    // The new stamp can't be put in place: said, and the other mailbox's doesn't stay.
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_file(NEW1_STATE "/owner", "imap.other.org\nold@other.org\n");
+    W.console = true;
+    stub_answers(8, add_answers);
+    unsigned saves = 0;
+    for (; saves < 4; saves++) {                // the accounts file's own renames come first
+        fs_mem_fail(FS_MEM_RENAME, saves + 1, FS_NOSPC);
+        MAIL("mail", "add", "new1");
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        if (stub_said("couldn't be noted"))
+            break;
+        stub_answers(8, add_answers);
+    }
+    CHECK(saves < 4);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, NEW1_STATE "/owner", &st), FS_OK);
+    CHECK_EQ(st.size, 0);
+    stub_done();
+#ifdef SOS_EXT4_TWIN_TEST
+    static const char old[] = "imap.other.org\nold@other.org\n", new[] = "imap.example.com\nme@example.com\n";
+    stub_reset();
+    mkdirs(CARD_CONF_TMP);
+    mkdirs(NEW1_STATE);
+    write_file(NEW1_STATE "/owner", old);
+    W.console = true;
+    stub_answers(8, add_answers);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_mem_ext4_record();
+    CHECK(MAIL("mail", "add", "new1"));
+    CHECK(stub_said("was another mailbox"));
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    unsigned n = fs_mem_ext4_recorded(), was_new = 0;
+    for (unsigned k = 0; k <= n; k++) {
+        char have[64] = "";
+        size_t got = 0;
+        fs_mem_ext4_cut(k);
+        CHECK_EQ(fs_mem_get(NEW1_STATE "/owner", have, sizeof(have) - 1, &got), FS_OK);
+        have[got < sizeof(have) ? got : 0] = '\0';
+        CHECK(!strcmp(have, old) || !strcmp(have, new));
+        was_new += !strcmp(have, new);
+    }
+    CHECK(was_new > 0 && was_new <= n);
+    stub_done();
+#endif
 }
 
 // The move targets file the sync reads (read_targets()): missing or a directory is none, over
@@ -4349,9 +4442,11 @@ TEST_MAIN(
     FREED(RUN(folders_lists_the_server));
     FREED(RUN(drafts_shows_the_first_recipient_and_how_many));
     FREED(RUN(reply_reuses_an_empty_placeholder));
+    FREED(RUN(roots_reply_on_a_users_account_quotes_the_message));
     FREED(RUN(reply_on_a_swapped_card_leaves_its_draft));
     FREED(RUN(folders_case_groups_and_a_cut_name));
     FREED(RUN(add_on_the_console));
+    FREED(RUN(add_keeps_the_mailboxs_stamp_whole));
     FREED(RUN(a_second_add_is_refused_while_the_first_is_asking));
     FREED(RUN(a_second_remove_is_refused_while_the_first_is_asking));
     FREED(RUN(a_sync_keeps_the_servers_folder_list));

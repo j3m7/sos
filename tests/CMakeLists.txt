@@ -471,6 +471,11 @@ add_executable(test_core1_regions test_core1_regions.c ${SOS_ROOT}/src/core/core
 target_include_directories(test_core1_regions PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_regions COMMAND test_core1_regions)
 
+# src/core/core1_stoprule.c: when a task that ignores a stop is cut off (lua-arena.md §5.7).
+add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/core1_stoprule.c)
+target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
+add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
+
 # src/core/fault_rule.[ch]: which hard faults end only core 1's task, and their text (§5.6).
 add_executable(test_fault_rule test_fault_rule.c ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_fault_rule PRIVATE ${SOS_ROOT}/src)
@@ -876,6 +881,41 @@ add_test(NAME history COMMAND test_history)
 add_executable(test_slot test_slot.c ${SOS_ROOT}/src/core/slot.c)
 target_include_directories(test_slot PRIVATE ${SOS_ROOT}/src)
 add_test(NAME slot COMMAND test_slot)
+# src/core/updimg.c: the images `update install` takes.
+add_executable(test_updimg test_updimg.c ${SOS_ROOT}/src/core/updimg.c)
+target_include_directories(test_updimg PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updimg COMMAND test_updimg)
+# src/core/updwrite.c: an image written to the idle slot, with the power cut at every point.
+add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
+    ${SOS_ROOT}/src/core/updback.c
+               ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
+target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updwrite COMMAND test_updwrite)
+
+# src/core/updrules.c: which images `update install` takes.
+add_executable(test_updrules test_updrules.c ${SOS_ROOT}/src/core/updrules.c
+    ${SOS_ROOT}/src/core/slot.c ${SOS_ROOT}/src/core/bootkey.c)
+target_include_directories(test_updrules PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updrules COMMAND test_updrules)
+
+# src/core/updtrial.c: when an installed image is kept or given up, and the record of it.
+add_executable(test_updtrial test_updtrial.c ${SOS_ROOT}/src/core/updtrial.c
+    ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updtrial PRIVATE ${SOS_ROOT}/src)
+add_test(NAME updtrial COMMAND test_updtrial)
+# src/core/updrun.c: a trial on the board, with the flash in memory and a boot ROM that goes wrong
+# (tests/stubs/updrun).
+add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
+    ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/config_tlv.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+add_test(NAME updrun COMMAND test_updrun)
+# src/core/flashop.c: which stores it holds during a trial.
+add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
+target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
+    ${SOS_ROOT}/src)
+add_test(NAME flashop COMMAND test_flashop)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 
@@ -1181,6 +1221,12 @@ add_test(NAME tls_admit COMMAND test_tls_admit)
 add_executable(test_http_msg test_http_msg.c ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_http_msg PRIVATE ${SOS_ROOT}/src)
 add_test(NAME http_msg COMMAND test_http_msg)
+# http_read()'s progress floor, over a fake connection.
+add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+add_test(NAME http_floor COMMAND test_http_floor)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -1403,6 +1449,18 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
         CONFIG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/config")
     target_link_libraries(test_seal PRIVATE wolfcrypt_host OpenSSL::Crypto)
     add_test(NAME seal COMMAND test_seal)
+
+    # src/core/k256.c: an image's signature, against OpenSSL's. With wolfCrypt's big numbers built
+    # as for the board (32-bit digits, WOLFSSL_SMALL_STACK), but for its Cortex-M assembly.
+    add_library(wolfcrypt_sp_host STATIC ${WOLFSSL_ROOT}/wolfcrypt/src/sp_int.c)
+    target_compile_definitions(wolfcrypt_sp_host PUBLIC WOLFSSL_SP_MATH_ALL SP_INT_BITS=4096
+        SP_WORD_SIZE=32 HAVE_ECC WC_NO_HARDEN)
+    target_compile_options(wolfcrypt_sp_host PRIVATE -w)
+    target_link_libraries(wolfcrypt_sp_host PUBLIC wolfcrypt_host)
+    add_executable(test_k256 test_k256.c ${SOS_ROOT}/src/core/k256.c ${SOS_ROOT}/src/core/heaptag.c)
+    target_include_directories(test_k256 PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
+    add_test(NAME k256 COMMAND test_k256)
 
     # src/core/featrec.c: the feature record (docs/design/wireguard.md §5.5), really sealed.
     add_executable(test_featrec test_featrec.c ${SOS_ROOT}/src/core/featrec.c
@@ -1647,14 +1705,22 @@ sos_add_micropython(micropython_host)
 # Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
 # refuses two things upstream does on purpose: calls through a cast function pointer, and backward
 # jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
-# doesn't tell ASan about its reads.
+# doesn't tell ASan about its reads. And two that do no harm: memcpy() of no bytes from or to NULL
+# (an empty list's items), and a float too large for an integer as its hash (any number will do).
 if (SOS_TEST_SANITIZE)
+    target_compile_options(micropython_host PRIVATE -fno-sanitize=nonnull-attribute,float-cast-overflow)
     if (CMAKE_C_COMPILER_ID MATCHES "Clang")
         target_compile_options(micropython_host PRIVATE
             -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
     else()
         target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
     endif()
+endif()
+# In the fuzz build the interpreter itself is instrumented: fuzz_python steers by its paths.
+if (SOS_FUZZ)
+    # Optimized, or a program takes 25 ms; but for one file, whose assembly clang refuses then.
+    target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
+    set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
 endif()
 add_executable(test_py_run test_py_run.c)
 target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
@@ -1986,6 +2052,13 @@ add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
 target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME mail_sync COMMAND test_mail_sync)
+# The time limits against a server that never completes a command: the same sources.
+set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
+list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)
+add_executable(test_mail_limits test_mail_limits.c ${MAIL_LIMITS_SOURCES} ${FS_MEM_SRC})
+target_include_directories(test_mail_limits PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mail_limits PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME mail_limits COMMAND test_mail_limits)
 # src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
 # what the next sync sends, against the fake server; through the file layer over its card in
 # memory (over ext4 as its twin).
@@ -2517,6 +2590,7 @@ function(sos_fuzz_use name)
     endforeach()
 endfunction()
 sos_fuzz(http ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(nts_ke ${SOS_ROOT}/src/time/nts_ke.c)
@@ -2530,6 +2604,7 @@ if (TARGET wolfcrypt_host)                          # what anyone can send to th
     sos_fuzz_use(wg LINK wolfcrypt_host)
 endif()
 sos_fuzz(bootkey ${SOS_ROOT}/src/core/bootkey.c)    # an image's metadata blocks (F205, #547)
+sos_fuzz(updimg ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)   # `update install`'s images
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
     sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)
@@ -2539,6 +2614,10 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     endif()
     sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
     sos_fuzz_use(lua_la LINK lua_host)
+endif()
+if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
+    sos_fuzz(python)
+    sos_fuzz_use(python LINK micropython_host m Threads::Threads)
 endif()
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
@@ -3091,9 +3170,15 @@ sos_ext4_twin(test_script_fs)
 sos_ext4_twin(test_byname_fs)
 sos_ext4_twin(test_httpd_file)
 sos_ext4_twin(test_httpd_conn)
+# src/net/fw.c: the filter for incoming traffic (docs/design/firewall.md).
+add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c)
+target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fw COMMAND test_fw)
+
 # src/net/wg_if.c: the WireGuard tunnel as an interface of the real lwIP above.
 if (TARGET lwip_host AND TARGET wolfcrypt_host)
-    add_executable(test_wg_if test_wg_if.c ${SOS_ROOT}/src/net/wg_if.c
+    # The test includes wg_if.c, to see that keys are gone.
+    add_executable(test_wg_if test_wg_if.c
         ${SOS_ROOT}/src/net/wg_proto.c ${SOS_ROOT}/src/core/heaptag.c)
     # wolfcrypt_host's user_settings.h before the firmware's, which lwip_host's config/ brings.
     target_include_directories(test_wg_if BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg

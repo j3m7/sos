@@ -155,6 +155,53 @@ TEST(power_cuts) {
     }
 }
 
+// The last field taken out: an empty list is a record like any other, and never the older one.
+TEST(nothing_left) {
+    setup();
+    CHECK(save_one(1, "older"));
+    CHECK(save_one(1, "on"));
+    static uint8_t before[2][FEATREC_SLOT];
+    memcpy(before, flash, sizeof(flash));
+    size_t total = FEATREC_WORK(0);
+    for (size_t at = 0; at <= total; at++) {
+        memcpy(flash, before, sizeof(flash));
+        cut_after = at;
+        CHECK_EQ(featrec_save(&store, list, 0, work, FEATREC_WORK(0)), at == total);
+        if (at == total) {
+            memset(list, 0xee, sizeof(list));
+            CHECK_EQ(featrec_load(&store, list, sizeof(list), &len), FEATREC_OK);
+            CHECK_EQ(len, 0);
+        } else {
+            CHECK(holds(1, "on"));
+        }
+        cut_after = FEATREC_SLOT;
+        CHECK(save_one(1, "next"));             // and the board goes on saving
+        CHECK(holds(1, "next"));
+        CHECK_EQ(len, 4 + 4);                   // nothing of the empty list is left in it
+    }
+    // On an erased flash, twice, and with a buffer that is too small.
+    setup();
+    CHECK(!featrec_save(&store, list, 0, work, FEATREC_WORK(0) - 1));
+    CHECK_EQ(writes, 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(featrec_save(&store, list, 0, work, sizeof(work)));
+        CHECK_EQ(featrec_load(&store, list, sizeof(list), &len), FEATREC_OK);
+        CHECK_EQ(len, 0);
+    }
+}
+
+// Older firmware keeps the empty list's field beside what it adds; here it goes at the next load.
+TEST(nothing_beside_a_field) {
+    size_t n;
+    setup();
+    static const uint8_t saved[] = {0, 0, 0, 0, 1, 0, 3, 0, 'k', 'e', 'y'};
+    CHECK(featrec_save(&store, saved, sizeof(saved), work, sizeof(work)));
+    CHECK_EQ(featrec_load(&store, list, sizeof(list), &len), FEATREC_OK);
+    CHECK_EQ(len, sizeof(saved) - 4);
+    CHECK_MEM(featrec_get(list, len, 1, &n), "key", 3);
+    CHECK_EQ(n, 3);
+}
+
 TEST(changed_or_not_ours) {
     setup();
     CHECK(save_one(1, "mine"));
@@ -213,4 +260,5 @@ TEST(sequence_wraps) {
 }
 
 TEST_MAIN(RUN(fields); RUN(save_and_load); RUN(longest_list); RUN(power_cuts);
+          RUN(nothing_left); RUN(nothing_beside_a_field);
           RUN(changed_or_not_ours); RUN(newer_format_is_kept); RUN(sequence_wraps);)

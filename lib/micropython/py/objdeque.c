@@ -27,6 +27,7 @@
 #include <unistd.h> // for ssize_t
 
 #include "py/runtime.h"
+#include "py/objlist.h"
 
 #if MICROPY_PY_COLLECTIONS_DEQUE
 
@@ -56,7 +57,7 @@ static mp_obj_t deque_make_new(const mp_obj_type_t *type, size_t n_args, size_t 
     }
 
     mp_obj_deque_t *o = mp_obj_malloc(mp_obj_deque_t, type);
-    o->alloc = maxlen + 1;
+    o->alloc = (size_t)maxlen + 1; // Changed by SOS (SOS-CHANGES.md): not added as an int
     o->i_get = o->i_put = 0;
     o->items = m_new0(mp_obj_t, o->alloc);
 
@@ -150,6 +151,10 @@ static mp_obj_t mp_obj_deque_appendleft(mp_obj_t self_in, mp_obj_t arg) {
 static MP_DEFINE_CONST_FUN_OBJ_2(deque_appendleft_obj, mp_obj_deque_appendleft);
 
 static mp_obj_t mp_obj_deque_extend(mp_obj_t self_in, mp_obj_t arg_in) {
+    // Changed by SOS (SOS-CHANGES.md): from a copy of itself, or it would go on for ever.
+    if (mp_obj_cast_to_native_base(arg_in, MP_OBJ_FROM_PTR(&mp_type_deque)) == self_in) {
+        arg_in = mp_obj_list_make_new(&mp_type_list, 1, 0, &arg_in);
+    }
     mp_obj_iter_buf_t iter_buf;
     mp_obj_t iter = mp_getiter(arg_in, &iter_buf);
     mp_obj_t item;

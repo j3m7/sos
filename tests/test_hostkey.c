@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "core/config.h"
+#include "core/flashop.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/keysector.h"
@@ -111,6 +112,8 @@ int wolfSSH_MakeEd25519Key(uint8_t *out, uint32_t out_size, uint32_t size) {
 
 // The health gate (core/health.h): a check holding HEALTH_GATE_KEYS failing, or not.
 static const char *keys_held_by;
+static bool on_trial;                    // core/flashop.h: this image's trial holds the stores
+bool flashop_holding(void) { return on_trial; }
 const char *health_gate(uint32_t gate) {
     return (gate & HEALTH_GATE_KEYS) ? keys_held_by : NULL;
 }
@@ -520,7 +523,51 @@ TEST(damaged_old_a_with_owner_sealed_b_keeps_the_key) {
     CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));    // A repaired from B
 }
 
+// An image on trial (docs/design/ota.md §6) uses the key and writes nothing; once it is kept, what it
+// would have written is.
+TEST(on_trial_nothing_is_stored) {
+    uint8_t made[82], k[82], page_was[HOSTREC_PAGE];
+    factory();
+    new_owner(1);
+    CHECK(get(made));
+    for (int how = 0; how < 2; how++) {
+        if (how)
+            plain_record(flash_page, made);     // a plain record, to be sealed
+        memset(copy_page, 0xff, sizeof(copy_page));     // the second copy gone
+        memcpy(page_was, flash_page, sizeof(page_was));
+        on_trial = true;
+        boot();
+        page_writes = copy_writes = 0;
+        CHECK(get(k));
+        CHECK(!memcmp(k, made, 82));
+        CHECK_EQ(page_writes + copy_writes, 0);
+        CHECK(!memcmp(page_was, flash_page, sizeof(page_was)));
+        on_trial = false;
+        hostkey_after_trial();
+        CHECK(get(k));
+        CHECK(!memcmp(k, made, 82));
+        CHECK_EQ(hostrec_kind(flash_page), HOSTREC_SEALED);
+        CHECK(!memcmp(flash_page, copy_page, HOSTREC_PAGE));
+        int all = page_writes + copy_writes;
+        hostkey_after_trial();                  // once
+        CHECK_EQ(page_writes + copy_writes, all);
+    }
+    // No key it could use: none is made, as it couldn't be stored. Then it is.
+    memset(flash_page, 0xff, sizeof(flash_page));
+    memset(copy_page, 0xff, sizeof(copy_page));
+    on_trial = true;
+    boot();
+    page_writes = copy_writes = 0;
+    CHECK(!get(k));
+    CHECK_EQ(page_writes + copy_writes, 0);
+    on_trial = false;
+    hostkey_after_trial();
+    CHECK(get(k));
+    CHECK(page_writes > 0);
+}
+
 TEST_MAIN(
+    RUN(on_trial_nothing_is_stored);
     RUN(no_host_key_until_the_board_has_an_owner);
     RUN(config_reset_takes_the_host_key_with_the_owner);
     RUN(without_owner_gone_the_old_key_would_stay);

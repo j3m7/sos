@@ -404,8 +404,8 @@ continues.
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
   short of heap, it says so once and existing files are then only replaced with `-f`. Only the
   entry's own path is checked: `a/x` then `A/y` puts `y` in `a/`.)
-- **Protected paths:** every create goes through `files_write_allowed()`, so `/var/conf` (the
-  extra TLS roots in `/var/conf/tls/roots.pem`, say) needs the console as for every file command, and `tar` can't do what `cp` couldn't.
+- **Protected paths:** the file layer checks every create against the owners and modes, as whoever
+  extracts ([permissions.md](permissions.md)), so `tar` can't do what `cp` couldn't.
 - **The archive itself** is never written over (same path as an entry: refused).
 
 ### 6.4 Writing files

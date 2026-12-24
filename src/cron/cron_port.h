@@ -77,7 +77,7 @@ int cron_port_unlink(const char *path);
 
 // settings()->cron_off, and saving it: false if the save failed (the setting is then unchanged).
 bool cron_port_off(void);
-bool cron_port_set_off(bool off);
+const char *cron_port_set_off(bool off);     // NULL, or why it couldn't be saved
 
 // POWMAN scratch 5: the crash marker (§8). Kept across a watchdog or fault reset.
 uint32_t cron_port_marker(void);

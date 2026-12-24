@@ -352,6 +352,7 @@ set(SOS_SOURCES
     src/core/core1_tick.c
     src/core/core1_regions.c
     src/core/core1_mpu.c
+    src/core/core1_stoprule.c
     src/core/fault_rule.c
     src/core/core1_mem.c
     src/core/fullcheck.c
@@ -960,6 +961,15 @@ if (SOS_PSRAM_TEST)
     if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
         message(FATAL_ERROR "SOS_PSRAM_TEST needs a Plus 2 W board (this is ${SOS_BOARD_FAMILY})")
     endif()
+endif()
+
+# `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a Plus
+# 2 W with an SD card, where an image to install comes from.
+if (SOS_BOARD_FAMILY STREQUAL "plus2" AND SOS_HAVE_FILES)
+    target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
+        src/core/updwrite.c src/core/k256.c src/core/updback.c src/core/updrun.c
+        src/core/updtrial.c)
+    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
 endif()
 
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,

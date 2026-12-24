@@ -184,6 +184,11 @@ static mp_obj_t list_subscr(mp_obj_t self_in, mp_obj_t index, mp_obj_t value) {
         size_t value_len;
         mp_obj_t *value_items;
         mp_obj_get_array(value, &value_len, &value_items);
+        if (value_len != 0 && value_items == self->items) {
+            // Changed by SOS (SOS-CHANGES.md): the list put into itself, whose items move below.
+            value_items = m_new(mp_obj_t, value_len);
+            mp_seq_copy(value_items, self->items, value_len, mp_obj_t);
+        }
         mp_int_t len_adj = value_len - (slice.stop - slice.start);
         if (len_adj > 0) {
             if (self->len + len_adj > self->alloc) {

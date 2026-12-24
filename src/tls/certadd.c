@@ -613,8 +613,13 @@ static void *file_alloc(size_t n) {
 }
 
 // The new file, staged and put in place by one rename: a power cut leaves the old file or the new
-// one (files/stage.h). The stage is on the heap. FS_OK, or why not (the file is then as it was).
-static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len) {
+// one (files/stage.h). The stage is on the heap. FS_OK, or why not: the file is then as it was, or,
+// with *placed, it may be the new one.
+//
+// On the card when it returns, not within the group's age (ext4.md §16): its hash goes to the
+// flash next, which has it at once. (A heap too short for a commit leaves it for the group's.)
+static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len, bool *placed) {
+    *placed = false;
     stage_t *st = file_alloc(sizeof(*st));      // its handle
     if (!st)
         return FS_NOMEM;
@@ -628,6 +633,14 @@ static fs_err_t write_file(const fs_cred_t *who, const uint8_t *data, size_t len
             err = stage_commit(st);
         else
             stage_abort(st);
+    }
+    if (err == FS_OK) {
+        *placed = true;
+        err = fs_sync_all();
+        if (err == FS_NOMEM)                    // again: a commit that ran out partway left the
+            err = fs_sync_all();                // card read-only, and this says so
+        if (err == FS_NOMEM)
+            err = FS_OK;
     }
     heap_release(HEAP_CERTS, st);
     return err;
@@ -666,10 +679,12 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         shell_eprintf(sh, CMD ": " CARD_TLS_DIR ": %s\n", fs_strerror(err));
         goto out;
     }
-    err = write_file(files_cred(sh), out, n);
+    bool placed;
+    err = write_file(files_cred(sh), out, n, &placed);
     if (err != FS_OK) {
-        shell_eprintf(sh, CMD ": %s: %s; nothing approved\n", CERTSTORE_FILE,
-                      fs_strerror(err));
+        shell_eprintf(sh, CMD ": %s: %s; nothing approved%s\n", CERTSTORE_FILE,
+                      fs_strerror(err), placed ? " (the file may have changed: 'tls roots' shows it)"
+                                               : "");
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
@@ -748,6 +763,9 @@ static bool certadd_start(shell_t *sh, char *args) {
         usage(sh);
         return false;
     }
+    // The file on the card would change, and the approval of it not be saved.
+    if (shell_refused_on_trial(sh, "tls roots add"))
+        return false;
     // The checks compare dates: without the time, an expired certificate would pass (§4.3).
     if (!timesync_clock_set()) {
         shell_eprintf(sh, CMD ": the clock isn't set: run 'timectl sync' first\n");

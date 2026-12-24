@@ -247,6 +247,11 @@ whether it is running or in BOOTSEL, and its console device, without touching it
 it; with two of them attached, or none, name one. `tools/provision.sh` (`just provision`)
 writes to the same board.
 
+A running board is rebooted into BOOTSEL for the load, and picotool looks for it there for about
+6 s. A board that takes longer is waited for, up to 20 s more, and loaded then; the output says
+so. This needs the board's serial (named, or found through `boards.conf`). Any other failed load
+ends the run: it may have written part of the image.
+
 A board with secure boot starts only firmware signed with a key whose hash is in its
 one-time-programmable memory. Flash it anything else and it doesn't start: it waits in the USB
 bootloader until a good image is loaded. That is easy to do by accident from a checkout whose
@@ -1767,6 +1772,20 @@ slots: it makes tables, `floats` vectors and matrices, puts one inside another, 
 calls every function with them, so rows are short, shared, missing or of mixed kinds, one object
 is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
 check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
+
+`python` runs any Python script through the real MicroPython with SOS's configuration
+(`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
+among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
+bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
+abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
+is one block to them, so under ASan its collector marks what is free or past an object's size
+(`lib/micropython/SOS-CHANGES.md`). The input is the script's text, where half the mutations put in or
+repeat words and lines of Python, or (bit 5 of the first byte) bytes that choose statements over eight
+shared variables. In that form objects' own methods change containers while C code is using them, which
+is where most of MicroPython's bugs found so far were: on the release as it was, 85 of 1,000 random
+programs failed, while six minutes of text found none.
+`FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
+committed** before the user has decided: ask first.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

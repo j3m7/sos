@@ -420,9 +420,11 @@ sees the stop by itself in all but long C calls. It is built with the contained 
   come back to the same place. Its stack is given back when the task ends, not at the reset: core
   0 may be in the middle of a request that reads it.
 - **psheap's lock is checked with the other two.**
-- **The hard stop's 10 s start again** whenever the task's heartbeat moves or it waits for
-  something, so it only ends a task stuck in C. The `core1` check no longer fails for a task that
-  will be cut off.
+- **When the hard stop comes** is a pure function (`core/core1_stoprule.h`). A heartbeat starts the
+  10 s again; one wait that goes on doesn't count, but a new one is no progress; time in which core 0
+  didn't look hardly counts. 60 s after the stop the task is cut off whatever it does. Only a
+  prompt that waits for its next line is left alone. The `core1` check no longer fails for a task
+  that will be cut off.
 - **A failed assertion in the C library is a panic now**, on both cores and in release builds too,
   with the expression as its message. It printed a line and hung until the watchdog.
 - **`sos.fault(how)`** (test builds, Plus 2 W) provokes each case ([development.md](../development.md)).
@@ -434,18 +436,22 @@ script stuck in C ended 10 s after Ctrl-C.
 ## 6. What it doesn't cover
 
 - **Not a security boundary.** Lua's C code runs privileged and could turn the MPU off. This
-  catches bugs; it does not hold code that is trying to get out. Running core 1 unprivileged or
-  in the non-secure state would, and is a different size of project (§12).
+  catches bugs; it does not hold code that is trying to get out, and what such code did could
+  outlast the reset, as privileged code can write the flash. Running core 1 unprivileged or in the
+  non-secure state would hold it, and is a different size of project (§12).
 - **Reads.** A stray read of core 0's memory succeeds. #1442 would have run exactly as it did
   until the bus fault; §5.6 is what would have kept the board up.
 - **Reads and writes inside the script's own memory.** An index that stays inside the arena
   reads or damages the script's own data. The arena is not cleared at the start, so such a read
   can return bytes an earlier user of the memory left there, as today. The host tests under ASan
   and MSan are the tool for these.
-- **Peripherals.** A stray write to a peripheral register is not caught (one to the pool through
-  its uncached address, 0x15000000, is: `core1_mpu.c` covers it). They are far from where a
+- **Peripherals and DMA.** A stray write to a peripheral register is not caught, and the MPU checks
+  only core 1's own accesses, not a DMA transfer's (a write to the pool through its uncached
+  address, 0x15000000, is caught: `core1_mpu.c` covers it). They are far from where a
   script's pointers live.
-- **§5.4's section and the script's SRAM block** are writable by design.
+- **§5.4's section and the script's SRAM block** are writable by design. What core 0 reads there is
+  checked for safety, not for truth: a damaged heartbeat, for one, can put off the hard stop, up to
+  the 60 s limit, or beyond it if it looks like a prompt waiting for a line.
 - **The Pico 2 W**, by decision.
 
 ## 7. Costs

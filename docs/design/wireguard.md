@@ -150,8 +150,9 @@ replaced; what is left is small. It stays useful as a reference.
 
 ### 5.2 Where the work happens
 
-- **Receive callback (interrupt):** check length and type, copy into the receive queue, wake the
-  loop. A full queue drops the packet and counts it.
+- **Receive callback (interrupt):** check type, length and the index the message names
+  (`wg_expected()`), copy into the receive queue, wake the loop. What doesn't fit there, or can't
+  be the peer's, is dropped and counted.
 - **Interface output (thread or interrupt):** copy into the send queue, or `ERR_MEM` when full.
 - **`wg_if_poll()` (main loop, after `wifi_poll()`):** opens and seals packets, hands the inner ones
   to lwIP under its lock, runs the timers. A handshake does one X25519 a pass. It returns when it
@@ -171,7 +172,8 @@ A peer remembers the newest handshake timestamp and ignores older ones without s
 
 - no handshake before `timesync_clock_checked()`;
 - NTS, and the lookup of its server and of the peer's name, always go outside the tunnel;
-- a timestamp is never lower than the last one sent since boot;
+- a timestamp is never lower than the last one sent since boot, `wg off` and `wg on` between them
+  or not; `config reset` forgets it;
 - `wg` says "waiting for the clock", and names the clock when handshakes go unanswered.
 
 A clock that was far ahead and is then corrected locks the board out until the time catches up or
@@ -194,7 +196,8 @@ again (`place()`, looked at in every pass of the main loop).
 lwIP has one UDP socket pool of 4 (`MEMP_NUM_UDP_PCB`), and the tunnel holds one, so there are 5 when it is built in.
 
 Sending everything through the tunnel needs `LWIP_HOOK_IP4_ROUTE_SRC` and exceptions for NTS,
-DNS and DHCP. Left for later.
+DNS and DHCP. That is designed as a general part of the network code: [routing.md](routing.md) and
+[firewall.md](firewall.md).
 
 The interface's MTU is 1,420. lwIP derives the segment size from it (1,380), and there are no
 fragments in or out (`IP_FRAG`, `IP_REASSEMBLY` are 0), as today.
@@ -277,6 +280,15 @@ interface. A peer that hasn't answered 6 handshakes is looked up again, at most 
 - Optional: refuse SSH that doesn't come through the tunnel. It must not be able to lock out the
   console.
 
+**After the peer restarts** it knows no session, and the board has to call again. It does so 15 s
+after a packet of its own goes unanswered; with nothing but keepalives to send, when the session is
+due for renewal: about 2 minutes with a keepalive of 25 s, up to 3 with a longer one. With a
+keepalive of 0 an idle board doesn't call until it has something to send. A call from the peer doesn't hurry it: it can't
+be told from a stranger's without the X25519 this design refuses them, and a peer set up as in `man
+wg` has no address to call until the board has called. Kept so, and in the man page.
+
+Keys that are too old to be used are wiped in every pass, with or without a network.
+
 ## 6. Risks
 
 | Risk | How it is settled |
@@ -306,7 +318,7 @@ assembly goes in, not the structure.
    user, 2026-12-23).
 
 3. Version 1 with one peer and one subnet, not all traffic through the tunnel: **decided** (the
-   user, 2026-12-23).
+   user, 2026-12-23). The rest is in [routing.md](routing.md).
 4. `fetch` through the tunnel is held to the 8-segment window: **decided** (the user, 2026-12-23).
 5. Built by default: **decided** (the user, 2026-12-23). The tunnel itself starts only after
    `wg setup` and `wg on`; until then it costs about 640 bytes of static RAM and 31 KB of flash
@@ -314,4 +326,5 @@ assembly goes in, not the structure.
 
 Wanted:
 
-6. "SSH only through the tunnel": later (recommended), or in version 1.
+6. "SSH only through the tunnel": later (recommended), or in version 1. It will be a rule of the
+   filter's ([firewall.md](firewall.md)).

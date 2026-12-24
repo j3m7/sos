@@ -33,12 +33,17 @@ typedef struct {
     struct udp_pcb *pcb;
     slot_t *rx_slots[WG_IF_RX], *tx_slots[WG_IF_TX];
     queue_t rx, tx;
+    uint32_t index[WG_INDEXES];             // what the peer may answer to, for udp_in()
+    unsigned indexes;
     bool asked;                             // a packet to send came since the last poll
     bool no_clock;
     wg_if_stats_t stats;
 } tunnel_t;
 
 static tunnel_t *t;
+
+// The last handshake's time, from one tunnel to the next (wg_t's stamp).
+static uint8_t last_stamp[sizeof(((wg_t *)0)->stamp)];
 
 // The interface. It is there from wg_if_claim() on, before there is a tunnel to send through and
 // without one: were it not, lwIP would send what is for the tunnel's subnet out over Wi-Fi, in the
@@ -78,8 +83,11 @@ static void udp_in(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr
     (void)pcb;                              // connected: only the peer's address gets here
     (void)from;
     (void)port;
+    uint8_t head[WG_HEAD_LEN];
     slot_t *s = queue_room(&w->rx);
-    if (p->tot_len < WG_DATA_OVERHEAD || p->tot_len > SLOT_SIZE) {
+    // What can't be the peer's takes no place in the queue.
+    if (p->tot_len > SLOT_SIZE || pbuf_copy_partial(p, head, sizeof(head), 0) != sizeof(head) ||
+        !wg_expected(head, p->tot_len, w->index, w->indexes)) {
         w->stats.rx_bad++;
     } else if (!s) {
         w->stats.rx_full++;
@@ -229,6 +237,7 @@ const char *wg_if_up(const wg_if_config_t *c, const wg_if_hooks_t *hooks, struct
         free_tunnel(w);
         return "the peer's key can't be used, or memory is short";
     }
+    memcpy(w->wg.stamp, last_stamp, sizeof(last_stamp));
     ip_addr_t endpoint;
     ip_addr_copy_from_ip4(endpoint, c->endpoint);
     cyw43_arch_lwip_begin();
@@ -264,7 +273,13 @@ void wg_if_down(void) {
     udp_remove(w->pcb);
     t = NULL;
     cyw43_arch_lwip_end();
+    memcpy(last_stamp, w->wg.stamp, sizeof(last_stamp));
     free_tunnel(w);
+}
+
+void wg_if_forget(void) {
+    wg_if_down();
+    memset(last_stamp, 0, sizeof(last_stamp));
 }
 
 void wg_if_set_endpoint(const ip4_addr_t *a) {
@@ -290,6 +305,8 @@ static void send_message(tunnel_t *w, void *msg, size_t len) {
     // By reference: the Wi-Fi driver copies the frame out before udp_send() returns, and a
     // packet that waits for ARP is copied by lwIP.
     cyw43_arch_lwip_begin();
+    // Before it goes: whatever index the peer learns from it is known to udp_in().
+    w->indexes = wg_indexes(&w->wg, w->index);
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_REF);
     if (p) {
         p->payload = msg;
@@ -443,6 +460,7 @@ uint32_t wg_if_poll(uint64_t now_ms) {
         return UINT32_MAX;
     place();
     receive_all(t, now_ms);
+    wg_expire(&t->wg, now_ms);              // with or without a network to call the peer through
     cyw43_arch_lwip_begin();
     bool asked = t->asked;
     t->asked = false;
