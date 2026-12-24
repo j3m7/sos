@@ -56,6 +56,9 @@ main loop, which feeds it on every pass; if the loop stops coming round for `SOS
 Nothing blocks the loop for long: Wi-Fi connects in the background and console questions
 (`setup`, passwords) wait for input without stopping it.
 
+- A card that starts and then answers no more is given up after 7 s (`sd: the card kept the board
+  waiting 7 s: given up`), so that it doesn't reset the board, at boot or later. While it stays in,
+  the log writer's retry holds the loop for up to those 7 s once a minute: take it out.
 - After a watchdog reset the boot log shows `last reset: watchdog timeout` and `uptime`
   appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count.
 - A hard fault (bad memory access, undefined instruction, stack overflow, on either core) or

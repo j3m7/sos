@@ -21,6 +21,14 @@ extern "C" {
 #endif
 
 void sd_spi_ctor(sd_card_t *sd_card_p);  // Constructor for sd_card_t
+
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): how long a card may keep its caller waiting, over any
+// number of calls. From sd_wait_budget(ms) on, the driver's waits end at once when no
+// sd_wait_progress() came for `ms`, or when the waits that failed (or took a second) add up to
+// `ms`: sd_wait_spent(). sd_wait_budget(0) ends the limit. One caller at a time.
+void sd_wait_budget(uint32_t ms);
+void sd_wait_progress(void);
+bool sd_wait_spent(void);
 uint32_t sd_go_idle_state(sd_card_t *sd_card_p);
 
 #ifdef __cplusplus

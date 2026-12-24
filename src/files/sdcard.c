@@ -298,8 +298,27 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
 }
 
 // Long calls (a mount's recovery, the stage sweep, the layout after a format): every block read
-// or written is progress, so it feeds the watchdog.
+// or written is progress, so it feeds the watchdog. In a mount only one that got through does
+// (mount_progress()).
 static bool long_call;              // set on core 0; core 1 never feeds the watchdog
+
+// What a card may keep a mount waiting (the driver's sd_wait_budget()): under the watchdog's 8 s,
+// so that a card that has failed doesn't reset the board, at boot least of all, where the mount
+// comes before SSH. A mount feeds the watchdog when it begins and for progress alone: the card
+// started, or a block got through. So a long recovery on a card that works is never cut, and one
+// that gives nothing is given up in time.
+#define MOUNT_WAIT_MS 7000
+#if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
+_Static_assert(MOUNT_WAIT_MS + 1000 <= SOS_WATCHDOG_MS, "a card given up before the watchdog");
+#endif
+static bool mounting;
+
+static void mount_progress(void) {
+    if (!mounting || get_core_num() != 0)
+        return;
+    sd_wait_progress();
+    wdog_feed();
+}
 
 // The card through the driver itself, as the library's glue did it (its glue.c, deleted with
 // FatFs): the status (card detect read first), initialization (the driver set up first), and the
@@ -324,8 +343,10 @@ static DSTATUS card_initialize(void) {
     if (st & STA_NODISK)
         return st;
     st = card.init(&card);
-    if (!(st & STA_NOINIT))
+    if (!(st & STA_NOINIT)) {
+        mount_progress();
         fullcheck_sd_card((const uint8_t *)&card.state.CID);
+    }
     return st;
 }
 
@@ -376,6 +397,7 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
     card_timed(t0);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
+        mount_progress();
         SDSTAT_COUNT(sectors_read, count);
     } else {
         SDSTAT_COUNT(failed_reads, 1);
@@ -421,11 +443,12 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.sectors += count;
     io_stats.last_sector = sector;
     io_stats.last_count = count;
-    if (long_call && get_core_num() == 0)
+    if (long_call && !mounting && get_core_num() == 0)
         wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
     if (format_job && get_core_num() == 1)
         format_wrote(count);
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
+        mount_progress();
         SDSTAT_COUNT(sectors_written, count);
     } else {
         write_failures++;
@@ -624,7 +647,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
         if (r != SD_BLOCK_DEVICE_ERROR_NONE)
             readahead_drop(&ra);
     }
-    if (long_call && get_core_num() == 0)
+    if (long_call && !mounting && get_core_num() == 0)
         wdog_feed();                        // a long call: progress
     return r;
 }
@@ -1092,11 +1115,7 @@ static void ext4_background(void) {
                     "console erases and formats it"
 #define REFUSED_INFO "volume: ext4 (not used: %s)\n"
 
-static bool mount(shell_t *sh) {
-    if (card.state.mounted)
-        return true;
-    if (checking)                           // the callers say so (sdcard_mount(), the commands)
-        return false;
+static bool mount_in_time(shell_t *sh) {
     if (unmounted_by_hand) {
         if (sh)
             shell_eprintf(sh, BY_HAND_FMT "\n", by_hand_cause);
@@ -1123,7 +1142,7 @@ static bool mount(shell_t *sh) {
         why = (fs_why_t){ "not enough memory for the card's buffer (4 KB)", ENOMEM };
     else if (ext4_card_attach(&why)) {          // the device, over the volume opened above
         // A recovery inside the mount is one long call: every block read or written feeds the
-        // watchdog until it returns (docs/design/ext4.md §5.5).
+        // watchdog until it returns (docs/design/ext4.md §5.5; mount_progress()).
         card.spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;   // a new mount writes
         bool was_long = long_call;
         long_call = true;
@@ -1192,6 +1211,29 @@ static bool mount(shell_t *sh) {
     if (!formatting)
         owners_step();
     return true;
+}
+
+// Mount the card if it isn't mounted, on core 0, in the time a card is given (MOUNT_WAIT_MS).
+static bool mount(shell_t *sh) {
+    if (card.state.mounted)
+        return true;
+    if (checking)                           // the callers say so (sdcard_mount(), the commands)
+        return false;                       // (and a card job's waits on core 1 have no limit)
+    mounting = true;
+    sd_wait_budget(MOUNT_WAIT_MS);
+    wdog_feed();
+    bool ok = mount_in_time(sh);
+    if (!ok && sd_wait_spent()) {
+        if (sh)
+            shell_eprintf(sh, "sd: the card kept the board waiting %u s: given up\n",
+                          MOUNT_WAIT_MS / 1000);
+        else if (!quiet)
+            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                   "sd: the card kept the board waiting %u s: given up", MOUNT_WAIT_MS / 1000);
+    }
+    sd_wait_budget(0);
+    mounting = false;
+    return ok;
 }
 
 // The card's owners (files/owners.h, docs/design/permissions.md §6), at every mount: the file
