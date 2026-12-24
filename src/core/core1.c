@@ -119,7 +119,9 @@ static void core1_main(void) {
 // a boxed one.
 static void hold(void) {
     multicore_reset_core1();            // nothing runs on the stack now
+#ifdef CORE1_MPU
     fault_contained_clear();            // one that came just before belongs to no later task
+#endif
     core1_tick_off();
     if (painted)                        // not a launch that failed: its stack holds old heap
         last_peak = core1_stack_peak();
