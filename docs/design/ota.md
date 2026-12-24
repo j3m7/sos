@@ -59,19 +59,21 @@ writes a configuration there.
 
 ## 4. How an update runs
 
-1. `update install <file>` refuses during a trial (§6). It checks what it can from the file: its
-   size, that it is an image for this board and carrier that can confirm itself (§7), and its
-   signature's key (§8).
+1. `update install <file>` refuses during a trial (§6). It reads the whole file and checks it: that
+   it is an image of our shape (§8) and its key one we accept, then its hash, that it is for this
+   board and carrier and can confirm itself (§7), and its signature. Until here nothing is erased,
+   so a wrong file costs nothing.
 2. It marks the saved first sector (§6) invalid, then erases the **first** sector of the idle
    slot. From here that slot can't start.
 3. It writes everything but the first sector, a sector per pass of the main loop, setting the
    trial flag on the way (§5). The first sector stays in RAM.
-4. It checks the image's hash and signature over the sector in RAM and the rest as read back
-   from flash, not over the file, which could have changed meanwhile.
-5. It writes the first sector last, and reads it back. It reads the trial flag back too: if it
-   isn't set, `update` stops here and erases the first sector again. The hash can't tell, since it
-   is taken with the flag clear, and the ROM would start such an image without a trial. A power
-   cut before this leaves the old image as it was.
+4. The file could have changed since it was checked. So it takes the hash again, over the sector in
+   RAM and the rest as read back from flash, and compares it, the key and the signature with those
+   it checked. It reads the trial flag back too: if it isn't set, `update` stops here. The hash
+   can't tell, since it is taken with the flag clear, and the ROM would start such an image without
+   a trial.
+5. It writes the first sector last, and reads it back; if it is wrong it is erased again. A power
+   cut before this leaves the slot empty and the running image as it was.
 6. It writes the update record, does what `wdog_reboot()` does before a restart (the clock's mark,
    the log, `fs_sync_for_reset()`), and restarts with the ROM's `FLASH_UPDATE` boot type, naming
    the slot. The ROM starts the new image once, on trial.
@@ -259,9 +261,12 @@ the hash at most, and anyone who can put a file in front of root could have it i
 - **an unsigned running image:** `update` accepts an image whose hash is right, and says that
   nothing vouches for it.
 
-This needs wolfCrypt's Koblitz curves, off today (`HAVE_ECC_KOBLITZ`); their size and the time of
-a check are to be measured. A second, Ed25519 signature beside the image would avoid that, but it
-is one more file to make, copy and lose.
+The check is our own, `src/core/k256.c`, on wolfCrypt's big numbers. wolfCrypt has the curve too,
+for about 2 KB, but only with `WOLFSSL_CUSTOM_CURVES`: TLS would then offer secp256k1, and accept
+certificates that bring their own curve parameters, a known way to forge them. `k256.c` only checks,
+so it handles no secrets, and the host tests compare it with OpenSSL. Its time on the RP2350 is
+still to be measured. A second, Ed25519 signature beside the image would avoid it, but it is one
+more file to make, copy and lose.
 
 **The signature must cover what runs.** It covers what the image's load map lists and the words of
 the block its HASH_DEF counts. `bootkey_image_hash()` takes any ranges inside the file, and with
@@ -279,8 +284,8 @@ that starts. So `update` accepts one shape only, the one our build makes:
 - HASH_DEF counts every word before SIGNATURE.
 
 So the hash is the SHA-256 of the file's first bytes, up to SIGNATURE. `src/core/updimg.c` checks
-this shape from the file's first and last bytes. Anything else is refused. A test runs this on the
-`sos.bin` just built, so that a picotool that writes another shape is noticed.
+this shape from the file's first and last bytes. Anything else is refused. `tools/features.sh` runs
+this on every image it builds, so that a picotool that writes another shape is noticed.
 
 The parser reads a file from outside. `bootkey.c` has a fuzzer (`tests/fuzz_bootkey.c`); what is
 added for the signature, the shape and the trial flag joins it.
@@ -359,5 +364,5 @@ Each is a pull request that leaves `main` working.
 | 3 | `update install`: checks, writing, signature | a good image starts; host tests cut the power after every erase and program, and one has the last block cross a sector; the fuzzer is clean |
 | 4 | the trial: deadline, `keep`, `back`, held saves, the update record | on dev-3: a good image confirms; one that hangs, one that crashes and one that never joins Wi-Fi all go back; a hang after confirming still restarts the board; the flag's sector reads back right after every confirmation; `back` works from both slots |
 
-Steps 3 and 4 are merged together or behind a build option: between them an update would have no
-way back. Step 2 can go in before them: it installs nothing.
+Steps 3 and 4 are merged together or behind a build option (`SOS_UPDATE_INSTALL`): between them an
+update would have no way back. Step 2 can go in before them: it installs nothing.
