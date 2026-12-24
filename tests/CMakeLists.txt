@@ -2804,6 +2804,11 @@ add_executable(test_bench test_bench.c ${SOS_ROOT}/src/files/bench.c ${SOS_ROOT}
     ${SOS_ROOT}/src/files/cardid.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_bench PRIVATE sos_ext4_host)
 add_test(NAME bench COMMAND test_bench)
+# What a mount and a listing check of what they read: logs and index nodes written by hand, good
+# and damaged (test_ext4_checks.c).
+add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
+add_test(NAME ext4_checks COMMAND test_ext4_checks)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

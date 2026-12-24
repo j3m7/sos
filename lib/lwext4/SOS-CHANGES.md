@@ -237,6 +237,22 @@ it. Offer upstream.
   written as its transaction commits, so the stop never has a block to flush; the path is kept
   correct, not tested.
 
+### `src/ext4_journal.c`: what recovery reads from the log is checked
+
+`tests/test_ext4_checks.c` checks it, against logs written by hand and by e2fsprogs. Offer
+upstream. A failed check ends the recovery with `EIO`; the needs-recovery flag stays.
+
+- A revoke block's count includes its header and lies in the block (less the checksum's tail).
+- A superblock in the log (block 0) has the layout of the mounted one, on which the block cache
+  and the journal were set up (`jbd_same_layout()`): sizes, groups, inodes, the journal's inode, the
+  features. What a mounted volume changes in it may differ: counts, times, the large_file bit,
+  blocks added to the last group. With 1 KB blocks the superblock is block 1, and a logged block 0
+  is refused.
+- A pass over the log ends once it has gone over more blocks than the log has.
+
+SOS's mount also looks at the volume's shape again after a replay (`src/fs/fs_ext4.c`), and
+refuses a journal whose start lies outside it (`src/fs/ext4_shape.c`).
+
 ### `src/ext4.c`, `include/ext4.h`: a transaction that doesn't start ends the call
 
 docs/design/ext4.md decision 33. The first half is a fix to offer upstream; the hook is SOS's.
@@ -476,8 +492,9 @@ refused, since a failed call can leave a cached block changed without marking it
 that changes a directory block must go through `ext4_trans_set_block_dirty()`.**
 
 `ext4_dir_dx_next_block()`, which the walk calls on every step, now refuses an index node it
-loads whose count is 0 or past its limit (`EXT4_ERR_BAD_DX_DIR`) instead of reading past the
-block; upstream trusted it, as `find_entry` still does for the nodes on the way to a leaf.
+loads whose limit isn't its block's, or whose count is 0 or past that (`EXT4_ERR_BAD_DX_DIR`),
+instead of reading past the block; upstream trusted it. A step that has gone over more leaves than
+the directory has blocks refuses the index too: it names some twice.
 
 ### `src/ext4_fs.c`: the superblock's state bits as Linux keeps them
 

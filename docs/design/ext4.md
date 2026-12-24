@@ -591,6 +591,8 @@ encryption layer, the fault hook and the counters.
 - **Recovery** runs inside the mount and can't be split. Like `f_mkfs()` today (`sdcard.c:128`),
   it feeds the watchdog from the block hook, and the main loop waits. The journal's size bounds
   how long (§5.6); phase 1 measures it (E2).
+  After a replay, which can write any block, the shape is checked again (below) before the journal
+  is used; a mount without one pays nothing for it.
 - **Only a volume of the shape `sd format` makes is mounted** (decision §12, 6; below).
 - **A card pulled out, or a reset:** the journal replays at the next mount. A card that stops
   answering is dropped outside any file-system call, as `settle_lost()` does now.
