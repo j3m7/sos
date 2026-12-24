@@ -25,6 +25,8 @@ DESCRIPTION
 
         time: 1.234 s
         cpu:  0.180 s, core 1 0.950 s
+        card: 617 KB read, 28 KB written
+        net:  1251 KB in, 9 KB out
 
     cpu     the processor time spent in the line's own steps, on core 0. What
             the board does meanwhile for others isn't in it, nor is receiving
@@ -32,10 +34,20 @@ DESCRIPTION
             'core 1' follows only if the line ran something there, as 'lua'
             does. It is sampled every 10 ms: 'core 1 under 0.010 s' means
             that no sample found it busy.
-
-    Times are always in seconds with three decimals. A pipe has one set of
-    figures, for all its commands together. If more than four lines are being
-    timed at once on the board, the others show 'time:' alone.
+    card    what the SD card read and wrote during the line's steps, with the
+            file system's own blocks and reading ahead. The file system keeps
+            some blocks back: what it writes out in a step can be from
+            another command, and some of the line's own can go out later.
+            Not shown for a job that has the card to itself ('sd check',
+            'sd format').
+    net     what the line's connections received and sent: TLS with its
+            handshakes, or plain HTTP. Not the packets' headers, what was sent
+            twice, name lookups, or the SSH session you see the output in.
+    'card' and 'net' are left out when there was none. Times are always in
+    seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe
+    has one set of figures, for all its commands together. Four lines can be
+    timed at once on the board, stopped jobs and those whose notice hasn't
+    been shown included; one more shows 'time:' alone.
 
     These lines are the shell's, like an error: they go to the terminal,
     never down a '|' or into a '>' file. With '| more' they come after the

@@ -271,6 +271,17 @@ static bool core1_sample(repeating_timer_t *t) {
     return true;
 }
 
+#if SOS_HAVE_FILES
+// For `time` (core/meter.h). The low halves: single loads, and only differences count.
+bool meter_card_sectors(uint32_t *read, uint32_t *written) {
+    if (card_job_name())
+        return false;
+    *read = (uint32_t)sdstat.since_boot.sectors_read;
+    *written = (uint32_t)sdstat.since_boot.sectors_written;
+    return true;
+}
+#endif
+
 // Core 1's busy time since the last call; the timer runs while a task may.
 static uint32_t core1_take(void) {
     bool running = core1_running();

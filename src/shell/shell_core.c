@@ -1943,8 +1943,9 @@ static void time_line(shell_t *sh, uint64_t us, const char *how) {
 }
 
 // "cpu:  0.180 s, core 1 0.950 s" (#1014): the line's processor time, core 1's if it had a task
-// there. That one is sampled every 10 ms, so a short task can have none counted. man/time.txt
-// has the format: programs read it.
+// there. That one is sampled every 10 ms, so a short task can have none counted. Then the card's
+// and the network's traffic (#1015), if there was any. man/time.txt has the format: programs
+// read it.
 static void time_figures(shell_t *sh, meter_id_t id) {
     meter_figures_t f;
     if (!meter_read(id, shell_now_us(), &f))
@@ -1958,6 +1959,15 @@ static void time_figures(shell_t *sh, meter_id_t id) {
     else if (f.core1)
         shell_eprintf(sh, ", core 1 under 0.010 s");
     shell_eprintf(sh, "\n");
+    // KB, rounded up, so that a line that moved anything never says 0 for all of it.
+    if (f.card_read || f.card_written)
+        shell_eprintf(sh, "card: %llu KB read, %llu KB written\n",
+                      (unsigned long long)((f.card_read + 1) / 2),
+                      (unsigned long long)((f.card_written + 1) / 2));
+    if (f.net_in || f.net_out)
+        shell_eprintf(sh, "net:  %llu KB in, %llu KB out\n",
+                      (unsigned long long)((f.net_in + 1023) / 1024),
+                      (unsigned long long)((f.net_out + 1023) / 1024));
 }
 
 // The line isn't timed, or no longer: its meter goes back.

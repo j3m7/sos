@@ -3,6 +3,7 @@
 
 #include "tls/tls.h"
 #include "core/loopwake.h"
+#include "core/meter.h"
 #include "net/resolve.h"
 #include "net/tcpwnd.h"
 #if SOS_HAVE_WIREGUARD
@@ -291,6 +292,7 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
 #ifdef SOS_TLS_PROFILE
     c->prof.bytes += (uint32_t)n;
 #endif
+    meter_net_in((uint32_t)n);
     return (int)n;
 }
 
@@ -310,6 +312,8 @@ static int io_send(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     if (err == ERR_OK)
         tcp_output(c->pcb);
     cyw43_arch_lwip_end();
+    if (err == ERR_OK)
+        meter_net_out(len);
     return err == ERR_OK ? (int)len : WOLFSSL_CBIO_ERR_WANT_WRITE;
 }
 
@@ -982,6 +986,7 @@ static int plain_read(tls_conn_t *c, uint8_t *buf, size_t len) {
         if (c->pcb)
             tcp_recved(c->pcb, (u16_t)n);       // n <= rx size < 64K
         cyw43_arch_lwip_end();
+        meter_net_in((uint32_t)n);
         return (int)n;
     }
     bool fin = c->peer_closed, failed = c->tcp_failed;
@@ -1012,8 +1017,10 @@ static int plain_write(tls_conn_t *c, const uint8_t *buf, size_t len) {
     if (err == ERR_OK)
         tcp_output(c->pcb);
     cyw43_arch_lwip_end();
-    if (err == ERR_OK)
+    if (err == ERR_OK) {
+        meter_net_out(n);
         return n;
+    }
     if (err == ERR_MEM)
         return 0;                               // queue full: try again later
     fail(c, "TCP write failed (%d)", (int)err);
