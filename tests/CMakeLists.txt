@@ -222,6 +222,13 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_fw_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_fw_in PRIVATE lwip_host)
     add_test(NAME fw_in COMMAND test_fw_in)
+    # The `fw` command over the real rules and trial.
+    add_executable(test_fw_cmd test_fw_cmd.c ${SOS_ROOT}/src/net/fw_cmd.c ${SOS_ROOT}/src/net/fw_live.c
+        ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/shell/rights.c)
+    target_include_directories(test_fw_cmd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/wg_board
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
+        ${SOS_ROOT}/src ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
+    add_test(NAME fw_cmd COMMAND test_fw_cmd)
 else()
     message(WARNING "lwip_tcp_in test skipped: it needs the Pico SDK's lwIP (PICO_SDK_PATH)")
 endif()

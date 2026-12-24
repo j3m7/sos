@@ -1,0 +1,82 @@
+NAME
+    fw - the filter for incoming traffic
+
+SYNOPSIS
+    fw
+    fw test <what> from <address> [on wifi|wg]
+    fw allow|drop|reject <what> [from <address>] [on wifi|wg] [at <n>]  (root)
+    fw del <n>                                  (root)
+    fw policy wifi|wg open|closed               (root)
+    fw keep | close | reset                     (root)
+
+DESCRIPTION
+    Decides what others may send to the board. What the board has asked for
+    itself always gets in: the answers to its connections, to DNS, to the time
+    servers and to 'ping'. So does the network's DHCP server.
+
+    Everything else goes through the rules, from the first to the last. The
+    first one that fits decides. If none does, the interface's policy does:
+    'open' lets it in, 'closed' drops it. As delivered both are open and there
+    are no rules.
+
+    'fw' alone shows the policies, the rules with their numbers, and how many
+    packets were dropped, refused, or left unanswered because of the limit
+    below.
+
+    Rules last until the next restart. They can't be saved yet.
+
+RULES
+    A rule says what happens, what it is about, and if you like from where and
+    on which interface:
+
+        fw allow ssh from 192.168.1.0/24 on wifi
+        fw reject udp on wifi
+        fw drop icmp on wg
+
+    What happens:
+        allow       it gets in
+        drop        nothing is said: the sender waits and gives up
+        reject      it is refused: the sender knows at once
+
+    What it is about:
+        ssh, http           those services
+        tcp, tcp 8080       all TCP, or one port of the board's
+        udp, udp 5353       all UDP, or one port
+        ping                echo requests
+        icmp, icmp 13       all ICMP, or one type: a number, 'echo',
+                            'unreachable' or 'time-exceeded'
+        proto 47            another protocol, by its number
+        any                 everything
+
+    A new rule goes to the end. 'at 1' puts it first. There is room for 16.
+
+    'fw test' says what would happen to a packet, and by which rule:
+
+        fw test ssh from 10.1.2.3 on wg
+
+NOT LOCKING YOURSELF OUT
+    A change that would refuse a new SSH session like your own is on trial for
+    60 seconds. Log in again, in another window, and type 'fw keep' there. If
+    you can't get in, wait: the change goes back by itself. Until then no
+    other change is taken.
+
+    The USB console is never filtered. 'fw keep' works there too.
+
+CONNECTIONS THERE ARE
+    A new rule is for new connections. 'fw close' ends those to the board's
+    services that the rules wouldn't let in any more.
+
+NOTES
+    To each interface the board sends at most 20 answers to pings a second,
+    and 10 refusals, whatever the rules. That is too few to be used against
+    others.
+
+    On a closed interface a host on the same Wi-Fi network can still tell that
+    the board is there: finding its hardware address (ARP) isn't filtered.
+
+    What the board itself sends isn't filtered.
+
+    'fw reset' goes back to no rules and both interfaces open.
+
+SEE ALSO
+    net, wifi, wg, httpd, ssh

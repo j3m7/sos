@@ -28,6 +28,12 @@ void fw_in_pings(bool (*ours)(uint16_t id, uint32_t to));
 // True if lwIP may have the packet. False: it is dealt with, and freed.
 bool fw_in(struct pbuf *p, struct netif *inp);
 
+// The interface that has this address of the board's; FW_INTERFACES: none.
+unsigned fw_in_interface(uint32_t address);
+
+// End the connections to our services that the rules in use wouldn't let in now. Returns how many.
+unsigned fw_in_close(void);
+
 typedef struct {
     uint32_t dropped;                       // by a rule, the policy, or as no packet for us
     uint32_t refused;                       // answered with a refusal of the filter's own

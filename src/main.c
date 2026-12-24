@@ -65,6 +65,7 @@
 #include "httpd/httpd.h"
 #endif
 #if SOS_HAVE_WIREGUARD
+#include "net/fw_cmd.h"
 #include "net/wg.h"
 #endif
 #if SOS_HAVE_MAIL
@@ -456,6 +457,7 @@ int main(void) {
 #endif
         POLL_MARK("wifi");
         wifi_poll();
+        fw_poll();                      // a change to the filter on trial: is its time up?
 #if SOS_HAVE_WIREGUARD
         POLL_MARK("wg");
         wg_poll();                      // packets through the tunnel, a handshake a step a pass

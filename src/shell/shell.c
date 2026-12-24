@@ -129,6 +129,7 @@
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd_cmd.h"
 #endif
+#include "net/fw_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
 #endif
@@ -399,6 +400,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
 #endif
+    fw_help(sh);
 #if SOS_HAVE_WIREGUARD
     wg_help(sh);
 #endif
@@ -3232,7 +3234,7 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands,
+static const shell_cmd_t *const command_tables[] = {commands, fw_commands,
 #if SOS_HAVE_FILES
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,

@@ -188,6 +188,7 @@ static const count_t expected[] = {
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 12, 0, 0, 0, 0},
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on` and `off`; `check` of others' pages, and help
+    {"net/fw_cmd.c", 1, 0, 1, 1, 1},               // every change to the filter; help; the console is never filtered
     {"net/wg_cmd.c", 2, 0, 1, 0, 0},               // `wg setup`, and `wg on` and `off`; help
     {"time/time_cmd.c", 9, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
@@ -254,6 +255,7 @@ static const flags_t expected_flags[] = {
     {"shell/shell.c", 47, 6, 0},                   // SHELL_CONSOLE: the six of §8.2, named below
     {"net/wifi_cmd.c", 11, 0, 0},
     {"httpd/httpd_cmd.c", 4, 0, 0},                // httpd start, stop, on and off
+    {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
     {"net/wg_cmd.c", 3, 0, 0},                     // wg setup, on and off
     {"time/time_cmd.c", 7, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
