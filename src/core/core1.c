@@ -33,6 +33,7 @@ static const core1_kind_t *kind;        // the task's (core 0's view: START unti
 static void *task_arg;
 static uint64_t started_us;             // when the task started
 static uint64_t idle_since_us;          // when the last task ended, or core 1 was launched
+static core1_mem_t memory;              // the task's, from core1_memory_take() to core1_end()
 
 // --- core 1's stack ---------------------------------------------------------------------------
 
@@ -98,6 +99,17 @@ static void park(void) {
     stack = NULL;
 }
 
+const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
+    if (core1_task.state != CORE1_IDLE || memory.block)
+        return NULL;
+    return core1_mem_take(want, &memory) ? &memory : NULL;
+}
+
+void core1_memory_give(void) {
+    if (core1_task.state == CORE1_IDLE)
+        core1_mem_give(&memory);
+}
+
 const char *core1_start(const core1_kind_t *k, void *arg) {
     static char busy[48];
     if (core1_task.state != CORE1_IDLE) {
@@ -140,6 +152,7 @@ void core1_end(void) {
         return;
     kind = NULL;
     task_arg = NULL;
+    core1_mem_give(&memory);
     __dmb();
     core1_task.state = CORE1_IDLE;
     idle_since_us = time_us_64();

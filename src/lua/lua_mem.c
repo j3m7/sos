@@ -5,31 +5,89 @@
 
 #include "lua/lua_mem.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "core/core1.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/memlimit.h"
 #include "lua/lua_bridge.h"
+#include "lua/lua_opts.h"
+
+#if LUA_ARENA
+#include "tlsf.h"
+
+// The arena's allocator is at the start of the script's SRAM block: 3,188 bytes on the board.
+static size_t ctl_size(void) {
+    return (tlsf_size() + 7) & ~(size_t)7;
+}
+#else
+static size_t ctl_size(void) {
+    return 0;
+}
 
 // heap_free() is core/heap.c's on the board; a host build without heap.c has no reserve to keep.
 #pragma weak heap_free
-#pragma weak heap_largest_free
+#endif
 
-void lua_mem_begin(lua_mem_t *m, uint32_t limit, bool psram) {
-    *m = (lua_mem_t){.limit = limit, .psram = psram};
+core1_mem_want_t lua_mem_want(uint32_t limit, bool psram) {
+    return (core1_mem_want_t){
+        .tag = HEAP_LUA,
+        .block = ctl_size() + LUA_REQ_DATA + LUA_OUT_SIZE,
+        .arena = LUA_ARENA ? limit : 0,
+        .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM,
+    };
 }
 
-// The PSRAM pool's side of may_grow(): its free bytes, no reserve.
-static bool may_grow_psram(lua_mem_t *m, size_t n) {
-    size_t avail = heap_pool_free(HEAP_POOL_PSRAM);
-    if (n > avail) {
-        m->room = 0;
-        return false;
+uint8_t *lua_mem_req_data(const core1_mem_t *mem) {
+    return mem->block + ctl_size();
+}
+
+char *lua_mem_out_buf(const core1_mem_t *mem) {
+    return (char *)lua_mem_req_data(mem) + LUA_REQ_DATA;
+}
+
+void lua_mem_begin(lua_mem_t *m, uint32_t limit, const core1_mem_t *mem) {
+    *m = (lua_mem_t){.limit = limit};
+#if LUA_ARENA
+    m->arena = mem->arena_len;
+    m->tlsf = tlsf_create(mem->block);
+    if (m->tlsf && !tlsf_add_pool(m->tlsf, mem->arena, mem->arena_len))
+        m->tlsf = NULL;
+#else
+    (void)mem;
+#endif
+}
+
+#if LUA_ARENA
+// Aligned to 8 on the board, as newlib's malloc gives and Lua expects; TLSF alone gives 4.
+static size_t align(void) {
+    return 2 * tlsf_align_size();
+}
+
+static void release(lua_mem_t *m, void *ptr) {
+    if (ptr)
+        tlsf_free(m->tlsf, ptr);
+}
+
+static void *resize(lua_mem_t *m, void *ptr, size_t osize, size_t nsize) {
+    // More than the arena is refused here: TLSF's own size arithmetic wraps near SIZE_MAX.
+    if (!m->tlsf || nsize > m->arena)
+        return NULL;
+    if (ptr) {
+        void *same = tlsf_resize_in_place(m->tlsf, ptr, nsize);
+        if (same)
+            return same;
     }
-    avail -= n;
-    m->room = (uint32_t)(avail < LUA_MEM_LOOK ? avail : LUA_MEM_LOOK);
-    return true;
+    void *p = tlsf_memalign(m->tlsf, align(), nsize);
+    if (p && ptr) {
+        memcpy(p, ptr, osize < nsize ? osize : nsize);
+        tlsf_free(m->tlsf, ptr);
+    }
+    return p;
 }
-
+#else
 // May the script grow by n bytes and still leave heap_reserve() free (HEAP_RESERVE, more while
 // TLS connections are opening)? Looks at the heap only when
 // n is more than the room left from the last look.
@@ -38,8 +96,6 @@ static bool may_grow(lua_mem_t *m, size_t n) {
         m->room -= (uint32_t)n;
         return true;
     }
-    if (m->psram)
-        return may_grow_psram(m, n);
     if (!heap_free)
         return true;
     size_t free_now = heap_free(), keep = heap_reserve();
@@ -53,62 +109,59 @@ static bool may_grow(lua_mem_t *m, size_t n) {
     return true;
 }
 
+static void release(lua_mem_t *m, void *ptr) {
+    (void)m;
+    heap_release(HEAP_LUA, ptr);
+}
+
+static void *resize(lua_mem_t *m, void *ptr, size_t osize, size_t nsize) {
+    // A block that grows may move, and realloc then holds the old and the new together
+    // until it has copied: so the room asked for is all of nsize, not nsize - osize.
+    // (Lua doubles tables and strings: a 64 KB array going to 128 KB takes 128 KB more
+    // for a moment.) `used` counts the net, below.
+    if (nsize > osize && !may_grow(m, nsize))
+        return NULL;                            // the heap's reserve (#710)
+    return heap_realloc(HEAP_LUA, ptr, nsize);
+}
+#endif
+
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     lua_mem_t *m = ud;
     if (!ptr)
         osize = 0;                              // osize is the object type when ptr is NULL
     if (nsize == 0) {
-        heap_release(HEAP_LUA, ptr);
+        release(m, ptr);
         m->used -= (uint32_t)osize;
         return NULL;
     }
-    if (nsize > osize) {
-        if (m->used - osize + nsize > m->limit)
-            return NULL;                        // Lua raises "not enough memory"
-        // A block that grows may move, and realloc then holds the old and the new together
-        // until it has copied: so the room asked for is all of nsize, not nsize - osize.
-        // (Lua doubles tables and strings: a 64 KB array going to 128 KB takes 128 KB more
-        // for a moment.) `used` counts the net, below.
-        if (!may_grow(m, nsize))
-            return NULL;                        // likewise: the heap's reserve (#710)
-    }
-    // A block stays in its pool as it grows (heap_realloc(), §4.2); a new one comes from the
-    // script's pool only.
-    void *p = !ptr && m->psram ? heap_alloc_from(HEAP_LUA, HEAP_POOL_PSRAM, nsize)
-                               : heap_realloc(HEAP_LUA, ptr, nsize);
+    if (nsize > osize && nsize - osize > m->limit - m->used)
+        return NULL;                            // Lua raises "not enough memory"
+    void *p = resize(m, ptr, osize, nsize);
     if (p) {
         m->used = m->used - (uint32_t)osize + (uint32_t)nsize;
         if (m->used > m->peak)
             m->peak = m->used;
-    } else if (m->psram && nsize > osize) {
-        // The pool had the bytes but not in one piece (may_grow_psram() counts free bytes, and
-        // the room fast path doesn't look): look again next time.
-        m->room = 0;
     }
     return p;
 }
 
-const char *lua_mem_start_check(bool core1_up, size_t heap_free_now, size_t largest_free,
-                                bool psram, size_t pool_free) {
-    size_t need = (size_t)LUA_REQ_DATA + LUA_OUT_SIZE + (psram ? 0 : LUA_START_MIN) +
-                  heap_reserve();
-    if (!core1_up) {
-        if (largest_free < CORE1_STACK)
-            return LUA_START_REFUSED;
-        need += CORE1_STACK;
+const char *lua_mem_start_admit(bool core1_up, uint32_t limit, bool psram) {
+    core1_mem_want_t want = lua_mem_want(limit, psram);
+    size_t most;
+    core1_mem_fit_t fit = core1_mem_fits(&want, core1_up ? 0 : CORE1_STACK,
+                                         LUA_ARENA ? 0 : LUA_START_MIN, &most);
+    if (fit == CORE1_MEM_FITS)
+        return NULL;
+    most &= ~(size_t)1023;                      // said in whole KB
+    if (most > MEMLIMIT_LUA_MAX)
+        most = MEMLIMIT_LUA_MAX;
+    if (most >= LUA_START_MIN && most < limit) {
+        static char why[96];
+        char asked[24];
+        snprintf(why, sizeof(why), "not enough free %s for a script of %s (-m %luK would fit)",
+                 fit == CORE1_MEM_NO_PSRAM ? "PSRAM" : "memory",
+                 lua_opts_size_text(limit, asked, sizeof(asked)), (unsigned long)(most / 1024));
+        return why;
     }
-    if (heap_free_now < need)
-        return LUA_START_REFUSED;
-    return psram && pool_free < LUA_START_MIN ? LUA_START_REFUSED_PSRAM : NULL;
-}
-
-static const char *start_check_now(bool core1_up, bool psram) {
-    size_t pool = psram ? heap_pool_free(HEAP_POOL_PSRAM) : 0;
-    if (!heap_free || !heap_largest_free)
-        return psram && pool < LUA_START_MIN ? LUA_START_REFUSED_PSRAM : NULL;
-    return lua_mem_start_check(core1_up, heap_free(), heap_largest_free(), psram, pool);
-}
-
-const char *lua_mem_start_admit(bool core1_up, bool psram) {
-    return start_check_now(core1_up, psram);
+    return fit == CORE1_MEM_NO_PSRAM ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
 }

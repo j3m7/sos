@@ -38,10 +38,13 @@ const char *lua_opts_take(int argc, char *const *argv, int *at, lua_opts_t *o) {
     bool have_m = false;
     while (*at < argc && argv[*at]) {
         const char *w = argv[*at];
-        if (!strcmp(w, "-p")) {
-            if (o->psram)
-                return "-p given twice";
-            o->psram = true;
+        if (!strcmp(w, "-p") || !strcmp(w, "-s")) {
+            bool *which = w[1] == 'p' ? &o->psram : &o->sram;
+            if (*which)
+                return w[1] == 'p' ? "-p given twice" : "-s given twice";
+            *which = true;
+            if (o->psram && o->sram)
+                return "-p (PSRAM) and -s (SRAM) don't go together";
             (*at)++;
         } else if (!strcmp(w, "-m")) {
             if (have_m)

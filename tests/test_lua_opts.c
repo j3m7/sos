@@ -80,9 +80,14 @@ TEST(the_options_in_either_order_then_the_scripts_words) {
     CHECK(!o.psram);
     CHECK_EQ(o.limit, 1024u * 1024u);
     CHECK_EQ(at, 3);
+    // -s: SRAM
+    CHECK(!take("lua -s -m 32K x.lua", &at, &o));
+    CHECK(o.sram && !o.psram);
+    CHECK_EQ(o.limit, 32u * 1024u);
+    CHECK_EQ(at, 4);
     // none: the defaults
     CHECK(!take("lua x.lua", &at, &o));
-    CHECK(!o.psram);
+    CHECK(!o.psram && !o.sram);
     CHECK_EQ(o.limit, 0u);
     CHECK_EQ(at, 1);
     // the prompt, with a limit
@@ -95,6 +100,9 @@ TEST(an_option_twice_or_m_without_a_good_size) {
     lua_opts_t o;
     int at;
     CHECK(says(take("lua -p -p x.lua", &at, &o), "-p given twice"));
+    CHECK(says(take("lua -s -s x.lua", &at, &o), "-s given twice"));
+    CHECK(says(take("lua -p -s x.lua", &at, &o), "don't go together"));
+    CHECK(says(take("lua -s -m 1M -p x.lua", &at, &o), "don't go together"));
     CHECK(says(take("lua -m 1M -m 2M x.lua", &at, &o), "-m given twice"));
     CHECK(says(take("lua -m", &at, &o), "-m needs a size"));
     // the file isn't a size

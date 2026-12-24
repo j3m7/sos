@@ -2139,7 +2139,7 @@ static void run_script(lua_State *L, void *status) {
 
 static void run_job(void) {
     uint64_t t0 = time_us_64();
-    lua_mem_begin(&mem, lua_job.mem_limit, lua_job.psram);
+    lua_mem_begin(&mem, lua_job.mem_limit, lua_job.mem);
     lua_job.ok = false;
     lua_job.error[0] = '\0';
 

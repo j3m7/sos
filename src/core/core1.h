@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/core1_mem.h"
 #include "core/loopwake.h"
 
 #define CORE1_STACK (32 * 1024)         // core 1's one stack, from the heap (HEAP_CORE1)
@@ -62,6 +63,12 @@ typedef struct {
 
 extern core1_task_t core1_task;
 
+// The memory of the task about to start (core/core1_mem.h), for its client to lay out before
+// core1_start(): NULL when it can't be had, or core 1 isn't free. The runner owns it: core1_end()
+// frees it, or core1_memory_give() if the task didn't start after all. The client drops its
+// pointers into it before either.
+const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
+void core1_memory_give(void);
 // Start a task of `kind` with `arg`: NULL, or why not ("core 1 is running lua"). If core 1 is
 // parked, its stack is taken from the heap (leaving the reserve) and it is launched, and this
 // waits up to 100 ms for it to accept flash lockouts.

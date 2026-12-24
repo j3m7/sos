@@ -133,7 +133,9 @@ Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/l
 `lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
 entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
 core 1 on its 32 KB stack (`HEAP_CORE1`) if it is parked, waits for it to accept flash lockouts,
-and hands it the task. Core 1 runs the entry from the runner's loop; when it returns, the task is
+and hands it the task. A task's memory is the runner's too (`core1_mem.c`): its client takes it with
+`core1_memory_take()` before the start (an SRAM block shared with core 0 and an arena, aligned for
+the MPU), and `core1_end()` frees it. Core 1 runs the entry from the runner's loop; when it returns, the task is
 `CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
 at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
 and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,

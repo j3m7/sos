@@ -367,7 +367,7 @@ const char *cron_port_session(const shell_t *s) {
 }
 // What cron add says to a line that isn't a Lua task (#1137's options in it).
 #define GIVE_PATH "cron: give the path to the script (lua <file> or sh <file>)"
-#define LUA_USE "cron: a Lua task is 'lua [-p] [-m <size>] <file>'"
+#define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
 static const char *lua_refuse;
@@ -828,7 +828,7 @@ TEST(add_checks) {
         {"cron add every 1m -- \"say 'open\"", "cron: "},
         {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
         {"cron add every 1m -- lua", LUA_USE ", nothing else"},
-        // No arguments for a cron script (#1135): the line is `lua [-p] [-m <size>] <file>` alone.
+        // No arguments for a cron script (#1135): the line is `lua [-p | -s] [-m <size>] <file>` alone.
         {"cron add every 1m -- lua /var/conf/x.lua 10",
          LUA_USE ", nothing else"},
         {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", LUA_USE},
@@ -1665,7 +1665,7 @@ TEST(a_bad_table_file) {
     CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:2: give the path to the script (lua <file> or sh <file>); "
                  "not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p] [-m <size>] <file>', "
+    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p | -s] [-m <size>] <file>', "
                  "nothing else"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
     CHECK(in_log("cron: 1 entry loaded"));

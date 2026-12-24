@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/core1_mem.h"
 #include "core/heaptag.h"
 #include "core/memlimit.h"
 #include "core/memtest.h"
@@ -125,24 +126,27 @@ static void give_back(march_t *m) {
 }
 
 // Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps,
-// and never the last m->r.kept free bytes. A `lua -p` script has no other pool to grow in (2c), so
-// the march leaves it its limit: a running one keeps growing, a new one at the default starts
-// (#1131).
+// and never one that would leave no free piece of m->r.kept bytes: a script takes its arena in
+// one piece, so one started meanwhile finds it (docs/design/lua-arena.md §5.1). Smaller chunks
+// are tried until one leaves it.
 static bool take(march_t *m) {
     if (m->n == PSRAMCHECK_CHUNKS)
         return false;
-    size_t free_now = heap_pool_free(HEAP_POOL_PSRAM);
-    if (free_now <= m->r.kept)
-        return false;
     size_t want = heap_pool_largest_free(HEAP_POOL_PSRAM);
-    if (want > free_now - m->r.kept)
-        want = free_now - m->r.kept;
     if (want > PSRAMCHECK_CHUNK)
         want = PSRAMCHECK_CHUNK;
     want -= want % PSRAMCHECK_STEP;
-    if (!want)
-        return false;
-    uint8_t *p = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, want);
+    uint8_t *p = NULL;
+    while (want) {
+        p = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, want);
+        if (!p)
+            return false;
+        if (heap_pool_largest_free(HEAP_POOL_PSRAM) >= m->r.kept)
+            break;
+        heap_release(HEAP_HEALTH, p);
+        p = NULL;
+        want = want / 2 - want / 2 % PSRAMCHECK_STEP;
+    }
     if (!p)
         return false;
     m->chunk[m->n] = p;
@@ -198,16 +202,14 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         m->r.pool = true;
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
 #if SOS_HAVE_LUA
-        // The default limit (2 MB, #1169), or a running script's own when `lua -p -m` gave it
-        // more (#1137).
-        // The whole limit, not what the script has yet to take (limit - used): that would leave
-        // more to test but needs the used bytes from core 1, and the limit is the promise. When
-        // the kept bytes cover the free pool the check is a SKIP that says so. A new script
-        // asking more than the default while the march runs may be refused at the start ("not
-        // enough free PSRAM"), as one would be with the pool that full.
-        m->r.kept = memlimit_get(MEMLIMIT_LUA_PSRAM);
-        if (lua_host_psram_limit() > m->r.kept)
-            m->r.kept = lua_host_psram_limit();
+        // The arena of a script at the default limit (2 MB, #1169), so that one can start while
+        // the march runs. Nothing with one running there already (its arena is out of the pool,
+        // and only one runs at a time), or when the pool has no such piece to keep. A script
+        // asking more than the default may be refused meanwhile ("not enough free PSRAM"), as
+        // it would be with the pool that full.
+        size_t arena = core1_mem_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
+        if (!lua_host_in_psram() && heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
+            m->r.kept = arena;
 #endif
         m->t0 = time_us_64();
         *state = m;
