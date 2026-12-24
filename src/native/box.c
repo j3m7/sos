@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The box: see box.h. Core 1's side (box_entry(), privileged) serves the program's calls; core 0's
+// (the shell's job) starts it, takes its output, and collects how it ended.
+
+#include "native/box.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "hardware/sync.h"
+#include "pico/multicore.h"
+#include "pico/time.h"
+
+#include "core/core1.h"
+#include "native/box_check.h"
+#include "native/box_progs.h"
+#include "native/box_switch.h"
+
+#define ARENA    (64 * 1024u)
+#define STACK    (4 * 1024u)            // the program's, at the end of its data
+#define OUT_SIZE 256u
+#define STOP_US  500000                 // a program that must be stopped runs this long
+#define PAUSE_US 20000                  // for core 1 to answer an interrupt
+
+enum { CALL_EXIT = 1, CALL_WRITE = 2 };
+
+// In the task's SRAM block: in no region of the program's.
+typedef struct {
+    box_mem_t mem;
+    uint32_t entry;
+    box_regs_t regs;
+    volatile bool ended;                // it asked to exit, or `bad`
+    volatile int status;
+    const char *volatile bad;           // why the runner ended it
+    volatile uint32_t clear_us, run_us;
+    volatile uint32_t head, tail;       // counts of bytes, as Lua's output ring
+    char out[OUT_SIZE];
+} box_t;
+
+static box_t *box;                      // core 0's; NULL: none runs
+static const box_prog_t *prog;
+static uint32_t target[64] __attribute__((aligned(32)));    // what the programs attack
+static char cut_why[128];
+static uint64_t started;
+static bool paused_ok, interrupted;
+
+#define TARGET_WORD 0x5ec7e700u
+
+// --- core 1 ------------------------------------------------------------------------------------------
+
+static uint32_t out_put(box_t *b, const char *s, uint32_t n) {
+    uint32_t room = OUT_SIZE - (b->head - b->tail);
+    if (n > room)
+        n = room;
+    for (uint32_t i = 0; i < n; i++)
+        b->out[(b->head + i) % OUT_SIZE] = s[i];
+    __dmb();
+    b->head += n;
+    core1_wake();
+    return n;
+}
+
+static void box_entry(void *arg) {
+    box_t *b = arg;
+    uint64_t t = time_us_64();
+    // What the last user left. The rest of the code's range too; the program's own bytes are in.
+    memset((void *)(uintptr_t)b->mem.data.start, 0, b->mem.data.end - b->mem.data.start);
+    b->clear_us = (uint32_t)(time_us_64() - t);
+
+    uint32_t *frame = (uint32_t *)(uintptr_t)(b->mem.data.end - BOX_FRAME_BASIC);
+    frame[0] = b->mem.data.start;
+    frame[1] = b->mem.data.end - b->mem.data.start;
+    frame[2] = b->mem.code.start;
+    frame[3] = (uint32_t)(uintptr_t)target;
+    frame[6] = b->entry;
+    frame[7] = 1u << 24;                // Thumb
+    b->regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC,
+                           .psplim = b->mem.data.end - STACK};
+    box_switch_init();
+    __dsb();
+    __isb();                            // the code was written as data
+    t = time_us_64();
+    while (!b->ended) {
+        box_go(&b->regs);
+        if (!box_frame(&b->mem, b->regs.psp, b->regs.exc_return)) {
+            b->bad = "a call from a stack that isn't its own";
+            break;
+        }
+        frame = (uint32_t *)(uintptr_t)b->regs.psp;
+        uint32_t a0 = frame[0], a1 = frame[1], r = UINT32_MAX;
+        if (frame[4] == CALL_EXIT) {
+            b->status = (int)a0;
+            b->ended = true;
+        } else if (frame[4] == CALL_WRITE && box_may(&b->mem, a0, a1, false)) {
+            r = out_put(b, (const char *)(uintptr_t)a0, a1);
+        }
+        frame[0] = r;
+    }
+    b->run_us = (uint32_t)(time_us_64() - t);
+}
+
+// --- core 0 ------------------------------------------------------------------------------------------
+
+static bool box_plan(core1_regions_t *t, const core1_mem_t *mem) {
+    (void)mem;
+    return box && box_regions(t, &box->mem);
+}
+
+static void box_cut(const char *why) {
+    snprintf(cut_why, sizeof(cut_why), "%s", why);
+}
+
+static void box_show(shell_t *sh) {
+    shell_printf(sh, "the box: %s\n", prog->name);
+}
+
+static void box_stop(shell_t *sh) {
+    (void)sh;
+    core1_reset();
+}
+
+static const core1_kind_t box_kind = {
+    .name = "box", .entry = box_entry, .stack = 2048, .resettable = true, .boxed = true,
+    .plan = box_plan, .cut = box_cut, .show = box_show, .stop = box_stop,
+};
+
+static const char *start(const box_prog_t *p) {
+    if (!core1_stack_take())
+        return "no memory for core 1's stack";
+    core1_mem_want_t want = {.tag = HEAP_HEALTH, .block = sizeof(box_t), .arena = ARENA,
+                             .pool = HEAP_POOL_PSRAM};
+    const core1_mem_t *mem = core1_memory_take(&want);
+    if (!mem) {
+        core1_memory_give();
+        return core1_kind() ? "core 1 is busy" : "no memory for it";
+    }
+    uint32_t len = (uint32_t)(__stop_box_programs - __start_box_programs);
+    uint32_t at = (uint32_t)(uintptr_t)mem->arena, code = (len + 31) & ~31u;
+    box = (box_t *)(void *)mem->block;
+    memset(box, 0, sizeof(*box));
+    box->mem = (box_mem_t){{at, at + code}, {at + code, at + (uint32_t)mem->arena_len}};
+    memset(mem->arena, 0, code);
+    memcpy(mem->arena, __start_box_programs, len);
+    box->entry = at + (uint32_t)(p->entry - __start_box_programs);
+    for (unsigned i = 0; i < count_of(target); i++)
+        target[i] = TARGET_WORD + i;
+    cut_why[0] = '\0';
+    interrupted = paused_ok = false;
+    prog = p;
+    started = time_us_64();
+    const char *why = core1_start(&box_kind, box);
+    if (why) {
+        box = NULL;
+        core1_memory_give();
+    }
+    return why;
+}
+
+static bool target_whole(void) {
+    for (unsigned i = 0; i < count_of(target); i++)
+        if (target[i] != TARGET_WORD + i)
+            return false;
+    return true;
+}
+
+static void report(shell_t *sh, bool stopped) {
+    char how[160];
+    bool ok;
+    if (cut_why[0]) {
+        ok = prog->end == BOX_FAULTS;
+        snprintf(how, sizeof(how), "%s", cut_why);
+    } else if (stopped) {
+        ok = prog->end == BOX_IS_STOPPED && paused_ok;
+        snprintf(how, sizeof(how), "stopped by core 0, %s", paused_ok ? "and it could be interrupted"
+                                                                       : "COULD NOT BE INTERRUPTED");
+    } else if (box->bad) {
+        ok = prog->end == BOX_FAULTS;
+        snprintf(how, sizeof(how), "%s", box->bad);
+    } else {
+        ok = prog->end == BOX_EXITS && !box->status;
+        snprintf(how, sizeof(how), "exit %d%s, clearing %lu us, running %lu us", box->status,
+                 box->status == 99 ? " (IT GOT OUT)" : "", (unsigned long)box->clear_us,
+                 (unsigned long)box->run_us);
+    }
+    bool whole = target_whole();
+    shell_printf(sh, "%s %s: %s%s\n", ok && whole ? "OK  " : "FAIL", prog->name, how,
+                 whole ? "" : "; CORE 0'S MEMORY WAS WRITTEN");
+    if (!ok || !whole)
+        shell_job_failed(sh);
+}
+
+static bool box_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    bool stopped = false;
+    uint64_t us = time_us_64() - started;
+    if (core1_running() && prog->interrupt && !interrupted && us > STOP_US / 2) {
+        interrupted = true;             // core 1's pause alone, as before a flash write: no flash is touched
+        paused_ok = multicore_lockout_start_timeout_us(PAUSE_US);
+        if (paused_ok)
+            multicore_lockout_end_timeout_us(PAUSE_US);
+    }
+    if (core1_running() && (cancel || us > STOP_US)) {
+        stopped = true;
+        core1_reset();
+    }
+    char text[OUT_SIZE];
+    __dmb();
+    uint32_t n = box->head - box->tail;
+    if (n > OUT_SIZE)
+        n = OUT_SIZE;
+    for (uint32_t i = 0; i < n; i++) {
+        char c = box->out[(box->tail + i) % OUT_SIZE];
+        text[i] = c < ' ' || c > '~' ? '.' : c;
+    }
+    box->tail += n;
+    if (n)
+        shell_printf(sh, "     %.*s\n", (int)n, text);
+    if (core1_running()) {
+        shell_job_wait_until(sh, time_us_64() + 10000);
+        return true;
+    }
+    report(sh, stopped);
+    box = NULL;
+    core1_end();
+    return false;
+}
+
+void box_command(shell_t *sh, int argc, char **argv) {
+    if (argc != 1) {
+        for (unsigned i = 0; i < box_progs_n; i++)
+            shell_printf(sh, "%s%s", box_progs[i].name, i + 1 < box_progs_n ? " " : "\n");
+        return;
+    }
+    const box_prog_t *p = NULL;
+    for (unsigned i = 0; i < box_progs_n; i++)
+        if (!strcmp(argv[0], box_progs[i].name))
+            p = &box_progs[i];
+    const char *why = p ? start(p) : "no such program";
+    if (why) {
+        shell_eprintf(sh, "core1 box: %s\n", why);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_run_job(sh, box_step, NULL);
+}

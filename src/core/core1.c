@@ -205,9 +205,12 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         idle_since_us = time_us_64();
     }
 #ifdef CORE1_MPU
-    if (k->boxed && !core1_mpu_plan(&regions, stack, CORE1_STACK, &memory))
+    if (k->boxed && !(k->plan ? k->plan(&regions, &memory)
+                              : core1_mpu_plan(&regions, stack, CORE1_STACK, &memory)))
         return "its memory can't be protected (a bug)";
-    if (k->boxed)
+    if (k->plan)                        // where its frames are: a program's stack is in its memory
+        fault_contain(memory.arena, memory.arena_len);
+    else if (k->boxed)
         fault_contain(stack, CORE1_STACK);
     stopping = (core1_stop_t){0};
 #endif
@@ -227,6 +230,10 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
 void core1_end(void) {
     if (core1_task.state != CORE1_DONE)
         return;
+#ifdef CORE1_MPU
+    if (kind->plan && launched)
+        hold();                         // nothing the program left pending outlives it
+#endif
     kind = NULL;
     task_arg = NULL;
     core1_mem_give(&memory);
