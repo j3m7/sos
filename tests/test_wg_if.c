@@ -6,6 +6,7 @@
 // (wg_peer.h) behind it. (tools/test/wg-interop.py runs it against Linux.)
 
 #include "test.h"
+#include "net/wg_if.c"         // NOLINT(bugprone-suspicious-include): to see that keys are gone
 #include "wg_lwip_port.h"
 #include "wg_peer.h"
 
@@ -19,7 +20,6 @@
 #include "lwip/raw.h"
 #include "lwip/stats.h"
 #include "lwip/udp.h"
-#include "net/wg_if.h"
 
 static uint64_t now;
 u32_t sys_now(void) {
@@ -29,6 +29,7 @@ u32_t sys_now(void) {
 static struct netif wifi;
 static wg_peer_t peer;
 static bool clock_ok;
+static int clock_off;                       // s
 static unsigned wakes;
 static struct {
     size_t len;
@@ -73,7 +74,7 @@ static bool fake_random(void *ctx, uint8_t *out, size_t len) {
 }
 
 static bool fake_clock(uint64_t *s, uint32_t *ns) {
-    *s = 1800000000 + now / 1000;
+    *s = (uint64_t)(1800000000 + clock_off) + now / 1000;
     *ns = 0;
     return clock_ok;
 }
@@ -115,6 +116,7 @@ static void setup(void) {
     IP4_ADDR(&conf.addr, 10, 99, 0, 2);
     conf.prefix = 24;
     clock_ok = true;
+    clock_off = 0;
     sent_n = 0;
     wakes = 0;
     now += 1000000;                         // nothing left over from the last test
@@ -643,6 +645,110 @@ TEST(wifi_away_for_long) {
     CHECK_EQ(stats().tx_packets, 1);
 }
 
+// The keys of a session go when they are too old, Wi-Fi or not.
+TEST(old_keys_go) {
+    static const uint8_t zero[32];
+    for (int away = 0; away < 3; away++) {
+        connected();
+        CHECK(memcmp(t->wg.current.send_key, zero, 32));
+        if (away == 1)
+            netif_set_link_down(&wifi);
+        if (away == 2)
+            wifi_address(10, 99, 0, 60);
+        for (int i = 0; i < 4 * 600; i++, now += 250)
+            drain();
+        CHECK_MEM(t->wg.current.send_key, zero, 32);
+        CHECK_MEM(t->wg.current.recv_key, zero, 32);
+    }
+}
+
+// The time a handshake sends: it is inside the message, so from the state it is made of.
+static uint64_t stamp_sent(void) {
+    uint64_t s = 0;
+    sent_n = 0;
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    CHECK_EQ(sent_n, 1);
+    for (int i = 0; i < 8; i++)
+        s = s << 8 | t->wg.stamp[i];
+    return s;
+}
+
+TEST(stamps_go_up_from_tunnel_to_tunnel) {
+    setup();
+    wg_if_forget();
+    clock_off = 3600;
+    up();
+    uint64_t ahead = stamp_sent();
+    clock_off = 0;                          // corrected
+    wg_if_down();
+    up();
+    CHECK(stamp_sent() >= ahead);
+    uint8_t last[12];
+    memcpy(last, t->wg.stamp, 12);
+    wg_if_down();
+    up();                                   // one that sends nothing doesn't lose it
+    wg_if_down();
+    memset(conf.peer_pub, 0, 32);
+    CHECK(wg_if_up(&conf, &hooks, &wifi, now));             // nor one that can't start
+    memcpy(conf.peer_pub, peer.pub, 32);
+    up();
+    stamp_sent();
+    CHECK(memcmp(t->wg.stamp, last, 12) > 0);
+    wg_if_forget();
+    CHECK_EQ(stats().state, WG_IF_DOWN);
+    up();
+    CHECK(stamp_sent() < ahead);            // another owner's: the clock's own time
+}
+
+TEST(junk_takes_no_place) {
+    connected();
+    uint8_t junk[92], p[64], m[256];
+    static const struct {
+        uint8_t type;
+        size_t len;
+    } kinds[] = {{0xee, 32}, {4, 32}, {2, 92}, {3, 64}, {1, 92}};
+    wakes = 0;
+    for (unsigned k = 0; k < 5; k++) {
+        memset(junk, 0xee, sizeof(junk));
+        junk[0] = kinds[k].type;
+        junk[1] = junk[2] = junk[3] = 0;
+        for (unsigned i = 0; i < 2 * WG_IF_RX; i++)
+            from_network(junk, kinds[k].len, 7);
+    }
+    from_network(junk, 5, 7);
+    CHECK_EQ(wakes, 0);
+    CHECK_EQ(stats().rx_bad, 10 * WG_IF_RX + 1);
+    size_t n = wgp_data(&peer, m, peer_counter++, p, echo(p, PEER, US, 8));
+    from_network(m, n, 7);
+    drain();
+    CHECK_EQ(stats().rx_packets, 1);
+    CHECK_EQ(stats().rx_full, 0);
+}
+
+// The peer restarted and knows no session: how long until the board calls (man wg says so).
+TEST(the_peer_restarts) {
+    for (int busy = 0; busy < 2; busy++) {
+        setup();
+        conf.keepalive_s = 25;
+        up();
+        drain();
+        answer_handshake();
+        uint64_t t0 = now;
+        bool called = false;
+        while (!called && now - t0 < 400000) {
+            sent_n = 1;
+            now += 250;
+            if (busy && now - t0 == 1000)
+                send_inside();
+            drain();
+            for (unsigned i = 1; i < sent_n; i++)
+                called = called || sent[i].ip[28] == 1;
+        }
+        CHECK(called && now - t0 <= (busy ? 17000 : 150000));
+    }
+}
+
 TEST(the_peer_moves) {
     connected();
     ip4_addr_t a;
@@ -712,5 +818,7 @@ TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the
           RUN(a_wifi_network_with_the_same_addresses); RUN(claimed_before_it_is_up);
           RUN(a_lease_with_the_same_addresses);
           RUN(a_late_response_counts); RUN(wifi_away_for_long);
+          RUN(old_keys_go); RUN(stamps_go_up_from_tunnel_to_tunnel); RUN(junk_takes_no_place);
+          RUN(the_peer_restarts);
           RUN(the_peer_moves); RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);
           RUN(down_gives_everything_back); wg_if_down();)
