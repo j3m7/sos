@@ -108,7 +108,7 @@ static void applied_later(shell_t *sh) {
 
 // `net dns`: show; `net dns <addr> [<addr>]`: static resolvers; `net dns auto`: the lease's.
 static void cmd_dns(shell_t *sh, char *args) {
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     char *a = strtok(args, " "), *b = a ? strtok(NULL, " ") : NULL;
     if (!a) {
         char one[16], two[16];
@@ -138,8 +138,8 @@ static void cmd_dns(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    memcpy(c->dns_servers, want, sizeof(want));
-    shell_save_settings(sh);
+    if (shell_change_failed(sh, settings_set_array(dns_servers, want)))
+        return;
     shell_log_change(sh, "config: DNS servers set to %s%s%s", a,
                      b ? " " : "", b ? b : "");
     if (wifi_static_dns())
@@ -148,9 +148,19 @@ static void cmd_dns(shell_t *sh, char *args) {
         applied_later(sh);              // the lease's servers come back with DHCP
 }
 
+typedef struct { const uint8_t *addr, *gw; uint8_t prefix; } static_ip_t;
+
+static const char *static_ip_change(sos_config_t *cfg, void *arg) {
+    const static_ip_t *ip = arg;
+    memcpy(cfg->ip_addr, ip->addr, 4);
+    memcpy(cfg->ip_gateway, ip->gw, 4);
+    cfg->ip_prefix = ip->prefix;
+    return NULL;
+}
+
 // `net ip`: show; `net ip <addr>/<prefix> <gateway>`: a static address; `net ip auto`: DHCP.
 static void cmd_ip(shell_t *sh, char *args) {
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     char *a = strtok(args, " "), *g = a ? strtok(NULL, " ") : NULL;
     if (!a) {
         char addr[16], gw[16];
@@ -192,10 +202,9 @@ static void cmd_ip(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    memcpy(c->ip_addr, addr, 4);
-    memcpy(c->ip_gateway, gw, 4);
-    c->ip_prefix = prefix;
-    shell_save_settings(sh);
+    static_ip_t ip = {addr, gw, prefix};
+    if (shell_change_failed(sh, settings_change(static_ip_change, &ip)))
+        return;
     if (prefix) {
         shell_log_change(sh, "config: static address %s/%u, gateway %s", a,
                          prefix, g);
@@ -367,22 +376,24 @@ static void wifi_stats(shell_t *sh, bool chip) {
     heap_release(HEAP_NET, c);
 }
 
+static const char *add_change(sos_config_t *cfg, void *password) {
+    return config_wifi_add(cfg, pending_ssid, password);
+}
+
+static const char *set_change(sos_config_t *cfg, void *password) {
+    return config_wifi_set_first(cfg, pending_ssid, password);
+}
+
 // `wifi set` (arg NULL) replaces the first network; `wifi add` (arg non-NULL) adds one after
 // the others.
 static void on_wifi_password(shell_t *sh, char *answer, void *arg) {
     if (!answer)
         return;
-    sos_config_t *c = settings();
     bool add = arg != NULL;
-    const char *err = add ? config_wifi_add(c, pending_ssid, answer)
-                          : config_wifi_set_first(c, pending_ssid, answer);
+    const char *err = settings_change(add ? add_change : set_change, answer);
     memset(answer, 0, strlen(answer));
-    if (err) {
-        shell_eprintf(sh, "not changed: %s\n", err);
-        shell_job_failed(sh);
+    if (shell_change_failed(sh, err))
         return;
-    }
-    shell_save_settings(sh);
     if (add) {
         shell_log_change(sh, "config: Wi-Fi network '%s' added", pending_ssid);
         if (!wifi_up())
@@ -460,6 +471,16 @@ static bool ssid_question_taken(shell_t *sh, const char *cmd) {
     return shell_question_taken(sh, cmd, SHELL_QUESTIONS(steps));
 }
 
+static const char *remove_change(sos_config_t *cfg, void *number) {
+    config_wifi_remove(cfg, *(const unsigned *)number);
+    return NULL;
+}
+
+static const char *prefer_change(sos_config_t *cfg, void *number) {
+    config_wifi_prefer(cfg, *(const unsigned *)number);
+    return NULL;
+}
+
 void wifi_command(shell_t *sh, char *args) {
     if (!args || !*args) {
         wifi_show(sh);
@@ -477,8 +498,10 @@ void wifi_command(shell_t *sh, char *args) {
         config_wifi_get(settings(), (unsigned)i, &net);
         const char *now = wifi_ssid();
         bool was_connected = now && !strcmp(now, net.ssid);
-        config_wifi_remove(settings(), (unsigned)i);
-        shell_save_settings(sh);
+        if (shell_change_failed(sh, settings_change(remove_change, &(unsigned){(unsigned)i}))) {
+            memset(&net, 0, sizeof(net));
+            return;
+        }
         shell_log_change(sh, "config: Wi-Fi network '%s' removed", net.ssid);
         memset(&net, 0, sizeof(net));
         if (!config_wifi_count(settings()))
@@ -489,8 +512,8 @@ void wifi_command(shell_t *sh, char *args) {
         int i;
         if (!shell_require_root(sh) || (i = wifi_number(sh, args + 7)) < 0)
             return;
-        config_wifi_prefer(settings(), (unsigned)i);
-        shell_save_settings(sh);
+        if (shell_change_failed(sh, settings_change(prefer_change, &(unsigned){(unsigned)i})))
+            return;
         shell_log_change(sh,
                          "config: Wi-Fi network '%s' preferred", settings()->wifi[0].ssid);
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
@@ -546,8 +569,10 @@ void wifi_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
             return;
         }
-        snprintf(settings()->wifi_country, sizeof(settings()->wifi_country), "%s", v);
-        shell_save_settings(sh);
+        char country[sizeof(settings()->wifi_country)] = {0};
+        snprintf(country, sizeof(country), "%s", v);
+        if (shell_change_failed(sh, settings_set_array(wifi_country, country)))
+            return;
         shell_log_change(sh, "config: wifi country %s", v[0] ? v : "worldwide");
         shell_eprintf(sh, "takes effect at the next boot ('reboot')\n");
     } else if (!strcmp(args, "power")) {
@@ -555,8 +580,8 @@ void wifi_command(shell_t *sh, char *args) {
     } else if (!strcmp(args, "power on") || !strcmp(args, "power off")) {
         if (!shell_require_root(sh))
             return;
-        settings()->wifi_powersave = !strcmp(args, "power on");
-        shell_save_settings(sh);
+        if (shell_change_failed(sh, settings_set(wifi_powersave, !strcmp(args, "power on"))))
+            return;
         wifi_apply_power();
         shell_log_change(sh,
                          "config: wifi power saving %s", settings()->wifi_powersave ? "on" : "off");
@@ -587,8 +612,8 @@ static const shell_word_t on_off_admin[] = {
     {"on", NULL, SHELL_ROOT}, {"off", NULL, SHELL_ROOT}, END};
 const shell_word_t wifi_words[] = {
     {"stats", (const shell_word_t[]){W("chip"), END}, 0},
-    {"set", NULL, SHELL_ROOT},
-    {"add", NULL, SHELL_ROOT},
+    {"set", NULL, SHELL_ROOT | SHELL_SAVES},
+    {"add", NULL, SHELL_ROOT | SHELL_SAVES},
     {"remove", SHELL_VALUES_OF(wifi_numbers), SHELL_ROOT},
     {"prefer", SHELL_VALUES_OF(wifi_numbers), SHELL_ROOT},
     {"connect", NULL, SHELL_ROOT},

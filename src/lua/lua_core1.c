@@ -65,6 +65,7 @@ CORE1_STATIC_LUA static lua_mem_t mem;               // the running script's mem
 // doesn't check for cancellation (the hook does, between instructions).
 static void request(void) {
     __dmb();
+    core1_pulse.waits++;
     core1_pulse.waiting = CORE1_WAIT_CORE0;
     lua_req.seq++;
     __dmb();                            // the number before the wake: core 0 sees it after its take

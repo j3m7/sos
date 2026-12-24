@@ -1,8 +1,8 @@
 # Updating the firmware over the network: design note
 
-Status (2026-12-24): **steps 1 to 4 of §11 are written: `update install` writes an image into the
-idle slot and starts it on trial, and `update keep` and `update back` work as §6 says.** All of it has run on
-dev-3 (§10). The note rests on the code (main
+Status (2026-12-24): **steps 1 to 4 of §11 are done and in `main`: `update install` writes an
+image into the idle slot and starts it on trial, and `update keep` and `update back` work as §6
+says.** All of it has run on dev-3 (§10). The note rests on the code (main
 f589f70b), Pico SDK and picotool 2.3.1, the RP2350 datasheet, and the A4 boot ROM's source
 (pico-bootrom-rp2350 c6cdb17; file names below are its). One independent review is folded in. A
 figure marked *estimate* hasn't been measured. §10 has what was tried, and what is still open.
@@ -130,7 +130,7 @@ in a normal boot (`varm_launch_image.c:213`). So:
   deadline.
 
 **What may be written during a trial.** The old image must find its stores as it left them. A
-refusal in `settings_save()` isn't enough: `settings_init()` seals a plain record by another way,
+refusal in `settings_change()` isn't enough: `settings_init()` seals a plain record by another way,
 `config reset` erases, and `hostkey_get()`, `rootsecret_ensure()` and `keysector_scrub_retired()`
 write at boot. So the rule sits under all of them, where flash is written (`core/flashop.c`),
 and each store says who it is:
@@ -149,37 +149,28 @@ start. A new host key can't be made on trial either, as it couldn't be stored: a
 goes back, or is kept by hand. Some commands are refused as a whole: the table below. What an image
 writes to the card isn't covered: a release that changes a format there says so.
 
-**The commands, one by one** (2026-12-24, by reading every caller of the saves). A setting that can't
-be saved holds until the restart, or is saved with the next setting once the image is kept, and the
-command says so. That is only harmless if nothing else
-stays that rests on it:
+**The commands.** No setting can be changed on trial ([settings-store.md](settings-store.md) §6,
+decision 4): the command says `not changed: new firmware is on trial: run 'update keep' first`, and
+nothing has changed, neither in flash nor in use. Every save goes through `settings_change()` or
+`featstore_change()`, which ask first.
 
-| Command | On trial |
-|---|---|
-| `setup`, `config reset`, `rootsecret forget`, `poweroff --halt`, `update install` | refused |
-| `rootsecret burn` (burn images only) | refused: what the old image has sealed would never open again |
-| `user add`, `user del` | refused: the home on the card and the uid; the scheduled entries, the running script and the credential record |
-| `group add` | refused: files would keep a gid that is given out again |
-| `tls roots add` | refused: the file on the card would no longer be the approved one, and none of its roots trusted |
-| `wg setup` | refused: the private key would be gone, and the peer given its public half |
-| `cron on`, `cron off` | fails, and nothing changes |
-| `sd format` | works; refused before the question if the board has no owner secret yet: it would make one, for the card |
-| `sd adopt` | works, with the saved owner secret; without one it changes nothing |
-| `group del`, `group join`, `group leave` | until the restart; files keep their gid, and the group and its members are back as they were |
-| `key del`, `tls roots forget` | until the restart: **what was revoked is trusted again**, as the command's "not saved" says |
-| `key add`, `tls roots approve` | until the restart; then the key, or the card's file, isn't trusted |
-| `passwd` | until the restart, then the old password; the count of wrong ones starts again either way |
-| `wifi`, `net ip`, `net dns`, `hostname`, `log`, `glitch`, `temp cal`, `sd clock`, `sd detect`, `sd group`, `timectl zone`, `timectl auto`, `timectl server` | until the restart; nothing else rests on them |
-| `timectl cal` | until the restart, which puts the saved calibration back into the clock chip |
-| `clocks` | without effect unless saved later: these count from the next start |
-| `wg on`, `httpd on` | work if saved as on already; else they fail, and start nothing |
-| `wg off`, `httpd off` | off until the restart |
-| `timectl set`, `timectl floor reset` | work: the history is written on trial |
-| `cron add`, `mail add` and the other `mail` commands, `man install`, `timectl zone install`, files | work: only the card; `mail add` seals with the saved owner secret |
+- **Turning off and taking away hold all the same,** until the restart: `key del`, `group leave`,
+  `tls roots forget`, `glitch off`, `wg off`, `httpd off`. The command says that a restart brings
+  it back: **what was revoked is trusted again then**, so repeat it once the image is kept.
+- **A command that asks something first, or does more than save,** is refused before it starts, by the
+  flag `SHELL_SAVES` beside `SHELL_ROOT` in the command tables: `user add` and `user del` (the home
+  on the card, the uid), `group add` (files would keep a gid that is given out again), `tls roots
+  add` and `approve`, `wg setup`, `key add`, `wifi set` and `add`, `passwd`. `setup` asks by
+  itself. `tests/test_gates.c` lists every function that saves without the flag, with the reason.
+- **Refused for reasons of their own,** as they save no setting: `config reset`, `rootsecret
+  forget`, `rootsecret burn` (what the old image has sealed would never open again), `poweroff
+  --halt` and `update install`. `sd format` is refused before its question only if the board has no
+  owner secret yet: it would make one, for the card.
+- **What works:** `timectl set` and `timectl floor reset`, as the history is written on trial, and
+  whatever only writes to the card: `cron add`, `mail add` (sealed with the saved owner secret),
+  `man install`, `timectl zone install`, files.
 
-There is no command that provisions a board or restores a configuration: both go over USB. The place to
-refuse for all of them is not the save, which comes after the change, but the command tables: a flag
-beside `SHELL_ROOT`, which the shell already checks for each word before it runs anything.
+There is no command that provisions a board or restores a configuration: both go over USB.
 
 **The ROM's part of confirming**, `explicit_buy()` (`varm_launch_image.c:147-189`), in order:
 

@@ -666,13 +666,13 @@ static m3_rc_t m3_op(unsigned op, uint32_t *max_us, uint32_t *sum_us, uint32_t *
     flashop_set_pre_hook(m3_pre_op);
     bool ok = true, full = false;
     if (op == M3_CONFIG)
-        ok = settings_save();
+        ok = !settings_set(wifi_powersave, settings()->wifi_powersave);    // the same again
     else
         ok = history_test_record(&full);
     flashop_set_pre_hook(NULL);
     flashop_probe_t p = flashop_probe();
     if (!ok) {
-        *why = op == M3_CONFIG ? "settings_save() failed" : "the history record wasn't written";
+        *why = op == M3_CONFIG ? "the settings weren't saved" : "the history record wasn't written";
         return M3_ABORT;
     }
     if (op == M3_HIST_PAGE && full)

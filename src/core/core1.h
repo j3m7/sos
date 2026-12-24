@@ -51,7 +51,7 @@ typedef struct {
     // statics, takes no lock and allocates nothing outside its arena: the runner has the MPU hold it
     // to that while the entry runs (core/core1_mpu.h).
     // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
-    // `patience_s` with no heartbeat and nothing it waits for (0: never). Core 1 is reset, and the
+    // `patience_s` (0: never) by core/core1_stoprule.h's rule. Core 1 is reset, and the
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
@@ -87,6 +87,9 @@ typedef struct {
     // `waiting` while it waits for something. A task inside one long call does neither.
     volatile uint32_t beats;
     volatile uint8_t waiting;
+    // One more for each wait begun, by a task that can wait many times without a beat (Lua's requests to
+    // core 0): the stop rule tells one long wait from many short ones (core/core1_stoprule.h).
+    volatile uint32_t waits;
 } core1_pulse_t;
 
 extern core1_pulse_t core1_pulse;

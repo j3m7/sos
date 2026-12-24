@@ -137,27 +137,7 @@
 
 // --- helpers -------------------------------------------------------------------------------------
 
-// shell_require_root() and shell_require_console(): shell/rights.c.
-
-// A change that wasn't saved fails the command (#477): it lives only in RAM, and a script
-// checking the status must see that.
-static void save(shell_t *sh) {
-    if (settings_save())
-        return;
-    if (flashop_holding())
-        shell_eprintf(sh, "not saved: " FLASHOP_HELD_TEXT "\n"
-                          "until it is saved the change holds only until a reboot\n");
-    else if (settings_save_refused())
-        shell_eprintf(sh, SETTINGS_REFUSED_FMT "the change holds only until a reboot\n",
-                      settings_save_refused());
-    else
-        shell_eprintf(sh, "error: saving to flash failed; the change will be lost at reboot\n");
-    shell_job_failed(sh);
-}
-
-void shell_save_settings(shell_t *sh) {
-    save(sh);
-}
+// shell_require_root(), shell_change_failed() and the like: shell/rights.c.
 
 // These rewrite what an older image must find as it left it, should this one's trial fail.
 bool shell_refused_on_trial(shell_t *sh, const char *what) {
@@ -696,8 +676,8 @@ static void cmd_temp_cal(shell_t *sh, const char *value) {
             return;
         }
     }
-    settings()->temp_offset = (int16_t)offset;
-    save(sh);
+    if (shell_change_failed(sh, settings_set(temp_offset, (int16_t)offset)))
+        return;
     sensors_temp_offset_changed(old);
     format_temp_delta(d, sizeof(d), offset);
     if (!offset && !strcmp(value, "off")) {
@@ -1257,7 +1237,6 @@ static void show_rotation(shell_t *sh, const logfile_status_t *st) {
 static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
     if (!shell_require_root(sh))
         return;
-    sos_config_t *cfg = settings();
     if (!what) {
         shell_log_change(sh, "log: rotation asked (each file in %s becomes <name>.1)", LOGFILE_DIR);
         const char *err = logfile_rotate();
@@ -1278,9 +1257,10 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
+        if (shell_change_failed(sh, settings_set(log_rotate_days, (uint16_t)days)))
+            return;
         shell_log_change(sh, "config: log rotation every %lu day%s", days,
                          days == 1 ? "" : "s");
-        cfg->log_rotate_days = (uint16_t)days;
     } else if (!strcmp(what, "at") && value) {
         unsigned long h = strtoul(value, &end, 10), m = 0;
         bool ok = end != value && *end == ':' && end - value <= 2;
@@ -1295,14 +1275,14 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
             shell_job_failed(sh);
             return;
         }
+        if (shell_change_failed(sh, settings_set(log_rotate_minute, (uint16_t)(h * 60 + m))))
+            return;
         shell_log_change(sh, "config: log rotation at %02lu:%02lu UTC", h, m);
-        cfg->log_rotate_minute = (uint16_t)(h * 60 + m);
     } else {
         shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
         shell_job_failed(sh);
         return;
     }
-    save(sh);
     logfile_apply_settings();
     logfile_status_t st;
     logfile_status(&st);
@@ -1391,27 +1371,6 @@ static void cmd_log(shell_t *sh, char *args) {
 
 // --- hostname, user, config ----------------------------------------------------------------------
 
-static void set_field(shell_t *sh, const char *what, char *value, char *field, size_t size,
-                      const char *(*check)(const char *)) {
-    if (!value || !*value) {
-        shell_printf(sh, "%s: %s\n", what, field);
-        return;
-    }
-    if (!shell_require_root(sh))
-        return;
-    const char *err = check(value);
-    if (err) {
-        shell_eprintf(sh, "not changed: %s\n", err);
-        shell_job_failed(sh);
-        return;
-    }
-    snprintf(field, size, "%s", value);
-    save(sh);
-    shell_log_change(sh, "config: %s set to '%s'", what, field);
-    if (field == settings()->hostname)
-        shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
-}
-
 static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
@@ -1493,6 +1452,12 @@ static void glitch_status(shell_t *sh) {
     }
 }
 
+static const char *glitch_off(sos_config_t *cfg, void *arg) {
+    (void)arg;
+    cfg->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
+    return NULL;
+}
+
 // `glitch`: the detector's setting, state and resets. Root's: `glitch on <0-3>` arms it now
 // and at every boot; `glitch off` disarms it; `glitch default` goes back to the default (armed at
 // the highest sensitivity); `glitch trig` makes a detector fire, to see a detector reset reported.
@@ -1506,14 +1471,17 @@ static void cmd_glitch(shell_t *sh, char *args) {
     if (!shell_require_root(sh))
         return;
     if (!strcmp(sub, "off") && !arg) {
-        settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_OFF;
+        // Even if it can't be saved: it may be what resets the board.
+        bool held;
+        const char *why = settings_take_away(glitch_off, NULL, &held);
         glitchdet_apply(0);
-        save(sh);
+        if (!shell_taken_away(sh, why, held))
+            return;
         shell_log_change(sh, "config: glitch detector off");
-        shell_printf(sh, "glitch detector off, now and at boot\n");
+        shell_printf(sh, "glitch detector off%s\n", held ? "" : ", now and at boot");
     } else if (!strcmp(sub, "default") && !arg) {
-        settings()->glitch_detector = CONFIG_GLITCH_DETECTOR_DEFAULT;
-        save(sh);
+        if (shell_change_failed(sh, settings_set(glitch_detector, CONFIG_GLITCH_DETECTOR_DEFAULT)))
+            return;
         shell_log_change(sh, "config: glitch detector back to the default");
         if (glitchdet_apply(CONFIG_GLITCH_DEFAULT_MODE))
             shell_printf(sh, "glitch detector back to the default: armed at sensitivity %u, now "
@@ -1525,8 +1493,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
     } else if (!strcmp(sub, "on") && arg && arg[0] >= '0' && arg[0] <= '3' && !arg[1]) {
         unsigned setting = (unsigned)(arg[0] - '0') + 1;
         // Saved first: if arming resets the board at once, the guard at boot deals with it.
-        settings()->glitch_detector = (uint8_t)setting;
-        save(sh);
+        if (shell_change_failed(sh, settings_set(glitch_detector, (uint8_t)setting)))
+            return;
         shell_log_change(sh,
                          "config: glitch detector on, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
@@ -1540,8 +1508,8 @@ static void cmd_glitch(shell_t *sh, char *args) {
         }
     } else if (!strcmp(sub, "watch") && arg && arg[0] >= '0' && arg[0] <= '3' && !arg[1]) {
         unsigned setting = (unsigned)(arg[0] - '0') + 5;
-        settings()->glitch_detector = (uint8_t)setting;
-        save(sh);
+        if (shell_change_failed(sh, settings_set(glitch_detector, (uint8_t)setting)))
+            return;
         shell_log_change(sh,
                          "config: glitch detector watching, sensitivity %c", arg[0]);
         if (glitchdet_apply(setting))
@@ -1974,6 +1942,11 @@ static void console_first_use(shell_t *sh) {
         cmd_setup(sh);                  // a board that was never set up: the whole of setup
         return;
     }
+    const char *no = settings_may_save();
+    if (no) {
+        shell_printf(sh, "This board has no console password, and none can be set now: %s\n", no);
+        return;
+    }
     shell_printf(sh, "This board has no console password yet. It's asked for before the console "
                      "takes any\ncommand. Ctrl-C leaves the console without one.\n");
     ask_new_password(sh, NULL);
@@ -2033,13 +2006,19 @@ static void setup_cancelled(shell_t *sh) {
     shell_printf(sh, "setup cancelled; nothing changed\n");
 }
 
+static const char *setup_change(sos_config_t *cfg, void *arg) {
+    (void)arg;
+    return setup_state.wifi_changed ? config_wifi_set_first(cfg, setup_state.ssid,
+                                                            setup_state.password) : NULL;
+}
+
 static void setup_finish(shell_t *sh) {
-    sos_config_t *c = settings();
+    const sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
-    if (wifi_changed)       // checked as it was typed
-        config_wifi_set_first(c, setup_state.ssid, setup_state.password);
+    const char *why = settings_change(setup_change, NULL);  // saves also if nothing was typed
     memset(&setup_state, 0, sizeof(setup_state));
-    save(sh);
+    if (shell_change_failed(sh, why))
+        return;
     shell_log_change(sh, "config: setup completed");
     shell_printf(sh, "\nsaved:\n");
     cmd_config(sh, NULL);
@@ -2131,6 +2110,10 @@ static void ask_new_password(shell_t *sh, void (*then)(shell_t *sh)) {
     shell_ask(sh, "New console password (8 to 64 characters): ", true, on_new_password, NULL);
 }
 
+static const char *password_change(sos_config_t *cfg, void *arg) {
+    return settings_console_set_password(cfg, arg);
+}
+
 static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     void (*then)(shell_t *sh) = after_password;
@@ -2147,13 +2130,13 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
         ask_new_password(sh, then);
         return;
     }
-    const char *err = settings_console_set_password(new_password);
+    const char *err = settings_change(password_change, new_password);
     wipe_text(new_password, sizeof(new_password));
     if (err) {
         shell_eprintf(sh, "not set: %s\n", err);
+        shell_job_failed(sh);
         return;
     }
-    save(sh);
     shell_log_change(sh, "config: console password set");
     // Whoever set it had the console open. Wrong answers counted against an earlier password
     // (or with none set) must not delay the first login with this one: the count kept in flash
@@ -2211,7 +2194,8 @@ static void cmd_passwd(shell_t *sh) {
 static void setup_network(shell_t *sh);
 
 static void cmd_setup(shell_t *sh) {
-    if (!shell_require_console(sh) || shell_refused_on_trial(sh, "setup"))
+    // Asked here, not by a flag: a board's first use comes here without the shell.
+    if (!shell_require_console(sh) || shell_change_failed(sh, settings_may_save()))
         return;
     shell_printf(sh, "SOS setup. Press Enter to keep the value in brackets, Ctrl-C to cancel.\n");
     // The console password comes first: a board isn't left set up with an open console.
@@ -2415,8 +2399,19 @@ static void cmd_echo(shell_t *sh, char *args) {
 }
 
 static void run_hostname(shell_t *sh, char *args) {
-    set_field(sh, "hostname", args, settings()->hostname, sizeof(settings()->hostname),
-              config_check_hostname);
+    if (!args || !*args) {
+        shell_printf(sh, "hostname: %s\n", settings()->hostname);
+        return;
+    }
+    if (!shell_require_root(sh))
+        return;
+    const char *err = config_check_hostname(args);
+    char name[sizeof(settings()->hostname)] = {0};
+    snprintf(name, sizeof(name), "%s", args);
+    if (shell_change_failed(sh, err ? err : settings_set_array(hostname, name)))
+        return;
+    shell_log_change(sh, "config: hostname set to '%s'", name);
+    shell_eprintf(sh, "sent from the next Wi-Fi connect ('wifi connect')\n");
 }
 
 #ifdef SOS_TEST_COMMANDS
@@ -3216,7 +3211,7 @@ static const shell_cmd_t commands[] = {
 #endif
     {"http", http_command, NULL, http_words, 0},
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
-    {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE},
+    {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},
     {"pin", pin_command, NULL, NULL, SHELL_ROOT},
     {"setup", run_setup, NULL, NULL, SHELL_CONSOLE},
     {"logout", run_logout, NULL, NULL, SHELL_SCREEN},     // ends the session: the foreground's

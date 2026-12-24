@@ -300,6 +300,7 @@ set(SOS_SOURCES
     src/core/config_tlv.c
     src/core/settings.c
     src/core/featrec.c
+    src/core/setrec.c
     src/core/featstore.c
     src/core/flashslot.c
     src/core/keysector.c
@@ -352,6 +353,7 @@ set(SOS_SOURCES
     src/core/core1_tick.c
     src/core/core1_regions.c
     src/core/core1_mpu.c
+    src/core/core1_stoprule.c
     src/core/fault_rule.c
     src/core/core1_mem.c
     src/core/fullcheck.c

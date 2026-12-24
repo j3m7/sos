@@ -46,7 +46,7 @@ static ssh_server_t the_server;
 static ssh_session_t sessions[SOS_SSH_MAX_SESSIONS];
 static uint64_t now;
 
-sos_config_t *settings(void) { return &cfg; }
+const sos_config_t *settings(void) { return &cfg; }
 uint64_t time_us_64(void) { return now; }
 
 // tests/test_sshd_keydel.c includes this file and reads these: the last line logged, the
