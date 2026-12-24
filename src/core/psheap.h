@@ -32,9 +32,9 @@ bool psheap_owns(const void *p);
 
 // malloc and free. NULL for 0 bytes, more than the pool, or when the pool can't give n.
 void *psheap_alloc(size_t n);
-// The same from the end of the free block it finds, not its start, for a large block that comes and goes (a script's arena): the
-// small blocks that last, taken from the start, then don't end up behind it and split the pool. It
-// can serve what psheap_alloc() can.
+// The same from the end of the free block it finds, not its start, for a large block that comes and
+// goes (a script's arena): the small blocks that last, taken from the start, then don't end up
+// behind it and split the pool. It can serve what psheap_alloc() can.
 void *psheap_alloc_top(size_t n);
 void psheap_free(void *p);
 // The bytes a block really has (at least what was asked for).

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "test.h"
+#include "tlsf.h"
 
 #define POOL (1024 * 1024)
 static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t) + 1];
@@ -19,7 +20,7 @@ static void fresh(size_t size) {
 }
 
 static bool aligned(const void *p) {
-    return ((uintptr_t)p & 7) == 0;
+    return ((uintptr_t)p & (2 * tlsf_align_size() - 1)) == 0;    // 16 here, 8 on the board
 }
 
 TEST(init_refuses_what_it_cant_use) {

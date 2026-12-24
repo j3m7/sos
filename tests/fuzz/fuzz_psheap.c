@@ -8,6 +8,7 @@
 
 #include "core/heaptag.h"
 #include "core/psheap.h"
+#include "tlsf.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -64,7 +65,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             blk[i] = (op & 16) ? heap_zalloc_in(HEAP_HEALTH, HEAP_BULK, n + 1)
                    : (op & 128) ? heap_alloc_psram_top(HEAP_HEALTH, n + 1)
                                : heap_alloc_in(HEAP_HEALTH, HEAP_BULK, n + 1);
-            check(!psheap_owns(blk[i]) || ((uintptr_t)blk[i] & 7) == 0);
+            check(!psheap_owns(blk[i]) || ((uintptr_t)blk[i] & (2 * tlsf_align_size() - 1)) == 0);
             if (!blk[i])
                 break;
             len[i] = n + 1;
