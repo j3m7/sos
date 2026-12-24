@@ -39,17 +39,24 @@ They cost no RAM. The functions of a group are the ones with 0.3 % or more of th
 profile (§3), and a few that the profile's scripts didn't reach (the rest of `gmatch`, the
 arena's allocator).
 
-A first version of the list (130 lines, the same idea), over four orders of all other code:
+Main (fa8f7aad) and this list on top of it, each linked in three orders of all other code, on
+dev-3; medians of five:
 
-| Test | Apart, without the groups | With them |
+| Test | Main | With the groups |
 |---|---|---|
-| Table script | 21 % | 3 %, and 20 % faster on average |
-| `sha256sum` of a file | 25 % | 4 % |
-| `ls` / `ls -l` | 26 % / 19 % | 10 % / 10 % |
-| Float loop | 4 % | 2 % |
-| String script | 30 % | 34 % |
+| Table script | 0.44, 0.45, 0.66 s | 0.43, 0.43, 0.44 s |
+| String script | 1.04, 1.07, 1.42 s | 0.94, 1.01, 1.05 s |
+| Text search (`gmatch`) | 0.22, 0.27, 0.40 s | 0.21, 0.25, 0.25 s |
+| Float loop | 0.45, 0.46, 0.46 s | 0.46, 0.46, 0.47 s |
+| `ls` of 1,000 files | 0.84, 0.85, 0.85 s | 0.80, 0.81, 0.85 s |
+| `ls -l` | 1.06, 1.06, 1.06 s | 0.97, 0.98, 1.04 s |
+| `sha256sum` of a file | 1.67, 1.71, 1.73 s | 1.59, 1.63, 1.66 s |
 
-The string script still varies. SSH, SFTP and the network aren't covered: core 0's time per KB of an
+So Lua's slow orders are gone. File work is 4 to 6 % faster on average. It varied little on main in
+these three orders; in the study before it, over four orders of an older main, `sha256sum` was 25 %
+apart without groups and 4 % with a first version of these. The float loop is 2 % slower.
+
+SSH, SFTP and the network aren't covered: core 0's time per KB of an
 SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run each.
 
 ## 3. Keeping the list
