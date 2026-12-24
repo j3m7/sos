@@ -299,25 +299,48 @@ static uint32_t get_num_sectors_cached(sd_card_t *c) {
 
 // Long calls (a mount's recovery, the stage sweep, the layout after a format): every block read
 // or written is progress, so it feeds the watchdog. In a mount only one that got through does
-// (mount_progress()).
+// (card_wait_progress()).
 static bool long_call;              // set on core 0; core 1 never feeds the watchdog
 
-// What a card may keep a mount waiting (the driver's sd_wait_budget()): under the watchdog's 8 s,
-// so that a card that has failed doesn't reset the board, at boot least of all, where the mount
-// comes before SSH. A mount feeds the watchdog when it begins and for progress alone: the card
-// started, or a block got through. So a long recovery on a card that works is never cut, and one
-// that gives nothing is given up in time.
-#define MOUNT_WAIT_MS 7000
+// What a card may keep core 0 waiting while it is started, looked at and mounted (the driver's
+// sd_wait_budget()): under the watchdog's 8 s, so that a card that has failed doesn't reset the
+// board, at boot least of all, where the mount comes before SSH. The watchdog is fed at the
+// beginning and for progress alone: the card started, or a read or write got through. So a long
+// recovery on a card that works is never cut, and one that gives nothing is given up in time.
+#define CARD_WAIT_MS 7000
 #if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
-_Static_assert(MOUNT_WAIT_MS + 1000 <= SOS_WATCHDOG_MS, "a card given up before the watchdog");
+_Static_assert(CARD_WAIT_MS + 1000 <= SOS_WATCHDOG_MS, "a card given up before the watchdog");
 #endif
-static bool mounting;
+static bool wait_limited;           // set and used on core 0 only
 
-static void mount_progress(void) {
-    if (!mounting || get_core_num() != 0)
+static void card_wait_begin(void) {
+    wait_limited = true;
+    sd_wait_budget(CARD_WAIT_MS);
+    wdog_feed();
+}
+
+static void card_wait_progress(void) {
+    if (get_core_num() != 0 || !wait_limited)
         return;
     sd_wait_progress();
     wdog_feed();
+}
+
+// The end of it: said and logged when the card used it up, though a mount may have come through
+// (its last part, the owners' step, then met a card that no longer answers).
+static void card_wait_end(shell_t *sh, bool log) {
+    bool spent = sd_wait_spent();
+    sd_wait_budget(0);
+    wait_limited = false;
+    if (!spent)
+        return;
+    if (sh)
+        shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
+                      CARD_WAIT_MS / 1000);
+    else if (log)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+               "sd: the card kept the board waiting %u s: not waited for any longer",
+               CARD_WAIT_MS / 1000);
 }
 
 // The card through the driver itself, as the library's glue did it (its glue.c, deleted with
@@ -344,7 +367,7 @@ static DSTATUS card_initialize(void) {
         return st;
     st = card.init(&card);
     if (!(st & STA_NOINIT)) {
-        mount_progress();
+        card_wait_progress();
         fullcheck_sd_card((const uint8_t *)&card.state.CID);
     }
     return st;
@@ -397,7 +420,7 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
     card_timed(t0);
     io_stats.reads++;
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
-        mount_progress();
+        card_wait_progress();
         SDSTAT_COUNT(sectors_read, count);
     } else {
         SDSTAT_COUNT(failed_reads, 1);
@@ -443,12 +466,12 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     io_stats.sectors += count;
     io_stats.last_sector = sector;
     io_stats.last_count = count;
-    if (long_call && !mounting && get_core_num() == 0)
+    if (long_call && !wait_limited && get_core_num() == 0)
         wdog_feed();                        // core 0's: a card job on core 1 doesn't feed it
     if (format_job && get_core_num() == 1)
         format_wrote(count);
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
-        mount_progress();
+        card_wait_progress();
         SDSTAT_COUNT(sectors_written, count);
     } else {
         write_failures++;
@@ -647,7 +670,7 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
         if (r != SD_BLOCK_DEVICE_ERROR_NONE)
             readahead_drop(&ra);
     }
-    if (long_call && !mounting && get_core_num() == 0)
+    if (long_call && !wait_limited && get_core_num() == 0)
         wdog_feed();                        // a long call: progress
     return r;
 }
@@ -719,7 +742,9 @@ static bool locked_no_memory;
 
 // Read the card's sector 0 and backup header (into cs->buf, which isn't in use outside a
 // write; the caller has allocated it) and open them with this board's card key (sdcrypt_card_open has the rules). The card must be
-// initialized. Fills `info` on SDCRYPT_OK; *from_backup says the backup opened it.
+// initialized. Fills `info` on SDCRYPT_OK; *from_backup says the backup opened it. CARD_UNREAD:
+// neither sector could be read, so nothing is known of the card.
+#define CARD_UNREAD (-1)
 static int open_card(sdcrypt_info_t *info, bool *from_backup) {
     uint8_t *primary = cs->buf, *backup = cs->buf + SDCRYPT_SECTOR;
     // An unreadable sector 0 is what the backup header is for (#561): it can still open the
@@ -729,7 +754,7 @@ static int open_card(sdcrypt_info_t *info, bool *from_backup) {
                        SD_BLOCK_DEVICE_ERROR_NONE;
     if (!have_primary && !have_backup) {
         memset(info, 0, sizeof(*info));
-        return SDCRYPT_PLAIN;   // unreadable: the mount will say so
+        return CARD_UNREAD;
     }
     // The card key only for a header: a plain card is told apart without it.
     bool header = (have_primary && sdcrypt_is_header(primary)) ||
@@ -801,6 +826,10 @@ static void detect(void) {
         return;
     }
     no_memory_logged = false;
+    if (r == CARD_UNREAD) {
+        crypt_free();                       // KIND_UNKNOWN: looked at again at the next try
+        return;
+    }
     if (r == SDCRYPT_PLAIN) {
         card_kind = KIND_PLAIN;
     } else if (r == SDCRYPT_OK && sdcrypt_start(&cs->crypt, info.data_key)) {
@@ -946,7 +975,8 @@ static const char *busy_msg(void);
 static const char *hold_busy(void);
 
 typedef enum {
-    CARD_READY,         // initialized; the layer matches the card (plain, or encrypted and open)
+    CARD_READY,         // initialized; the layer matches the card (plain, or encrypted and open),
+                        // or is off for one whose first sectors can't be read (KIND_UNKNOWN)
     CARD_NONE,          // no card (initialization failed)
     CARD_REFUSED,       // locked or unsupported: kind_why says why (told to `sh` when there is one)
 } card_open_t;
@@ -961,17 +991,17 @@ static card_open_t card_open(shell_t *sh) {
         return CARD_NONE;                   // no init attempt, no driver error lines (#451)
     if (card_initialize() & STA_NOINIT)
         return CARD_NONE;
+    bool again = false;                     // (an unknown kind was looked at just now)
     if (card_kind == KIND_LOCKED && locked_without_key) {
         // The board has been set up since (it has an owner secret now): the answer, or at
         // least the reason, may be different.
         uint8_t key[CARDKEY_LEN];
-        if (cardkey_load(key) != CARDKEY_NONE)     // or no memory now: detect() says so
-            card_kind = KIND_UNKNOWN;
+        again = cardkey_load(key) != CARDKEY_NONE; // or no memory now: detect() says so
         sdcrypt_wipe(key, sizeof(key));
     }
     if (card_kind == KIND_LOCKED && locked_no_memory)
-        card_kind = KIND_UNKNOWN;           // there may be memory now
-    if (card_kind == KIND_UNKNOWN)          // initialized earlier, kind forgotten since
+        again = true;                       // there may be memory now
+    if (again)
         detect();
     if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED) {
         if (sh && locked_no_memory)
@@ -1138,11 +1168,13 @@ static bool mount_in_time(shell_t *sh) {
     ext4_card_group_apply(settings());          // write grouping, as the configuration has it
     if (open == CARD_NONE)
         fs_no_card(&why);
+    else if (card_kind == KIND_UNKNOWN)         // plain or encrypted: not to be guessed
+        why = (fs_why_t){ "the card's first sectors can't be read", EIO };
     else if (!vol_open())
         why = (fs_why_t){ "not enough memory for the card's buffer (4 KB)", ENOMEM };
     else if (ext4_card_attach(&why)) {          // the device, over the volume opened above
         // A recovery inside the mount is one long call: every block read or written feeds the
-        // watchdog until it returns (docs/design/ext4.md §5.5; mount_progress()).
+        // watchdog until it returns (docs/design/ext4.md §5.5; card_wait_progress()).
         card.spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;   // a new mount writes
         bool was_long = long_call;
         long_call = true;
@@ -1213,26 +1245,15 @@ static bool mount_in_time(shell_t *sh) {
     return true;
 }
 
-// Mount the card if it isn't mounted, on core 0, in the time a card is given (MOUNT_WAIT_MS).
+// Mount the card if it isn't mounted, on core 0, in the time a card is given (CARD_WAIT_MS).
 static bool mount(shell_t *sh) {
     if (card.state.mounted)
         return true;
     if (checking)                           // the callers say so (sdcard_mount(), the commands)
         return false;                       // (and a card job's waits on core 1 have no limit)
-    mounting = true;
-    sd_wait_budget(MOUNT_WAIT_MS);
-    wdog_feed();
+    card_wait_begin();
     bool ok = mount_in_time(sh);
-    if (!ok && sd_wait_spent()) {
-        if (sh)
-            shell_eprintf(sh, "sd: the card kept the board waiting %u s: given up\n",
-                          MOUNT_WAIT_MS / 1000);
-        else if (!quiet)
-            sd_log(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                   "sd: the card kept the board waiting %u s: given up", MOUNT_WAIT_MS / 1000);
-    }
-    sd_wait_budget(0);
-    mounting = false;
+    card_wait_end(sh, ok || !quiet);
     return ok;
 }
 
@@ -2271,7 +2292,10 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     // Make sure there's a card, and show what's on it now. A card unmounted by hand isn't
     // mounted for the question (#766): only initialized, to name it; a "yes" mounts it.
     if (unmounted_by_hand && !card.state.mounted) {
-        if (card_initialize() & STA_NOINIT) {
+        card_wait_begin();
+        DSTATUS st = card_initialize();
+        card_wait_end(sh, true);
+        if (st & STA_NOINIT) {
             shell_printf(sh, "no card\n");
             return;
         }
@@ -2589,6 +2613,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
     memset(&erase_cache, 0, sizeof(erase_cache));
     card.pre_erase_blocks = 0;                  // `sd bench`'s ACMD23 hint, never left on
     fs_unmount();                               // nothing left for a path call to mount
+    card_wait_begin();                          // over before core 1 has the card
     // Initialized again for real, so a card swapped since it was last up (no card detect, a
     // refused mount) is read afresh: its size, its CID. A multi-block write the driver left open
     // is closed first.
@@ -2620,6 +2645,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
         no = up ? "the card's size can't be read" : "no card";
         *sectors = hold_raw_sectors;
     }
+    card_wait_end(NULL, true);
     if (*sectors)
         return true;
     snprintf(why, why_len, "%s", no);

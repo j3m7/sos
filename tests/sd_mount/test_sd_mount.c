@@ -8,12 +8,12 @@
 // board does: at boot, at the log writer's retry, when card detect sees it put in.
 //
 // Checked in every case: core 0 never goes 8 s (the watchdog) without a feed, and the call ends in
-// the time a card is given (MOUNT_WAIT_MS), with some for the rest of the start. A card that works,
+// the time a card is given (CARD_WAIT_MS), with some for the rest of the start. A card that works,
 // however slow and however long its journal's recovery, mounts as before.
 //
 // Stand-ins: the DMA transfer (the same bytes one at a time), fs_mount() (reads the volume's first
-// sector and its superblock, and as many blocks more as a case's recovery has), the heap, the card
-// key, the settings, the shell and the log. Anything else stops the test (stubs_generic.c).
+// sector and its superblock, and as many blocks more as a case's recovery has; no writes), the
+// owners' step (nothing, or failing reads), the heap, the card key, the settings, the shell and the log. Anything else stops the test (stubs_generic.c).
 //
 // One case per run, as sdcard.c's and the driver's state is static: tests/CMakeLists.txt gives each
 // its own ctest. SD_MOUNT_TRACE=1 in the environment prints what happens, with a line per command.
@@ -131,6 +131,8 @@ static struct {
     unsigned n_bad;
     bool all_bad;                       // every sector
     uint8_t cmd12_r1;                   // R1 for a CMD12 outside a multi-block read
+    unsigned stall_every;               // each so many reads one's data comes stall_ms late
+    uint32_t stall_ms;
     uint32_t slow_ms;                   // a card that is ready, and sends each data token, only
                                         // this long after each command (an emulator's choice)
 } cfg;
@@ -263,6 +265,8 @@ static void card_command(void) {
         read_as_t as = is_bad(arg) ? cfg.read_as : READ_GOOD;
         if (as == READ_GOOD) {
             sd.out_from_ns = now_ns + slow_ns;
+            if (cfg.stall_every && sd.reads % cfg.stall_every == 0)
+                sd.out_from_ns += (uint64_t)cfg.stall_ms * 1000000ull;
             out_byte(0xFF);
             out_byte(0xFF);
             out_block(disk + (size_t)arg * 512, 512);
@@ -514,9 +518,17 @@ fs_ext4_group_stats_t fs_ext4_group_stats(void) { return (fs_ext4_group_stats_t)
 bool fs_ext4_drained(void) { return false; }
 uint32_t fs_ext4_dropped(void) { return 0; }
 uint32_t fs_ext4_removal_refused(void) { return 0; }
+static bool dies_mounted;               // the card stops answering once it is mounted
 fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsigned n,
                          stage_say_fn say, void *arg) {
     (void)ours; (void)users; (void)n; (void)say; (void)arg;
+    if (dies_mounted) {                 // the homes and the sweep: many reads, each failing
+        static uint8_t block[512];
+        cfg.read_as = READ_NO_TOKEN;
+        cfg.all_bad = true;
+        for (unsigned i = 0; i < 20; i++)
+            sdcard_volume_read(SB_SECTOR + 8 + i, 1, block);
+    }
     return FS_OWNERS_OURS;
 }
 bool files_busy(void) { return false; }
@@ -575,7 +587,7 @@ void log_vmsg(int priority, const char *fmt, va_list ap) {
     char line[512];
     vsnprintf(line, sizeof(line), fmt, ap);
     trace("    t=%9.1f ms  log: %s\n", t_ms(), line);
-    given_up += strstr(line, "given up") != NULL;
+    given_up += strstr(line, "not waited for") != NULL;
 }
 void log_msg(int priority, const char *fmt, ...) {
     va_list ap;
@@ -755,6 +767,21 @@ TEST(no_data_at_the_retry_is_quiet_and_a_later_one_mounts) {
     CHECK(result.call_ms < 1000);
 }
 
+// An encrypted card whose first sectors couldn't be read isn't taken for a plain one: once it
+// answers, the next try finds what it is.
+TEST(an_encrypted_card_is_known_again_once_it_answers) {
+    encrypted_card();
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.all_bad = true;
+    run(BY_BOOT);
+    CHECK_GIVEN_UP();
+    cfg.all_bad = false;
+    pass_top();
+    CHECK(sdcard_mount_retry());        // the same card, not started again
+    sdcard_info_t info;
+    CHECK(sdcard_info(&info) && info.encrypted);
+}
+
 TEST(no_data_when_put_in) {
     bad_card(READ_NO_TOKEN);
     run(BY_DETECT);
@@ -843,6 +870,58 @@ TEST(a_long_recovery_is_not_cut) {
     CHECK_EQ(given_up, 0);
 }
 
+// Nor one on a card that is late at times: 1.2 s, every hundredth read.
+TEST(a_long_recovery_with_stalls_is_not_cut) {
+    plain_card();
+    cfg.stall_every = 100;
+    cfg.stall_ms = 1200;
+    recovery_blocks = 1200;
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    CHECK(result.call_ms > 12000);
+    CHECK_NO_RESET();
+    CHECK_EQ(given_up, 0);
+}
+
+// The card dies after the volume is mounted, in the owners' step: ended in time too, and said.
+TEST(the_card_dies_in_the_owners_step) {
+    plain_card();
+    dies_mounted = true;
+    run(BY_BOOT);
+    CHECK_NO_RESET();
+    CHECK(result.call_ms < 9000);
+    CHECK_EQ(given_up, 1);
+}
+
+// A card job's start of the card has the same limit, and the job's own waits have none.
+static void hold(sdcard_hold_mode_t mode) {
+    bad_card(READ_NO_TOKEN);
+    CHECK(!sdcard_mount(NULL));
+    pass_top();
+    t0_ns = now_ns;
+    uint64_t sectors;
+    char why[96];
+    bool ok = sdcard_hold_begin(mode, "sd scan", NULL, &sectors, why, sizeof(why));
+    CHECK(ms_of(longest_unfed_ns) < (double)WATCHDOG_MS);
+    CHECK(t_ms() < 9000);
+    CHECK(ok);                          // its size is known: the job can say what it can't read
+    if (ok) {
+        static uint8_t block[512];
+        t0_ns = now_ns;
+        CHECK(!sdcard_hold_read_raw(100, 1, block));
+        CHECK(t_ms() > 5000);           // three tries of 2 s
+        sdcard_hold_end();
+    }
+}
+
+TEST(a_scan_of_a_failed_card_begins_in_time) {
+    hold(SDCARD_HOLD_VOLUME);
+}
+
+TEST(a_raw_job_on_a_failed_card_begins_in_time) {
+    hold(SDCARD_HOLD_RAW);
+}
+
 // A block of it that can't be read ends it, in the time a card is given.
 TEST(a_recovery_that_meets_a_bad_block) {
     plain_card();
@@ -865,6 +944,7 @@ int main(int argc, char **argv) {
     RUN(an_encrypted_card_mounts_in_milliseconds);
     RUN(no_data_at_boot);
     RUN(no_data_at_the_retry_is_quiet_and_a_later_one_mounts);
+    RUN(an_encrypted_card_is_known_again_once_it_answers);
     RUN(no_data_when_put_in);
     RUN(sector_0_of_a_plain_card);
     RUN(sector_0_of_an_encrypted_card);
@@ -875,6 +955,10 @@ int main(int argc, char **argv) {
     RUN(everything_1900_ms_late);
     RUN(everything_300_ms_late_mounts);
     RUN(a_long_recovery_is_not_cut);
+    RUN(a_long_recovery_with_stalls_is_not_cut);
+    RUN(the_card_dies_in_the_owners_step);
+    RUN(a_scan_of_a_failed_card_begins_in_time);
+    RUN(a_raw_job_on_a_failed_card_begins_in_time);
     RUN(a_recovery_that_meets_a_bad_block);
     if (test_unknown_names())
         return 2;

@@ -393,30 +393,34 @@ static void write_recovered(void) {
 static bool write_late(void) { return write_time.failing && !write_left(); }
 // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a limit on what a card may keep a mount waiting, set
 // by sd_wait_budget(). Two bounds, both of `ms`: the time since the last progress, and the sum of
-// the waits that came to nothing. A wait counts in the sum if it failed, or took SD_WAIT_LATE_MS:
-// a card that works answers sooner, so a long mount's ordinary waits cost nothing.
-#define SD_WAIT_LATE_MS 1000u
-static struct { uint32_t ms, left, since; } budget;     // ms 0: no limit
+// the waits that failed. One that ended well costs nothing, however late: a long mount may have many.
+static struct {
+    uint32_t ms, left, since;  // ms 0: no limit
+    bool cut;                  // the wait going on has less than its own timeout
+    bool spent;                // one like that failed
+} budget;
 
 void sd_wait_budget(uint32_t ms) {
     budget.ms = budget.left = ms;
     budget.since = millis();
+    budget.cut = budget.spent = false;
 }
 void sd_wait_progress(void) { budget.since = millis(); }
-bool sd_wait_spent(void) {
-    return budget.ms && (!budget.left || millis() - budget.since >= budget.ms);
-}
+bool sd_wait_spent(void) { return budget.spent; }
 static void wait_done(uint32_t start, bool ok) {
+    if (ok || !budget.ms) return;
+    if (budget.cut) budget.spent = true;
     const uint32_t waited = millis() - start;
-    if (!ok || waited >= SD_WAIT_LATE_MS) budget.left -= waited < budget.left ? waited : budget.left;
+    budget.left -= waited < budget.left ? waited : budget.left;
 }
 // `timeout`, or what is left of the write's allowance or of the budget.
 static uint32_t wait_limit(uint32_t timeout) {
     if (budget.ms) {
         const uint32_t gone = millis() - budget.since;
         const uint32_t still = gone < budget.ms ? budget.ms - gone : 0;
-        if (timeout > still) timeout = still;
-        if (timeout > budget.left) timeout = budget.left;
+        const uint32_t most = still < budget.left ? still : budget.left;
+        budget.cut = timeout > most;
+        if (budget.cut) timeout = most;
     }
     if (!write_time.failing) return timeout;
     const uint32_t left = write_left();

@@ -3140,6 +3140,7 @@ if (TARGET wolfcrypt_host)
         an_encrypted_card_mounts_in_milliseconds
         no_data_at_boot
         no_data_at_the_retry_is_quiet_and_a_later_one_mounts
+        an_encrypted_card_is_known_again_once_it_answers
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card
@@ -3150,6 +3151,10 @@ if (TARGET wolfcrypt_host)
         everything_1900_ms_late
         everything_300_ms_late_mounts
         a_long_recovery_is_not_cut
+        a_long_recovery_with_stalls_is_not_cut
+        the_card_dies_in_the_owners_step
+        a_scan_of_a_failed_card_begins_in_time
+        a_raw_job_on_a_failed_card_begins_in_time
         a_recovery_that_meets_a_bad_block)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
     endforeach()
