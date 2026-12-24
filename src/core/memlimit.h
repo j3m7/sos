@@ -23,7 +23,7 @@
 
 typedef enum {
     MEMLIMIT_LUA,           // bytes a script may allocate (lua_job.mem_limit)
-    MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (`lua -p`, psram.md §6)
+    MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (psram.md §6)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/extract.h), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
@@ -33,7 +33,13 @@ typedef enum {
     MEMLIMIT_COUNT
 } memlimit_t;
 
+// In SRAM. On the Plus 2 W this is an arena taken whole (docs/design/lua-arena.md §5.2): 128 KB
+// wouldn't start beside three SSH sessions; and scripts go to PSRAM there unless `lua -s`.
+#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
+#define MEMLIMIT_LUA_DEFAULT          (64u * 1024u)
+#else
 #define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
+#endif
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
 #define MEMLIMIT_LUA_PSRAM_DEFAULT    (2u * 1024u * 1024u)  // the user's pick from #1169 (§8.1)

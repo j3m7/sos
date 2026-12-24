@@ -1005,22 +1005,31 @@ static void repl_hist_free(void) {
     repl_hist = NULL;
 }
 
-// The request payload and the output ring: one block, there from start_job() until finish().
-// Core 1 uses them only between CORE1_START and CORE1_DONE.
-static bool alloc_buffers(void) {
-    uint8_t *block = heap_alloc_reserved(HEAP_LUA, LUA_REQ_DATA + LUA_OUT_SIZE);  // #710
-    if (!block)
-        return false;
-    lua_req.data = block;
-    lua_out.buf = (char *)block + LUA_REQ_DATA;
-    return true;
+// The script's memory (lua_mem_want()): the request payload, the output ring and, on the Plus 2 W,
+// its arena. The runner holds it from start_job() until core1_end(), in finish(); core 1 uses it
+// only between CORE1_START and CORE1_DONE. NULL when it can't be had.
+static const core1_mem_t *take_memory(uint32_t limit, bool psram) {
+    core1_mem_want_t want = lua_mem_want(limit, psram);
+    const core1_mem_t *mem = core1_memory_take(&want);
+    if (!mem)
+        return NULL;
+    lua_req.data = lua_mem_req_data(mem);
+    lua_out.buf = lua_mem_out_buf(mem);
+    return mem;
 }
 
-static void free_buffers(void) {
-    lua_out.head = lua_out.tail = 0;    // nothing left to drain from a buffer that is going
-    heap_release(HEAP_LUA, lua_req.data);
+// Before the runner frees it: nothing left to drain from a buffer that is going.
+static void drop_memory(void) {
+    lua_out.head = lua_out.tail = 0;
     lua_req.data = NULL;
     lua_out.buf = NULL;
+    lua_job.mem = NULL;
+}
+
+// A start that didn't happen after all: the runner frees core 1's stack too if it was taken for it.
+static void give_memory(void) {
+    drop_memory();
+    core1_memory_give();
 }
 
 static void finish(void) {
@@ -1045,7 +1054,7 @@ static void finish(void) {
     input_over_told = false;
     lua_job.args = NULL;
     lua_job.args_len = 0;
-    free_buffers();                     // core 1 is done with them: the task is CORE1_DONE
+    drop_memory();                      // core1_end() frees it, below
     if (repl && owner)                  // (every path ends the question first: a guard), here
         shell_question_drop(owner, repl_answer);    // or in a stopped background job
     repl_hist_free();
@@ -1885,11 +1894,11 @@ static __attribute__((noinline)) void job_home(char *out, size_t cap, const shel
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
-// psram: the script's state in the PSRAM pool under its own limit (`lua -p`, psram.md §6).
-// limit: the most it may allocate (`lua -m`, #1137), 0 for its pool's default.
+// opts: where its state goes and the most it may allocate (lua_opts.h); all zero: PSRAM on a board
+// that has it, else SRAM (docs/design/lua-arena.md §5.2), and that pool's default limit.
 static const char *start_job(shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
-                             bool psram, uint32_t limit) {
+                             const lua_opts_t *opts) {
 #if SOS_HAVE_FILES
     // First, for every form (-e, a file, the prompt, a task, the boot's script): the one place
     // every start goes through.
@@ -1899,11 +1908,14 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #endif
     if (job_state() != CORE1_IDLE)
         return "a script is already running (one at a time; see 'lua ps')";
-    // Room for core 1's stack (if parked), the block and a state, above the reserve (#710); a
-    // PSRAM script's state from the pool.
-    const char *no_room = lua_mem_start_admit(core1_up(), psram);
-    if (no_room)
-        return no_room;
+    bool psram = !opts->sram && heap_pool_ready(HEAP_POOL_PSRAM);
+    // -p asked for the pool: no silent SRAM.
+    if (opts->psram && !psram)
+        return "-p needs PSRAM, and this board has none";
+    // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM (64 KB on the Plus
+    // 2 W), 2 MB in PSRAM (#1169; `mem limit lua` / `lua-psram` in a test build).
+    uint32_t limit = opts->limit ? opts->limit
+                                 : memlimit_get(psram ? MEMLIMIT_LUA_PSRAM : MEMLIMIT_LUA);
     if (core1_kind())                   // another kind's task: say whose
         return core1_start(&lua_kind, NULL);
 #if SOS_HAVE_FILES
@@ -1924,13 +1936,21 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
             files_warn_untrusted(sh, "lua", path);
     }
 #endif
-    if (!alloc_buffers())
+    // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
+    // so that what is said to fit is what is left beside the stack.
+    if (!core1_stack_take())
         return LUA_START_REFUSED;
+    const char *no_room = lua_mem_start_admit(limit, psram);
+    const core1_mem_t *mem = no_room ? NULL : take_memory(limit, psram);
+    if (!mem) {
+        give_memory();
+        return no_room ? no_room : psram ? LUA_START_REFUSED_PSRAM : LUA_START_REFUSED;
+    }
     memset(&lua_job, 0, sizeof(lua_job));
     if (code) {
         owner_code = heap_strdup(HEAP_LUA, code);
         if (!owner_code) {
-            free_buffers();
+            give_memory();
             return "out of memory";
         }
         lua_job.code = owner_code;
@@ -1942,7 +1962,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         if (args_len) {
             owner_args = heap_alloc(HEAP_LUA, args_len);
             if (!owner_args) {
-                free_buffers();
+                give_memory();
                 return "out of memory";
             }
             lua_script_pack(owner_args, nargs, args);
@@ -1963,11 +1983,9 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
 #endif
     snprintf(lua_job.tz_name, sizeof(lua_job.tz_name), "%s", settings()->tz_name);
     snprintf(lua_job.tz_rule, sizeof(lua_job.tz_rule), "%s", settings()->tz_rule);
-    // `lua -m`'s for this run (#1137), else the pool's default: 128 KB in SRAM, 2 MB in PSRAM
-    // (#1169; `mem limit lua` / `lua-psram` in a test build). The limit only
-    // caps the script: the reserve and the pool's room still hold (lua_mem.c).
-    lua_job.mem_limit = limit ? limit : memlimit_get(psram ? MEMLIMIT_LUA_PSRAM : MEMLIMIT_LUA);
+    lua_job.mem_limit = limit;
     lua_job.psram = psram;
+    lua_job.mem = mem;
     lua_out.head = lua_out.tail = 0;
     lua_req.pending = lua_req.done = false;
     owner = bg ? NULL : sh;
@@ -1995,7 +2013,7 @@ static const char *start_job(shell_t *sh, const char *code, const char *path, in
         owner = NULL;
         background = false;
         cred_drop();
-        free_buffers();
+        give_memory();
         return why;
     }
     return NULL;
@@ -2065,8 +2083,9 @@ static void autorun_check(void) {
                 "lua: %s not started: the last reset was a %s", AUTORUN_PATH, why);
         return;
     }
-    // The default limit, in SRAM (#1137: autorun takes no options). As "nobody": the boot's.
-    const char *err = start_job(NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL, false, 0);
+    // The defaults (#1137: autorun takes no options). As "nobody": the boot's.
+    const char *err = start_job(NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL,
+                                &(lua_opts_t){0});
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
@@ -2086,8 +2105,6 @@ const char *lua_host_cwd(const shell_t **sh) {
 
 const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_t *opts,
                               uint16_t uid, const char *name, uint32_t *handle) {
-    if (opts->psram && !heap_pool_ready(HEAP_POOL_PSRAM))
-        return "-p needs PSRAM, and this board has none";
     // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
     // "nobody"'s, as the boot's script.
     char home[SHELL_PATH_MAX] = "/";
@@ -2096,8 +2113,7 @@ const char *lua_host_start_bg(const char *path, const char *tag, const lua_opts_
         bg_name = name;
         files_home_dir(uid, name, home, sizeof(home));
     }
-    const char *err = start_job(NULL, NULL, path, 0, NULL, home, true, tag, opts->psram,
-                                opts->limit);
+    const char *err = start_job(NULL, NULL, path, 0, NULL, home, true, tag, opts);
     bool user_task = bg_uid != SHELL_UID_NOBODY;
     bg_uid = SHELL_UID_NOBODY;
     bg_name = "";
@@ -2141,8 +2157,8 @@ uint32_t lua_host_job_seconds(void) {
     return job_state() == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - job_start_us) / 1000000);
 }
 
-uint32_t lua_host_psram_limit(void) {
-    return job_state() != CORE1_IDLE && lua_job.psram ? lua_job.mem_limit : 0;
+bool lua_host_in_psram(void) {
+    return job_state() != CORE1_IDLE && lua_job.psram;
 }
 
 void lua_host_forget(shell_t *sh) {
@@ -2237,10 +2253,9 @@ bool lua_host_stop_user(uint16_t uid) {
 #endif
 
 void lua_command(shell_t *sh, int argc, char **argv) {
-    // The options first, with any form that starts a script (lua_opts.h): -p, its state in the
-    // PSRAM pool (psram.md §6), and -m <size>, its limit for this run (#1137), which any user may
-    // pass: the reserve and the pool's room still hold. -p is refused on a board without a pool:
-    // the script asked for the pool, so no silent SRAM.
+    // The options first, with any form that starts a script (lua_opts.h): -p or -s, where its
+    // state goes, and -m <size>, its limit for this run (#1137), which any user may pass: the
+    // reserve and the pool's room still hold.
     lua_opts_t o;
     int after = 1;                              // the first word after the options
     const char *bad = lua_opts_take(argc, argv, &after, &o);
@@ -2249,12 +2264,6 @@ void lua_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return;
     }
-    if (o.psram && !heap_pool_ready(HEAP_POOL_PSRAM)) {
-        shell_eprintf(sh, "lua: -p needs PSRAM, and this board has none\n");
-        shell_job_failed(sh);
-        return;
-    }
-    bool psram = o.psram;
     if (after > 1) {
         argc -= after - 1;
         argv += after - 1;
@@ -2328,8 +2337,7 @@ void lua_command(shell_t *sh, int argc, char **argv) {
     // The flag is the running job's, so it changes only once this job has started: a rejected
     // second `lua` must not touch the first script's input (#482).
     bool piped = !bg && (code || file) && shell_input_piped(sh);
-    err = start_job(sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, psram,
-                    o.limit);
+    err = start_job(sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, &o);
     if (err) {
         shell_eprintf(sh, "lua: %s\n", err);
         shell_job_failed(sh);

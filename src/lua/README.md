@@ -75,8 +75,12 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
     off, including all of them at `lua_close()`.
   - **Not covered:** one long call into C (a pattern match that backtracks for minutes, say)
     can't be interrupted until it returns.
-- **Memory:** the heap is shared with core 0 (malloc is mutex-protected). A custom allocator
-  caps a script at 128 KB.
+- **Memory** (`lua_mem.c`, docs/design/lua-arena.md §5.1): on the Plus 2 W (`LUA_ARENA`) the runner
+  takes the script's whole limit as one arena when it starts, and Lua's allocator is a TLSF over it:
+  a script never enters the allocators core 0 uses. On the Pico 2 W its blocks come from the heap
+  shared with core 0 (malloc is mutex-protected), capped at 128 KB. Both keep the request payload,
+  the output ring and the arena's allocator in one SRAM block, the runner's too
+  (`core/core1_mem.c`).
 - **Core 1 itself is the runner's** (`core/core1.c`, docs/design/card-jobs.md §3), not Lua's:
   Lua is one task kind (`lua_kind`, `lua_core1.h`). The runner launches core 1 on its 32 KB
   stack from the heap (the SDK's 4 KB core 1 stack would be too small for Lua, and the scratch
@@ -171,7 +175,7 @@ core 1: lua_core1.c                     core 0: lua_host.c (main loop)
   The exception is a coroutine that dies with an error, which isn't unwound until
   `coroutine.close()`: core 0 then drops the request when the next one starts, when a prompt line
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
-  so a script stays within its 128 KB.
+  so a script stays within its memory limit.
 - **File rights:** every file call of a script passes the layer's test of owner and mode with
   the script's credential (`script_cred`), so a script has its starter's rights, an ordinary
   user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
