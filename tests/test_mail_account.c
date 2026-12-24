@@ -51,6 +51,37 @@ TEST(a_good_file_parses_and_formats_back) {
     CHECK(!memcmp(out, good, n));
 }
 
+// STARTTLS: version 4, only with its line, in one spelling; the line is bound to the password.
+TEST(a_starttls_account_is_version_4) {
+    static const char four[] =
+        "v=4\nhost=imap.mail.me.com\nport=993\nsmtp=smtp.mail.me.com\nsmtp_port=587\n"
+        "smtp_tls=starttls\nuser=me@icloud.com\nfrom=me@icloud.com\nsent=append\ncap=500\n"
+        "secret=" SECRET "\n";
+    CHECK(parse(four) == NULL);
+    CHECK(acct.smtp_starttls);
+    CHECK_EQ(acct.smtp_port, 587);
+    size_t n = mail_account_format(&acct, out, sizeof(out));
+    CHECK_EQ(n, strlen(four));
+    CHECK(!memcmp(out, four, n));
+    static const char want[] =
+        "v=4\nowner=1000\nname=work\nhost=imap.mail.me.com\nport=993\nsmtp=smtp.mail.me.com\n"
+        "smtp_port=587\nsmtp_tls=starttls\nuser=me@icloud.com\nfrom=me@icloud.com\n";
+    n = mail_account_aad(&acct, out, sizeof(out));
+    CHECK_EQ(n, strlen(want));
+    CHECK(!memcmp(out, want, n));
+    acct.smtp_starttls = false;             // the same account without it: other bytes, version 3
+    n = mail_account_aad(&acct, out, sizeof(out));
+    CHECK(!strncmp(out, "v=3\n", 4) && strstr(out, "smtp_tls") == NULL);
+    CHECK(parse(good) == NULL && !acct.smtp_starttls);
+    static const char *const bad[] = {"tls", "", "STARTTLS", "starttls ", "starttls\nsmtp_tls=starttls"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char buf[1024];
+        const char *at = strstr(four, "starttls\n");
+        snprintf(buf, sizeof(buf), "%.*s%s%s", (int)(at - four), four, bad[i], at + 8);
+        CHECK(parse(buf) != NULL);
+    }
+}
+
 TEST(the_bytes_bound_are_the_stored_lines) {
     CHECK(parse(good) == NULL);
     size_t n = mail_account_aad(&acct, out, sizeof(out));
@@ -150,7 +181,9 @@ TEST(each_value_has_one_spelling) {
 }
 
 TEST(the_layout_is_fixed) {
-    CHECK(variant("v=", "v=4\n") != NULL);
+    CHECK(variant("v=", "v=4\n") != NULL);                          // without its line
+    CHECK(variant("v=", "v=5\n") != NULL);
+    CHECK(variant("smtp_port=", "smtp_port=587\nsmtp_tls=starttls\n") != NULL);   // v=3 with it
     // A version 1 file (before sending) is refused with what to do.
     const char *v1 = parse("v=1\nhost=imap.gmail.com\nport=993\nuser=me@example.com\n"
                            "from=me@example.com\ncap=500\nsecret=" SECRET "\n");
@@ -228,6 +261,7 @@ TEST(format_needs_valid_fields_and_a_secret) {
 
 int main(void) {
     RUN(a_good_file_parses_and_formats_back);
+    RUN(a_starttls_account_is_version_4);
     RUN(the_bytes_bound_are_the_stored_lines);
     RUN(the_owner_is_bound_and_not_stored);
     RUN(each_value_has_one_spelling);
