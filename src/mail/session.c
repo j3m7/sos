@@ -513,6 +513,10 @@ mail_state_t mail_session_step(mail_session_t *s, uint32_t now_ms) {
     else if (waiting && s->logged_in &&
              !progress_ok(&s->floor, now_ms, MAIL_SESSION_FLOOR_MS, MAIL_SESSION_FLOOR_BYTES))
         fail(s, "the server's answer came too slowly", "under 1 KB in 2 minutes");
+    else if (s->st == MAIL_S_BUSY && (uint32_t)(now_ms - s->cmd_ms) > MAIL_SESSION_CMD_MS)
+        fail(s, "the server took too long over a command", "timed out");
+    else if (s->st == MAIL_S_LOGOUT && (uint32_t)(now_ms - s->cmd_ms) > MAIL_SESSION_LOGOUT_MS)
+        fail(s, "the logout took too long", "timed out");
     else if (!waiting)
         progress_restart(&s->floor, now_ms);    // between commands: nothing is awaited
     return s->st;
@@ -547,7 +551,7 @@ void mail_session_abort(mail_session_t *s, const char *why) {
 void mail_session_logout(mail_session_t *s, uint32_t now_ms) {
     if (s->st != MAIL_S_READY)
         return;
-    s->last_ms = now_ms;
+    s->last_ms = s->cmd_ms = now_ms;
     progress_restart(&s->floor, now_ms);
     if (send_cmd(s, "LOGOUT", NULL))
         s->st = MAIL_S_LOGOUT;
@@ -584,7 +588,7 @@ bool mail_session_send(mail_session_t *s, uint32_t now_ms) {
     memcpy(s->tag, s->next_tag, sizeof(s->tag));
     s->next_tag[0] = '\0';
     s->done = s->cont = false;
-    s->last_ms = now_ms;
+    s->last_ms = s->cmd_ms = now_ms;
     progress_restart(&s->floor, now_ms);
     s->st = MAIL_S_BUSY;
     flush(s);
@@ -655,7 +659,7 @@ static void literal_pump(mail_session_t *s, uint32_t now_ms) {
             continue;                       // a one-byte read held back whole
         }
         flush(s);
-        s->last_ms = now_ms;                // the literal moving isn't the server's silence
+        s->last_ms = s->cmd_ms = now_ms;    // the literal moving isn't the server's silence
         progress_restart(&s->floor, now_ms);
     }
 }

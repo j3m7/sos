@@ -109,6 +109,9 @@ void wg_wipe(wg_t *w);
 // Is there a session to send in?
 bool wg_up(const wg_t *w, uint64_t now_ms);
 
+// Wipe the keys that are too old to be used. wg_due() does it too; for when that isn't called.
+void wg_expire(wg_t *w, uint64_t now_ms);
+
 // What the timers ask for. The caller asks every pass, or after the events that can change it.
 typedef enum {
     WG_DUE_NOTHING,
@@ -122,7 +125,8 @@ void wg_want(wg_t *w, uint64_t now_ms);
 
 // Begin a handshake, dropping one under way. unix_s and unix_ns: the time now, from a clock that
 // has been checked: a peer ignores a time older than the last one it saw. The time sent never
-// goes back while w lives, whatever the clock does. False: no random numbers.
+// goes back while w lives, whatever the clock does; a caller that keeps w->stamp and puts it back
+// after wg_init() has that for longer. False: no random numbers.
 bool wg_start(wg_t *w, uint64_t now_ms, uint64_t unix_s, uint32_t unix_ns);
 
 typedef enum {
@@ -135,6 +139,15 @@ typedef enum {
     WG_STEP_FAILED,                         // out of memory: this try is over, the timers go on
 } wg_step_t;
 wg_step_t wg_step(wg_t *w, uint64_t now_ms);
+
+// Could this be a message for us? A first look that costs nearly nothing, for where the packet
+// arrives: its type, its length and the index it names. head: its first WG_HEAD_LEN bytes; len:
+// all of it. index: from wg_indexes(), as of the last message sent. It proves nothing about who
+// sent it.
+#define WG_HEAD_LEN     12
+#define WG_INDEXES      3
+unsigned wg_indexes(const wg_t *w, uint32_t index[WG_INDEXES]);     // how many there are
+bool wg_expected(const uint8_t head[WG_HEAD_LEN], size_t len, const uint32_t *index, unsigned n);
 
 // A packet from the network. Data is opened in place.
 typedef enum {

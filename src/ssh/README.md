@@ -61,7 +61,7 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   such entries are taken (`SSH_BUSY_MAX_PENDING`) it is reset at once; a client to be refused
   takes the place of one.
 - **Penalty:** each connection that ends without a login counts against its address
-  (`ssh_penalty_t`, 4 addresses tracked), and twice (`SSH_PENALTY_FULL`) if every slot was in use
+  (`ssh_penalty_t`, 16 addresses tracked), and twice (`SSH_PENALTY_FULL`) if every slot was in use
   then: at `SSH_PENALTY_FAILS` (30) within `SSH_PENALTY_WINDOW_US` (60 s), new connections from it
   are reset until it has been quiet for a whole window. The limits are per address, so they make
   the last slot available, not guaranteed; the console is always a way in. The table is only changed under the lwIP lock.

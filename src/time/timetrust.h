@@ -5,8 +5,8 @@
 // clock that is set but not verified, as pure functions for the host tests (tests/test_timetrust.c).
 //
 // - The floor: the newest time a strict NTS sync (certificate dates checked) verified, kept in the
-//   history sector; the build time if there is none. A sync whose certificate dates weren't
-//   checked may not take the clock more than a day (TIMETRUST_SLACK_S) before it.
+//   history sector; the build time if there is none. No NTS sync may take the clock more than a
+//   day (TIMETRUST_SLACK_S) before it, nor outside the dates of its server's certificates.
 // - The boot check: an RTC time before the floor, or too long after it, starts an NTS sync at boot.
 // - The relaxed retry: an NTS key exchange refused only on certificate dates, with the clock set
 //   but not verified, is tried once more with dates unchecked.
@@ -71,9 +71,19 @@ bool timetrust_clock_checked(const timetrust_clock_t *c);
 // dates are never checked) and not verified, and this attempt hasn't been relaxed already.
 bool timetrust_retry_relaxed(bool dates_refused, bool clock_set, bool verified, bool relaxed);
 
-// Whether a time from a sync with certificate dates unchecked is accepted (§3.3): no earlier than
-// the floor less TIMETRUST_SLACK_S. A strict sync is never refused by the floor.
+// Whether a time from a sync is accepted (§3.3), strict or not: no earlier than the floor less
+// TIMETRUST_SLACK_S.
 bool timetrust_floor_accepts(int64_t t, int64_t floor);
+
+// Whether `t` is inside the dates (from, until) of the certificates that vouch for it. Unknown
+// dates (both 0) hold no time.
+bool timetrust_in_dates(int64_t t, int64_t from, int64_t until);
+
+// Narrow the dates (*from, *until), the server's own certificate's, by another one it sent, valid
+// from a to b, in an exchange that checked dates at `clock`. One that wasn't valid then vouches for
+// nothing: a server may send certificates nobody needs (an old cross-signed root), and TLS passed
+// them over. Unknown dates (0) are such a one's.
+void timetrust_narrow(int64_t *from, int64_t *until, int64_t a, int64_t b, int64_t clock);
 
 // Whether a strict sync's time `t` is written as a new floor record: a day or more after the
 // one stored (`stored`, or the build time if there is none).

@@ -6,6 +6,8 @@ SYNOPSIS
     timectl sync
     timectl sync sntp                   (root)
     timectl set <YYYY-MM-DD HH:MM[:SS] | unix-s>  (root)
+    timectl floor
+    timectl floor reset                 (root)
     timectl auto [<hours> | off]        (change: root)
     timectl cal [<ppm> | off]           (change: root)
     timectl server [<name> | default]   (change: root)
@@ -52,10 +54,17 @@ DESCRIPTION
         nts: certificate dates refused with the clock unverified (from
         rtc, 2031-03-02); retrying with dates unchecked
 
-    Such a sync may not take the clock more than a day before the floor:
-    the newest time a sync with dates checked verified (kept in flash; the
-    firmware's build time until there is one). An earlier time is refused
-    and logged. Other TLS users (fetch, http, mail) never relax dates.
+    No NTS sync may take the clock more than a day before the floor: the newest
+    time a sync with dates checked verified (kept in flash; the firmware's
+    build time until there is one). Nor may one give a time outside the dates
+    of the server's certificates. Such a time is refused and logged. Other
+    TLS users (fetch, http, mail) never relax dates.
+
+    'timectl floor' shows that date. If it is wrong, NTS syncs are refused
+    with 'more than a day before the last verified time': 'timectl floor
+    reset' forgets it, after a question. The clock stays as it is, and the
+    next sync with dates checked sets a new one. Until then a sync may set
+    any time from the firmware's build on. Logged with the date forgotten.
 
     At boot, an RTC time before the floor, or more than the periodic
     interval after it (7 days with 'timectl auto off', plus a day), starts an
