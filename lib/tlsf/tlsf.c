@@ -1359,3 +1359,42 @@ void* tlsf_malloc_near(tlsf_t tlsf, size_t size)
 	}
 	return n > LOOK_FIRST ? 0 : tlsf_malloc(tlsf, size);
 }
+
+/*
+** tlsf_memalign() from the other end: the block is cut from the end of the free block found, and
+** what is left stays free below it. Large blocks that come and go, taken this way, stay clear of
+** the small ones that last, which tlsf_malloc() cuts from the start.
+*/
+void* tlsf_memalign_top(tlsf_t tlsf, size_t align, size_t size)
+{
+	control_t* control = tlsf_cast(control_t*, tlsf);
+	const size_t adjust = adjust_request_size(size, ALIGN_SIZE);
+	const size_t gap_minimum = sizeof(block_header_t);
+	block_header_t* block;
+	if (!adjust)
+	{
+		return 0;
+	}
+	/* Too small to be split off as a block of its own: from the start, as ever. */
+	if (adjust < gap_minimum)
+	{
+		return tlsf_memalign(tlsf, align, size);
+	}
+	if (align < ALIGN_SIZE)
+	{
+		align = ALIGN_SIZE;
+	}
+	/* As tlsf_memalign() asks, so that both serve the same sizes. */
+	block = block_locate_free(control, adjust_request_size(adjust + align + gap_minimum, align));
+	if (block)
+	{
+		const tlsfptr_t start = tlsf_cast(tlsfptr_t, block_to_ptr(block));
+		const tlsfptr_t last = start + tlsf_cast(tlsfptr_t, block_size(block) - adjust);
+		const size_t gap = tlsf_cast(size_t,
+			(last & ~tlsf_cast(tlsfptr_t, align - 1)) - start);
+		/* The request had room for align and a whole free block before it. */
+		tlsf_assert(gap >= gap_minimum && "gap size too small");
+		block = block_trim_free_leading(control, block, gap);
+	}
+	return block_prepare_used(control, block, adjust);
+}

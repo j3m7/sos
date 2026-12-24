@@ -19,6 +19,9 @@ version 3.1, BSD-3-Clause (the licence is at the top of `tlsf.h`).
   - `tlsf_malloc_near()`: `tlsf_malloc()` that also looks in the request's own size class, so that
     a freed block can serve its own size again (upstream starts at the next class up). For a Lua
     script's arena (`src/lua/lua_mem.c`), which is as small as 16 KB and often nearly full.
+  - `tlsf_memalign_top()`: `tlsf_memalign()` that cuts the block from the end of the free block
+    it finds. `core/psheap.c` uses it for a script's arena, so that small blocks taken while the
+    script runs don't lie behind it and split the pool when it is freed.
 
 To compare with upstream (the diff shows only the additions):
 
