@@ -17,17 +17,21 @@ DESCRIPTION
         /home/alice/plot.lua 10: started by alice, in the background,
         running, for 42 s, state in PSRAM, limit 2 MB
 
-    Every user sees that something runs, and whose it is. A script's path and
-    arguments, and a card job's progress, are shown only to whoever started it
-    and to root. A script's line also says where it runs (which session, or in
-    the background), whether it waits for an answer, where its memory is, and
-    its limit.
+    Every user sees that something runs, and whose it is. Here a script's path
+    and arguments, and how far a card job has got, are shown only to whoever
+    started it and to root. A script's line also says where it runs (which
+    session, or in the background), whether it waits for an answer, where its
+    memory is, and its limit.
 
     'core1 stop' stops it, wherever it was started. Only its starter and root
-    may. In its own shell, Ctrl-C does the same. A stopped script's last output
-    has a second to reach its shell; if that shell's client isn't reading, it
-    is lost. A card job stops at its next block and says how far it got. One
-    that can't stop part way, 'sd format', goes on, and 'core1 stop' says so.
+    may. A stopped script's last output has a second to reach its shell; if
+    that shell's client isn't reading, it is lost. A card job stops where it
+    safely can and says how far it got; 'sd health' may still finish. 'sd
+    format' can't be stopped part way, and 'core1 stop' says so.
+
+    In the shell a script or a card job runs in, Ctrl-C stops it too (not 'sd
+    format'). At Lua's prompt Ctrl-C ends only the line that is running;
+    'core1 stop' ends the prompt.
 
     The 'core1' line of 'health' says whether the task makes progress.
 
